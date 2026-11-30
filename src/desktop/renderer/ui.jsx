@@ -4,6 +4,7 @@ import { copyText } from './clipboard.js';
 import { settingsPointer } from './settings-tabs.js';
 import { readStoredFlag, writeStoredFlag } from './stored-flag.js';
 import { latestOnly } from './latest-only.js';
+import { offeredFilter } from './search-view.js';
 
 // Small pieces shared by the pages.
 
@@ -38,6 +39,17 @@ export function useLoader(fetcher, refresh) {
   }, [fetcher]);
   useEffect(() => { reload(); }, [reload, refresh]);
   return { ...state, reload, setData: data => setState({ data, error: '' }) };
+}
+
+// A list filter whose choices come from the page's data ('' is "All").
+// When the chosen value is no longer offered (the change it matched has
+// finished) the filter applies as "All" at once and is then cleared, so it
+// does not come back later. Returns [value, setValue] like useState.
+export function useOfferedFilter(choices) {
+  const [value, setValue] = useState('');
+  const applied = offeredFilter(value, choices);
+  useEffect(() => { if (value !== applied) setValue(''); }, [value, applied]);
+  return [applied, setValue];
 }
 
 // An on/off state remembered across launches (./stored-flag.js).

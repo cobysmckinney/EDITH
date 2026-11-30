@@ -3,11 +3,11 @@
 // newer release in the background (src/update/updater.js) and makes it the
 // channel's release, so the next launch runs it. "Restart to update" starts
 // it now; chats still working finish in the background first.
-import { join, basename, dirname, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { PACKAGE_ROOT } from "../constants.js";
 import { currentRelease } from "../update/release.js";
 import { activateVersion, checkChannel, installBlocker, lastUpdateResult, pruneVersions, selectChannel, stageVersion, updateBaseUrl } from "../update/updater.js";
-import { activeVersionRoot, CHANNELS, installRoot, lockStaging, readActive, validCommit } from "../update/versions.js";
+import { activeVersionRoot, CHANNELS, installRoot, lockStaging, readActive, releaseCommitOf } from "../update/versions.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve } from "../update/transport.js";
 import { curlDownload, curlDownloadBuffer, findCurl } from "../update/curl.js";
@@ -66,7 +66,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
 
   // Keeps the channels' releases, the one running here, and the runtimes they need.
   function prune() {
-    const running = basename(dirname(resolve(packageRoot))) === "versions" ? validCommit(basename(packageRoot)) : null;
+    const running = releaseCommitOf(packageRoot);
     const remaining = pruneVersions(root, { keep: running ? [running] : [] });
     try { pruneRuntimes([...remaining, root, packageRoot].map(runtimeManifest)); } catch { /* next time */ }
   }

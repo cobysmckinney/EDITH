@@ -77,8 +77,10 @@ export const COMMANDS = [
     "instead of recording one. Wingman interviews you with follow-up questions\n" +
     "(and may explore a live application or website itself with the computer\n" +
     "tool) until it understands the task, then writes\n" +
-    "~/.edith/skills/<name>.md. Keep answering normally; there is no separate\n" +
-    "stop step." },
+    "~/.edith/skills/<name>.md. The name is lowercase letters, digits and\n" +
+    "dashes (for example weekly-report). The skill passes the same safety\n" +
+    "checks as a learned one and keeps a history: /skills undo <name> removes\n" +
+    "it again. Keep answering normally; there is no separate stop step." },
   { name: "/learn", description: "Learn skills from documents, a page or a workflow", usage: "<what to learn from>", help:
     "Have Wingman learn from something and save it as skills: a folder of SOPs or\n" +
     "manuals, a single document (text, PDF, Word, Excel, PowerPoint), a web page, a\n" +

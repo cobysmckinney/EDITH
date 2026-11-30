@@ -9,6 +9,11 @@ export function unsupportedCharacter(text) {
   return match ? `U+${match[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}` : "";
 }
 
+const NOT_XML_ALL = new RegExp(NOT_XML.source, "g");
+
+// The text with each character XML cannot hold replaced by a space.
+export const withoutUnsupportedCharacters = (text) => String(text).replace(NOT_XML_ALL, " ");
+
 export const xmlText = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 export const xmlAttribute = (text) => xmlText(text).replace(/"/g, "&quot;");

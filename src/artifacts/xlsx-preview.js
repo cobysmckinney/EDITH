@@ -129,8 +129,12 @@ function sheetOf(xml, styles, shared, check) {
         const name = tag.local, attribute = (key) => tag.attributes[key]?.value;
         if (name === "col") {
           const width = Number(attribute("width"));
-          const first = integer(attribute("min"), 1), last = Math.min(integer(attribute("max"), first), MAX_PREVIEW_COLUMNS);
-          if (attribute("hidden") !== "1" && Number.isFinite(width)) for (let at = first; at <= last; at++) sheet.columns[at - 1] = width;
+          // Columns are numbered from 1; a range the file states outside the preview is skipped, not walked.
+          const first = Math.max(Math.trunc(integer(attribute("min"), 1)), 1);
+          const last = Math.min(Math.trunc(integer(attribute("max"), first)), MAX_PREVIEW_COLUMNS);
+          if (attribute("hidden") !== "1" && Number.isFinite(width) && first <= last) {
+            for (let at = first; at <= last; at++) { check(); sheet.columns[at - 1] = width; }
+          }
         } else if (name === "sheetFormatPr") {
           const width = Number(attribute("defaultColWidth"));
           if (Number.isFinite(width) && width > 0) sheet.defaultWidth = width;

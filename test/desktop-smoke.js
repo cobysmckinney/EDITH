@@ -622,6 +622,10 @@ try {
     await js(`window.edith.browser.stop(${JSON.stringify(shownTab)})`);
     await until("!document.querySelector('.browser-certificate')");
     assert.equal(abandoned.answers.length, 0);
+    // A page's Bluetooth request is cancelled, never answered with the first device found (#395).
+    const bluetooth = { prevented: false, chosen: [] };
+    page.emit('select-bluetooth-device', { preventDefault() { bluetooth.prevented = true; } }, [{ deviceId: 'AA:BB', deviceName: 'Headset' }], (id) => bluetooth.chosen.push(id));
+    assert.deepEqual(bluetooth, { prevented: true, chosen: [''] }, 'no Bluetooth device is chosen for a page');
 
     // Something drawn over the stage (the activity drawer) hides the page.
     window.setSize(1000, 800);

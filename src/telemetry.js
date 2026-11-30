@@ -3,8 +3,21 @@
 // arguments, results or conversation text.
 import { recordDiagnostic } from "./diagnostics.js";
 import { isToolFailure } from "./tool-results.js";
+import { CUA_OPERATIONS } from "./computer/operations.js";
+import { BROWSER_OPERATIONS } from "./browser/operations.js";
 
 const TIMELINE_LIMIT = 40;
+
+// A tool's operation is recorded before the tool validates its arguments, and
+// the model can put any text there (a URL, a path). Only an operation the tool
+// is known to have is recorded; anything else is "other".
+const KNOWN_OPERATIONS = new Map([["computer", new Set(CUA_OPERATIONS)], ["browser", new Set(BROWSER_OPERATIONS)]]);
+
+export function toolAction(tool) {
+  const operation = tool?.args?.operation;
+  if (operation === undefined) return undefined;
+  return KNOWN_OPERATIONS.get(tool.name)?.has(operation) ? operation : "other";
+}
 
 export function createTelemetry() {
   const timeline = [];
@@ -28,14 +41,14 @@ export function createTelemetry() {
     },
 
     toolStarted(tool) {
-      recordDiagnostic("tool_started", { request: request?.id, tool: tool.name, action: tool.args?.operation });
+      recordDiagnostic("tool_started", { request: request?.id, tool: tool.name, action: toolAction(tool) });
     },
 
     toolFinished(tool, result, durationMs) {
       const ok = !isToolFailure(result);
       const failure = ok ? undefined : result?.error || `Exit ${result?.exit_code}: ${result?.stderr || "command failed"}`;
       const entry = recordDiagnostic("tool_finished", {
-        request: request?.id, tool: tool.name, action: tool.args?.operation, source: result?.source, ok,
+        request: request?.id, tool: tool.name, action: toolAction(tool), source: result?.source, ok,
         error: failure, duration_ms: durationMs, exit_code: result?.exit_code,
         result_chars: JSON.stringify(result ?? null)?.length,
       });

@@ -419,17 +419,38 @@ function forgetIndexed(ids) {
   try { forgetListed(ids); } catch { /* see above */ }
 }
 
-// Keeps the newest `keep` sessions of one scheduled job (ids sort by time).
+// The checkpoints of a job's runs that no running process holds any more:
+// left by a run that was killed or whose session could not be saved. They
+// are the job's (recoveryPayload) and kept and pruned with its sessions, not
+// by History's budget.
+function abandonedRunCheckpoints(jobId) {
+  return listSessions().filter((entry) => entry.recovery && entry.scheduled === jobId && !ownerAlive(entry.owner)).map((entry) => entry.id);
+}
+
+// Read again before removal: a listing alone is never permission to delete.
+function stillAbandonedCheckpoint(id, jobId) {
+  try {
+    const current = loadSession(id);
+    return current.recovery && current.scheduled === jobId && !ownerAlive(current.owner);
+  } catch { return false; }
+}
+
+// Keeps the newest `keep` sessions of one scheduled job, counting the
+// checkpoints its interrupted runs left (ids sort by time after their prefix).
 export function pruneScheduledSessions(jobId, keep) {
   if (typeof jobId !== "string" || !JOB_ID_PATTERN.test(jobId)) throw new Error("Invalid scheduled job id.");
   // The timestamp anchor keeps job "ab" from matching job "ab-c".
   const own = new RegExp(`^${SCHEDULED_PREFIX}${jobId}-\\d{4}-\\d{2}-\\d{2}T`);
-  const names = sessionFileNames().filter((name) => own.test(name)).sort();
+  const runs = sessionFileNames().filter((name) => own.test(name)).map((name) => name.slice(0, -5))
+    .map((id) => ({ id, time: id.slice(SCHEDULED_PREFIX.length + jobId.length + 1) }));
+  const checkpoints = abandonedRunCheckpoints(jobId).map((id) => ({ id, time: id.slice(id.indexOf("-") + 1), checkpoint: true }));
+  const sessions = [...runs, ...checkpoints].sort((a, b) => a.time.localeCompare(b.time));
   const removed = [];
   try {
-    for (const name of names.slice(0, Math.max(0, names.length - keep))) {
-      try { unlinkSync(join(SESSION_DIR, name)); } catch (err) { if (err.code !== "ENOENT") throw err; }
-      removed.push(name.slice(0, -5));
+    for (const session of sessions.slice(0, Math.max(0, sessions.length - keep))) {
+      if (session.checkpoint && !stillAbandonedCheckpoint(session.id, jobId)) continue;
+      try { unlinkSync(sessionPath(session.id)); } catch (err) { if (err.code !== "ENOENT") throw err; }
+      removed.push(session.id);
     }
   } finally { forgetIndexed(removed); }
 }
@@ -777,11 +798,14 @@ function assertRecoveryWritable(id, ownerToken) {
   }
 }
 
+// state.scheduled: the job of a scheduled or bot run, kept on its checkpoint.
 function recoveryPayload(state, id, ownerToken) {
   if (typeof ownerToken !== "string" || !ownerToken) throw new Error("Recovery requires an instance owner token.");
   assertRecoveryWritable(id, ownerToken);
-  return { ...serializeSession({ ...state, conversationId: state.conversationId || id }), recovery: true,
-    owner: { pid: process.pid, token: ownerToken, startedAt: PROCESS_STARTED_AT } };
+  const { scheduled, ...conversation } = state;
+  if (scheduled !== undefined && (typeof scheduled !== "string" || !JOB_ID_PATTERN.test(scheduled))) throw new Error("Invalid scheduled job id.");
+  return { ...serializeSession({ ...conversation, conversationId: conversation.conversationId || id }), recovery: true,
+    ...(scheduled ? { scheduled } : {}), owner: { pid: process.pid, token: ownerToken, startedAt: PROCESS_STARTED_AT } };
 }
 
 export function saveRecovery(state, id, ownerToken) {

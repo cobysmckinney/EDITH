@@ -13,7 +13,7 @@ import { generateReleaseKeyPair, signRelease, verifyRelease } from "../src/updat
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
 import { currentRelease, isNewer, parseChannelManifest, parseManifest, safeReleasePath, sameCommit } from "../src/update/release.js";
 import { activateVersion, channelManifest, checkChannel, downloadRelease, installBlocker, lockFingerprint, pruneVersions, removeTree, selectChannel, stageVersion } from "../src/update/updater.js";
-import { activeVersionEntry, channelCommit, installRoot, lockStaging, readActive, registerRunningVersion, runningCommits, versionPath } from "../src/update/versions.js";
+import { activeVersionEntry, channelCommit, installRoot, lockStaging, readActive, registerRunningVersion, registerThisRelease, releaseCommitOf, runningCommits, versionPath, writeActive } from "../src/update/versions.js";
 import { createUpdateController } from "../src/desktop/updates.js";
 
 // A small anonymous FTP server: files maps paths to Buffers.
@@ -393,6 +393,41 @@ test("channels keep their own release, the launcher picks the active one, and un
   assert.equal(typeof lockStaging(root, { isAlive: () => false }), "function", "an empty lock left by a crash is taken over");
   registerRunningVersion(root, "not a commit");
   assert.equal(existsSync(join(root, "versions", "running", `${process.pid}.json`)), false);
+});
+
+test("a desktop process started detached keeps its release installed until it exits (#381)", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "edith detached "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const release = (commit) => {
+    const directory = versionPath(root, commit);
+    mkdirSync(join(directory, "src"), { recursive: true });
+    writeFileSync(join(directory, "src", "main.js"), "");
+    writeFileSync(join(directory, ".complete"), "");
+    return directory;
+  };
+  const oldRelease = release("aaaaaaaaaaaa");
+  const newRelease = release("bbbbbbbbbbbb");
+  assert.equal(releaseCommitOf(oldRelease), "aaaaaaaaaaaa");
+  assert.equal(releaseCommitOf(`${oldRelease}/`), "aaaaaaaaaaaa");
+  assert.equal(releaseCommitOf(root), null, "the install folder's own copy is no release");
+  assert.equal(releaseCommitOf(join(root, "elsewhere", "aaaaaaaaaaaa")), null);
+
+  // Restart to update: the old release's desktop process goes on in the
+  // background; its launcher, which registered the release, has exited.
+  const desktopPid = 515151;
+  registerThisRelease(oldRelease, desktopPid);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, "versions", "running", `${desktopPid}.json`), "utf8")), { pid: desktopPid, commit: "aaaaaaaaaaaa" });
+  writeActive(root, { channel: "stable", stable: "bbbbbbbbbbbb", beta: null });
+  pruneVersions(root, { isAlive: (pid) => pid === desktopPid });
+  assert.ok(existsSync(oldRelease), "the release a live desktop process runs is not removed");
+  assert.ok(existsSync(newRelease));
+  // Once it has exited, the next prune removes it.
+  pruneVersions(root, { isAlive: () => false });
+  assert.equal(existsSync(oldRelease), false);
+  assert.equal(existsSync(join(root, "versions", "running", `${desktopPid}.json`)), false, "its record goes too");
+  // A copy that is not a release registers nothing.
+  registerThisRelease(root, desktopPid);
+  assert.equal(existsSync(join(root, "versions", "running", `${desktopPid}.json`)), false);
 });
 
 test("the launcher starts the active release, and the install folder's copy when it cannot load", (t) => {
