@@ -100,9 +100,13 @@ export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
     const base = lastRun ?? after;
     return Math.max(base + schedule.minutes * 60_000, after + 60_000);
   }
-  const date = new Date(after);
-  date.setSeconds(0, 0);
-  date.setMinutes(date.getMinutes() + 1);
+  // A wildcard hour runs in both passes of the hour a clock change repeats
+  // (fall back), so its minutes are counted on the clock, 60 seconds apart.
+  // Setting local fields there would land on the first pass only and lose
+  // the second. Other schedules run once at their local time.
+  const everyHour = schedule.hour.any;
+  const date = everyHour ? new Date(Math.floor(after / 60_000) * 60_000 + 60_000) : new Date(after);
+  if (!everyHour) { date.setSeconds(0, 0); date.setMinutes(date.getMinutes() + 1); }
   const limit = after + 4 * 366 * 86_400_000;
   // Setting local fields during the hour a clock change repeats picks its
   // first pass, which can lie before `after`. A slot is never in the past.
@@ -119,7 +123,9 @@ export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
       date.setHours(date.getHours() + 1, 0, 0, 0); continue;
     }
     if (!schedule.minute.values.has(date.getMinutes())) {
-      date.setMinutes(date.getMinutes() + 1, 0, 0); continue;
+      if (everyHour) date.setTime(date.getTime() + 60_000);
+      else date.setMinutes(date.getMinutes() + 1, 0, 0);
+      continue;
     }
     return laterThan(date.getTime());
   }
