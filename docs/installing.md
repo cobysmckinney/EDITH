@@ -28,7 +28,7 @@ Running the same command again updates that copy. That is how a copy used from t
 
 The official Electron runtime (Windows x64) is not kept in git or in releases. The first desktop launch downloads it (about 158 MB) from https://agent.ascii.computer/content/electron/, checks its exact size and SHA-256 against `src/desktop/electron-runtime.json`, unpacks it with Windows' tar.exe (Expand-Archive as a fallback) into `%LOCALAPPDATA%/edith-electron`, and records the SHA-256 of electron.exe there. A launch hashes electron.exe again whenever its size or modification time differs from the last time it matched, and unpacks again on a mismatch. `npm install` does not download Electron. On other platforms, set `EDITH_ELECTRON_PATH` to an approved Electron executable; it also overrides the runtime on Windows.
 
-The runtime (electron.exe) is not digitally signed. Where policy allows only signed or approved programs, IT must allow it by path or file hash.
+The runtime is Electron's official release with its programs and libraries (electron.exe, ffmpeg.dll and the graphics libraries that were unsigned) Authenticode-signed by Wingman's publisher through Azure Artifact Signing; `src/desktop/electron-runtime.json` names the official archive it was built from. Where policy allows only approved programs, IT can allow it by publisher, path or file hash.
 
 ## Setting up a checkout
 

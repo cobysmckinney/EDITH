@@ -412,10 +412,10 @@ export async function resolveElectronExecutable({
 // Win32 errors behind it, with what to do about each.
 const LAUNCH_BLOCKS = {
   1260: 'Your organization\'s AppLocker or Software Restriction policy does not allow programs to run from this folder. ' +
-    'Ask IT to allow this file. It is not digitally signed, so the rule must allow its path or file hash rather than a publisher. ' +
+    'Ask IT to allow this file by its publisher (Properties, Digital Signatures), path or file hash. ' +
     'Or, as an administrator, run scripts\\install-edith.ps1 -AllUsers to install the runtime under Program Files.',
-  4551: 'Windows Defender Application Control or Smart App Control blocks this unsigned program. ' +
-    'Ask IT to allow it by file hash. Smart App Control cannot allow single programs; it can only be turned off in Windows Security.',
+  4551: 'Windows Defender Application Control or Smart App Control blocks this program. ' +
+    'Ask IT to allow it by its publisher or file hash. Smart App Control cannot allow single programs; it can only be turned off in Windows Security.',
   225: 'Antivirus software blocked this program. Ask IT to review the detection or exclude the folder.',
   5: 'Windows denied access to this program. Check the folder\'s permissions, or ask IT whether a security tool blocks it.',
 };

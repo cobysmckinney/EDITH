@@ -7,7 +7,11 @@
 // A stable release also writes the format-1 files that copies before the
 // channel updater read: EDITH-<version>-<commit>.zip and latest.json(.sig).
 //
-// Usage: node scripts/release-ftp.js [--channel stable|beta] [--upload ftp://agent.ascii.computer:2121/content/]
+// Usage: node scripts/release-ftp.js [--channel stable|beta] [--upload ftp://agent.ascii.computer:2121/content/] [--sign | --no-sign]
+//   --sign / --no-sign    require / skip Authenticode signatures on the shipped
+//                         PowerShell scripts (scripts/code-signing.js). Without
+//                         either, they are signed when this computer has the
+//                         signing tools, and the run says so when it has not.
 //   EDITH_RELEASE_KEY     private key file (default ~/.edith-release/edith-release-key.pem)
 //   EDITH_FTP_USER / EDITH_FTP_PASSWORD   the upload account (sent to curl on stdin;
 //                         uploads require TLS, explicit FTPS)
@@ -28,10 +32,12 @@ import { lockFingerprint, updateBaseUrl } from "../src/update/updater.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
 import { OBSOLETE_FILES } from "../src/update/cleanup.js";
+import { needsSignature, signingSetup, signScripts } from "./code-signing.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const outputDirectory = join(root, "release", "ftp", "edith");
 const modulesCache = join(root, "release", "cache", "modules");
+const signedScriptsCache = join(root, "release", "cache", "signed");
 const keyPath = process.env.EDITH_RELEASE_KEY || join(homedir(), ".edith-release", "edith-release-key.pem");
 // A manifest older than this is refused by clients; publishing renews it.
 const MANIFEST_LIFETIME_MS = 180 * 24 * 60 * 60 * 1000;
@@ -82,6 +88,30 @@ export function readTar(tar) {
 }
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+// "required" (--sign), "off" (--no-sign) or "auto".
+export function signingMode(argv = process.argv) {
+  if (argv.includes("--sign") && argv.includes("--no-sign")) throw new Error("Pass --sign or --no-sign, not both.");
+  return argv.includes("--sign") ? "required" : argv.includes("--no-sign") ? "off" : "auto";
+}
+
+// The release's files with its PowerShell scripts signed, as the mode asks.
+export function signReleaseScripts(files, mode, { setup = signingSetup, sign = signScripts, log = console.log } = {}) {
+  const count = files.filter((file) => needsSignature(file.path)).length;
+  if (mode === "off" || !count) {
+    if (count) log(`Not signing ${count} PowerShell scripts (--no-sign).`);
+    return files;
+  }
+  const tools = setup();
+  if (tools.missing) {
+    if (mode === "required") throw new Error(`--sign: cannot sign the PowerShell scripts: ${tools.missing}.`);
+    log(`Warning: ${count} PowerShell scripts ship unsigned: ${tools.missing}. Pass --sign to require signatures.`);
+    return files;
+  }
+  const result = sign(files, tools, { cacheDirectory: signedScriptsCache });
+  log(`Signed ${result.signed} PowerShell scripts with Artifact Signing (${result.reused} signature${result.reused === 1 ? "" : "s"} reused from release/cache/signed).`);
+  return result.files;
+}
 
 // Release notes: every commit subject since the channel's previous release,
 // else the last commit's.
@@ -184,7 +214,7 @@ export function assertObsoleteFilesListed(listed = OBSOLETE_FILES, releases = CO
   if (shipped.length) throw new Error(`Remove these files from OBSOLETE_FILES in src/update/cleanup.js; this release ships them: ${shipped.join(", ")}`);
 }
 
-async function buildRelease(channel) {
+async function buildRelease(channel, signing) {
   assertCommittedTree();
   assertObsoleteFilesListed();
   // Release files carry no Electron; installs download the archive this
@@ -193,7 +223,7 @@ async function buildRelease(channel) {
   const privateKey = readPrivateKey();
   const stamp = releaseStamp();
   rmSync(outputDirectory, { recursive: true, force: true });
-  const files = releaseFiles();
+  const files = signReleaseScripts(releaseFiles(), signing);
   for (const file of files) {
     const path = join(outputDirectory, "objects", sha256(file.content));
     if (!existsSync(path)) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, file.content); }
@@ -249,7 +279,7 @@ export function uploadArgs(localPath, remoteUrl) {
 // reply 426); sending the same file again replaces it whole.
 const UPLOAD_ATTEMPTS = 3;
 
-function uploadFile(localPath, remoteUrl, credentials) {
+export function uploadFile(localPath, remoteUrl, credentials) {
   let failure = "";
   for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt += 1) {
     const result = spawnSync("curl", uploadArgs(localPath, remoteUrl),
@@ -261,11 +291,16 @@ function uploadFile(localPath, remoteUrl, credentials) {
   throw new Error(failure);
 }
 
-function upload(url, files) {
-  const user = process.env.EDITH_FTP_USER, password = process.env.EDITH_FTP_PASSWORD;
+// The upload account as a curl config line, for curl's stdin.
+export function uploadCredentials(env = process.env) {
+  const user = env.EDITH_FTP_USER, password = env.EDITH_FTP_PASSWORD;
   if (!user || !password) throw new Error("Set EDITH_FTP_USER and EDITH_FTP_PASSWORD for the upload account.");
+  return `user = "${curlQuoted(user)}:${curlQuoted(password)}"\n`;
+}
+
+function upload(url, files) {
+  const credentials = uploadCredentials();
   const base = url.endsWith("/") ? url : `${url}/`;
-  const credentials = `user = "${curlQuoted(user)}:${curlQuoted(password)}"\n`;
   for (const [index, file] of files.entries()) {
     console.log(`Uploading ${file} (${index + 1}/${files.length})...`);
     try { uploadFile(join(outputDirectory, ...file.split("/")), `${base}${file}`, credentials); }
@@ -276,7 +311,7 @@ function upload(url, files) {
 async function main() {
   const channel = argument("--channel") ?? "stable";
   if (!CHANNELS.includes(channel)) throw new Error("--channel must be stable or beta.");
-  const { manifest, uploads } = await buildRelease(channel);
+  const { manifest, uploads } = await buildRelease(channel, signingMode());
   const size = manifest.files.reduce((sum, [, , bytes]) => sum + bytes, 0);
   console.log(`Release ${manifest.version} (${manifest.commit}) on ${channel}: ${manifest.files.length} files, ${(size / 1_000_000).toFixed(1)} MB, signed.`);
   console.log(`New on the server: ${uploads.length} files (manifests last). Files in ${outputDirectory}.`);
