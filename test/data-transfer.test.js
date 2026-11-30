@@ -143,6 +143,25 @@ test("the desktop views: an export into a new dated folder, and an import previe
   write(join(home, ".edith", "memory", "local.md"), "mine\n");
   const preview = importPreviewForDesktop(first.folder, { home });
   assert.equal(preview.categories.find((category) => category.label === "Memories").conflict, true);
-  assert.match(preview.command, /^node ".*main\.js" import ".*Wingman export 2026-11-27" --replace$/);
+  assert.match(preview.command, /^node '.*main\.js' import '.*Wingman export 2026-11-27' --replace$/);
   assert.ok(preview.notMoved.length > 3);
+});
+
+// #405: the command is pasted into the user's shell, so a folder name must stay text.
+test("the import command quotes the folder for the user's shell, so a folder name never runs", async () => {
+  const { importPreviewForDesktop, shellArgument } = await import("../src/data-transfer.js");
+  assert.equal(shellArgument("C:\\x$(calc)`\"'y’", "win32"), "'C:\\x$(calc)`\"''y’’'");
+  assert.equal(shellArgument("/x/$(id)`id`\"'y", "linux"), "'/x/$(id)`id`\"'\\''y'");
+  const parent = fresh("hostile");
+  const folder = join(parent, "export$(touch PWNED)`touch PWNED2`'quoted'");
+  exportData(folder, { home: machineA() });
+  const windows = importPreviewForDesktop(folder, { home: fresh("f"), platform: "win32" }).command;
+  assert.ok(windows.endsWith(" import '" + folder.replace(/'/g, "''") + "'"), windows);
+  if (process.platform === "win32") return;
+  // Run what the user would paste, with "node" standing in as a function that prints its arguments.
+  const posix = importPreviewForDesktop(folder, { home: fresh("g"), platform: "linux" }).command;
+  const { execFileSync } = await import("node:child_process");
+  const out = execFileSync("bash", ["-c", `node() { printf '%s\\n' "$@"; }; ${posix}`], { cwd: parent, encoding: "utf8" });
+  assert.deepEqual(out.trim().split("\n").slice(1), ["import", folder]);
+  assert.ok(!existsSync(join(parent, "PWNED")) && !existsSync(join(parent, "PWNED2")));
 });

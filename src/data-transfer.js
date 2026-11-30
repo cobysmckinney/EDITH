@@ -17,6 +17,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { currentRelease } from "./update/release.js";
 import { installRoot } from "./update/versions.js";
+import { psQuote } from "./powershell-quote.js";
 import { listProcesses, recordedEdithProcesses, scannedEdithProcesses, runtimeCacheDirectory } from "./update/uninstall.js";
 
 export const MANIFEST_NAME = "edith-export.json";
@@ -281,15 +282,21 @@ export function exportForDesktop(parent, withKeys, { home = homedir(), now = new
     notMoved: manifest.not_moved };
 }
 
+// One argument of the command the user pastes into their shell: PowerShell on
+// Windows, a POSIX shell elsewhere. Single quotes, so a folder name such as
+// "export$(...)" stays text and never runs.
+const posixQuote = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
+export const shellArgument = (text, platform = process.platform) => (platform === "win32" ? psQuote(text) : posixQuote(text));
+
 // What importing a chosen export would do, and the command that does it
 // once Wingman is closed (import refuses while Wingman runs).
-export function importPreviewForDesktop(folder, { home = homedir() } = {}) {
+export function importPreviewForDesktop(folder, { home = homedir(), platform = process.platform } = {}) {
   const preview = previewImport(folder, { home });
   const main = join(installRoot(fileURLToPath(new URL("../", import.meta.url))), "src", "main.js");
   const replace = preview.categories.some((category) => category.conflict);
   return { folder: preview.folder, createdAt: preview.createdAt, edith: preview.edith, keysIncluded: preview.keysIncluded,
     categories: preview.categories.map(({ label, conflict }) => ({ label, conflict })),
-    command: `node "${main}" import "${preview.folder}"${replace ? " --replace" : ""}`, notMoved: [...NOT_MOVED] };
+    command: `node ${shellArgument(main, platform)} import ${shellArgument(preview.folder, platform)}${replace ? " --replace" : ""}`, notMoved: [...NOT_MOVED] };
 }
 
 export function runTransferCli(mode, args) {
