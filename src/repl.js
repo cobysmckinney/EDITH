@@ -1,8 +1,8 @@
 import { recordDiagnostic } from "./diagnostics.js";
 import { createInterface } from "node:readline";
 import { spawnSync } from "node:child_process";
-import { writeFileSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { extname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
@@ -37,6 +37,37 @@ export function editorCommand(env = process.env, platform = process.platform) {
   const words = [...value.matchAll(/"([^"]*)"|(\S+)/g)].map((match) => match[1] ?? match[2]);
   if (!words.length) return { command: platform === "win32" ? "notepad" : "vi", args: [] };
   return { command: words[0], args: words.slice(1) };
+}
+
+// The program and arguments that start an editor. Windows cannot start a
+// .cmd or .bat file (VS Code's `code` is code.cmd) without cmd.exe, so one is
+// run through cmd.exe with every word quoted. Inside quotes cmd.exe treats
+// & | < > ^ as text; only " and % stay special, so a word holding either is
+// refused rather than escaped.
+export function editorSpawn(command, args, platform = process.platform, env = process.env) {
+  const script = platform === "win32" ? windowsBatchFile(command, env) : null;
+  if (!script) return { file: command, args, options: {} };
+  const words = [script, ...args];
+  const unsafe = words.find((word) => /["%\r\n\0]/.test(word));
+  if (unsafe !== undefined) throw new Error(`Cannot pass ${JSON.stringify(unsafe)} to a .cmd or .bat editor safely. Set EDITOR to an .exe instead.`);
+  const line = words.map((word) => `"${word}"`).join(" ");
+  return { file: env.ComSpec || env.COMSPEC || "cmd.exe", args: ["/d", "/v:off", "/s", "/c", `"${line}"`], options: { windowsVerbatimArguments: true } };
+}
+
+// The .cmd or .bat file that `command` names, looked up the way Windows
+// does (PATH and PATHEXT), or null when it is not one.
+function windowsBatchFile(command, env) {
+  const named = extname(command);
+  const extensions = named ? [""] : (env.PATHEXT || env.Pathext || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  const folders = /[\\/]/.test(command) ? [""] : [process.cwd(), ...(env.PATH || env.Path || "").split(";").filter(Boolean)];
+  for (const folder of folders) {
+    for (const extension of extensions) {
+      const candidate = folder ? join(folder, command + extension) : command + extension;
+      if (!existsSync(candidate)) continue;
+      return /^\.(?:cmd|bat)$/i.test(extname(candidate)) ? candidate : null;
+    }
+  }
+  return null;
 }
 
 // How long a new approval prompt refuses y and a, so a key already on its way
@@ -670,7 +701,8 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     out(`Opening ${workspaceAgentsPath()} in ${command}. Save and close the editor, or close without saving to discard.`);
     screen?.suspend();
     try {
-      const result = spawnSync(command, [...args, tmpPath], { stdio: "inherit" });
+      const launch = editorSpawn(command, [...args, tmpPath]);
+      const result = spawnSync(launch.file, launch.args, { stdio: "inherit", ...launch.options });
       if (result.error) throw result.error;
       if (result.status !== 0) throw new Error(`Editor exited with status ${result.status}.`);
       return true;

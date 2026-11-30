@@ -21,6 +21,8 @@ function pdfSettings({ size = "Letter", landscape = false, marginMm = null } = {
 export async function printHtmlToPdf(artifacts, html, options, { signal, timeoutMs = PRINT_TIMEOUT_MS } = {}) {
   signal?.throwIfAborted();
   await artifacts.ready;
+  // Stopped while the session got ready: the abort listener below would not hear it.
+  signal?.throwIfAborted();
   const published = artifacts.publish({ body: html, type: "text/html; charset=utf-8", csp: HTML_ARTIFACT_CSP }, "print.html");
   const window = new BrowserWindow({ show: false, width: 1100, height: 1400, skipTaskbar: true, title: "Wingman PDF",
     webPreferences: artifactWebPreferences(artifacts.session, { backgroundThrottling: false }) });

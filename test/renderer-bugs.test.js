@@ -111,10 +111,35 @@ test("link text that names the site it opens, or no site at all, is an ordinary 
     ["notes.md", "https://git.example/project/notes.md"],
     ["Node.js", "https://nodejs.example/"],
     ["v1.2", "https://example.com/releases/1.2"],
-    ["Ask example.com about it", "https://other.example/"],
+    ["Log in at paypal.com.", "https://www.paypal.com/signin"],
+    ["e.g. the docs", "https://example.com/docs"],
   ]) assert.equal(namesAnotherSite(label, href), false, `${label} -> ${href}`);
   assert.equal(siteNamedBy("https://Accounts.Example.com/login"), "accounts.example.com");
   assert.equal(siteNamedBy("plain words"), "");
+});
+
+test("an address in link text is found through punctuation, emphasis and other words (#400)", () => {
+  for (const label of [
+    "paypal.com.", "paypal.com,", "paypal.com!", "(paypal.com)", "**paypal.com**", "_www.paypal.com_",
+    "Log in at paypal.com", "Ask paypal.com about it", "Sign in: https://paypal.com/login.",
+  ]) assert.equal(namesAnotherSite(label, "https://evil.example/"), true, label);
+  assert.equal(namesAnotherSite("paypal.com or evil.example", "https://evil.example/"), true, "any other site named counts");
+  assert.equal(siteNamedBy("Log in at **PayPal.com**!"), "paypal.com");
+  assert.equal(fullRender("[Log in at paypal.com.](https://evil.example/)"),
+    '<div><p>Log in at paypal.com. (<a href="https://evil.example/" rel="noopener noreferrer" title="Opens evil.example">https://evil.example/</a>)</p></div>');
+});
+
+test("a long line that is almost a table separator is checked in linear time (#401)", () => {
+  const started = performance.now();
+  const html = fullRender(`| a |\n${" ".repeat(40_000)}x`);
+  assert.ok(performance.now() - started < 500, "no quadratic backtracking");
+  assert.ok(!html.includes("<table>"));
+  for (const separator of ["|---|", " | :--- | ---: | ", "---|:---:", "|\t---\t|"]) {
+    assert.ok(fullRender(`| A | B |\n${separator}`).includes("<table>"), JSON.stringify(separator));
+  }
+  for (const separator of ["|", "||", "| -- |", "|---||---|", "| --- | x |", ""]) {
+    assert.ok(!fullRender(`| A | B |\n${separator}`).includes("<table>"), JSON.stringify(separator));
+  }
 });
 
 // --- Chat store ---------------------------------------------------------------
@@ -396,4 +421,86 @@ test("Wingman does not take keyboard focus from someone who is typing", async ()
   assert.equal(policy.lastTypedAt(), before);
   policy.noteKey({ key: "a", target: field("TEXTAREA") }, NOW);
   assert.equal(policy.lastTypedAt(), NOW);
+});
+
+// --- Focus, side panels, stale loads, the command menu (renderer audit) ----------
+
+const rendererSource = async (name) => (await import("node:fs")).readFileSync(new URL(`../src/desktop/renderer/${name}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+
+test("every prompt card takes focus by the typing rule, never straight to its field", async () => {
+  const cards = await rendererSource("ApprovalCard.jsx");
+  // Each card asks usePromptFocus (focus-policy.js) where focus goes.
+  assert.doesNotMatch(cards, /first\.current\?\.focus\(\)/, "no card focuses its first field by itself");
+  for (const card of ["CredentialCard", "ApprovalCard", "AskCard", "QuestionCard", "PlanCard"]) {
+    const body = cards.slice(cards.indexOf(`function ${card}(`)).split(/\n(?:export )?function /)[0];
+    assert.match(body, /usePromptFocus\(prompt\.id, cardRef, /, card);
+    assert.match(body, /<section id="prompt" ref=\{cardRef\} tabIndex=\{-1\}/, `${card}: the card can hold focus`);
+  }
+  // A choice answers nothing for a moment after the question appears.
+  assert.equal(cards.match(/if \(armed\) onAnswer\(String\(item\.key\)\)/g)?.length, 2);
+});
+
+test("a chat hidden behind an artifact that waits on the user is named there, and showing it uncovers it", async () => {
+  const app = await rendererSource("App.jsx");
+  const artifactPanel = await rendererSource("ArtifactPanel.jsx");
+  const browserPanel = await rendererSource("BrowserPanel.jsx");
+  const element = (name) => app.slice(app.indexOf(`<${name} `), app.indexOf("/>}", app.indexOf(`<${name} `)));
+  for (const name of ["ArtifactPanel", "BrowserPanel"]) assert.match(element(name), /waiting=\{hiddenRequest\} onShowChat=\{select\}/, name);
+  for (const panel of [artifactPanel, browserPanel]) assert.match(panel, /<WaitingBar waiting=\{waiting\} onShowChat=\{onShowChat\} \/>/);
+  // Selecting a chat makes room for it whether the browser or its artifact has the pane.
+  assert.match(app, /openPage\('chat', chatId\);/);
+  assert.match(app, /browser\.showMain\(collapsedRef\.current, artifactOpen\)/);
+  assert.match(app, /if \(artifactOpen && !next\.open\) artifactsRef\.current\.closeArtifact\(chatId\);/);
+  // What showMain decides for an artifact alone (the browser closed): it is
+  // the side pane panelShowingMain moves beside the chat, or closes.
+  assert.deepEqual(panelShowingMain({ open: true, wide: true }, 1600, false), { open: true, wide: false, collapseSidebar: false });
+  assert.equal(panelShowingMain({ open: true, wide: true }, 400, false).open, false);
+});
+
+test("a loader shows only the newest request's reply", async () => {
+  const { latestOnly } = await import("../src/desktop/renderer/latest-only.js");
+  const requests = latestOnly();
+  const first = requests.start();
+  assert.equal(first(), true);
+  const second = requests.start();
+  assert.equal(first(), false, "the previous chat's figures, arriving last, are dropped");
+  assert.equal(second(), true);
+  const ui = await rendererSource("ui.jsx");
+  assert.match(ui, /const newest = requests\.current\.start\(\);/);
+  assert.match(ui, /data => \{ if \(newest\(\)\) setState/);
+  assert.match(ui, /error => \{ if \(newest\(\)\) setState/);
+});
+
+test("starting a new task from the continuing chip reports a failure", async () => {
+  const chatView = await rendererSource("ChatView.jsx");
+  assert.match(chatView, /actions\.submit\(chat\.id, '\/task new', \[\]\)\.catch\(actions\.report\)/);
+});
+
+test("Enter sends a command typed in full that needs no argument", async () => {
+  const { sendsAsTyped, commandSuggestions } = await import("../src/desktop/renderer/composer-input.js");
+  const commands = [
+    { command: "/stop", description: "Stop the running task", usage: "" },
+    { command: "/btw", description: "Ask a side question", usage: "<question>" },
+    { command: "/model", description: "Show or change the active model", usage: "[model-id]" },
+    { command: "/models", description: "Browse available models", usage: "[filter]" },
+  ];
+  const first = (text) => commandSuggestions(text, commands, false)[0];
+  assert.equal(sendsAsTyped("/stop", first("/stop")), true);
+  assert.equal(sendsAsTyped("/model", first("/model")), true, "an optional argument may be left out");
+  assert.equal(sendsAsTyped("/btw", first("/btw")), false, "a required argument: Enter fills the command in");
+  assert.equal(sendsAsTyped("/sto", first("/sto")), false, "half typed: Enter completes it");
+  assert.equal(sendsAsTyped("/mod", commandSuggestions("/mod", commands, false)[1]), false);
+  assert.equal(sendsAsTyped("/stop", undefined), false);
+  const composer = await rendererSource("Composer.jsx");
+  assert.match(composer, /if \(suggestions\.length && !sendsAsTyped\(text, suggestions\[selected\]\)\) choose\(selected\);/);
+});
+
+test("a chat's context menu closes on any press outside it and on Escape", async () => {
+  const sidebar = await rendererSource("Sidebar.jsx");
+  const item = sidebar.slice(sidebar.indexOf("const ChatItem = memo("), sidebar.indexOf("// Whether a folding group is open"));
+  assert.match(item, /useDismiss\(menu, menuRef, \(\) => setMenu\(false\), \{ escape: true \}\);/);
+  assert.match(item, /<div ref=\{menuRef\} className="chat-menu"/);
+  assert.doesNotMatch(item, /addEventListener\('click'/, "a left click only, which left other menus open");
+  const ui = await rendererSource("ui.jsx");
+  assert.match(ui, /document\.addEventListener\('contextmenu', outside, true\);/);
 });

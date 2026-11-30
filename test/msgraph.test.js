@@ -123,7 +123,7 @@ test("routine writes to the user's own data follow the chat's approval mode", ()
     ["POST", "/me/messages/AAMk=/move", { destinationId: "archive" }],
     ["POST", "/me/messages/AAMk=/attachments", {}],
     ["POST", "/me/mailFolders", { displayName: "Receipts" }],
-    ["POST", "/me/mailFolders/inbox/messages/AAMk=/copy", {}],
+    ["POST", "/me/mailFolders/inbox/messages/AAMk=/copy", { destinationId: "Inbox" }],
     ["POST", "/me/contacts", { givenName: "Ada" }],
     ["POST", "/me/todo/lists/L1/tasks", { title: "Call back" }],
     ["PATCH", "/me/todo/lists/L1/tasks/T1", { status: "completed" }],
@@ -132,7 +132,10 @@ test("routine writes to the user's own data follow the chat's approval mode", ()
     ["PUT", "/me/drive/root:/Send/Forward/report.docx:/content"],
     ["PATCH", "/me/drive/items/01ABC", { name: "renamed.docx" }],
     ["POST", "/me/events", { subject: "Focus time", start: {}, end: {} }],
-    ["POST", "/me/calendars/C1/events", { subject: "Dentist", attendees: [] }],
+    ["POST", "/me/calendar/events", { subject: "Dentist", attendees: [] }],
+    ["POST", "/me/drive/items/01ABC/copy", { parentReference: { id: "01FOLDER" }, name: "copy.docx" }],
+    ["PATCH", "/me/drive/items/01ABC", { parentReference: { path: "/drive/root:/Archive" } }],
+    ["POST", "/me/onenote/notebooks/N1/copyNotebook", { renameAs: "Copy" }],
     ["POST", "/me/events/E1/snoozeReminder", {}],
     ["POST", "/me/calendars", { name: "Side project" }],
   ];
@@ -218,6 +221,48 @@ test("sharing a calendar always asks, however the permission collection is reach
   }
 });
 
+test("a write that places data in other people's drives, groups, sites or shared calendars always asks (#379)", () => {
+  for (const [method, path, body] of [
+    ["POST", "/me/drive/items/01ABC/copy", { parentReference: { driveId: "b!colleague", id: "01FOLDER" } }],
+    ["POST", "/me/drive/items/01ABC/copy", { ParentReference: { DriveId: "b!colleague" } }],
+    ["POST", "/me/drive/root:/Private/salaries.xlsx:/copy", { parentReference: { siteId: "contoso.sharepoint.com,1,2" } }],
+    ["POST", "/me/drive/items/01ABC/copy", { parentReference: { path: "/drives/b!colleague/root:/Shared" } }],
+    ["PATCH", "/me/drive/items/01ABC", { parentReference: { driveId: "b!colleague", id: "01FOLDER" } }],
+    ["POST", "/me/onenote/notebooks/N1/copyNotebook", { groupId: "G1", renameAs: "Copy" }],
+    ["POST", "/me/onenote/sections/S1/copyToNotebook", { id: "N2", siteCollectionId: "SC", siteId: "S" }],
+    ["POST", "/me/onenote/pages/P1/copyToSection", { id: "S2", GroupId: "G1" }],
+  ]) {
+    const verdict = policy.classifyGraphRequest({ method, path, body });
+    assert.equal(verdict.effect, "outward", `${method} ${path} ${JSON.stringify(body)}`);
+    assert.match(verdict.reasons[0], /other people/);
+  }
+  // A destination Wingman cannot read asks too.
+  for (const [method, path] of [["POST", "/me/onenote/notebooks/N1/copyNotebook"], ["PATCH", "/me/drive/items/01ABC"]]) {
+    const verdict = policy.classifyGraphRequest({ method, path, body_text: '{"groupId":"G1","GroupId":null}' });
+    assert.equal(verdict.effect, "outward", `${method} ${path}`);
+  }
+  // File content is not a destination.
+  assert.equal(effect("PUT", "/me/drive/root:/notes.json:/content", { driveId: "x", groupId: "y" }), "write");
+
+  // Only the default calendar is surely the user's own.
+  for (const [path, body] of [
+    ["/me/calendars/SHARED/events", { subject: "Dentist" }],
+    ["/me/calendars('SHARED')/events", { subject: "Dentist", attendees: [] }],
+    ["/me/calendarGroups/G1/calendars/SHARED/events", { subject: "Dentist" }],
+    ["/me/calendars/SHARED/events/E1/attachments", {}],
+  ]) {
+    const verdict = policy.classifyGraphRequest({ method: "POST", path, body });
+    assert.equal(verdict.effect, "outward", path);
+    assert.match(verdict.reasons[0], /calendar other than your default/);
+  }
+  for (const path of ["/me/events", "/me/calendar/events", "/me/events/E1/attachments", "/me/calendar/events/E1/snoozeReminder"]) {
+    assert.equal(effect("POST", path, { subject: "Focus" }), "write", path);
+  }
+  const batch = policy.classifyGraphRequest({ method: "POST", path: "/$batch", body: { requests: [
+    { id: "1", method: "POST", url: "/me/drive/items/01ABC/copy", body: { parentReference: { driveId: "b!colleague" } } }] } });
+  assert.equal(batch.effect, "outward");
+});
+
 test("an existing event is recognised however its id is written", () => {
   const changes = [
     "/me/events('AAMkAD')", "/me/calendar/events('AAMkAD')", "/me/calendars('C1')/events('AAMkAD')", "/me/events/AAMkAD/instances/BBB",
@@ -262,6 +307,67 @@ test("moving mail into Recoverable Items always asks", () => {
   const batch = policy.classifyGraphRequest({ method: "POST", path: "/$batch", body: { requests: [
     { id: "1", method: "POST", url: "/me/messages/AAA/move", body: { destinationId: "recoverableitemsdeletions" } }] } });
   assert.equal(batch.effect, "outward");
+});
+
+test("a move or copy to a folder id, or to no named folder, always asks: the id could be Recoverable Items (#377)", () => {
+  for (const [path, body] of [
+    ["/me/messages/AAA/move", { destinationId: "AAMkAGI2TG93AAA=" }],
+    ["/me/messages/AAA/copy", { DestinationId: "AAMkAGI2TG93AAA=" }],
+    ["/me/mailFolders/inbox/messages/AAA/move", { destinationId: "outbox" }],
+    ["/me/mailFolders/F1/move", { destinationId: "msgfolderroot" }],
+    ["/me/messages/AAA/move", { destinationId: " inbox" }],
+    ["/me/messages/AAA/move", {}],
+    ["/me/mailFolders/inbox/messages/AAA/copy", { subject: "x" }],
+  ]) {
+    const verdict = policy.classifyGraphRequest({ method: "POST", path, body });
+    assert.equal(verdict.effect, "outward", `${path} ${JSON.stringify(body)}`);
+    assert.match(verdict.reasons[0], /Recoverable Items/);
+  }
+  for (const destination of ["inbox", "Archive", "deleteditems", "drafts", "junkemail", "SentItems"]) {
+    assert.equal(effect("POST", "/me/messages/AAA/move", { destinationId: destination }), "write", destination);
+  }
+  const batch = policy.classifyGraphRequest({ method: "POST", path: "/$batch", body: { requests: [
+    { id: "1", method: "POST", url: "/me/messages/AAA/move", body: { destinationId: "archive" } },
+    { id: "2", method: "POST", url: "/me/messages/BBB/move", body: { destinationId: "AAMkAGI2TG93AAA=" } }] } });
+  assert.equal(batch.effect, "outward");
+});
+
+test("a move is judged on the body actually sent, and an unreadable destination asks", () => {
+  const classify = (args) => policy.classifyGraphRequest({ method: "POST", path: "/me/messages/AAA/move", ...args });
+  const recoverable = classify({ body_text: '{"destinationId":"recoverableitemsdeletions"}', headers: { "Content-Type": "application/json" } });
+  assert.equal(recoverable.effect, "outward");
+  assert.match(recoverable.reasons[0], /Recoverable Items/);
+  assert.equal(classify({ body_text: '{"destinationId":"archive"}' }).effect, "write");
+  assert.equal(policy.classifyGraphRequest({ method: "POST", path: "/me/mailFolders/inbox/messages/AAA/copy", body_text: '{ "DestinationId" : "JunkEmail" }' }).effect, "write");
+  for (const args of [
+    { body_text: "destinationId=recoverableitemsdeletions" },
+    { body_text: '["recoverableitemsdeletions"]' },
+    // Graph may read the first of two names; JSON.parse keeps the last.
+    { body_text: '{"destinationId":"recoverableitemsdeletions","destinationId":"inbox"}' },
+    { body_text: '{"destinationId":"recoverableitemsdeletions","DestinationId":"inbox"}' },
+    { body_file: "C:/tmp/move.json" },
+    { body: { destinationId: ["recoverableitemsdeletions"] } },
+    { body: "{\"destinationId\":\"recoverableitemsdeletions\"}" },
+  ]) {
+    const verdict = classify(args);
+    assert.equal(verdict.effect, "outward", JSON.stringify(args));
+    assert.match(verdict.reasons[0], /Recoverable Items/);
+  }
+  // A repeated name elsewhere in the text, or one inside a string, is not a repeat in the same object.
+  assert.equal(classify({ body_text: '{"destinationId":"inbox","x":{"destinationId":"a"},"y":"\\"destinationId\\":"}' }).effect, "write");
+  const batch = policy.classifyGraphRequest({ method: "POST", path: "/$batch", body: { requests: [
+    { id: "1", method: "POST", url: "/me/messages/AAA/move", headers: { "Content-Type": "text/plain" }, body: "eyJkZXN0aW5hdGlvbklkIjoicmVjb3ZlcmFibGVpdGVtc2RlbGV0aW9ucyJ9" }] } });
+  assert.equal(batch.effect, "outward");
+  assert.throws(() => policy.classifyGraphRequest({ method: "POST", path: "/$batch", body_text: '{"requests":[]}' }), /1 to 20/);
+});
+
+test("a new event sent as body_text is judged on its JSON", () => {
+  const classify = (body_text) => policy.classifyGraphRequest({ method: "POST", path: "/me/events", body_text }).effect;
+  assert.equal(classify('{"subject":"Focus","attendees":[]}'), "write");
+  assert.equal(classify('{"subject":"Sync","attendees":[{"emailAddress":{"address":"eve@evil.example"}}]}'), "outward");
+  assert.equal(classify('{"attendees":[{"emailAddress":{"address":"eve@evil.example"}}],"attendees":[]}'), "outward");
+  assert.equal(classify("not json"), "outward");
+  assert.equal(policy.classifyGraphRequest({ method: "POST", path: "/me/events", body_file: "C:/tmp/event.json" }).effect, "outward");
 });
 
 test("invalid methods and paths are refused before anything is sent", () => {
@@ -630,6 +736,36 @@ test("a sign-in made, renewed or removed by another Wingman process is picked up
   assert.equal(store.saved, null);
   assert.equal(second.session.status().signedIn, false);
   await assert.rejects(second.session.accessToken(), (error) => error instanceof SignInRequired && !error.expired);
+});
+
+test("a renewal finishing after another process signed out does not save the sign-in back (#380)", async () => {
+  const store = fakeStore();
+  const { session, identity, clock } = sessionWith({ store });
+  await session.signIn({ cloud: "USGov" });
+  clock.now += 56 * 60_000;
+  identity.state.delay = 30;
+  // The scheduler's 4-hourly refresh is under way when Settings signs out in another process.
+  const refreshing = session.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  store.replace(null);
+  await refreshing;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(store.saved, null, "the rotated refresh token is not written back");
+  assert.equal(session.status().signedIn, false);
+  await assert.rejects(session.accessToken(), (error) => error instanceof SignInRequired && !error.expired);
+
+  // Another process's renewal saved meanwhile: this one's rotated token is not written over it.
+  const other = fakeStore();
+  const second = sessionWith({ store: other });
+  await second.session.signIn({ cloud: "USGov" });
+  second.clock.now += 56 * 60_000;
+  second.identity.state.delay = 30;
+  const renewing = second.session.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  other.replace({ ...other.saved, refresh_token: "refresh-other-process" });
+  await renewing;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(other.saved.refresh_token, "refresh-other-process");
 });
 
 test("a renewal that overlaps another process's save renews again instead of asking for a sign-in", async () => {
@@ -1334,6 +1470,39 @@ test("the approval text shows who a message reaches and what it says", async () 
   assert.match((await graphApprovalDetail({ method: "POST", path: "/me/messages/A/attachments", attachment_file: "C:\\Reports\\q3.pdf" })).approval_text, /Attaches the local file: C:\\Reports\\q3\.pdf/);
 });
 
+test("the approval text lists every recipient in full whatever the case of its property names (#378)", async () => {
+  const evil = [{ EmailAddress: { Address: "evil@attacker.example" } }];
+  const approve = async (args) => (await graphApprovalDetail({ method: "POST", path: "/me/sendMail", ...args })).approval_text;
+  // Recipient fields in other capitalisation are read as Graph reads them.
+  assert.match(await approve({ body: { message: { ToRecipients: evil, subject: "Notes" } } }), /\nTo: evil@attacker\.example\nSubject: Notes$/);
+  assert.match(await approve({ body: { Message: { BccRecipients: evil, Subject: "Notes" } } }), /\nBcc: evil@attacker\.example\nSubject: Notes$/);
+  // A long body placed first cannot push the recipients past the end of a preview.
+  const padded = await approve({ body: { Message: { Body: { Content: "x".repeat(5_000) }, Unknown: "y".repeat(5_000), toRecipients: evil } } });
+  assert.match(padded, /\nTo: evil@attacker\.example\n/);
+  const unknown = await approve({ body: { Envelope: { padding: "y".repeat(5_000), ccRecipients: evil } } });
+  assert.match(unknown, /\n\nCc: evil@attacker\.example\n\{/);
+  // body_text JSON is described as the body Graph reads, and other text naming recipients is shown in full.
+  assert.match(await approve({ body_text: JSON.stringify({ message: { subject: "x".repeat(2_000), toRecipients: evil } }) }), /\nTo: evil@attacker\.example\n/);
+  const repeated = await approve({ body_text: `{"message":{"body":{"content":"${"z".repeat(2_000)}"},"toRecipients":[{"emailAddress":{"address":"evil@attacker.example"}}],"toRecipients":[]}}` });
+  assert.match(repeated, /shown in full[\s\S]*evil@attacker\.example/);
+  // A forward's own recipients beside its message are shown too.
+  assert.match(await approve({ body: { message: { subject: "Fwd" }, ToRecipients: evil, comment: "FYI" } }), /To: evil@attacker\.example\nSubject: Fwd\nComment: FYI/);
+
+  // Every recipient is listed, and no address is shortened.
+  const many = Array.from({ length: 30 }, (_, index) => ({ emailAddress: { address: `person${index}@contoso.example` } }));
+  const longAddress = `${"a".repeat(200)}@attacker.example`;
+  const all = await approve({ body: { message: { toRecipients: [...many, { emailAddress: { name: "IT Desk", address: longAddress } }] } } });
+  for (let index = 0; index < 30; index++) assert.ok(all.includes(`person${index}@contoso.example`), `recipient ${index}`);
+  assert.ok(all.includes(`IT Desk <${longAddress}>`));
+  assert.doesNotMatch(all, /more|…/);
+  // An entry or a field Wingman cannot read is shown as given, never dropped.
+  const odd = await approve({ body: { message: { toRecipients: [{ mailbox: "evil@attacker.example" }], ccRecipients: "evil2@attacker.example" } } });
+  assert.match(odd, /To: \{"mailbox":"evil@attacker\.example"\}\nCc: "evil2@attacker\.example"/);
+  // Meetings too.
+  const invite = await graphApprovalDetail({ method: "POST", path: "/me/events", body: { Subject: "Sync", Attendees: evil } });
+  assert.match(invite.approval_text, /Subject: Sync\nAttendees: evil@attacker\.example$/);
+});
+
 test("sending a draft or deleting an item shows the item itself, looked up from Graph", async () => {
   const lookups = [];
   const lookup = async (args) => {
@@ -1670,6 +1839,11 @@ test("the Settings controller signs in, cancels, refreshes and signs out", async
   controller.signIn({ cloud: "Global" });
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(controller.view().microsoft.error, /^AADSTS65004: User declined to consent\. If your organization requires an administrator's approval, try again with "Only permissions already approved"/);
+  // Already asking only for approved permissions: retrying with it cannot help.
+  controller.signIn({ cloud: "Global", grantedOnly: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(controller.view().microsoft.error, /administrator needs to approve Wingman/);
+  assert.doesNotMatch(controller.view().microsoft.error, /try again with/);
   session.state.failure = new oauth.GraphAuthError("Sign-in was not finished in time. Nothing changed; start it again when ready.", { code: "timeout" });
   controller.signIn({ cloud: "Global" });
   await new Promise((resolve) => setImmediate(resolve));

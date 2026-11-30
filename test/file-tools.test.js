@@ -564,6 +564,19 @@ test("move_path allows a case-only rename of the same file", { skip: !windows &&
   assert.match(movePathTool({ source: other, destination }).error, /already exists/);
 });
 
+// #406: a dangling link at the destination is still something there.
+test("move_path refuses a destination that is a broken symlink", () => {
+  const source = file("keep-me.txt", "data");
+  const destination = join(workspace, "dangling-link.txt");
+  // A file symlink needs Developer Mode or elevation on Windows.
+  try { fs.symlinkSync(join(workspace, "no-such-target.txt"), destination); } catch { return; }
+  const result = movePathTool({ source, destination });
+  assert.match(result.error ?? "", /already exists/, JSON.stringify(result));
+  assert.equal(readFileSync(source, "utf8"), "data");
+  assert.ok(fs.lstatSync(destination).isSymbolicLink());
+  rmSync(destination);
+});
+
 test("move_path falls back to copy and delete across volumes", (t) => {
   const source = join(workspace, "cross-src");
   mkdirSync(join(source, "nested"), { recursive: true });
@@ -630,4 +643,41 @@ test("missing search roots and large paged reads report explicit limits", () => 
     writeFileSync(huge, "x"); truncateSync(huge, 33_000_000);
     assert.match(readFileTool({ filename: huge, max_lines: 1 }).error, /32 MB/);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a link inside Wingman's folder is protected wherever it points, and workspace links still work", (t) => {
+  const dotfiles = join(fixture, "dotfiles");
+  mkdirSync(dotfiles, { recursive: true });
+  writeFileSync(join(dotfiles, "linked.md"), "skill");
+  writeFileSync(join(dotfiles, "inside.md"), "skill");
+  const skills = join(CONFIG_DIR, "skills");
+  mkdirSync(skills, { recursive: true });
+  // A junction needs no rights on Windows; elsewhere it is a symlink.
+  const linkedFolder = join(skills, "shared");
+  fs.symlinkSync(dotfiles, linkedFolder, "junction");
+  t.after(() => rmSync(linkedFolder, { force: true }));
+  const throughFolder = join(linkedFolder, "inside.md");
+  assert.match(deletePathTool({ path: throughFolder }).error, /user-managed/);
+  assert.match(deletePathTool({ path: linkedFolder }).error, /user-managed/);
+  assert.match(movePathTool({ source: linkedFolder, destination: join(workspace, "moved") }).error, /user-managed/);
+  assert.match(editFileTool({ path: throughFolder, old_str: "skill", new_str: "changed" }).error, /user-managed/);
+  assert.equal(readFileSync(join(dotfiles, "inside.md"), "utf8"), "skill");
+  assert.ok(existsSync(linkedFolder));
+
+  const workspaceLink = join(workspace, "dotfiles-link");
+  fs.symlinkSync(dotfiles, workspaceLink, "junction");
+  t.after(() => rmSync(workspaceLink, { force: true }));
+  assert.equal(editFileTool({ path: join(workspaceLink, "linked.md"), old_str: "skill", new_str: "edited" }).error, undefined, "a workspace link to an ordinary folder");
+  assert.equal(readFileSync(join(dotfiles, "linked.md"), "utf8"), "edited");
+
+  // A file symlink needs Developer Mode or elevation on Windows.
+  const linkedFile = join(skills, "linked.md");
+  try { fs.symlinkSync(join(dotfiles, "linked.md"), linkedFile); } catch { return; }
+  t.after(() => rmSync(linkedFile, { force: true }));
+  assert.match(deletePathTool({ path: linkedFile }).error, /user-managed/);
+  assert.match(editFileTool({ path: linkedFile, old_str: "edited", new_str: "changed" }).error, /user-managed/);
+  const workspaceFile = join(workspace, "linked-file.md");
+  fs.symlinkSync(join(dotfiles, "linked.md"), workspaceFile);
+  assert.equal(deletePathTool({ path: workspaceFile }).action, "file_deleted", "a workspace file link is deleted like any file");
+  assert.ok(existsSync(join(dotfiles, "linked.md")));
 });

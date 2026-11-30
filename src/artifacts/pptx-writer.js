@@ -9,6 +9,7 @@
 // caller read (never fetched), and nothing in a slide can link outside it.
 import PptxGenJS from "pptxgenjs";
 import { repackWithoutFolders } from "./package.js";
+import { unsupportedCharacter } from "../documents/xml.js";
 
 export const PPTX_LIMITS = Object.freeze({
   slides: 100, bullets: 40, columns: 3, titleChars: 300, textChars: 6_000, bulletChars: 1_000, notesChars: 8_000,
@@ -33,6 +34,9 @@ function textOf(value, limit, where, { required = false } = {}) {
   if (value === undefined || value === null || value === "") { if (required) invalid(`${where} is required.`); return ""; }
   if (typeof value !== "string" && typeof value !== "number") invalid(`${where} must be text.`);
   const text = clean(value).trim();
+  // As write_document does: a character XML cannot hold (U+FFFE, U+FFFF, an unpaired surrogate) is refused, not written.
+  const bad = unsupportedCharacter(text);
+  if (bad) invalid(`${where} contains ${bad}, a character a presentation cannot hold.`);
   if (text.length > limit) invalid(`${where} is at most ${limit.toLocaleString("en-US")} characters (it has ${text.length.toLocaleString("en-US")}).`);
   return text;
 }

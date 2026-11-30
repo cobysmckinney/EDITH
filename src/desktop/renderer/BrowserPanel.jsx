@@ -132,6 +132,16 @@ function Downloads({ downloads, onError }) {
   </div>;
 }
 
+// A chat hidden behind a side pane (the browser or an artifact) waits on
+// the user. waiting: { chatId, text } or null.
+export function WaitingBar({ waiting, onShowChat }) {
+  if (!waiting) return null;
+  return <div className="browser-waiting-bar" role="alert">
+    <span>{waiting.text}</span>
+    <button type="button" className="primary-button small-button" onClick={() => onShowChat(waiting.chatId)}>Show the chat</button>
+  </div>;
+}
+
 // solo: the browser has the whole pane (the chat is hidden behind it).
 // waiting: { chatId, text } while a chat hidden that way waits on the user;
 // onShowChat(chatId) brings that chat back into view.
@@ -163,10 +173,7 @@ export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, waiting
       <p>Sign-ins are kept in Wingman's own browser profile on this computer. Wingman works in these tabs with you: the model sees a page's content when Wingman reads that page, and is never given your cookies or what a password field holds.</p>
       <ConfirmButton confirmLabel="Sign out of every site?" onConfirm={() => api.browser.clearData().then(() => setMore(false), onError)}>Clear browsing data</ConfirmButton>
     </div>}
-    {waiting && <div className="browser-waiting-bar" role="alert">
-      <span>{waiting.text}</span>
-      <button type="button" className="primary-button small-button" onClick={() => onShowChat(waiting.chatId)}>Show the chat</button>
-    </div>}
+    <WaitingBar waiting={waiting} onShowChat={onShowChat} />
     {tab?.dialog && <PageDialog key={`${tab.id}:${tab.dialog.message}`} tab={tab} onError={onError} />}
     {tab?.certificate && <CertificatePrompt key={`${tab.id}:${tab.certificate.id}`} tab={tab} onError={onError} />}
     {tab?.handoff && <Handoff key={tab.id} tab={tab} onError={onError} />}

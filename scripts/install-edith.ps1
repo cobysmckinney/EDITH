@@ -206,6 +206,70 @@ function Test-Elevated {
   return [bool]((whoami /groups) -match 'S-1-16-12288')
 }
 
+# -AllUsers: every user's shortcut runs node.exe and this folder's code as
+# whoever opens it, so nobody but administrators may be able to change them
+# (#382). The folders' security descriptors (SDDL) name principals by SID,
+# in any language and in Constrained Language Mode. Administrators, SYSTEM,
+# TrustedInstaller and the administrator running setup may write; CREATOR
+# OWNER and OWNER RIGHTS stand for a file's creator or owner, who must be
+# one of them (the owner is checked too).
+$AdminSids = @('BA', 'S-1-5-32-544', 'SY', 'S-1-5-18', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', 'CO', 'S-1-3-0', 'OW', 'S-1-3-4')
+# Rights that change a folder or what is in it: WriteData, AppendData,
+# DeleteChild, Delete, WriteDAC, WriteOwner, GenericAll, GenericWrite.
+$WriteRightMask = 0x500D0046
+$WriteRightCodes = @('FA', 'FW', 'GA', 'GW', 'DC', 'LC', 'DT', 'SD', 'WD', 'WO')
+$SidNames = @{ BU = 'Users'; AU = 'Authenticated Users'; WD = 'Everyone'; IU = 'INTERACTIVE'; DU = 'Domain Users'; BG = 'Guests' }
+
+function Get-CurrentUserSid {
+  $line = "$(whoami /user /fo csv /nh)"
+  if ($line -match '(S-1-[0-9-]+)') { return $Matches[1] }
+  return $null
+}
+
+function Test-WriteRights([string]$Rights) {
+  if ($Rights -match '^0x[0-9a-fA-F]+$') { return (([long]$Rights) -band $WriteRightMask) -ne 0 }
+  for ($i = 0; $i + 1 -lt $Rights.Length; $i += 2) {
+    if ($WriteRightCodes -contains $Rights.Substring($i, 2)) { return $true }
+  }
+  return $false
+}
+
+# Who other than administrators owns the folder or may write to it (or to
+# what it holds, through rights its files inherit): SIDs, or names for the
+# common groups.
+function Get-OtherWriters([string]$Folder, [string[]]$Allowed) {
+  $sddl = "$((Get-Acl -LiteralPath $Folder).Sddl)"
+  $others = @()
+  if ($sddl -match '^O:([A-Z]{2}|S-1-[0-9-]+)' -and $Allowed -notcontains $Matches[1]) { $others += $Matches[1] }
+  # A missing DACL lets everyone do everything.
+  if ($sddl -match 'D:[A-Z]*NO_ACCESS_CONTROL') { $others += 'WD' }
+  $dacl = if ($sddl -match 'D:[^(]*(\(.*)$') { $Matches[1] } else { '' }
+  foreach ($match in ($dacl | Select-String -Pattern '\(([^)]*)\)' -AllMatches).Matches) {
+    $fields = $match.Groups[1].Value -split ';'
+    if ($fields.Count -lt 6 -or @('A', 'XA') -notcontains $fields[0]) { continue }
+    if ($Allowed -notcontains $fields[5] -and (Test-WriteRights $fields[2])) { $others += $fields[5] }
+  }
+  return @($others | Select-Object -Unique | ForEach-Object { if ($SidNames.ContainsKey($_)) { $SidNames[$_] } else { $_ } })
+}
+
+# Stops setup when someone other than administrators could change a folder
+# the all-users shortcuts run from. Only the folders' own permissions are
+# read, not every file's: a folder moved here with its files keeps theirs.
+function Assert-AdminOnlyFolders([string[]]$Folders) {
+  $allowed = @($AdminSids)
+  $self = Get-CurrentUserSid
+  if ($self) { $allowed += $self }
+  foreach ($folder in $Folders) {
+    try { $others = @(Get-OtherWriters $folder $allowed) }
+    catch { Stop-Setup "-AllUsers could not read who may change $folder." @("$($_.Exception.Message)") }
+    if ($others.Count) {
+      Stop-Setup "-AllUsers needs a folder only administrators can change, but $folder can be changed by $($others -join ', ')." @(
+        "Every user's shortcut would run what is there. Put Wingman (and Node.js) in a folder only administrators can change,",
+        "such as one under $env:ProgramFiles, and run -AllUsers from there.")
+    }
+  }
+}
+
 function Get-ShortcutFolders {
   if ($ShortcutDirectories) { return @($ShortcutDirectories -split ';' | Where-Object { $_ }) }
   # [Environment] follows folder redirection (OneDrive Desktop); Constrained
@@ -351,6 +415,7 @@ if (-not $Nested) { Write-Heading 'Setting up Wingman to run from this folder wi
 $nodePath = (Resolve-Path -LiteralPath (Find-Node)).Path
 $nodeVersion = Assert-NodeVersion $nodePath
 if (-not $Nested) { Write-Done "Node.js $nodeVersion" $nodePath }
+if ($AllUsers) { Assert-AdminOnlyFolders @($repo, (Split-Path -Parent $nodePath)) }
 Clear-CopiedFileMark $repo
 Install-Dependencies $repo $nodePath
 

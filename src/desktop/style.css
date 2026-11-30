@@ -394,7 +394,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 /* A prompt that arrives while the user types takes focus on the card itself. */
 .prompt-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Approve accepts nothing for a moment after the prompt appears. */
-.prompt-actions button[aria-disabled="true"] { opacity: .55; cursor: default; }
+.prompt-actions button[aria-disabled="true"], .choices button[aria-disabled="true"] { opacity: .55; cursor: default; }
 .prompt-head { display: flex; align-items: flex-start; gap: 12px; }
 .prompt-head > div { flex: 1; min-width: 0; }
 .prompt-head h2 { font-size: 15px; font-weight: 650; }

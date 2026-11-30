@@ -205,14 +205,22 @@ write_windows_shortcut() {
 }
 
 desktop_quote() {
-  # Desktop Entry Exec quoting: wrap in quotes, escape \ " ` $, double %.
-  local value=$1
-  value=${value//\\/\\\\}; value=${value//\"/\\\"}; value=${value//\`/\\\`}; value=${value//\$/\\\$}; value=${value//%/%%}
+  # Desktop Entry Exec quoting: wrap in quotes, escape \ " ` $ with a
+  # backslash, double %. Exec is also a string value, whose own escapes are
+  # undone first, so every backslash of that quoting is written twice: a
+  # literal \ becomes \\\\ and " becomes \\". A line break cannot be written
+  # (write_linux_entry refuses one).
+  local value=$1 bs='\'
+  value=${value//"$bs"/"$bs$bs$bs$bs"}; value=${value//'"'/"$bs$bs\""}; value=${value//'`'/"$bs$bs\`"}
+  value=${value//'$'/"$bs$bs\$"}; value=${value//%/%%}
   printf '"%s"' "$value"
 }
 
 write_linux_entry() {
-  local tmp runtime=''
+  local tmp runtime='' value
+  for value in "$node" "$repo" "${EDITH_ELECTRON_PATH:-}"; do
+    [[ $value != *[$'\n\r']* ]] || fail "A menu entry cannot hold a path with a line break in it: $value"
+  done
   tmp=$(mktemp "$(dirname -- "$1")/.edith.desktop.XXXXXX")
   # A menu entry starts without the shell's environment, so the Electron this
   # computer provides is written into the entry itself.
