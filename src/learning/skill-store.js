@@ -50,6 +50,14 @@ export function readSkillFile(name) {
   return { name, path, raw, ...parseLearnedSkill(raw) };
 }
 
+// A skill the user had Wingman learn from a source (/learn) follows that
+// source: the learning loop and the curator never merge or archive it. Read
+// from the file as it is now, since /learn may have given it a source after
+// a merge or an archive was proposed.
+export function skillHasSource(name) {
+  return Boolean(readSkillFile(name)?.meta?.source);
+}
+
 const now = () => new Date().toISOString();
 
 // Writes a new version of a skill. The current file (if any) is kept in

@@ -81,6 +81,24 @@ test('the Linux menu entry carries the Electron the installer was given', { skip
   assert.match(entry({ EDITH_ELECTRON_PATH: '' }), /^Exec=".*node.*" ".*src\/main\.js" desktop$/m);
 });
 
+// What a launcher reads from Exec: first the string escapes of every value
+// (\\ \s \n \t \r), then the Exec quoting of one quoted argument.
+function readExecArgument(written) {
+  const string = written.replace(/\\(.)/g, (_, c) => ({ s: ' ', n: '\n', t: '\t', r: '\r' })[c] ?? c);
+  assert.match(string, /^"(?:[^"`$\\]|\\["`$\\])*"$/, `a valid quoted argument: ${string}`);
+  return string.slice(1, -1).replace(/\\(.)/g, '$1').replaceAll('%%', '%');
+}
+
+test('Exec quoting survives the Desktop Entry string escapes', { skip: !bash }, () => {
+  const source = readFileSync(script, 'utf8').replace(/\r\n/g, '\n');
+  const quote = source.match(/^desktop_quote\(\) \{\n[\s\S]*?\n\}\n/m)[0];
+  for (const value of ['/opt/plain/node', 'C:\\Users\\me\\node', '/home/a "b"/`c`/$HOME/100%/x\\y', '\\\\server\\share']) {
+    const result = spawnSync('bash', ['-c', `${quote}\ndesktop_quote "$1"`, 'bash', value], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readExecArgument(result.stdout), value);
+  }
+});
+
 test('installer rejects unknown options without creating anything', { skip: !supported }, (t) => {
   const root = mkdtempSync(join(tmpdir(), 'edith-shortcut-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -161,6 +179,25 @@ test('the Windows installer refuses an all-users install without administrator r
   assert.equal(result.status, 1);
   assert.match(result.stdout, /administrator/);
   assert.ok(!existsSync(join(tmpdir(), 'edith-never-created')));
+});
+
+// Every user's shortcut would run code from the folder: a folder other users
+// can change is refused before anything is created (#382). Needs an
+// administrator, as -AllUsers does.
+test('an all-users install refuses a folder that other users can change', { skip: process.platform !== 'win32' }, (t) => {
+  const elevated = /S-1-16-12288/.test(spawnSync('whoami', ['/groups'], { encoding: 'utf8' }).stdout ?? '');
+  if (!elevated) return t.skip('needs an administrator');
+  const root = fakeInstalledCopy(t);
+  // Users (by SID, in any language) may change what is in the folder.
+  const granted = spawnSync('icacls', [root, '/grant', '*S-1-5-32-545:(OI)(CI)M'], { encoding: 'utf8' });
+  assert.equal(granted.status, 0, granted.stdout + granted.stderr);
+  const shortcuts = join(root, 'shortcuts');
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
+    '-Node', process.execPath, '-AllUsers', '-NoDeps', '-SkipRuntimeCheck', '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /-AllUsers needs a folder only administrators can change, but .* can be changed by .*Users/);
+  assert.ok(result.stdout.includes(root), 'the install folder is named');
+  assert.equal(existsSync(shortcuts), false, 'no shortcut is created');
 });
 
 // A stand-in installed copy (release.json, no .git) holding the real scripts

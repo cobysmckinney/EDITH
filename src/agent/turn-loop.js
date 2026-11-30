@@ -66,7 +66,20 @@ export function installTurnLoop(ctx) {
 
   // ---------------------------------------------------------- the loop --
 
+  // The frame's own work (building requests, model replies) counts against
+  // the request's deadline (src/agent/request.js); while its tool calls run,
+  // they count instead (src/agent/tool-dispatch.js).
   async function runRounds(turn) {
+    const deadline = turn.current.deadline;
+    let release = deadline?.work();
+    const work = {
+      pause() { release?.(); release = null; },
+      resume() { release ??= deadline?.work(); },
+    };
+    try { return await runFrameRounds(turn, work); } finally { work.pause(); }
+  }
+
+  async function runFrameRounds(turn, work) {
     const { current, policy, sink } = turn;
     for (let round = 0; round <= turn.maxRounds(); round++) {
       checkTurn(turn);
@@ -79,8 +92,10 @@ export function installTurnLoop(ctx) {
         sink.setState("Waiting for response", true);
         // The last reply: the round limit, or the request's time budget used
         // up (checked between rounds, so no step is cut off). Either way the
-        // frame's policy asks for a wrap-up instead of more tool calls.
-        if (round > 0 && !turn.lastRoundOptions && (round === turn.maxRounds() || current.deadline?.expired)) {
+        // frame's policy asks for a wrap-up instead of more tool calls. A
+        // child frame shares its parent's deadline, so its first reply can
+        // already be the last one.
+        if ((round > 0 || turn.depth > 0) &&!turn.lastRoundOptions && (round === turn.maxRounds() || current.deadline?.expired)) {
           turn.finalRound = round === turn.maxRounds() ? "rounds" : "deadline";
           if (turn.finalRound === "deadline") sink.activity(`The request used its ${current.deadline.minutes}-minute time budget (REQUEST_DEADLINE_MS); asking for a wrap-up.`, "warning");
           turn.lastRoundOptions = policy.onLastRound?.(turn, turn.finalRound) ?? {};
@@ -97,6 +112,9 @@ export function installTurnLoop(ctx) {
           continue;
         }
         const tools = prepareToolCalls(reply, turn.mode, turn.toolset.definitions, { collectInvalid: turn.mode === "native" });
+        // A frame may fix the arguments its calls run with (a subagent's
+        // one-off run_shell) before anything judges or records them.
+        policy.prepareCalls?.(turn, tools);
         telemetry.replyReceived({ round, durationMs: Date.now() - requestedAt, chars: reply.text.length, toolCalls: tools.length, usage: reply.usage });
         if (tools.length && (round === turn.maxRounds() || turn.finalRound) && !policy.acceptsLastCalls?.(tools)) {
           throw turn.finalRound === "deadline" ? budgetError(turn) : policy.roundLimitError(turn);
@@ -133,7 +151,8 @@ export function installTurnLoop(ctx) {
         if (thinking.started) {
           sink.activity("Reasoning trace received (/thinking shows reasoning)", "detail");
         }
-        await ctx.runToolCalls(turn, tools);
+        work.pause();
+        try { await ctx.runToolCalls(turn, tools); } finally { work.resume(); }
         policy.afterTools?.(turn, round);
         if (turn.failureStop) throw new Error(turn.failureStop);
         checkTurn(turn);

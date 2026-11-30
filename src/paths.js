@@ -267,9 +267,27 @@ export function holdsConfigDirectory(path) {
   return containsPath(canonicalPath(resolveAbsPath(path)), canonicalRoot(CONFIG_DIR));
 }
 
+// The path as written, before and after its parent folders are resolved but
+// not the entry itself. A link inside a protected folder (a skill linked
+// from a dotfiles repository, or the whole skills folder linked) is that
+// folder's own entry wherever it points: deleting, moving or editing it
+// changes what Wingman reads, so these forms are protected like the target.
+function entryForms(absolute) {
+  const fold = (value) => (process.platform === "win32" ? value.toLowerCase() : value);
+  const parent = dirname(absolute);
+  const withParentResolved = parent === absolute ? absolute : join(canonicalPath(parent), basename(absolute));
+  return [fold(_resolve(absolute)), fold(withParentResolved)];
+}
+
 export function isProtectedPath(path) {
-  const target = canonicalPath(resolveAbsPath(path));
+  const absolute = resolveAbsPath(path);
+  const target = canonicalPath(absolute);
   if (protectedRoots().some((root) => containsPath(canonicalRoot(root), target))) return true;
+  const forms = entryForms(absolute);
+  if (protectedRoots().some((root) => {
+    const roots = [canonicalRoot(root), process.platform === "win32" ? _resolve(root).toLowerCase() : _resolve(root)];
+    return forms.some((form) => roots.some((candidate) => containsPath(candidate, form)));
+  })) return true;
   // A second hardlink to a protected file has its own canonical path.
   const stats = statOrNull(path);
   if (!stats?.isFile() || stats.nlink <= 1) return false;

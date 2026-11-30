@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { DictationButton } from './Dictation.jsx';
 import { insertDictation } from './dictation-recorder.js';
-import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, busyInputAction, canSend, commandSuggestions, pasteAction, recallStep, sideQuestion } from './composer-input.js';
+import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, busyInputAction, canSend, commandSuggestions, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
 
 const api = window.edith;
 
@@ -222,7 +222,7 @@ export function Composer({ chatId, busy, waiting, commands, history = [], saved,
       else setSelected((selected + (event.key === 'ArrowDown' ? 1 : -1) + suggestions.length) % suggestions.length);
     } else if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      if (suggestions.length) choose(selected);
+      if (suggestions.length && !sendsAsTyped(text, suggestions[selected])) choose(selected);
       else event.currentTarget.form?.requestSubmit();
     } else if (event.key === 'Escape' && suggestions.length) {
       event.preventDefault(); setText('');

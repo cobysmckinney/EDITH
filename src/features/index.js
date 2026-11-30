@@ -42,10 +42,13 @@
 //                notebook), so they never leave a task with an unverified action.
 //   readOnly:   names of its tools that never change anything (may run in parallel)
 //   handlers:    { toolName: (args, context) => result } where context has
-//                { signal, state, featureStates, agentId, ui, headless }; state is
-//                this chat's feature state, featureStates every feature's state,
-//                ui the chat's UI (for secure prompts), headless() is true in
-//                scheduled runs
+//                { signal, state, featureStates, agentId, ui, headless, prompt };
+//                state is this chat's feature state, featureStates every
+//                feature's state, ui the chat's UI (for secure prompts),
+//                headless() is true in scheduled runs, and
+//                prompt(show, { signal }) shows a ui prompt through the chat's
+//                prompt queue with the request's deadline held (never call a
+//                ui prompt method directly)
 //   preflight:   { toolName: async (args, { signal }) => null | { findings, details? }
 //                  | { blocked: true, message, errors } }, optional. Runs before
 //                the approval decision, like the run_shell parse preflight:
@@ -376,13 +379,14 @@ export function featureRequiredGroups(states = {}, turn = {}, features = FEATURE
   return ids;
 }
 
-// Handlers bound to one agent's feature state. extras: { ui, headless, taskId }
-// where taskId() returns the active task's id (or null) at call time.
-export function bindFeatureHandlers(states, agentId, { ui = null, headless = () => false, taskId = () => null } = {}) {
+// Handlers bound to one agent's feature state. extras: { ui, headless, taskId,
+// prompt } where taskId() returns the active task's id (or null) at call time
+// and prompt is the agent's promptSerially (src/agent/agent-state.js).
+export function bindFeatureHandlers(states, agentId, { ui = null, headless = () => false, taskId = () => null, prompt = (show) => show() } = {}) {
   const bound = {};
   for (const feature of FEATURES) {
     for (const [name, handler] of Object.entries(feature.handlers ?? {})) {
-      bound[name] = (args, context = {}) => handler(args, { ...context, state: states[feature.name], featureStates: states, agentId, ui, headless, taskId: taskId() });
+      bound[name] = (args, context = {}) => handler(args, { ...context, state: states[feature.name], featureStates: states, agentId, ui, headless, prompt, taskId: taskId() });
     }
   }
   return bound;

@@ -35,6 +35,12 @@ function formatDate(serial, code) {
   const hours = date.getUTCHours();
   let out = "", previous = "";
   const tokens = code.match(/"[^"]*"|\\.|\[[^\]]*\]|AM\/PM|A\/P|y+|m+|d+|h+|s+|0+|./gi) ?? [];
+  // For each token, the next one that starts with a letter or "[", found in one pass from the end.
+  const nextWord = new Array(tokens.length);
+  for (let at = tokens.length - 1, following = ""; at >= 0; at--) {
+    nextWord[at] = following;
+    if (/^[a-z\[]/i.test(tokens[at])) following = tokens[at].toLowerCase();
+  }
   tokens.forEach((token, index) => {
     const lower = token.toLowerCase();
     if (token.startsWith("\"")) out += token.slice(1, -1);
@@ -44,7 +50,7 @@ function formatDate(serial, code) {
     else if (/^y+$/.test(lower)) out += lower.length <= 2 ? pad(date.getUTCFullYear() % 100) : String(date.getUTCFullYear());
     else if (/^m+$/.test(lower)) {
       // "m" means minutes right after hours or right before seconds.
-      const next = tokens.slice(index + 1).find((later) => /^[a-z\[]/i.test(later))?.toLowerCase() ?? "";
+      const next = nextWord[index];
       const minutes = /^h/.test(previous) || /^s/.test(next);
       if (minutes) out += lower.length === 1 ? String(date.getUTCMinutes()) : pad(date.getUTCMinutes());
       else if (lower.length === 1) out += String(date.getUTCMonth() + 1);
@@ -108,11 +114,14 @@ function formatSection(value, section) {
   return restore(pattern.slice(0, core.index) + shown + pattern.slice(core.index + core[0].length));
 }
 
+// Excel refuses a format code longer than this.
+export const MAX_FORMAT_CODE_CHARS = 255;
+
 // A number as the format code shows it. Unsupported codes (fractions,
-// scientific notation) show the plain number.
+// scientific notation, codes longer than Excel allows) show the plain number.
 export function formatNumber(value, code = "General") {
   if (typeof value !== "number" || !Number.isFinite(value)) return String(value ?? "");
-  if (!code || code === "General" || code === "@") return formatGeneral(value);
+  if (!code || code === "General" || code === "@" || code.length > MAX_FORMAT_CODE_CHARS) return formatGeneral(value);
   try {
     if (isDateFormat(code)) return formatDate(value, code.split(";")[0]);
     if (/E[+-]|\?\/|#\/|\/\d/.test(bareCode(code))) return formatGeneral(value);

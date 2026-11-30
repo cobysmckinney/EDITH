@@ -196,6 +196,17 @@ export function assessHostAdd(args = {}, { headless = false, hosts, credentialSt
   } catch { return null; }
 }
 
+// Removing a protected host asks like removing its protection does: a host
+// added again under the same address would otherwise run without it.
+export function assessHostRemove(args = {}, { headless = false, hosts } = {}) {
+  try {
+    const host = getHost(args.name, hosts ?? readHosts());
+    if (!host) return null;
+    const lost = missingProtections({}, host);
+    return protectionAssessment("host_remove", host, lost.map((label) => `removes ${host.name} and with it its ${label} protection`), headless);
+  } catch { return null; }
+}
+
 function hostAdd(args = {}, { headless } = {}) {
   // Defense in depth: the dispatcher already assessed this call.
   const assessment = assessHostAdd(args, { headless: headless?.() === true });
@@ -214,7 +225,9 @@ function hostUpdate(args = {}, { headless } = {}) {
   } catch (error) { return fail(error); }
 }
 
-function hostRemove(args = {}) {
+function hostRemove(args = {}, { headless } = {}) {
+  const assessment = assessHostRemove(args, { headless: headless?.() === true });
+  if (assessment?.blocked) return assessment.blocked;
   try {
     const host = removeHost(args.name);
     let credentialRemoved = false;
@@ -235,13 +248,14 @@ async function hostTestTool(args = {}, { signal } = {}) {
   try { return await hostTest(host, { signal }); } catch (error) { return fail(error); }
 }
 
-async function hostCredentialSet(args = {}, { signal, ui, headless } = {}) {
+async function hostCredentialSet(args = {}, { signal, ui, headless, prompt = (show) => show() } = {}) {
   const host = getHost(args.name);
   if (!host) return { error: `No host named ${args.name}. Add it with host_add first.` };
   if (host.transport !== "winrm") return { error: "SSH hosts use key authentication; Wingman never stores SSH passwords. Set up a key with ssh-keygen and the host's authorized_keys." };
   if (headless?.() || typeof ui?.requestCredential !== "function") return { error: "No one is available to enter a credential (unattended run). Ask the user to run host_credential_set in an interactive Wingman session.", not_executed: true };
   const ref = host.credential_ref ?? `host-${host.name.replace(/_/g, "-")}`.slice(0, 64);
-  const answer = await ui.requestCredential({ host: host.name, address: host.address, signal });
+  // In the chat's prompt queue, with the request's deadline held meanwhile.
+  const answer = await prompt(() => ui.requestCredential({ host: host.name, address: host.address, signal }), { signal });
   if (!answer) return { error: "The credential prompt was cancelled; nothing was stored.", not_executed: true };
   const stored = await storeCredential(ref, answer);
   recordDiagnostic("credential_store", { outcome: stored.error ? "failed" : "stored" });
@@ -336,7 +350,7 @@ export default {
     host_facts: hostFacts,
     host_note: hostNote,
   },
-  assess: { run_remote: (args, options) => assessRemoteCommand(args, options), host_update: assessHostUpdate, host_add: assessHostAdd },
+  assess: { run_remote: (args, options) => assessRemoteCommand(args, options), host_update: assessHostUpdate, host_add: assessHostAdd, host_remove: assessHostRemove },
   context: environmentContext,
   guidance: "Remote hosts: the ENVIRONMENT section lists inventory hosts (host_list for details). Check host_facts before investigating a host and refresh it when stale instead of rediscovering the environment; record durable quirks with host_note. Use run_remote for commands on inventory hosts (not ad-hoc Invoke-Command in run_shell); health_check_run and event_log_query take host too. Never ask for passwords in chat: host_credential_set opens a secure prompt.",
 };

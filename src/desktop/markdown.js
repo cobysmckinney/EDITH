@@ -27,22 +27,35 @@ export function linkDestination(href) {
 // names ("notes.md", "Node.js") are left out, so those stay ordinary text.
 const BARE_SITE = /^(?:[a-z0-9-]+\.)+(?:com|org|net|gov|edu|io|co|ai|app|dev|uk|us|ca|de|fr|au)(?::\d+)?(?:[/?#]|$)/i;
 
-// The site a link's text names ("accounts.example.com" for the text
-// "https://accounts.example.com/login"), or '' when the text is not an address.
-export function siteNamedBy(label) {
-  const text = String(label).trim();
-  if (/\s/.test(text)) return '';
+// The site one word of a link's text names, or '' when the word is not an
+// address. Punctuation and emphasis around it ("paypal.com.", "**paypal.com**",
+// "(www.paypal.com)") do not hide the address.
+function siteOfWord(word) {
+  let end = word.length;
+  while (end > 0 && !/[a-z0-9/]/i.test(word[end - 1])) end--;
+  const text = word.slice(0, end).replace(/^[^a-z0-9]+/i, '');
   if (/^https?:\/\//i.test(text)) return siteOf(text);
   return /^www\./i.test(text) || BARE_SITE.test(text) ? siteOf(`https://${text}`) : '';
 }
 
-// Whether a link's text names one site while the link opens another. A page
-// under the named site ("example.com" opening docs.example.com) is that site.
+// Every site a link's text names, in order, anywhere in the text
+// ("Log in at paypal.com" names paypal.com).
+export function sitesNamedBy(label) {
+  return String(label).split(/\s+/).map(siteOfWord).filter(Boolean);
+}
+
+// The first site a link's text names ("accounts.example.com" for the text
+// "https://accounts.example.com/login"), or '' when it names none.
+export function siteNamedBy(label) {
+  return sitesNamedBy(label)[0] ?? '';
+}
+
+// Whether a link's text names a site other than the one the link opens. A
+// page under the named site ("example.com" opening docs.example.com) is that
+// site.
 export function namesAnotherSite(label, href) {
-  const named = siteNamedBy(label);
-  if (!named) return false;
   const site = siteOf(href);
-  return site !== named && !site.endsWith(`.${named}`);
+  return sitesNamedBy(label).some((named) => site !== named && !site.endsWith(`.${named}`));
 }
 
 function anchor(text, href) {
@@ -89,7 +102,15 @@ function inline(parent, text) {
 const FENCE = /^\s*```/;
 // Pipe tables: a header row, a separator row, then body rows.
 const TABLE_ROW = /^\s*\|.*\|\s*$/;
-const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+// A separator row ("| :--- | ---: |"): each cell is three or more dashes with
+// optional colons. Checked cell by cell, so a long line that is almost a
+// separator costs one pass, not a regex backtracking through its whitespace
+// on every streamed token.
+const SEPARATOR_CELL = /^:?-{3,}:?$/;
+function isTableSeparator(line) {
+  const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|');
+  return cells.every((cell) => SEPARATOR_CELL.test(cell.trim()));
+}
 const MAX_TABLE_COLUMNS = 40;
 
 function tableCells(line) {
@@ -141,7 +162,7 @@ function renderFragment(text) {
     if (code) { code.append(document.createTextNode(line + '\n')); continue; }
     if (table && TABLE_ROW.test(line)) { table.addRow(line); continue; }
     table = null;
-    if (TABLE_ROW.test(line) && TABLE_SEPARATOR.test(lines[index + 1] ?? '')) {
+    if (TABLE_ROW.test(line) && isTableSeparator(lines[index + 1] ?? '')) {
       paragraph = list = null;
       table = createTable(line, lines[index + 1]);
       fragment.append(table.element);
