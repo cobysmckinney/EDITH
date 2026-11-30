@@ -416,3 +416,19 @@ test("a step that never returns is still ended by the hard backstop", async () =
   assert.deepEqual(endRuns(ui), ["Stopped"]);
   assert(ui.events.some((event) => event[0] === "message" && event[1] === "ERROR" && /deadline \(REQUEST_DEADLINE_MS\)/.test(String(event[2]))));
 });
+
+test("a config that cannot be read when a request starts fails that request and leaves the chat ready (#390)", async () => {
+  const ui = mockUi();
+  let rounds = 0;
+  const { agent } = await agentWith(async () => { rounds++; return final("Answered."); }, { ui });
+  writeFileSync(CONFIG_PATH, baseConfig + "oops-no-equals\n");
+  await agent.submit("Hello");
+  assert.equal(rounds, 0);
+  assert.equal(agent.busy, false);
+  assert(ui.events.some((event) => event[0] === "notice" && event[1] === "Request error" && /oops-no-equals|config/i.test(String(event[2]))));
+  config();
+  await agent.submit("Hello again");
+  assert.equal(rounds, 1);
+  assert(!ui.events.some((event) => event[0] === "message" && event[1] === "Busy"));
+  assert.equal(endRuns(ui).at(-1), "Finished");
+});
