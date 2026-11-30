@@ -422,6 +422,8 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     subagents: { view: value(() => data.subagents) },
     // EDITH's browser is part of the desktop app: the demo's panel stays empty.
     browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), setBounds: value(() => true), focus: value(() => true) },
+    // Artifacts are shown in a page of the desktop app: the demo has none.
+    artifacts: { list: value(() => []), setBounds: value(() => true), clear: value(() => true), focus: value(() => true) },
     openExternal: guarded(url => { openLink?.(url); return true; }),
     help: { topics: guarded(query => demoHelpTopics(query)), topic: guarded(demoHelpTopic) },
     // Text size works in the demo's page only by the browser's own zoom.

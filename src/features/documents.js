@@ -19,6 +19,7 @@ import { buildDocx, expectedTexts } from "../documents/docx-writer.js";
 import { buildXlsx, normalizeSheets, expectedCells } from "../documents/xlsx-writer.js";
 import { runsText } from "../documents/markdown.js";
 import { unsupportedCharacter } from "../documents/xml.js";
+import { offerArtifact } from "../artifacts/store.js";
 
 const TOOL = "write_document";
 const FORMATS = { ".docx": "docx", ".xlsx": "xlsx" };
@@ -180,8 +181,10 @@ function writeDocument(args = {}, context = {}) {
   if (onDisk !== sha256) {
     return { path, error: "The document was written, but the file on disk is not what was written. Check it with extract_document.", outcome_unknown: true };
   }
+  // A workbook opens beside the chat, in the desktop app's Artifacts panel.
+  const shown = offerArtifact(context.featureStates, { path: target, bytes: bytes.length }) && typeof context.ui?.artifact === "function";
   return { action: existing ? "document_replaced" : "document_created", path, format, bytes_written: bytes.length, sha256,
-    read_back: { ...readBack, same_text: true },
+    read_back: { ...readBack, same_text: true }, ...(shown ? { shown_to_user: true } : {}),
     note: "EDITH's own reader read the file back with the same text. Formatting was not checked in Word or Excel." };
 }
 

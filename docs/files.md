@@ -18,6 +18,7 @@ Everything EDITH stores for you is in `~/.edith` (on Windows, `%USERPROFILE%\.ed
 | `bots/<id>.chat.json` | What was said in the bot's chat that its notebook has not taken in yet. Removed once it has. |
 | `bots/<id>.reported` | The newest run whose report the bot's chat was given. |
 | `graph/token.bin`, `graph/account.json` | The Microsoft 365 sign-in, encrypted with DPAPI (Windows), and a summary without secrets; see [Microsoft 365](microsoft-365.md). |
+| `artifacts/` | Documents EDITH created as artifacts when no other place was given. EDITH never removes them; delete what you no longer need. |
 | `browser/` | The profile of EDITH's own browser: cookies, site data and cache of the sites you signed in to there. "Clear browsing data" in the Browser panel empties it. Never read by EDITH's tools or put in debug packs. |
 | `attachments/` | Copies of attached files, by day (removed after 90 days). |
 | `downloads/` | Documents `web_fetch` and Microsoft 365 saved for `extract_document`. |

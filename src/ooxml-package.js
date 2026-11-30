@@ -130,12 +130,8 @@ function zipDirectory(bytes, check, format) {
     cursor = next;
   }
   if (cursor !== end || ranges.sort((a, b) => a[0] - b[0]).some((range, i) => range[0] !== (i ? ranges[i - 1][1] : 0))) bad();
-  return { read(name) {
-    const part = entries.get(name);
-    if (!part) bad();
-    if (part.size > MAX_PART) tooLarge(`${format} part ${name} is too large to read: ${grouped(part.size)} bytes of XML, over the ${grouped(MAX_PART)}-byte limit for one part.`);
-    if (inflated + part.size > MAX_TOTAL) tooLarge(`${format} package is too large to read: its parts hold more than the ${grouped(MAX_TOTAL)} bytes of XML one extraction may read.`);
-    inflated += part.size;
+  // A part's bytes, inflated and checked against its recorded size and CRC.
+  const inflate = part => {
     check();
     const input = bytes.subarray(part.start, part.start + part.compressed);
     let output;
@@ -143,15 +139,35 @@ function zipDirectory(bytes, check, format) {
     catch { bad(); }
     check();
     if (output.length !== part.size || crc32(output) !== part.crc) bad();
-    return utf8(output);
-  }, names: [...entries.keys()] };
+    return output;
+  };
+  return { read(name) {
+    const part = entries.get(name);
+    if (!part) bad();
+    if (part.size > MAX_PART) tooLarge(`${format} part ${name} is too large to read: ${grouped(part.size)} bytes of XML, over the ${grouped(MAX_PART)}-byte limit for one part.`);
+    if (inflated + part.size > MAX_TOTAL) tooLarge(`${format} package is too large to read: its parts hold more than the ${grouped(MAX_TOTAL)} bytes of XML one extraction may read.`);
+    inflated += part.size;
+    return utf8(inflate(part));
+  },
+  // A binary part (a picture) of at most `limit` bytes, for a caller that
+  // shows it. The extraction readers never ask for one.
+  bytes(name, limit) {
+    const part = entries.get(name);
+    if (!part) bad();
+    if (part.size > limit) tooLarge(`${format} part ${name} is too large to show: ${grouped(part.size)} bytes, over the ${grouped(limit)}-byte limit.`);
+    return Buffer.from(inflate(part));
+  },
+  size: name => entries.get(name)?.size ?? null,
+  names: [...entries.keys()] };
 }
 
 // The parts of a package: names, and read(name) for one part's text.
 // format: the name used in refusal messages (DOCX, XLSX or PPTX; OOXML when not given).
 export function zipParts(bytes, check, format = 'OOXML') {
   const zip = inFormat(format, () => zipDirectory(bytes, check, format));
-  return { names: zip.names, read: name => inFormat(format, () => zip.read(name)) };
+  return { names: zip.names, read: name => inFormat(format, () => zip.read(name)),
+    // For display only (the artifact previews): a picture's bytes and size.
+    bytes: (name, limit) => inFormat(format, () => zip.bytes(name, limit)), size: zip.size };
 }
 
 // --- XML ----------------------------------------------------------------------

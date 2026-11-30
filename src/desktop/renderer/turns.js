@@ -60,6 +60,12 @@ export function appendCapped(entries, entry, limit = 200) {
   return [...entries.slice(-(limit - 1)), entry];
 }
 
+// A reply's entries without its artifact cards, which are shown on their own
+// under the answer. Returns the same array when there are none.
+export function replyFlow(entries) {
+  return entries.some((entry) => entry.role === 'ARTIFACT') ? entries.filter((entry) => entry.role !== 'ARTIFACT') : entries;
+}
+
 // Everything up to the last reasoning block or step is work; what follows it
 // is the answer. Interim text such as "Let me check the files" is work.
 export function splitTurn(entries) {

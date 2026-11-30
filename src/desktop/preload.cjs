@@ -73,6 +73,37 @@ const browser = Object.freeze({
   showDownload: id => (typeof id === 'string' && /^d[1-9][0-9]{0,8}$/.test(id) ? invoke('browser:show-download', id) : Promise.reject(new Error('Invalid download.'))),
 });
 
+// Artifacts: the documents a chat created, for the Artifacts panel. One is
+// named by its chat and id; a file's path is never sent from here.
+const ARTIFACT_ID = /^a[1-9][0-9]{0,5}$/;
+const artifactId = id => {
+  if (typeof id !== 'string' || !ARTIFACT_ID.test(id)) throw new Error('Invalid artifact.');
+  return id;
+};
+// A call that names an artifact: a malformed id rejects without reaching main.
+const forArtifact = call => { try { return call(); } catch (error) { return Promise.reject(error); } };
+const artifacts = Object.freeze({
+  // [{ id, kind, title, name, bytes, version, updatedAt }] of a chat.
+  list: chatId => callChat('artifacts:list', chatId),
+  // Loads one into the panel's page. Resolves { chatId, id, kind, version, note, problem }.
+  show: (chatId, id) => forArtifact(() => callChat('artifacts:show', chatId, artifactId(id))),
+  // Reads the file of the artifact on display again.
+  reload: () => invoke('artifacts:reload'),
+  // The panel closed: the page holds nothing.
+  clear: () => invoke('artifacts:clear'),
+  // Where the panel shows the page, in window coordinates; null hides it.
+  setBounds: bounds => (validBounds(bounds)
+    ? invoke('artifacts:bounds', bounds === null ? null : { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })
+    : Promise.reject(new Error('Invalid artifact bounds.'))),
+  focus: () => invoke('artifacts:focus'),
+  // A copy where the user chooses (main shows the save dialog). Resolves the
+  // saved file's name, or null when cancelled.
+  saveAs: (chatId, id) => forArtifact(() => callChat('artifacts:save-as', chatId, artifactId(id))),
+  // The file in its own app, and in its folder.
+  open: (chatId, id) => forArtifact(() => callChat('artifacts:open', chatId, artifactId(id))),
+  reveal: (chatId, id) => forArtifact(() => callChat('artifacts:reveal', chatId, artifactId(id))),
+});
+
 // Dropped files: only their paths cross into the main process.
 const filePaths = files => Array.from(files, file => webUtils.getPathForFile(file)).filter(Boolean);
 
@@ -160,6 +191,7 @@ const chats = Object.freeze({
 contextBridge.exposeInMainWorld('edith', Object.freeze({
   chats,
   browser,
+  artifacts,
   // Restores the open chats and starts the active one: { activeChatId }.
   ready: () => invoke('ready'),
   forceQuit: () => invoke('force-quit'),

@@ -948,7 +948,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .page { padding: 52px 16px 40px; }
   .welcome h1 { font-size: 42px; }
   .drawer { width: 100%; }
-  .turn .answer, .message-notice .message-content, .message-reply .message-content { padding-left: 0; }
+  .turn .answer, .artifact-cards, .message-notice .message-content, .message-reply .message-content { padding-left: 0; }
   .work { margin-left: 0; }
   .step-summary { display: none; }
   .editor-grid, .rule-form { grid-template-columns: 1fr; }
@@ -1008,7 +1008,35 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-empty p { max-width: 34em; color: var(--muted); }
 .browser-downloads { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .browser-download-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Artifacts: a document EDITH made. A card in the reply that made it, and
+   the side pane that shows it (the page is a native view over the stage). */
+.artifact-cards { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-left: 33px; }
+.artifact-card { display: flex; align-items: center; gap: 12px; width: 100%; max-width: 460px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); text-align: left; }
+.artifact-card:hover { border-color: var(--line-strong); background: var(--hover); }
+.artifact-kind { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--radius); background: var(--raised); color: var(--marble); }
+.artifact-kind-pdf { color: var(--pomegranate); }
+.artifact-kind-pptx { color: var(--bronze); }
+.artifact-kind-xlsx { color: var(--patina); }
+.artifact-card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.artifact-card-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-card-detail { font-size: 12px; color: var(--faint); }
+.artifact-card-open { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.artifact-toggle { position: relative; }
+.artifact-toggle[aria-pressed=true] { background: var(--raised); color: var(--ink); }
+.artifact-count { position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--patina-deep); color: var(--patina); font-size: 9.5px; font-weight: 700; line-height: 14px; text-align: center; }
+.artifact-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 8px 8px 8px 12px; }
+.artifact-head .artifact-kind { width: 32px; height: 32px; }
+.artifact-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.artifact-title { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-pick { width: 100%; max-width: 340px; min-height: 28px; padding: 2px 8px; border-color: var(--line); background: var(--panel); font-size: 13.5px; font-weight: 600; }
+.artifact-detail { font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-note { flex: none; padding: 5px 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.artifact-problem { color: var(--pomegranate); }
+.artifact-link { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.artifact-link-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.artifact-link-url { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (forced-colors: active) {
+  .artifact-card { border: 1px solid CanvasText; }
   .browser-panel { border-left: 1px solid CanvasText; }
   .browser-tab.selected { border: 1px solid CanvasText; border-bottom: 0; }
 }

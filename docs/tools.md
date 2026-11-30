@@ -86,6 +86,24 @@ Read-only, bounded reading of text, CSV and TSV, the PDF text layer and strict s
 
 Exact accounting of CSV rows by ID (up to 100 rows, 20 per page); source and method revisions are rechecked. Counts keep proposed apart from applied and verified. A `batch_link` ties one `edit_file` (its exact file destination), browser or `graph_request` call to a proposed row under normal approval, receipt and read-back; uncertain writes are not retried. `batch_export` writes the results as a CSV file. This is not a graphical batch.
 
+## Artifacts
+
+### create_artifact(type, title, path, overwrite, html, page, slides, theme)
+
+Creates a document as a file and shows it in the desktop app's Artifacts panel (tool group `artifacts`, loaded on demand, or with a turn that asks for a PDF, a page or slides).
+
+- `html`: `html` is one complete, self-contained page (inline CSS and JavaScript, images as `data:` URIs).
+- `pdf`: `html` written for print, printed by Chromium. `page` sets the size (Letter, A4, Legal, Tabloid, A3, A5), `landscape` and `margin_mm`; CSS `@page` rules win. The desktop app prints it; the terminal and scheduled runs start the desktop runtime without a window for the print.
+- `pptx`: `slides`, each with a title and any of subtitle, bullets (a text starting with `- ` is a sub-point), text, columns, notes and one visual: an image (a local PNG, JPEG or GIF), a table or a chart (bar, bar_horizontal, stacked_bar, line, area, pie, doughnut). EDITH lays the slides out in a 16:9 design; `theme` sets an accent color, a dark variant and the font. Charts stay editable in PowerPoint.
+
+A page is offline in the panel and when it is printed: its own scripts run, nothing loads from the internet, and the result names what the page refers to that did not load. The file goes to `path` (its folder must exist), or to `~/.edith/artifacts` (the chat's working folder when one is chosen) under a name made from the title. An existing file is replaced only with `overwrite: true`, which is also how a document is revised; a protected file, or one with several hard links, never is. The request is checked completely before anything is written, and a refused request changed nothing. In Ask mode the approval names the document and its file, not its content. Limits: 100 slides, 3,000,000 characters of HTML.
+
+Word and Excel files are `write_document`'s; a workbook it saves is shown as an artifact too. `extract_document` reads a PDF made this way. It does not read a presentation made this way (its strict PPTX reader refuses the chart and table parts): `show_artifact` reads one back.
+
+### show_artifact(path, title)
+
+Shows an existing `.html`, `.pdf`, `.pptx` or `.xlsx` file (up to 64 MB) in the Artifacts panel, or brings an earlier artifact back into view. Read-only: it changes nothing on disk. For a presentation the result also carries an outline of what the slides say (text, tables, chart data, notes; at most 20,000 characters), read with the same reader as the preview.
+
 ## Notifications
 
 ### notify(title, message)

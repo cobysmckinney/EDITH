@@ -65,6 +65,16 @@ When EDITH needs you in a tab (a sign-in, a CAPTCHA, a code) it shows the tab wi
 
 The browser exists only in the desktop app. Scheduled tasks and bots the open desktop app runs use it too, in tabs of their own that close when the run ends; runs started by the terminal or the scheduler daemon do not have it. What the tool can do is in [Tools](tools.md#browser).
 
+## Artifacts
+
+Artifacts are documents EDITH makes for you as real files and shows beside the chat: an HTML page, a PDF, a PowerPoint presentation, or an Excel workbook. Ask for a report, a one-pager or a slide deck; the reply that made one shows a card for it, and the document opens in the Artifacts panel (the document icon in the chat header, which appears once a chat has artifacts and counts them). A workbook EDITH saves with `write_document` opens there too.
+
+A page is shown live, a PDF in the built-in PDF viewer, and a presentation or workbook as a preview drawn from the file: slides with their text, tables, charts and pictures, or sheets as a grid with number formats and the results stored for formulas. The preview is simplified; Open shows the file in PowerPoint, Excel, your PDF reader or your browser. The panel also reloads the file, saves a copy where you choose, shows it in its folder, and lists every artifact of the chat. Ask EDITH to change a document and the panel shows the new version.
+
+The panel's page is offline and separate from the app: it cannot load anything from the internet, reach EDITH or leave for another address. A link it follows is offered to you to open in EDITH's browser. The panel shares the place beside the chat with the browser; whichever was asked for last is in front.
+
+Files are saved in `~/.edith/artifacts` unless you name a place or the chat works in a folder you chose, and they stay there when a chat is closed. The terminal and scheduled runs create the same files and say where they are. A resumed conversation lists its artifacts again in the panel, without their cards. What the tools take is in [Tools](tools.md#artifacts).
+
 ## How replies are shown
 
 Replies render basic Markdown as safe text: headings, emphasis, links, lists, inline code and fenced code. It is a lightweight renderer, not a full Markdown engine. Each request describes its limits so the model writes for it: short paragraphs and one-level lists, no Markdown tables, wide layouts, ASCII diagrams or emoji, headings and emphasis used sparingly, exact code and commands in code blocks, concise answers with only the detail that is needed. Unless you ask for a longer explanation, the model is asked to stay well under about 30 lines and to write long findings to a file instead.
