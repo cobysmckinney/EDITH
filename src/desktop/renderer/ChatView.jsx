@@ -81,7 +81,7 @@ function earlierPart(group, turn) {
   return earlierParts.get(group);
 }
 
-const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning, onLearnedAction, onRevealFile, author }) {
+const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning, onLearnedAction, onRevealFile, onOpenArtifact, author }) {
   // A run that has produced nothing yet still shows its live status.
   const waitingTurn = currentTurn && turns[currentTurn] && !turns[currentTurn].finishedAt &&
     !groups.some(group => group.turnId === currentTurn) ? turns[currentTurn] : null;
@@ -94,7 +94,7 @@ const Conversation = memo(function Conversation({ groups, turns, currentTurn, ph
         : turns[group.turnId] ?? { startedAt: group.entries[0].at, finishedAt: group.entries[0].at };
       const active = group.turnId === currentTurn && !turn.finishedAt;
       return <Turn key={`${group.turnId}-${group.entries[0].id}`} entries={group.entries} turn={turn}
-        phase={active ? phase : null} phaseSince={active ? phaseSince : 0} showReasoning={reasoning} author={author} onRevealFile={onRevealFile} />;
+        phase={active ? phase : null} phaseSince={active ? phaseSince : 0} showReasoning={reasoning} author={author} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} />;
     })}
     {waitingTurn && <Turn key={`${currentTurn}-waiting`} entries={NO_ENTRIES} turn={waitingTurn} phase={phase} phaseSince={phaseSince} showReasoning={reasoning} author={author} />}
   </div>;
@@ -185,8 +185,9 @@ function useRouting(chatId, selection, providers) {
 
 // bot: the chat is the one with this bot (it never settles: it stays with the bot).
 // conversation(): the conversation as Markdown, for Copy conversation.
-function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, browserOpen, sidebarCollapsed, waitingOnYou, conversation,
-  onShowSidebar, onUseModel, onManageModels, onKeep, onSettle, onToggleActivity, onToggleBrowser, onStop, onCloseAdmin, onError }) {
+// artifacts: how many documents this chat has; artifactOpen: the panel shows one.
+function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, browserOpen, artifacts, artifactOpen, sidebarCollapsed, waitingOnYou, conversation,
+  onShowSidebar, onUseModel, onManageModels, onKeep, onSettle, onToggleActivity, onToggleBrowser, onToggleArtifacts, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   const settled = summary?.settled === true;
   const kept = summary?.kept === true;
@@ -215,6 +216,8 @@ function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen,
       {!bot && <button id="keep-conversation" type="button" className={`icon-button keep-button${kept ? ' kept' : ''}`} onClick={() => onKeep(!kept)} disabled={busy || !summary?.sessionId}
         aria-pressed={kept} aria-label={kept ? 'Stop keeping this conversation' : 'Keep this conversation'}
         title={kept ? 'Kept: History never removes this conversation to make room. Click to stop keeping it.' : 'Keep: History never removes this conversation to make room'}><Icon name="pin" size={16} /></button>}
+      {artifacts > 0 && <button id="artifact-toggle" type="button" className="icon-button artifact-toggle" onClick={onToggleArtifacts} aria-pressed={artifactOpen === true}
+        aria-label={`Artifacts (${artifacts})`} title="Artifacts: the documents Wingman made in this chat"><Icon name="doc" size={16} /><span className="artifact-count" aria-hidden="true">{artifacts}</span></button>}
       <button id="browser-toggle" type="button" className="icon-button" onClick={onToggleBrowser} aria-pressed={browserOpen === true}
         aria-label="Browser" title={withShortcut("Wingman's browser: watch it work on a site, or sign in yourself", 'toggle-browser', { mac: IS_MAC })}><Icon name="globe" size={16} /></button>
       <button id="activity-toggle" type="button" className="icon-button" onClick={onToggleActivity} aria-expanded={activityOpen} aria-controls="activity"
@@ -238,7 +241,7 @@ function CopyConversation({ text, onError }) {
 }
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
-export function ChatView({ chat, summary, bot = null, providers, overview, setupRequired, activityOpen, browserOpen, sidebarCollapsed, waitingOnYou = 0, savedDraft, savedScroll,
+export function ChatView({ chat, summary, bot = null, providers, overview, setupRequired, activityOpen, browserOpen, artifactOpen, sidebarCollapsed, waitingOnYou = 0, savedDraft, savedScroll,
   composeRequest, attachRequest, revealRequest = null, actions }) {
   const conversation = useRef(null);
   const input = useRef(null);
@@ -265,6 +268,7 @@ export function ChatView({ chat, summary, bot = null, providers, overview, setup
   const activeTurn = chat.currentTurn && chat.turns[chat.currentTurn] && !chat.turns[chat.currentTurn].finishedAt;
   // Stable per chat (ChatView is keyed by chat id), so the memoized conversation keeps its props.
   const onLearnedAction = useCallback((entry, action) => actions.learnedAction?.(chat.id, entry, action), [chat.id]);
+  const onOpenArtifact = useCallback(id => actions.openArtifact?.(chat.id, id), [chat.id]);
   const onRevealFile = useCallback(fileId => actions.revealFile?.(chat.id, fileId), [chat.id]);
   // Read when Copy conversation is clicked, not on every render.
   const groups = useRef(chat.groups);
@@ -339,7 +343,8 @@ export function ChatView({ chat, summary, bot = null, providers, overview, setup
 
   return <section className="chat" aria-labelledby="chat-title">
     <ChatHeader title={title} summary={summary} bot={bot} busy={busy} usage={chat.sessionUsage} providers={providers} conversation={conversationText}
-      activityOpen={activityOpen} browserOpen={browserOpen} sidebarCollapsed={sidebarCollapsed} waitingOnYou={waitingOnYou} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
+      activityOpen={activityOpen} browserOpen={browserOpen} artifacts={chat.artifacts.length} artifactOpen={artifactOpen} onToggleArtifacts={() => actions.toggleArtifacts?.(chat.id)}
+      sidebarCollapsed={sidebarCollapsed} waitingOnYou={waitingOnYou} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
       onManageModels={() => actions.navigate('settings', 'models')} onKeep={value => actions.keep(chat.id, value)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={actions.report} />
     {bot && <BotBar bot={bot} onRun={() => actions.runBot(bot.id)} onManage={() => actions.manageBot(bot.id)} onClose={() => actions.closeChat(chat.id)} />}
@@ -358,7 +363,7 @@ export function ChatView({ chat, summary, bot = null, providers, overview, setup
           : <Welcome overview={overview} onStart={text => setDraft({ text, nonce: Date.now() })}
             onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} onOpenRun={actions.openRun} />)}
         <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
-          onLearnedAction={onLearnedAction} onRevealFile={onRevealFile} author={bot?.name} />
+          onLearnedAction={onLearnedAction} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} author={bot?.name} />
         <QueuedFollowUp followUp={chat.followUp} reader={bot?.name} />
         {chat.prompt && <PromptCard prompt={chat.prompt} onAnswer={value => actions.answer(chat.id, chat.prompt.id, value)}
           onCredential={value => actions.answerCredential(chat.id, chat.prompt.id, value)} />}

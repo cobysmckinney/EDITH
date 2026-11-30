@@ -142,6 +142,50 @@ const sse = (response, ...chunks) => {
   response.end(`data: ${JSON.stringify(chunks.at(-1))}\n\ndata: [DONE]\n\n`);
 };
 
+// The model's side of the artifact checks: one document of each kind, after
+// a request the host refuses, then a revision of the page.
+const ARTIFACT_PAGE = version => `<!doctype html><html><head><meta charset="utf-8"><title>Smoke page</title>
+<style>body{font-family:sans-serif;padding:24px} h1{color:#0f766e}</style></head><body><h1 id="title">Supplier summary v${version}</h1>
+<p id="out">pending</p><a id="link" href="https://example.com/suppliers?from=artifact">Supplier list</a>
+<script src="https://cdn.example.com/chart.js"></script>
+<script>window.checks = { bridge: typeof window.edith, require: typeof require };
+fetch('https://example.com/').then(() => { window.checks.fetch = 'loaded'; }, () => { window.checks.fetch = 'blocked'; });
+document.getElementById('out').textContent = 'script ran';</script></body></html>`;
+// Where the workbook of the artifact checks is saved (inside the fixture).
+let workbookPath = '';
+const ARTIFACT_CALLS = [
+  ['call_art_bad', { type: 'pptx', title: 'Broken deck', slides: [{ title: 'Chart', chart: { categories: ['a'], series: [{ name: 's', values: [1, 2] }] } }] }],
+  ['call_art_html', { type: 'html', title: 'Supplier summary', html: ARTIFACT_PAGE(1) }],
+  // A workbook is write_document's; saving one shows it as an artifact too.
+  ['call_art_xlsx', () => ({ path: workbookPath, sheets: [{ name: 'Spend', header: true, rows: [['Supplier', 'Q1', 'Q2'], ['Northwind', 1200, 1500], ['Fabrikam', 800, 760.5]] },
+    { name: 'Notes', rows: [['<b>not markup</b>', true]] }] }), 'write_document'],
+  ['call_art_pptx', { type: 'pptx', title: 'Supplier review', slides: [{ title: 'Supplier review', subtitle: 'Smoke test' },
+    { title: 'Highlights', bullets: ['Spend is up 13%', '- Northwind leads', '<img src=x onerror=alert(1)>'], notes: 'Mention Fabrikam.' },
+    { title: 'Spend by supplier', chart: { type: 'bar', categories: ['Northwind', 'Fabrikam'], series: [{ name: 'Q1', values: [1200, 800] }, { name: 'Q2', values: [1500, 760] }] } }] }],
+  ['call_art_pdf', { type: 'pdf', title: 'Supplier report', page: { size: 'A4' }, html: '<!doctype html><html><body><h1>Supplier report</h1><p>Two suppliers.</p><div style="page-break-before:always"><h1>Appendix</h1></div></body></html>' }],
+];
+function artifactScript(messages, response) {
+  const users = messages.filter(message => message.role === 'user').map(message => JSON.stringify(message.content ?? ''));
+  const results = new Map(messages.filter(message => message.role === 'tool').map(message => [message.tool_call_id, String(message.content ?? '')]));
+  if (users.some(text => text.includes('Ask before making it'))) {
+    if (!results.has('call_art_ask')) return toolCall(response, 'call_art_ask', 'create_artifact', { type: 'html', title: 'Approval check', html: '<p>content-not-shown-in-approval</p>' });
+    return say(response, 'Approved and made.');
+  }
+  if (users.some(text => text.includes('Revise the page'))) {
+    if (!results.has('call_art_revise')) {
+      const path = JSON.parse(results.get('call_art_html')).path;
+      return toolCall(response, 'call_art_revise', 'create_artifact', { type: 'html', title: 'Supplier summary', path, overwrite: true, html: ARTIFACT_PAGE(2) });
+    }
+    return say(response, `Revised: ${JSON.parse(results.get('call_art_revise')).action}.`);
+  }
+  if (!users.some(text => text.includes('Make the artifacts'))) return false;
+  for (const [id, args, tool = 'create_artifact'] of ARTIFACT_CALLS) if (!results.has(id)) return toolCall(response, id, tool, typeof args === 'function' ? args() : args);
+  const refused = /not_executed|Nothing was created/.test(results.get('call_art_bad')) ? 'one refused' : 'none refused';
+  const pages = JSON.parse(results.get('call_art_pdf')).pages;
+  const warned = /not_loaded/.test(results.get('call_art_html')) ? 'offline warning given' : 'no warning';
+  return say(response, `Made the documents: ${refused}, PDF of ${pages} pages, ${warned}.`);
+}
+
 function fakeProvider(request, response, body) {
   if (request.url.startsWith('/site/login') || request.url.startsWith('/site/account')) {
     const signIn = new URL(request.url, 'http://smoke').searchParams.get('user');
@@ -173,6 +217,7 @@ function fakeProvider(request, response, body) {
     return;
   }
   if (browserScript(messages, response, `http://${request.headers.host}`) !== false) return;
+  if (artifactScript(messages, response) !== false) return;
   // A reply that writes a file, listed under it with Show in folder (#215).
   // The path is absolute, inside the chat's folder (#342).
   if (lastText.includes('Write the summary file')) {
@@ -864,6 +909,162 @@ try {
   }
   assert.equal(await js("!!document.querySelector('.tour-layer')"), false, 'Done closes the tour');
   assert.equal(await js("!!document.getElementById('nav-menu')"), false, 'the More menu closes with the tour');
+  // Artifacts: documents Wingman creates as files, their cards in the reply
+  // and the panel that shows them in a page with no network and no bridge.
+  async function checkArtifacts() {
+    // A chat of its own: the scripted model answers by the chat's messages.
+    const earlier = await selectedChat();
+    await js("document.getElementById('new-chat').click()");
+    await until(`document.querySelector('.chat-item.selected')?.dataset.chatId !== ${JSON.stringify(earlier)} && !document.querySelector('#messages .turn')`);
+    const chat = await selectedChat();
+    await until(`window.edith.chats.list().then(view => view.chats.find(item => item.id === ${JSON.stringify(chat)})?.ready === true)`);
+    await js(`window.edith.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
+    await js("document.getElementById('input').focus()");
+    const artifactPage = () => webContents.getAllWebContents().find(contents => !contents.isDestroyed() && contents.getURL().startsWith('edith-artifact://'));
+    const pageJs = async code => {
+      for (let i = 0; i < 200; i++) {
+        const page = artifactPage();
+        if (page && !page.isLoading()) { try { return await page.executeJavaScript(code); } catch { /* the page is changing */ } }
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      throw new Error(`The artifact page did not answer: ${code}`);
+    };
+    const pageUntil = async code => { for (let i = 0; i < 200; i++) { if (await pageJs(code)) return; await new Promise(resolve => setTimeout(resolve, 25)); } throw new Error(`Timed out in the artifact page: ${code}`); };
+    // A picture of the artifact's own page (a native view, not part of the window's capture).
+    const pageShot = async name => {
+      if (!screenshotDirectory) return;
+      await new Promise(resolve => setTimeout(resolve, 400));
+      const page = artifactPage();
+      try {
+        if (!page.debugger.isAttached()) page.debugger.attach('1.3');
+        const { data } = await page.debugger.sendCommand('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(screenshotDirectory, `${name}.png`), Buffer.from(data, 'base64'));
+      } catch (error) { console.error(`No screenshot of ${name}: ${error.message}`); }
+    };
+    const viewCount = async count => { for (let i = 0; i < 80 && window.contentView.children.length !== count; i++) await new Promise(resolve => setTimeout(resolve, 25)); return window.contentView.children.length; };
+    assert.equal(await js("!!document.getElementById('artifact-toggle')"), false, 'a chat without artifacts has no Artifacts button');
+    workbookPath = join(fixture, 'Supplier spend.xlsx');
+    await send('Make the artifacts');
+    try { await until(`(${answerText}).includes('Made the documents')`, 1600); }
+    catch (error) { console.error('DEBUG', JSON.stringify(await js("document.getElementById('conversation').innerText.slice(-1500)"))); throw error; }
+    await until(idle);
+    assert.match(await js(answerText), /Made the documents: one refused, PDF of 2 pages, offline warning given\./);
+    // One card per document under the answer; the refused request made none.
+    assert.deepEqual(await js("[...lastTurn().querySelectorAll('.artifact-card .artifact-card-title')].map(node => node.textContent)"),
+      ['Supplier summary', 'Supplier spend.xlsx', 'Supplier review', 'Supplier report']);
+    assert.match(await js("lastTurn().querySelector('.artifact-card .artifact-card-detail').textContent"), /^Page · \d+ (B|KB)$/);
+    assert.equal(await js("document.getElementById('artifact-toggle').textContent"), '4');
+    for (const name of ['Supplier summary.html', 'Supplier review.pptx', 'Supplier report.pdf']) {
+      assert.ok(existsSync(join(fixture, '.edith/artifacts', name)), `${name} is a file in Wingman's artifacts folder`);
+    }
+    assert.ok(existsSync(workbookPath), 'the workbook is where write_document was told to save it');
+    // The panel opened on the newest one, as a native page over its stage.
+    await until("!!document.getElementById('artifact-panel')");
+    assert.equal(await js("document.getElementById('artifact-pick').selectedOptions[0].textContent"), 'Supplier report');
+    assert.equal(await viewCount(1), 1, 'the artifact is a view in the window');
+    const stage = await js("(({ left, top, width, height }) => ({ x: Math.round(left), y: Math.round(top), width: Math.floor(width), height: Math.floor(height) }))(document.getElementById('artifact-stage').getBoundingClientRect())");
+    assert.deepEqual(window.contentView.children[0].getBounds(), stage, 'the page covers exactly the stage');
+    for (let i = 0; i < 200 && !/report\.pdf$/.test(artifactPage()?.getURL() ?? ''); i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.match(artifactPage().getURL(), /^edith-artifact:\/\/[0-9a-f]{32}\/Supplier%20report\.pdf$/);
+    await shot('artifact-panel');
+    await pageShot('artifact-page-pdf');
+    // The renderer names an artifact by chat and id; nothing else is accepted.
+    assert.match(await js(`window.edith.artifacts.show(${JSON.stringify(chat)}, '../x').then(() => 'accepted', error => error.message)`), /Invalid artifact/);
+    assert.match(await js(`window.edith.artifacts.show(${JSON.stringify(chat)}, 'a99').then(() => 'accepted', error => error.message)`), /no longer listed/);
+    assert.match(await js("window.edith.artifacts.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid artifact bounds/);
+    assert.equal(JSON.stringify(await js(`window.edith.artifacts.list(${JSON.stringify(chat)})`)).includes('artifacts'), false, 'no path reaches the renderer');
+
+    // The page: its own script runs; it has no bridge and no network, and it
+    // cannot leave. A link it follows is offered to the user instead.
+    await js("lastTurn().querySelector('.artifact-card[data-artifact-id=a1]').click()");
+    await pageUntil("document.getElementById('out')?.textContent === 'script ran'");
+    await pageUntil("window.checks.fetch !== undefined");
+    assert.deepEqual(await pageJs('window.checks'), { bridge: 'undefined', require: 'undefined', fetch: 'blocked' });
+    assert.equal(await pageJs('location.origin'), 'null');
+    const pageUrl = artifactPage().getURL();
+    await pageJs("document.getElementById('link').click(); true");
+    await until("!!document.querySelector('.artifact-link')");
+    assert.match(await js("document.querySelector('.artifact-link-text').textContent"), /links to example\.comhttps:\/\/example\.com\/suppliers\?from=artifact/);
+    assert.equal(artifactPage().getURL(), pageUrl, 'the page stayed where it was');
+    await pageJs("location.href = 'https://example.com/leak'; true");
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(artifactPage().getURL(), pageUrl);
+    await pageShot('artifact-page-html');
+    await js("document.querySelector('.artifact-link .icon-button').click()");
+    await until("!document.querySelector('.artifact-link')");
+
+    // The workbook write_document saved: a preview built from the file.
+    await js("(pick => { pick.value = 'a2'; pick.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('artifact-pick'))");
+    await pageUntil("document.querySelectorAll('.tabs label').length === 2");
+    assert.deepEqual(await pageJs("[...document.querySelectorAll('.sheet:first-child tbody tr')].map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent).join('|'))"),
+      ['Supplier|Q1|Q2', 'Northwind|1200|1500', 'Fabrikam|800|760.5']);
+    assert.equal(await pageJs("document.querySelector('.sheet:nth-child(2) td').textContent"), '<b>not markup</b>');
+    assert.equal(await pageJs("document.querySelectorAll('script, b, img').length"), 0, 'a preview has no script and no markup from the file');
+    assert.match(await js("document.querySelector('.artifact-note').textContent"), /Formulas show the results stored in the file/);
+    await pageShot('artifact-page-xlsx');
+
+    // The presentation: its slides, drawn from the file.
+    await js("(pick => { pick.value = 'a3'; pick.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('artifact-pick'))");
+    await pageUntil("document.querySelectorAll('.slide').length === 3");
+    assert.match(await pageJs("document.querySelector('.slide').textContent"), /Supplier reviewSmoke test/);
+    assert.match(await pageJs("document.querySelectorAll('.slide')[1].textContent"), /Spend is up 13%.*Northwind leads.*<img src=x onerror=alert\(1\)>/);
+    assert.equal(await pageJs("document.querySelectorAll('.slide')[2].querySelectorAll('svg rect').length >= 4"), true, 'the chart is drawn');
+    assert.equal(await pageJs("document.querySelectorAll('script, img').length"), 0);
+    assert.equal(await pageJs("document.querySelector('details p').textContent"), 'Mention Fabrikam.');
+    await pageShot('artifact-page-pptx');
+
+    // Something drawn over the panel hides the page; it comes back after.
+    await js("document.getElementById('activity-toggle').click()");
+    assert.equal(await viewCount(0), 0, 'the page hides under the drawer');
+    await js("document.getElementById('activity-toggle').click()");
+    assert.equal(await viewCount(1), 1, 'the page comes back');
+
+    // A revision is a new version of the same artifact: the card says so and
+    // the panel shows the new file.
+    await send('Revise the page');
+    await until(`(${answerText}).includes('Revised: artifact_updated.')`, 800);
+    await until(idle);
+    assert.match(await js("lastTurn().querySelector('.artifact-card .artifact-card-detail').textContent"), /version 2$/);
+    assert.equal(await js("document.getElementById('artifact-toggle').textContent"), '4');
+    await pageUntil("document.getElementById('title')?.textContent === 'Supplier summary v2'");
+
+    // In Ask mode the approval names the document and its file, not its content.
+    await js(`window.edith.chats.setMode(${JSON.stringify(chat)}, 'ask')`);
+    await send('Ask before making it');
+    await until("!!document.getElementById('confirm')");
+    const asked = await js("document.getElementById('prompt').textContent");
+    assert.match(asked, /Create HTML page: Approval check/);
+    assert.match(asked, /File: .*Approval check\.html/);
+    assert.equal(asked.includes('content-not-shown-in-approval'), false, 'the approval does not print the document');
+    await until("document.getElementById('confirm')?.getAttribute('aria-disabled') === 'false'");
+    await js("document.getElementById('confirm').click()");
+    await until(`(${answerText}).includes('Approved and made.')`, 800);
+    await until(idle);
+    await pageUntil("document.body.textContent.includes('content-not-shown-in-approval')");
+    await js(`window.edith.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
+    // The browser comes in front when asked for, and the artifact returns when it closes.
+    await js("document.getElementById('browser-toggle').click()");
+    await until("!!document.getElementById('browser-panel') && !document.getElementById('artifact-panel')");
+    assert.equal(await viewCount(0), 0, 'the artifact page is gone with its panel');
+    await js("document.getElementById('browser-close').click()");
+    await until("!!document.getElementById('artifact-panel') && !document.getElementById('browser-panel')");
+    assert.equal(await viewCount(1), 1);
+    // Closing the panel removes the page; the header button brings it back.
+    await js("document.getElementById('artifact-close').click()");
+    await until("!document.getElementById('artifact-panel')");
+    assert.equal(await viewCount(0), 0, 'no page is shown with the panel closed');
+    assert.equal(await js("document.getElementById('artifact-toggle').getAttribute('aria-pressed')"), 'false');
+    await js("document.getElementById('artifact-toggle').click()");
+    await until("!!document.getElementById('artifact-panel')");
+    assert.equal(await js("document.getElementById('artifact-toggle').getAttribute('aria-pressed')"), 'true');
+    await js("document.getElementById('artifact-toggle').click()");
+    await until("!document.getElementById('artifact-panel')");
+    await js(`window.edith.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
+    // A new conversation in the chat starts without the old one's artifacts.
+    await fill('#input', '/new'); await js("document.getElementById('composer').requestSubmit()");
+    await until("!document.getElementById('artifact-toggle')");
+    assert.deepEqual(await js(`window.edith.artifacts.list(${JSON.stringify(chat)})`), []);
+  }
   assert.ok(sawBots, 'the tour points at Bots');
   await until("window.edith.tour.status().then(view => view.seenVersion === view.version)");
   await until("document.activeElement?.id === 'input'");
@@ -1451,6 +1652,7 @@ try {
   await until("!!document.getElementById('conversation')");
   await checkChatConveniences(settledChat);
   await checkBrowser();
+  await checkArtifacts();
   window.setSize(520, 650);
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
@@ -1464,7 +1666,7 @@ try {
   await js("document.querySelector('.chat-header .icon-button').click()");
   await until("getComputedStyle(document.querySelector('#sidebar')).display !== 'none'");
   assert.deepEqual(errors, []);
-  console.log(`Desktop smoke passed${setupMode ? ' (first-run setup)' : ''}: streaming, cancellation, concurrent chats, inline risky approval, isolated IPC, safe Markdown (tables, links, copy), sessions, settings, providers, model picker, commands, the embedded browser, responsive layout.`);
+  console.log(`Desktop smoke passed${setupMode ? ' (first-run setup)' : ''}: streaming, cancellation, concurrent chats, inline risky approval, isolated IPC, safe Markdown (tables, links, copy), sessions, settings, providers, model picker, commands, the embedded browser, artifacts, responsive layout.`);
   result = 0;
 } catch (error) { console.error(error); }
 finally {

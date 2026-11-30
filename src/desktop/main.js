@@ -1,8 +1,8 @@
 import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { createAgent } from '../agent.js';
 import { collectDebugPack, saveDebugPack, savedDebugPackText, setDebugStateProvider } from '../debug.js';
@@ -44,6 +44,9 @@ import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
 import { createBrowserManager } from './browser-view.js';
 import { setBrowserHost, browserHost } from '../browser/host.js';
+import { createArtifactManager } from './artifact-view.js';
+import { setArtifactHost } from '../artifacts/host.js';
+import { ARTIFACT_KINDS, artifactKindOf } from '../artifacts/kinds.js';
 import { browserRunServer } from '../browser/run-channel.js';
 import { createDictationController, microphonePermissions, workerEnvironment } from './dictation.js';
 import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
@@ -71,7 +74,7 @@ const appIcon = fileURLToPath(new URL(`./icons/edith.${process.platform === 'win
 // inBackground: the window closed while chats were working; they finish
 // here, then Wingman exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
-let window, chats, updates, browser, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
+let window, chats, updates, browser, artifacts, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
 function handle(name, handler) {
   ipcMain.handle(`edith:${name}`, (event, ...args) => {
     if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== page) {
@@ -538,6 +541,66 @@ function installConnectionHandlers() {
   handle('connection-refresh', () => connections.refresh());
 }
 
+// Where a native page (a browser tab, an artifact) is drawn: an area inside
+// the window's own content, or null to hide it. A panel measures in page
+// pixels, which the text size (zoom) scales.
+function panelBounds(input, panel) {
+  if (input === null) return null;
+  const keys = ['x', 'y', 'width', 'height'];
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== keys.length ||
+      keys.some(key => !Number.isSafeInteger(input[key]) || input[key] < 0)) throw new Error(`Invalid ${panel} bounds.`);
+  const value = scaleBounds(input, window.webContents.getZoomFactor());
+  const [contentWidth, contentHeight] = window.getContentSize();
+  // Rounding at a zoom level may reach one pixel past the edge.
+  if (value.x + value.width > contentWidth + 1 || value.y + value.height > contentHeight + 1) throw new Error(`Invalid ${panel} bounds.`);
+  return { ...value, width: Math.min(value.width, contentWidth - value.x), height: Math.min(value.height, contentHeight - value.y) };
+}
+
+// Artifacts: the documents a chat created, shown in the Artifacts panel
+// (src/desktop/artifact-view.js). The renderer names one by chat and id; its
+// path stays here. Printing HTML to PDF for create_artifact runs here too.
+function installArtifactHandlers() {
+  const record = (chatId, id) => {
+    const found = typeof id === 'string' && /^a[1-9][0-9]{0,5}$/.test(id) ? chats.get(chatId).agent?.featureAction('artifactRecord', id) : null;
+    // A record names a file of its own kind, and nothing else is ever opened.
+    return found && artifactKindOf(found.path) === found.kind ? found : null;
+  };
+  const required = (chatId, id) => {
+    const found = record(chatId, id);
+    if (!found) throw new Error('That artifact is no longer listed in this chat.');
+    return found;
+  };
+  artifacts = createArtifactManager({ send: sendEvent, lookup: record });
+  artifacts.attachWindow(window);
+  setArtifactHost({ printPdf: artifacts.printPdf });
+  app.on('before-quit', () => { setArtifactHost(null); artifacts.dispose(); });
+  handle('artifacts:list', chatId => chats.get(chatId).agent?.featureAction('artifacts') ?? []);
+  handle('artifacts:show', (chatId, id) => { chats.get(chatId); return artifacts.user.show(chatId, id); });
+  handle('artifacts:reload', () => artifacts.user.reload());
+  handle('artifacts:clear', () => artifacts.user.clear());
+  handle('artifacts:bounds', value => artifacts.user.setBounds(panelBounds(value, 'artifact')));
+  handle('artifacts:focus', () => artifacts.user.focus());
+  // A copy where the user chooses: the save dialog is shown here.
+  handle('artifacts:save-as', async (chatId, id) => {
+    const found = required(chatId, id);
+    const kind = ARTIFACT_KINDS[found.kind];
+    const { canceled, filePath } = await dialog.showSaveDialog(window, {
+      title: `Save a copy of ${found.title}`, defaultPath: join(app.getPath('documents'), basename(found.path)),
+      filters: [{ name: kind.label, extensions: kind.extensions.map(extension => extension.slice(1)) }],
+    });
+    if (canceled || !filePath) return null;
+    copyFileSync(found.path, filePath);
+    return basename(filePath);
+  });
+  // The file in its own app (PowerPoint, Excel, the PDF reader, the browser).
+  handle('artifacts:open', async (chatId, id) => {
+    const problem = await shell.openPath(required(chatId, id).path);
+    if (problem) throw new Error(problem);
+    return true;
+  });
+  handle('artifacts:reveal', (chatId, id) => { shell.showItemInFolder(required(chatId, id).path); return true; });
+}
+
 // Dictation (the composer's microphone): the model download in Settings and
 // transcribing recordings. The speech model runs in a utility process, so
 // its native code and memory stay out of this one. Main re-checks the audio.
@@ -576,24 +639,11 @@ function installBrowserHandlers() {
     if (typeof text !== 'string' || text.length > 4096) throw new Error('Invalid address.');
     return text;
   };
-  // The panel's area must lie inside the window's own content. The panel
-  // measures in page pixels, which the text size (zoom) scales.
-  const bounds = input => {
-    if (input === null) return null;
-    const keys = ['x', 'y', 'width', 'height'];
-    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== keys.length ||
-        keys.some(key => !Number.isSafeInteger(input[key]) || input[key] < 0)) throw new Error('Invalid browser bounds.');
-    const value = scaleBounds(input, window.webContents.getZoomFactor());
-    const [contentWidth, contentHeight] = window.getContentSize();
-    // Rounding at a zoom level may reach one pixel past the edge.
-    if (value.x + value.width > contentWidth + 1 || value.y + value.height > contentHeight + 1) throw new Error('Invalid browser bounds.');
-    return { ...value, width: Math.min(value.width, contentWidth - value.x), height: Math.min(value.height, contentHeight - value.y) };
-  };
   handle('browser:state', () => browser.user.state());
   handle('browser:open', (text = '') => browser.user.open(address(text)));
   handle('browser:navigate', (id, text) => browser.user.navigate(tab(id), address(text)));
   for (const action of ['back', 'forward', 'reload', 'stop', 'close', 'activate']) handle(`browser:${action}`, id => browser.user[action](tab(id)));
-  handle('browser:bounds', value => browser.user.setBounds(bounds(value)));
+  handle('browser:bounds', value => browser.user.setBounds(panelBounds(value, 'browser')));
   handle('browser:focus', () => browser.user.focus());
   // The user's answer to a page's alert, confirm or prompt.
   handle('browser:dialog', (id, accept, text = null) => {
@@ -931,6 +981,7 @@ app.whenReady().then(async () => {
   installConnectionHandlers();
   installDataHandlers();
   installBrowserHandlers();
+  installArtifactHandlers();
   installDictationHandlers();
   installZoomHandlers();
   installContextMenu();
@@ -984,7 +1035,7 @@ app.whenReady().then(async () => {
     // Only a task goes on without the window; an open picker or setup prompt does not.
     if (!stopEverything && chats.anyTaskRunning()) { continueInBackground(); return; }
     // The browser's hidden window goes first, so closing this one ends Wingman.
-    const finish = () => { browser.dispose(); if (!window.isDestroyed()) window.destroy(); };
+    const finish = () => { browser.dispose(); artifacts.dispose(); if (!window.isDestroyed()) window.destroy(); };
     scheduler.stop();
     handOverScheduler();
     chats.quitAll({ timeoutMs: 15_000 }).then(finish, finish);

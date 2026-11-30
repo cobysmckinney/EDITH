@@ -134,6 +134,10 @@
 //                turn is { userText }: the message that starts the turn, so a
 //                feature can load its group on cues in it (the browser's
 //                tools for a website task).
+//   conversationRestored(state): a saved conversation was restored into the
+//                chat (/resume) and its history is on screen, optional. For
+//                what a feature shows beside the conversation: the session
+//                hook above restored its state before the view was cleared.
 //   webRoute:    { tool, label, group }, optional. Declares the feature's tool
 //                as where websites that need a sign-in or interaction go in
 //                this process (Wingman's browser in the desktop app). The
@@ -189,6 +193,7 @@ import browser from "./browser.js";
 import msgraph from "./msgraph.js";
 import skillEdit from "./skill-edit.js";
 import documents from "./documents.js";
+import artifacts from "./artifacts.js";
 import { loadWindowsAdminPack } from "./windows-admin.js";
 import { declareInteractiveWebRoute } from "../web-routing.js";
 import { declareToolPresentations } from "../tool-presentation.js";
@@ -202,7 +207,7 @@ const admin = await loadWindowsAdminPack();
 // is first: its "batch" group keeps its place at the top of the catalog.
 // New features go last, so the tools before them keep their place.
 const ALL_FEATURES = [batchLedger, shellSession, admin.scriptCheck, admin.health, admin.windowsEvents, admin.changes, learning,
-  admin.scripts, admin.elevation, admin.remoteHosts, bots, browser, msgraph, skillEdit, documents].filter(Boolean);
+  admin.scripts, admin.elevation, admin.remoteHosts, bots, browser, msgraph, skillEdit, documents, artifacts].filter(Boolean);
 
 // Whether a feature declaration supports a platform (see `platforms` above).
 export function supportsPlatform(feature, platform = process.platform) {
@@ -336,6 +341,14 @@ export async function resetFeatureStates(states = {}) {
 export function notifyWorkspaceChanged(states = {}) {
   return Promise.allSettled(FEATURES.map((feature) =>
     Promise.resolve().then(() => feature.workspaceChanged?.(states[feature.name]))));
+}
+
+// Tells every feature that a saved conversation is back on screen. A
+// feature's failure never affects the resume.
+export function notifyConversationRestored(states = {}) {
+  for (const feature of FEATURES) {
+    try { feature.conversationRestored?.(states[feature.name]); } catch { /* best effort */ }
+  }
 }
 
 // A feature's failure never affects the request that just finished.

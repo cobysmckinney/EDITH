@@ -28,6 +28,8 @@ export const TOUR_STEPS = [
     body: 'Each chat can use its own model. Add providers and keys in Settings. When a provider reaches its usage limit, Wingman switches it off until it resets and moves to another one.' },
   { id: 'browser', since: '5.3.0', area: 'chat', target: '#browser-toggle', title: 'Wingman\'s own browser',
     body: 'Wingman has a browser built in, so it works on websites directly instead of steering yours. Open it here to watch a page as Wingman works, or to click and type yourself. Sign in to a site once and Wingman can work there; it asks you to take over for sign-ins, codes and CAPTCHAs.' },
+  { id: 'artifacts', since: '5.5.0', area: 'chat', target: '#artifact-toggle', title: 'Documents you can see and keep',
+    body: 'Ask for a report, a one-pager, a slide deck or a spreadsheet and Wingman makes it as a real file: an HTML page, a PDF, a PowerPoint presentation or an Excel workbook. It opens beside the conversation as an artifact. From there you can save a copy, open it in its own app, or ask Wingman to change it.' },
   { id: 'activity', since: BASELINE, area: 'chat', target: '#activity-toggle', title: 'Activity and diagnostics',
     body: 'The full record of what Wingman did, token usage, and a debug pack to save if something goes wrong.' },
   { id: 'chats', since: '5.0.0', area: 'sidebar', target: '#new-chat', title: 'Several chats at once',
