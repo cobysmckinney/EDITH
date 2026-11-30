@@ -249,10 +249,19 @@ function tableOf(table, frame, look, styles) {
 const CHART_KINDS = { barChart: "bar", bar3DChart: "bar", lineChart: "line", line3DChart: "line", areaChart: "area", area3DChart: "area",
   pieChart: "pie", pie3DChart: "pie", doughnutChart: "doughnut", scatterChart: "scatter", radarChart: "line" };
 
+// A chart shows at most this many points per series; a point index the file
+// states past it (or past the cache's own ptCount) is skipped.
+const MAX_CHART_POINTS = 10_000;
+
 const cachedPoints = (holder) => {
   const cache = descendants(holder, "strCache")[0] ?? descendants(holder, "numCache")[0] ?? descendants(holder, "multiLvlStrCache")[0];
+  const stated = child(cache, "ptCount")?.attrs.val;
+  const limit = present(stated) ? Math.min(Math.max(integer(stated), 0), MAX_CHART_POINTS) : MAX_CHART_POINTS;
   const points = [];
-  for (const point of descendants(cache, "pt")) points[integer(point.attrs.idx)] = textOf(child(point, "v"));
+  for (const point of descendants(cache, "pt")) {
+    const index = integer(point.attrs.idx, -1);
+    if (Number.isInteger(index) && index >= 0 && index < limit) points[index] = textOf(child(point, "v"));
+  }
   return Array.from(points, (value) => value ?? "");
 };
 
@@ -277,7 +286,7 @@ export function chartOf(xml, look, check) {
   });
   if (!series.length) return null;
   const longest = series.reduce((best, item) => (item.categories.length > best.length ? item.categories : best), []);
-  const count = Math.max(longest.length, ...series.map((item) => item.values.length));
+  const count = Math.min(Math.max(longest.length, ...series.map((item) => item.values.length)), MAX_CHART_POINTS);
   const title = path(space, "chart", "title");
   return { kind, horizontal: child(plot, "barDir")?.attrs.val === "bar", stacked: /stacked/i.test(child(plot, "grouping")?.attrs.val ?? ""),
     hole: integer(child(plot, "holeSize")?.attrs.val, kind === "doughnut" ? 50 : 0), title: title ? descendants(title, "t").map(textOf).join("") : "",

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { PageHeader, Empty, ConfirmButton, ExpandableRow, Field, SearchField, useLoader, whenLabel } from './ui.jsx';
+import { PageHeader, Empty, ConfirmButton, ExpandableRow, Field, SearchField, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
   filterScripts, allTags, scriptBadges, runRequestText, runStatsText, diffLineKind, importFileLine, importedNotice, restoredNotice,
   SCRIPT_NAME_INPUT_PATTERN,
@@ -153,14 +153,14 @@ function ScriptRow({ script, onCompose, onDeleted, onChanged, onError }) {
 export function ScriptsPage({ refresh, onError, onCompose }) {
   const { data, error, reload } = useLoader(api.scripts, refresh);
   const [query, setQuery] = useState('');
-  const [tag, setTag] = useState('');
   const [preview, setPreview] = useState(null);
   const [notice, setNotice] = useState('');
   const chooseImport = () => api.chooseScriptImport().then(value => { if (value) { setNotice(''); setPreview(value); } }, onError);
   const imported = result => { setPreview(null); setNotice(importedNotice(result)); reload(); };
   const scripts = data?.scripts ?? [];
-  const shown = filterScripts(scripts, query, tag);
   const tags = allTags(scripts);
+  const [tag, setTag] = useOfferedFilter(tags);
+  const shown = filterScripts(scripts, query, tag);
   return <main className="page" aria-label="Scripts">
     <PageHeader title="Scripts" description="PowerShell scripts that worked, saved as reusable, versioned tools. Wingman runs them with checked parameters after you approve.">
       <button className="outline-button" onClick={chooseImport}><Icon name="plus" size={15} /> Import…</button>

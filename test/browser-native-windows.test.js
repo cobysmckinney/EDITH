@@ -11,6 +11,7 @@ import { createScreenshotStore, pruneStaleScreenshots } from "../src/browser/scr
 import { pageRequestNotes, PAGE_REQUEST_KINDS } from "../src/browser/page-requests.js";
 import { pageDialogScript, frameWindowScript, parseDialogRequest, DIALOG_PATH, PRINT_REQUEST, COLOR_REQUEST } from "../src/browser/page-dialogs.js";
 import { createPageDriver } from "../src/desktop/browser-driver.js";
+import { refuseBluetoothChoice, refuseDevicePermissions } from "../src/browser/devices.js";
 
 const TOKEN = "ab12cd34ef56ab12cd34ef56";
 const PICKERS = ["showOpenFilePicker", "showSaveFilePicker", "showDirectoryPicker"];
@@ -80,6 +81,23 @@ test("what a page asked for and did not get is told once each, in words", () => 
   // A file chooser and printing say what to do instead.
   assert.match(pageRequestNotes(["file_chooser"])[0], /No file window was opened.*operation upload/);
   assert.match(pageRequestNotes(["print"])[0], /does not print.*nothing was printed/);
+});
+
+test("a page gets no Bluetooth or other device, and the refusal is told (#395)", () => {
+  const handlers = {};
+  const contents = { on(name, handler) { handlers[name] = handler; } };
+  let refused = 0;
+  refuseBluetoothChoice(contents, () => { refused++; });
+  const event = { prevented: false, preventDefault() { this.prevented = true; } };
+  const chosen = [];
+  handlers["select-bluetooth-device"](event, [{ deviceId: "AA:BB", deviceName: "Headset" }], (id) => chosen.push(id));
+  assert.equal(event.prevented, true, "Electron does not pick the first device");
+  assert.deepEqual(chosen, [""], "the request is cancelled");
+  assert.equal(refused, 1);
+  let deviceHandler;
+  refuseDevicePermissions({ setDevicePermissionHandler(handler) { deviceHandler = handler; } });
+  for (const deviceType of ["hid", "serial", "usb", "bluetooth"]) assert.equal(deviceHandler({ deviceType, origin: "https://shop.example" }), false, deviceType);
+  assert.match(pageRequestNotes(["bluetooth"])[0], /Bluetooth device.*none was chosen/);
 });
 
 test("a page's print prints nothing and says that it was asked", () => {

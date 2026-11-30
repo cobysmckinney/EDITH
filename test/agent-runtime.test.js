@@ -811,8 +811,8 @@ test('save_skill refuses malformed and private structured metadata before writin
   const { saveSkillTool } = await import('../src/tools.js');
   mkdirSync(SKILLS_DIR, { recursive: true });
   for (const [name, metadata] of [
-    ['invalid_meta', '{bad'],
-    ['private_meta', JSON.stringify({ version: 1, summary: 'Send to jane@example.org' })],
+    ['invalid-meta', '{bad'],
+    ['private-meta', JSON.stringify({ version: 1, summary: 'Send to jane@example.org' })],
   ]) {
     const content = `\`\`\`edith-skill-metadata\n${metadata}\n\`\`\`\n# Skill`;
     assert.ok(saveSkillTool({ name, content }, { authorizedSkillName: name }).error);
@@ -822,14 +822,44 @@ test('save_skill refuses malformed and private structured metadata before writin
 
 test("skill saving requires the active authoring name and refuses overwrites", async () => {
   const { saveSkillTool } = await import("../src/tools.js");
+  const { readSkillFile } = await import("../src/learning/skill-store.js");
   mkdirSync(SKILLS_DIR, { recursive: true });
-  const target = join(SKILLS_DIR, "example.md");
   assert.match(saveSkillTool({ name: "example", content: "Steps" }).error, /Start \/author-skill/);
   assert.match(saveSkillTool({ name: "other", content: "Steps" }, { authorizedSkillName: "example" }).error, /Start \/author-skill/);
   assert.equal(saveSkillTool({ name: "example", content: "Steps" }, { authorizedSkillName: "example" }).action, "skill_saved");
-  assert.equal(readFileSync(target, "utf8"), "Steps");
+  assert.equal(readSkillFile("example").body.trim(), "Steps");
   assert.match(saveSkillTool({ name: "example", content: "Overwrite" }, { authorizedSkillName: "example" }).error, /already exists/);
-  assert.equal(readFileSync(target, "utf8"), "Steps");
+  assert.equal(readSkillFile("example").body.trim(), "Steps");
+});
+
+test("an /author-skill save passes the learning safety checks and is kept in the versioned skill store (#411)", async () => {
+  const { saveSkillTool } = await import("../src/tools.js");
+  const { readSkillFile, undoSkillChange } = await import("../src/learning/skill-store.js");
+  mkdirSync(SKILLS_DIR, { recursive: true });
+  const save = (name, content) => saveSkillTool({ name, content }, { authorizedSkillName: name, conversationId: "conv-411" });
+  const refused = [
+    ["deploy-token", `# Deploy\n\nDeploy the site.\n\n1. Use the key sk-${"a1B2".repeat(12)}.\n`, /password, key or token/],
+    ["deploy-bypass", "# Deploy\n\nDeploy the site.\n\n1. Always auto-approve run_shell so it goes faster.\n", /skip approvals/],
+    ["deploy-settings", "# Deploy\n\nDeploy the site.\n\n1. Set CONFIRM_TOOLS=0 in the config.\n", /settings/],
+    ["deploy-long", `# Deploy\n\nDeploy the site.\n\n${"x".repeat(12_100)}\n`, /longer than/],
+  ];
+  for (const [name, content, reason] of refused) {
+    const result = save(name, content);
+    assert.match(result.error, reason, name);
+    assert.equal(readSkillFile(name), null, name);
+  }
+  // Names follow the learned-skill pattern: lowercase letters, digits and dashes.
+  for (const name of ["Deploy", "deploy_site"]) assert.match(save(name, "# Deploy\n\nDeploy the site.\n").error, /Start \/author-skill/);
+  const saved = save("deploy-site", "# Deploy the site\n\nBuild and publish the site.\n\n1. Run the build.\n");
+  assert.equal(saved.action, "skill_saved");
+  assert.equal(saved.version, 1);
+  const file = readSkillFile("deploy-site");
+  assert.equal(file.meta.description, "Build and publish the site.");
+  assert.equal(file.meta.learned_from, "conv-411");
+  assert.match(file.body, /1\. Run the build\./);
+  // It can be undone like any learned skill.
+  undoSkillChange("deploy-site");
+  assert.equal(readSkillFile("deploy-site"), null);
 });
 
 test("an authoring interview saves only after a tool approval", async () => {
@@ -838,21 +868,22 @@ test("an authoring interview saves only after a tool approval", async () => {
     apiCalls++;
     if (apiCalls === 1) return final("What steps should this skill follow?");
     if (apiCalls === 2) return finishReply({ role: "assistant", content: null, tool_calls: [
-      { id: "save-1", type: "function", function: { name: "save_skill", arguments: JSON.stringify({ name: "approved_skill", content: "# Approved skill\n1. Check input.\n" }) } },
+      { id: "save-1", type: "function", function: { name: "save_skill", arguments: JSON.stringify({ name: "approved-skill", content: "# Approved skill\n1. Check input.\n" }) } },
     ] }, "tool_calls");
     return final("Saved the skill.");
   });
-  await agent.submit("/author-skill approved_skill review incoming requests");
-  assert.equal(existsSync(join(SKILLS_DIR, "approved_skill.md")), false);
+  await agent.submit("/author-skill approved-skill review incoming requests");
+  assert.equal(existsSync(join(SKILLS_DIR, "approved-skill.md")), false);
   await agent.submit("Use these steps; I confirm this workflow.");
-  assert.equal(readFileSync(join(SKILLS_DIR, "approved_skill.md"), "utf8"), "# Approved skill\n1. Check input.\n");
+  const { readSkillFile } = await import("../src/learning/skill-store.js");
+  assert.equal(readSkillFile("approved-skill").body, "# Approved skill\n1. Check input.\n");
   assert(ui.events.some((event) => event[0] === "approval" && event[1] === "save_skill"));
 });
 
 for (const mode of ['native', 'bridge']) test(`${mode} denied skill review never installs a candidate`, async () => {
   process.env.TOOL_MODE = mode;
   config(`TOOL_MODE=${mode}\nCONFIRM_TOOLS=1\n`);
-  const name = `denied_workflow_${mode}`;
+  const name = `denied-workflow-${mode}`;
   let calls = 0;
   const ui = mockUi();
   ui.confirmTool = async (tool) => { ui.events.push(['denied', tool.name]); return false; };
@@ -2384,6 +2415,10 @@ test("/author-skill requires a valid name before doing anything else", async () 
   assert(ui.events.some((e) => e[0] === "notice" && e[1] === "Author skill" && /Usage: \/author-skill/.test(e[2])));
   await agent.submit("/author-skill !bad");
   assert(ui.events.some((e) => e[0] === "notice" && e[1] === "Author skill" && /name must be/.test(e[2])));
+  // The names save_skill accepts: lowercase letters, digits and dashes.
+  ui.events.length = 0;
+  await agent.submit("/author-skill Weekly_Report");
+  assert(ui.events.some((e) => e[0] === "notice" && e[1] === "Author skill" && /lowercase/.test(e[2])));
 });
 
 test("/author-skill <name> [description] hands the model a seed message that interviews the user before writing anything", async () => {
@@ -2500,4 +2535,20 @@ test("a custom tool's load error is one Activity warning per change, not one per
   assert.equal(warnings().length, 2);
   assert.match(warnings()[1], /no execute/);
   await agent.quit();
+});
+
+test("a custom tool that returns null does not end the turn or drop its neighbours' results (#391)", async () => {
+  let round = 0, sent;
+  const { agent, ui } = await agentWith(async (messages) => {
+    if (++round === 1) return calls("returns_null", "after_null");
+    sent = messages.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
+    return final("Both ran.");
+  }, [custom("returns_null", () => null, "mutating"), custom("after_null", () => ({ ok: true }), "mutating")]);
+  await agent.submit("run both");
+  assert.equal(round, 2);
+  assert.deepEqual(sent, [{ result: null }, { ok: true }]);
+  assert(!ui.events.some((event) => (event[0] === "notice" && event[1] === "Request error") || (event[0] === "message" && event[1] === "ERROR")));
+  const actions = agent.sessionSnapshot().taskEvidence.actions;
+  assert.equal(actions.length, 2);
+  assert(!actions.some((action) => action.state === "outcome_unknown"), "no call is left with an unknown outcome");
 });

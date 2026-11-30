@@ -162,7 +162,10 @@ export function createDesktopUI(send, onClose = () => {}) {
     message(role, text) {
       const entry = { id: ++serial, role: String(role), text: String(text) };
       if (/ERROR/.test(entry.role)) recordDiagnostic('ui_error', { error: entry.text });
-      emit('message', { entry });
+      // A copy: append() grows the returned entry, and a stored 'message'
+      // event (the replay buffer) must keep the text it was sent with, or a
+      // rebuilt view shows streamed text twice (#394).
+      emit('message', { entry: { ...entry } });
       return entry;
     },
     append(entry, text) { entry.text += text; queueAppend(entry.id, String(text)); },

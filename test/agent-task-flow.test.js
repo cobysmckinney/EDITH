@@ -416,3 +416,83 @@ test("a step that never returns is still ended by the hard backstop", async () =
   assert.deepEqual(endRuns(ui), ["Stopped"]);
   assert(ui.events.some((event) => event[0] === "message" && event[1] === "ERROR" && /deadline \(REQUEST_DEADLINE_MS\)/.test(String(event[2]))));
 });
+
+test("the deadline stops only while every unit of work in flight waits on a prompt (#392)", () => {
+  let clock = 0;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const controller = new AbortController();
+    const deadline = createRequestDeadline(controller, 1000, { graceMs: 500, now: () => clock });
+    const advance = (ms) => { clock += ms; mock.timers.tick(ms); };
+    const asking = deadline.work();
+    const sibling = deadline.work();
+    const prompt = deadline.hold();
+    advance(999);
+    assert.equal(deadline.expired, false);
+    advance(1);
+    assert.equal(deadline.expired, true, "a sibling still working keeps the clock running");
+    sibling();
+    advance(10_000);
+    assert.equal(controller.signal.aborted, false, "only the prompt's own caller is left, waiting on the user");
+    prompt();
+    asking();
+    advance(499);
+    assert.equal(controller.signal.aborted, false);
+    advance(1);
+    assert.equal(controller.signal.aborted, true);
+  } finally { mock.timers.reset(); }
+});
+
+test("an open ask_user does not stop the clock while a subagent beside it keeps working (#392)", async () => {
+  config("REQUEST_DEADLINE_MS=60000\n");
+  const ui = mockUi();
+  let answer, stuckSignal;
+  ui.askUser = () => new Promise((resolve) => { answer = resolve; });
+  const tools = [custom("slow_lookup", (_args, context) => {
+    stuckSignal = context.signal;
+    return new Promise((resolve) => { stuckSignal.addEventListener("abort", () => resolve({ ok: false }), { once: true }); stuckSignal.release = resolve; });
+  }, "read-only")];
+  const api = async (messages) => {
+    const text = JSON.stringify(messages);
+    if (text.includes("WINGMAN SUBAGENT: worker")) return messages.some((message) => message.role === "tool") ? call("submit_report", { status: "complete", summary: "Looked up." }) : call("slow_lookup");
+    if (messages.some((message) => message.role === "tool")) return final("Done.");
+    return finishReply({ role: "assistant", content: null, tool_calls: [
+      { id: `call-${++callSerial}`, type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "Which folder?" }) } },
+      { id: `call-${++callSerial}`, type: "function", function: { name: "delegate_task", arguments: JSON.stringify({ agent: "worker", task: "Look it up" }) } },
+    ] }, "tool_calls");
+  };
+  const { agent } = await agentWith(api, { tools, ui });
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let aborted;
+  try {
+    const running = agent.submit("Ask me and look it up");
+    while (!answer || !stuckSignal) await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    aborted = stuckSignal.aborted;
+    // Let a run that was not stopped finish, so the test ends either way.
+    stuckSignal.release({ ok: true });
+    answer("Documents");
+    await running;
+  } finally { mock.timers.reset(); }
+  assert.equal(aborted, true, "the subagent's hung step is ended by the backstop");
+  assert.deepEqual(endRuns(ui), ["Stopped"]);
+});
+
+test("a config that cannot be read when a request starts fails that request and leaves the chat ready (#390)", async () => {
+  const ui = mockUi();
+  let rounds = 0;
+  const { agent } = await agentWith(async () => { rounds++; return final("Answered."); }, { ui });
+  writeFileSync(CONFIG_PATH, baseConfig + "oops-no-equals\n");
+  await agent.submit("Hello");
+  assert.equal(rounds, 0);
+  assert.equal(agent.busy, false);
+  assert(ui.events.some((event) => event[0] === "notice" && event[1] === "Request error" && /oops-no-equals|config/i.test(String(event[2]))));
+  config();
+  await agent.submit("Hello again");
+  assert.equal(rounds, 1);
+  assert(!ui.events.some((event) => event[0] === "message" && event[1] === "Busy"));
+  assert.equal(endRuns(ui).at(-1), "Finished");
+});

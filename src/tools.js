@@ -2,7 +2,7 @@ import { atomicWriteFile, fileRevision } from "./file-writes.js";
 import { readFileSync, statSync, lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
-  SHELL_TOOL_NAME, DEFAULT_READ_MAX_LINES, SKILLS_DIR, SKILL_NAME_PATTERN,
+  SHELL_TOOL_NAME, DEFAULT_READ_MAX_LINES,
 } from "./constants.js";
 import { isPrivateConfigFile, describeProtection, resolveAbsPath } from "./paths.js";
 import { isProbablyBinaryFile, decodeText, encodeText, isLosslessText } from "./binary.js";
@@ -17,7 +17,9 @@ import {
 } from "./clipboard.js";
 import { NOTIFY_TOOL_NAME, notifyExecute } from "./notify.js";
 import { readBuiltInSkills } from "./built-in-skills.js";
-import { parseSkillMetadata } from "./skill-metadata.js";
+import { LEARNED_NAME, checkSkillText, safetyReasonText } from "./learning/safety.js";
+import { readSkillFile, saveSkillText, skillPath } from "./learning/skill-store.js";
+import { bodyDescription } from "./learning/skill-file.js";
 import { saveSourceSkill } from "./learning/from-source.js";
 import { webFetchTool, webSearchTool } from "./web.js";
 import { memorySaveTool, memorySearchTool, memoryDeleteTool } from "./memory.js";
@@ -376,23 +378,30 @@ export const TOOL_REGISTRY = {
 export function saveSkillTool(args = {}, context = {}) {
   // During a /learn task the model names the skills and may update them.
   if (context.learningSource) return saveSourceSkill(args, { source: context.learningSource, conversationId: context.conversationId });
-  if (typeof args.name !== "string" || !SKILL_NAME_PATTERN.test(args.name) ||
+  if (typeof args.name !== "string" || !LEARNED_NAME.test(args.name) ||
       !context.authorizedSkillName || args.name !== context.authorizedSkillName) {
     return { error: "Start /author-skill for this name before saving a workflow. To learn skills from documents, a folder, " +
       "a web page or a described workflow, the user runs /learn <source>; skills are saved only while that task runs." };
   }
-  if (readBuiltInSkills().some((skill) => skill.name.toLowerCase() === args.name.toLowerCase())) {
+  return saveAuthoredSkill(args.name, args.content, context.conversationId);
+}
+
+// save_skill during /author-skill: a new skill only. It passes the checks
+// every learned skill passes (no credentials, no instructions to skip
+// approvals, nothing that changes Wingman's settings, the size limit) and is
+// written through the versioned skill store, so History and /skills undo work.
+function saveAuthoredSkill(name, content, conversationId = "") {
+  if (readBuiltInSkills().some((skill) => skill.name.toLowerCase() === name.toLowerCase())) {
     return { error: "This name belongs to a built-in skill. Choose a different name." };
   }
-  if (typeof args.content !== "string" || !args.content.trim() || args.content.length > 32_000) {
-    return { error: "Skill content must contain 1 to 32,000 characters." };
-  }
-  const target = join(SKILLS_DIR, `${args.name}.md`);
+  const text = typeof content === "string" ? content.replace(/\r\n/g, "\n") : "";
+  const checked = checkSkillText(text);
+  if (!checked.ok) return { name, error: `Not saved: ${safetyReasonText(checked.reasons)}. Nothing changed.`, not_executed: true };
+  if (readSkillFile(name)) return { name, error: "A skill with this name already exists; choose another name." };
   try {
-    parseSkillMetadata(args.content);
-    atomicWriteFile(target, args.content);
-    return { action: "skill_saved", path: target, bytes_written: Buffer.byteLength(args.content, "utf8") };
+    const saved = saveSkillText({ name, description: bodyDescription(text) || name, body: text, sessionId: conversationId ?? "", mode: "create" });
+    return { action: "skill_saved", name, path: skillPath(name), version: saved.version, bytes_written: Buffer.byteLength(text, "utf8") };
   } catch (error) {
-    return { path: target, error: error.code === "EEXIST" ? "A skill with this name already exists; choose another name." : error.message };
+    return { name, error: `Not saved: ${error.message}` };
   }
 }

@@ -34,6 +34,9 @@ export function createChat(id) {
     // The documents this conversation created or showed, oldest first:
     // { id, kind, title, name, bytes, version, updatedAt }.
     artifacts: [],
+    // Counts the conversations this chat has held (/new, /resume). Artifact
+    // ids restart at a1 in each, so an id means something only with this.
+    conversation: 0,
     // One-off hints for the view: { nonce, ... } changes when they repeat.
     restoreInput: null, focusRequest: 0, followRequest: 0,
     // Wingman asks to bring an artifact into view: { id, nonce }.
@@ -251,7 +254,7 @@ function setTurnUsage(chat, text) {
 function resetChat(chat) {
   return { ...createChat(chat.id), seq: chat.seq, hydrated: chat.hydrated, queue: chat.queue,
     commands: chat.commands, meta: chat.meta, model: chat.model, phase: chat.phase, phaseSince: chat.phaseSince,
-    focusRequest: chat.focusRequest, followRequest: chat.followRequest + 1 };
+    focusRequest: chat.focusRequest, followRequest: chat.followRequest + 1, conversation: chat.conversation + 1 };
 }
 
 // Applies one event of this chat (already known to be in order).
@@ -321,7 +324,7 @@ function beginsInsideRun(events) {
 // Rebuilds a chat from its snapshot, then applies the live events that
 // arrived while the snapshot was on its way and are newer than it.
 export function hydrateChat(chat, snapshot, now = Date.now()) {
-  let next = { ...createChat(chat.id), reasoning: chat.reasoning };
+  let next = { ...createChat(chat.id), reasoning: chat.reasoning, conversation: chat.conversation };
   const events = Array.isArray(snapshot?.events) ? snapshot.events : [];
   if (snapshot?.truncated) {
     next = withGroups(next, [{ id: 'truncated', role: 'SYSTEM', text: 'Earlier messages of this chat are not shown.', at: now }]);
@@ -410,12 +413,22 @@ export function selectChat(store, chatId) {
   return { ...store, selectedChatId: chatId };
 }
 
+// Whether a run of this chat is writing its reply now.
+export function runInProgress(chat) {
+  return Boolean(chat?.currentTurn);
+}
+
 // A message from the renderer itself (a refused request), shown in a chat.
+// While a run is writing its reply it goes to the chat's Activity log
+// instead (the window also shows it as a toast): an entry outside the run
+// would split the reply in two and fold its still-running steps as finished.
 export function localError(store, chatId, text, now = Date.now()) {
   if (!chatId || !store.chats[chatId]) return addGlobalActivity(store, { text, level: 'error' }, now);
   const serial = store.activitySerial + 1;
-  return updateChat({ ...store, activitySerial: serial }, chatId, (chat) =>
-    withGroups(chat, [...chat.entries, { id: `local-error-${serial}`, role: 'ERROR', text: String(text), at: now }]));
+  const id = `local-error-${serial}`;
+  return updateChat({ ...store, activitySerial: serial }, chatId, (chat) => (runInProgress(chat)
+    ? addActivity(chat, activityEntry(id, { text: String(text), level: 'error' }, now))
+    : withGroups(chat, [...chat.entries, { id, role: 'ERROR', text: String(text), at: now }])));
 }
 
 // The side panel was closed. id: only when it still shows that question.

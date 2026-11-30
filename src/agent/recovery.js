@@ -62,10 +62,18 @@ export function installRecovery(ctx) {
     return false;
   }
 
+  // A scheduled or bot run's checkpoint names its job, like the session the
+  // run saves (src/scheduler.js): History leaves a bot's runs out, and the
+  // job's own pruning removes one a killed run left behind.
+  function recoveryState(messages) {
+    const state = sessionState(messages);
+    return dependencies.scheduledJob ? { ...state, scheduled: dependencies.scheduledJob } : state;
+  }
+
   function checkpoint(tunables, messages = ctx.conversation) {
     if (!tunables.recoveryEnabled) return true;
     try {
-      (dependencies.saveRecovery ?? saveRecovery)(sessionState(messages), ctx.recoveryId, recoveryOwner);
+      (dependencies.saveRecovery ?? saveRecovery)(recoveryState(messages), ctx.recoveryId, recoveryOwner);
       return true;
     } catch (err) { return checkpointFailed(err); }
   }
@@ -78,7 +86,7 @@ export function installRecovery(ctx) {
   async function checkpointAsync(tunables, messages = ctx.conversation) {
     if (!tunables.recoveryEnabled) return true;
     try {
-      const state = sessionState(messages);
+      const state = recoveryState(messages);
       if (dependencies.saveRecovery) dependencies.saveRecovery(state, ctx.recoveryId, recoveryOwner);
       else await saveRecoveryAsync(state, ctx.recoveryId, recoveryOwner);
       return true;

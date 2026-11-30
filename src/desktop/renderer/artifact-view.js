@@ -52,3 +52,24 @@ export function linkView(url) {
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return null;
   return { url: parsed.href, host: parsed.host, shown: parsed.href.length > 90 ? `${parsed.href.slice(0, 89)}…` : parsed.href };
 }
+
+// Wingman's request to show an artifact opens the panel only when it arrives
+// while its chat is on screen. last: { chatId, nonce } as this last saw them.
+// A request made while the chat was hidden is passed over when the chat is
+// shown later, so visiting a chat never pops its old document open.
+// Returns { last, id }: id is the artifact to open, or null.
+export function artifactToOpen(last, chatId, request) {
+  const nonce = request?.nonce ?? null;
+  const opens = Boolean(request) && last?.chatId === chatId && last.nonce !== nonce;
+  return { last: { chatId, nonce }, id: opens ? request.id : null };
+}
+
+// The artifact a chat's panel shows, or null. opened: chat id -> { id,
+// conversation }, what the user or Wingman opened. One opened in an earlier
+// conversation of the chat (before /new or /resume) is never matched against
+// the new list, whose ids start again at a1.
+export function shownArtifact(opened, chat) {
+  const entry = chat ? opened?.[chat.id] : null;
+  if (!entry || entry.conversation !== chat.conversation) return null;
+  return chat.artifacts.find(item => item.id === entry.id) ?? null;
+}
