@@ -132,7 +132,10 @@ test("routine writes to the user's own data follow the chat's approval mode", ()
     ["PUT", "/me/drive/root:/Send/Forward/report.docx:/content"],
     ["PATCH", "/me/drive/items/01ABC", { name: "renamed.docx" }],
     ["POST", "/me/events", { subject: "Focus time", start: {}, end: {} }],
-    ["POST", "/me/calendars/C1/events", { subject: "Dentist", attendees: [] }],
+    ["POST", "/me/calendar/events", { subject: "Dentist", attendees: [] }],
+    ["POST", "/me/drive/items/01ABC/copy", { parentReference: { id: "01FOLDER" }, name: "copy.docx" }],
+    ["PATCH", "/me/drive/items/01ABC", { parentReference: { path: "/drive/root:/Archive" } }],
+    ["POST", "/me/onenote/notebooks/N1/copyNotebook", { renameAs: "Copy" }],
     ["POST", "/me/events/E1/snoozeReminder", {}],
     ["POST", "/me/calendars", { name: "Side project" }],
   ];
@@ -216,6 +219,48 @@ test("sharing a calendar always asks, however the permission collection is reach
   for (const [method, path] of [["POST", "/me/calendar/somethingNew"], ["PATCH", "/me/calendars/C1/somethingNew/X"], ["PUT", "/me/calendars/C1"]]) {
     assert.equal(effect(method, path, {}), "outward", `${method} ${path}`);
   }
+});
+
+test("a write that places data in other people's drives, groups, sites or shared calendars always asks (#379)", () => {
+  for (const [method, path, body] of [
+    ["POST", "/me/drive/items/01ABC/copy", { parentReference: { driveId: "b!colleague", id: "01FOLDER" } }],
+    ["POST", "/me/drive/items/01ABC/copy", { ParentReference: { DriveId: "b!colleague" } }],
+    ["POST", "/me/drive/root:/Private/salaries.xlsx:/copy", { parentReference: { siteId: "contoso.sharepoint.com,1,2" } }],
+    ["POST", "/me/drive/items/01ABC/copy", { parentReference: { path: "/drives/b!colleague/root:/Shared" } }],
+    ["PATCH", "/me/drive/items/01ABC", { parentReference: { driveId: "b!colleague", id: "01FOLDER" } }],
+    ["POST", "/me/onenote/notebooks/N1/copyNotebook", { groupId: "G1", renameAs: "Copy" }],
+    ["POST", "/me/onenote/sections/S1/copyToNotebook", { id: "N2", siteCollectionId: "SC", siteId: "S" }],
+    ["POST", "/me/onenote/pages/P1/copyToSection", { id: "S2", GroupId: "G1" }],
+  ]) {
+    const verdict = policy.classifyGraphRequest({ method, path, body });
+    assert.equal(verdict.effect, "outward", `${method} ${path} ${JSON.stringify(body)}`);
+    assert.match(verdict.reasons[0], /other people/);
+  }
+  // A destination Wingman cannot read asks too.
+  for (const [method, path] of [["POST", "/me/onenote/notebooks/N1/copyNotebook"], ["PATCH", "/me/drive/items/01ABC"]]) {
+    const verdict = policy.classifyGraphRequest({ method, path, body_text: '{"groupId":"G1","GroupId":null}' });
+    assert.equal(verdict.effect, "outward", `${method} ${path}`);
+  }
+  // File content is not a destination.
+  assert.equal(effect("PUT", "/me/drive/root:/notes.json:/content", { driveId: "x", groupId: "y" }), "write");
+
+  // Only the default calendar is surely the user's own.
+  for (const [path, body] of [
+    ["/me/calendars/SHARED/events", { subject: "Dentist" }],
+    ["/me/calendars('SHARED')/events", { subject: "Dentist", attendees: [] }],
+    ["/me/calendarGroups/G1/calendars/SHARED/events", { subject: "Dentist" }],
+    ["/me/calendars/SHARED/events/E1/attachments", {}],
+  ]) {
+    const verdict = policy.classifyGraphRequest({ method: "POST", path, body });
+    assert.equal(verdict.effect, "outward", path);
+    assert.match(verdict.reasons[0], /calendar other than your default/);
+  }
+  for (const path of ["/me/events", "/me/calendar/events", "/me/events/E1/attachments", "/me/calendar/events/E1/snoozeReminder"]) {
+    assert.equal(effect("POST", path, { subject: "Focus" }), "write", path);
+  }
+  const batch = policy.classifyGraphRequest({ method: "POST", path: "/$batch", body: { requests: [
+    { id: "1", method: "POST", url: "/me/drive/items/01ABC/copy", body: { parentReference: { driveId: "b!colleague" } } }] } });
+  assert.equal(batch.effect, "outward");
 });
 
 test("an existing event is recognised however its id is written", () => {
