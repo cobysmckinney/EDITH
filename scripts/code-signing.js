@@ -78,6 +78,23 @@ function runSigntool(setup, args, run, env) {
   return { ok: !result.error && result.status === 0, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || result.error?.message || "" };
 }
 
+// Whether SignTool accepts the file's Authenticode signature (a chain to a
+// trusted root under the default Authenticode policy).
+export function hasValidSignature(setup, path, { run = spawnSync, env = signingEnvironment(setup) } = {}) {
+  return runSigntool(setup, ["verify", "/pa", "/q", path], run, env).ok;
+}
+
+// Signs files where they are, in one SignTool run, and checks each signature.
+export function signFilesInPlace(paths, setup, { run = spawnSync, env = signingEnvironment(setup) } = {}) {
+  if (!paths.length) return;
+  const signed = runSigntool(setup, signArguments(setup, paths), run, env);
+  if (!signed.ok) throw new Error(`SignTool could not sign ${paths.length} file${paths.length === 1 ? "" : "s"}:\n${signed.output}`);
+  for (const path of paths) {
+    const verified = runSigntool(setup, ["verify", "/pa", "/q", path], run, env);
+    if (!verified.ok) throw new Error(`The signature on ${path} does not verify:\n${verified.output}`);
+  }
+}
+
 // A signed script is the unsigned one with a signature block appended, and
 // SignTool accepts it (chain to a trusted root, timestamp included).
 function checkSigned(setup, path, unsigned, run, env) {
@@ -85,8 +102,7 @@ function checkSigned(setup, path, unsigned, run, env) {
   if (signed.length <= unsigned.length || !signed.subarray(0, unsigned.length).equals(unsigned)) {
     throw new Error(`Signing changed ${path} beyond appending a signature.`);
   }
-  const verified = runSigntool(setup, ["verify", "/pa", "/q", path], run, env);
-  if (!verified.ok) throw new Error(`The signature on ${path} does not verify:\n${verified.output}`);
+  if (!hasValidSignature(setup, path, { run, env })) throw new Error(`The signature on ${path} does not verify.`);
   return signed;
 }
 
@@ -118,6 +134,7 @@ export function signScripts(files, setup, { cacheDirectory, run = spawnSync, env
       const signed = runSigntool(setup, signArguments(setup, pending.map((item) => item.path)), run, env);
       if (!signed.ok) throw new Error(`SignTool could not sign the release's PowerShell scripts:\n${signed.output}`);
       mkdirSync(cacheDirectory, { recursive: true });
+      // checkSigned verifies each one.
       for (const item of pending) {
         signedByHash.set(item.key, checkSigned(setup, item.path, item.content, run, env));
         copyFileSync(item.path, join(cacheDirectory, item.name));

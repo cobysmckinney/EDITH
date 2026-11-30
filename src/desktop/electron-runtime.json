@@ -3,7 +3,19 @@
   "platform": "win32",
   "arch": "x64",
   "archive": "electron-v44.4.5-win32-x64.zip",
-  "url": "https://agent.ascii.computer/content/electron/electron-v44.4.5-win32-x64.zip",
-  "size": 158184819,
-  "sha256": "11c395820a5aaa8ebcc0686b476d0ac98a730274ebfbdc8cf5538a7c2815cb5d"
+  "url": "https://agent.ascii.computer/content/electron/signed-8ea7670d94e5/electron-v44.4.5-win32-x64.zip",
+  "size": 158141617,
+  "sha256": "8ea7670d94e57c064a9fca38a83c4c58d4de72003518f8b70fd15d3f7fcc67f5",
+  "source": {
+    "url": "https://github.com/electron/electron/releases/download/v44.4.5/electron-v44.4.5-win32-x64.zip",
+    "size": 158184819,
+    "sha256": "11c395820a5aaa8ebcc0686b476d0ac98a730274ebfbdc8cf5538a7c2815cb5d"
+  },
+  "signedFiles": [
+    "dxcompiler.dll",
+    "electron.exe",
+    "ffmpeg.dll",
+    "vk_swiftshader.dll",
+    "vulkan-1.dll"
+  ]
 }

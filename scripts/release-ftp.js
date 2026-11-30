@@ -277,7 +277,7 @@ export function uploadArgs(localPath, remoteUrl) {
 // reply 426); sending the same file again replaces it whole.
 const UPLOAD_ATTEMPTS = 3;
 
-function uploadFile(localPath, remoteUrl, credentials) {
+export function uploadFile(localPath, remoteUrl, credentials) {
   let failure = "";
   for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt += 1) {
     const result = spawnSync("curl", uploadArgs(localPath, remoteUrl),
@@ -289,11 +289,16 @@ function uploadFile(localPath, remoteUrl, credentials) {
   throw new Error(failure);
 }
 
-function upload(url, files) {
-  const user = process.env.EDITH_FTP_USER, password = process.env.EDITH_FTP_PASSWORD;
+// The upload account as a curl config line, for curl's stdin.
+export function uploadCredentials(env = process.env) {
+  const user = env.EDITH_FTP_USER, password = env.EDITH_FTP_PASSWORD;
   if (!user || !password) throw new Error("Set EDITH_FTP_USER and EDITH_FTP_PASSWORD for the upload account.");
+  return `user = "${curlQuoted(user)}:${curlQuoted(password)}"\n`;
+}
+
+function upload(url, files) {
+  const credentials = uploadCredentials();
   const base = url.endsWith("/") ? url : `${url}/`;
-  const credentials = `user = "${curlQuoted(user)}:${curlQuoted(password)}"\n`;
   for (const [index, file] of files.entries()) {
     console.log(`Uploading ${file} (${index + 1}/${files.length})...`);
     try { uploadFile(join(outputDirectory, ...file.split("/")), `${base}${file}`, credentials); }
