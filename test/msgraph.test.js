@@ -1785,6 +1785,11 @@ test("the Settings controller signs in, cancels, refreshes and signs out", async
   controller.signIn({ cloud: "Global" });
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(controller.view().microsoft.error, /^AADSTS65004: User declined to consent\. If your organization requires an administrator's approval, try again with "Only permissions already approved"/);
+  // Already asking only for approved permissions: retrying with it cannot help.
+  controller.signIn({ cloud: "Global", grantedOnly: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(controller.view().microsoft.error, /administrator needs to approve Wingman/);
+  assert.doesNotMatch(controller.view().microsoft.error, /try again with/);
   session.state.failure = new oauth.GraphAuthError("Sign-in was not finished in time. Nothing changed; start it again when ready.", { code: "timeout" });
   controller.signIn({ cloud: "Global" });
   await new Promise((resolve) => setImmediate(resolve));
