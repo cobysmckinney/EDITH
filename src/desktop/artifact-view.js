@@ -128,6 +128,8 @@ export function createArtifactManager({ send = () => {}, lookup }) {
     const record = lookup(chatId, id);
     if (!record) throw new Error("That artifact is no longer listed in this chat.");
     await artifacts.ready;
+    // Closed meanwhile: no view is made after dispose.
+    if (disposed) throw new Error("Wingman is closing.");
     const document = artifactDocument(record);
     const next = artifacts.publish(document, basename(record.path));
     const target = ensureView();

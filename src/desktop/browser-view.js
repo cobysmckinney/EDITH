@@ -19,7 +19,7 @@ import { isWebUrl, browserOperationEffect, MAX_WAIT_MS } from "../browser/operat
 import { pageRequestNotes } from "../browser/page-requests.js";
 import { createScreenshotStore } from "../browser/screenshots.js";
 import { claimProfile, refreshProfileClaim, releaseProfile, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../browser/profile-owner.js";
-import { browserUserAgent, addressToUrl, safeFileName, uniquePath } from "../browser/addresses.js";
+import { browserUserAgent, addressToUrl, safeFileName, uniquePath, downloadPathTaken, trimDownloads } from "../browser/addresses.js";
 import { certificateChoices, certificateSite, certificateWaitNote, CERTIFICATE_REQUEST_ID, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { shortcutFor } from "./shortcuts.js";
@@ -104,13 +104,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // Downloads go straight to the Downloads folder under a name no file has;
   // no dialog interrupts the user or stalls the agent.
   function trackDownload(item, contents) {
-    const path = uniquePath(app.getPath("downloads"), safeFileName(item.getFilename()));
+    // Not the path of a download still in progress either: its file is not there yet.
+    const path = uniquePath(app.getPath("downloads"), safeFileName(item.getFilename()), (candidate) => downloadPathTaken(candidate, downloads));
     item.setSavePath(path);
     const from = [...tabs.values()].find((tab) => tab.view.webContents === contents);
     const entry = { id: `d${nextDownload++}`, name: basename(path), path, state: "progressing", received: 0, total: item.getTotalBytes(),
       tab: from?.id ?? null, run: from?.run ?? null };
     downloads.unshift(entry);
-    downloads.length = Math.min(downloads.length, MAX_DOWNLOADS);
+    trimDownloads(downloads, MAX_DOWNLOADS);
     item.on("updated", () => { entry.received = item.getReceivedBytes(); entry.total = item.getTotalBytes(); publishSoon(); });
     item.once("done", (_done, state) => { entry.state = state; entry.received = item.getReceivedBytes(); publish(); });
     publish();
@@ -320,7 +321,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.on("before-input-event", (event, input) => { if (shortcut(tab, input)) event.preventDefault(); });
     contents.once("destroyed", () => forget(tab));
     tabs.set(tab.id, tab);
-    if (activate || !activeTabId) activeTabId = tab.id;
+    // A run's tab never becomes the panel's: nobody asked to watch it.
+    if (activate || (!activeTabId && !run)) activeTabId = tab.id;
     placeAll();
     publish();
     return tab;
@@ -397,7 +399,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (!tabs.delete(tab.id)) return;
     tab.handoff?.answer?.("closed");
     tab.driver.dispose();
-    if (activeTabId === tab.id) activeTabId = [...tabs.keys()].at(-1) ?? null;
+    // The panel falls back to the newest tab that is not a run's.
+    if (activeTabId === tab.id) activeTabId = [...tabs.values()].filter((other) => !other.run).at(-1)?.id ?? null;
     if (!disposed) { placeAll(); publish(); }
   }
 
