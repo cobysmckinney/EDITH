@@ -129,12 +129,57 @@ function invitesAttendees(body) {
   return bodyValues(body, "attendees").some((attendees) => !Array.isArray(attendees) || attendees.length > 0);
 }
 
+const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+// Whether JSON text names a property twice in one object (in any case).
+// JSON.parse keeps the last; Graph may read the first, so such text cannot be
+// judged. Only called on text that already parsed.
+function repeatsPropertyNames(text) {
+  const scopes = [];
+  let previous = "";
+  for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]:]/g)) {
+    if (token === "{") scopes.push(new Set());
+    else if (token === "[") scopes.push(null);
+    else if (token === "}" || token === "]") scopes.pop();
+    else if (token === ":") {
+      const name = JSON.parse(previous).toLowerCase();
+      if (scopes.at(-1).has(name)) return true;
+      scopes.at(-1).add(name);
+    }
+    previous = token;
+  }
+  return false;
+}
+
+// The body a request sends, as something the rules can read: `body` as
+// given, body_text when it is a JSON object, and UNREADABLE for any other
+// text or a file. Graph takes JSON sent as body_text with a JSON
+// Content-Type, so judging only `body` would let it past the rules.
+const UNREADABLE = Symbol("unreadable body");
+function sentBody({ body, body_text: text, body_file: file, attachment_file: attachment }) {
+  if (body !== undefined && body !== null) return body;
+  if (typeof text === "string") {
+    let parsed;
+    try { parsed = JSON.parse(text); } catch { return UNREADABLE; }
+    return isPlainObject(parsed) && !repeatsPropertyNames(text) ? parsed : UNREADABLE;
+  }
+  if (text !== undefined && text !== null) return UNREADABLE;
+  return [file, attachment].some((value) => value !== undefined && value !== null) ? UNREADABLE : undefined;
+}
+
+const UNREAD_DESTINATION = "moves or copies an item to a destination Wingman cannot read, which could be Recoverable Items";
+
 // Recoverable Items is the hidden store behind Deleted Items: mail moved
 // there leaves every visible folder and is purged after the retention period.
-function movesOutOfSight(names, body) {
+// A move or copy whose destination cannot be read could be going there.
+function moveDestinationRisk(names, body) {
   const action = names.at(-1);
-  if (action !== "move" && action !== "copy") return false;
-  return bodyValues(body, "destinationid").some((destination) => typeof destination === "string" && /^\s*recoverableitems/i.test(destination));
+  if (action !== "move" && action !== "copy") return undefined;
+  if (!isPlainObject(body)) return UNREAD_DESTINATION;
+  const destinations = bodyValues(body, "destinationid");
+  if (destinations.some((destination) => typeof destination !== "string")) return UNREAD_DESTINATION;
+  if (destinations.some((destination) => /^\s*recoverableitems/i.test(destination))) return "moves an item into Recoverable Items, where it is hidden and later purged";
+  return undefined;
 }
 
 function sensitivePlace(name) {
@@ -202,14 +247,17 @@ function classifyBatch(body) {
 
 // { effect: "read" | "write" | "outward", reasons } for one request; throws
 // when the method or path is not a valid Graph request.
-export function classifyGraphRequest({ method, path, body } = {}, { nested = false } = {}) {
+export function classifyGraphRequest(args = {}, { nested = false } = {}) {
+  const { method, path } = args;
   const verb = normalizeMethod(method);
   const names = withoutDriveFilePath(parseGraphPath(path, { relativeOnly: nested }).segments).flatMap(segmentNames);
   const joined = `/${names.join("/")}`;
   if (joined === "/$batch") {
     if (nested || verb !== "POST") throw new Error("$batch is a top-level POST.");
-    return classifyBatch(body);
+    // A $batch is only accepted as a `body` object, so every request in it is judged.
+    return classifyBatch(args.body);
   }
+  const body = sentBody(args);
   if (verb === "GET") return read();
   if (verb === "POST" && READ_ONLY_POSTS.has(joined)) return read();
   if (verb === "DELETE") return outward("deletes an item");
@@ -220,7 +268,8 @@ export function classifyGraphRequest({ method, path, body } = {}, { nested = fal
   }
   if (names[0] !== "me") return outward("changes something outside your own mailbox, calendar, contacts, tasks and OneDrive");
   if (CALENDAR_AREAS.has(names[1])) return classifyCalendarWrite(verb, names, body);
-  if (movesOutOfSight(names, body)) return outward("moves an item into Recoverable Items, where it is hidden and later purged");
+  const moveRisk = moveDestinationRisk(names, body);
+  if (moveRisk) return outward(moveRisk);
   if (ROUTINE_AREAS.has(names[1])) return write();
   if (names[1] === "outlook" && names[2] === "mastercategories") return write();
   return outward("changes a part of your account that Wingman does not treat as routine");

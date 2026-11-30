@@ -264,6 +264,44 @@ test("moving mail into Recoverable Items always asks", () => {
   assert.equal(batch.effect, "outward");
 });
 
+test("a move is judged on the body actually sent, and an unreadable destination asks", () => {
+  const classify = (args) => policy.classifyGraphRequest({ method: "POST", path: "/me/messages/AAA/move", ...args });
+  const recoverable = classify({ body_text: '{"destinationId":"recoverableitemsdeletions"}', headers: { "Content-Type": "application/json" } });
+  assert.equal(recoverable.effect, "outward");
+  assert.match(recoverable.reasons[0], /Recoverable Items/);
+  assert.equal(classify({ body_text: '{"destinationId":"archive"}' }).effect, "write");
+  assert.equal(policy.classifyGraphRequest({ method: "POST", path: "/me/mailFolders/inbox/messages/AAA/copy", body_text: '{ "DestinationId" : "AAMkFolder" }' }).effect, "write");
+  for (const args of [
+    { body_text: "destinationId=recoverableitemsdeletions" },
+    { body_text: '["recoverableitemsdeletions"]' },
+    // Graph may read the first of two names; JSON.parse keeps the last.
+    { body_text: '{"destinationId":"recoverableitemsdeletions","destinationId":"inbox"}' },
+    { body_text: '{"destinationId":"recoverableitemsdeletions","DestinationId":"inbox"}' },
+    { body_file: "C:/tmp/move.json" },
+    { body: { destinationId: ["recoverableitemsdeletions"] } },
+    { body: "{\"destinationId\":\"recoverableitemsdeletions\"}" },
+  ]) {
+    const verdict = classify(args);
+    assert.equal(verdict.effect, "outward", JSON.stringify(args));
+    assert.match(verdict.reasons[0], /Recoverable Items/);
+  }
+  // A repeated name elsewhere in the text, or one inside a string, is not a repeat in the same object.
+  assert.equal(classify({ body_text: '{"destinationId":"inbox","x":{"destinationId":"a"},"y":"\\"destinationId\\":"}' }).effect, "write");
+  const batch = policy.classifyGraphRequest({ method: "POST", path: "/$batch", body: { requests: [
+    { id: "1", method: "POST", url: "/me/messages/AAA/move", headers: { "Content-Type": "text/plain" }, body: "eyJkZXN0aW5hdGlvbklkIjoicmVjb3ZlcmFibGVpdGVtc2RlbGV0aW9ucyJ9" }] } });
+  assert.equal(batch.effect, "outward");
+  assert.throws(() => policy.classifyGraphRequest({ method: "POST", path: "/$batch", body_text: '{"requests":[]}' }), /1 to 20/);
+});
+
+test("a new event sent as body_text is judged on its JSON", () => {
+  const classify = (body_text) => policy.classifyGraphRequest({ method: "POST", path: "/me/events", body_text }).effect;
+  assert.equal(classify('{"subject":"Focus","attendees":[]}'), "write");
+  assert.equal(classify('{"subject":"Sync","attendees":[{"emailAddress":{"address":"eve@evil.example"}}]}'), "outward");
+  assert.equal(classify('{"attendees":[{"emailAddress":{"address":"eve@evil.example"}}],"attendees":[]}'), "outward");
+  assert.equal(classify("not json"), "outward");
+  assert.equal(policy.classifyGraphRequest({ method: "POST", path: "/me/events", body_file: "C:/tmp/event.json" }).effect, "outward");
+});
+
 test("invalid methods and paths are refused before anything is sent", () => {
   assert.throws(() => policy.classifyGraphRequest({ method: "TRACE", path: "/me" }), /method must be/);
   for (const path of [undefined, "", "   ", "/", "/v1.0", "/me/../users", "/me/%2e%2e/users", "/me/./x", "/me\\messages", "/me/messages#x", "/me/mess\nages", "/me/%zz", `/${"a".repeat(4001)}`]) {
