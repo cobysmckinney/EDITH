@@ -26,7 +26,7 @@ const { buildXlsx, normalizeSheets } = await import("../src/documents/xlsx-write
 const { validateDeckSpec, writeDeck } = await import("../src/artifacts/pptx-writer.js");
 const { imageInfo } = await import("../src/artifacts/package.js");
 const { parseWorkbook } = await import("../src/artifacts/xlsx-preview.js");
-const { parsePresentation, presentationOutline } = await import("../src/artifacts/pptx-preview.js");
+const { parsePresentation, presentationOutline, chartOf } = await import("../src/artifacts/pptx-preview.js");
 const { renderWorkbookHtml, renderPresentationHtml, renderMessageHtml, chartSvg, escapeHtml } = await import("../src/artifacts/preview-html.js");
 const { checkCreateRequest, checkShowRequest, describeCreateRequest, externalReferences, fileNameFor, resolveTarget, ArtifactRefusal } = await import("../src/artifacts/create.js");
 const store = await import("../src/artifacts/store.js");
@@ -282,6 +282,24 @@ test("charts are drawn from their values for every kind", () => {
   assert.match(chartSvg({ ...base, kind: "doughnut", hole: 55, categories: ["all"], series: [{ name: "s", values: [4], color: null, pointColors: [] }] }), /<circle /, "one whole slice is a ring");
   assert.doesNotThrow(() => chartSvg({ ...base, kind: "bar", series: [{ name: "none", values: [null, null, null], color: null, pointColors: [] }] }));
   assert.doesNotThrow(() => chartSvg({ ...base, kind: "pie", series: [{ name: "zero", values: [0, 0, 0], color: null, pointColors: [] }] }));
+});
+
+test("a chart's point indexes are read only within its cache and a fixed limit (#384)", () => {
+  const chart = (categories, values) => `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/>` +
+    `<c:ser><c:tx><c:v>Sales</c:v></c:tx><c:cat><c:strRef><c:strCache>${categories}</c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache>${values}</c:numCache></c:numRef></c:val></c:ser>` +
+    `</c:barChart></c:plotArea></c:chart></c:chartSpace>`;
+  const points = (count, list) => `<c:ptCount val="${count}"/>` + list.map(([idx, value]) => `<c:pt idx="${idx}"><c:v>${value}</c:v></c:pt>`).join("");
+  const started = Date.now();
+  const hostile = chartOf(chart(points(2, [[0, "North"], [1, "South"], [4294967294, "Far"]]),
+    points(2, [[0, 5], [1, 7], [4294967294, 9], [-3, 1], ["x", 2]])), {}, () => {});
+  const uncounted = chartOf(chart(`<c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="50000000"><c:v>B</c:v></c:pt>`, `<c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="2000000000"><c:v>2</c:v></c:pt>`), {}, () => {});
+  assert.ok(Date.now() - started < 5_000, "a huge point index finishes quickly");
+  assert.deepEqual(hostile.categories, ["North", "South"]);
+  assert.deepEqual(hostile.series[0].values, [5, 7]);
+  assert.deepEqual([uncounted.categories.length, uncounted.series[0].values.length, uncounted.categories[0], uncounted.series[0].values[0]], [1, 1, "A", 1],
+    "without a ptCount, only indexes below the fixed limit are kept");
+  const normal = chartOf(chart(points(3, [[0, "a"], [2, "c"]]), points(3, [[0, 1], [1, 2], [2, 3]])), {}, () => {});
+  assert.deepEqual([normal.kind, normal.categories, normal.series[0].values], ["bar", ["a", "", "c"], [1, 2, 3]]);
 });
 
 test("a file that is not what its name says gets a reason, not a crash", () => {
