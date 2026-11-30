@@ -99,6 +99,9 @@ export function installTurnLoop(ctx) {
           continue;
         }
         const tools = prepareToolCalls(reply, turn.mode, turn.toolset.definitions, { collectInvalid: turn.mode === "native" });
+        // A frame may fix the arguments its calls run with (a subagent's
+        // one-off run_shell) before anything judges or records them.
+        policy.prepareCalls?.(turn, tools);
         telemetry.replyReceived({ round, durationMs: Date.now() - requestedAt, chars: reply.text.length, toolCalls: tools.length, usage: reply.usage });
         if (tools.length && (round === turn.maxRounds() || turn.finalRound) && !policy.acceptsLastCalls?.(tools)) {
           throw turn.finalRound === "deadline" ? budgetError(turn) : policy.roundLimitError(turn);

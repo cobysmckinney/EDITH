@@ -173,6 +173,29 @@ test("report checks: redirects, failed reads, conflicts and unsettled changes ke
 
 // ------------------------------------------------------ access and budget --
 
+test("a worker's run_shell is judged as the one-off workspace run it is, not in the chat's shell session (#389)", async () => {
+  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  const { api } = router({
+    root: (messages) => {
+      const results = messages.filter((message) => message.role === "tool").length;
+      if (results === 0) return callsWith(["run_shell", { command: "echo root" }]);
+      if (results === 1) return callsWith(["delegate_task", { agent: "worker", task: "Say hello" }]);
+      return final("All done.");
+    },
+    child: (sub) => sub.rounds === 0 ? callsWith(["run_shell", { command: "echo worker" }]) : report({ summary: "Said hello." }),
+  });
+  const ui = mockUi();
+  const approved = [];
+  ui.confirmTool = async (tool, options) => { approved.push({ name: tool.name, agent: options.agent ?? null, args: tool.args }); return true; };
+  const { agent } = await agentWith(api, ui);
+  await agent.submit("Run both");
+  const shells = approved.filter((item) => item.name === "run_shell");
+  assert.deepEqual(shells.map((item) => [item.agent, item.args.command, item.args.fresh ?? null]),
+    [[null, "echo root", null], ["worker", "echo worker", true]], "approval sees the arguments that run");
+  assert.equal(reports(agent)[0].status, "complete");
+  agent.quit();
+});
+
 test("a worker's change is approved like Wingman's own, labelled with the worker, and recorded by the host", async () => {
   writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
   const { api } = router({

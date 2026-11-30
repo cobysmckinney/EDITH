@@ -169,7 +169,8 @@ export function installSubagents(ctx) {
   }
 
   // The child's registry: the conversation's handlers for its tools, with
-  // run_shell made one-off, view_image queued for the child's own next
+  // run_shell made one-off (its arguments already say so: childPolicy's
+  // prepareCalls), view_image queued for the child's own next
   // request, and load_tools bound to the child's toolset.
   function childRegistry(definitions, toolset, child) {
     const root = ctx.combinedToolRegistry;
@@ -213,6 +214,15 @@ export function installSubagents(ctx) {
   function childPolicy(child) {
     const limitError = () => Object.assign(new Error(`The ${child.agent.label} subagent used all ${child.agent.maxRounds} of its replies before reporting.`), { subagentStop: true });
     return {
+      // A subagent's run_shell is a one-off process in the workspace, never
+      // the chat's shell session. Its arguments say so before dispatch, so
+      // the risk check, script preflight, approval rules and the "Always
+      // allow" offer judge the folder the command really starts in.
+      prepareCalls(_turn, tools) {
+        for (const tool of tools) {
+          if (tool.name === "run_shell" && !tool.invalid && tool.args && typeof tool.args === "object") tool.args = { ...tool.args, fresh: true };
+        }
+      },
       interrupt(turn) {
         if (turn.current.pendingUpdate) {
           throw Object.assign(new Error("A task update arrived for Wingman, so this subagent stopped before its next step."), { subagentStop: true });
