@@ -26,7 +26,7 @@ import { Tour } from './Tour.jsx';
 import { startupTour } from './tour-steps.js';
 import { useLoader, NavigationContext } from './ui.jsx';
 import { readStoredFlag as readFlag, writeStoredFlag as writeFlag } from './stored-flag.js';
-import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, awaitingUserNotice, sidebarSections, waitingOnUser } from './chat-store.js';
+import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, awaitingUserNotice, sidebarSections, waitingOnUser, runInProgress } from './chat-store.js';
 
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
@@ -290,10 +290,14 @@ export function App() {
   const { data: overview } = useLoader(loadOverview, refresh);
   const { data: botsData, reload: reloadBots } = useLoader(api.bots.view, refresh);
 
+  // A problem the window ran into: in the shown chat's conversation, or as a
+  // toast when the conversation is not on screen or a run is writing its
+  // reply there (the chat's Activity log keeps it; localError).
   const report = useCallback(error => {
     const text = error?.message || String(error);
-    dispatch({ type: 'error', chatId: storeRef.current.selectedChatId, text, now: Date.now() });
-    if (pageRef.current !== 'chat') setToast(text);
+    const { selectedChatId, chats } = storeRef.current;
+    dispatch({ type: 'error', chatId: selectedChatId, text, now: Date.now() });
+    if (pageRef.current !== 'chat' || runInProgress(chats[selectedChatId])) setToast(text);
   }, []);
   const loadProviders = useCallback(() => api.providers().then(setProviders).catch(report), []);
 

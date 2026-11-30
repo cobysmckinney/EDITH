@@ -413,12 +413,22 @@ export function selectChat(store, chatId) {
   return { ...store, selectedChatId: chatId };
 }
 
+// Whether a run of this chat is writing its reply now.
+export function runInProgress(chat) {
+  return Boolean(chat?.currentTurn);
+}
+
 // A message from the renderer itself (a refused request), shown in a chat.
+// While a run is writing its reply it goes to the chat's Activity log
+// instead (the window also shows it as a toast): an entry outside the run
+// would split the reply in two and fold its still-running steps as finished.
 export function localError(store, chatId, text, now = Date.now()) {
   if (!chatId || !store.chats[chatId]) return addGlobalActivity(store, { text, level: 'error' }, now);
   const serial = store.activitySerial + 1;
-  return updateChat({ ...store, activitySerial: serial }, chatId, (chat) =>
-    withGroups(chat, [...chat.entries, { id: `local-error-${serial}`, role: 'ERROR', text: String(text), at: now }]));
+  const id = `local-error-${serial}`;
+  return updateChat({ ...store, activitySerial: serial }, chatId, (chat) => (runInProgress(chat)
+    ? addActivity(chat, activityEntry(id, { text: String(text), level: 'error' }, now))
+    : withGroups(chat, [...chat.entries, { id, role: 'ERROR', text: String(text), at: now }])));
 }
 
 // The side panel was closed. id: only when it still shows that question.
