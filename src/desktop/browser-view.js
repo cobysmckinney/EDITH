@@ -17,6 +17,7 @@ import { basename } from "node:path";
 import { createPageDriver, PageRefusal } from "./browser-driver.js";
 import { isWebUrl, browserOperationEffect, MAX_WAIT_MS } from "../browser/operations.js";
 import { pageRequestNotes } from "../browser/page-requests.js";
+import { refuseBluetoothChoice, refuseDevicePermissions } from "../browser/devices.js";
 import { createScreenshotStore } from "../browser/screenshots.js";
 import { claimProfile, refreshProfileClaim, releaseProfile, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../browser/profile-owner.js";
 import { browserUserAgent, addressToUrl, safeFileName, uniquePath, downloadPathTaken, trimDownloads } from "../browser/addresses.js";
@@ -85,6 +86,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     browserSession.setUserAgent(browserUserAgent(browserSession.getUserAgent()));
     browserSession.setPermissionRequestHandler((_contents, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)));
     browserSession.setPermissionCheckHandler((_contents, permission) => ALLOWED_PERMISSIONS.has(permission));
+    refuseDevicePermissions(browserSession);
     browserSession.on("will-download", (_event, item, contents) => trackDownload(item, contents));
     browserSession.webRequest.onBeforeRequest({ urls: ["<all_urls>"], types: ["mainFrame"] }, holdFirstLoad);
     return browserSession;
@@ -304,6 +306,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       return { action: "allow", overrideBrowserWindowOptions: { webPreferences: { ...TAB_PREFERENCES } },
         createWindow: (options) => adopt(new WebContentsView(options), { owner, run, activate: !run, fromPage: true }).view.webContents };
     });
+    // No Bluetooth device is chosen for a page (Electron would pick the first one found).
+    refuseBluetoothChoice(contents, () => refusePageRequest(tab, "bluetooth"));
     contents.on("will-navigate", blockUnlessWeb);
     contents.on("will-redirect", blockUnlessWeb);
     // A page's "leave this page?" prompt must not strand a tab: leaving goes ahead.
