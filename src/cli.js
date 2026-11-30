@@ -30,13 +30,15 @@ async function main() {
     throw new Error("Wingman requires Node.js 22 or newer.");
   }
 
-  // Loaded here so `npm start desktop` does not pull in the readline UI.
-  const [{ createReplUI }, { createAgent }] = await Promise.all([
-    import("./repl.js"),
+  // Loaded here so `npm start desktop` does not pull in a terminal UI. A
+  // person at a terminal gets the Ink interface; piped input, dumb terminals
+  // and WINGMAN_CLASSIC_CLI=1 keep the readline REPL.
+  const [tui, { createAgent }] = await Promise.all([
+    import("./tui/index.js"),
     import("./agent.js"),
   ]);
   installCrashReporting();
-  const ui = createReplUI();
+  const ui = tui.tuiSupported() ? tui.createTuiUI() : (await import("./repl.js")).createReplUI();
   const agent = createAgent(ui);
   const { startScheduler, sendRunNotification } = await import("./scheduler.js");
   const scheduler = startScheduler({ notify: sendRunNotification, role: "terminal", onEvent: ({ type, job, result }) => ui.activity(type === "started"

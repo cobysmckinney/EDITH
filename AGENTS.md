@@ -73,7 +73,7 @@ the release file names. Everything people read says Wingman.
   or reach diagnostics.
 - `run_shell` uses Windows PowerShell on Windows and bash on Linux/macOS.
 - Electron is the desktop UI runtime. `npm start desktop` opens the app;
-  `npm start` keeps the readline interface. Both share the same agent and tools.
+  `npm start` opens the terminal interface. Both share the same agent and tools.
 - The React renderer is built with Vite into `src/desktop/dist`; commit updated
   build output with renderer changes. Electron loads the built files directly.
   `npm run build` rebuilds it and the site demo together; CI fails a pull
@@ -98,8 +98,14 @@ the release file names. Everything people read says Wingman.
   arguments. Base64 is transport encoding, not encryption. Keep debug packs bounded.
   Record events through recordDiagnostic (src/diagnostics.js): it feeds the
   ~/.edith/logs event log and the automatic incident packs in ~/.edith/debug.
-- Plain readline REPL in src/repl.js (no TUI framework); it is a maintenance
-  tool for fixing the desktop app, not a primary interface. Wingman runs from
+- The terminal interface is a maintenance tool for fixing the desktop app, not
+  a primary interface. At a real terminal it is the Ink TUI in src/tui/: the
+  controller (src/tui/controller.js) holds all state and implements the UI
+  contract, the view (src/tui/view.js, React.createElement, no build step)
+  only draws its snapshot and forwards keys. Piped input, dumb terminals and
+  WINGMAN_CLASSIC_CLI=1 keep the plain readline REPL in src/repl.js; both take
+  the same UI contract, so a change to one usually belongs in the other.
+  Wingman runs from
   source with Node.js: no packaged installer or .exe. scripts/install-edith.sh
   and scripts/install-edith.ps1 (Windows; also checks the desktop runtime
   starts) only create shortcuts that run `node src/main.js desktop`; their
