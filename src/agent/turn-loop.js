@@ -66,7 +66,20 @@ export function installTurnLoop(ctx) {
 
   // ---------------------------------------------------------- the loop --
 
+  // The frame's own work (building requests, model replies) counts against
+  // the request's deadline (src/agent/request.js); while its tool calls run,
+  // they count instead (src/agent/tool-dispatch.js).
   async function runRounds(turn) {
+    const deadline = turn.current.deadline;
+    let release = deadline?.work();
+    const work = {
+      pause() { release?.(); release = null; },
+      resume() { release ??= deadline?.work(); },
+    };
+    try { return await runFrameRounds(turn, work); } finally { work.pause(); }
+  }
+
+  async function runFrameRounds(turn, work) {
     const { current, policy, sink } = turn;
     for (let round = 0; round <= turn.maxRounds(); round++) {
       checkTurn(turn);
@@ -138,7 +151,8 @@ export function installTurnLoop(ctx) {
         if (thinking.started) {
           sink.activity("Reasoning trace received (/thinking shows reasoning)", "detail");
         }
-        await ctx.runToolCalls(turn, tools);
+        work.pause();
+        try { await ctx.runToolCalls(turn, tools); } finally { work.resume(); }
         policy.afterTools?.(turn, round);
         if (turn.failureStop) throw new Error(turn.failureStop);
         checkTurn(turn);
