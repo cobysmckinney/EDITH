@@ -212,18 +212,23 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
 
   // What Wingman is told about a tab that waits for the user's certificate.
-  // In an unattended run nobody can choose one.
+  // In an unattended run, or once the window has closed, nobody can choose one.
   function certificateWait(tab, unattended = false) {
     const request = tab.certificateRequests[0];
     if (!request) return {};
-    const note = unattended ? unattendedNote(request.site, "asks for the user's client certificate (a smart card or a certificate on this computer)")
+    const note = unattended || windowless ? nobodyThereNote(request.site, "asks for the user's client certificate (a smart card or a certificate on this computer)", unattended)
       : certificateWaitNote(request.site);
     return { certificate_request: { site: request.site, answered_by: "the user" }, note };
   }
 
-  // A step only the user can take, met by an unattended run (a scheduled or
-  // bot run): it reports the site instead of waiting for nobody.
-  function unattendedNote(site, need) {
+  // A step only the user can take, met where nobody can take it: an
+  // unattended run (a scheduled or bot run), or a chat still working after
+  // the window closed. It reports the site instead of waiting for nobody.
+  function nobodyThereNote(site, need, unattended) {
+    if (!unattended) {
+      return `${site || "This site"} ${need}, and Wingman's window is closed, so nobody can do it now. Do not wait or try to get around it: ` +
+        "finish what you can without it and say in your reply which site needs the user, so they can do it in the Browser panel when they open Wingman again.";
+    }
     return `${site || "This site"} ${need}, and nobody is watching this unattended run to do it. Do not wait or try to get around it: ` +
       "end the run and report which site needs the user, so they can do it once in the Browser panel of Wingman's desktop app before the next run.";
   }
@@ -556,6 +561,12 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       try { onHandoff(); } catch { /* attention only */ }
     });
     if (outcome === "closed") return { handed_back: false, tab_closed: true, note: disposed ? "Wingman's browser closed while the user had the tab." : "The user closed the tab." };
+    // The window closed while the user had the tab: nobody can hand it back now.
+    if (outcome === "window_closed") {
+      const gone = tab.view.webContents.isDestroyed();
+      return { handed_back: false, window_closed: true, ...(gone ? { tab_closed: true } : describeTab(tab)),
+        note: nobodyThereNote(hostOf(before.url), "needed the user to take over this tab", false) };
+    }
     const now = tab.driver.location();
     const result = { ok: true, handed_back: outcome === "done", ...describeTab(tab), navigated: tab.loads !== before.loads || now.url !== before.url };
     if (outcome === "timed_out") return { ...result, timed_out: true, note: `The user did not hand the tab back within ${Math.round(handoffLimitMs / 60_000)} minutes. Ask in the chat before trying again.` };
@@ -686,7 +697,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       return { ok: true, closed: tab.id, tabs: agentTabs(run).map(describeTab) };
     }
     if (operation === "show") {
-      if (unattended) return { error: `Not executed: ${unattendedNote(hostOf(tab.driver.location().url), "needs the user to take over this tab")}`, not_executed: true, tab: tab.id };
+      // Nobody can take the tab over: not in an unattended run, nor once the window has closed.
+      if (unattended || windowless) return { error: `Not executed: ${nobodyThereNote(hostOf(tab.driver.location().url), "needs the user to take over this tab", unattended)}`, not_executed: true, tab: tab.id };
       return showTab(tab, args, signal);
     }
     if (tab.crashed) {
@@ -780,9 +792,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // (src/desktop/background.js). Nobody can see, hear or stop a page now:
     // tabs only the user used close, as they do when Wingman quits; the tabs
     // Wingman opened or worked in stay for the chats still working, silenced.
+    // A chat waiting for the user to hand a tab back stops waiting (#397).
     continueWithoutWindow() {
       windowless = true;
       for (const tab of [...tabs.values()]) {
+        tab.handoff?.answer?.("window_closed");
         if (tab.view.webContents.isDestroyed()) continue;
         if (tab.owner !== "agent" && !tab.agentAt) closeTab(tab.id);
         else tab.view.webContents.setAudioMuted(true);
