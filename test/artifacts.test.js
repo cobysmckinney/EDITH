@@ -104,6 +104,19 @@ test("number formats show a value as Excel would", () => {
   assert.equal(isDateFormat("\"day\" 0"), false, "letters in quoted text are not date parts");
 });
 
+test("a long or repetitive number format costs little and still reads as before (#385)", () => {
+  const started = Date.now();
+  for (let cell = 0; cell < 200; cell++) {
+    assert.equal(formatNumber(46352, "m ".repeat(20_000)), "46352", "a code longer than Excel allows shows the plain number");
+    assert.equal(formatNumber(46352, "m ".repeat(127)).trim().split(" ").length, 127, "within the limit, every month token is shown");
+  }
+  assert.ok(Date.now() - started < 5_000, "format codes are read in time linear in their length");
+  assert.equal(formatNumber(46352.5, `h:mm ${"m".repeat(3)} ${"x".repeat(240)}`).startsWith("12:00 Nov "), true);
+  assert.equal(formatNumber(46352.75, "[h]:mm:ss"), "1112466:00:00");
+  assert.equal(formatNumber(46352.75, "mm:ss"), "00:00", "\"m\" before seconds is minutes");
+  assert.equal(formatNumber(46352, "mm/dd"), "11/26");
+});
+
 // --- The presentation writer ---------------------------------------------------------------
 
 const DECK = { theme: { accent: "#0F766E" }, slides: [
@@ -226,6 +239,23 @@ test("a workbook preview shows each cell as Excel would, and never as markup", a
   assert.deepEqual(written.sheets.map((sheet) => [sheet.name, sheet.lastRow, sheet.frozenRows]), [["Data", 3, 1], ["Empty", 0, 0]]);
   assert.deepEqual(written.sheets[0].rows.map((row) => row.cells.map((cell) => cell.text)), [["Item", "Count"], ["00123", "4"], [HOSTILE, "TRUE"]]);
   assert.match(renderWorkbookHtml(written), /This sheet is empty\./);
+});
+
+test("overlapping merged ranges cost no more than the grid they are drawn on (#385)", () => {
+  const cell = (column, text) => ({ column, text, kind: "text", bold: false, italic: false, color: null, fill: null, wrap: false, align: "left" });
+  const sheet = (merges) => ({ name: "S", columns: [], rows: [{ index: 1, cells: [cell(1, "Top"), cell(3, "Side")] }, { index: 4, cells: [cell(1, "Low")] }],
+    merges, frozenRows: 0, frozenColumns: 0, lastRow: 2_000, lastColumn: 100, truncated: false, defaultWidth: null });
+  const started = Date.now();
+  const html = renderWorkbookHtml({ sheets: [sheet(Array.from({ length: 5_000 }, () => ({ row: 1, column: 1, lastRow: 2_000, lastColumn: 100 })))], warnings: [] });
+  assert.ok(Date.now() - started < 10_000, "5,000 full-sheet merges render quickly");
+  assert.equal((html.match(/rowspan=/g) ?? []).length, 1, "the first range is drawn; the ones that overlap it are skipped");
+  assert.match(html, /<td colspan="100" rowspan="2000">Top<\/td>/);
+  // Ranges that do not overlap are all drawn, and the cells they cover are left out.
+  const normal = renderWorkbookHtml({ sheets: [sheet([{ row: 1, column: 1, lastRow: 2, lastColumn: 2 }, { row: 1, column: 3, lastRow: 1, lastColumn: 4 },
+    { row: 4, column: 1, lastRow: 3, lastColumn: 1 }])], warnings: [] });
+  assert.match(normal, /<th class="n">1<\/th><td colspan="2" rowspan="2">Top<\/td><td colspan="2">Side<\/td><td><\/td>/);
+  assert.match(normal, /<th class="n">2<\/th><td><\/td><td><\/td><td><\/td>/);
+  assert.match(normal, /<th class="n">4<\/th><td>Low<\/td><td><\/td>/, "a range whose last row is above its first is skipped");
 });
 
 test("the package reader hands a picture's bytes to a preview, within a limit", async () => {
