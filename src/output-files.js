@@ -53,7 +53,7 @@ export function writeOutputFile({ kind = "output", text = "", extension = "txt",
   const path = `${outputBase({ kind, root, now })}.${extension.replace(/[^a-z0-9]/gi, "") || "txt"}`;
   let body = Buffer.from(String(text), "utf8");
   const truncated = body.length > MAX_OUTPUT_FILE_BYTES;
-  if (truncated) body = Buffer.concat([body.subarray(0, MAX_OUTPUT_FILE_BYTES), Buffer.from("\n[EDITH: output file truncated at 64 MB]\n")]);
+  if (truncated) body = Buffer.concat([body.subarray(0, MAX_OUTPUT_FILE_BYTES), Buffer.from("\n[Wingman: output file truncated at 64 MB]\n")]);
   writeFileSync(path, body, { mode: 0o600, flag: "wx" });
   return { path, bytes: body.length, truncated };
 }
@@ -144,7 +144,7 @@ export function createOutputSpool({
           bytes += parts[name].bytes;
           write(`\n===== end of ${name} =====\n\n`);
         }
-        if (truncated) write(`[EDITH: output file truncated at ${Math.round(maxBytes / 1024 / 1024)} MB]\n`);
+        if (truncated) write(`[Wingman: output file truncated at ${Math.round(maxBytes / 1024 / 1024)} MB]\n`);
       } finally {
         closeSync(fd);
         closed = true;

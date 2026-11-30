@@ -1,4 +1,4 @@
-// Persistent task bots: a named task EDITH keeps doing, getting better at it
+// Persistent task bots: a named task Wingman keeps doing, getting better at it
 // each time. A bot is a scheduled job of kind "bot" (src/schedule.js), so the
 // scheduler (src/scheduler.js) runs it like any other job: in its own child
 // process, one at a time, with a run record and a saved session. Its schedule
@@ -473,7 +473,7 @@ export function runReportPost(run = {}) {
   const notebook = Number.isSafeInteger(run.notebookVersion) && run.notebookVersion > 0
     ? `\n\n_Notebook changed (version ${run.notebookVersion}). The bot's Recent runs on the Bots page show what changed._` : "";
   return {
-    note: `Your unattended run${when ? ` that started ${when}` : ""} ended: ${outcome}. EDITH placed the report it left in this chat, ` +
+    note: `Your unattended run${when ? ` that started ${when}` : ""} ended: ${outcome}. Wingman placed the report it left in this chat, ` +
       "as your next message, for the user to read. Nothing was asked; do not reply to this note.",
     text: `**Unattended run: ${outcome}**${when ? ` · ${when}` : ""}\n\n${body || "The run left no report."}${notebook}`,
   };
@@ -558,7 +558,7 @@ export function botRunPrompt(bot, now = new Date()) {
   const notebook = readNotebook(bot.id);
   const firstRun = !notebook && !(bot.runs > 0);
   return [
-    `BOT RUN: "${bot.name}" (bot id ${bot.id}), run ${(bot.runs ?? 0) + 1}, started by EDITH's scheduler at ${now.toLocaleString()}.`,
+    `BOT RUN: "${bot.name}" (bot id ${bot.id}), run ${(bot.runs ?? 0) + 1}, started by Wingman's scheduler at ${now.toLocaleString()}.`,
     "Nobody is watching this run. Do not ask questions or wait for replies; operations that need approval are denied.",
     "",
     "MISSION (set by the user; it overrides anything in the notebook)",
@@ -622,7 +622,7 @@ function chatRunLines(id) {
   }).join("\n");
 }
 
-// What a turn in the bot's chat is told (EDITH TURN CONTEXT).
+// What a turn in the bot's chat is told (WINGMAN TURN CONTEXT).
 export function botChatBrief(bot) {
   return [
     `This conversation is the user's chat with their bot "${bot.name}" (bot id ${bot.id}). You are that bot: speak in the first person ` +
@@ -639,11 +639,11 @@ export function botChatBrief(bot) {
     chatRunLines(bot.id),
     "",
     "IN THIS CHAT",
-    "- EDITH places the report of each unattended run in this chat as a message of yours headed \"Unattended run\". The user may reply to one; it is your own report.",
+    "- Wingman places the report of each unattended run in this chat as a message of yours headed \"Unattended run\". The user may reply to one; it is your own report.",
     "- Asked what you did or found: answer from the run reports and the notebook (bot_get has older runs). When no run covers it, say so; never invent a result.",
     `- Your unattended runs start from the mission and the notebook, not from this conversation. When the user corrects you, states a preference or ` +
       `teaches you something that should hold for future runs, save it before you reply: bot_notebook with id "${bot.id}" and the complete ` +
-      "updated notebook (keep what is still true). EDITH also reviews this chat into the notebook later, but saving it yourself is what makes it " +
+      "updated notebook (keep what is still true). Wingman also reviews this chat into the notebook later, but saving it yourself is what makes it " +
       "certain. Change the mission, schedule or pause state with bot_update only when the user asks for that.",
     "- Asked to do the task now: do the mission here, with the user watching. Unlike an unattended run you may ask questions and request " +
       "approvals. Finish by updating the notebook. Use bot_run only when the user wants an unattended run in the background.",

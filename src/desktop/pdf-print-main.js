@@ -1,4 +1,4 @@
-// Entrypoint for one PDF print, started with the desktop runtime by an EDITH
+// Entrypoint for one PDF print, started with the desktop runtime by a Wingman
 // process that has no window (src/artifacts/pdf-runtime.js):
 //   <electron> pdf-print-main.js <input.html> <output.pdf> <options json> <profile folder>
 // Prints the page offline, writes the PDF and exits. It shows no window and

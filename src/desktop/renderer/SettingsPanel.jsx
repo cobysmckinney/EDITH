@@ -54,7 +54,7 @@ function TextSetting({ value, saved, onCommit, secret = false, ...input }) {
     onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commit(); } }} />;
 }
 
-// "Run when EDITH is closed": a sign-in entry main creates or removes
+// "Run when Wingman is closed": a sign-in entry main creates or removes
 // (src/desktop/autostart.js). Its state is the system's, not a setting.
 function BackgroundToggle() {
   const [status, setStatus] = useState(null);
@@ -64,9 +64,9 @@ function BackgroundToggle() {
   if (!status && !error) return null;
   const note = !status ? '' : !status.supported ? status.reason || 'Not available here.'
     : status.enabled && status.switchedOffElsewhere ? 'Switched off in the system\'s startup apps; turn it on there, or off and on here.'
-      : 'Starts a background scheduler when you sign in and when you close EDITH. Off: tasks and bots wait until EDITH is open.';
+      : 'Starts a background scheduler when you sign in and when you close Wingman. Off: tasks and bots wait until Wingman is open.';
   return <>
-    <Toggle label="Run scheduled tasks and bots when EDITH is closed" description={note}
+    <Toggle label="Run scheduled tasks and bots when Wingman is closed" description={note}
       checked={Boolean(status?.enabled)} onChange={change} />
     {error && <p className="form-error" role="alert">{error}</p>}
   </>;
@@ -81,7 +81,7 @@ function GeneralSettings({ values, commit, onEditGuidance }) {
         checked={values.recoveryEnabled} onChange={value => commit({ recoveryEnabled: value })} />
     </SettingsGroup>
     <SettingsGroup title="Learning and instructions">
-      {values.learningMode && <SettingRow label="Learn from my work" description="After multi-step tasks EDITH saves reusable skills and lasting facts as memories, and a bot updates its notebook from your chats with it. Review or undo them on the Skills, Memory and Bots pages.">
+      {values.learningMode && <SettingRow label="Learn from my work" description="After multi-step tasks Wingman saves reusable skills and lasting facts as memories, and a bot updates its notebook from your chats with it. Review or undo them on the Skills, Memory and Bots pages.">
         <select value={values.learningMode} onChange={event => commit({ learningMode: event.target.value })} aria-label="Learn from my work">
           {Object.entries(LEARNING_MODE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
@@ -94,7 +94,7 @@ function GeneralSettings({ values, commit, onEditGuidance }) {
     </SettingsGroup>
     {values.maxWorkingChats !== undefined && <WindowSettings values={values} commit={commit} />}
     <SettingsGroup title="Scheduled tasks">
-      <Toggle label="Run scheduled tasks and bots" description="Turn off to pause them all, also while EDITH is closed."
+      <Toggle label="Run scheduled tasks and bots" description="Turn off to pause them all, also while Wingman is closed."
         checked={values.schedulerEnabled} onChange={value => commit({ schedulerEnabled: value })} />
       <BackgroundToggle />
     </SettingsGroup>
@@ -112,15 +112,15 @@ function WindowSettings({ values, commit }) {
         {MAX_WORKING_CHOICES.map(count => <option key={count} value={count}>{count}</option>)}
       </select>
     </SettingRow>
-    <SettingRow label="Closing the window while chats work" description="In the background they finish without a window, and EDITH closes when the last one ends.">
+    <SettingRow label="Closing the window while chats work" description="In the background they finish without a window, and Wingman closes when the last one ends.">
       <select value={values.onClose} onChange={event => commit({ onClose: event.target.value })} aria-label="Closing the window while chats work">
         {Object.entries(ON_CLOSE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select>
     </SettingRow>
-    <Toggle label="Tell me when a chat finishes or needs me" description="While EDITH is not in front: flashes the taskbar and shows a notification with the chat's name."
+    <Toggle label="Tell me when a chat finishes or needs me" description="While Wingman is not in front: flashes the taskbar and shows a notification with the chat's name."
       checked={values.notifyChats} onChange={value => commit({ notifyChats: value })} />
     <Toggle label="Keep the PC awake while chats work" disabled={values.keepAwakeFromEnvironment}
-      description={values.keepAwakeFromEnvironment ? 'Set by EDITH_KEEP_AWAKE in the environment EDITH was started with.' : 'Stops idle sleep while a chat or scheduled task works. The screen may still turn off and lock.'}
+      description={values.keepAwakeFromEnvironment ? 'Set by EDITH_KEEP_AWAKE in the environment Wingman was started with.' : 'Stops idle sleep while a chat or scheduled task works. The screen may still turn off and lock.'}
       checked={values.keepAwake} onChange={value => commit({ keepAwake: value })} />
   </SettingsGroup>;
 }
@@ -179,7 +179,7 @@ const DECISIONS = [['allow', 'Allow'], ['ask', 'Ask first'], ['deny', 'Block']];
 const decisionTag = { allow: 'tag-sage', ask: 'tag-brass', deny: 'tag-rose' };
 const BLANK_RULE = { tool: '', decision: 'allow', command: '', path: '', operation: '' };
 
-// tools: the tool names EDITH knows now; a rule for another name is saved
+// tools: the tool names Wingman knows now; a rule for another name is saved
 // but matches nothing until such a tool exists.
 function RuleForm({ tools, onAdded, onCancel }) {
   const [rule, setRule] = useState(BLANK_RULE);
@@ -255,7 +255,7 @@ function Permissions({ onError }) {
   const row = ({ item, index, detail }, position, list) => <RuleRow key={`${index}-${JSON.stringify(item)}`} item={item} detail={detail} index={index}
     onRemove={remove} onMove={list === ordered ? move : null} first={position === 0} last={position === list.length - 1} />;
   return <SettingsGroup id="settings-permissions" title="Rules"
-    description="Block rules stop a call wherever they are in the list, even when EDITH works without asking. Allow and ask rules are checked from the top and the first one that matches decides, so their order matters. A command flagged as risky still asks unless Always allow saved a rule for that exact command in that folder. Always allow in an approval adds a rule at the top."
+    description="Block rules stop a call wherever they are in the list, even when Wingman works without asking. Allow and ask rules are checked from the top and the first one that matches decides, so their order matters. A command flagged as risky still asks unless Always allow saved a rule for that exact command in that folder. Always allow in an approval adds a rule at the top."
     action={!adding && <button type="button" className="outline-button small-button" onClick={() => setAdding(true)}><Icon name="plus" size={14} /> Add a rule</button>}>
     {adding && <RuleForm tools={data?.tools} onAdded={next => { setData(next); setAdding(false); }} onCancel={() => setAdding(false)} />}
     {blocks.length > 0 && <p className="rule-section-head">Block: apply wherever they are</p>}
@@ -275,11 +275,11 @@ function Storage({ onError }) {
   const open = name => api.openFolder(name).catch(onError);
   const logSize = data ? `${(data.logs.bytes / 1_048_576).toFixed(1)} MB in ${data.logs.files} ${data.logs.files === 1 ? 'file' : 'files'}` : '';
   return <SettingsGroup id="settings-storage" title="Storage"
-    description="Everything EDITH keeps lives in your .edith folder. The event log and debug packs hold metadata only: no conversation text, arguments or keys.">
+    description="Everything Wingman keeps lives in your .edith folder. The event log and debug packs hold metadata only: no conversation text, arguments or keys.">
     <div className="folder-list">
       {FOLDERS.map(([name, label]) => <button key={name} type="button" className="outline-button small-button" onClick={() => open(name)}><Icon name="folder" size={14} /> {label}</button>)}
     </div>
-    {data && <p className="settings-empty">Event log: {logSize}, kept for 30 days. Debug packs: {data.packs.length} saved; EDITH adds one whenever something goes wrong.</p>}
+    {data && <p className="settings-empty">Event log: {logSize}, kept for 30 days. Debug packs: {data.packs.length} saved; Wingman adds one whenever something goes wrong.</p>}
     <HistoryBudget />
   </SettingsGroup>;
 }

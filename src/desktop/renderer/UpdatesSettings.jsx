@@ -29,7 +29,7 @@ function progressText(progress) {
 function LastUpdate({ last }) {
   if (!last) return null;
   return last.ok
-    ? <p className="page-note">Last update: {last.version ? `EDITH ${last.version} ` : ''}({last.to?.slice(0, 7)}) downloaded on {day(last.at)}.</p>
+    ? <p className="page-note">Last update: {last.version ? `Wingman ${last.version} ` : ''}({last.to?.slice(0, 7)}) downloaded on {day(last.at)}.</p>
     : <p className="form-error" role="alert">The last update did not install: {last.error}</p>;
 }
 
@@ -70,8 +70,8 @@ export function UpdatesSettings({ onError, onStartTour }) {
   const { current, latest, ready } = view;
 
   return <SettingsGroup id="settings-updates" title="Updates"
-    description={<>Running: EDITH {releaseLabel(current)}{current.checkout ? ' (git checkout)' : ''}. EDITH checks {view.server} every few hours and
-      downloads newer releases in the background, installing only those signed by the EDITH release key.</>}>
+    description={<>Running: Wingman {releaseLabel(current)}{current.checkout ? ' (git checkout)' : ''}. Wingman checks {view.server} every few hours and
+      downloads newer releases in the background, installing only those signed by the Wingman release key.</>}>
     {!view.blocker && <ChannelChoice view={view} disabled={working} onChoose={choose} />}
     <div className="update-row">
       <button type="button" className="outline-button small-button" onClick={check} disabled={working}>
@@ -83,13 +83,13 @@ export function UpdatesSettings({ onError, onStartTour }) {
     {view.phase === 'downloading' && <p className="update-progress"><span className="spinner" /> {progressText(view.progress)}</p>}
     {ready && <div className="update-available" role="status">
       <div>
-        <strong>EDITH {releaseLabel(ready)} is ready</strong>
+        <strong>Wingman {releaseLabel(ready)} is ready</strong>
         {latest?.commit === ready.commit && latest.notes && <p className="update-notes">{latest.notes}</p>}
         <small>Restarting opens it at once. Chats that are working keep going and open in the new window when they finish.</small>
       </div>
       <button type="button" className="primary-button small-button" onClick={restart}>Restart to update</button>
     </div>}
-    {view.blocker && latest && view.available && <p className="page-note update-blocked">EDITH {releaseLabel(latest)} is available. {view.blocker}</p>}
+    {view.blocker && latest && view.available && <p className="page-note update-blocked">Wingman {releaseLabel(latest)} is available. {view.blocker}</p>}
     {view.phase === 'error' && <p className="form-error" role="alert">{view.error}</p>}
     <LastUpdate last={view.last} />
     {onStartTour && <TourButtons version={current.version} onStart={onStartTour} />}

@@ -1,7 +1,7 @@
 // --- Run reports ------------------------------------------------------------
 // The report of every unattended run of a bot is placed in the chat with
 // that bot, as part of its conversation (agent.postMessage), so it is still
-// there after the chat closes or EDITH restarts. src/bots.js records which
+// there after the chat closes or Wingman restarts. src/bots.js records which
 // runs the chat was given; a run that ends while the chat is closed is
 // reported when the chat next opens.
 //
@@ -64,7 +64,7 @@ export function createBotReports({ chats, bots, botChat, isWorking, isQuitting, 
   }
 
   // Every open bot chat that is idle is given the reports it is owed (a run
-  // another EDITH process finished raises no event here).
+  // another Wingman process finished raises no event here).
   function deliverBotReports() {
     let placed = 0;
     for (const chat of [...chats.values()]) placed += deliverRunReports(chat);

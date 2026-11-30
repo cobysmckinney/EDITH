@@ -4,7 +4,7 @@
 // that does not pass through request filtering (preconnects, WebRTC) the
 // session's proxy is a closed local port, so nothing a page does can reach
 // the network or this computer's own services. A page here has no preload
-// and no bridge to EDITH.
+// and no bridge to Wingman.
 import { session } from "electron";
 import { randomBytes } from "node:crypto";
 
@@ -15,7 +15,7 @@ const ALLOWED_PREFIXES = [`${ARTIFACT_SCHEME}:`, PDF_VIEWER, "chrome://resources
 // A closed port: connections are refused at once.
 const NO_PROXY = Object.freeze({ mode: "fixed_servers", proxyRules: "127.0.0.1:9", proxyBypassRules: "<-loopback>" });
 
-// A page EDITH's model wrote: its own scripts and styles run; nothing loads
+// A page Wingman's model wrote: its own scripts and styles run; nothing loads
 // from anywhere else.
 export const HTML_ARTIFACT_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; " +
   "img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; child-src blob:; connect-src 'none'; " +

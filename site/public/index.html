@@ -4,26 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; frame-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>EDITH · A personal agent that shows its work</title>
-  <meta name="description" content="EDITH researches, handles admin work, works in your apps and keeps a schedule, on the model you choose. Every step visible, risky actions approved first, updates signed.">
-  <meta name="theme-color" content="#14100d" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#d98a55" media="(prefers-color-scheme: light)">
+  <title>Wingman · A personal agent that shows its work</title>
+  <meta name="description" content="Wingman researches, handles admin work, works in your apps and keeps a schedule, on the model you choose. Every step visible, risky actions approved first, updates signed.">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://agent.ascii.computer/">
-  <meta property="og:title" content="EDITH · A personal agent that shows its work">
+  <meta property="og:title" content="Wingman · A personal agent that shows its work">
   <meta property="og:description" content="Research, admin work and your apps, on the model you choose. Every step visible, risky actions approved first.">
   <meta property="og:image" content="https://agent.ascii.computer/og.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="fonts/gfs-didot-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="fonts/gfs-neohellenic-latin-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
   <script src="site.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="top" id="top">
-    <span class="address">agent.ascii.computer</span>
+    <a class="brand" href="#top" aria-label="Wingman, top of the page">
+      <img class="mark" src="favicon.svg" width="28" height="28" alt="">
+      <span class="wordmark">Wingman</span>
+    </a>
     <nav aria-label="Sections">
       <a href="#demo">Demo</a>
       <a href="#features">What it does</a>
@@ -34,20 +35,13 @@
 
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
-      <div class="frieze" aria-hidden="true"></div>
-      <h1 class="name" id="hero-title" aria-label="EDITH: Even Dead I&rsquo;m The Hero">
-        <span class="letter" aria-hidden="true"><span class="capital">E</span><span class="word">Even</span></span>
-        <span class="letter" aria-hidden="true"><span class="capital">D</span><span class="word">Dead</span></span>
-        <span class="letter" aria-hidden="true"><span class="capital">I</span><span class="word">I&rsquo;m</span></span>
-        <span class="letter" aria-hidden="true"><span class="capital">T</span><span class="word">The</span></span>
-        <span class="letter" aria-hidden="true"><span class="capital">H</span><span class="word">Hero</span></span>
-      </h1>
+      <h1 id="hero-title">A personal agent that shows its work.</h1>
       <div class="hero-row">
         <div>
           <p class="claim">A personal agent for your desktop. It researches, sorts out files and admin, works in your apps and keeps a schedule, on the model you choose.</p>
           <p class="lead">You see each step as it happens, risky actions wait for your OK, and it remembers how you like things done. <a href="#demo">Try it in this page</a>, no install needed.</p>
         </div>
-        <div class="install" data-install>
+        <div class="install glow" data-install>
           <div class="install-bar">
             <div class="tabs" role="tablist" aria-label="Your operating system">
               <button type="button" role="tab" data-os="windows" aria-selected="true">Windows</button>
@@ -69,9 +63,9 @@
     <section class="demo" id="demo" aria-labelledby="demo-title">
       <header class="chapter">
         <h2 id="demo-title">Demo</h2>
-        <p>This is the real app, running in your browser. Not a video: EDITH&rsquo;s own interface, replaying runs recorded from the desktop app. Pick a task, approve or deny when it asks, open the steps, or type your own request.</p>
+        <p>This is the real app, running in your browser. Not a video: Wingman&rsquo;s own interface, replaying runs recorded from the desktop app. Pick a task, approve or deny when it asks, open the steps, or type your own request.</p>
       </header>
-      <div class="window">
+      <div class="window glow">
         <div class="tasks" role="group" aria-label="Run a demo task">
           <button type="button" data-scenario="research"><strong>Research</strong><span>Compare three CRM vendors</span></button>
           <button type="button" data-scenario="invoices"><strong>Admin work</strong><span>Rename and total the invoices</span></button>
@@ -80,7 +74,7 @@
           <button type="button" data-scenario="remember"><strong>Memory</strong><span>Remember a preference</span></button>
         </div>
         <div class="frame" data-frame>
-          <iframe src="demo/" title="EDITH live demo" loading="lazy" data-demo></iframe>
+          <iframe src="demo/" title="Wingman live demo" loading="lazy" data-demo></iframe>
           <noscript><p class="noscript">The live demo needs JavaScript.</p></noscript>
         </div>
       </div>
@@ -88,12 +82,14 @@
     </section>
 
     <section class="flow" aria-labelledby="flow-title">
-      <h2 id="flow-title">How a task runs</h2>
+      <header class="chapter">
+        <h2 id="flow-title">How a task runs</h2>
+      </header>
       <ol class="steps">
-        <li><span class="num" aria-hidden="true">I</span><h3>You ask</h3><p>In your own words, with files attached if you like.</p></li>
-        <li><span class="num" aria-hidden="true">II</span><h3>It plans</h3><p>Multi-step work gets a checklist you can watch fill in, and correct mid-run.</p></li>
-        <li><span class="num" aria-hidden="true">III</span><h3>It acts</h3><p>Step by step, in the open, pausing for anything that needs your approval.</p></li>
-        <li><span class="num" aria-hidden="true">IV</span><h3>It reports</h3><p>Verified when it could check the result; when it couldn&rsquo;t, it says so.</p></li>
+        <li><span class="num" aria-hidden="true">01</span><h3>You ask</h3><p>In your own words, with files attached if you like.</p></li>
+        <li><span class="num" aria-hidden="true">02</span><h3>It plans</h3><p>Multi-step work gets a checklist you can watch fill in, and correct mid-run.</p></li>
+        <li><span class="num" aria-hidden="true">03</span><h3>It acts</h3><p>Step by step, in the open, pausing for anything that needs your approval.</p></li>
+        <li><span class="num" aria-hidden="true">04</span><h3>It reports</h3><p>Verified when it could check the result; when it couldn&rsquo;t, it says so.</p></li>
       </ol>
     </section>
 
@@ -120,7 +116,7 @@
         </li>
         <li>
           <h3>Uses your apps</h3>
-          <p>When there is no faster route, EDITH works in desktop apps and signed-in browser pages: one exact window at a time, checking the result after each action.</p>
+          <p>When there is no faster route, Wingman works in desktop apps and signed-in browser pages: one exact window at a time, checking the result after each action.</p>
         </li>
         <li>
           <h3>Any model you like</h3>
@@ -128,11 +124,11 @@
         </li>
         <li>
           <h3>Skills that improve</h3>
-          <p>Reusable workflows for the jobs you repeat. After a task, EDITH can refine a skill from what worked, and every change can be undone.</p>
+          <p>Reusable workflows for the jobs you repeat. After a task, Wingman can refine a skill from what worked, and every change can be undone.</p>
         </li>
         <li>
           <h3>Several things at once</h3>
-          <p>Run chats side by side and let EDITH hand research to focused subagents. Close the window and running tasks finish in the background.</p>
+          <p>Run chats side by side and let Wingman hand research to focused subagents. Close the window and running tasks finish in the background.</p>
         </li>
       </ul>
     </section>
@@ -140,7 +136,7 @@
     <section class="trust" id="trust" aria-labelledby="trust-title">
       <header class="chapter">
         <h2 id="trust-title">Security</h2>
-        <p>Everything EDITH knows about you is a file on your own computer, and nothing is installed that has not been checked.</p>
+        <p>Everything Wingman knows about you is a file on your own computer, and nothing is installed that has not been checked.</p>
       </header>
       <div class="trust-row">
         <figure class="home">
@@ -160,7 +156,7 @@
           </li>
           <li>
             <h3>Signed, verified updates</h3>
-            <p>Every release manifest is signed with EDITH&rsquo;s Ed25519 release key and every file is checked against its SHA-256 before it is used, by the installer and by the app.</p>
+            <p>Every release manifest is signed with Wingman&rsquo;s Ed25519 release key and every file is checked against its SHA-256 before it is used, by the installer and by the app.</p>
           </li>
           <li>
             <h3>Updates that can&rsquo;t break a running task</h3>
@@ -187,7 +183,7 @@
             <button type="button" role="tab" data-os="linux" aria-selected="false">Linux</button>
           </div>
           <span class="detected" data-detected hidden>this computer</span>
-            <button type="button" class="copy" data-copy aria-label="Copy the install command"><span>Copy</span></button>
+          <button type="button" class="copy" data-copy aria-label="Copy the install command"><span>Copy</span></button>
         </div>
         <div class="command" role="tabpanel">
           <span class="prompt" data-prompt aria-hidden="true">PS&gt;</span>
@@ -201,7 +197,7 @@
           <ol>
             <li>Finds Node.js 22.13 or newer. It never installs Node.js for you; if it&rsquo;s missing, it stops and tells you where to get it.</li>
             <li>Downloads the newest release and checks its Ed25519 signature and every file&rsquo;s SHA-256. Any mismatch stops it, and nothing is left behind.</li>
-            <li data-os-only="windows">Downloads and verifies the desktop runtime, test-starts it, and adds EDITH to the Start Menu and Desktop.</li>
+            <li data-os-only="windows">Downloads and verifies the desktop runtime, test-starts it, and adds Wingman to the Start Menu and Desktop.</li>
             <li data-os-only="macos linux" hidden>Adds an <code>edith</code> command to <code>~/.local/bin</code>.</li>
           </ol>
           <p class="fine">Read it first: <a href="install.ps1">install.ps1</a>, <a href="install.sh">install.sh</a> and <a href="install.mjs">install.mjs</a>, which does the verifying. For the beta channel, set <code>EDITH_CHANNEL=beta</code> before running it.</p>
@@ -213,16 +209,15 @@
             <dt>macOS and Linux</dt><dd>The terminal interface. The desktop app runs with an Electron you provide (<code>EDITH_ELECTRON_PATH</code>).</dd>
             <dt>Models</dt><dd>Any OpenAI-compatible API, or your Codex or Claude Code sign-in.</dd>
           </dl>
-          <p class="fine">Updates arrive in the desktop app under Settings, Updates. If you use EDITH from the terminal, run the install command again to update. To remove EDITH, run <code>edith uninstall</code> (on Windows, <code>node "$env:LOCALAPPDATA\Programs\EDITH\src\main.js" uninstall</code> in PowerShell). It lists what it removes and asks first; your data in <code>~/.edith</code> stays unless you add <code>--data</code>, and Node.js stays installed.</p>
+          <p class="fine">Updates arrive in the desktop app under Settings, Updates. If you use Wingman from the terminal, run the install command again to update. Wingman was called EDITH before: an existing install updates in place and keeps its data. To remove Wingman, run <code>edith uninstall</code> (on Windows, <code>node "$env:LOCALAPPDATA\Programs\Wingman\src\main.js" uninstall</code> in PowerShell). It lists what it removes and asks first; your data in <code>~/.edith</code> stays unless you add <code>--data</code>, and Node.js stays installed.</p>
         </div>
       </div>
     </section>
   </main>
 
   <footer class="footer">
-    <div class="rays" aria-hidden="true"></div>
     <div class="footer-row">
-      <p>EDITH: Even Dead I&rsquo;m The Hero</p>
+      <p class="brand"><img class="mark" src="favicon.svg" width="20" height="20" alt=""><span class="wordmark">Wingman</span></p>
       <nav aria-label="Footer">
         <a href="#top">Top</a>
         <a href="#demo">Demo</a>

@@ -171,7 +171,7 @@ test("headless runs refuse risky commands with an explanation and record only ca
   assert.equal(asked, 0);
   assert.equal(result.denied, true);
   assert.match(result.error, /flagged as risky \(Deletes files recursively/);
-  assert.match(result.error, /interactive EDITH session/);
+  assert.match(result.error, /interactive Wingman session/);
   assert.match(result.error, /choose Always allow there/);
   assert.equal(existsSync(marker), false);
   const events = diagnosticEvents().filter((event) => event.event === "command_risk");

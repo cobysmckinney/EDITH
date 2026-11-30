@@ -8,8 +8,8 @@ import { TOOL_DEFINITIONS, providerToolDefinitions } from "./tool-definitions.js
 import { prepareToolCalls, toolResultMessage } from "./protocol.js";
 
 export const PROBE_TOOL = "list_files";
-export const PROBE_PROMPT = "Check the EDITH tool connection: request list_files with path '.' exactly once. This is a read-only integration test. Do not request any other function or path.";
-const BRIDGE_FOLLOW_UP = "The EDITH host bridge test is complete. Briefly acknowledge the result; request no further host operations.";
+export const PROBE_PROMPT = "Check the Wingman tool connection: request list_files with path '.' exactly once. This is a read-only integration test. Do not request any other function or path.";
+const BRIDGE_FOLLOW_UP = "The Wingman host bridge test is complete. Briefly acknowledge the result; request no further host operations.";
 
 export const probeDefinitions = () => TOOL_DEFINITIONS.filter((tool) => tool.function.name === PROBE_TOOL);
 

@@ -12,7 +12,7 @@ export function CustomToolsSettings({ onError }) {
   const open = () => api.openFolder('tools').catch(onError);
   const tools = data?.tools ?? [];
   return <SettingsGroup id="settings-custom-tools" title="Custom tools"
-    description="JavaScript modules in your tools folder that give EDITH extra tools. Run /tools new <name> in a chat for a template."
+    description="JavaScript modules in your tools folder that give Wingman extra tools. Run /tools new <name> in a chat for a template."
     action={<span className="folder-list">
       <button type="button" className="text-button small-button" onClick={() => reload()}>Refresh</button>
       <button type="button" className="outline-button small-button" onClick={open}><Icon name="folder" size={14} /> Open folder</button>

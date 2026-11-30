@@ -14,7 +14,7 @@ export function replyMarkdown(entries) {
 const SPEAKERS = { YOU: 'You', HISTORY: 'You', 'RUN REPORT': 'Run report' };
 
 // groups: the chat's turn groups (chat.groups). author: who replies.
-export function conversationMarkdown(groups, { author = 'EDITH' } = {}) {
+export function conversationMarkdown(groups, { author = 'Wingman' } = {}) {
   const parts = [];
   for (const group of groups ?? []) {
     if (group.turnId) {

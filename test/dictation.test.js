@@ -182,7 +182,7 @@ test("dictation is offered only where sherpa-onnx's package for this platform is
   assert.equal(controller.view().supported, false);
 });
 
-test("only EDITH's own page gets the microphone, only for audio, and only while dictation is ready", () => {
+test("only Wingman's own page gets the microphone, only for audio, and only while dictation is ready", () => {
   const contents = {};
   const page = "file:///C:/EDITH/src/desktop/dist/index.html";
   let ready = true;

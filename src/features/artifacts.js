@@ -1,9 +1,9 @@
-// Feature module: artifacts. EDITH creates a document (an HTML page, a PDF
+// Feature module: artifacts. Wingman creates a document (an HTML page, a PDF
 // or a PowerPoint presentation) as a real file and the desktop app shows it
 // beside the conversation, in the Artifacts panel. An Excel workbook that
 // write_document saves (src/features/documents.js) is shown there too.
 //
-// The files are written here, in any EDITH process (src/artifacts/). Showing
+// The files are written here, in any Wingman process (src/artifacts/). Showing
 // them is the desktop app's part (src/desktop/artifact-view.js): the terminal
 // and scheduled runs create the same files and report their paths.
 import { readFileSync } from "node:fs";
@@ -31,8 +31,8 @@ const createDefinition = {
       "Create a document as a file and show it to the user in the app's Artifacts panel, beside the conversation. " +
       "type html: an interactive page; pass html, one complete self-contained document (inline CSS and JavaScript, images as data: URIs, " +
       "charts drawn with inline SVG or canvas). The panel is offline: scripts, styles, fonts and images from the internet do not load. " +
-      "type pdf: pass html written for print; EDITH prints it to PDF (use CSS such as @page and page-break-before; same offline rule). " +
-      "type pptx: pass slides; EDITH lays out and styles each one, so describe content, not coordinates. " +
+      "type pdf: pass html written for print; Wingman prints it to PDF (use CSS such as @page and page-break-before; same offline rule). " +
+      "type pptx: pass slides; Wingman lays out and styles each one, so describe content, not coordinates. " +
       "The result gives the file's path. To change an artifact, call again with that path and overwrite: true. " +
       "Use this when the user asks for a page, report, PDF or slide deck; answer ordinary questions in the conversation. " +
       "Word and Excel files are write_document's (a workbook it saves opens in the panel too).",
@@ -41,7 +41,7 @@ const createDefinition = {
       properties: {
         type: { type: "string", enum: CREATABLE_TYPES, description: "html (page), pdf or pptx (PowerPoint)." },
         title: { type: "string", description: "Short name of the document; shown on its card and used for the file name." },
-        path: { type: "string", description: "Optional. Where to save the file (or an existing folder to save it in). Default: EDITH's artifacts folder, or the chat's working folder when one is chosen." },
+        path: { type: "string", description: "Optional. Where to save the file (or an existing folder to save it in). Default: Wingman's artifacts folder, or the chat's working folder when one is chosen." },
         overwrite: { type: "boolean", description: "Replace the file at path if it exists. Default false." },
         html: { type: "string", description: "html, pdf: the complete HTML document." },
         page: {

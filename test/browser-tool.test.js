@@ -1,4 +1,4 @@
-// EDITH's embedded browser, apart from Electron: the browser tool's operation
+// Wingman's embedded browser, apart from Electron: the browser tool's operation
 // checks, the feature module and its hooks, page dialogs, key events and the
 // panel's view rules. The browser itself (tabs, pages, input) is exercised in
 // the real desktop app by test/desktop-smoke.js.

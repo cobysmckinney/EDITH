@@ -262,14 +262,14 @@ if (-not $S.exists) {
   }
   return @{ changed = $changed; notes = $notes }
 }
-if (-not $cur) { throw "Service $($A.name) no longer exists; EDITH does not recreate deleted services automatically. Its configuration is in the before snapshot." }
+if (-not $cur) { throw "Service $($A.name) no longer exists; Wingman does not recreate deleted services automatically. Its configuration is in the before snapshot." }
 $name = $cur.Name
 if ($cur.PathName -ne $S.path_name) { Assert-Native (Invoke-Native 'sc.exe' @('config', $name, 'binPath=', [string]$S.path_name)) 'sc.exe config binPath'; $changed++ }
 if ($cur.StartName -ne $S.start_name) {
   if ([string]$S.start_name -match '^(LocalSystem|NT AUTHORITY\\(LocalService|NetworkService|LOCAL SERVICE|NETWORK SERVICE)|NT SERVICE\\.+)$') {
     Assert-Native (Invoke-Native 'sc.exe' @('config', $name, 'obj=', [string]$S.start_name, 'password=', '')) 'sc.exe config obj'
     $changed++
-  } else { $notes += "The service account was $($S.start_name); restoring a named account needs its password, so EDITH left it unchanged." }
+  } else { $notes += "The service account was $($S.start_name); restoring a named account needs its password, so Wingman left it unchanged." }
 }
 if ($cur.StartMode -ne $S.start_mode -or [bool]$cur.DelayedAutoStart -ne [bool]$S.delayed_auto_start) {
   $mode = switch ([string]$S.start_mode) { 'Auto' { if ($S.delayed_auto_start) { 'delayed-auto' } else { 'auto' } } 'Manual' { 'demand' } 'Disabled' { 'disabled' } 'Boot' { 'boot' } 'System' { 'system' } default { '' } }
@@ -277,7 +277,7 @@ if ($cur.StartMode -ne $S.start_mode -or [bool]$cur.DelayedAutoStart -ne [bool]$
 }
 if ($S.sddl -and (Get-ServiceSddl $name) -ne $S.sddl) { Assert-Native (Invoke-Native 'sc.exe' @('sdset', $name, [string]$S.sddl)) 'sc.exe sdset'; $changed++ }
 # Description, dependencies and recovery actions; a before snapshot from an
-# older EDITH does not have them and they are left alone.
+# older Wingman does not have them and they are left alone.
 if ($S.PSObject.Properties['failure_actions']) {
   $now = Get-ServiceExtras $name
   $same = { param($field) (@($S.$field) -join ',') -eq (@($now.$field) -join ',') }
@@ -299,7 +299,7 @@ if ($S.PSObject.Properties['failure_actions']) {
     Assert-Native (Invoke-Native 'sc.exe' @('failureflag', $name, $(if ($S.failure_on_non_crash) { '1' } else { '0' }))) 'sc.exe failureflag'
     $changed++
   }
-  if (-not (& $same 'triggers')) { $notes += 'The service triggers changed. EDITH records and compares them but does not restore them; set them back with sc.exe triggerinfo.' }
+  if (-not (& $same 'triggers')) { $notes += 'The service triggers changed. Wingman records and compares them but does not restore them; set them back with sc.exe triggerinfo.' }
 }
 $cur = Get-ServiceRecord $name
 if ($cur.State -ne $S.state) {
@@ -428,7 +428,7 @@ if (-not $S.exists) {
   # A snapshot taken without administrator rights cannot see every task, so
   # with them it is no proof that this task was not there before the change.
   if ($t -and $Elevated -and $A.before_elevated -eq $false) {
-    throw "The before snapshot of $($A.path) was taken without administrator rights, which cannot see every task, so it does not prove the task did not exist. EDITH did not delete it; delete it by hand if this change created it."
+    throw "The before snapshot of $($A.path) was taken without administrator rights, which cannot see every task, so it does not prove the task did not exist. Wingman did not delete it; delete it by hand if this change created it."
   }
   if ($t) { $t | Unregister-ScheduledTask -Confirm:$false; $changed++ }
   return @{ changed = $changed }
@@ -484,7 +484,7 @@ function Get-RuleState($r) {
 # $S: only the fields that differ from $now, the rule's current state. With
 # $now = $null the rule is gone and these are New-NetFirewallRule parameters:
 # everything recorded except what is empty, "Any" or false, which a new rule
-# has anyway. A field $S does not have (an older EDITH recorded fewer) is
+# has anyway. A field $S does not have (an older Wingman recorded fewer) is
 # left alone.
 function Get-RuleChanges($S, $now) {
   $parameters = [ordered]@{ description = 'Description'; enabled = 'Enabled'; direction = 'Direction'; action = 'Action'; profile = 'Profile';
@@ -577,7 +577,7 @@ return @{ settings = $policy.Count; audit = $audit.Count }
 `;
 
 const RESTORE_POLICY = String.raw`
-if (-not $Elevated) { throw 'Restoring local security policy needs EDITH to run as administrator.' }
+if (-not $Elevated) { throw 'Restoring local security policy needs Wingman to run as administrator.' }
 $db = Join-Path $env:TEMP ('edith-' + [guid]::NewGuid().ToString('n') + '.sdb')
 try {
   Assert-Native (Invoke-Native 'secedit.exe' @('/configure', '/db', $db, '/cfg', ($A.before_artifact + '.inf'), '/areas', 'SECURITYPOLICY', 'USER_RIGHTS', '/quiet')) 'secedit /configure'
@@ -615,7 +615,7 @@ return @{ state = $f.state }
 const RESTORE_FEATURE = String.raw`
 $S = Read-Json $A.before_path
 $f = Get-FeatureState $A.name
-if ($f.needs_admin) { throw 'Changing Windows features needs EDITH to run as administrator.' }
+if ($f.needs_admin) { throw 'Changing Windows features needs Wingman to run as administrator.' }
 if ($f.state -eq $S.state) { return @{ changed = 0 } }
 if ($f.kind -eq 'server') {
   if ($S.state -eq 'Installed') { Install-WindowsFeature -Name $A.name | Out-Null } else { Uninstall-WindowsFeature -Name $A.name | Out-Null }
@@ -632,7 +632,7 @@ const SNAPSHOT_CUSTOM = String.raw`
 $text = & {
   $ErrorActionPreference = 'Continue'
   try { & ([ScriptBlock]::Create([string]$A.read_command)) *>&1 | Out-String -Width 4096 }
-  catch { 'EDITH: read_command failed: ' + $_.Exception.Message }
+  catch { 'Wingman: read_command failed: ' + $_.Exception.Message }
 }
 $text = [string]$text
 [IO.File]::WriteAllText($A.artifact, $text, $Utf8)

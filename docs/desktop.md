@@ -1,6 +1,6 @@
 # Desktop app
 
-The desktop app is EDITH's main interface: `npm start desktop` from a checkout, or the EDITH shortcut an installer made. It uses the same configuration, workspace, tools, skills and saved conversations as the [terminal](terminal.md). The first launch asks you to set up a model provider (an API endpoint, or a Codex or Claude Code sign-in on this computer; see [Providers and models](providers.md)).
+The desktop app is Wingman's main interface: `npm start desktop` from a checkout, or the Wingman shortcut an installer made. It uses the same configuration, workspace, tools, skills and saved conversations as the [terminal](terminal.md). The first launch asks you to set up a model provider (an API endpoint, or a Codex or Claude Code sign-in on this computer; see [Providers and models](providers.md)).
 
 ## The window
 
@@ -15,7 +15,7 @@ The left rail holds New chat and the sections, with live counts:
 
 Saved conversations are listed below, kept ones first, then by period, each with its folder, model and length; scheduled runs are marked with a clock. Search matches titles at once and, a moment later, words inside conversations, with a snippet of where they appear. A row can be renamed (renaming a chat names its conversation too), kept (the pin) or deleted. A resumed conversation is listed once, however many recovery records continue it; deleting it removes them all. Only the chat on screen starts at launch; the others open their conversation when you first show or use them.
 
-An empty conversation greets you with the date and a short brief: the next scheduled task, what EDITH remembers and the workflows ready, plus starters that fill the composer.
+An empty conversation greets you with the date and a short brief: the next scheduled task, what Wingman remembers and the workflows ready, plus starters that fill the composer.
 
 Help (under More, or `/help` and `/docs`) shows the commands, the keyboard shortcuts and this manual by topic; type to narrow the topics and headings.
 
@@ -33,17 +33,17 @@ Ask, Auto and Plan under the composer set the chat's [approval mode](approvals.m
 
 ## Working in a folder
 
-"Work in a folder…" just above the composer chooses a folder for that chat. EDITH then works there: relative paths, `run_shell`, the model's workspace and AGENTS.md guidance all use the folder. The × next to it goes back to the default workspace, the directory EDITH was started from, which is also where a chat without a folder works.
+"Work in a folder…" just above the composer chooses a folder for that chat. Wingman then works there: relative paths, `run_shell`, the model's workspace and AGENTS.md guidance all use the folder. The × next to it goes back to the default workspace, the directory Wingman was started from, which is also where a chat without a folder works.
 
 Each chat has its own folder; it is kept across restarts, `/new` and with the saved conversation, and it can change only while the chat is idle. Changing it ends the chat's shell session, so the next command starts in the new folder. Open folder (Open workspace without a chosen folder) shows that folder in the file manager.
 
-## While EDITH works
+## While Wingman works
 
 Each reply shows the work as it happens: a "Thinking" indicator (click it to read the reasoning), one row per tool call with its status, result and duration (click for details), and a live status line while it waits. When the reply finishes, the work folds into one line such as "Worked for 9s · 2 steps" above the answer; click it to review each step. Failed steps stay marked. For multi-step tasks, the model's plan shows as a checklist above the composer.
 
-Text typed while a task runs is sent as a follow-up (`/update`, without attachments): it shows as queued until EDITH reads it before its next action, several unread follow-ups are combined, and one the task never read (it was stopped first) goes back to the message box. `/btw <question>` asks a side question: the answer slides up from the message box (Esc or × closes it, which also stops a question still being answered) and is not added to the conversation.
+Text typed while a task runs is sent as a follow-up (`/update`, without attachments): it shows as queued until Wingman reads it before its next action, several unread follow-ups are combined, and one the task never read (it was stopped first) goes back to the message box. `/btw <question>` asks a side question: the answer slides up from the message box (Esc or × closes it, which also stops a question still being answered) and is not added to the conversation.
 
-When EDITH needs one fact from you mid-task it asks with a question card, and the chat shows "Needs your answer". Your answer goes back into the same task; skipping it lets EDITH go on with a stated assumption. Approval cards offer "Always allow", which saves a rule in `~/.edith/approvals.json` (see [Approvals and modes](approvals.md)).
+When Wingman needs one fact from you mid-task it asks with a question card, and the chat shows "Needs your answer". Your answer goes back into the same task; skipping it lets Wingman go on with a stated assumption. Approval cards offer "Always allow", which saves a rule in `~/.edith/approvals.json` (see [Approvals and modes](approvals.md)).
 
 Stop cancels a task. Cancelling does not undo an action already sent, or prove it did not happen: check uncertain effects.
 
@@ -55,23 +55,23 @@ Activity (top right) opens a drawer with token usage for the conversation, today
 
 The top bar shows the tokens used in the conversation; each finished reply's summary line shows its own. `/usage` shows tokens for the last request, the conversation, today and the last 7 and 30 days, with the cached share and cost estimates when the `PRICE_*` keys are set. Daily totals are kept in `~/.edith/usage.json`.
 
-## EDITH's browser
+## Wingman's browser
 
-Browser (the globe in the chat header and in the sidebar's icon row) opens EDITH's own browser as a panel beside the chat, or in its place when the window is narrow. It has tabs, an address bar (a web address, or words to search for), back, forward and reload.
+Browser (the globe in the chat header and in the sidebar's icon row) opens Wingman's own browser as a panel beside the chat, or in its place when the window is narrow. It has tabs, an address bar (a web address, or words to search for), back, forward and reload.
 
-Sign in to a site there once and EDITH can work on it: the browser keeps its own profile in `~/.edith/browser`, apart from your other browsers. EDITH works in the same tabs with the `browser` tool and you can watch it, and click and type yourself at any time; a tab EDITH is working in is marked. EDITH opening a page opens the panel until you close it; the tabs stay open either way and EDITH keeps working in them out of sight. A page's own alert, confirm or prompt appears in the panel, for you or EDITH to answer. Downloads go to your Downloads folder. Browser options has "Clear browsing data", which signs you out of every site.
+Sign in to a site there once and Wingman can work on it: the browser keeps its own profile in `~/.edith/browser`, apart from your other browsers. Wingman works in the same tabs with the `browser` tool and you can watch it, and click and type yourself at any time; a tab Wingman is working in is marked. Wingman opening a page opens the panel until you close it; the tabs stay open either way and Wingman keeps working in them out of sight. A page's own alert, confirm or prompt appears in the panel, for you or Wingman to answer. Downloads go to your Downloads folder. Browser options has "Clear browsing data", which signs you out of every site.
 
-When EDITH needs you in a tab (a sign-in, a CAPTCHA, a code) it shows the tab with a banner saying what it needs and waits; press "Done, continue" when you have done it, or "I can't do this". A site that asks for a client certificate (a smart card such as a CAC) waits for you to choose it in the panel; EDITH never chooses one, and the card's PIN is asked by the operating system.
+When Wingman needs you in a tab (a sign-in, a CAPTCHA, a code) it shows the tab with a banner saying what it needs and waits; press "Done, continue" when you have done it, or "I can't do this". A site that asks for a client certificate (a smart card such as a CAC) waits for you to choose it in the panel; Wingman never chooses one, and the card's PIN is asked by the operating system.
 
 The browser exists only in the desktop app. Scheduled tasks and bots the open desktop app runs use it too, in tabs of their own that close when the run ends; runs started by the terminal or the scheduler daemon do not have it. What the tool can do is in [Tools](tools.md#browser).
 
 ## Artifacts
 
-Artifacts are documents EDITH makes for you as real files and shows beside the chat: an HTML page, a PDF, a PowerPoint presentation, or an Excel workbook. Ask for a report, a one-pager or a slide deck; the reply that made one shows a card for it, and the document opens in the Artifacts panel (the document icon in the chat header, which appears once a chat has artifacts and counts them). A workbook EDITH saves with `write_document` opens there too.
+Artifacts are documents Wingman makes for you as real files and shows beside the chat: an HTML page, a PDF, a PowerPoint presentation, or an Excel workbook. Ask for a report, a one-pager or a slide deck; the reply that made one shows a card for it, and the document opens in the Artifacts panel (the document icon in the chat header, which appears once a chat has artifacts and counts them). A workbook Wingman saves with `write_document` opens there too.
 
-A page is shown live, a PDF in the built-in PDF viewer, and a presentation or workbook as a preview drawn from the file: slides with their text, tables, charts and pictures, or sheets as a grid with number formats and the results stored for formulas. The preview is simplified; Open shows the file in PowerPoint, Excel, your PDF reader or your browser. The panel also reloads the file, saves a copy where you choose, shows it in its folder, and lists every artifact of the chat. Ask EDITH to change a document and the panel shows the new version.
+A page is shown live, a PDF in the built-in PDF viewer, and a presentation or workbook as a preview drawn from the file: slides with their text, tables, charts and pictures, or sheets as a grid with number formats and the results stored for formulas. The preview is simplified; Open shows the file in PowerPoint, Excel, your PDF reader or your browser. The panel also reloads the file, saves a copy where you choose, shows it in its folder, and lists every artifact of the chat. Ask Wingman to change a document and the panel shows the new version.
 
-The panel's page is offline and separate from the app: it cannot load anything from the internet, reach EDITH or leave for another address. A link it follows is offered to you to open in EDITH's browser. The panel shares the place beside the chat with the browser; whichever was asked for last is in front.
+The panel's page is offline and separate from the app: it cannot load anything from the internet, reach Wingman or leave for another address. A link it follows is offered to you to open in Wingman's browser. The panel shares the place beside the chat with the browser; whichever was asked for last is in front.
 
 Files are saved in `~/.edith/artifacts` unless you name a place or the chat works in a folder you chose, and they stay there when a chat is closed. The terminal and scheduled runs create the same files and say where they are. A resumed conversation lists its artifacts again in the panel, without their cards. What the tools take is in [Tools](tools.md#artifacts).
 
@@ -85,9 +85,9 @@ Model reasoning (streamed by providers that expose it) is shown for inspection o
 
 Closing the window while chats have tasks running asks first: keep them working in the background, stop them and quit, or cancel. "Don't ask again" saves the answer as `ON_CLOSE` (Settings changes it). Restart to update does not ask.
 
-In the background, working chats keep going in that process without a window; idle ones close at once. EDITH exits when the last one finishes. The next window (an update, or EDITH opened again) shows them as "Finishing in the background" and opens each conversation when its task ends, ready to continue. Stop there ends the task. A task that needs an approval or an answer stops instead of waiting, with a note to continue it. `~/.edith/background` holds chat and recovery ids only. Ctrl+C in the launcher's console and Force quit still stop everything; to stop one task, press Stop in its chat.
+In the background, working chats keep going in that process without a window; idle ones close at once. Wingman exits when the last one finishes. The next window (an update, or Wingman opened again) shows them as "Finishing in the background" and opens each conversation when its task ends, ready to continue. Stop there ends the task. A task that needs an approval or an answer stops instead of waiting, with a note to continue it. `~/.edith/background` holds chat and recovery ids only. Ctrl+C in the launcher's console and Force quit still stop everything; to stop one task, press Stop in its chat.
 
-EDITH's browser stays with the process that is finishing: tabs only you used close with the window, the tabs EDITH opened or worked in stay for its tasks, muted. Only one EDITH process can use the browser's sign-ins at a time, so if that process has used the browser, the next window's Browser panel says so and opens no tab until those tasks have finished.
+Wingman's browser stays with the process that is finishing: tabs only you used close with the window, the tabs Wingman opened or worked in stay for its tasks, muted. Only one Wingman process can use the browser's sign-ins at a time, so if that process has used the browser, the next window's Browser panel says so and opens no tab until those tasks have finished.
 
 ## Keyboard shortcuts
 

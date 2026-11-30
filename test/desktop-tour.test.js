@@ -38,7 +38,7 @@ test("an update shows only the steps added since the seen release, up to the ins
   const tour = startupTour({ version: "5.0.1", seenVersion: "4.0.0" });
   assert.equal(tour.kind, "news");
   assert.equal(tour.steps[0].id, "news");
-  assert.match(tour.steps[0].title, /What's new in EDITH 5\.0/);
+  assert.match(tour.steps[0].title, /What's new in Wingman 5\.0/);
   assert.deepEqual(tour.steps[0].list, tour.steps.slice(1).map(step => step.title));
   assert.ok(tour.steps.slice(1).every(step => step.since !== BASELINE));
 });

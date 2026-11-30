@@ -10,7 +10,7 @@ import { partialOutcome } from "../outcomes.js";
 // request is aborted (a tool or model call that never returns).
 export const DEADLINE_GRACE_MS = 5 * 60_000;
 
-// A request's time budget (REQUEST_DEADLINE_MS), counted only while EDITH
+// A request's time budget (REQUEST_DEADLINE_MS), counted only while Wingman
 // works: hold() stops the clock while a prompt waits on the user (an
 // approval, a plan, ask_user) and its release starts it again. When the
 // budget is used up, `expired` turns true and the engine wraps up at its next

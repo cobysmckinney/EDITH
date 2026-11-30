@@ -298,7 +298,7 @@ export function createChatManager(options) {
     }
     if (found) {
       await chat.agent.submit(`/resume ${id}`);
-      // A refused resume (EDITH started from another folder, the session is
+      // A refused resume (Wingman started from another folder, the session is
       // open elsewhere) must not make the chat forget its conversation.
       if (!chat.agent.conversation.length) chat.restoreSessionId = id;
     }
@@ -379,7 +379,7 @@ export function createChatManager(options) {
     return summary(chat);
   }
 
-  // A chat that has not started (or failed to) starts now, once EDITH is
+  // A chat that has not started (or failed to) starts now, once Wingman is
   // configured: the first chat's start runs first-time setup.
   function startWhenNeeded(chat) {
     if (chat.startPromise) return chat.startPromise.catch(() => {});
@@ -532,7 +532,7 @@ export function createChatManager(options) {
 
   // Settling marks a chat's work complete: its conversation is saved to
   // History, it moves to the Settled group, and when it was the active chat
-  // EDITH shows the most recent open chat (or keeps showing this one).
+  // Wingman shows the most recent open chat (or keeps showing this one).
   // Unsettling (or sending) reopens it.
   function settle(chatId, settled = true) {
     if (typeof settled !== "boolean") throw new Error("Invalid settle request.");

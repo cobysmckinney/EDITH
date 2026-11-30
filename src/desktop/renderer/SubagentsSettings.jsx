@@ -102,7 +102,7 @@ function SubagentCreator({ onCreated, onCancel }) {
           <option value="act">Can make changes, with your approvals</option>
         </select>
       </Field>
-      <div className="wide"><Field label="Description" hint="EDITH reads this to decide when to delegate to it.">
+      <div className="wide"><Field label="Description" hint="Wingman reads this to decide when to delegate to it.">
         <input value={values.description} onChange={event => change('description', event.target.value)} placeholder="Drafts replies to customer emails" required maxLength={300} />
       </Field></div>
       <Field label="Tools">
@@ -127,7 +127,7 @@ function SubagentCreator({ onCreated, onCancel }) {
   </form>;
 }
 
-// Settings, Subagents: delegation on or off, and per subagent whether EDITH
+// Settings, Subagents: delegation on or off, and per subagent whether Wingman
 // may use it, its model and its budget. Personal ones can be added here or as
 // Markdown files in the subagents folder.
 export function SubagentsSettings({ providers, onError }) {
@@ -143,12 +143,12 @@ export function SubagentsSettings({ providers, onError }) {
   </button>;
   return <>
     <SettingsGroup title="Delegation">
-      <Toggle label="Let EDITH use subagents" checked={data.enabled}
-        description="EDITH can hand self-contained work to a subagent with its own context, tools and budget. Only its report comes back to the chat."
+      <Toggle label="Let Wingman use subagents" checked={data.enabled}
+        description="Wingman can hand self-contained work to a subagent with its own context, tools and budget. Only its report comes back to the chat."
         onChange={enabled => report(save({ ...settingsFrom(data), enabled }))} />
     </SettingsGroup>
     <SettingsGroup id="settings-subagents" title="Subagents" action={newButton}
-      description="Switch one off and EDITH stops delegating to it. Changes a subagent makes still go through your usual approvals.">
+      description="Switch one off and Wingman stops delegating to it. Changes a subagent makes still go through your usual approvals.">
       {creating && <SubagentCreator onCreated={view => { setData(view); setCreating(false); }} onCancel={() => setCreating(false)} />}
       {data.profiles.map(profile => <SubagentRow key={profile.name} profile={profile} limits={data.limits}
         expanded={expanded === profile.name} onExpand={() => toggleRow(profile.name)}
@@ -156,7 +156,7 @@ export function SubagentsSettings({ providers, onError }) {
         onSave={change => save(settingsFrom(data, profile.name, change)).then(() => setExpanded(null))}
         onDelete={() => report(api.subagents.remove(profile.name).then(view => { setData(view); setExpanded(null); }))} />)}
     </SettingsGroup>
-    {!data.enabled && <p className="page-warning">Delegation is off, so EDITH works on everything itself. The subagents above keep their settings.</p>}
+    {!data.enabled && <p className="page-warning">Delegation is off, so Wingman works on everything itself. The subagents above keep their settings.</p>}
     {data.warnings.map(warning => <p key={warning} className="page-warning">{warning}</p>)}
     <p className="page-note">Personal subagents are Markdown files in your subagents folder; edit them there to change their instructions or tools.{' '}
       <button type="button" onClick={() => api.openFolder('subagents').catch(onError)}>Open the folder</button></p>

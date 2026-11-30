@@ -1,4 +1,4 @@
-// EDITH's reviewed Cua surface. Vendor schemas are intentionally not forwarded
+// Wingman's reviewed Cua surface. Vendor schemas are intentionally not forwarded
 // to the provider: they contain variants our host validator cannot enforce.
 import { isRecord } from "../is-record.js";
 import { createOperationCatalog, operation, isPlainRecord, checkLocalFiles, checkWaitCondition, checkWaitTimeout } from "../operation-catalog.js";
@@ -127,7 +127,7 @@ export function validateComputerExpectation(operation, args, expect) {
 }
 
 // Cua's browser_pointer scrolls at an exact page ref or viewport point; it
-// refuses a scroll with neither, so EDITH rejects that before dispatch.
+// refuses a scroll with neither, so Wingman rejects that before dispatch.
 const MAX_SCROLL_DELTA = 20_000;
 function checkBrowserScroll(args) {
   const hasPoint = args.x !== undefined || args.y !== undefined;
@@ -176,7 +176,7 @@ function checkOperationRules(operation, args) {
   }
   if (operation === "browser_scroll") checkBrowserScroll(args);
   // Cua assigns files to an exact <input type=file> ref through CDP and
-  // rejects symlinks and non-regular files itself; EDITH checks the same
+  // rejects symlinks and non-regular files itself; Wingman checks the same
   // before dispatch so a bad path is never sent.
   if (operation === "browser_upload") checkLocalFiles(args.files, "browser_upload");
   if (operation === "browser_wait_for") {

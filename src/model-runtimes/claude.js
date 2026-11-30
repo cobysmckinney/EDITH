@@ -48,7 +48,7 @@ async function openQuery(prompt, signal, extra = {}, dependencies = {}) {
       ...(process.env.EDITH_CLAUDE_PATH ? { pathToClaudeCodeExecutable: process.env.EDITH_CLAUDE_PATH } : {}),
       tools: [], settingSources: [], strictMcpConfig: true, mcpServers: {},
       persistSession: false, includePartialMessages: true, maxTurns: 1,
-      permissionMode: 'dontAsk', canUseTool: async () => ({ behavior: 'deny', message: 'Use EDITH host operations.' }),
+      permissionMode: 'dontAsk', canUseTool: async () => ({ behavior: 'deny', message: 'Use Wingman host operations.' }),
       settings: { disableAllHooks: true }, stderr: () => {}, ...extra,
     } });
   } catch (error) { signal?.removeEventListener('abort', abort); throw error; }

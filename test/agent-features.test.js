@@ -253,7 +253,7 @@ test("bridge mode runs a sequence of state-changing operations in one round and 
   await agent.submit("fill the form");
   assert.deepEqual(ran, ["fill_name", "fill_email"]);
   assert.equal(flow.sent.length, 2);
-  const results = agent.conversation.filter((message) => message.content?.startsWith("EDITH HOST RESULT")).map((message) => message.content);
+  const results = agent.conversation.filter((message) => message.content?.startsWith("WINGMAN HOST RESULT")).map((message) => message.content);
   assert.equal(results.length, 3);
   assert.match(results[2], /Not executed: an earlier operation in this reply \(fill_email\) failed/);
   agent.quit();
@@ -312,7 +312,7 @@ test("model compaction summarizes dropped turns, keeps the factual record, and f
   assert.equal(modeled.mode, "model");
   assert.match(transcript, /USER \(2026-09-20T10:00:00Z\): Find the cheapest flight/);
   assert.match(transcript, /requested web_search/);
-  assert.match(modeled.history[0].content, /^EDITH CONVERSATION SUMMARY[\s\S]*United \$212 Oct 3[\s\S]*Recorded facts[\s\S]*web_search flights denver/);
+  assert.match(modeled.history[0].content, /^WINGMAN CONVERSATION SUMMARY[\s\S]*United \$212 Oct 3[\s\S]*Recorded facts[\s\S]*web_search flights denver/);
   assert.equal(modeled.history.at(-1).content, "Book it");
   const fallback = await compactHistory(history, build, null, budget, 1, async () => { throw new Error("provider down"); });
   assert.equal(fallback.mode, "deterministic");
@@ -351,7 +351,7 @@ test("the agent asks the model for a summary when the request budget is exceeded
   agent.quit();
 });
 
-test("EDITH's own output bound is sent to API endpoints only, never to a local sign-in runtime", async () => {
+test("Wingman's own output bound is sent to API endpoints only, never to a local sign-in runtime", async () => {
   const { cappedTuning, acceptsMaxTokens } = await import("../src/agent/output-cap.js");
   const read = () => ({ active: "a", balance: { enabled: false }, providers: [
     { id: "a", kind: "api", name: "A", apiUrl: "https://a.invalid/v1", apiKey: "a-key", toolMode: "bridge", models: ["m1"], catalog: [] },
@@ -472,7 +472,7 @@ test("/attach stages a file for the next message in the terminal", async () => {
 test("delegate_task runs a researcher subagent in its own context and returns only its checked report", async () => {
   writeFileSync(join(workspace, "source.md"), "The launch date is March 4.");
   const seen = [];
-  const isChild = (messages) => JSON.stringify(messages).includes("EDITH SUBAGENT: researcher");
+  const isChild = (messages) => JSON.stringify(messages).includes("WINGMAN SUBAGENT: researcher");
   const api = async (messages, _onText, _signal, options) => {
     seen.push({ messages, options });
     if (isChild(messages)) {
@@ -504,7 +504,7 @@ test("delegate_task runs a researcher subagent in its own context and returns on
 });
 
 test("a subagent cannot call tools outside its toolset", async () => {
-  const isChild = (messages) => JSON.stringify(messages).includes("EDITH SUBAGENT: researcher");
+  const isChild = (messages) => JSON.stringify(messages).includes("WINGMAN SUBAGENT: researcher");
   let childReplies = 0;
   const api = async (messages) => {
     if (isChild(messages)) {
@@ -607,7 +607,7 @@ test("a scheduled run uses a headless agent without computer tools and saves a s
   assert.match(readFileSync(result.runRecord, "utf8"), /## Report\n\nWidgets cost \$4/);
   assert.match(readFileSync(result.runRecord, "utf8"), /- Evidence: task .*; verified 0; unresolved none/);
   assert.match(readFileSync(result.runRecord, "utf8"), /- Session: [a-zA-Z0-9-]+/);
-  assert.deepEqual(notifications, [{ title: "EDITH · Price check", message: "Widgets cost $4, down from $5." }]);
+  assert.deepEqual(notifications, [{ title: "Wingman · Price check", message: "Widgets cost $4, down from $5." }]);
 });
 
 // A change nothing can verify (a custom tool's) is done, not "Partial": the
@@ -630,7 +630,7 @@ test('a scheduled run whose only change cannot be verified finishes and notifies
   assert.equal(writes, 1);
   assert.equal(result.outcome, 'Finished');
   assert.match(readFileSync(result.runRecord, 'utf8'), /- Outcome: Finished[\s\S]*- Evidence: task [^;]+; verified 0; unresolved [^ ]+ \(submitted\)/);
-  assert.deepEqual(notifications, [{ title: 'EDITH · Receipt fixture', message: 'All done.' }]);
+  assert.deepEqual(notifications, [{ title: 'Wingman · Receipt fixture', message: 'All done.' }]);
 });
 
 test('a scheduled run with a failed change is Blocked and its notification leads with that', async () => {
@@ -648,7 +648,7 @@ test('a scheduled run with a failed change is Blocked and its notification leads
     notify: async (note) => { notifications.push(note); },
   });
   assert.equal(result.outcome, 'Blocked');
-  assert.deepEqual(notifications, [{ title: 'EDITH · Failing fixture', message: 'Blocked: All done.' }]);
+  assert.deepEqual(notifications, [{ title: 'Wingman · Failing fixture', message: 'Blocked: All done.' }]);
 });
 
 test('stopping an active scheduler retains ownership until the partial job settles', async () => {
@@ -796,7 +796,7 @@ test("usage ledger replies are written together, on top of what the file holds b
     recordLedger(usage(100, 10), null, { model: "a", path, date: now });
     recordLedger(usage(200, 20), null, { model: "a", path, date: now });
     assert.equal(existsSync(path), false, "the file is not rewritten for every reply");
-    // Another EDITH process records a reply of its own meanwhile.
+    // Another Wingman process records a reply of its own meanwhile.
     writeFileSync(path, JSON.stringify({ days: { "2026-11-24": { requests: 1, input: 1000, cached: 0, output: 0, reasoning: 0, cost: 0, priced: true, models: { b: 1000 } } }, hours: {} }));
     flushLedger(path);
     const day = JSON.parse(readFileSync(path, "utf8")).days["2026-11-24"];

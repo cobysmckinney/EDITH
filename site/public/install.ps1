@@ -1,10 +1,12 @@
-# Installs EDITH on Windows:
+# Installs Wingman on Windows:
 #   irm https://agent.ascii.computer/install.ps1 | iex
 # Where the network refuses that (PowerShell's web client), curl.exe may work:
 #   curl.exe -fsSL https://agent.ascii.computer/install.ps1 | Out-String | iex
 # Options, as environment variables set before running it:
 #   $env:EDITH_CHANNEL = 'beta'                 stable (default) or beta
-#   $env:EDITH_INSTALL_DIR = 'D:\Apps\EDITH'    default %LOCALAPPDATA%\Programs\EDITH
+#   $env:EDITH_INSTALL_DIR = 'D:\Apps\Wingman'  default %LOCALAPPDATA%\Programs\Wingman, or
+#                                               Programs\EDITH where a copy installed before
+#                                               the rename to Wingman is
 #
 # What it does:
 #   1. finds Node.js 22.13 or newer (it never installs Node.js: without it,
@@ -16,19 +18,23 @@
 #   3. runs the installed copy's scripts\install-edith.ps1, which downloads and
 #      verifies the desktop runtime, test-starts it and creates the Desktop
 #      and Start Menu shortcuts.
-# Run again where EDITH is installed, it brings that copy up to date the way
+# Run again where Wingman is installed, it brings that copy up to date the way
 # Settings, Updates does: the newer release is downloaded beside the installed
-# one and starts the next time EDITH does.
-# Everything is per user; no administrator rights are needed. Remove EDITH
+# one and starts the next time Wingman does.
+# Everything is per user; no administrator rights are needed. Remove Wingman
 # (it asks first, and keeps your data in ~.edith) with:
-#   node "$env:LOCALAPPDATA\Programs\EDITH\src\main.js" uninstall
+#   node "$env:LOCALAPPDATA\Programs\Wingman\src\main.js" uninstall
 
 function Install-Edith {
   $ErrorActionPreference = 'Stop'
   $site = 'https://agent.ascii.computer'
   $minimum = [version]'22.13.0'
   $channel = if ($env:EDITH_CHANNEL) { $env:EDITH_CHANNEL } else { 'stable' }
-  $directory = if ($env:EDITH_INSTALL_DIR) { $env:EDITH_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\EDITH' }
+  # Wingman was called EDITH before 5.5: a copy installed under that name is
+  # brought up to date where it is, not installed a second time.
+  $earlier = Join-Path $env:LOCALAPPDATA 'Programs\EDITH'
+  $default = if (Test-Path -LiteralPath (Join-Path $earlier 'src\main.js')) { $earlier } else { Join-Path $env:LOCALAPPDATA 'Programs\Wingman' }
+  $directory = if ($env:EDITH_INSTALL_DIR) { $env:EDITH_INSTALL_DIR } else { $default }
   # A trailing backslash would escape the closing quote Windows PowerShell puts
   # around an argument with spaces, joining it with the arguments after it.
   # A drive root (C:\) keeps its backslash.
@@ -61,8 +67,8 @@ function Install-Edith {
 
   function Write-Heading([string]$Text, [string]$Detail) {
     Write-Host ''
-    Write-Host '  E D I T H' -ForegroundColor White
-    Write-Host "  $($marks.Rule * 9)" -ForegroundColor DarkGray
+    Write-Host '  W I N G M A N' -ForegroundColor White
+    Write-Host "  $($marks.Rule * 13)" -ForegroundColor DarkGray
     Write-Host "  $Text"
     Write-Host "  $Detail" -ForegroundColor DarkGray
     Write-Host ''
@@ -77,7 +83,7 @@ function Install-Edith {
 
   # Thrown to end the install once the reason is printed; the last lines of
   # this file catch it, so PowerShell adds no error of its own.
-  $stopped = 'EDITH install stopped'
+  $stopped = 'Wingman install stopped'
   # Says why (install.mjs has already, when $Text is empty) and that nothing
   # was installed, then ends the install.
   function Stop-Install([string]$Text, [string[]]$Reason = @()) {
@@ -88,8 +94,8 @@ function Install-Edith {
   }
 
   if ($channel -notin @('stable', 'beta')) { Stop-Install "EDITH_CHANNEL must be stable or beta, not '$channel'." }
-  if (-not [Environment]::Is64BitOperatingSystem) { Stop-Install 'EDITH needs 64-bit Windows.' }
-  if ($existing) { Write-Heading 'Updating EDITH' $directory } else { Write-Heading "Installing the $channel release" $directory }
+  if (-not [Environment]::Is64BitOperatingSystem) { Stop-Install 'Wingman needs 64-bit Windows.' }
+  if ($existing) { Write-Heading 'Updating Wingman' $directory } else { Write-Heading "Installing the $channel release" $directory }
   # Windows PowerShell 5.1 may default to older TLS versions.
   try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
@@ -192,7 +198,7 @@ function Install-Edith {
   # The download or its verification failed, and install.mjs has said why.
   # 3: there was nothing to do (the installed copy is up to date).
   if ($code -ne 0 -and $code -ne 3) { Stop-Install '' }
-  $outcome = if ($existing -and $code -eq 0) { 'EDITH is updated' } else { 'EDITH is installed' }
+  $outcome = if ($existing -and $code -eq 0) { 'Wingman is updated' } else { 'Wingman is installed' }
 
   # The installed copy's setup: desktop runtime and shortcuts. It prints its
   # steps under the ones above (EDITH_SETUP_NESTED: no heading of its own).
@@ -221,6 +227,6 @@ function Install-Edith {
 # the window this runs in, so only a run from a file reports failure that way.
 try { Install-Edith }
 catch {
-  if ("$($_.Exception.Message)" -ne 'EDITH install stopped') { Write-Host "  EDITH install: $($_.Exception.Message)" -ForegroundColor Red }
+  if ("$($_.Exception.Message)" -ne 'Wingman install stopped') { Write-Host "  Wingman install: $($_.Exception.Message)" -ForegroundColor Red }
   if ($PSCommandPath) { exit 1 }
 }

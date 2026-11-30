@@ -1,4 +1,4 @@
-// Carries out the browser tool's page operations on one tab of EDITH's
+// Carries out the browser tool's page operations on one tab of Wingman's
 // embedded browser, through the tab's own DevTools protocol connection
 // (webContents.debugger): no extra dependency and no port to open.
 //

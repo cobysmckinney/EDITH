@@ -38,7 +38,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
   };
   const settingsChat = () => {
     const chat = chats.settingsChat();
-    if (!chat) throw new Error("EDITH is still starting.");
+    if (!chat) throw new Error("Wingman is still starting.");
     return chat;
   };
   const view = () => store.providersView();

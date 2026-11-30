@@ -2,7 +2,7 @@
 
 // A ToolResult's typed `action` gives effect, route and delivery mode as
 // numeric enums (ActionEffect.Confirmed is 0). The driver's own JSON, its tool
-// schemas and EDITH's skill text use these lowercase names. Each list is in
+// schemas and Wingman's skill text use these lowercase names. Each list is in
 // the SDK's enum order; test/cua-results.test.js checks it against the
 // installed SDK.
 export const CUA_ACTION_ENUM_NAMES = Object.freeze({

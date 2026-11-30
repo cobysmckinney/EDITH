@@ -68,7 +68,7 @@ export function installAskUser(ctx) {
   async function showQuestion(question, options, signal) {
     if (typeof ui.askUser === "function") return ui.askUser({ question, options, signal });
     const listed = options.length ? `${question} (${options.join(" / ")})` : question;
-    try { return await ui.ask(listed, false, { title: "EDITH asks" }); } catch { return null; }
+    try { return await ui.ask(listed, false, { title: "Wingman asks" }); } catch { return null; }
   }
 
   async function askUser(args = {}, context = {}) {

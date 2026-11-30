@@ -28,7 +28,7 @@ export function adoptStatedLimit(error) {
     if (!provider || (provider.kind ?? "api") !== "api" || providerWindow(provider, endpoint.model) === error.statedLimit) return error;
     setProviderWindow(provider.id, endpoint.model, error.statedLimit);
   } catch { return error; }
-  error.message = `The server reports a ${error.statedLimit.toLocaleString("en-US")}-token limit for ${endpoint.model}; EDITH now uses it. Send the message again.`;
+  error.message = `The server reports a ${error.statedLimit.toLocaleString("en-US")}-token limit for ${endpoint.model}; Wingman now uses it. Send the message again.`;
   return error;
 }
 
@@ -109,7 +109,7 @@ export function installContextBudget(ctx) {
     if (offeredWindows.has(key)) return;
     offeredWindows.add(key);
     const where = providerLabel({ name: endpointProvider(plan.state, endpoint)?.name ?? endpoint.name, apiUrl: endpoint.apiUrl });
-    ui.message("SYSTEM", `${endpoint.model} on ${where} does not report its context window, so EDITH assumes ${UNKNOWN_WINDOW_TOKENS.toLocaleString("en-US")} tokens ` +
+    ui.message("SYSTEM", `${endpoint.model} on ${where} does not report its context window, so Wingman assumes ${UNKNOWN_WINDOW_TOKENS.toLocaleString("en-US")} tokens ` +
       "and compacts earlier conversation sooner. If the model takes more, set its window " +
       (forSubagent ? "in Settings → Models (edit the provider and choose the model)." : "with /context window <tokens> (for example /context window 131072), or in Settings → Models."));
   }

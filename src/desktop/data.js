@@ -57,7 +57,7 @@ export function memoriesView(sessions = listSessions()) {
   })).sort((a, b) => b.updated.localeCompare(a.updated));
 }
 
-// Undo on a "EDITH saved a memory" notice: version is the notice's.
+// Undo on a "Wingman saved a memory" notice: version is the notice's.
 export function undoLearnedMemoryFromDesktop(name, version) {
   if (!shortText(name, 64) || !Number.isSafeInteger(version)) throw new Error('Invalid memory.');
   const result = undoLearnedMemory(name, version);

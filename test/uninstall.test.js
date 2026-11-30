@@ -66,7 +66,7 @@ test("uninstall --data also deletes ~/.edith", async () => {
   const { code, output } = await run(fixture, ["--data", "--yes"]);
   assert.equal(code, 0, output);
   assert.equal(existsSync(join(fixture.home, ".edith")), false);
-  assert.match(output, /Your EDITH data/);
+  assert.match(output, /Your Wingman data/);
 });
 
 test("uninstall from a git checkout refuses and changes nothing", async () => {
@@ -77,7 +77,7 @@ test("uninstall from a git checkout refuses and changes nothing", async () => {
   for (const path of [fixture.root, fixture.shortcut, fixture.runtime, join(fixture.home, ".edith")]) assert.equal(existsSync(path), true, path);
 });
 
-test("uninstall refuses while EDITH runs, by its records or its processes", async () => {
+test("uninstall refuses while Wingman runs, by its records or its processes", async () => {
   const fixture = installed();
   const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
   try {
@@ -85,7 +85,7 @@ test("uninstall refuses while EDITH runs, by its records or its processes", asyn
     writeFileSync(join(fixture.root, "versions", "running", `${child.pid}.json`), JSON.stringify({ pid: child.pid, commit: "abcdef1" }));
     const recorded = await run(fixture, ["--yes"]);
     assert.equal(recorded.code, 1);
-    assert.match(recorded.output, /still running: .*pid \d+.*Close EDITH.*Nothing was removed/);
+    assert.match(recorded.output, /still running: .*pid \d+.*Close Wingman.*Nothing was removed/);
     assert.equal(existsSync(fixture.root), true);
   } finally { child.kill(); }
   rmSync(join(fixture.root, "versions"), { recursive: true, force: true });
@@ -101,7 +101,7 @@ test("uninstall asks once and a no changes nothing", async () => {
   const { code, output } = await run(fixture, [], { ask: async (question) => { questions.push(question); return false; } });
   assert.equal(code, 1);
   assert.equal(questions.length, 1);
-  assert.match(questions[0], /Remove EDITH\? \[y\/N\]/);
+  assert.match(questions[0], /Remove Wingman\? \[y\/N\]/);
   assert.match(output, /Nothing was removed/);
   assert.equal(existsSync(fixture.root), true);
   const data = await run(fixture, ["--data"], { ask: async (question) => { questions.push(question); return false; } });
@@ -144,4 +144,8 @@ test("a real Windows .lnk that runs this copy is found through the shortcut obje
   assert.deepEqual(findShortcuts(fixture.root, { folders: [{ folder, admin: false }] }).map((entry) => entry.path), [join(folder, "EDITH.lnk")]);
   assert.equal(make("EDITH.lnk", join(fixture.base, "other", "src", "main.js")).status, 0);
   assert.deepEqual(findShortcuts(fixture.root, { folders: [{ folder, admin: false }] }), []);
+  // Wingman.lnk, and EDITH.lnk from before the rename, are both found.
+  assert.equal(make("Wingman.lnk", join(fixture.root, "src", "main.js")).status, 0);
+  assert.equal(make("EDITH.lnk", join(fixture.root, "src", "main.js")).status, 0);
+  assert.deepEqual(findShortcuts(fixture.root, { folders: [{ folder, admin: false }] }).map((entry) => entry.path), [join(folder, "Wingman.lnk"), join(folder, "EDITH.lnk")]);
 });

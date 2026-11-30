@@ -1,9 +1,9 @@
-// The Microsoft 365 connection of this EDITH process: the sign-in session
+// The Microsoft 365 connection of this Wingman process: the sign-in session
 // plus what surrounds it for every caller (the graph tools, Settings and the
 // keep-alive): diagnostics, the one notification when a sign-in expires, and
 // the periodic refresh.
 //
-// The refresh renews the access token every few hours while EDITH runs. That
+// The refresh renews the access token every few hours while Wingman runs. That
 // keeps the saved sign-in in use (an unused one lapses) and finds out early
 // that Microsoft wants the user again, so they hear about it from a
 // notification instead of from a bot that failed overnight. It cannot extend
@@ -20,7 +20,7 @@ import { openInBrowser } from "./open-browser.js";
 export const REFRESH_INTERVAL_MS = 4 * 60 * 60_000;
 // The first check waits until startup is out of the way.
 const FIRST_REFRESH_DELAY_MS = 60_000;
-const EXPIRED_NOTICE = "Your Microsoft 365 sign-in has expired. Open EDITH Settings, Connections, to sign in again.";
+const EXPIRED_NOTICE = "Your Microsoft 365 sign-in has expired. Open Wingman Settings, Connections, to sign in again.";
 
 // An optional setting: the environment first, then ~/.edith/config
 // (src/settings-registry.js).
@@ -54,7 +54,7 @@ export function createGraphConnection({
   function noteExpired() {
     if (expiryNotified) return;
     expiryNotified = true;
-    Promise.resolve().then(() => notify({ title: "EDITH", message: EXPIRED_NOTICE })).catch(() => {});
+    Promise.resolve().then(() => notify({ title: "Wingman", message: EXPIRED_NOTICE })).catch(() => {});
   }
 
   // `source` says who asked: "tool" (a chat) or "settings".

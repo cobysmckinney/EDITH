@@ -18,7 +18,7 @@ export const USAGE = [
   "  debug                  save a debug pack: metadata only, for reporting a problem",
   "  debug --read [file]    show what a debug pack holds (debug --help lists every option)",
   "  export <folder>        copy your data (no API keys unless --with-keys) to move it to another computer",
-  "  import <folder>        bring an export into this computer's EDITH (--replace for existing data)",
+  "  import <folder>        bring an export into this computer's Wingman (--replace for existing data)",
   "  uninstall [--data]     remove this installed copy; --data also deletes ~/.edith",
   "  --version              the version, commit, channel and kind of copy",
   "  --help                 this text",
@@ -46,5 +46,5 @@ function copyLines(release, packageRoot) {
 // launcher started, which in an updated install is not the install folder).
 export function versionText(packageRoot = PACKAGE_ROOT) {
   const release = currentRelease(packageRoot);
-  return [`EDITH ${release.version}`, commitLine(release), ...copyLines(release, packageRoot), `Node.js:  ${process.version}`].join("\n");
+  return [`Wingman ${release.version}`, commitLine(release), ...copyLines(release, packageRoot), `Node.js:  ${process.version}`].join("\n");
 }

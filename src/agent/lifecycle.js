@@ -19,7 +19,7 @@ export function installLifecycle(ctx) {
     ctx.stopForegroundUpdates();
     ctx.releaseCheckpoint();
     ctx.closed = true;
-    ctx.operation?.controller.abort(new DOMException("EDITH is closing.", "AbortError"));
+    ctx.operation?.controller.abort(new DOMException("Wingman is closing.", "AbortError"));
     runtimeSessions.close();
     ctx.unregisterComputerUser?.();
     quitPromise = Promise.allSettled([computerSession.shutdown(), disposeFeatureStates(ctx.featureStates)]).then(() => undefined);

@@ -58,8 +58,8 @@ function ChangeDetail({ id, onCompose, onError }) {
     <pre className="script-code change-history">{historyLines(detail.history, whenLabel).join('\n')}</pre>
     <p className="page-note">Record: <code>{detail.record_path}</code></p>
     <div className="row-actions">
-      {detail.can_rollback && <button type="button" className="primary-button small-button" onClick={() => onCompose(rollbackRequestText(detail))}>Ask EDITH to roll back</button>}
-      {detail.can_verify && <button type="button" className="outline-button small-button" onClick={() => onCompose(verifyRequestText(detail))}>Ask EDITH to verify</button>}
+      {detail.can_rollback && <button type="button" className="primary-button small-button" onClick={() => onCompose(rollbackRequestText(detail))}>Ask Wingman to roll back</button>}
+      {detail.can_verify && <button type="button" className="outline-button small-button" onClick={() => onCompose(verifyRequestText(detail))}>Ask Wingman to verify</button>}
       <button type="button" className="outline-button small-button" onClick={() => api.openChangeFolder(detail.id).catch(onError)}><Icon name="folder" size={14} /> Open record folder</button>
     </div>
   </>;
@@ -85,7 +85,7 @@ export function ChangesPage({ refresh, onError, onCompose }) {
   const hosts = hostsOf(changes);
   const statuses = statusesOf(changes);
   return <main className="page" aria-label="Changes">
-    <PageHeader title="Changes" description="What EDITH changed on this computer and your hosts, with the before → after diff. Rolling back is a request to EDITH, which asks you first.">
+    <PageHeader title="Changes" description="What Wingman changed on this computer and your hosts, with the before → after diff. Rolling back is a request to Wingman, which asks you first.">
       <button className="outline-button" onClick={() => api.openFolder('changes').catch(onError)}><Icon name="folder" size={15} /> Open folder</button>
     </PageHeader>
     {error && <p className="load-error">{error}</p>}
@@ -108,6 +108,6 @@ export function ChangesPage({ refresh, onError, onCompose }) {
           ? <div className="rows">{shown.map(change => <ChangeRow key={change.id} change={change} onCompose={onCompose} onError={onError} />)}</div>
           : <Empty title="No matching changes">Try another host, status or words.</Empty>}
       </>
-      : <Empty title="No recorded changes yet">When EDITH changes system configuration (the registry, services, policies, scheduled tasks, firewall rules), it records the change here with a snapshot before and after, so it can be checked and rolled back.</Empty>)}
+      : <Empty title="No recorded changes yet">When Wingman changes system configuration (the registry, services, policies, scheduled tasks, firewall rules), it records the change here with a snapshot before and after, so it can be checked and rolled back.</Empty>)}
   </main>;
 }

@@ -106,7 +106,7 @@ test("reading the file, or learning that it is not there, releases a cancelled e
   ledger.record("edit_file", edit, { error: "Cancelled while awaiting operation.", cancelled: true }, "mutating", first.id);
   assert.equal(ledger.unknownFor("edit_file", edit)?.id, first.id);
   ledger.record("read_file", { path: join(workspace, "other.txt") }, { content: "x", revision: "a".repeat(64) }, "read-only");
-  ledger.record("read_file", { path }, { error: "EDITH private configuration is not exposed to the model." }, "read-only");
+  ledger.record("read_file", { path }, { error: "Wingman private configuration is not exposed to the model." }, "read-only");
   ledger.record("file_info", { path }, { path, exists: false, error: "EACCES: permission denied" }, "read-only");
   assert.equal(ledger.unknownFor("edit_file", edit)?.id, first.id);
   ledger.record("read_file", { path }, { content: "x", revision: "a".repeat(64) }, "read-only");
@@ -120,7 +120,7 @@ test("reading the file, or learning that it is not there, releases a cancelled e
   assert.deepEqual(ledger.actions.map((action) => action.state), ["outcome_unknown", "outcome_unknown"]);
 });
 
-test("an unknown action without a target is released by a successful look at anything, not by EDITH's own notes", () => {
+test("an unknown action without a target is released by a successful look at anything, not by Wingman's own notes", () => {
   const ledger = createTaskEvidence("task-shell");
   const command = { command: "npm test" };
   const action = ledger.begin("run_shell", command);
@@ -141,7 +141,7 @@ test("a look taken while the call was still in flight does not count for its res
   ledger.record("read_file", { path: join(workspace, "a.txt") }, { content: "x" }, "read-only");
   ledger.record("submit_form", {}, { outcome_unknown: true }, "mutating", action.id);
   assert.equal(ledger.unknownFor("submit_form", {})?.id, action.id);
-  // A call that never returned (EDITH was killed): nothing is in flight after
+  // A call that never returned (Wingman was killed): nothing is in flight after
   // the restart, so a look taken then does count.
   const crashed = createTaskEvidence("task-crash");
   const pending = crashed.begin("submit_form", {});
@@ -309,7 +309,7 @@ test("a follow-up is accepted for a task that continued by itself after a usage-
   assert.equal(chat.agent.busy, false);
   assert.throws(() => manager.updateTask(chatId, "none", "too late"), /No in-flight task update/, "an idle chat still has nothing to update");
   // The continuation is started by the agent itself, not through the manager.
-  // Its timer is unref'd (a pending resume never keeps EDITH running), so
+  // Its timer is unref'd (a pending resume never keeps Wingman running), so
   // poll: awaiting the promise alone would leave the test an empty event loop.
   await until(() => requests >= 2, "automatic continuation");
   await entered.promise;

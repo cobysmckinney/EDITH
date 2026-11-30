@@ -35,7 +35,7 @@ test("--version and --help print and end without opening the terminal interface 
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, "");
     const [name, commit, copy, node, ...rest] = lines(result.stdout);
-    assert.match(name, /^EDITH \d+\.\d+\.\d+/);
+    assert.match(name, /^Wingman \d+\.\d+\.\d+/);
     assert.match(commit, /^Commit:   ([0-9a-f]{7,40}, committed \d{4}-\d{2}-\d{2}|unknown)$/);
     assert.match(copy, /^Copy:     git checkout in .+ \(updated with git\)$/);
     assert.equal(node, `Node.js:  ${process.version}`);
@@ -56,13 +56,13 @@ test("a first argument that names no mode prints the usage and exits with 2", (t
     const result = run(home, mainJs, [argument]);
     assert.equal(result.status, 2, argument);
     assert.equal(result.stdout, "", "the terminal interface did not start");
-    assert.ok(result.stderr.startsWith(`EDITH: unknown mode "${argument}".`), result.stderr);
+    assert.ok(result.stderr.startsWith(`Wingman: unknown mode "${argument}".`), result.stderr);
     assert.ok(result.stderr.replace(/\r\n/g, "\n").includes(USAGE));
   }
   // What was typed is echoed as printable characters only.
   const odd = run(home, mainJs, ["\u001b[31mred"]);
   assert.equal(odd.status, 2);
-  assert.ok(odd.stderr.startsWith('EDITH: unknown mode "?[31mred".'), odd.stderr);
+  assert.ok(odd.stderr.startsWith('Wingman: unknown mode "?[31mred".'), odd.stderr);
   assert.equal(existsSync(join(home, ".edith", "config")), false);
 });
 
@@ -74,7 +74,7 @@ test("check runs the desktop runtime check, and launch.js --check keeps working"
   const mode = run(home, mainJs, ["check"], env);
   assert.equal(mode.status, 0, mode.stderr);
   assert.match(mode.stdout, started);
-  assert.match(mode.stderr, /EDITH: starting the desktop runtime/);
+  assert.match(mode.stderr, /Wingman: starting the desktop runtime/);
   const launchJs = join(repo, "src", "desktop", "launch.js");
   for (const args of [["--check"], ["--check", "--every-percent"], ["--check", "--runtime-dir", join(home, "runtime"), "--every-percent"]]) {
     const flag = run(home, launchJs, args, env);
@@ -84,11 +84,11 @@ test("check runs the desktop runtime check, and launch.js --check keeps working"
   for (const [script, args] of [[mainJs, ["check", "--runtime-dir"]], [launchJs, ["--check", "--runtime-dir"]]]) {
     const missing = run(home, script, args, env);
     assert.equal(missing.status, 1);
-    assert.match(missing.stderr, /EDITH: --runtime-dir needs a folder\./);
+    assert.match(missing.stderr, /Wingman: --runtime-dir needs a folder\./);
   }
   const refused = run(home, mainJs, ["check"], { EDITH_ELECTRON_PATH: join(home, "no-electron") });
   assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /EDITH: EDITH_ELECTRON_PATH does not point to an Electron executable/);
+  assert.match(refused.stderr, /Wingman: EDITH_ELECTRON_PATH does not point to an Electron executable/);
 });
 
 test("debug saves a pack, lists it, prints it and reads it back in plain text", (t) => {
@@ -112,8 +112,8 @@ test("debug saves a pack, lists it, prints it and reads it back in plain text", 
     assert.equal(read.status, 0, read.stderr);
     const text = lines(read.stdout);
     assert.equal(text[0], path);
-    assert.equal(text[1], "EDITH debug pack (edith-debug-v2)");
-    assert.ok(text.includes(`Version:   EDITH ${version}, terminal interface, run ${parseDebugPackFile(readFileSync(path, "utf8")).run}`), read.stdout);
+    assert.equal(text[1], "Wingman debug pack (edith-debug-v2)");
+    assert.ok(text.includes(`Version:   Wingman ${version}, terminal interface, run ${parseDebugPackFile(readFileSync(path, "utf8")).run}`), read.stdout);
     assert.ok(text.includes("Trigger:   manual"));
     assert.ok(text.some((line) => line.startsWith("Scope:     Metadata only.")));
     assert.equal(read.stdout.includes(PACK_BEGIN), false, "the encoded pack is not printed");
@@ -121,7 +121,7 @@ test("debug saves a pack, lists it, prints it and reads it back in plain text", 
   // npm run debug stays: src/debug.js run directly takes the same options.
   const direct = run(home, join(repo, "src", "debug.js"), ["--read", path]);
   assert.equal(direct.status, 0, direct.stderr);
-  assert.equal(lines(direct.stdout)[1], "EDITH debug pack (edith-debug-v2)");
+  assert.equal(lines(direct.stdout)[1], "Wingman debug pack (edith-debug-v2)");
   const printed = run(home, mainJs, ["debug", "--print"]);
   assert.ok(printed.stdout.includes(PACK_BEGIN));
   assert.equal(readdirSync(join(home, ".edith", "debug")).length, 2);
@@ -143,7 +143,7 @@ test("debug says what is wrong with its options and files, and exits with 2 or 1
   writeFileSync(join(home, "notes.txt"), "just some text");
   const other = run(home, mainJs, ["debug", "--read", join(home, "notes.txt")]);
   assert.equal(other.status, 1);
-  assert.match(other.stderr, /^That file does not hold a readable EDITH debug pack\./);
+  assert.match(other.stderr, /^That file does not hold a readable Wingman debug pack\./);
   assert.equal(existsSync(join(home, ".edith", "debug")), false, "a refused command saves no pack");
 });
 
@@ -174,9 +174,9 @@ function incidentPack() {
 test("the reader shows the version, the incident with its frames, settings flags, the tool timeline and the last events", () => {
   const text = describeDebugPack(incidentPack());
   for (const line of [
-    "EDITH debug pack (edith-debug-v2)",
+    "Wingman debug pack (edith-debug-v2)",
     "Created:   2026-11-26T02:00:05.000Z",
-    "Version:   EDITH 5.2.2, desktop interface, run abc123",
+    "Version:   Wingman 5.2.2, desktop interface, run abc123",
     "Trigger:   incident: request_failed (while: turn)",
     "Error:     APIError, category server_error, fingerprint 0123456789abcdef, HTTP status 500",
     "  at step (src/agent.js:10:4)",
@@ -216,7 +216,7 @@ test("the reader prints a pack from anyone as bounded plain lines and shows noth
   assert.ok(all.every((line) => line.length <= 1200), "no line is unbounded");
   assert.equal(all.filter((line) => line.startsWith("Injected")).length, 0, "a value cannot start a line of its own");
   for (const hidden of ["tool-argument-DO-NOT-SHOW", "page-text-DO-NOT-SHOW", "conversation-DO-NOT-SHOW", "API_KEY", "key-DO-NOT", "secret"]) assert.equal(text.includes(hidden), false, hidden);
-  for (const notAPack of [null, "text", {}, { schema: "something-else" }]) assert.throws(() => describeDebugPack(notAPack), /not an EDITH debug pack/);
+  for (const notAPack of [null, "text", {}, { schema: "something-else" }]) assert.throws(() => describeDebugPack(notAPack), /not a Wingman debug pack/);
 });
 
 test("a file that is too large or not a pack is refused with a plain message", (t) => {
@@ -224,20 +224,20 @@ test("a file that is too large or not a pack is refused with a plain message", (
   writeFileSync(join(directory, "big.txt"), Buffer.alloc(16_000_001, 65));
   assert.throws(() => readDebugPackFile(join(directory, "big.txt")), /too large to be a debug pack/);
   writeFileSync(join(directory, "broken.txt"), `${PACK_BEGIN}\nnot base64 gzip\n-----END EDITH DEBUG PACK-----\n`);
-  assert.throws(() => readDebugPackFile(join(directory, "broken.txt")), /does not hold a readable EDITH debug pack/);
+  assert.throws(() => readDebugPackFile(join(directory, "broken.txt")), /does not hold a readable Wingman debug pack/);
   assert.throws(() => readDebugPackFile(join(directory, "missing.txt")), /No such file/);
 });
 
 test("--version describes a git checkout and an installed copy", (t) => {
-  assert.match(versionText(repo), /^EDITH \d+\.\d+\.\d+\nCommit:   .+\nCopy:     git checkout in .+\nNode\.js:  v/);
+  assert.match(versionText(repo), /^Wingman \d+\.\d+\.\d+\nCommit:   .+\nCopy:     git checkout in .+\nNode\.js:  v/);
   const installed = join(folder(t), "EDITH");
   mkdirSync(join(installed, "versions"), { recursive: true });
   writeFileSync(join(installed, "package.json"), JSON.stringify({ version: "5.0.0" }));
-  assert.match(versionText(installed), /^EDITH 5\.0\.0\nCommit:   unknown\nCopy:     .+ \(no release information: /);
+  assert.match(versionText(installed), /^Wingman 5\.0\.0\nCommit:   unknown\nCopy:     .+ \(no release information: /);
   writeFileSync(join(installed, "release.json"), JSON.stringify({ version: "5.0.1", commit: "abcdef1234567", releasedAt: "2026-11-20T10:00:00.000Z" }));
   writeFileSync(join(installed, "versions", "active.json"), JSON.stringify({ channel: "beta", stable: null, beta: null }));
   assert.deepEqual(versionText(installed).split("\n").slice(0, 3),
-    ["EDITH 5.0.1", "Commit:   abcdef1234567, released 2026-11-20", `Copy:     installed in ${installed}, beta channel`]);
+    ["Wingman 5.0.1", "Commit:   abcdef1234567, released 2026-11-20", `Copy:     installed in ${installed}, beta channel`]);
 });
 
 // --- Through the launcher of an installed copy ---------------------------------
@@ -277,7 +277,7 @@ test("in an installed copy with an active update, the modes speak for the active
   const version = run(home, launcher, ["--version"]);
   assert.equal(version.status, 0, version.stderr);
   const [name, commit, copy, running] = lines(version.stdout);
-  assert.equal(name, "EDITH 9.9.9");
+  assert.equal(name, "Wingman 9.9.9");
   assert.equal(commit, "Commit:   abcdef1234567, released 2026-11-25");
   assert.match(copy, /^Copy:     installed in .+EDITH, beta channel$/);
   assert.ok(running.startsWith("Release:  running from ") && running.endsWith(join("versions", "abcdef1234567")), running);
@@ -291,7 +291,7 @@ test("in an installed copy with an active update, the modes speak for the active
   assert.equal(pack.sources["package.json"].length, 16);
   assert.ok(pack.sources["src/cli.js"], "the hashed sources are the active release's");
   const read = run(home, launcher, ["debug", "--read"]);
-  assert.match(read.stdout, /^Version:   EDITH 9\.9\.9, terminal interface, run /m);
+  assert.match(read.stdout, /^Version:   Wingman 9\.9\.9, terminal interface, run /m);
 
   const unknown = run(home, launcher, ["bogus"]);
   assert.equal(unknown.status, 2);

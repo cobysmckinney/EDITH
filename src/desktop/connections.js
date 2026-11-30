@@ -25,7 +25,7 @@ function failureText(problem) {
 }
 
 // What the page needs to know about the account, as plain data. `abilities`
-// says in plain words what each granted permission lets EDITH do; it is for
+// says in plain words what each granted permission lets Wingman do; it is for
 // display only, and the page never chooses permissions.
 function accountView(account) {
   if (!account) return null;
@@ -89,7 +89,7 @@ export function createConnectionsController({ connection = sharedGraphConnection
       current.code = { userCode: text(step.userCode, 40), verificationUri: httpsAddress(step.verificationUri) };
     };
     connection.signIn({ ...checked, signal: current.controller.signal, announce }, 'settings').then(outcome => {
-      if (outcome.saveError) error = `You are signed in, but the sign-in could not be saved and ends when EDITH closes: ${outcome.saveError}`;
+      if (outcome.saveError) error = `You are signed in, but the sign-in could not be saved and ends when Wingman closes: ${outcome.saveError}`;
     }, problem => {
       if (!current.controller.signal.aborted) error = failureText(problem);
     }).finally(() => { if (attempt === current) attempt = null; });

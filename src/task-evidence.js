@@ -15,7 +15,7 @@ function predicateHash(expect) {
 const FILE_OBSERVATIONS = new Set(['read_file', 'file_info']);
 const FILE_MUTATIONS = new Set(['edit_file', 'delete_path', 'move_path', 'make_directory']);
 const NON_TARGET_OBSERVATIONS = new Set(['status', 'wait', 'get_screen_size', 'list_apps', 'list_windows']);
-// Read-only calls that keep EDITH's own notes and look at nothing.
+// Read-only calls that keep Wingman's own notes and look at nothing.
 const BOOKKEEPING_TOOLS = new Set(['update_plan', 'task_notes', 'use_skill', 'load_tools']);
 // file_info on a path that is not there: a definite answer about the target.
 const confirmsAbsence = result => result.exists === false && /ENOENT/.test(String(result.error));

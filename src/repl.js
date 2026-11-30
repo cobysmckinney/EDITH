@@ -19,7 +19,7 @@ import { outcomeTone } from "./outcomes.js";
 
 const ROLE_COLORS = {
   YOU: "bold",
-  EDITH: "cyan",
+  Wingman: "cyan",
   ERROR: "red",
   CANCELLED: "red",
   SYSTEM: "yellow",
@@ -196,7 +196,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
   }
 
   // A line still being typed when a fresh prompt opens is not its answer
-  // either: Enter queues it like any line entered while EDITH works, and
+  // either: Enter queues it like any line entered while Wingman works, and
   // only then does the prompt read. Resolves false when that wait is cancelled.
   const hasDraft = () => interactive && Boolean(rl.line || pastedLines.length);
   async function settleDraft(signal) {
@@ -270,7 +270,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     // A second Ctrl+C while a stop is still in progress quits: cancellation
     // can hang in a tool or request that ignores it.
     if (busy && phase === "Stopping") {
-      out(color.yellow("  Still stopping; quitting EDITH."));
+      out(color.yellow("  Still stopping; quitting Wingman."));
       try { ui.onExit(); } catch {}
       return;
     }
@@ -437,7 +437,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       if (name === "TOOL" && !activityVisible) return entry;
       if (hasOutputEntry) out("");
       hasOutputEntry = true;
-      out(`  ${colorForRole(name)(name === "YOU" ? "YOU" : name)}`);
+      out(`  ${colorForRole(name)(name === "EDITH" ? "WINGMAN" : name)}`); // "EDITH" is the protocol role id
       if (name === "EDITH") {
         responseRenderer = createMarkdownRenderer(color,
           (text) => { writeDisplay(text); streaming = !text.endsWith("\n"); },
@@ -573,7 +573,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     // an empty line leaves it unanswered. Resolves the answer or null.
     async askUser({ question, options = [], signal } = {}) {
       if (signal?.aborted) return null;
-      out(`\n${color.bold("EDITH asks:")} ${terminalText(question)}`);
+      out(`\n${color.bold("Wingman asks:")} ${terminalText(question)}`);
       options.forEach((option, index) => out(`  ${index + 1}. ${terminalText(option)}`));
       if (hasDraft() && !await settleDraft(signal)) return null;
       const answer = await readLine(options.length ? "  Answer (a number or your own words; Enter skips) › " : "  Answer (Enter skips) › ",

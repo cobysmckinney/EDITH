@@ -89,13 +89,13 @@ const sizeInMegabytes = bytes => (bytes / 1_000_000).toFixed(0);
 export function createProgressReporter(stream = process.stderr, { everyPercent = false } = {}) {
   let shown = -1;
   return {
-    status: message => stream.write(`EDITH: ${message}\n`),
+    status: message => stream.write(`Wingman: ${message}\n`),
     progress: ({ received, total }) => {
       const percent = Math.min(100, Math.floor((received / total) * 100));
       const step = stream.isTTY || everyPercent ? percent : percent - (percent % 25);
       if (step === shown) return;
       shown = step;
-      const line = `EDITH: downloading the desktop runtime ${step}% (${sizeInMegabytes(received)} of ${sizeInMegabytes(total)} MB)`;
+      const line = `Wingman: downloading the desktop runtime ${step}% (${sizeInMegabytes(received)} of ${sizeInMegabytes(total)} MB)`;
       stream.write(stream.isTTY ? `\r${line}${step === 100 ? '\n' : ''}` : `${line}\n`);
     },
   };
@@ -280,7 +280,7 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
   const manifest = readRuntimeManifest(manifestPath);
   if (!manifest) return null;
   if (!anyVersion && manifest.version !== TESTED_ELECTRON_VERSION) {
-    throw new Error(`Electron runtime version ${manifest.version} does not match EDITH's tested Electron version ${TESTED_ELECTRON_VERSION}.`);
+    throw new Error(`Electron runtime version ${manifest.version} does not match Wingman's tested Electron version ${TESTED_ELECTRON_VERSION}.`);
   }
   for (const directory of [...searchDirectories, cacheDirectory]) {
     const ready = directory && preparedExecutable(directory, manifest);
@@ -314,7 +314,7 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
       const preparedByAnother = preparedExecutable(cacheDirectory, manifest);
       if (preparedByAnother) return preparedByAnother;
       throw new Error(`Could not put the desktop runtime in place (${error.code ?? error.message}): ${destination}\n` +
-        'A running EDITH may be using that folder. Close every EDITH window and start EDITH again.', { cause: error });
+        'A running Wingman may be using that folder. Close every Wingman window and start Wingman again.', { cause: error });
     }
     return executable;
   } finally { rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
@@ -361,7 +361,7 @@ export function pruneElectronRuntimes(manifestPaths, { env = process.env, platfo
 
 // Importing the electron npm entrypoint downloads the binary when it is absent.
 // Resolve its installed files directly instead. On Windows x64 the pinned
-// runtime from electron-runtime.json is used, downloaded once from EDITH's
+// runtime from electron-runtime.json is used, downloaded once from Wingman's
 // release server and verified; other platforms never download anything.
 export async function resolveElectronExecutable({
   env = process.env,
@@ -403,7 +403,7 @@ export async function resolveElectronExecutable({
   throw new Error(
     `Electron's ${platform} executable is missing at ${path}. The npm package alone does not include the binary. ` +
     'Install the approved Electron binary for this platform, or set EDITH_ELECTRON_PATH to an extracted Electron executable. ' +
-    'EDITH did not attempt a download.'
+    'Wingman did not attempt a download.'
   );
 }
 
@@ -511,9 +511,9 @@ export function createGracefulStop(child, { platform = process.platform, graceMs
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
   };
   const stop = signal => {
-    if (requested) { log('EDITH: forcing the desktop app to quit.'); forceKill(); return; }
+    if (requested) { log('Wingman: forcing the desktop app to quit.'); forceKill(); return; }
     requested = true;
-    log('EDITH: closing the desktop app. Press Ctrl+C again to force quit.');
+    log('Wingman: closing the desktop app. Press Ctrl+C again to force quit.');
     try { if (child.connected) child.send({ type: 'edith:quit' }); } catch {}
     // The console already delivers Ctrl+C to the child; only forward SIGTERM,
     // and never on Windows, where kill() always terminates immediately.
@@ -582,7 +582,7 @@ export const LAUNCH_FAILURE_PATH = join(LOG_DIR, 'desktop-launch-failed.txt');
 // so it stays on screen until the user closes it. Best effort: the console
 // line written by the caller stands when this cannot open anything.
 export function showDetachedFailure(error, { path = LAUNCH_FAILURE_PATH, platform = process.platform, spawnChild = spawn, now = new Date() } = {}) {
-  const lines = ['EDITH could not start.', '', String(error?.message ?? error), '', `(${now.toISOString()}) This file is ${path}`, ''];
+  const lines = ['Wingman could not start.', '', String(error?.message ?? error), '', `(${now.toISOString()}) This file is ${path}`, ''];
   // Notepad needs Windows line ends, also in the message's own lines.
   const text = lines.join('\n').replace(/\r?\n/g, platform === 'win32' ? '\r\n' : '\n');
   try {
@@ -627,7 +627,7 @@ function existingDirectory(read) {
 }
 
 // What "Restart to update" spawns: the install folder's launcher, in the
-// folder this EDITH was started in. That folder is the workspace, and saved
+// folder this Wingman was started in. That folder is the workspace, and saved
 // chats only restore into the workspace they were saved in. The home folder
 // stands in when it is gone. Detached: the launcher exits once the window
 // starts.
@@ -661,7 +661,7 @@ export async function runRuntimeCheck(options = []) {
 
 if (isEntryPoint(import.meta.url)) {
   Promise.resolve().then(() => runCli(process.argv.slice(2))).catch(error => {
-    console.error(`EDITH: ${error.message}`);
+    console.error(`Wingman: ${error.message}`);
     process.exitCode = 1;
   });
 }

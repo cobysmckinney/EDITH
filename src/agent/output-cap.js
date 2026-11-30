@@ -1,4 +1,4 @@
-// EDITH bounds the output of its own side requests (the compaction summary,
+// Wingman bounds the output of its own side requests (the compaction summary,
 // the learning review) with max_tokens. Local sign-in runtimes (Codex,
 // Claude Code) refuse a max-token override, so the bound is sent only when
 // the chat's requests go to an API endpoint; elsewhere the request is sent

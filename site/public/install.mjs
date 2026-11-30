@@ -1,9 +1,10 @@
-// EDITH installer, shared by install.ps1 (Windows) and install.sh (macOS,
+// EDITH installer (install.ps1 checks for this first line), for Wingman, which was
+// called EDITH before 5.5. Shared by install.ps1 (Windows) and install.sh (macOS,
 // Linux), which run it with Node.js 22.13+:
 //   node install.mjs --dir <folder> [--channel stable|beta] [--base <url>]
 // It installs the newest release of the channel from the release server:
 //   1. downloads channels/<channel>.json and its .sig, and refuses it unless
-//      the Ed25519 signature is from the EDITH release key below (the same
+//      the Ed25519 signature is from the Wingman release key below (the same
 //      keys as src/update/release-key.js) and it has not expired;
 //   2. downloads every file of the release from objects/<sha256> and checks
 //      each one's size and SHA-256 against that signed manifest;
@@ -15,11 +16,11 @@
 // updates it from Settings, Updates. Running this again on it updates it
 // too, which is how a copy used from the terminal (macOS, Linux) gets new
 // releases: the newer release goes beside the installed one, in
-// versions/<commit>, and EDITH starts it the next time it is started.
+// versions/<commit>, and Wingman starts it the next time it is started.
 // Without --channel an installed copy keeps the channel it follows.
 // Exit codes: 0 installed or updated, 3 nothing to do (already up to date,
 // or a git checkout), 1 failed.
-// Node.js built-ins only: this runs before EDITH and its dependencies exist.
+// Node.js built-ins only: this runs before Wingman and its dependencies exist.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -155,11 +156,12 @@ class Expired extends Error {}
 export function parseManifest(bytes, channel, now = Date.now()) {
   let manifest;
   try { manifest = JSON.parse(bytes.toString("utf8")); } catch { throw new Error("The release manifest is not valid JSON."); }
+  // "EDITH": the name releases were signed under before the rename to Wingman. It stays, so every installed copy keeps accepting them.
   const valid = manifest && manifest.format === 2 && manifest.name === "EDITH" && manifest.channel === channel &&
     VERSION.test(manifest.version ?? "") && COMMIT.test(manifest.commit ?? "") && !Number.isNaN(Date.parse(manifest.releasedAt)) &&
     !Number.isNaN(Date.parse(manifest.expires)) && Array.isArray(manifest.files) && manifest.files.length > 0 && manifest.files.length <= MAX_FILES;
   if (!valid) throw new Error("The release manifest is missing fields or has invalid values.");
-  if (Date.parse(manifest.expires) <= now) throw new Expired(`The ${channel} release information expired on ${manifest.expires.slice(0, 10)}; ask whoever publishes EDITH to republish it.`);
+  if (Date.parse(manifest.expires) <= now) throw new Expired(`The ${channel} release information expired on ${manifest.expires.slice(0, 10)}; ask whoever publishes Wingman to republish it.`);
   const seen = new Set();
   let total = 0;
   const files = manifest.files.map((entry) => {
@@ -173,7 +175,7 @@ export function parseManifest(bytes, channel, now = Date.now()) {
     return { path, sha256: hash, size };
   });
   if (total > MAX_RELEASE_BYTES) throw new Error("The release is too large.");
-  if (!seen.has("src/main.js")) throw new Error("The release manifest does not contain EDITH.");
+  if (!seen.has("src/main.js")) throw new Error("The release manifest does not contain Wingman.");
   const builds = manifest.modules?.builds && typeof manifest.modules.builds === "object" ? manifest.modules.builds : {};
   const modules = Object.fromEntries(Object.entries(builds).filter(([, build]) => build && MODULES_FILE.test(build.file ?? "") &&
     Number.isSafeInteger(build.size) && build.size > 0 && build.size <= MAX_RELEASE_BYTES && SHA256.test(build.sha256 ?? "")));
@@ -226,7 +228,7 @@ async function signedManifest(base, channel, options) {
   const bytes = await download(url, MAX_MANIFEST_BYTES, options);
   const signature = await download(`${url}.sig`, MAX_SIGNATURE_CHARS, options);
   if (!verifySignature(bytes, signature.toString("utf8"), options.publicKeys)) {
-    throw new Error(`The ${channel} release on ${new URL(base).host} is not signed by the EDITH release key, so nothing was installed.`);
+    throw new Error(`The ${channel} release on ${new URL(base).host} is not signed by the Wingman release key, so nothing was installed.`);
   }
   return parseManifest(bytes, channel, options.now?.() ?? Date.now());
 }
@@ -236,7 +238,7 @@ async function signedManifest(base, channel, options) {
 // that is missing or has expired leaves the other; an expired manifest is
 // never installed.
 export async function latestRelease(base, channel, options = {}) {
-  const unpublished = () => new Error(`No EDITH release has been published at ${base} yet.`);
+  const unpublished = () => new Error(`No Wingman release has been published at ${base} yet.`);
   const expired = {};
   const usable = (name) => signedManifest(base, name, options).catch((error) => {
     if (error instanceof NotFound) return null;
@@ -364,12 +366,12 @@ function isInstalled(directory) {
 }
 
 // --- Updating an installed copy ---------------------------------------------
-// An installed copy is never written over: a running EDITH may be using its
+// An installed copy is never written over: a running Wingman may be using its
 // files. A newer release is staged beside it in versions/<commit> and made
 // the channel's release, and the launcher (src/main.js) starts it next time.
 // This is the layout of src/update/versions.js and what Settings, Updates
 // does in the desktop app, kept here because the terminal has no Settings
-// and this file runs without EDITH. test/installer-update.test.js runs the
+// and this file runs without Wingman. test/installer-update.test.js runs the
 // app's own updater over what this leaves.
 
 const versionsDir = (target) => join(target, "versions");
@@ -430,7 +432,7 @@ function lockStaging(target) {
       rmSync(path, { force: true });
     }
   }
-  throw new Error("EDITH is downloading an update into this folder right now. Run this again when it has finished.");
+  throw new Error("Wingman is downloading an update into this folder right now. Run this again when it has finished.");
 }
 
 // Removes a staged or old release. Its node_modules is a link to a shared
@@ -441,7 +443,7 @@ function removeTree(directory) {
   rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
-// The lockfile's dependencies without EDITH's own version, so a version bump
+// The lockfile's dependencies without Wingman's own version, so a version bump
 // alone does not change which node_modules a release uses.
 export function lockFingerprint(path) {
   let text;
@@ -531,7 +533,7 @@ function runningCommits(target) {
   return commits;
 }
 
-// Removes releases that no channel uses and no running EDITH runs, and the
+// Removes releases that no channel uses and no running Wingman runs, and the
 // node_modules sets no remaining release links to. Called holding the lock.
 function pruneVersions(target, active) {
   const kept = new Set([active.stable, active.beta, ...runningCommits(target)].filter(Boolean));
@@ -574,7 +576,7 @@ async function updateInstalled(target, channel, base, options) {
       if (active.channel !== followed) writeActive(target, { ...active, channel: followed });
       return { status: "up-to-date", directory: target, channel: followed, version: current.version ?? release.version, commit: current.commit };
     }
-    report.done(`EDITH ${release.version} (${release.commit.slice(0, 7)})`, "signature verified");
+    report.done(`Wingman ${release.version} (${release.commit.slice(0, 7)})`, "signature verified");
     const dependencies = await stageRelease(release, target, base, options);
     // A stable release that a beta copy receives (it was newer than beta) is stable's too.
     const next = { ...active, channel: followed, [followed]: release.commit, ...(release.channel === "stable" ? { stable: release.commit } : {}) };
@@ -596,14 +598,14 @@ export async function install({ directory, channel = null, base = DEFAULT_BASE, 
   const root = base.endsWith("/") ? base : `${base}/`;
   if (isInstalled(target)) return updateInstalled(target, channel, root, { publicKeys, report, ...options });
   channel ??= "stable";
-  if (existsSync(target) && readdirSync(target).length) throw new Error(`${target} already exists and is not an EDITH install. Choose another folder.`);
+  if (existsSync(target) && readdirSync(target).length) throw new Error(`${target} already exists and is not a Wingman install. Choose another folder.`);
   const settings = { publicKeys, report, ...options };
   const staging = `${target}.partial-${process.pid}`;
   try {
     report.start(`Checking the ${channel} release`, new URL(root).host);
     const release = await latestRelease(root, channel, settings);
     const size = release.files.reduce((sum, file) => sum + file.size, 0);
-    report.done(`EDITH ${release.version} (${release.commit.slice(0, 7)})`, "signature verified");
+    report.done(`Wingman ${release.version} (${release.commit.slice(0, 7)})`, "signature verified");
     mkdirSync(dirname(target), { recursive: true });
     rmSync(staging, { recursive: true, force: true });
     mkdirSync(staging, { recursive: true });
@@ -628,25 +630,25 @@ export async function install({ directory, channel = null, base = DEFAULT_BASE, 
 // Says what install() did and returns the exit code.
 export function reportResult(result, report) {
   if (result.status === "checkout") {
-    report.done("This EDITH is a git checkout", result.directory);
+    report.done("This Wingman is a git checkout", result.directory);
     report.note("Update it with git pull; nothing was changed.");
     return NOTHING_TO_DO;
   }
   if (result.status === "too-old") {
-    report.done("This EDITH is too old to be updated from here", result.directory);
+    report.done("This Wingman is too old to be updated from here", result.directory);
     report.note("Update it from Settings, Updates in the desktop app, or delete the folder and install again; nothing was changed.");
     return NOTHING_TO_DO;
   }
   if (result.status === "up-to-date") {
-    report.done(`EDITH ${result.version} is up to date`, `${result.channel} channel, ${result.directory}`);
+    report.done(`Wingman ${result.version} is up to date`, `${result.channel} channel, ${result.directory}`);
     return NOTHING_TO_DO;
   }
   if (result.status === "updated") {
-    report.done(`Updated EDITH${result.from ? ` ${result.from}` : ""} to ${result.version}`, result.directory);
-    report.note("An EDITH that is running keeps its release until it is closed; the new one starts the next time EDITH does.");
+    report.done(`Updated Wingman${result.from ? ` ${result.from}` : ""} to ${result.version}`, result.directory);
+    report.note("A Wingman that is running keeps its release until it is closed; the new one starts the next time Wingman does.");
     return 0;
   }
-  report.done(`Installed EDITH ${result.version}`, result.directory);
+  report.done(`Installed Wingman ${result.version}`, result.directory);
   return 0;
 }
 
@@ -677,7 +679,7 @@ function isEntryPoint(script = process.argv[1]) {
 
 if (isEntryPoint()) {
   main().then((code) => { process.exitCode = code; }, (error) => {
-    createReporter(process.stderr).fail(`EDITH install failed: ${error.message}`);
+    createReporter(process.stderr).fail(`Wingman install failed: ${error.message}`);
     process.exitCode = 1;
   });
 }

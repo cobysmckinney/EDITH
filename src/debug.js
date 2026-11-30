@@ -56,7 +56,7 @@ function countEntries(directory, pattern = /./) {
   try { return readdirSync(directory).filter((name) => pattern.test(name)).length; } catch { return 0; }
 }
 
-// Counts only: how much EDITH has stored, never what.
+// Counts only: how much Wingman has stored, never what.
 function edithDirectorySummary(configDir) {
   let scheduleJobs = 0;
   try { scheduleJobs = readJson(join(configDir, "schedule.json")).jobs?.length ?? 0; } catch {}
@@ -103,8 +103,8 @@ function hashSources() {
   return sources;
 }
 
-// Stack frames without the message line: function names and EDITH-relative
-// source locations. Frames outside EDITH keep only their module kind.
+// Stack frames without the message line: function names and Wingman-relative
+// source locations. Frames outside Wingman keep only their module kind.
 export function safeStackFrames(error) {
   const stack = typeof error?.stack === "string" ? error.stack : "";
   // Frames are the indented "at" lines that end the stack. A multi-line
@@ -118,14 +118,14 @@ export function safeStackFrames(error) {
 }
 
 // ESM frames are file:// URLs (percent-encoded, e.g. %20 for a space); they
-// must become real paths before comparing them with the EDITH root.
+// must become real paths before comparing them with the Wingman root.
 function safeFramePath(path) {
   let plain = path;
   if (path.startsWith("file://")) {
     try { plain = fileURLToPath(path); } catch { return "<external>"; }
   }
   // A path this platform does not treat as absolute (a Windows path on Linux)
-  // cannot be placed relative to the EDITH root, so none of it is kept.
+  // cannot be placed relative to the Wingman root, so none of it is kept.
   if (!isAbsolute(plain)) return "<external>";
   const inside = relative(root, plain);
   return inside && !inside.startsWith("..") && !isAbsolute(inside) ? inside.replaceAll("\\", "/") : "<external>";
@@ -183,7 +183,7 @@ export function buildDebugPack({ incident = null } = {}) {
     // written; the in-memory buffer is sent only when it is not.
     ...(eventLogWriting() ? {} : { events: diagnosticEvents() }),
     recent_log: readRecentEvents(400),
-    scope: "Metadata only. No credentials, conversations, tool arguments, page contents, screenshots, cookies, memories or browser profiles. Errors appear as a category, fingerprint and EDITH-relative stack frames.",
+    scope: "Metadata only. No credentials, conversations, tool arguments, page contents, screenshots, cookies, memories or browser profiles. Errors appear as a category, fingerprint and Wingman-relative stack frames.",
   };
 }
 
@@ -212,7 +212,7 @@ export function decodeDebugPack(encoded) {
 
 export function formatDebugPack(pack) {
   const lines = [
-    `EDITH DEBUG PACK (${pack.schema}; gzip JSON, base64; not encryption)`,
+    `WINGMAN DEBUG PACK (${pack.schema}; gzip JSON, base64; not encryption)`,
     `Created: ${pack.created_at}  Trigger: ${pack.trigger}${pack.incident ? ` (${pack.incident.kind})` : ""}`,
     PACK_BEGIN,
   ];
@@ -224,7 +224,7 @@ export function formatDebugPack(pack) {
 
 export function parseDebugPackFile(text) {
   const start = text.indexOf(PACK_BEGIN), end = text.indexOf(PACK_END);
-  if (start < 0 || end < start) throw new Error("No EDITH debug pack block found.");
+  if (start < 0 || end < start) throw new Error("No Wingman debug pack block found.");
   return decodeDebugPack(text.slice(start + PACK_BEGIN.length, end));
 }
 
@@ -347,12 +347,12 @@ function eventLine(event) {
 
 // events: how many of the newest events to list (0 to 400).
 export function describeDebugPack(pack, { events = DEFAULT_READ_EVENTS } = {}) {
-  if (!pack || typeof pack !== "object" || !/^edith-debug-v\d+$/.test(pack.schema ?? "")) throw new Error("This is not an EDITH debug pack.");
+  if (!pack || typeof pack !== "object" || !/^edith-debug-v\d+$/.test(pack.schema ?? "")) throw new Error("This is not a Wingman debug pack.");
   const system = record(pack.system), running = record(pack.process), cua = record(pack.cua), powershell = record(pack.powershell);
   const lines = [
-    `EDITH debug pack (${plain(pack.schema, 30)})`,
+    `Wingman debug pack (${plain(pack.schema, 30)})`,
     `Created:   ${plain(pack.created_at, 40)}`,
-    `Version:   EDITH ${plain(pack.version, 40)}, ${plain(pack.interface, 20) || "unknown"} interface, run ${plain(pack.run, 40)}`,
+    `Version:   Wingman ${plain(pack.version, 40)}, ${plain(pack.interface, 20) || "unknown"} interface, run ${plain(pack.run, 40)}`,
     ...incidentLines(pack),
     `System:    ${plain(system.platform, 20)} ${plain(system.arch, 10)}, OS ${plain(system.os_release, 40)}, Node.js ${plain(system.node, 20)}` +
       `${known(system.electron) ? `, Electron ${plain(system.electron, 20)}` : ""}, ${Number(system.cpus) || 0} CPUs, ` +
@@ -379,7 +379,7 @@ export function readDebugPackFile(path) {
   try { size = statSync(path).size; } catch { throw userError(`No such file: ${path}`); }
   if (size > MAX_PACK_FILE_BYTES) throw userError("That file is too large to be a debug pack.");
   try { return parseDebugPackFile(readFileSync(path, "utf8")); }
-  catch { throw userError("That file does not hold a readable EDITH debug pack."); }
+  catch { throw userError("That file does not hold a readable Wingman debug pack."); }
 }
 
 // A saved pack's text, chosen by its name in listDebugPacks (never a path):
@@ -394,7 +394,7 @@ export function savedDebugPackText(name, view = "contents") {
   if (view === "contents") return describeDebugPack(readDebugPackFile(pack.path));
   if (pack.size > MAX_PACK_FILE_BYTES) throw userError("That file is too large to be a debug pack.");
   const text = readFileSync(pack.path, "utf8");
-  if (!text.includes(PACK_BEGIN)) throw userError("That file does not hold a readable EDITH debug pack.");
+  if (!text.includes(PACK_BEGIN)) throw userError("That file does not hold a readable Wingman debug pack.");
   return text;
 }
 

@@ -12,7 +12,7 @@ Don't use for: a single form the user dictates field by field, or bulk imports t
 
 ## Before starting
 
-Establish the source, destination, exact field mapping, unique identifier (such as email, order number or SKU) and expected row count. The user's request to enter or import records authorizes ordinary submission, not editing or deleting existing records. Ask about ambiguous mappings before writing. For a website or web app, use browser (EDITH's own browser, when its tool group is listed); if the site asks for a sign-in, show the tab and ask the user to sign in. For a desktop application, or when there is no browser tool, enter data with the computer tool's background, window-targeted actions so the user can keep working; if the destination is not open or background input is refused, ask the user to open it or to allow foreground control. Never type into the destination with SendKeys-style shell scripts.
+Establish the source, destination, exact field mapping, unique identifier (such as email, order number or SKU) and expected row count. The user's request to enter or import records authorizes ordinary submission, not editing or deleting existing records. Ask about ambiguous mappings before writing. For a website or web app, use browser (Wingman's own browser, when its tool group is listed); if the site asks for a sign-in, show the tab and ask the user to sign in. For a desktop application, or when there is no browser tool, enter data with the computer tool's background, window-targeted actions so the user can keep working; if the destination is not open or background input is refused, ask the user to open it or to allow foreground control. Never type into the destination with SendKeys-style shell scripts.
 
 ## Procedure
 

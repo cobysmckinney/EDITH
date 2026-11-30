@@ -1,4 +1,4 @@
-// "Run scheduled tasks and bots when EDITH is closed": a per-user sign-in
+// "Run scheduled tasks and bots when Wingman is closed": a per-user sign-in
 // entry that starts the background scheduler (src/scheduler-daemon.js,
 // `node src/main.js scheduler --sign-in`) hidden. Off by default. It is one
 // more shortcut, like the ones the installers create: it runs the install
@@ -11,7 +11,7 @@
 //            Task Manager's Startup apps can switch it off too; that shows.
 //   Linux    an XDG autostart entry, ~/.config/autostart/edith-scheduler.desktop
 //   macOS    a LaunchAgent, ~/Library/LaunchAgents/<label>.plist (from the
-//            next sign-in; EDITH does not load it into launchd itself)
+//            next sign-in; Wingman does not load it into launchd itself)
 //
 // The renderer sends only a boolean; every path and command is built here.
 import { execFile, spawn } from "node:child_process";
@@ -21,11 +21,14 @@ import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { backgroundWanted, setBackgroundWanted, runningDaemon } from "../scheduler-daemon.js";
 
-export const ENTRY_NAME = "EDITH scheduler";
+export const ENTRY_NAME = "Wingman scheduler";
+// The Run value's name before the rename to Wingman (5.5). Found under it,
+// the entry is moved to ENTRY_NAME at startup, keeping Task Manager's switch.
+export const LEGACY_ENTRY_NAME = "EDITH scheduler";
 const RUN_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
 const APPROVED_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
 const LAUNCH_AGENT_LABEL = "computer.ascii.edith.scheduler";
-const NO_NODE = "Start EDITH from its shortcut (node src/main.js desktop) to use this; EDITH then knows which Node.js to start it with.";
+const NO_NODE = "Start Wingman from its shortcut (node src/main.js desktop) to use this; Wingman then knows which Node.js to start it with.";
 
 // The command the entry runs: [executable, ...arguments].
 export function signInCommand({ node, root, platform = process.platform }) {
@@ -54,27 +57,51 @@ export function registryValue(stdout, name) {
   return null;
 }
 
-function windowsEntry({ reg = runReg, name = ENTRY_NAME }) {
+function windowsEntry({ reg = runReg, name = ENTRY_NAME, legacyName = LEGACY_ENTRY_NAME }) {
+  async function readValue(valueName) {
+    const value = registryValue((await reg(["query", RUN_KEY, "/v", valueName])).stdout, valueName);
+    if (!value) return null;
+    // Task Manager's Startup apps records "disabled" here: first byte odd.
+    const approved = registryValue((await reg(["query", APPROVED_KEY, "/v", valueName])).stdout, valueName);
+    const switchedOff = approved?.type === "REG_BINARY" && /^[0-9A-F]{2}/i.test(approved.data) && (parseInt(approved.data.slice(0, 2), 16) & 1) === 1;
+    return { command: value.data, switchedOffElsewhere: switchedOff, approved };
+  }
+  async function removeValue(valueName) {
+    await reg(["delete", RUN_KEY, "/v", valueName, "/f"]);
+    await reg(["delete", APPROVED_KEY, "/v", valueName, "/f"]);
+  }
+  const hasLegacy = legacyName && legacyName !== name;
   return {
+    // { command, switchedOffElsewhere, legacy? } or null. legacy: found only
+    // under the name from before the rename.
     async read() {
-      const value = registryValue((await reg(["query", RUN_KEY, "/v", name])).stdout, name);
-      if (!value) return null;
-      // Task Manager's Startup apps records "disabled" here: first byte odd.
-      const approved = registryValue((await reg(["query", APPROVED_KEY, "/v", name])).stdout, name);
-      const switchedOff = approved?.type === "REG_BINARY" && /^[0-9A-F]{2}/i.test(approved.data) && (parseInt(approved.data.slice(0, 2), 16) & 1) === 1;
-      return { command: value.data, switchedOffElsewhere: switchedOff };
+      const found = await readValue(name);
+      if (found || !hasLegacy) return found && { command: found.command, switchedOffElsewhere: found.switchedOffElsewhere };
+      const old = await readValue(legacyName);
+      return old && { command: old.command, switchedOffElsewhere: old.switchedOffElsewhere, legacy: true };
     },
     async write(command) {
       if (!(await reg(["add", RUN_KEY, "/v", name, "/t", "REG_SZ", "/d", windowsCommandLine(command), "/f"])).ok) {
-        throw new Error("Windows did not let EDITH add its sign-in entry (HKCU Run key).");
+        throw new Error("Windows did not let Wingman add its sign-in entry (HKCU Run key).");
       }
       // Switched off in Task Manager earlier: turning it on here means on.
       await reg(["delete", APPROVED_KEY, "/v", name, "/f"]);
+      if (hasLegacy) await removeValue(legacyName);
+    },
+    // Moves the entry from the old name to the new one as it is: same
+    // command, and Task Manager's on/off switch carried over.
+    async migrate() {
+      const old = hasLegacy && await readValue(legacyName);
+      if (!old) return false;
+      if (!(await reg(["add", RUN_KEY, "/v", name, "/t", "REG_SZ", "/d", old.command, "/f"])).ok) return false;
+      if (old.approved?.type === "REG_BINARY") await reg(["add", APPROVED_KEY, "/v", name, "/t", "REG_BINARY", "/d", old.approved.data, "/f"]);
+      await removeValue(legacyName);
+      return true;
     },
     async remove() {
-      await reg(["delete", RUN_KEY, "/v", name, "/f"]);
-      await reg(["delete", APPROVED_KEY, "/v", name, "/f"]);
-      if (await this.read()) throw new Error("Windows did not let EDITH remove its sign-in entry (HKCU Run key).");
+      await removeValue(name);
+      if (hasLegacy) await removeValue(legacyName);
+      if (await this.read()) throw new Error("Windows did not let Wingman remove its sign-in entry (HKCU Run key).");
     },
     expected: windowsCommandLine,
   };
@@ -99,7 +126,7 @@ const desktopArgument = (part) => `"${part.replace(/[\\"`$]/g, (character) => `\
 
 export function desktopEntryText(command) {
   return ["[Desktop Entry]", "Type=Application", `Name=${ENTRY_NAME}`,
-    "Comment=Runs EDITH's scheduled tasks and bots while EDITH is closed",
+    "Comment=Runs Wingman's scheduled tasks and bots while Wingman is closed",
     `Exec=${command.map(desktopArgument).join(" ")}`, "Terminal=false", "NoDisplay=true", "X-GNOME-Autostart-enabled=true", ""].join("\n");
 }
 
@@ -200,11 +227,13 @@ export function createSignInStart({ platform = process.platform, node = process.
 
   // At startup: an entry that points elsewhere (Node.js moved, or an
   // older install folder) is rewritten for this install, while the switch is
-  // on. Never creates an entry the user did not turn on.
+  // on, and one under the name from before the rename to Wingman is moved to
+  // the new name. Never creates an entry the user did not turn on.
   async function repair() {
     if (!entry || !command || !backgroundWanted()) return false;
     const found = await entry.read();
-    if (!found || found.command === entry.expected(command)) return false;
+    if (!found) return false;
+    if (found.command === entry.expected(command)) return found.legacy ? entry.migrate() : false;
     await entry.write(command);
     return true;
   }

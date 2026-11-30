@@ -17,7 +17,7 @@ export function validSelection(value) {
 }
 
 // Persists the open-chat list (ids, titles, session ids, working folders) so a restarted
-// EDITH shows the same chats. Conversation content stays in the sessions.
+// Wingman shows the same chats. Conversation content stays in the sessions.
 export function createChatListStore(path) {
   return {
     load() {

@@ -1,5 +1,5 @@
 // Prints HTML to PDF from a process that has no Chromium of its own (the
-// terminal, a scheduled run): starts EDITH's desktop runtime with a small
+// terminal, a scheduled run): starts Wingman's desktop runtime with a small
 // entrypoint (src/desktop/pdf-print-main.js) that prints one page offline and
 // exits. No window is shown.
 import { spawn } from "node:child_process";
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 export const PDF_PRINT_TIMEOUT_MS = 90_000;
 const ENTRYPOINT = fileURLToPath(new URL("../desktop/pdf-print-main.js", import.meta.url));
-const UNAVAILABLE = "Creating a PDF needs EDITH's desktop runtime, which is not available here";
+const UNAVAILABLE = "Creating a PDF needs Wingman's desktop runtime, which is not available here";
 
 async function runtimeExecutable() {
   try {

@@ -352,7 +352,7 @@ test("a chat hidden behind the browser that waits on the user is named, the show
   assert.equal(awaitingUserNotice([], null), null);
 });
 
-test("EDITH does not take keyboard focus from someone who is typing", async () => {
+test("Wingman does not take keyboard focus from someone who is typing", async () => {
   const policy = await import("../src/desktop/renderer/focus-policy.js");
   const field = (tagName, extra = {}) => ({ tagName, type: "", ...extra });
   const NOW = 1_000_000;

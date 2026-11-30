@@ -21,8 +21,8 @@ const BASH_EXECUTABLE = "bash";
 // processes started from it inherit them. Windows PowerShell 5.1 then loads
 // PowerShell 7's copies of built-in modules: Microsoft.PowerShell.Security
 // fails to load and Get-FileHash disappears. pwsh drops these folders when it
-// starts powershell.exe itself; EDITH's children need the same. pwsh adds
-// them back when it starts, so a pwsh run from EDITH is unaffected.
+// starts powershell.exe itself; Wingman's children need the same. pwsh adds
+// them back when it starts, so a pwsh run from Wingman is unaffected.
 const POWERSHELL_7_MODULE_PATHS = [
   /\\powershell\\\d+(\.\d+)*(-preview)?\\modules\\?$/i,
   /^[a-z]:\\program files( \(x86\))?\\powershell\\modules\\?$/i,
@@ -276,7 +276,7 @@ export function createShellCapture({ kind = "run_shell", spool = createOutputSpo
 // the command text itself.
 export function fullOutputHeader(result) {
   return [
-    `EDITH run_shell full output, saved ${new Date().toISOString()}`,
+    `Wingman run_shell full output, saved ${new Date().toISOString()}`,
     `shell: ${result.shell ?? ""}`,
     `cwd: ${result.cwd ?? ""}`,
     `exit_code: ${result.exit_code ?? "none"}`,

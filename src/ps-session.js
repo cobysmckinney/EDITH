@@ -68,7 +68,7 @@ try {
 } catch { }
 
 # Renders error records like the console host (message, position, category,
-# error id), but never shows EDITH's wrapper script: a position inside the
+# error id), but never shows Wingman's wrapper script: a position inside the
 # wrapper (Write-Error at the command's top level, a parse error) is left out,
 # and a command name prefix is shown only for real commands and functions.
 # Installed as the first ErrorRecord view of the session runspace, so errors
@@ -114,7 +114,7 @@ function Write-EdithBytes($Stream, [string]$Text) {
 
 # The end markers go out as UTF-8 bytes on the process's own stdout and
 # stderr, not through [Console]::Out: a command can change
-# [Console]::OutputEncoding, and a marker written as UTF-16 is one EDITH never
+# [Console]::OutputEncoding, and a marker written as UTF-16 is one Wingman never
 # finds (the call then waits for its timeout and the session is ended).
 function Send-EdithReply([string]$Id, $Payload) {
   $json = ConvertTo-Json -InputObject $Payload -Compress -Depth 5
@@ -280,10 +280,10 @@ while ($true) {
     if ($request.op -eq 'run') { $reply = Invoke-EdithRun $request }
     elseif ($request.op -eq 'status') { $reply = Get-EdithStatus }
     else { $reply = @{ error = 'Unknown session operation.' } }
-  } catch { $reply = @{ error = 'EDITH session host error: ' + $_.Exception.Message } }
+  } catch { $reply = @{ error = 'Wingman session host error: ' + $_.Exception.Message } }
   Send-EdithReply ([string]$request.id) $reply
 }
-# The pipe closed: EDITH ended this session. Ending only this process (not
+# The pipe closed: Wingman ended this session. Ending only this process (not
 # its tree) leaves programs that earlier commands started, as a one-off
 # powershell.exe would; a clean runspace shutdown here takes seconds.
 [System.Diagnostics.Process]::GetCurrentProcess().Kill()
@@ -444,7 +444,7 @@ export function listen(server, path) {
 
 export const PIPE_PREFIX = "\\\\.\\pipe\\";
 
-// Starts the host as a child of EDITH with its stdout/stderr piped and its
+// Starts the host as a child of Wingman with its stdout/stderr piped and its
 // settings in the environment. Host launchers (see PowerShellSession) resolve
 // with { pid, stdout, stderr, exited, kill(), handles?, onConnected?(socket),
 // verify?(info) }: `exited` settles when the host process is gone, `kill()`
@@ -474,9 +474,9 @@ export async function launchLocalHost({ config, cwd, spawn: spawnProcess = spawn
   };
 }
 
-// For the first result of a session that replaced one EDITH did not end.
-const SESSION_REPLACED_NOTE = "The PowerShell session process had ended since the previous command (EDITH did not end it), so this command ran in a new session started in the workspace: variables, functions, imported modules, PSSessions and the location from earlier commands are gone.";
-// Everything the session host starts shares its stdout and stderr, so EDITH
+// For the first result of a session that replaced one Wingman did not end.
+const SESSION_REPLACED_NOTE = "The PowerShell session process had ended since the previous command (Wingman did not end it), so this command ran in a new session started in the workspace: variables, functions, imported modules, PSSessions and the location from earlier commands are gone.";
+// Everything the session host starts shares its stdout and stderr, so Wingman
 // cannot tell a background program's lines from the running command's. Two
 // things it can see: the command that starts a program in the session's
 // console (Start-Process -NoNewWindow; aliases start and saps, and the
@@ -520,7 +520,7 @@ export class PowerShellSession {
   // after a command that left no location report, or left the session in a
   // location that is not a folder (a registry key, for example).
   #cwdKnown = true;
-  // A session process ended without EDITH ending it (killed from outside, a
+  // A session process ended without Wingman ending it (killed from outside, a
   // crash) and no result has said so yet.
   #lostUnreported = false;
 
@@ -642,8 +642,8 @@ export class PowerShellSession {
       // refuse it; the host is then ended like any failed start.
       if (launched.verify) await launched.verify(host.info);
       if (Number.isSafeInteger(launched.hostPid?.(host.info))) host.pid = launched.hostPid(host.info);
-      // Never keep EDITH alive just for an idle session; the pipe closing
-      // when EDITH exits makes the host exit too.
+      // Never keep Wingman alive just for an idle session; the pipe closing
+      // when Wingman exits makes the host exit too.
       for (const handle of [...(launched.handles ?? []), host.socket]) handle?.unref?.();
       this.#cwd = host.info.cwd || this.#options.cwd;
       this.#cwdKnown = true;
@@ -862,7 +862,7 @@ export class PowerShellSession {
     if (this.#disposed) return { ...base, running: false, note: "The session was closed." };
     if (!host?.alive) {
       const note = this.#lostUnreported
-        ? "The session process ended on its own (EDITH did not end it), so its state was lost; the next run_shell call starts a new one in the workspace."
+        ? "The session process ended on its own (Wingman did not end it), so its state was lost; the next run_shell call starts a new one in the workspace."
         : "No session process is running; the next run_shell call starts one in the workspace.";
       return { ...base, running: false, cwd: this.#options.cwd, note };
     }

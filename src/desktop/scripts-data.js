@@ -49,7 +49,7 @@ let pendingImport = null;
 const scriptExists = name => { try { readScriptMeta(name); return true; } catch { return false; } };
 
 // What the import form shows for the chosen file. A file that cannot be
-// imported (not text, too large, EDITH's own files) throws; one with syntax
+// imported (not text, too large, Wingman's own files) throws; one with syntax
 // errors is described with `errors` and no token, so it cannot be saved.
 export async function previewScriptImport(path) {
   pendingImport = null;

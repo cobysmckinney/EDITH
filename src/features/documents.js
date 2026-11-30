@@ -1,9 +1,9 @@
 // Feature module: write_document saves a Word (.docx) or Excel (.xlsx) file
-// that EDITH builds itself (src/documents/), so a report or a sheet reaches
+// that Wingman builds itself (src/documents/), so a report or a sheet reaches
 // the user as the file they would forward, without Office or a script.
 //
 // It follows the same rules as edit_file: the destination must not be one of
-// EDITH's protected paths (also through a link), an existing file is
+// Wingman's protected paths (also through a link), an existing file is
 // replaced only with overwrite: true, a hard-linked file never, and the call
 // follows the chat's approval mode, with the destination and an outline of
 // the document in the approval. Before anything is written, the document is
@@ -85,7 +85,7 @@ function xlsxOutline(sheets, cellCount) {
   return lines.join("\n");
 }
 
-const NOT_READ_BACK = "EDITH's own reader did not read the document back as it was written, so nothing was saved. This is a fault in EDITH; " +
+const NOT_READ_BACK = "Wingman's own reader did not read the document back as it was written, so nothing was saved. This is a fault in Wingman; " +
   "simplify the content (plain paragraphs and tables) and try again.";
 
 function readBackDocx(bytes, texts, check) {
@@ -121,7 +121,7 @@ function existingTarget(path, format, overwrite) {
   if (FORMATS[extname(writePath).toLowerCase()] !== format) throw new Error(`${path} leads to ${writePath}, which is not a .${format} file; nothing was replaced.`);
   const stats = statSync(writePath);
   if (!stats.isFile()) throw new Error("The destination is not a regular file.");
-  if (stats.nlink > 1) throw new Error("Refusing to replace a file with several hard links. Manage its links outside EDITH first.");
+  if (stats.nlink > 1) throw new Error("Refusing to replace a file with several hard links. Manage its links outside Wingman first.");
   return { writePath, previous: { mode: stats.mode, uid: stats.uid, gid: stats.gid, ino: stats.ino, dev: stats.dev,
     revision: fileRevision(readFileSync(writePath)) } };
 }
@@ -185,7 +185,7 @@ function writeDocument(args = {}, context = {}) {
   const shown = offerArtifact(context.featureStates, { path: target, bytes: bytes.length }) && typeof context.ui?.artifact === "function";
   return { action: existing ? "document_replaced" : "document_created", path, format, bytes_written: bytes.length, sha256,
     read_back: { ...readBack, same_text: true }, ...(shown ? { shown_to_user: true } : {}),
-    note: "EDITH's own reader read the file back with the same text. Formatting was not checked in Word or Excel." };
+    note: "Wingman's own reader read the file back with the same text. Formatting was not checked in Word or Excel." };
 }
 
 const definition = {

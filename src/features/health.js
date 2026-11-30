@@ -49,7 +49,7 @@ const definitions = [
     }, ["name", "command"]),
   definition("health_check_list", "List available health checks (built-in and custom), the default thresholds, and whether a baseline exists."),
   definition("health_schedule",
-    "Schedule recurring health checks. They run directly in EDITH's scheduler with no model and no API cost, save a report and history, and show a notification per the notify policy: changes (default; only when something changed since the previous run), failures (any check failed) or always. Confirm the schedule with the user first.",
+    "Schedule recurring health checks. They run directly in Wingman's scheduler with no model and no API cost, save a report and history, and show a notification per the notify policy: changes (default; only when something changed since the previous run), failures (any check failed) or always. Confirm the schedule with the user first.",
     {
       schedule: { type: "string", description: "Local time. Cron \"minute hour day month weekday\" (\"0 7 * * *\" = daily 7:00), \"every 4h\", or \"at 2026-09-26 09:00\"." },
       checks: CHECKS_PARAM,
@@ -60,7 +60,7 @@ const definitions = [
         description: "Inventory hosts to check over WinRM: names and/or tag:<tag> (tags resolve at each run). Default this machine. Each host is compared with its own previous run and baseline; one report covers them all." },
     }, ["schedule"]),
 ];
-// Subagents never change EDITH's baselines, checks or schedules (src/features/index.js).
+// Subagents never change Wingman's baselines, checks or schedules (src/features/index.js).
 for (const entry of definitions) if (["health_baseline", "health_check_define", "health_schedule"].includes(entry.function.name)) entry.subagents = false;
 
 function describeOptions({ checks, notify, hosts }) {
@@ -136,7 +136,7 @@ const refusal = (error) => ({ blocked: { error, not_executed: true } });
 // machine). A custom check is a command someone defined, so on inventory
 // hosts it gets run_remote's policies: a read-only host and an unattended run
 // refuse one that is not read-only, and production hosts and a large fan-out
-// always ask. Built-in checks are EDITH's own fixed read-only scripts and run
+// always ask. Built-in checks are Wingman's own fixed read-only scripts and run
 // without a prompt, like host_facts and event_log_query.
 // `hosts`, `customChecks` and `parse` replace the inventory, checks.json and
 // PowerShell's parser (tests).
@@ -247,7 +247,7 @@ function healthCheckList() {
 }
 
 function healthSchedule(args = {}) {
-  try { return { action: "health_scheduled", ...scheduleHealth(args), note: "Runs while EDITH is open or `npm start scheduler` is running; no model is used." }; }
+  try { return { action: "health_scheduled", ...scheduleHealth(args), note: "Runs while Wingman is open or `npm start scheduler` is running; no model is used." }; }
   catch (error) { return { error: error.message }; }
 }
 

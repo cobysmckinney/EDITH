@@ -320,7 +320,7 @@ test("an overwrite approval shows the lines removed and added against the curren
   assert.equal(overwriteApprovalDetail({ path, old_str: "two", new_str: "2" }), null, "an exact edit already shows its old and new text");
   assert.equal(overwriteApprovalDetail({ path, old_str: "", new_str: "x" }), null, "no overwrite flag");
   assert.equal(overwriteApprovalDetail({ path: join(workspace, "missing.txt"), old_str: "", new_str: "x", overwrite: true }), null);
-  assert.equal(overwriteApprovalDetail({ path: CONFIG_PATH, old_str: "", new_str: "x", overwrite: true }), null, "EDITH's private configuration is never shown");
+  assert.equal(overwriteApprovalDetail({ path: CONFIG_PATH, old_str: "", new_str: "x", overwrite: true }), null, "Wingman's private configuration is never shown");
   const big = join(workspace, "big.txt");
   writeFileSync(big, "x\n".repeat(1_100_000));
   assert.equal(overwriteApprovalDetail({ path: big, old_str: "", new_str: "x", overwrite: true }), null, "too large to compare");

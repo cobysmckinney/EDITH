@@ -142,7 +142,7 @@ function SchedulerLine({ scheduler, background, count = 0, rename = text => text
   return <>
     {notice.tone === 'warning' ? <p className="page-warning" role="status">{rename(notice.text)}</p> : <p className="page-note">{rename(notice.text)}</p>}
     {offered && offerBackground(background, count) && <div className="background-offer" role="status">
-      <span>{rename('Run scheduled tasks when EDITH is closed? EDITH then starts a background scheduler when you sign in.')}</span>
+      <span>{rename('Run scheduled tasks when Wingman is closed? Wingman then starts a background scheduler when you sign in.')}</span>
       <button type="button" className="primary-button small-button" onClick={turnOn}>Turn on</button>
       <button type="button" className="outline-button small-button" onClick={close}>Not now</button>
       {error && <span className="form-error" role="alert">{error}</span>}
@@ -163,7 +163,7 @@ export function SchedulePage({ refresh, onError, onChanged, onOpenSession, onOpe
   // The task is a bot now: its chat opens, with its past runs on the Bots page.
   const makeBot = id => api.scheduleAction(id, 'make-bot').then(next => { setData(next); onChanged(); onOpenBot?.(next.bot ?? id); }).catch(onError);
   return <main className="page" aria-label="Schedule">
-    <PageHeader title="Schedule" description="Tasks EDITH runs on its own, once or on repeat, and reports back on.">
+    <PageHeader title="Schedule" description="Tasks Wingman runs on its own, once or on repeat, and reports back on.">
       <button className="primary-button" onClick={() => setEditing('new')}><Icon name="plus" size={16} /> New task</button>
     </PageHeader>
     {editing && <TaskEditor key={editing === 'new' ? 'new' : editing.id} job={editing === 'new' ? null : editing} onSave={save} onCancel={() => setEditing(null)} />}

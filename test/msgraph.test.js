@@ -351,7 +351,7 @@ function fakeStore() {
     clear: () => { const had = Boolean(saved); saved = null; return had; },
     get saved() { return saved; },
     get saves() { return counter; },
-    // Another EDITH process saved or removed the sign-in.
+    // Another Wingman process saved or removed the sign-in.
     replace(record) { saved = record ? structuredClone(record) : null; counter += 10; },
   };
 }
@@ -562,7 +562,7 @@ test("a temporary failure reaching Microsoft is not treated as signed out", asyn
   await assert.rejects(offline.signIn({ method: "device_code" }), /Could not reach Microsoft sign-in \(ENOTFOUND\)/);
 });
 
-test("a sign-in made, renewed or removed by another EDITH process is picked up", async () => {
+test("a sign-in made, renewed or removed by another Wingman process is picked up", async () => {
   const store = fakeStore();
   const first = sessionWith({ store });
   await first.session.signIn({ cloud: "USGov" });
@@ -846,7 +846,7 @@ test("calendar times in the computer's zone, plain-text bodies and stable ids ar
   // One preference from the model replaces that default only, whatever its case; the others stay.
   assert.equal(prefer({ Prefer: 'outlook.body-content-type="html"' }), 'outlook.body-content-type="html", outlook.timezone="America/Chicago", IdType="ImmutableId"');
   assert.equal(prefer({ prefer: 'Outlook.Timezone="Pacific Standard Time"' }), 'outlook.body-content-type="text", Outlook.Timezone="Pacific Standard Time", IdType="ImmutableId"');
-  // Preferences EDITH has no default for are added; a comma inside quotes does not split one.
+  // Preferences Wingman has no default for are added; a comma inside quotes does not split one.
   assert.equal(prefer({ Prefer: 'odata.maxpagesize=50, outlook.timezone="Tokyo, Standard Time",return=minimal' }),
     'outlook.body-content-type="text", outlook.timezone="Tokyo, Standard Time", IdType="ImmutableId", odata.maxpagesize=50, return=minimal');
   // No known zone: times stay in UTC, the other defaults still apply.
@@ -887,7 +887,7 @@ test("a time zone Microsoft 365 refuses is dropped and the request sent again in
   assert.equal(ownGraph.requests.length, 1);
 });
 
-test("file uploads: attachments are wrapped, EDITH's own files are never sent", () => {
+test("file uploads: attachments are wrapped, Wingman's own files are never sent", () => {
   const report = join(workspace, "report.txt");
   writeFileSync(report, "quarterly numbers");
   const attach = buildGraphRequest({ method: "POST", path: "/me/messages/AAMk=/attachments", attachment_file: report }, USGOV);
@@ -898,7 +898,7 @@ test("file uploads: attachments are wrapped, EDITH's own files are never sent", 
   assert.throws(() => buildGraphRequest({ method: "POST", path: "/me/messages", attachment_file: report }, USGOV), /attachments on a message/);
   assert.throws(() => buildGraphRequest({ method: "PUT", path: "/me/drive/root:/x:/content", body_file: join(workspace, "missing.txt") }, USGOV), /No file at/);
   assert.throws(() => buildGraphRequest({ method: "PUT", path: "/me/drive/root:/x:/content", body_file: workspace }, USGOV), /not a file/);
-  // The config file (API keys) and other EDITH state stay on this computer.
+  // The config file (API keys) and other Wingman state stay on this computer.
   assert.throws(() => buildGraphRequest({ method: "PUT", path: "/me/drive/root:/c:/content", body_file: CONFIG_PATH }, USGOV), /never uploaded/);
   writeFileSync(join(CONFIG_DIR, "providers.json"), "{}");
   assert.throws(() => buildGraphRequest({ method: "POST", path: "/me/messages/A/attachments", attachment_file: join(CONFIG_DIR, "providers.json") }, USGOV), /never uploaded/);
@@ -1092,7 +1092,7 @@ test("a request the sign-in cannot make is not sent: the result names the permis
   assert.equal(graph.requests.length, 0, "Microsoft Graph is not called");
   assert.deepEqual({ ...result, error: undefined }, { error: undefined, missing_permission: "Chat.Read", permission_allows: "read your Teams chats",
     sign_in_arguments: { cloud: "USGov", scopes: ["Chat.Read"] }, not_executed: true });
-  assert.match(result.error, /^Not sent: the Microsoft 365 sign-in does not include Chat\.Read, which this request needs \(it lets EDITH read your Teams chats\)\./);
+  assert.match(result.error, /^Not sent: the Microsoft 365 sign-in does not include Chat\.Read, which this request needs \(it lets Wingman read your Teams chats\)\./);
   assert.match(result.error, /call graph_sign_in with sign_in_arguments[\s\S]*approves the new permission in their browser/);
   assert.doesNotMatch(JSON.stringify(result), /token-1/);
   // A shared mailbox says how its path was read.
@@ -1454,7 +1454,7 @@ test("an unattended run that finds the sign-in expired notifies the user once an
     assert.equal(result.sign_in_expired, true);
   }
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(notices, [{ title: "EDITH", message: "Your Microsoft 365 sign-in has expired. Open EDITH Settings, Connections, to sign in again." }]);
+  assert.deepEqual(notices, [{ title: "Wingman", message: "Your Microsoft 365 sign-in has expired. Open Wingman Settings, Connections, to sign in again." }]);
   await request({ path: "/me/messages" }, { headless: () => false });
   assert.equal(notices.length, 1, "an interactive chat is told in the result instead");
   // Even called directly, the handler refuses an always-ask request unattended.
@@ -1506,7 +1506,7 @@ test("the connection refreshes on a timer, shares one attempt, and notifies once
   session.state.refreshOutcome = { state: "expired", message: "Microsoft needs ada@contoso.example to sign in again (invalid_grant): expired" };
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(connection.lastCheck.state, "expired");
-  assert.deepEqual(notices, [{ title: "EDITH", message: "Your Microsoft 365 sign-in has expired. Open EDITH Settings, Connections, to sign in again." }]);
+  assert.deepEqual(notices, [{ title: "Wingman", message: "Your Microsoft 365 sign-in has expired. Open Wingman Settings, Connections, to sign in again." }]);
   stop();
   const stopped = session.state.refreshes;
   await new Promise((resolve) => setTimeout(resolve, 60));
@@ -1624,7 +1624,7 @@ test("the Settings controller signs in, cancels, refreshes and signs out", async
   session.state.saveError = "disk is read-only";
   controller.signIn({ cloud: "Global" });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.match(controller.view().microsoft.error, /could not be saved and ends when EDITH closes: disk is read-only/);
+  assert.match(controller.view().microsoft.error, /could not be saved and ends when Wingman closes: disk is read-only/);
   assert.doesNotMatch(JSON.stringify(controller.view()), /token|secret/i);
 });
 
@@ -1662,17 +1662,17 @@ test("Connections page wording follows the connection's state", () => {
   assert.equal(accountLabel({}), "Signed in");
   assert.equal(cloudLabel("USGovDoD"), "US Government (DoD)");
   assert.equal(cloudLabel("Elsewhere"), "Elsewhere");
-  assert.equal(refreshNote({ refreshHours: 4, refreshedAt: null }), "EDITH renews this sign-in every 4 hours while it is running and before each use.");
-  assert.match(refreshNote({ refreshHours: 1, refreshedAt: new Date().toISOString() }), /^EDITH renews this sign-in every hour while it is running\. Last renewed \d/);
+  assert.equal(refreshNote({ refreshHours: 4, refreshedAt: null }), "Wingman renews this sign-in every 4 hours while it is running and before each use.");
+  assert.match(refreshNote({ refreshHours: 1, refreshedAt: new Date().toISOString() }), /^Wingman renews this sign-in every hour while it is running\. Last renewed \d/);
   assert.match(waitingText({ phase: "signing-in", method: "browser" }), /Finish signing in in your browser/);
   assert.match(waitingText({ phase: "signing-in", method: "device_code", code: null }), /Getting a code/);
   assert.match(waitingText({ phase: "signing-in", method: "device_code", code: { userCode: "ABCD-EFGH" } }), /Enter this code/);
   assert.match(waitingText({ phase: "signing-in-chat" }), /started in a chat/);
   assert.match(storageNote({ saved: true }), /stays after a restart/);
-  assert.match(storageNote({ saved: false }), /only until EDITH closes/);
+  assert.match(storageNote({ saved: false }), /only until Wingman closes/);
   // Permissions in plain words; the names only when main sent no wording; nothing when neither is known.
-  assert.equal(abilitiesNote({ permissions: ["Mail.Read", "Custom.Thing"], abilities: ["read your mail", "Custom.Thing"] }), "EDITH can read your mail; Custom.Thing.");
-  assert.equal(abilitiesNote({ permissions: ["Mail.Read"] }), "EDITH can Mail.Read.");
+  assert.equal(abilitiesNote({ permissions: ["Mail.Read", "Custom.Thing"], abilities: ["read your mail", "Custom.Thing"] }), "Wingman can read your mail; Custom.Thing.");
+  assert.equal(abilitiesNote({ permissions: ["Mail.Read"] }), "Wingman can Mail.Read.");
   assert.equal(abilitiesNote(account), "");
   assert.equal(abilitiesNote(null), "");
 });

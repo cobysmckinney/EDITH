@@ -18,7 +18,7 @@ function ProviderModels({ provider, current, loaded, query, onChoose, onLoad }) 
   const offerTyped = typed && !/\s/.test(typed) && !models.includes(typed);
   return <section className="model-group" aria-label={provider.name}>
     <header><strong>{provider.name}</strong><span className="tag">{MODE_LABEL[provider.toolMode]}</span>
-      {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit; EDITH uses other providers for its models until then.">Off {offUntilLabel(provider)}</span>}</header>
+      {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit; Wingman uses other providers for its models until then.">Off {offUntilLabel(provider)}</span>}</header>
     <div role="listbox" aria-label={`${provider.name} models`}>
       {models.map(model => {
         const selected = current.provider === provider.id && current.model === model;

@@ -2,9 +2,9 @@
 
 ## Debug packs
 
-EDITH saves a debug pack automatically whenever something goes wrong: a failed request, a tool that throws, a failed recovery checkpoint, a failed scheduled task, an uncaught exception, or a crashed desktop window. Packs are written quietly to `~/.edith/debug` (one line in Activity, never a dialog), at most one per kind of failure a minute, newest 40 kept. Grab them later from that folder, or from Activity in the desktop app, where each saved pack can be copied or opened.
+Wingman saves a debug pack automatically whenever something goes wrong: a failed request, a tool that throws, a failed recovery checkpoint, a failed scheduled task, an uncaught exception, or a crashed desktop window. Packs are written quietly to `~/.edith/debug` (one line in Activity, never a dialog), at most one per kind of failure a minute, newest 40 kept. Grab them later from that folder, or from Activity in the desktop app, where each saved pack can be copied or opened.
 
-Each pack is gzip-compressed JSON, base64 between BEGIN and END markers: versions, source hashes, safe configuration flags and counts, system and process memory, how much EDITH has stored (sessions, memories, schedules, logs), the failing error as a category, fingerprint and EDITH-relative stack frames, the agent's state (active request, round, recent tool timeline with durations and failure categories), and the last 400 events from the event log. Credentials, conversation and page content, tool arguments, memories, cookies, screenshots and profiles are left out. Incident phases are fixed safe categories, not raw tool names or user text. Base64 is encoding, not encryption.
+Each pack is gzip-compressed JSON, base64 between BEGIN and END markers: versions, source hashes, safe configuration flags and counts, system and process memory, how much Wingman has stored (sessions, memories, schedules, logs), the failing error as a category, fingerprint and Wingman-relative stack frames, the agent's state (active request, round, recent tool timeline with durations and failure categories), and the last 400 events from the event log. Credentials, conversation and page content, tool arguments, memories, cookies, screenshots and profiles are left out. Incident phases are fixed safe categories, not raw tool names or user text. Base64 is encoding, not encryption.
 
 `/debug` lists saved packs; `/debug save` takes a snapshot now.
 
@@ -15,7 +15,7 @@ Each pack is gzip-compressed JSON, base64 between BEGIN and END markers: version
 - `debug --latest` prints the newest pack for copying.
 - `debug --list` lists saved packs.
 - `debug --read [file]` shows what a pack holds in plain text (the newest saved one without a file): version, trigger, the incident with its stack frames, settings flags, the recent tool timeline with failure categories, and the last 30 events (`--events <n>` for more or fewer). Use it to see what a pack contains before sending it, or to read one you were sent. It prints only the fields a pack is built from, as bounded plain lines.
-- `debug --run` starts EDITH for a reproduction and saves a pack after `/exit`. Add `--print` to also print the new pack.
+- `debug --run` starts Wingman for a reproduction and saves a pack after `/exit`. Add `--print` to also print the new pack.
 
 `src/debug.js` exports `parseDebugPackFile`, `decodeDebugPack` and `describeDebugPack`.
 
@@ -31,7 +31,7 @@ Each pack is gzip-compressed JSON, base64 between BEGIN and END markers: version
 
 ## The desktop does not start
 
-"spawn UNKNOWN" when starting the desktop means Windows refused to start the runtime, usually because of an application-control policy (AppLocker, WDAC, Smart App Control) or antivirus. EDITH reports the runtime's path and the reason Windows gave. To check a computer without opening the app, run `node src/main.js check`. The runtime is not digitally signed: where policy allows only signed or approved programs, IT must allow it by path or file hash, or install with `-AllUsers` so it lives under Program Files (see [Installing and updating](installing.md#windows)).
+"spawn UNKNOWN" when starting the desktop means Windows refused to start the runtime, usually because of an application-control policy (AppLocker, WDAC, Smart App Control) or antivirus. Wingman reports the runtime's path and the reason Windows gave. To check a computer without opening the app, run `node src/main.js check`. The runtime is not digitally signed: where policy allows only signed or approved programs, IT must allow it by path or file hash, or install with `-AllUsers` so it lives under Program Files (see [Installing and updating](installing.md#windows)).
 
 A shortcut started with `--detach` writes why the desktop could not start to `~/.edith/logs/desktop-launch-failed.txt` and opens it.
 
@@ -39,5 +39,5 @@ A shortcut started with `--detach` writes why the desktop could not start to `~/
 
 - Messages fail at once with a time: the provider's usage limit is used up and no other saved provider serves the model (see [Providers and models](providers.md#usage-limits-and-paused-tasks)).
 - The model refuses to use tools, or says it cannot reach your computer: try `/tools test`, and switch the provider's tool mode (`/tools bridge` works through gateways that drop tool definitions).
-- Replies get cut off, or the model forgets the start of a long task, on a self-hosted server: EDITH may not know the model's context window; set it with `/context window <tokens>` (see [Context and recovery](context-and-recovery.md)).
+- Replies get cut off, or the model forgets the start of a long task, on a self-hosted server: Wingman may not know the model's context window; set it with `/context window <tokens>` (see [Context and recovery](context-and-recovery.md)).
 - A request stops after many steps: it reached `MAX_TOOL_ROUNDS` or the 30-minute `REQUEST_DEADLINE_MS`. Send a message (or `/continue`) to carry on.

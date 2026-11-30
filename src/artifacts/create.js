@@ -89,8 +89,8 @@ const inside = (folder, path) => { const rest = relative(canonicalPath(folder), 
 const statOrNull = (path) => { try { return statSync(path); } catch { return null; } };
 const linkStatOrNull = (path) => { try { return lstatSync(path); } catch (error) { if (error.code === "ENOENT") return null; throw error; } };
 
-// EDITH's own artifacts folder is where files go by default; elsewhere the
-// usual protection of EDITH's configuration applies.
+// Wingman's own artifacts folder is where files go by default; elsewhere the
+// usual protection of Wingman's configuration applies.
 function protectionOf(path) {
   return inside(ARTIFACTS_DIR, path) ? "" : describeProtection(path);
 }
@@ -105,7 +105,7 @@ function existingFile(path, type) {
   if (artifactKindOf(writePath) !== type) refuse(`${path} leads to ${writePath}, which is not a ${ARTIFACT_KINDS[type].extension} file; nothing was replaced.`);
   const stats = statSync(writePath);
   if (!stats.isFile()) refuse("The destination is not a regular file.");
-  if (stats.nlink > 1) refuse("Refusing to replace a file with several hard links. Manage its links outside EDITH first.");
+  if (stats.nlink > 1) refuse("Refusing to replace a file with several hard links. Manage its links outside Wingman first.");
   return { writePath, previous: { mode: stats.mode, uid: stats.uid, gid: stats.gid, ino: stats.ino, dev: stats.dev, revision: fileRevision(readFileSync(writePath)) } };
 }
 
@@ -119,7 +119,7 @@ export function resolveTarget(request) {
     const folder = hasChosenDirectory() ? workspaceDirectory() : ARTIFACTS_DIR;
     const path = uniqueIn(folder, fileNameFor(request.title, extension));
     const protection = protectionOf(path);
-    if (protection) refuse(`${protection} Pass a path outside EDITH's own folders.`);
+    if (protection) refuse(`${protection} Pass a path outside Wingman's own folders.`);
     return { path, replaces: false, writePath: path, previous: null };
   }
   let path = resolveAbsPath(request.path);
@@ -145,7 +145,7 @@ function writeFailure(error, target) {
 }
 
 function writeBytes(target, bytes) {
-  // EDITH's own folder is made on first use; any other folder must exist.
+  // Wingman's own folder is made on first use; any other folder must exist.
   if (inside(ARTIFACTS_DIR, target.writePath)) mkdirSync(dirname(target.writePath), { recursive: true, mode: 0o700 });
   try { atomicWriteFile(target.writePath, bytes, target.previous); }
   catch (error) { throw new Error(writeFailure(error, target), { cause: error }); }
@@ -171,7 +171,7 @@ function loadDeckImages(deck) {
   const images = new Map();
   for (const given of deck.imagePaths) {
     const path = resolveAbsPath(given);
-    if (isPrivateConfigFile(path)) refuse(`${given}: EDITH private configuration is not exposed.`);
+    if (isPrivateConfigFile(path)) refuse(`${given}: Wingman private configuration is not exposed.`);
     const stats = statOrNull(path);
     if (!stats?.isFile()) refuse(`Image not found: ${given}. Give the path of an existing PNG, JPEG or GIF file.`);
     if (stats.size > PPTX_LIMITS.imageBytes) refuse(`${given} is larger than ${Math.round(PPTX_LIMITS.imageBytes / 1024 / 1024)} MB. Use a smaller image.`);
@@ -211,8 +211,8 @@ export function checkShowRequest(args = {}) {
   if (typeof args?.path !== "string" || !args.path.trim()) refuse("show_artifact needs the path of a file.");
   const path = resolveAbsPath(args.path.trim());
   const kind = artifactKindOf(path);
-  if (!kind) refuse(`EDITH shows ${ARTIFACT_TYPES.map((type) => ARTIFACT_KINDS[type].extension).join(", ")} files in its artifact panel; ${basename(path)} is not one of them.`);
-  if (isPrivateConfigFile(path)) refuse("EDITH private configuration is not shown.");
+  if (!kind) refuse(`Wingman shows ${ARTIFACT_TYPES.map((type) => ARTIFACT_KINDS[type].extension).join(", ")} files in its artifact panel; ${basename(path)} is not one of them.`);
+  if (isPrivateConfigFile(path)) refuse("Wingman private configuration is not shown.");
   const stats = statOrNull(path);
   if (!stats?.isFile()) refuse(`File not found: ${path}`);
   if (stats.size > MAX_VIEW_BYTES) refuse(`${basename(path)} is larger than ${Math.round(MAX_VIEW_BYTES / 1024 / 1024)} MB, too large to show.`);

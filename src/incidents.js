@@ -1,5 +1,5 @@
 // Automatic debug packs. Whenever something breaks (a failed request, a
-// crashed tool, an uncaught exception), EDITH quietly saves a debug pack in
+// crashed tool, an uncaught exception), Wingman quietly saves a debug pack in
 // ~/.edith/debug for later, instead of asking the user to produce one.
 import { buildDebugPack, saveDebugPack } from "./debug.js";
 import { recordDiagnostic } from "./diagnostics.js";

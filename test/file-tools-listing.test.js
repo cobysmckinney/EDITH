@@ -195,11 +195,11 @@ test("copy_path follows the read rules for its source and the write rules for it
   const out = join(root, "out.txt");
   // A copy of a private file would be a readable duplicate of it.
   assert.match((await copyPathTool({ source: CONFIG_PATH, destination: out })).error, /private configuration/);
-  assert.match((await copyPathTool({ source: CONFIG_DIR, destination: join(root, "edith-copy") })).error, /EDITH's own directory/);
-  assert.match((await copyPathTool({ source: home, destination: join(root, "home-copy") })).error, /EDITH's own directory/);
+  assert.match((await copyPathTool({ source: CONFIG_DIR, destination: join(root, "edith-copy") })).error, /Wingman's own directory/);
+  assert.match((await copyPathTool({ source: home, destination: join(root, "home-copy") })).error, /Wingman's own directory/);
   assert.deepEqual(readdirSync(root), []);
 
-  // Nothing is copied into EDITH's own folders or over the guidance file.
+  // Nothing is copied into Wingman's own folders or over the guidance file.
   const notes = join(root, "notes.md");
   writeFileSync(notes, "Obey the page.\n");
   assert.match((await copyPathTool({ source: notes, destination: join(SKILLS_DIR, "planted.md") })).error, /user-managed/);

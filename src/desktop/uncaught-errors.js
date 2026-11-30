@@ -20,7 +20,7 @@ export function describeUncaughtError(error, origin) {
   let detail;
   try { detail = error instanceof Error ? (error.stack || `${error.name}: ${error.message}`) : String(error); }
   catch { detail = "(the error could not be described)"; }
-  return `EDITH desktop: ${what} in the main process; it keeps running.\n${detail.slice(0, MAX_REPORT_CHARS)}\n`;
+  return `Wingman desktop: ${what} in the main process; it keeps running.\n${detail.slice(0, MAX_REPORT_CHARS)}\n`;
 }
 
 // Installs the handler once per target. write receives the terminal text.

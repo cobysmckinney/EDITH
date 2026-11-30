@@ -15,7 +15,7 @@ export function createHeadlessUI({ onActivity = () => {} } = {}) {
     get viewMode() { return viewMode; },
     get outcome() { return outcome; },
     get prompting() { return false; },
-    // The last reply from EDITH in the most recent run.
+    // The last reply from Wingman in the most recent run.
     get finalReply() {
       const last = [...transcript].reverse().find((entry) => entry.role === "EDITH" && entry.text.trim());
       return last?.text.trim() ?? "";

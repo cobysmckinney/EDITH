@@ -206,6 +206,7 @@ async function buildRelease(channel) {
   const previous = Object.fromEntries(await Promise.all(CHANNELS.map(async (name) => [name, await publishedManifest(name)])));
   const releasedAt = stamp.releasedAt;
   const manifest = {
+    // name "EDITH" and the EDITH-*.zip file names: what every installed copy checks for and expects (Wingman was called EDITH before 5.5).
     format: CHANNEL_FORMAT, name: "EDITH", channel, ...stamp,
     expires: new Date(Math.max(Date.now(), Date.parse(releasedAt)) + MANIFEST_LIFETIME_MS).toISOString(),
     notes: releaseNotes(previous[channel]?.commit),

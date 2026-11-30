@@ -1,6 +1,6 @@
 // Saved model providers: API endpoints and local sign-in runtimes, with tool mode
 // and recently used models. The active provider is also written to the
-// config file (MODEL_RUNTIME, API_URL, API_KEY, MODEL, TOOL_MODE), which the rest of EDITH
+// config file (MODEL_RUNTIME, API_URL, API_KEY, MODEL, TOOL_MODE), which the rest of Wingman
 // and scheduled runs read, so providers.json only adds the choices.
 // Keys stay in the main process; views sent to a UI never include them.
 import { readFileSync } from "node:fs";
@@ -181,7 +181,7 @@ function writeProviders(state, path, stored) {
 }
 
 // Every change reads the file and writes it back while holding the store's
-// lock, so two EDITH processes (the desktop, a terminal session, a scheduled
+// lock, so two Wingman processes (the desktop, a terminal session, a scheduled
 // run) cannot undo each other's change. `change` gets the saved state and
 // returns the state to save, or null to leave the file as it is.
 function changeProviders(path, change) {

@@ -51,8 +51,8 @@ function activeMemories() {
 
 function focusLines(info, reason) {
   const lines = [];
-  if (reason === "explicit") lines.push("The user asked EDITH to remember how to do this: prefer create_skill or update_skill.");
-  if (reason === "correction") lines.push("The user corrected EDITH during this task: capture the corrected approach.");
+  if (reason === "explicit") lines.push("The user asked Wingman to remember how to do this: prefer create_skill or update_skill.");
+  if (reason === "correction") lines.push("The user corrected Wingman during this task: capture the corrected approach.");
   if (info.usedSkills?.length && resolvedFailures(info.toolLog).length) {
     lines.push(`The skill(s) ${info.usedSkills.join(", ")} were used and steps failed before being fixed. If a personal skill's ` +
       "instructions caused or missed this, return update_skill for it with the corrected step or a new pitfall.");

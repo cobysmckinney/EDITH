@@ -1,5 +1,5 @@
 // How saved providers (~/.edith/providers.json) and the usage ledger
-// (~/.edith/usage.json) are stored: writes that several EDITH processes make
+// (~/.edith/usage.json) are stored: writes that several Wingman processes make
 // at once, files that cannot be read, and where a saved API key may be sent.
 // The keys in this file are made-up fixtures and are never printed.
 import test, { after, beforeEach, mock } from "node:test";
@@ -137,7 +137,7 @@ test("the store lock is released after a failure, taken over from a process that
   try {
     writeFileSync(`${target}.lock`, JSON.stringify({ pid: holder.pid, started: Date.now(), token: "held" }));
     let ran = false;
-    assert.throws(() => withStoreLock(target, () => { ran = true; }, { waitMs: 100 }), (error) => error.code === "ELOCKED" && /another EDITH process/.test(error.message));
+    assert.throws(() => withStoreLock(target, () => { ran = true; }, { waitMs: 100 }), (error) => error.code === "ELOCKED" && /another Wingman process/.test(error.message));
     assert.equal(ran, false);
     assert.ok(fs.existsSync(`${target}.lock`), "a live holder keeps its lock");
     // The ledger is written anyway: accounting is never dropped for a lock.

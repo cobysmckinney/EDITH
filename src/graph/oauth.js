@@ -57,13 +57,13 @@ export function authorizeUrl({ cloud, tenant, clientId, redirectUri, scope, stat
 
 // Fixed pages: nothing from the request is ever written into them.
 function resultPage(title, text) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>EDITH</title>` +
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Wingman</title>` +
     `<style>body{font:16px system-ui,sans-serif;margin:15vh auto;max-width:28em;padding:0 1.5em;color:#1f2328}h1{font-size:1.3em}</style>` +
     `</head><body><h1>${title}</h1><p>${text}</p></body></html>`;
 }
-const SIGNED_IN_PAGE = resultPage("Signed in", "EDITH is connected to Microsoft 365. You can close this tab.");
-const FAILED_PAGE = resultPage("Sign-in did not finish", "Go back to EDITH for details. You can close this tab.");
-const WRONG_LINK_PAGE = resultPage("Not the page EDITH is waiting for", "Start the sign-in again from EDITH.");
+const SIGNED_IN_PAGE = resultPage("Signed in", "Wingman is connected to Microsoft 365. You can close this tab.");
+const FAILED_PAGE = resultPage("Sign-in did not finish", "Go back to Wingman for details. You can close this tab.");
+const WRONG_LINK_PAGE = resultPage("Not the page Wingman is waiting for", "Start the sign-in again from Wingman.");
 
 function sameText(a, b) {
   const left = Buffer.from(String(a));

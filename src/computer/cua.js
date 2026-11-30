@@ -104,7 +104,7 @@ export function pruneStaleImageDirectories(directory = tmpdir(), now = Date.now(
   }
 }
 
-// The agent cursor is a session-owned overlay that shows where EDITH acts.
+// The agent cursor is a session-owned overlay that shows where Wingman acts.
 // Per the pinned SDK (0.28.2) it never moves the real mouse pointer: its move
 // tool is documented as "Move the agent cursor overlay to (x, y). Does NOT move
 // the real mouse cursor", and window-targeted actions move only the overlay.
@@ -141,7 +141,7 @@ export function getCuaState() {
 // it never revives an ended session on its own: every later call using it is
 // refused with session_ended until start_session is called again. A generic
 // call returns the refusal; a typed call throws it.
-// EDITH uses two sessions, and each one idles out separately: the named one
+// Wingman uses two sessions, and each one idles out separately: the named one
 // that almost every call carries, and the transport's implicit one, used by
 // the typed list_windows and list_apps calls, which cannot name a session.
 const SESSION_ENDED = "session_ended";
@@ -158,7 +158,7 @@ function refusedForEndedSession(outcome) {
 
 // The named session keeps its label, so authorization requests keep naming the
 // live session. Browser bindings observed for the ended session are forgotten,
-// not assumed. The implicit session owns nothing EDITH keeps.
+// not assumed. The implicit session owns nothing Wingman keeps.
 async function restartEndedSession(cua, kind) {
   try {
     await cua.startSession(kind === NAMED_SESSION ? { session } : {}, { signal: AbortSignal.timeout(10_000) });
@@ -286,7 +286,7 @@ function observeCapability(operation, args, result) {
   profiles.set(args.window, profile);
 }
 
-// EDITH operations served by a differently named Cua tool. `fixed` fields are
+// Wingman operations served by a differently named Cua tool. `fixed` fields are
 // host-owned and set after the model's arguments, so they cannot be overridden.
 const DRIVER_TOOLS = {
   browser_scroll: { name: "browser_pointer", fixed: { action: "scroll" } },
@@ -396,7 +396,7 @@ function screenLockedResult(operation) {
 
 async function execute(operation, args, signal) {
   if (signal?.aborted) return { error: "Cua operation cancelled before dispatch.", not_executed: true };
-  if (closing || quarantined) return { error: "Cua is unavailable after shutdown or an interrupted native action. Restart EDITH before another computer action.", not_executed: true };
+  if (closing || quarantined) return { error: "Cua is unavailable after shutdown or an interrupted native action. Restart Wingman before another computer action.", not_executed: true };
   if (SCREEN_OPERATIONS.has(operation)) {
     if (await isScreenLocked()) return screenLockedResult(operation);
     lockedRefusals = 0;
@@ -483,7 +483,7 @@ async function execute(operation, args, signal) {
     const response = await withLiveSession(cua, NAMED_SESSION, () => cua.callTool(driverToolName(operation), wireArgs, options));
     if (actionSignal.aborted && computerOperationEffect(operation) === "mutating") {
       quarantined = true;
-      return { error: "Cua action was interrupted; its outcome is unknown. Restart EDITH before another computer action.", outcome_unknown: true };
+      return { error: "Cua action was interrupted; its outcome is unknown. Restart Wingman before another computer action.", outcome_unknown: true };
     }
     const image = saveImage(response.images);
     const data = responseData(response);

@@ -32,7 +32,7 @@ export function levelHeight(loudness) {
 export function microphoneProblem(error) {
   const name = error?.name;
   if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return 'EDITH may not use the microphone. Check that apps may use it in your system privacy settings.';
+    return 'Wingman may not use the microphone. Check that apps may use it in your system privacy settings.';
   }
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No microphone was found. Connect one and try again.';
   if (name === 'NotReadableError') return 'The microphone is in use by another app or could not be started.';

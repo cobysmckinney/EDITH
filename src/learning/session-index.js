@@ -6,7 +6,7 @@ import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { SESSION_DIR } from "../constants.js";
 import { loadSession } from "../sessions.js";
-import { HOST_RESULT_PREFIX, isInternalUserMessage } from "../context.js";
+import { HOST_RESULT_PREFIX, isInternalUserMessage, startsWithMarker } from "../context.js";
 import { INDEX_DIR, readIndex, writeIndex } from "./session-index-store.js";
 import { redactText } from "./redact.js";
 import { tokenize, termMatches } from "../search-terms.js";
@@ -28,7 +28,7 @@ const textOf = (content) => typeof content === "string" ? content
 // too short for the redaction rules to recognise.
 const toolText = (text) => redactText(text).slice(0, MAX_TOOL_TEXT);
 
-// The searchable text of each message: what the user and EDITH wrote, plus
+// The searchable text of each message: what the user and Wingman wrote, plus
 // tool results (bounded and redacted). Images and internal notes are skipped.
 export function messageTexts(messages = []) {
   const out = [];
@@ -36,7 +36,7 @@ export function messageTexts(messages = []) {
     const text = textOf(message?.content);
     if (!text.trim()) continue;
     if (message.role === "user") {
-      if (text.trimStart().startsWith(HOST_RESULT_PREFIX)) out.push({ role: "tool", text: toolText(text) });
+      if (startsWithMarker(text.trimStart(), HOST_RESULT_PREFIX)) out.push({ role: "tool", text: toolText(text) });
       else if (!isInternalUserMessage(text)) out.push({ role: "user", text: redactText(text) });
     } else if (message.role === "assistant") out.push({ role: "assistant", text: redactText(text) });
     else if (message.role === "tool") out.push({ role: "tool", text: toolText(text) });
@@ -126,7 +126,7 @@ function snippets(id, query, limit = 3) {
   let texts;
   try { texts = messageTexts(loadSession(id).messages); } catch { return []; }
   const found = [];
-  // What the user and EDITH said first; tool output only if nothing else matches.
+  // What the user and Wingman said first; tool output only if nothing else matches.
   for (const roles of [["user", "assistant"], ["tool"]]) {
     for (const { role, text } of texts) {
       if (found.length >= limit || !roles.includes(role)) continue;

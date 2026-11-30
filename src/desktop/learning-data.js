@@ -116,7 +116,7 @@ export function suggestionFromDesktop(id, decision, text = null) {
   recordDiagnostic('learning_suggestion', { decision, outcome: result.status });
   // Not applied: the suggestion is kept, so say what stands in the way.
   if (result.status !== 'applied') {
-    throw new Error(`EDITH could not apply it (${(result.reasons ?? []).join(', ')}). The suggestion is still listed.${result.error ? ` ${result.error}` : ''}`);
+    throw new Error(`Wingman could not apply it (${(result.reasons ?? []).join(', ')}). The suggestion is still listed.${result.error ? ` ${result.error}` : ''}`);
   }
   return learningView();
 }

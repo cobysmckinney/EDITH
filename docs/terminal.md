@@ -20,7 +20,7 @@ Type `/` to open the command picker with descriptions and argument hints. Keep t
 
 When a task did not finish (stopped, round limit or time budget, an error, a usage-limit pause, or open actions), your next message continues it: same task, plan and loaded workflow. `/task new` starts a new task instead; after a finished task a message starts a new one.
 
-When EDITH needs one fact from you mid-task it prints a question line. Your answer goes back into the same task; skipping it lets EDITH go on with a stated assumption. Scheduled and bot runs, and subagents, are never asked.
+When Wingman needs one fact from you mid-task it prints a question line. Your answer goes back into the same task; skipping it lets Wingman go on with a stated assumption. Scheduled and bot runs, and subagents, are never asked.
 
 ## Prompts and approvals
 

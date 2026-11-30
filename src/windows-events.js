@@ -242,7 +242,7 @@ export async function fetchEvents(query, { signal, run, remote } = {}) {
   const value = result.value ?? {};
   if (value.__error) return { error: value.__error, needs_admin: Boolean(value.__denied) || undefined };
   if (value.status === "denied") {
-    return { error: `Reading the ${query.logs.join(", ")} log needs administrator rights. Run EDITH as administrator (elevated) to read it.`, needs_admin: true };
+    return { error: `Reading the ${query.logs.join(", ")} log needs administrator rights. Run Wingman as administrator (elevated) to read it.`, needs_admin: true };
   }
   if (value.status === "no_log") return { error: `No event log named ${query.logs.join(", ")} on this computer. Use event_log_list to find log names.` };
   if (value.status === "error") return { error: value.detail || "Get-WinEvent failed." };

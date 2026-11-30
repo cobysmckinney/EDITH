@@ -33,7 +33,7 @@ export const REQUIRED_SKILL_FIELDS = Object.freeze(["name", "description", "step
 // The whole Markdown body.
 export const MAX_SKILL_CHARS = 12_000;
 const FIELDS = ["origin", "description", "learned_from", "created", "updated", "version", "previous", "uses", "successes", "failures", "last_used", "source"];
-// Written only when set, so skills learned from EDITH's own work keep their format.
+// Written only when set, so skills learned from Wingman's own work keep their format.
 const OPTIONAL_FIELDS = ["source"];
 export const MAX_SOURCE_CHARS = 240;
 const COUNTERS = ["version", "uses", "successes", "failures"];

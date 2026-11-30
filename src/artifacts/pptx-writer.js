@@ -1,5 +1,5 @@
 // Writes a PowerPoint presentation (.pptx) from a plain description of its
-// slides. EDITH lays each slide out (title, text, one visual) in a clean
+// slides. Wingman lays each slide out (title, text, one visual) in a clean
 // 16:9 design, so the model describes content, not coordinates.
 //
 //   { theme: { accent, dark, font }, slides: [{ layout, title, subtitle,
@@ -351,7 +351,7 @@ export async function writeDeck(deck, { title = "Presentation", images = new Map
   for (const path of deck.imagePaths) if (!images.has(path)) throw new Error(`Image not loaded: ${path}`);
   const pptx = new PptxGenJS();
   pptx.layout = "LAYOUT_WIDE";
-  pptx.author = "EDITH";
+  pptx.author = "Wingman";
   pptx.company = "";
   pptx.title = title;
   pptx.theme = { headFontFace: deck.theme.font, bodyFontFace: deck.theme.font };

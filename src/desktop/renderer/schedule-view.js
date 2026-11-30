@@ -84,17 +84,17 @@ function text(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : '';
 }
 
-// What happens while EDITH is closed, from the "Run when EDITH is closed"
+// What happens while Wingman is closed, from the "Run when Wingman is closed"
 // status (main's `background`: { supported, enabled, switchedOffElsewhere }).
 function whileClosed(background) {
   const state = background && typeof background === 'object' ? background : {};
-  if (state.enabled && state.switchedOffElsewhere) return 'Run when EDITH is closed is on, but its sign-in entry is switched off in the system\'s startup apps, so they wait until EDITH opens.';
-  if (state.enabled) return 'While EDITH is closed, its background scheduler runs them (it starts when you sign in).';
-  return 'While EDITH is closed they wait, and a missed one runs once when it opens. To run them anyway, turn on Run when EDITH is closed (Settings, General).';
+  if (state.enabled && state.switchedOffElsewhere) return 'Run when Wingman is closed is on, but its sign-in entry is switched off in the system\'s startup apps, so they wait until Wingman opens.';
+  if (state.enabled) return 'While Wingman is closed, its background scheduler runs them (it starts when you sign in).';
+  return 'While Wingman is closed they wait, and a missed one runs once when it opens. To run them anyway, turn on Run when Wingman is closed (Settings, General).';
 }
 
 // One line about whether scheduled tasks will run, with a tone for styling.
-// background: whether they run while EDITH is closed (see whileClosed).
+// background: whether they run while Wingman is closed (see whileClosed).
 export function schedulerNotice(scheduler, background = null) {
   const state = scheduler && typeof scheduler === 'object' ? scheduler : {};
   if (state.blocked) {
@@ -107,14 +107,14 @@ export function schedulerNotice(scheduler, background = null) {
   const closed = whileClosed(background);
   if (state.running) {
     const who = state.here ? 'This window runs scheduled tasks while it is open.'
-      : state.role === 'background' ? 'EDITH\'s background scheduler runs scheduled tasks, also while this window is open.'
-        : 'Another EDITH window or terminal runs scheduled tasks.';
+      : state.role === 'background' ? 'Wingman\'s background scheduler runs scheduled tasks, also while this window is open.'
+        : 'Another Wingman window or terminal runs scheduled tasks.';
     return { tone: 'note', text: `${who} ${closed} Each run is saved as a conversation and ends with a notification.` };
   }
-  return { tone: 'note', text: `Scheduled tasks run while EDITH is open. ${closed}` };
+  return { tone: 'note', text: `Scheduled tasks run while Wingman is open. ${closed}` };
 }
 
-// Whether to offer turning on "Run when EDITH is closed" beside a list of
+// Whether to offer turning on "Run when Wingman is closed" beside a list of
 // tasks or bots: there is something to run, it is off and it can be on.
 export function offerBackground(background, count) {
   return Boolean(background && background.supported && !background.enabled && count > 0);
@@ -182,7 +182,7 @@ export function newResultsText(job) {
   return count === 0 ? '' : count === 1 ? 'New result' : `${count} new results`;
 }
 
-// Whether "Make this a bot" is offered: a task EDITH carries out with a
+// Whether "Make this a bot" is offered: a task Wingman carries out with a
 // model (not a health check), not running now.
 export function canBecomeBot(job) {
   return Boolean(job) && !job.kind && job.lastStatus !== 'running';

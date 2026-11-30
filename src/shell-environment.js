@@ -1,5 +1,5 @@
-// The environment given to the shells and scripts EDITH runs for the model.
-// EDITH keeps its configuration in process.env (src/config.js), and that
+// The environment given to the shells and scripts Wingman runs for the model.
+// Wingman keeps its configuration in process.env (src/config.js), and that
 // includes the provider's API key. A command must not be able to print it,
 // so every process that runs model-written commands starts without it.
 const CREDENTIAL_NAMES = new Set(["API_KEY", "SEARCH_API_KEY"]);

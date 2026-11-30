@@ -139,7 +139,7 @@ test("attention statuses come first; filters by host, status and words", () => {
   assert.equal(view.statusLabel("verify_failed"), "Verify failed");
 });
 
-test("Ask EDITH to roll back puts a change_rollback request for that id in the composer; the tool still always asks", () => {
+test("Ask Wingman to roll back puts a change_rollback request for that id in the composer; the tool still always asks", () => {
   const text = view.rollbackRequestText({ id: "CHG-20261121-001", host: "srv-01" });
   assert.match(text, /\bCHG-20261121-001\b/);
   assert.match(text, /\bchange_rollback\b/);

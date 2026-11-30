@@ -91,7 +91,7 @@ export function ArtifactPanel({ chatId, artifact, artifacts, solo, canSplit, wid
     {saved && <p className="artifact-note" role="status">{saved}</p>}
     {link && <div className="artifact-link" role="status">
       <span className="artifact-link-text">This {kindLabel(artifact.kind).toLowerCase()} links to <strong>{link.host}</strong><span className="artifact-link-url">{link.shown}</span></span>
-      <button type="button" className="outline-button small-button" onClick={() => { onOpenLink(link.url); dismissLink(); }}>Open in EDITH's browser</button>
+      <button type="button" className="outline-button small-button" onClick={() => { onOpenLink(link.url); dismissLink(); }}>Open in Wingman's browser</button>
       <button type="button" className="icon-button" onClick={dismissLink} aria-label="Dismiss">×</button>
     </div>}
     <div ref={stage} id="artifact-stage" className="browser-stage artifact-stage" aria-busy={view === null}>

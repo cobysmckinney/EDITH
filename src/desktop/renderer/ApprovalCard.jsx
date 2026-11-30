@@ -108,7 +108,7 @@ function ApprovalCard({ prompt, onAnswer }) {
         <h2 id="prompt-title">{view.title}</h2>
         {view.elevated && <p className="admin-badge">Runs as Administrator</p>}
         {view.agent && <p className="agent-badge">Requested by the {view.agent} subagent</p>}
-        <p id="prompt-description">{view.description || view.tool || 'EDITH wants to take an action.'}</p>
+        <p id="prompt-description">{view.description || view.tool || 'Wingman wants to take an action.'}</p>
       </div>
       {view.tool && <code className="prompt-tool">{view.tool}</code>}
     </header>
@@ -136,9 +136,9 @@ function ApprovalCard({ prompt, onAnswer }) {
   </section>;
 }
 
-// A question from EDITH in the middle of a task (ask_user): its choices, if
+// A question from Wingman in the middle of a task (ask_user): its choices, if
 // any, and a line for an answer in the user's own words. Dismissing it tells
-// EDITH the question was not answered; the task goes on either way.
+// Wingman the question was not answered; the task goes on either way.
 function AskCard({ prompt, onAnswer }) {
   const [value, setValue] = useState('');
   const first = useRef(null);
@@ -149,7 +149,7 @@ function AskCard({ prompt, onAnswer }) {
     <form id="prompt-form" onSubmit={submit}>
       <header className="prompt-head">
         <span className="prompt-icon" aria-hidden="true">?</span>
-        <div><h2 id="prompt-title">{prompt.title || 'EDITH asks'}</h2>
+        <div><h2 id="prompt-title">{prompt.title || 'Wingman asks'}</h2>
           <p id="prompt-label" className="ask-question">{typeof prompt.label === 'string' ? prompt.label : ''}</p></div>
         <button id="dismiss" type="button" className="icon-button" onClick={() => onAnswer(null)} aria-label="Dismiss question">×</button>
       </header>
@@ -176,7 +176,7 @@ function QuestionCard({ prompt, onAnswer }) {
   return <section id="prompt" className="prompt-card" data-kind={prompt.kind} aria-labelledby="prompt-title" onKeyDown={useEscape(onAnswer)}>
     <form id="prompt-form" onSubmit={submit}>
       <header className="prompt-head">
-        <div><h2 id="prompt-title">{prompt.title || 'EDITH needs an answer'}</h2>
+        <div><h2 id="prompt-title">{prompt.title || 'Wingman needs an answer'}</h2>
           {prompt.label && <p id="prompt-label">{prompt.label}</p>}</div>
         <button id="dismiss" type="button" className="icon-button" onClick={() => onAnswer(null)} aria-label="Dismiss question">×</button>
       </header>
@@ -206,7 +206,7 @@ function PlanCard({ prompt, onAnswer }) {
     <header className="prompt-head">
       <span className="prompt-icon" aria-hidden="true">?</span>
       <div><h2 id="prompt-title">Approve this plan?</h2>
-        <p id="prompt-description">Approving switches this chat to Auto and EDITH carries the plan out now.</p></div>
+        <p id="prompt-description">Approving switches this chat to Auto and Wingman carries the plan out now.</p></div>
     </header>
     <div className="plan-body"><Markdown text={typeof prompt.planText === 'string' ? prompt.planText : ''} /></div>
     <div className="prompt-actions">

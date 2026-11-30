@@ -4,7 +4,7 @@
 //   apiUrl:    the OpenAI-compatible base URL (without /chat/completions);
 //   toolMode:  the tool mode to start with until a connection check says
 //              otherwise (src/provider-check.js);
-//   keyless:   a local server that takes no key (EDITH saves a placeholder);
+//   keyless:   a local server that takes no key (Wingman saves a placeholder);
 //   keyHint:   where to get a key, in one line.
 
 // The tool mode when nothing better is known (no preset, no check). The text

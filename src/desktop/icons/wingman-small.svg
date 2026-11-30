@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Wingman at 24 px and below: no dial ring, a heavier waterline. -->
+  <defs>
+    <linearGradient id="waterline" gradientUnits="userSpaceOnUse" x1="8" y1="0" x2="56" y2="0">
+      <stop offset="0" stop-color="#ff9f7a"/><stop offset=".5" stop-color="#c58bff"/><stop offset="1" stop-color="#6fb4ff"/>
+    </linearGradient>
+    <clipPath id="tile"><rect width="64" height="64" rx="16"/></clipPath>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#0a0a0a"/>
+  <path d="M0 0H64V24L0 40Z" fill="#fff" clip-path="url(#tile)"/>
+  <path d="M8 35H20L26 45L32 35L38 45L44 35H56" fill="none" stroke="url(#waterline)" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

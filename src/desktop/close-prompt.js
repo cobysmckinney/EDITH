@@ -1,7 +1,7 @@
 // What closing the window does while chats are working: ON_CLOSE in
 // ~/.edith/config (Settings, General).
 //   ask         ask each time (the default)
-//   background  keep them working without a window; EDITH exits when they end
+//   background  keep them working without a window; Wingman exits when they end
 //   stop        stop them and quit
 // "Restart to update" never asks: its chats always finish in the background.
 
@@ -29,13 +29,13 @@ export function closePromptOptions(tasks) {
   const count = tasks.length;
   const waiting = tasks.filter((task) => task.waiting);
   const detail = [
-    "In the background they finish without a window, and EDITH closes when the last one ends. Opening EDITH again shows them.",
+    "In the background they finish without a window, and Wingman closes when the last one ends. Opening Wingman again shows them.",
   ];
   if (waiting.length) {
     detail.push(`${waiting.length === 1 ? "This chat is" : "These chats are"} waiting for your approval or answer, so ${waiting.length === 1 ? "it stops" : "they stop"} instead of continuing:\n${named(waiting)}`);
   }
   return {
-    type: "question", title: "EDITH",
+    type: "question", title: "Wingman",
     message: count === 1 ? "A chat is still working." : `${count} chats are still working.`,
     detail: detail.join("\n\n"),
     buttons: BUTTONS, defaultId: 0, cancelId: 2, noLink: true,

@@ -1,4 +1,10 @@
-# EDITH Development Guidelines
+# Wingman Development Guidelines
+
+Wingman was called EDITH before 5.5. Names that installed copies or saved
+data depend on keep the old name: the ~/.edith folder, EDITH_* environment
+variables, window.edith, the `edith` command, the AppUserModelID
+EDITH.Desktop, the "EDITH" message role, the signed manifest's name and
+the release file names. Everything people read says Wingman.
 
 ## Code
 - Prefer small functions with one responsibility.
@@ -21,7 +27,7 @@
 - The pinned Cua SDK is the sole graphical and clipboard backend on supported
   platforms. It may use CDP for browser actions. Keep targets exact, validate
   operations before dispatch, and report uncertain outcomes honestly.
-- EDITH's own browser is embedded in the desktop app (src/desktop/browser-view.js,
+- Wingman's own browser is embedded in the desktop app (src/desktop/browser-view.js,
   driven by src/desktop/browser-driver.js; the `browser` tool is the feature
   module src/features/browser.js, validated by src/browser/operations.js). Web
   work goes there, not to the user's browser through Cua. The user watches and
@@ -37,10 +43,10 @@
   waits for the user to choose it in the Browser panel. Never choose one for
   them or let the browser tool answer, never send one without asking, and
   never give the model a certificate's details. The card's PIN is asked by
-  the operating system in its own window and never passes through EDITH.
-- Artifacts are documents EDITH creates as real files and shows beside the
+  the operating system in its own window and never passes through Wingman.
+- Artifacts are documents Wingman creates as real files and shows beside the
   chat. The `artifacts` feature (src/features/artifacts.js) writes HTML pages,
-  PDFs and PowerPoint files with the modules in src/artifacts/, in any EDITH
+  PDFs and PowerPoint files with the modules in src/artifacts/, in any Wingman
   process; check a request completely before writing, and never replace a
   file without `overwrite`. Word and Excel files stay write_document's
   (src/features/documents.js): do not add a second writer for them; a
@@ -93,7 +99,7 @@
   Record events through recordDiagnostic (src/diagnostics.js): it feeds the
   ~/.edith/logs event log and the automatic incident packs in ~/.edith/debug.
 - Plain readline REPL in src/repl.js (no TUI framework); it is a maintenance
-  tool for fixing the desktop app, not a primary interface. EDITH runs from
+  tool for fixing the desktop app, not a primary interface. Wingman runs from
   source with Node.js: no packaged installer or .exe. scripts/install-edith.sh
   and scripts/install-edith.ps1 (Windows; also checks the desktop runtime
   starts) only create shortcuts that run `node src/main.js desktop`; their
@@ -107,7 +113,7 @@
   file's SHA-256 from that signed manifest. The private release key never
   enters the repository.
 - Updates install side by side under <install>/versions (src/update/versions.js);
-  never modify files a running EDITH uses. Chats still working when the window
+  never modify files a running Wingman uses. Chats still working when the window
   closes finish in that process (src/desktop/background.js) and reopen in the
   next window.
 - One agent engine: src/agent/turn-loop.js runs a frame (history, toolset,
@@ -129,10 +135,10 @@
   exists. Runs still send their notification.
 - Built-in tools live in src/ (computer tool + Cua service in src/computer/);
   user extensions live in ~/.edith/skills and ~/.edith/tools
-- `/learn <source>` (src/learning/from-source.js) has EDITH read a folder of
+- `/learn <source>` (src/learning/from-source.js) has Wingman read a folder of
   SOPs, a document, a page or a described workflow and save skills from it. It
   is an ordinary turn of the one engine, not an importer: the chat shows what
-  the user typed and the standards travel in EDITH TURN CONTEXT, so compaction
+  the user typed and the standards travel in WINGMAN TURN CONTEXT, so compaction
   cannot drop them. `save_skill` takes model-chosen names only while that task
   is the active one, runs every skill through the learning safety checks, and
   writes through the versioned skill store (history, undo). Its saves follow

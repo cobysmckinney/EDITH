@@ -160,7 +160,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
   function dispose() {
     disposed = true;
     for (const timer of timers) { clearTimeout(timer); clearInterval(timer); }
-    controller?.abort(new DOMException("EDITH closed.", "AbortError"));
+    controller?.abort(new DOMException("Wingman closed.", "AbortError"));
   }
 
   return { view, checkNow, setChannel, restart: restartNow, start, dispose };

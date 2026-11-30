@@ -20,6 +20,7 @@ import { reportIncident } from "./incidents.js";
 import { taskReceiptReport } from "./task-evidence.js";
 import { processAlive, PROCESS_STARTED_AT } from "./process-owner.js";
 import { BROWSER_CHANNEL_ENV } from "./browser/run-channel.js";
+import { HOST_RESULT_PREFIX, startsWithMarker } from "./context.js";
 
 const LOCK_PATH = join(CONFIG_DIR, "scheduler.lock");
 const MAIN_PATH = fileURLToPath(new URL("./main.js", import.meta.url));
@@ -36,7 +37,7 @@ export const INTERRUPTED_STATUS = "Interrupted";
 // A run whose job was removed while it ran. It is not a status a job can
 // have: the job is gone.
 export const REMOVED_OUTCOME = "Removed";
-const INTERRUPTED_NOTE = "EDITH's scheduler stopped while this task was running. It was not retried; check its effects before running it again.";
+const INTERRUPTED_NOTE = "Wingman's scheduler stopped while this task was running. It was not retried; check its effects before running it again.";
 
 function readLock(path) {
   return JSON.parse(readFileSync(path, "utf8"));
@@ -151,8 +152,8 @@ function blockedReason(lock) {
   let orphan = null;
   try { orphan = liveOrphanChild(runningJobs()); }
   catch { return "The scheduled tasks file is unreadable, so the previous scheduler's work cannot be checked. Fix ~/.edith/schedule.json."; }
-  if (orphan) return `Interrupted task ${orphan.id} still has a running process (pid ${orphan.child_pid}). Stop it; EDITH then clears the lock automatically.`;
-  return `The previous scheduler (pid ${lock.pid}) exited without releasing its lock. EDITH reclaims it on its next check and marks any task it was running as interrupted, without re-running it.`;
+  if (orphan) return `Interrupted task ${orphan.id} still has a running process (pid ${orphan.child_pid}). Stop it; Wingman then clears the lock automatically.`;
+  return `The previous scheduler (pid ${lock.pid}) exited without releasing its lock. Wingman reclaims it on its next check and marks any task it was running as interrupted, without re-running it.`;
 }
 
 // { running, blocked, reason? , pid?, self?, since?, role? } where role is
@@ -163,7 +164,7 @@ export function schedulerStatus(path = LOCK_PATH) {
   try { lock = readLock(path); }
   catch (error) {
     if (error.code === "ENOENT") return { running: false, blocked: false };
-    return { running: false, blocked: true, reason: "The scheduler lock file is unreadable. Check that no EDITH scheduler is running, then delete ~/.edith/scheduler.lock." };
+    return { running: false, blocked: true, reason: "The scheduler lock file is unreadable. Check that no Wingman scheduler is running, then delete ~/.edith/scheduler.lock." };
   }
   if (lockOwnerAlive(lock)) {
     return { running: true, blocked: false, pid: lock.pid, self: lock.pid === process.pid, since: lock.started,
@@ -274,7 +275,7 @@ function markStarted(job, now) {
     // pause_after_run: a paused bot queued with Run now (queueBotRun) runs
     // this once and stays paused.
     const { last_error: _earlierError, pause_after_run: pauseAfterRun, ...rest } = entry;
-    // Next run counts from now, so a job missed while EDITH was closed runs
+    // Next run counts from now, so a job missed while Wingman was closed runs
     // once on catch-up rather than once per missed slot.
     const next = entry.schedule && !pauseAfterRun ? nextRunAfter(entry.schedule, now, now) : null;
     // A bot with no further slot stays active and waits to be run again.
@@ -314,7 +315,7 @@ async function keptFields(job, result) {
 // Used when the scheduler itself failed around a job it had claimed.
 function markFailed(job) {
   updateJobs((jobs) => jobs.map((entry) => entry.id === job.id && entry.last_status === "running"
-    ? { ...withoutChild(entry), last_status: "Failed", last_error: "EDITH's scheduler hit an internal error while running this task." } : entry));
+    ? { ...withoutChild(entry), last_status: "Failed", last_error: "Wingman's scheduler hit an internal error while running this task." } : entry));
 }
 
 export function dueJobs(now = Date.now()) {
@@ -337,7 +338,7 @@ const ownRunRecord = (job, started) => runRecordSince(job.id, started);
 function silentRunNote(outcome, error) {
   const check = "Check what it changed before running it again.";
   if (outcome === "Timed out") {
-    return `EDITH stopped this run after ${Math.round(JOB_TIMEOUT_MS / 60_000)} minutes, the limit for an unattended run, before it reported. ${check}`;
+    return `Wingman stopped this run after ${Math.round(JOB_TIMEOUT_MS / 60_000)} minutes, the limit for an unattended run, before it reported. ${check}`;
   }
   if (outcome === "Crashed") return `The run's process ended unexpectedly before it reported. ${check}`;
   if (outcome === "Failed to start") return `The run could not be started${error ? `: ${error}` : "."}`;
@@ -364,14 +365,14 @@ async function reportSilentRun(job, run, notify) {
   return path;
 }
 
-// What a run's notification says. A notification is seen outside EDITH (on
+// What a run's notification says. A notification is seen outside Wingman (on
 // the lock screen, in the notification centre), so it carries the outcome
 // and only the opening of the report: its first sentences, at most
 // NOTICE_REPORT_CHARS, without Markdown. The report asks runs to lead with
 // what needs the user's attention, so that is what a failure shows. Subagent
 // coverage, when a run used helpers, follows it.
 const NOTICE_REPORT_CHARS = 200;
-const noticeTitle = (job) => `EDITH · ${job.name}`.slice(0, 200);
+const noticeTitle = (job) => `Wingman · ${job.name}`.slice(0, 200);
 const noticeJob = (job) => ({ id: job.id, name: job.name, kind: job.kind ?? null });
 
 export function reportOpening(reply, limit = NOTICE_REPORT_CHARS) {
@@ -519,7 +520,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
 
 async function runPrompt(job) {
   if (isBotJob(job)) return (await import("./bots.js")).botRunPrompt(job);
-  return `SCHEDULED TASK "${job.name}" (id ${job.id}), started by EDITH's scheduler at ${new Date().toLocaleString()}.\n` +
+  return `SCHEDULED TASK "${job.name}" (id ${job.id}), started by Wingman's scheduler at ${new Date().toLocaleString()}.\n` +
     "Nobody is watching this run. Do not ask questions or wait for replies; operations that need approval are denied. " +
     "Do the task, then finish with a short report of what you found or did, leading with anything that needs the user's attention.\n\n" +
     job.prompt;
@@ -533,7 +534,7 @@ function helperCoverage(messages = []) {
   for (const message of messages) {
     if (typeof message.content !== 'string') continue;
     let text = message.role === 'tool' && calls.has(message.tool_call_id) ? message.content : null;
-    if (message.role === 'user' && message.content.startsWith('EDITH HOST RESULT\n') &&
+    if (message.role === 'user' && startsWithMarker(message.content, `${HOST_RESULT_PREFIX}\n`) &&
         message.content.includes('Requested operation: delegate_task\n')) text = message.content.split('\nResult: ').at(-1);
     if (!text) continue;
     // agent_report: subagents (5.0); delegate_findings: helpers in older sessions.

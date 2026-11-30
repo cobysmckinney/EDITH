@@ -143,7 +143,7 @@ test("a run is written as data beside the same readable Markdown, and read back 
     outcome: "Partial", sessionId: "sess-9", workspace: "/w", evidence: "1 action", coverage: { partial: true, gaps: 1, artifacts: 2, changes: 0 },
     errors: ["Session not saved: disk full"], reply });
 
-  // The Markdown is as before, so an older EDITH reads it the same way.
+  // The Markdown is as before, so an older Wingman reads it the same way.
   const markdown = readFileSync(path, "utf8");
   assert.match(markdown, /^- Outcome: Partial$/m);
   assert.match(markdown, new RegExp(`^- Report length: ${reply.length}$`, "m"));

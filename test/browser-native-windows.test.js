@@ -1,4 +1,4 @@
-// EDITH's browser opens no window for a page, and keeps what it writes and
+// Wingman's browser opens no window for a page, and keeps what it writes and
 // holds to itself: what a page asked for and did not get, screenshots, the
 // profile. The tabs themselves are checked in Electron (test/desktop-smoke.js).
 import test, { after } from "node:test";
@@ -261,7 +261,7 @@ test("a link where a screenshot folder should be is never followed", { skip: pro
   assert.equal(readdirSync(directory).length, 2);
 });
 
-test("one EDITH process at a time holds the browser's profile", () => {
+test("one Wingman process at a time holds the browser's profile", () => {
   const profile = join(emptyFolder("profiles"), "browser");
   const record = profileOwnerPath(profile);
   const NOW = 1_800_000_000_000;

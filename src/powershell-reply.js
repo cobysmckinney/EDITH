@@ -4,7 +4,7 @@
 //
 //   EDITH-REPLY:<compressed JSON>
 //
-// on stdout, after anything else it printed, and EDITH reads the last such
+// on stdout, after anything else it printed, and Wingman reads the last such
 // line. Text printed earlier (a script's own output, or a line that only
 // looks like a reply) never wins over the program's own last line.
 //

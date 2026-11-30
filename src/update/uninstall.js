@@ -5,9 +5,9 @@
 // is never touched, and a git checkout is never removed.
 //
 // It lists what it found, with sizes, and asks once. It refuses while an
-// EDITH process runs (the desktop app, chats finishing in the background,
+// Wingman process runs (the desktop app, chats finishing in the background,
 // the terminal, the scheduler), since Windows cannot delete files in use and
-// a running EDITH would lose its work.
+// a running Wingman would lose its work.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
@@ -22,9 +22,9 @@ import { windowsPowerShell, windowsSystemTool } from "../windows-system.js";
 export const UNINSTALL_USAGE = [
   "Usage: node src/main.js uninstall [--data] [--yes]   (or: edith uninstall)",
   "",
-  "Removes this installed copy of EDITH: its shortcuts or menu entry, the edith",
+  "Removes this installed copy of Wingman: its shortcuts or menu entry, the edith",
   "command, the desktop runtime it unpacked and its install folder.",
-  "  --data   also delete your EDITH data folder (~/.edith: chats, memory, skills, settings)",
+  "  --data   also delete your Wingman data folder (~/.edith: chats, memory, skills, settings)",
   "  --yes    do not ask (for scripts)",
   "Node.js stays installed. A git checkout is never removed.",
 ].join("\n");
@@ -103,7 +103,8 @@ function lnkArguments(paths, env) {
 
 // Shortcuts and menu entries that run this copy: [{ path, admin }].
 export function findShortcuts(root, { folders, env = process.env, platform = process.platform, readLnk = lnkArguments } = {}) {
-  const names = platform === "win32" ? ["EDITH.lnk", "EDITH.cmd"] : ["edith.desktop"];
+  // EDITH.lnk and EDITH.cmd: the names shortcuts had before the rename to Wingman.
+  const names = platform === "win32" ? ["Wingman.lnk", "Wingman.cmd", "EDITH.lnk", "EDITH.cmd"] : ["edith.desktop"];
   const candidates = folders.flatMap(({ folder, admin }) => names.map((name) => ({ path: join(folder, name), admin }))).filter(({ path }) => existsSync(path));
   const links = readLnk(candidates.filter(({ path }) => path.toLowerCase().endsWith(".lnk")).map(({ path }) => path), env);
   return candidates.filter(({ path }) => {
@@ -122,14 +123,14 @@ function jsonRecords(directory) {
   catch { return []; }
 }
 
-// Processes that EDITH's own records say are running: [{ pid, what }].
+// Processes that Wingman's own records say are running: [{ pid, what }].
 export function recordedEdithProcesses({ root, home, selfPids, alive = processAlive }) {
   const edith = join(home, ".edith");
   const found = [];
   const add = (pid, startedAt, what) => {
     if (Number.isSafeInteger(pid) && !selfPids.has(pid) && alive(pid, startedAt) && !found.some((entry) => entry.pid === pid)) found.push({ pid, what });
   };
-  for (const record of jsonRecords(join(versionsDir(root), "running"))) add(record.pid, undefined, "an EDITH window or command");
+  for (const record of jsonRecords(join(versionsDir(root), "running"))) add(record.pid, undefined, "a Wingman window or command");
   for (const record of jsonRecords(join(edith, "background"))) add(record.pid, record.startedAt, "chats finishing in the background");
   const lock = readJson(join(edith, "scheduler.lock"));
   if (lock) add(lock.pid, Number.isFinite(lock.process_started) ? lock.process_started : Date.parse(lock.started), "the scheduler");
@@ -137,7 +138,7 @@ export function recordedEdithProcesses({ root, home, selfPids, alive = processAl
 }
 
 // Every running process: [{ pid, command }] (command line and executable).
-// Read here only to find EDITH's own processes; nothing is kept or logged.
+// Read here only to find Wingman's own processes; nothing is kept or logged.
 export function listProcesses(env = process.env, platform = process.platform) {
   if (platform === "win32") {
     const script = "Get-CimInstance Win32_Process | ForEach-Object { Write-Output ([string]$_.ProcessId + '|' + $_.ExecutablePath + ' ' + $_.CommandLine) }";
@@ -159,7 +160,7 @@ export function scannedEdithProcesses(processes, { root, runtimeDirectory, selfP
   const runtime = runtimeDirectory ? normal(join(runtimeDirectory, "")) : null;
   return (processes ?? []).filter(({ pid, command }) => !selfPids.has(pid) &&
     (markers.some((marker) => normal(command).includes(marker)) || (runtime && normal(command).includes(runtime))))
-    .map(({ pid }) => ({ pid, what: "an EDITH process" }));
+    .map(({ pid }) => ({ pid, what: "a Wingman process" }));
 }
 
 // What uninstalling this copy would remove and keep.
@@ -167,7 +168,7 @@ export function scannedEdithProcesses(processes, { root, runtimeDirectory, selfP
 export function planUninstall({ root, home = homedir(), env = process.env, platform = process.platform, withData = false,
   folders = shortcutFolders({ env, platform, home }), readLnk } = {}) {
   if (!isInstalledCopy(root)) {
-    return { refusal: `${root} is not an installed copy of EDITH (it has no release.json, or it is a git checkout), so nothing was removed. ` +
+    return { refusal: `${root} is not an installed copy of Wingman (it has no release.json, or it is a git checkout), so nothing was removed. ` +
       "To remove a checkout's shortcuts, run its scripts/install-edith script with --remove (-Remove on Windows)." };
   }
   const remove = [], admin = [], kept = [];
@@ -181,11 +182,12 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
     if (text && runsThisCopy(text, root, platform)) remove.push({ label: "The edith command", path: command });
   }
   const runtime = runtimeCacheDirectory({ env, platform });
-  if (runtime && existsSync(runtime)) remove.push({ label: "Desktop runtime (shared by every EDITH on this computer; downloaded again when needed)", path: runtime, bytes: pathSize(runtime) });
+  if (runtime && existsSync(runtime)) remove.push({ label: "Desktop runtime (shared by every Wingman on this computer; downloaded again when needed)", path: runtime, bytes: pathSize(runtime) });
+  // Program Files\EDITH keeps its name: an administrator put it there, and the launcher looks for it.
   const machine = platform === "win32" && env.ProgramFiles ? join(env.ProgramFiles, "EDITH") : null;
   if (machine && existsSync(machine)) admin.push({ label: "Desktop runtime for every user (-AllUsers)", path: machine, bytes: pathSize(machine) });
   const data = join(home, ".edith");
-  if (withData && existsSync(data)) remove.push({ label: "Your EDITH data (chats, memory, skills, bots, settings, keys)", path: data, bytes: pathSize(data) });
+  if (withData && existsSync(data)) remove.push({ label: "Your Wingman data (chats, memory, skills, bots, settings, keys)", path: data, bytes: pathSize(data) });
   else if (existsSync(data)) kept.push(`Your data in ${data} (chats, memory, skills, bots, settings). Delete it too with: uninstall --data`);
   remove.push({ label: "Install folder", path: root, bytes: pathSize(root), last: true });
   kept.push("Node.js stays installed.");
@@ -261,13 +263,13 @@ export async function runUninstall(args = [], options = {}) {
     ...scannedEdithProcesses(options.processes ?? listProcesses(env, platform), { root, runtimeDirectory: runtimeCacheDirectory({ env, platform }), selfPids, platform })];
   if (running.length) {
     const which = [...new Map(running.map((entry) => [entry.pid, entry])).values()].slice(0, 5).map(({ pid, what }) => `${what} (pid ${pid})`).join(", ");
-    write(`EDITH is still running: ${which}. Close EDITH, and let any chat finishing in the background end or stop it, then run this again. Nothing was removed.`);
+    write(`Wingman is still running: ${which}. Close Wingman, and let any chat finishing in the background end or stop it, then run this again. Nothing was removed.`);
     return 1;
   }
   write(describePlan(plan));
   const yes = args.includes("--yes") || args.includes("-y");
   if (!yes && !(options.ask ? true : process.stdin.isTTY)) { write("\nNothing was removed. Run it in a terminal to answer, or add --yes."); return 1; }
-  const confirmed = yes || await (options.ask ?? askYes)(`\n${withData ? "Remove EDITH and delete your data?" : "Remove EDITH?"} [y/N] `);
+  const confirmed = yes || await (options.ask ?? askYes)(`\n${withData ? "Remove Wingman and delete your data?" : "Remove Wingman?"} [y/N] `);
   if (!confirmed) { write("Nothing was removed."); return 1; }
   // Not inside the folder being deleted.
   if (sameText(platform)(join(resolve(process.cwd()), "")).startsWith(sameText(platform)(join(root, "")))) {
@@ -276,7 +278,7 @@ export async function runUninstall(args = [], options = {}) {
   const outcome = removePlanned(plan, { env, platform, remove: options.remove, later: options.later });
   for (const { path, error } of outcome.failed) write(`Could not remove ${path} (${error}).`);
   if (outcome.deferred) write(`Windows still had ${outcome.deferred} open; it is removed once this window closes. If it is still there afterwards, delete it.`);
-  write(outcome.failed.length ? "EDITH was partly removed; the lines above say what is left." : `EDITH was removed.${withData ? "" : " Your data is kept."}`);
+  write(outcome.failed.length ? "Wingman was partly removed; the lines above say what is left." : `Wingman was removed.${withData ? "" : " Your data is kept."}`);
   return outcome.failed.length ? 1 : 0;
 }
 

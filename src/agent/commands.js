@@ -15,7 +15,7 @@ import { createCustomToolFile } from "../custom-tool-template.js";
 import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
 
 const MAX_TASK_TEXT_CHARS = 50000;
-// A task id as EDITH makes them (randomUUID).
+// A task id as Wingman makes them (randomUUID).
 const TASK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // What /continue sends when it is given no message.
 const CONTINUE_TEXT = "Continue.";
@@ -107,7 +107,7 @@ export function installCommands(ctx) {
     const problem = ctx.setApprovalMode(argument);
     if (problem) return display("Mode", problem);
     const notes = { ask: "Every change waits for your approval.", auto: "Changes run without asking; risky commands and Administrator actions still ask.",
-      plan: "Read-only: EDITH investigates and presents a plan. Approving it switches to auto and runs it." };
+      plan: "Read-only: Wingman investigates and presents a plan. Approving it switches to auto and runs it." };
     return display("Mode", `Approval mode: ${ctx.currentMode()}. ${notes[ctx.currentMode()]}`);
   }
 
@@ -118,8 +118,8 @@ export function installCommands(ctx) {
     if (value === "on" || value === "off") setCuaForegroundAllowed(value === "on");
     else if (value) return display("Foreground", "Usage: /foreground [on|off]");
     return display("Foreground", cuaForegroundAllowed()
-      ? "Foreground control is on: EDITH may bring apps to the front, launch apps and use foreground input. /foreground off stops it."
-      : "Foreground control is off: EDITH works in the background and asks you to open or focus apps. /foreground on allows it.");
+      ? "Foreground control is on: Wingman may bring apps to the front, launch apps and use foreground input. /foreground off stops it."
+      : "Foreground control is off: Wingman works in the background and asks you to open or focus apps. /foreground on allows it.");
   }
 
   // The subagents delegate_task can use, as of the last extension reload.
@@ -254,7 +254,7 @@ export function installCommands(ctx) {
   async function skillsCommand(argument, { raw = argument } = {}) {
     await ctx.refreshExtensions();
     const arg = (argument || "list").toLowerCase();
-    if (arg === "path") return display("Skills Path", `Built-in skills ship with EDITH. User skills: ${SKILLS_DIR}`);
+    if (arg === "path") return display("Skills Path", `Built-in skills ship with Wingman. User skills: ${SKILLS_DIR}`);
     if (arg.startsWith("run ")) return runSkillCommand(argument);
     if (arg === "curate") return curateSkillsCommand(raw);
     if (arg === "undo" || arg.startsWith("undo ")) return undoSkillCommand(argument.slice(4).trim());
@@ -296,7 +296,7 @@ export function installCommands(ctx) {
       const { path } = createCustomToolFile(name);
       await ctx.refreshExtensions();
       const loaded = ctx.userTools.find((tool) => tool.path === path);
-      return display("Tools", `Created ${path}\nEdit its description, parameters and execute, then save; EDITH reloads it.` +
+      return display("Tools", `Created ${path}\nEdit its description, parameters and execute, then save; Wingman reloads it.` +
         (loaded?.error ? `\nIt did not load: ${loaded.error}` : `\nLoaded as ${loaded?.name ?? name}.`));
     } catch (err) { return display("Tools", err.message); }
   }
@@ -341,7 +341,7 @@ export function installCommands(ctx) {
         "  /learn the SOPs in C:\\Company\\SOPs\n" +
         "  /learn https://docs.example.com/returns-policy\n" +
         "  /learn how I just filed that expense report\n" +
-        "EDITH reads the source and saves one skill per procedure in ~/.edith/skills.");
+        "Wingman reads the source and saves one skill per procedure in ~/.edith/skills.");
     }
     if (source.length > MAX_TASK_TEXT_CHARS) return display("Learn", "The /learn request exceeds the 50000-character limit; nothing was sent.");
     if (ctx.refuseWhenBusy(raw, true)) return;
@@ -354,9 +354,9 @@ export function installCommands(ctx) {
   }
 
   // name -> handler(argument, { raw, offered, command, quiet }). beforeReady
-  // handlers also run while EDITH is still starting.
+  // handlers also run while Wingman is still starting.
   const HANDLERS = {
-    "/help": () => (ui.openHelp ? ui.openHelp("commands") : ui.notice("EDITH help", HELP_TEXT)),
+    "/help": () => (ui.openHelp ? ui.openHelp("commands") : ui.notice("Wingman help", HELP_TEXT)),
     "/new": newCommand,
     "/task": taskCommand,
     "/continue": continueCommand,

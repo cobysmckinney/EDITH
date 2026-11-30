@@ -26,7 +26,7 @@ const SILENT_PARTS = [/^xl\/calcChain\.xml$/, /^xl\/printerSettings\/printerSett
 const fail = () => { throw new Error('Malformed or unsafe XLSX package.'); };
 const attr = (tag, name) => tag.attributes[name]?.value;
 const local = (tag, uri) => tag.uri === uri ? tag.local : '';
-// Each limit bounds what one workbook can make EDITH hold or do. Going over
+// Each limit bounds what one workbook can make Wingman hold or do. Going over
 // one is reported by name; none of them means the workbook is damaged.
 // MAX_CELLS (the shared item limit) bounds the result: a larger workbook is
 // cut off there and reported as partial, not refused. The shared string

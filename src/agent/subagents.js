@@ -6,7 +6,7 @@
 //
 // What a child shares with the conversation, on purpose:
 //   - the task evidence: its changes are effects on the user's world, so an
-//     unknown effect blocks a matching retry anywhere, and EDITH's outcome
+//     unknown effect blocks a matching retry anywhere, and Wingman's outcome
 //     reflects them;
 //   - the approval prompt (labelled with the subagent's name), the request
 //     deadline, cancellation, /update (a correction stops every child), and
@@ -15,7 +15,7 @@
 //     saved, so a crash leaves both the delegation and the child's in-flight
 //     actions recorded as outcome unknown.
 // What it does not: the conversation history, the plan, loaded workflows,
-// memory writes, EDITH's own configuration, the persistent shell session
+// memory writes, Wingman's own configuration, the persistent shell session
 // (its run_shell calls are one-off processes), or further delegation.
 //
 // Only the child's report (src/subagents/report.js) enters the conversation.
@@ -38,7 +38,7 @@ import { frameState } from "./turn-loop.js";
 export const MAX_SUBAGENT_DEPTH = 1;
 const MAX_TASK_CHARS = 20_000;
 
-// Subagents work on the task, never on EDITH itself: no changes to EDITH's
+// Subagents work on the task, never on Wingman itself: no changes to Wingman's
 // configuration, memory, skills, schedules, saved hosts or scripts, or this
 // conversation's plan and workflows; nothing elevated; no further delegation;
 // no batch ledger (it belongs to the conversation's task). These are the
@@ -99,9 +99,9 @@ function taskText(args) {
 // The child's first message: who it is, the rules it works under, and the task.
 function briefing(profile, { task, context }, { mode }) {
   return [
-    `EDITH SUBAGENT: ${profile.name}`,
-    `You are the ${profile.name} subagent. EDITH, the user's personal assistant, delegated one task to you. You work on your own:`,
-    "you cannot ask questions or talk to the user, and nobody reads your replies except EDITH's host, which takes only your final report.",
+    `WINGMAN SUBAGENT: ${profile.name}`,
+    `You are the ${profile.name} subagent. Wingman, the user's personal assistant, delegated one task to you. You work on your own:`,
+    "you cannot ask questions or talk to the user, and nobody reads your replies except Wingman's host, which takes only your final report.",
     "",
     "YOUR ROLE",
     profile.instructions,
@@ -119,7 +119,7 @@ function briefing(profile, { task, context }, { mode }) {
     "",
     "TASK",
     task,
-    ...(context ? ["", "CONTEXT FROM EDITH", context] : []),
+    ...(context ? ["", "CONTEXT FROM WINGMAN", context] : []),
   ].join("\n");
 }
 
@@ -215,7 +215,7 @@ export function installSubagents(ctx) {
     return {
       interrupt(turn) {
         if (turn.current.pendingUpdate) {
-          throw Object.assign(new Error("A task update arrived for EDITH, so this subagent stopped before its next step."), { subagentStop: true });
+          throw Object.assign(new Error("A task update arrived for Wingman, so this subagent stopped before its next step."), { subagentStop: true });
         }
         return false;
       },
@@ -223,7 +223,7 @@ export function installSubagents(ctx) {
         if (ctx.clarifyLocalAccess(turn, reply, round)) return { continue: true };
         if (!turn.askedForReport && round < turn.maxRounds()) {
           turn.askedForReport = true;
-          turn.history.push({ role: "user", content: `${CLIENT_NOTE_PREFIX}\nFinish by calling ${SUBMIT_REPORT_NAME} with your status, summary, findings (with the exact sources you read) and gaps. Nothing else is passed to EDITH.` });
+          turn.history.push({ role: "user", content: `${CLIENT_NOTE_PREFIX}\nFinish by calling ${SUBMIT_REPORT_NAME} with your status, summary, findings (with the exact sources you read) and gaps. Nothing else is passed to Wingman.` });
           return { continue: true };
         }
         return { done: true, value: { prose: reply.text } };
@@ -312,7 +312,7 @@ export function installSubagents(ctx) {
       // saved again: there the delegate_task call is already marked in
       // flight (outcome unknown), and the shared task evidence now holds the
       // child's own in-flight actions. A failed save refuses the child's
-      // changes, exactly as it would EDITH's.
+      // changes, exactly as it would Wingman's.
       checkpointTools: () => ctx.checkpointAsync(parent.tunables),
       ...(model?.selection ? { apiOverrides: { selection: model.selection }, modelName: model.modelName } : {}),
     };

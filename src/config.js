@@ -185,7 +185,7 @@ export function normalizeGuidance(text) {
 
 // The workspace AGENTS.md on its own, which is what the editor loads and
 // saves: the file of the folder the chat works in. Parent-scope files are
-// read-only from within EDITH. An edit names its file once (path), so loading
+// read-only from within Wingman. An edit names its file once (path), so loading
 // and saving cannot end up in different folders.
 export function readWorkspaceGuidance(path = workspaceAgentsPath()) {
   try {
@@ -254,7 +254,7 @@ export const DEFAULT_TUNABLES = {
 // Reads and validates every key in one place so the agent loop has a single,
 // already-clamped settings object to use for a request. warnings lists every
 // problem in the file (invalid values, unknown keys with the nearest known
-// key), whichever part of EDITH reads that key.
+// key), whichever part of Wingman reads that key.
 export function readTunables(config = readSavedConfig()) {
   const { values, warnings } = readSettings(config, process.env);
   const tunables = {
@@ -299,7 +299,7 @@ export function readTunables(config = readSavedConfig()) {
     // overrides the saved KEEP_AWAKE value. The display may still turn off/lock.
     keepAwake: values.KEEP_AWAKE,
     // The desktop flashes the taskbar and notifies when a chat finishes or
-    // needs an answer while EDITH is not in front (src/desktop/attention.js).
+    // needs an answer while Wingman is not in front (src/desktop/attention.js).
     notifyChats: values.NOTIFY_CHATS,
   };
   // A saved MAX_CONTEXT_CHARS that parsed is the user's own budget and wins
@@ -323,7 +323,7 @@ export function freshConfigWarnings(shown, warnings) {
 }
 
 // ---------------------------------------------------------------------------
-// Hierarchical project guidance. EDITH reads AGENTS.md from the workspace root
+// Hierarchical project guidance. Wingman reads AGENTS.md from the workspace root
 // down to the current directory so a nested package with its own AGENTS.md is
 // honored, with the closest file applied last.
 // ---------------------------------------------------------------------------

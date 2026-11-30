@@ -3,13 +3,13 @@
 // Shown on demand (/context, the desktop Activity drawer). Numbers only:
 // never message content, tool arguments or credentials.
 import { readTunables } from "../config.js";
-import { HOST_RESULT_PREFIX, measureRequest, WORKING_SET_ROUNDS } from "../context.js";
+import { HOST_RESULT_PREFIX, startsWithMarker, measureRequest, WORKING_SET_ROUNDS } from "../context.js";
 import { describeContextBudget, charsPerTokenEstimate } from "../context-window.js";
 import { formatTokens } from "../usage.js";
 import { endpointProvider, providerWindow, setProviderWindow, validWindowTokens, MIN_WINDOW_TOKENS, MAX_WINDOW_TOKENS } from "../providers.js";
 
 const isResult = (message) => message?.role === "tool" ||
-  (message?.role === "user" && typeof message.content === "string" && message.content.startsWith(HOST_RESULT_PREFIX));
+  (message?.role === "user" && typeof message.content === "string" && startsWithMarker(message.content, HOST_RESULT_PREFIX));
 
 export function installContextReport(ctx) {
   const { usage } = ctx;

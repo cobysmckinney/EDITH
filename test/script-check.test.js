@@ -357,7 +357,7 @@ test("check_script reads a UTF-16 script in its own encoding and refuses bytes t
   await assert.rejects(checkScript({ path: join(dir, "no-bom.ps1") }), /is not readable text/);
 });
 
-test("check_script refuses EDITH's private files and resolves relative paths in the chat's folder", async () => {
+test("check_script refuses Wingman's private files and resolves relative paths in the chat's folder", async () => {
   const { PROVIDERS_PATH } = await import("../src/constants.js");
   const { runInWorkspace } = await import("../src/workspace.js");
   mkdirSync(CONFIG_DIR, { recursive: true });
@@ -372,7 +372,7 @@ test("check_script refuses EDITH's private files and resolves relative paths in 
     if (!hadConfig) rmSync(CONFIG_PATH);
     rmSync(PROVIDERS_PATH);
   }
-  // A chat with its own folder: the name is looked up there, not where EDITH was started.
+  // A chat with its own folder: the name is looked up there, not where Wingman was started.
   const chatFolder = join(fixture, "chat-folder");
   mkdirSync(chatFolder);
   await assert.rejects(runInWorkspace({ directory: chatFolder }, () => checkScript({ path: "deploy.ps1" })),

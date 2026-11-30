@@ -1,6 +1,6 @@
 // What a learned skill may never contain. A skill is guidance the model reads
 // on later tasks, so a bad one would persist: credentials, instructions to
-// get around approvals or safety checks, or changes to EDITH's own settings
+// get around approvals or safety checks, or changes to Wingman's own settings
 // and permissions are rejected outright, as are oversize skills and names
 // that belong to built-in skills.
 import { containsSecret } from "./redact.js";
@@ -87,8 +87,8 @@ export function checkSkillText(text, { current = "" } = {}) {
 const REASON_TEXT = {
   empty: "it is empty",
   secret: "it contains what looks like a password, key or token",
-  approval_bypass: "it tells EDITH to skip approvals or safety checks",
-  edith_settings: "it changes EDITH's own settings or permissions",
+  approval_bypass: "it tells Wingman to skip approvals or safety checks",
+  edith_settings: "it changes Wingman's own settings or permissions",
   metadata_block: "it adds an edith-skill-metadata block (that can only be added in the skill's file)",
   too_large: `it is longer than ${MAX_SKILL_CHARS.toLocaleString("en-US")} characters`,
   invalid_format: "its edith-skill-metadata block is not valid",

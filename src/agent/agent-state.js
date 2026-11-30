@@ -29,7 +29,7 @@ function initialState() {
     // process-wide default (terminal, scheduled runs).
     selection: null,
     // The folder this chat works in (src/agent/directory.js); a null
-    // directory is the directory EDITH was started from.
+    // directory is the directory Wingman was started from.
     workspace: { directory: null },
     // A one-time note for the model after the folder changed mid-conversation.
     directoryNote: "",
@@ -196,7 +196,7 @@ function installCoreHelpers(ctx) {
   // short line when it is queued.
   function followUp(status, text) {
     if (typeof ui.followUp === "function") return ui.followUp({ status, text });
-    if (status === "queued") return display("Task", "Follow-up queued. EDITH reads it before its next step.");
+    if (status === "queued") return display("Task", "Follow-up queued. Wingman reads it before its next step.");
     return undefined;
   }
 

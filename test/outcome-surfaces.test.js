@@ -49,7 +49,7 @@ const final = (text) => finishReply({ role: "assistant", content: text }, "stop"
 const fixtureTool = (name, execute) => ({ name, execute, definition: { type: "function", effect: "mutating",
   function: { name, description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: false } } } });
 const ranTools = (messages) => messages.some((message) => message.role === "tool");
-const isSubagent = (messages) => JSON.stringify(messages).includes("EDITH SUBAGENT:");
+const isSubagent = (messages) => JSON.stringify(messages).includes("WINGMAN SUBAGENT:");
 
 // Each task: what the scripted model does. surface names the run, so a task
 // that writes a file writes its own. stop() stops the run the way the user

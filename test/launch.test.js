@@ -1,4 +1,4 @@
-// Starting EDITH: the launcher's entry guard, the desktop runtime shared by
+// Starting Wingman: the launcher's entry guard, the desktop runtime shared by
 // several launches, and restarting into an update.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ function folder(t, prefix = 'edith-launch-test-') {
 
 // --- Restart to update -------------------------------------------------------
 
-test('"Restart to update" starts the new window in the folder EDITH was started in', t => {
+test('"Restart to update" starts the new window in the folder Wingman was started in', t => {
   const workspace = folder(t);
   const [file, args, options] = relaunchCommand({ node: '/usr/bin/node', root: join('/opt', 'edith'), cwd: () => workspace });
   assert.equal(file, '/usr/bin/node');
@@ -106,7 +106,7 @@ async function startIdleProgram(executable, cwd) {
 }
 
 const windowsOnly = { skip: process.platform !== 'win32' && 'Windows locks files and folders in use' };
-const IN_USE = /Could not put the desktop runtime in place \((EPERM|EBUSY|EACCES)\)[^]*A running EDITH may be using that folder/;
+const IN_USE = /Could not put the desktop runtime in place \((EPERM|EBUSY|EACCES)\)[^]*A running Wingman may be using that folder/;
 
 // The runtime's electron.exe no longer matches its recorded hash, so the next
 // launch wants to replace the folder; `use` starts what is using it.
@@ -164,13 +164,13 @@ test('a module knows it is the entry point when it was started through a linked 
   assert.equal(isEntryPoint(real, undefined), false, 'imported, for example with node -e');
 });
 
-test('the launcher runs when EDITH is started through a linked folder', t => {
+test('the launcher runs when Wingman is started through a linked folder', t => {
   const link = linkedCheckout(t);
   const home = folder(t);
   // An Electron path that does not exist: the desktop mode stops with its own
   // message before anything starts, which shows the launcher ran.
   const result = runNode([join(link, 'src', 'main.js'), 'desktop'], { home, env: { EDITH_ELECTRON_PATH: join(home, 'no-electron') } });
-  assert.match(result.stderr, /EDITH: EDITH_ELECTRON_PATH does not point to an Electron executable/);
+  assert.match(result.stderr, /Wingman: EDITH_ELECTRON_PATH does not point to an Electron executable/);
   assert.equal(result.status, 1);
 });
 
@@ -188,7 +188,7 @@ test('the installer runs when its file is reached through a linked folder, as in
   const link = linkTo(t, '../site/public/');
   // Without --dir it stops with its usage line; it must not exit silently with 0.
   const result = runNode([join(link, 'install.mjs')], { home });
-  assert.match(result.stderr, /EDITH install failed: Usage: node install\.mjs --dir/);
+  assert.match(result.stderr, /Wingman install failed: Usage: node install\.mjs --dir/);
   assert.equal(result.status, 1);
 });
 
@@ -214,7 +214,7 @@ test('the update unpack fallback and the launch probe start System32\'s PowerShe
 // With Windows' default settings a bare program name is looked for in the
 // current folder first. NoDefaultCurrentDirectoryInExePath turns that off,
 // so it is removed here to test the default.
-test('a powershell.exe planted in the folder EDITH was started in is not the one that runs', windowsOnly, t => {
+test('a powershell.exe planted in the folder Wingman was started in is not the one that runs', windowsOnly, t => {
   const planted = folder(t);
   copyFileSync(process.execPath, join(planted, 'powershell.exe'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'nodefaultcurrentdirectoryinexepath'));

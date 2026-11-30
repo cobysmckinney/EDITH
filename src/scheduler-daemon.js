@@ -1,6 +1,6 @@
 // The background scheduler: `node src/main.js scheduler`, the headless
-// process that runs scheduled tasks and bots while no EDITH window is open.
-// The desktop's "Run when EDITH is closed" switch (src/desktop/autostart.js)
+// process that runs scheduled tasks and bots while no Wingman window is open.
+// The desktop's "Run when Wingman is closed" switch (src/desktop/autostart.js)
 // starts it at sign-in and when the window closes. This module holds what
 // that process and the switch share:
 //
@@ -53,7 +53,7 @@ export function releaseDaemon(path = DAEMON_LOCK_PATH) {
   if (readJson(path)?.pid === process.pid) rmSync(path, { force: true });
 }
 
-// Whether the user turned "Run when EDITH is closed" on. Unset: false.
+// Whether the user turned "Run when Wingman is closed" on. Unset: false.
 export function backgroundWanted(path = SIGN_IN_STATE_PATH) {
   return readJson(path)?.enabled === true;
 }

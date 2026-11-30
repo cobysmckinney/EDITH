@@ -12,7 +12,7 @@ import { MAX_SHEETS as READER_SHEETS } from "../xlsx-extraction.js";
 const SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const SHEET_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml";
 const HEADER = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
-// The limits of EDITH's own XLSX reader, so every workbook written can be
+// The limits of Wingman's own XLSX reader, so every workbook written can be
 // read back whole: sheets, cells with a value, characters in one cell.
 export const MAX_SHEETS = READER_SHEETS;
 export const MAX_CELLS = MAX_ITEMS;

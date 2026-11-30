@@ -34,7 +34,7 @@ function AttachmentChips({ attachments, note, onRemove }) {
 const MODES = [
   { id: 'ask', label: 'Ask', title: 'Every change waits for your approval' },
   { id: 'auto', label: 'Auto', title: 'Changes run without asking (risky commands and Administrator actions still ask)' },
-  { id: 'plan', label: 'Plan', title: 'Read-only: EDITH presents a plan first; approving it switches to Auto and runs it' },
+  { id: 'plan', label: 'Plan', title: 'Read-only: Wingman presents a plan first; approving it switches to Auto and runs it' },
 ];
 function ModeSwitch({ mode, onMode }) {
   if (!mode) return null;
@@ -49,8 +49,8 @@ function ModeSwitch({ mode, onMode }) {
 function ForegroundSwitch({ foreground, onForeground }) {
   if (typeof foreground !== 'boolean') return null;
   return <button type="button" role="switch" aria-checked={foreground} className={'mode-switch foreground-switch' + (foreground ? ' on' : '')}
-    title={foreground ? 'EDITH may bring apps to the front and take focus (all chats). Click to turn off.'
-      : 'EDITH works in the background. Click to let it bring apps to the front (all chats).'}
+    title={foreground ? 'Wingman may bring apps to the front and take focus (all chats). Click to turn off.'
+      : 'Wingman works in the background. Click to let it bring apps to the front (all chats).'}
     onClick={() => onForeground(!foreground)}>
     <span className="mode-option selected">{foreground ? 'Foreground on' : 'Foreground off'}</span>
   </button>;
@@ -63,7 +63,7 @@ export function folderName(path) {
 }
 
 // The folder this chat works in, shown just above the message box. Without
-// one EDITH works in its default workspace. The main process shows the
+// one Wingman works in its default workspace. The main process shows the
 // folder dialog; this only asks for it.
 // ready: the chat has started (its meta arrived). disabled: a task is
 // running or a question is waiting, when the folder cannot change.
@@ -74,16 +74,16 @@ export function FolderBar({ directory, ready, disabled, onPick, onClear, onOpen 
   if (!directory) {
     return <div className="folder-bar">
       <button id="folder-pick" type="button" className="folder-button" onClick={onPick} disabled={disabled}
-        title={`Choose a folder for EDITH to work in. Without one it works in its default workspace.${locked}`}>
+        title={`Choose a folder for Wingman to work in. Without one it works in its default workspace.${locked}`}>
         <Icon name="folder" size={14} /><span>Work in a folder…</span>
       </button>
       {onOpen && <button id="folder-open" type="button" className="text-button small-button folder-open" onClick={onOpen}
-        title="Open the default workspace, where EDITH saves files when no folder is chosen">Open workspace</button>}
+        title="Open the default workspace, where Wingman saves files when no folder is chosen">Open workspace</button>}
     </div>;
   }
   return <div className="folder-bar chosen">
     <button id="folder-pick" type="button" className="folder-button" onClick={onPick} disabled={disabled}
-      aria-label={`Working in ${directory}. Choose a different folder`} title={`EDITH works in ${directory}. Click to choose a different folder.${locked}`}>
+      aria-label={`Working in ${directory}. Choose a different folder`} title={`Wingman works in ${directory}. Click to choose a different folder.${locked}`}>
       <Icon name="folder" size={14} /><span className="folder-name">{folderName(directory)}</span><span className="folder-path">{directory}</span>
     </button>
     <button id="folder-clear" type="button" className="icon-button folder-clear" onClick={onClear} disabled={disabled}

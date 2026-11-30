@@ -1,1 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#17120e"/><text x="32" y="47" text-anchor="middle" font-family="Didot, 'Bodoni 72', 'Palatino Linotype', Georgia, serif" font-size="44" fill="#e2935d">E</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Wingman, the small-size drawing of src/desktop/icons/wingman.svg: no dial ring, a heavier waterline.
+       Black on a light page, white on a dark one, like the app. -->
+  <style>.tile { fill: #0a0a0a } .sky { fill: #fff } @media (prefers-color-scheme: dark) { .tile { fill: #fafafa } .sky { fill: #000 } }</style>
+  <defs>
+    <linearGradient id="waterline" gradientUnits="userSpaceOnUse" x1="8" y1="0" x2="56" y2="0">
+      <stop offset="0" stop-color="#ff9f7a"/><stop offset=".5" stop-color="#c58bff"/><stop offset="1" stop-color="#6fb4ff"/>
+    </linearGradient>
+    <clipPath id="tile"><rect width="64" height="64" rx="16"/></clipPath>
+  </defs>
+  <rect class="tile" width="64" height="64" rx="16"/>
+  <path class="sky" d="M0 0H64V24L0 40Z" clip-path="url(#tile)"/>
+  <path d="M8 35H20L26 45L32 35L38 45L44 35H56" fill="none" stroke="url(#waterline)" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

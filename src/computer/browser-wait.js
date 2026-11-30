@@ -1,5 +1,5 @@
 // browser_wait_for: the pinned Cua SDK has no wait primitive for a page, so
-// EDITH polls its read-only get_browser_state on the exact target and tab
+// Wingman polls its read-only get_browser_state on the exact target and tab
 // until one condition is observed or a bounded timeout passes. Nothing is
 // dispatched to the page. A timeout is reported as "not observed", never as
 // proof that the text is absent or that the page is still loading.

@@ -1,7 +1,7 @@
 // The app window's right-click menu, built from Electron's context-menu
 // params: spelling suggestions for a misspelled word, Copy link address on a
 // link, Cut/Copy/Paste/Select all in a text field, Copy on selected text.
-// Nothing in it navigates or opens anything. Pages of EDITH's browser have
+// Nothing in it navigates or opens anything. Pages of Wingman's browser have
 // their own rules (src/desktop/browser-view.js) and never get this menu.
 // Pure: returns Electron menu template items; the main process pops it up.
 

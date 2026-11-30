@@ -125,9 +125,9 @@ test("Keep in History marks every record; letting go clears them, and a record h
   call("sessions:keep", later, true);
   assert.equal(row().kept, true);
   assert.throws(() => call("sessions:keep", later, "yes"), /Invalid keep/);
-  // A conversation another EDITH process is working in.
+  // A conversation another Wingman process is working in.
   sessions.saveRecovery(conversation("Held"), "recovery-held-elsewhere", "another-process");
-  assert.throws(() => call("sessions:rename", "recovery-held-elsewhere", "Mine"), /open in another EDITH/);
+  assert.throws(() => call("sessions:rename", "recovery-held-elsewhere", "Mine"), /open in another Wingman/);
 });
 
 test("Settings shows History's budget and what it holds (#210)", () => {
@@ -177,7 +177,7 @@ test("History groups kept conversations first, then by period", () => {
 });
 
 test("History rows show folder, model and length; a search adds content matches with their snippet", () => {
-  assert.deepEqual(view.rowDetails({ directory: "C:\\Work\\Contoso\\", workspace: "C:\\EDITH", model: "gpt-5", messageCount: 12 }), ["Contoso", "gpt-5", "12 messages"]);
+  assert.deepEqual(view.rowDetails({ directory: "C:\\Work\\Contoso\\", workspace: "C:\\Wingman", model: "gpt-5", messageCount: 12 }), ["Contoso", "gpt-5", "12 messages"]);
   assert.deepEqual(view.rowDetails({ workspace: "/home/me/edith", messageCount: 1 }), ["edith", "1 message"]);
   const items = [{ id: "a", title: "VPN fix" }, { id: "b", title: "can you help me" }, { id: "c", title: "Offsite" }];
   assert.deepEqual(view.searchRows(items, "vpn").map((item) => item.id), ["a"], "titles match at once");

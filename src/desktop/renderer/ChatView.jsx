@@ -42,7 +42,7 @@ function StuckStop({ phase, busy, onForceQuit }) {
   if (!stuck) return null;
   return <div className="force-quit" role="alert">
     <span>Stopping is taking longer than expected.</span>
-    <button type="button" className="danger-button small-button" onClick={onForceQuit}>Force quit EDITH</button>
+    <button type="button" className="danger-button small-button" onClick={onForceQuit}>Force quit Wingman</button>
   </div>;
 }
 
@@ -100,7 +100,7 @@ const Conversation = memo(function Conversation({ groups, turns, currentTurn, ph
   </div>;
 });
 
-// A follow-up sent while the task runs, until EDITH reads it: it then joins
+// A follow-up sent while the task runs, until Wingman reads it: it then joins
 // the conversation as the user's message. If the task stops first, its text
 // goes back to the message box.
 // reader: who reads it (a bot's name in the chat with that bot).
@@ -217,9 +217,9 @@ function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen,
         aria-pressed={kept} aria-label={kept ? 'Stop keeping this conversation' : 'Keep this conversation'}
         title={kept ? 'Kept: History never removes this conversation to make room. Click to stop keeping it.' : 'Keep: History never removes this conversation to make room'}><Icon name="pin" size={16} /></button>}
       {artifacts > 0 && <button id="artifact-toggle" type="button" className="icon-button artifact-toggle" onClick={onToggleArtifacts} aria-pressed={artifactOpen === true}
-        aria-label={`Artifacts (${artifacts})`} title="Artifacts: the documents EDITH made in this chat"><Icon name="doc" size={16} /><span className="artifact-count" aria-hidden="true">{artifacts}</span></button>}
+        aria-label={`Artifacts (${artifacts})`} title="Artifacts: the documents Wingman made in this chat"><Icon name="doc" size={16} /><span className="artifact-count" aria-hidden="true">{artifacts}</span></button>}
       <button id="browser-toggle" type="button" className="icon-button" onClick={onToggleBrowser} aria-pressed={browserOpen === true}
-        aria-label="Browser" title={withShortcut("EDITH's browser: watch it work on a site, or sign in yourself", 'toggle-browser', { mac: IS_MAC })}><Icon name="globe" size={16} /></button>
+        aria-label="Browser" title={withShortcut("Wingman's browser: watch it work on a site, or sign in yourself", 'toggle-browser', { mac: IS_MAC })}><Icon name="globe" size={16} /></button>
       <button id="activity-toggle" type="button" className="icon-button" onClick={onToggleActivity} aria-expanded={activityOpen} aria-controls="activity"
         aria-label="Activity and diagnostics" title="Activity and diagnostics"><Icon name="pulse" size={16} /></button>
       <button id="stop" type="button" className="stop-button" onClick={onStop} hidden={!busy} title={withShortcut('Stop the task', 'stop', { mac: IS_MAC })}><Icon name="stop" size={14} /> Stop</button>
@@ -260,7 +260,7 @@ export function ChatView({ chat, summary, bot = null, providers, overview, setup
   // A follow-up handed back while this chat was not on screen is still owed
   // to its message box (a request to compose something else comes first).
   const [draft, setDraft] = useState(() => composeRequest ?? pendingRestore(chat));
-  // A chat another EDITH process is finishing: Stop works, input waits.
+  // A chat another Wingman process is finishing: Stop works, input waits.
   const backgroundWork = summary?.background === true;
   const busy = chat.busy || backgroundWork;
   const waiting = Boolean(chat.prompt) || backgroundWork;
@@ -352,7 +352,7 @@ export function ChatView({ chat, summary, bot = null, providers, overview, setup
       <div className="conversation-inner">
         {summary?.background && <div className="background-banner" role="status">
           <span className="spinner" aria-hidden="true" />
-          <span>This chat is finishing its task in the background, from before EDITH restarted or its window closed. It opens here when the task ends; Stop ends it now.</span>
+          <span>This chat is finishing its task in the background, from before Wingman restarted or its window closed. It opens here when the task ends; Stop ends it now.</span>
         </div>}
         {setupRequired && <div className="setup-banner" role="alert">
           <span>Setup is not finished. Add a model provider to start.</span>

@@ -8,7 +8,7 @@
 //      context_length, vLLM max_model_len, Open WebUI's num_ctx param, ...);
 //   4. otherwise a conservative window. Self-hosted servers often run far
 //      below a model's trained maximum and silently drop the start of an
-//      oversized prompt, which is where EDITH's instructions are.
+//      oversized prompt, which is where Wingman's instructions are.
 import { DEFAULT_MAX_CONTEXT_CHARS, MIN_CONTEXT_CHARS, MAX_CONTEXT_CHARS_LIMIT } from "./constants.js";
 
 export const UNKNOWN_WINDOW_TOKENS = 32_000;

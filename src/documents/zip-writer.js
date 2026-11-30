@@ -1,7 +1,7 @@
 // The ZIP container of an OOXML package (.docx, .xlsx): deflated members
 // with their CRC and sizes in the headers, no data descriptors, extra fields,
 // comments or ZIP64, so the strict readers (src/ooxml-package.js) accept
-// what EDITH writes. Parts are given as { name: string | Buffer } in the
+// what Wingman writes. Parts are given as { name: string | Buffer } in the
 // order they are stored.
 import { deflateRawSync, crc32 } from "node:zlib";
 import { MAX_PACKAGE_PARTS, isPackagePartName } from "../ooxml-package.js";

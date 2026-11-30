@@ -208,7 +208,7 @@ export function BotsPage({ refresh, focus, onChanged, onError, onChat, onTeach, 
   const act = (id, action, payload) => api.bots.action(id, action, payload).then(next => { setData(next); onChanged?.(); }, problem => { onError(problem); throw problem; });
   const quietAct = (id, action, payload) => act(id, action, payload).catch(() => {});
   return <main className="page" aria-label="Bots">
-    <PageHeader title="Bots" description="Give EDITH a job to keep doing. Each bot learns the task in its notebook, gets better every run, and waits for the next one. Chat with a bot to ask what it found or tell it what to change.">
+    <PageHeader title="Bots" description="Give Wingman a job to keep doing. Each bot learns the task in its notebook, gets better every run, and waits for the next one. Chat with a bot to ask what it found or tell it what to change.">
       <button className="primary-button" onClick={() => setEditing('new')}><Icon name="plus" size={16} /> New bot</button>
     </PageHeader>
     {editing && <BotEditor key={editing === 'new' ? 'new' : editing.id} bot={editing === 'new' ? null : editing} limits={data?.limits} onSave={save} onCancel={() => setEditing(null)} />}

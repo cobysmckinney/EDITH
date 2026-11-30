@@ -58,7 +58,7 @@ const definitions = [
     "preferences and corrections, and where the last run left off). Send the complete new text; keep what is still true. " +
     `At most ${MAX_NOTEBOOK_CHARS} characters, never secrets. The previous version is kept for undo.`,
     { ...ID, notebook: { type: "string", description: "The complete notebook, as short Markdown headings and bullets." } },
-    // The notebook is EDITH's own validated record of the bot's lessons, not a
+    // The notebook is Wingman's own validated record of the bot's lessons, not a
     // task effect: writing it must not leave a bot run Partial.
     ["id", "notebook"], { approval: "never", evidence: false }),
   definition("bot_delete", "Delete a bot with its notebook and run records. Its chat and saved run conversations move to History. Confirm with the user first.", ID, ["id"]),
@@ -109,7 +109,7 @@ const handlers = {
   bot_create: guarded((args) => {
     const bot = createBot({ name: args.name, mission: args.mission, schedule: args.schedule, allowComputer: args.allow_computer === true });
     return { action: "bot_created", ...botSummary(bot),
-      note: "Runs while EDITH is open, or while it is closed when Settings has \"Run when EDITH is closed\" on. Offer to teach it now in this chat, or run it with bot_run." };
+      note: "Runs while Wingman is open, or while it is closed when Settings has \"Run when Wingman is closed\" on. Offer to teach it now in this chat, or run it with bot_run." };
   }),
   bot_list: guarded(() => {
     const bots = listBots().map(botSummary);
@@ -130,7 +130,7 @@ const handlers = {
     requireBot(args.id);
     const bot = queueBotRun(args.id);
     return { action: "bot_queued", id: bot.id, name: bot.name,
-      note: "Starts within a minute while EDITH is open, or while it is closed when \"Run when EDITH is closed\" is on. Its report is announced with a notification and placed in the chat with this bot." };
+      note: "Starts within a minute while Wingman is open, or while it is closed when \"Run when Wingman is closed\" is on. Its report is announced with a notification and placed in the chat with this bot." };
   }),
   bot_notebook: guarded((args) => {
     requireBot(args.id);
@@ -233,7 +233,7 @@ export default {
   group: {
     id: "bots",
     title: "Task bots and scheduled tasks",
-    summary: "Load to create, run, teach or change persistent bots (named tasks EDITH repeats on a schedule or on demand, " +
+    summary: "Load to create, run, teach or change persistent bots (named tasks Wingman repeats on a schedule or on demand, " +
       "learning in a notebook each run), or to schedule, list or cancel a one-off or repeating task.",
   },
   // One-off scheduled tasks share the bots' schedule store and tool group.

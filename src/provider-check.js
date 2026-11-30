@@ -71,14 +71,14 @@ async function toolStep(endpoint, { callModel, signal }) {
     const probe = await probeToolCalls({ mode: "native", send, execute: () => FIXTURE_LISTING });
     if (probe.ok) return { nativeTools: "pass", kind: "", message: `${endpoint.model} returned a native tool call and took its result back.` };
     return { nativeTools: "fail", kind: "", message: probe.step === "call"
-      ? `${endpoint.model} did not return a native tool call through this address, so EDITH uses the text bridge.`
-      : `${endpoint.model} returned a tool call but did not answer after its result, so EDITH uses the text bridge.` };
+      ? `${endpoint.model} did not return a native tool call through this address, so Wingman uses the text bridge.`
+      : `${endpoint.model} returned a tool call but did not answer after its result, so Wingman uses the text bridge.` };
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error;
     const failure = failureOf(error);
     const described = describe(failure, error, endpoint);
     if (failure.kind === "bad_request") {
-      return { nativeTools: "fail", kind: failure.kind, message: `${providerLabel(endpoint)} refused a request with tools (HTTP ${failure.status}), so EDITH uses the text bridge.` };
+      return { nativeTools: "fail", kind: failure.kind, message: `${providerLabel(endpoint)} refused a request with tools (HTTP ${failure.status}), so Wingman uses the text bridge.` };
     }
     return { nativeTools: "unknown", kind: failure.kind, message: described, ...(REJECTED.has(failure.kind) ? { auth: "rejected" } : {}) };
   }

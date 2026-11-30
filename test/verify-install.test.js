@@ -100,7 +100,7 @@ test("the whole check passes, fails on the wrong commit, and only warns about a 
   const steps = { loadInstalledCopy: () => {}, checkDesktopRuntime: () => "Desktop runtime v44.4.5 starts", staleSiteInstallers: async () => [{ name: "install.mjs", reason: "differs from the released commit" }] };
 
   await main(["--dir", directory, "--commit", "1a8d5f81e961", "--desktop", "--site", "https://site.example"], steps);
-  assert.match(lines[0], /EDITH 5\.2\.2, commit 1a8d5f81e961, channel stable/);
+  assert.match(lines[0], /Wingman 5\.2\.2, commit 1a8d5f81e961, channel stable/);
   assert.ok(lines.some((line) => /Desktop runtime v44\.4\.5 starts/.test(line)));
   assert.ok(lines.some((line) => /[Ww]arning.*https:\/\/site\.example\/install\.mjs differs from the released commit/.test(line)));
 

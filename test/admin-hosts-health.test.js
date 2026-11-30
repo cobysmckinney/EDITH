@@ -200,7 +200,7 @@ const assess = (args, extra = {}) => assessHealthRun(args, { hosts: inventory, c
 test("health_check_run on this machine, or with built-in checks only, needs no assessment", async () => {
   assert.equal(await assess({}), null);
   assert.equal(await assess({ host: "localhost" }), null);
-  assert.equal(await assess({ host: "web02", checks: ["disk_space", "uptime_reboot"] }), null, "built-in checks are EDITH's own read-only scripts");
+  assert.equal(await assess({ host: "web02", checks: ["disk_space", "uptime_reboot"] }), null, "built-in checks are Wingman's own read-only scripts");
   assert.equal(await assess({ host: "web02" }, { customChecks: [] }), null);
   assert.equal(await assess({ host: "lin01" }), null, "checks run on WinRM hosts only");
 });

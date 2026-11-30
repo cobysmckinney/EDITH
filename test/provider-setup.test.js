@@ -263,7 +263,7 @@ test("a gateway that drops tool calls, or refuses them, gets the text bridge", a
   const refused = await checkProvider({ kind: "api", name: "Gateway", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "m" },
     { listModels, callModel: async () => { throw Object.assign(new Error("Gateway refused the request (HTTP 400): tools unsupported."), { status: 400, failureKind: "bad_request", cause: new Error("400") }); } });
   assert.deepEqual([refused.nativeTools, refused.toolMode], ["fail", "bridge"]);
-  assert.match(refused.message, /refused a request with tools \(HTTP 400\), so EDITH uses the text bridge/);
+  assert.match(refused.message, /refused a request with tools \(HTTP 400\), so Wingman uses the text bridge/);
   const unlisted = await checkProvider({ kind: "api", apiUrl: "https://gw.invalid/v1", apiKey: "x", model: "missing" }, { listModels, callModel: async () => final("no") });
   assert.match(unlisted.message, /missing is not in its model list/);
 });
@@ -404,7 +404,7 @@ test("an unknown window is pointed out once per model, with how to set it", asyn
   await agent.submit("two");
   const notes = messages(ui, "SYSTEM").filter((text) => /does not report its context window/.test(text));
   assert.equal(notes.length, 1);
-  assert.match(notes[0], /^unknown-window-model on Self-hosted does not report its context window, so EDITH assumes 32,000 tokens.*\/context window <tokens>.*Settings → Models/);
+  assert.match(notes[0], /^unknown-window-model on Self-hosted does not report its context window, so Wingman assumes 32,000 tokens.*\/context window <tokens>.*Settings → Models/);
   const other = await agentWith(async () => final("ok"));
   other.agent.useChatModel({ providerId: p.id, model: "unknown-window-model" });
   await other.agent.submit("three");
@@ -434,7 +434,7 @@ test("a server's stated context limit is saved for its model and explained, with
   const { agent, ui } = await agentWith((messagesSent, onText, signal, options) => executeLlmCall(messagesSent, onText, signal, { ...options, retries: 2 }));
   await agent.submit("A long question");
   assert.equal(requests, 1, "an overflow is not retried");
-  assert.match(messages(ui, "ERROR")[0], /^The server reports a 16,384-token limit for fixture; EDITH now uses it\. Send the message again\./);
+  assert.match(messages(ui, "ERROR")[0], /^The server reports a 16,384-token limit for fixture; Wingman now uses it\. Send the message again\./);
   assert.equal(providers.readProviders().providers.find((entry) => entry.id === p.id).windows.fixture, 16_384);
   const budgets = [];
   globalThis.fetch = originalFetch;

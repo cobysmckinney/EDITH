@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Installs EDITH on macOS and Linux:
+# Installs Wingman on macOS and Linux:
 #   curl -fsSL https://agent.ascii.computer/install.sh | bash
 # Options (environment variables):
 #   EDITH_CHANNEL=beta          stable (default) or beta
-#   EDITH_INSTALL_DIR=<folder>  default ~/Library/Application Support/EDITH (macOS)
-#                               or ${XDG_DATA_HOME:-~/.local/share}/edith (Linux)
+#   EDITH_INSTALL_DIR=<folder>  default ~/Library/Application Support/Wingman (macOS)
+#                               or ${XDG_DATA_HOME:-~/.local/share}/wingman (Linux);
+#                               the EDITH / edith folder instead where a copy
+#                               installed before the rename to Wingman is
 #   EDITH_BIN_DIR=<folder>      where the `edith` command goes (default ~/.local/bin)
 #
 # Run it again to update: a newer release is downloaded beside the installed
-# one and starts the next time EDITH does. Without EDITH_CHANNEL an installed
+# one and starts the next time Wingman does. Without EDITH_CHANNEL an installed
 # copy keeps the channel it follows. Remove it (it asks first, and keeps your
 # data in ~/.edith) with: edith uninstall
 #
@@ -18,7 +20,7 @@
 # https://agent.ascii.computer/install.mjs). On Windows use PowerShell:
 #   irm https://agent.ascii.computer/install.ps1 | iex
 #
-# The desktop app's pinned runtime is built for Windows x64. Here EDITH runs
+# The desktop app's pinned runtime is built for Windows x64. Here Wingman runs
 # in the terminal (`edith`), or as the desktop app with an Electron you
 # provide: set EDITH_ELECTRON_PATH and run `edith desktop`.
 set -euo pipefail
@@ -36,18 +38,18 @@ main() {
   # What the installer prints: a heading, one line per finished step, closing
   # lines; install.mjs prints its steps in the same shape. Colours only on a
   # terminal (and not with NO_COLOR), symbols only where the locale is UTF-8.
-  local ok='+' bad='x' rule='---------' green='' red='' dim='' bold='' reset=''
+  local ok='+' bad='x' rule='-------------' green='' red='' dim='' bold='' reset=''
   if [[ -t 1 ]]; then
     if [[ -z ${NO_COLOR:-} ]]; then green=$'\033[92m' red=$'\033[91m' dim=$'\033[90m' bold=$'\033[1m' reset=$'\033[0m'; fi
     case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in
       *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*)
         # Octal UTF-8 for a check mark, a ballot x and a line: macOS ships a
         # bash too old for \u escapes.
-        ok=$'\342\234\223' bad=$'\342\234\227' rule=$(printf '\342\224\200%.0s' 1 2 3 4 5 6 7 8 9) ;;
+        ok=$'\342\234\223' bad=$'\342\234\227' rule=$(printf '\342\224\200%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13) ;;
     esac
   fi
 
-  heading() { printf '\n  %sE D I T H%s\n  %s%s%s\n  %s\n  %s%s%s\n\n' "$bold" "$reset" "$dim" "$rule" "$reset" "$1" "$dim" "$2" "$reset"; }
+  heading() { printf '\n  %sW I N G M A N%s\n  %s%s%s\n  %s\n  %s%s%s\n\n' "$bold" "$reset" "$dim" "$rule" "$reset" "$1" "$dim" "$2" "$reset"; }
   step() { printf '  %s%s%s %s%s\n' "$green" "$ok" "$reset" "$1" "${2:+  $dim$2$reset}"; }
   closing() {
     printf '\n  %s%s%s\n' "$1" "$2" "$reset"
@@ -67,11 +69,14 @@ main() {
   }
 
   case $channel in stable|beta) ;; *) fail "EDITH_CHANNEL must be stable or beta, not '$channel'." ;; esac
+  # Wingman was called EDITH before 5.5: a copy installed under that name is
+  # brought up to date where it is, not installed a second time.
+  default_directory() { if [[ -f $1/src/main.js ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
   case $(uname -s) in
-    Darwin) os=macos; directory=${EDITH_INSTALL_DIR:-$HOME/Library/Application Support/EDITH} ;;
-    Linux) os=linux; directory=${EDITH_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/edith} ;;
+    Darwin) os=macos; directory=${EDITH_INSTALL_DIR:-$(default_directory "$HOME/Library/Application Support/EDITH" "$HOME/Library/Application Support/Wingman")} ;;
+    Linux) os=linux; directory=${EDITH_INSTALL_DIR:-$(default_directory "${XDG_DATA_HOME:-$HOME/.local/share}/edith" "${XDG_DATA_HOME:-$HOME/.local/share}/wingman")} ;;
     MINGW*|MSYS*|CYGWIN*) fail 'On Windows, run this in PowerShell instead:' 'irm https://agent.ascii.computer/install.ps1 | iex' ;;
-    *) fail "$(uname -s) is not supported. EDITH runs on Windows, macOS and Linux." ;;
+    *) fail "$(uname -s) is not supported. Wingman runs on Windows, macOS and Linux." ;;
   esac
   # The edith command is run from any folder, so the paths written into it
   # are absolute: a relative EDITH_INSTALL_DIR or EDITH_BIN_DIR means "from here".
@@ -79,7 +84,7 @@ main() {
   case $bin_dir in /*) ;; *) bin_dir=$PWD/${bin_dir#./} ;; esac
   if [[ -f $directory/src/main.js ]]; then
     existing=1 nothing='Nothing was changed.'
-    heading 'Updating EDITH' "$directory"
+    heading 'Updating Wingman' "$directory"
   else
     heading "Installing the $channel release" "$directory"
   fi
@@ -123,7 +128,7 @@ main() {
   local launcher="$bin_dir/edith"
   {
     printf '#!/usr/bin/env bash\n'
-    printf '# Starts EDITH (installed by https://agent.ascii.computer/install.sh).\n'
+    printf '# Starts Wingman (installed by https://agent.ascii.computer/install.sh).\n'
     printf 'exec %q %q "$@"\n' "$node" "$directory/src/main.js"
   } > "$launcher.tmp"
   chmod 755 "$launcher.tmp"
@@ -142,9 +147,9 @@ main() {
     *) next+=("Add $bin_dir to your PATH first, for example:" "  echo 'export PATH=\"$bin_dir:\$PATH\"' >> ~/.profile") ;;
   esac
   next+=("The desktop app needs an Electron you provide on $os: set EDITH_ELECTRON_PATH, then run: edith desktop")
-  local outcome='EDITH is installed.'
-  if [[ -n $existing && $code == 0 ]]; then outcome='EDITH is updated.'; fi
-  if [[ -n $existing && $code == 3 ]]; then outcome='EDITH is installed. Nothing needed to change.'; fi
+  local outcome='Wingman is installed.'
+  if [[ -n $existing && $code == 0 ]]; then outcome='Wingman is updated.'; fi
+  if [[ -n $existing && $code == 3 ]]; then outcome='Wingman is installed. Nothing needed to change.'; fi
   closing "$green" "$outcome" "${next[@]}"
 }
 

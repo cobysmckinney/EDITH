@@ -51,7 +51,7 @@ export function HelpPage({ request, onError }) {
   const open = (id, heading = null) => { setSelected(id); setJump(heading ? { heading, nonce: Date.now() } : null); };
   const searching = Boolean(query.trim());
   return <main className="page help-page" aria-label="Help">
-    <PageHeader title="Help" description="The EDITH manual: commands, keyboard shortcuts and how each part works. Type to find a topic." />
+    <PageHeader title="Help" description="The Wingman manual: commands, keyboard shortcuts and how each part works. Type to find a topic." />
     <div className="page-toolbar">
       <SearchField inputRef={search} value={query} onChange={setQuery} maxLength={100} placeholder="Search Help (for example: schedule)" label="Search Help" />
     </div>

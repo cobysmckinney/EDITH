@@ -63,7 +63,7 @@ export function normalizeHost(input = {}) {
   if (useSsl && transport !== "winrm") fail("use_ssl applies to WinRM hosts only.");
   const auth = input.auth ?? (transport === "ssh" ? "key" : "default");
   if (!AUTH_MODES.includes(auth)) fail(`auth must be one of ${AUTH_MODES.join(", ")}.`);
-  if (transport === "ssh" && auth !== "key") fail('SSH hosts use key authentication (auth: "key"); EDITH never stores SSH passwords.');
+  if (transport === "ssh" && auth !== "key") fail('SSH hosts use key authentication (auth: "key"); Wingman never stores SSH passwords.');
   if (transport === "winrm" && auth === "key") fail('WinRM hosts use auth "default" (current Windows identity) or "credential".');
   let credentialRef;
   if (input.credential_ref !== undefined && input.credential_ref !== null && input.credential_ref !== "") {

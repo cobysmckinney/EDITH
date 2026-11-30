@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Creates a shortcut that starts the EDITH desktop app from this source folder
+# Creates a shortcut that starts the Wingman desktop app from this source folder
 # with Node.js (`node src/main.js desktop`). Nothing is copied or compiled and
 # no installer or .exe is produced: the shortcut runs the code in place.
 # On Windows x64 the first desktop launch downloads and verifies the pinned
@@ -13,7 +13,7 @@ set -euo pipefail
 # What this prints: a heading, one line per finished step, closing lines (the
 # shape scripts/install-edith.ps1 and the website's installers use). Colours
 # and a redrawn line only on a terminal, symbols only where the locale is UTF-8.
-ok='+' bad='x' rule='---------' frames=('|' '/' '-' '\')
+ok='+' bad='x' rule='-------------' frames=('|' '/' '-' '\')
 green='' red='' cyan='' dim='' bold='' reset='' live=0
 if [[ -t 1 && ${TERM:-} != dumb ]]; then
   live=1
@@ -22,14 +22,14 @@ if [[ -t 1 && ${TERM:-} != dumb ]]; then
     *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*)
       # Octal UTF-8 (a check mark, a ballot x, a line, braille spinner frames):
       # older bash has no \u escapes.
-      ok=$'\342\234\223' bad=$'\342\234\227' rule=$(printf '\342\224\200%.0s' 1 2 3 4 5 6 7 8 9)
+      ok=$'\342\234\223' bad=$'\342\234\227' rule=$(printf '\342\224\200%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13)
       frames=($'\342\240\213' $'\342\240\231' $'\342\240\271' $'\342\240\270' $'\342\240\274' $'\342\240\264' $'\342\240\246' $'\342\240\247' $'\342\240\207' $'\342\240\217') ;;
   esac
 fi
 # install.sh sets this: it prints the heading and the closing lines itself.
 nested=${EDITH_SETUP_NESTED:-}
 
-heading() { printf '\n  %sE D I T H%s\n  %s%s%s\n  %s\n  %s%s%s\n\n' "$bold" "$reset" "$dim" "$rule" "$reset" "$1" "$dim" "$2" "$reset"; }
+heading() { printf '\n  %sW I N G M A N%s\n  %s%s%s\n  %s\n  %s%s%s\n\n' "$bold" "$reset" "$dim" "$rule" "$reset" "$1" "$dim" "$2" "$reset"; }
 step() { printf '  %s%s%s %s%s\n' "$green" "$ok" "$reset" "$1" "${2:+  $dim$2$reset}"; }
 # The reason, then any further lines under it (a failed command's own words).
 fail() {
@@ -65,7 +65,7 @@ usage() {
   cat <<'EOF'
 Usage: bash scripts/install-edith.sh [--remove [--data]] [--no-deps]
 
-Creates shortcuts that run EDITH's desktop app with Node.js from this folder.
+Creates shortcuts that run Wingman's desktop app with Node.js from this folder.
   --remove   Delete the shortcuts this script created. In an installed copy
              (release.json, no .git) this runs "node src/main.js uninstall",
              which also removes the edith command and the install folder.
@@ -91,7 +91,7 @@ for arg in "$@"; do
 done
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-[[ -f $repo/src/main.js && -f $repo/package.json ]] || fail "Run this script from inside the EDITH folder ($repo has no src/main.js)."
+[[ -f $repo/src/main.js && -f $repo/package.json ]] || fail "Run this script from inside the Wingman folder ($repo has no src/main.js)."
 
 case $(uname -s) in
   MINGW*|MSYS*|CYGWIN*) platform=windows ;;
@@ -112,7 +112,9 @@ default_dirs() {
   fi
 }
 
-shortcut_name() { if [[ $platform == windows ]]; then printf 'EDITH.lnk'; else printf 'edith.desktop'; fi; }
+shortcut_name() { if [[ $platform == windows ]]; then printf 'Wingman.lnk'; else printf 'edith.desktop'; fi; }
+# What versions before the rename to Wingman called the Windows shortcut.
+old_shortcut_name='EDITH.lnk'
 
 # ";" separates folders because ":" appears in Windows drive paths (C:\...).
 IFS=';' read -r -a shortcut_dirs <<< "${EDITH_SHORTCUT_DIRS:-$(default_dirs)}"
@@ -142,10 +144,12 @@ if (( remove )); then
   fi
   removed=0
   for dir in "${shortcut_dirs[@]}"; do
-    target=$dir/$(shortcut_name)
-    if [[ -f $target ]]; then rm -f -- "$target"; step 'Removed' "$target"; removed=1; fi
+    for target in "$dir/$(shortcut_name)" "$dir/$old_shortcut_name"; do
+      [[ $platform == windows || $target == "$dir/$(shortcut_name)" ]] || continue
+      if [[ -f $target ]]; then rm -f -- "$target"; step 'Removed' "$target"; removed=1; fi
+    done
   done
-  (( removed )) || printf '  %sNo EDITH shortcuts were found.%s\n' "$dim" "$reset"
+  (( removed )) || printf '  %sNo Wingman shortcuts were found.%s\n' "$dim" "$reset"
   exit 0
 fi
 
@@ -153,9 +157,9 @@ node=$(find_node) || fail 'Node.js 22.13+ was not found. Install it or set EDITH
 [[ -x $node ]] || fail "Node.js is not executable: $node"
 version=$("$node" -p 'process.versions.node') || fail "Could not run $node"
 IFS=. read -r major minor _ <<< "$version"
-(( major > 22 || (major == 22 && minor >= 13) )) || fail "EDITH needs Node.js 22.13 or newer; found $version."
+(( major > 22 || (major == 22 && minor >= 13) )) || fail "Wingman needs Node.js 22.13 or newer; found $version."
 if [[ -z $nested ]]; then
-  heading 'Creating shortcuts that run EDITH from this folder with Node.js' "$repo"
+  heading 'Creating shortcuts that run Wingman from this folder with Node.js' "$repo"
   step "Node.js $version" "$node"
 fi
 
@@ -163,7 +167,7 @@ if [[ ! -d $repo/node_modules ]] && (( install_deps )); then
   # Windows keeps npm beside node.exe; Linux and macOS keep it under ../lib.
   npm_cli=$(dirname -- "$node")/node_modules/npm/bin/npm-cli.js
   [[ -f $npm_cli ]] || npm_cli=$(dirname -- "$node")/../lib/node_modules/npm/bin/npm-cli.js
-  [[ -f $npm_cli ]] || fail 'npm was not found next to node. Run "npm ci" in the EDITH folder, then rerun this script.'
+  [[ -f $npm_cli ]] || fail 'npm was not found next to node. Run "npm ci" in the Wingman folder, then rerun this script.'
   npm_ci() { cd -- "$repo" && "$node" "$npm_cli" ci --no-audit --no-fund; }
   run_step 'Dependencies' 'installing with npm ci (this can take a few minutes)' npm_ci || fail 'npm ci failed.' "$step_output"
   step 'Dependencies' 'installed with npm ci'
@@ -171,7 +175,7 @@ fi
 
 node_native=$(to_native "$node")
 main_native=$(to_native "$repo/src/main.js")
-# EDITH's own icon, not node's: the .ico for a Windows shortcut, the PNG for
+# Wingman's own icon, not node's: the .ico for a Windows shortcut, the PNG for
 # a Linux menu entry.
 icon_ico_native=$(to_native "$repo/src/desktop/icons/edith.ico")
 icon_png=$repo/src/desktop/icons/edith.png
@@ -196,7 +200,7 @@ write_windows_shortcut() {
       $link.WorkingDirectory = $env:EDITH_CWD
       $link.WindowStyle = 7
       $link.IconLocation = $env:EDITH_ICON
-      $link.Description = "EDITH desktop (runs from source with Node.js)"
+      $link.Description = "Wingman desktop (runs from source with Node.js)"
       $link.Save()' || fail "Could not create $1"
 }
 
@@ -216,7 +220,7 @@ write_linux_entry() {
   cat > "$tmp" <<EOF
 [Desktop Entry]
 Type=Application
-Name=EDITH
+Name=Wingman
 Comment=Personal and workflow assistant (runs from source with Node.js)
 Exec=$runtime$(desktop_quote "$node") $(desktop_quote "$repo/src/main.js") desktop
 Path=$HOME
@@ -232,14 +236,15 @@ for dir in "${shortcut_dirs[@]}"; do
   [[ -n $dir ]] || continue
   mkdir -p -- "$dir"
   target=$dir/$(shortcut_name)
-  if [[ $platform == windows ]]; then write_windows_shortcut "$target"; else write_linux_entry "$target"; fi
+  # A shortcut from before the rename to Wingman is replaced, not kept beside the new one.
+  if [[ $platform == windows ]]; then rm -f -- "$dir/$old_shortcut_name"; write_windows_shortcut "$target"; else write_linux_entry "$target"; fi
   step 'Shortcut' "$target"
 done
 if [[ $platform == linux ]] && command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "${shortcut_dirs[@]}" 2>/dev/null || true
 fi
 if [[ -z $nested ]]; then
-  printf '\n  %sEDITH is ready.%s\n  %s\n  %s\n\n' "$green" "$reset" \
+  printf '\n  %sWingman is ready.%s\n  %s\n  %s\n\n' "$green" "$reset" \
     "The shortcut runs: $node_native \"$main_native\" desktop$([[ $platform == windows ]] && printf ' --detach')" \
     'Remove it later with: bash scripts/install-edith.sh --remove'
 fi

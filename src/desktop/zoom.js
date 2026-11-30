@@ -41,7 +41,7 @@ export function createZoomStore(path) {
     level: () => level,
     save(value) {
       level = normalZoomLevel(value);
-      try { replaceStoreFile(path, `${JSON.stringify({ zoomLevel: level })}\n`); } catch { /* applies until EDITH restarts */ }
+      try { replaceStoreFile(path, `${JSON.stringify({ zoomLevel: level })}\n`); } catch { /* applies until Wingman restarts */ }
       return level;
     },
   };

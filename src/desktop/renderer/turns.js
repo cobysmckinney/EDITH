@@ -1,4 +1,4 @@
-// Pure helpers for showing one run ("turn") of EDITH's work in the desktop
+// Pure helpers for showing one run ("turn") of Wingman's work in the desktop
 // conversation: which entries belong to the run, which of them are work
 // (reasoning, tool steps and the interim text between them) and which are
 // the answer, and the labels for the rows. The folded summary line and the

@@ -31,7 +31,7 @@ const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
 const NARROW = '(max-width: 760px)';
 const BROWSER_OPEN_KEY = 'edith.browserOpen';
-// '0' once the user closes the panel: EDITH opening a page then no longer opens it.
+// '0' once the user closes the panel: Wingman opening a page then no longer opens it.
 const BROWSER_FOLLOW_KEY = 'edith.browserFollow';
 const TOAST_MS = 6000;
 
@@ -105,15 +105,15 @@ function useSnapshots(store, dispatch) {
   useEffect(() => (next ? whenIdle(() => fetchSnapshot(next)) : undefined), [next]);
 }
 
-// EDITH's browser: its tabs (kept current by events from the main process)
-// and whether the panel is open. The panel opens when EDITH opens a page,
-// until the user closes it; EDITH asking for the user (show) always opens it.
+// Wingman's browser: its tabs (kept current by events from the main process)
+// and whether the panel is open. The panel opens when Wingman opens a page,
+// until the user closes it; Wingman asking for the user (show) always opens it.
 function useBrowserPanel() {
   const [view, setView] = useState(EMPTY_BROWSER_VIEW);
   const [open, setOpen] = useState(() => readFlag(BROWSER_OPEN_KEY, false));
   const [wide, setWide] = useState(false);
   const [focusAddress, setFocusAddress] = useState(0);
-  // Counts requests to see the browser (EDITH opened a page, the user opened
+  // Counts requests to see the browser (Wingman opened a page, the user opened
   // the panel): the browser then comes in front of an artifact.
   const [shows, setShows] = useState(0);
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
@@ -135,7 +135,7 @@ function useBrowserPanel() {
   const show = useCallback(() => { setOpen(true); setShows(value => value + 1); }, []);
   // The user asked for a chat or a page while the browser may have the whole
   // pane: make room for it. Says whether the sidebar has to give way for that.
-  // (Not the user closing the panel: EDITH opening a page still opens it.)
+  // (Not the user closing the panel: Wingman opening a page still opens it.)
   const panel = useRef({ open, wide });
   panel.current = { open, wide };
   const showMain = useCallback(sidebarCollapsed => {
@@ -148,7 +148,7 @@ function useBrowserPanel() {
 
 // Which artifact each chat's panel shows, and whether the artifact or the
 // browser has the side pane when both are open (the one asked for last).
-// The panel opens when EDITH makes or shows a document in the chat on screen.
+// The panel opens when Wingman makes or shows a document in the chat on screen.
 function useArtifactPanel(chat, browserShows) {
   const [open, setOpen] = useState({}); // chat id -> artifact id
   const [front, setFront] = useState('browser');
@@ -189,7 +189,7 @@ function UpdateReadyBar({ view, onError }) {
   if (!ready || hidden === ready.commit) return null;
   const restart = () => { setRestarting(true); api.updates.restart().catch(error => { setRestarting(false); onError(error); }); };
   return <div className="update-ready-bar" role="status">
-    <span><strong>EDITH {ready.version} is ready.</strong> Restart to use it; running tasks keep going and open here when they finish.</span>
+    <span><strong>Wingman {ready.version} is ready.</strong> Restart to use it; running tasks keep going and open here when they finish.</span>
     <button type="button" className="primary-button small-button" onClick={restart} disabled={restarting}>{restarting ? 'Restarting…' : 'Restart to update'}</button>
     <button type="button" className="icon-button" onClick={() => setHidden(ready.commit)} aria-label="Later">×</button>
   </div>;
@@ -242,7 +242,7 @@ export function App() {
   const chat = selectedId ? store.chats[selectedId] : null;
   const summary = store.list.find(item => item.id === selectedId) ?? null;
   const refresh = store.scheduleVersion + store.runsFinished;
-  // The side pane beside the chat: the chat's artifact, or EDITH's browser.
+  // The side pane beside the chat: the chat's artifact, or Wingman's browser.
   const artifacts = useArtifactPanel(chat, browser.shows);
   const artifactShown = page === 'chat' && Boolean(artifacts.artifact) && (artifacts.front === 'artifact' || !browser.open);
   const browserShown = browser.open && !artifactShown;
@@ -603,7 +603,7 @@ export function App() {
           savedDraft={drafts.current.get(chat.id)} savedScroll={scrolls.current.get(chat.id)}
           composeRequest={composeRequest} attachRequest={attachRequest?.chatId === chat.id ? attachRequest.nonce : 0}
           revealRequest={revealRequest?.chatId === chat.id ? revealRequest : null} actions={actions} />
-        : <main className="chat chat-loading" aria-busy="true"><p className="page-note">Starting EDITH…</p></main>)}
+        : <main className="chat chat-loading" aria-busy="true"><p className="page-note">Starting Wingman…</p></main>)}
       {page !== 'chat' && collapsed && <ShowSidebarButton className="icon-button show-sidebar" waiting={waitingOnUser(store.list)} onClick={() => setCollapsed(false)}>☰</ShowSidebarButton>}
       {page === 'memory' && <MemoryPage refresh={refresh} focus={memoryFocus} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
       {page === 'bots' && <BotsPage refresh={refresh} focus={botFocus} onChanged={reloadBots} onError={report} onChat={openBot} onTeach={teachBot} onOpenSession={id => resume(id)} />}

@@ -10,7 +10,7 @@ import { ArtifactCard } from './ArtifactPanel.jsx';
 import { artifactCards } from './artifact-view.js';
 import { foldSummary, liveLabel, outcomeView, outputPreview, stepParts } from './chat-store.js';
 
-// One reply of EDITH. While it runs, a compact work block shows reasoning,
+// One reply of Wingman. While it runs, a compact work block shows reasoning,
 // tool steps and a live status line as they happen, with the answer so far
 // below it. Once it finishes, the work folds into one summary line and the
 // answer stands on its own.

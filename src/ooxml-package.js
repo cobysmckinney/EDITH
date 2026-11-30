@@ -5,7 +5,7 @@
 // entries are never extracted to disk and document code never runs. Each
 // refusal names the format it was reading. write_document's writer
 // (src/documents/) uses the same names, namespaces and part limit, so what
-// EDITH writes is what these readers accept.
+// Wingman writes is what these readers accept.
 import { crc32, inflateRawSync } from 'node:zlib';
 import { TextDecoder } from 'node:util';
 import { SaxesParser } from 'saxes';

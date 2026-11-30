@@ -78,7 +78,7 @@ test("--with-keys keeps the keys, and an export refuses a folder that is not emp
   assert.match(readFileSync(join(folder, DATA_FOLDER, "config"), "utf8"), /API_KEY=sk-secret-one/);
   assert.match(readFileSync(join(folder, DATA_FOLDER, "providers.json"), "utf8"), /sk-secret-three/);
   assert.throws(() => exportData(folder, { home, version: "5.4.0" }), /not empty/);
-  assert.throws(() => exportData(join(home, ".edith", "inside"), { home, version: "5.4.0" }), /outside your EDITH data/);
+  assert.throws(() => exportData(join(home, ".edith", "inside"), { home, version: "5.4.0" }), /outside your Wingman data/);
 });
 
 test("import on a clean machine brings memories, skills, bots and conversations, and says what to redo", () => {
@@ -111,7 +111,7 @@ test("import changes nothing where data exists, unless --replace, which moves it
   assert.equal(existsSync(join(home, ".edith", "memory", "local.md")), false);
 });
 
-test("a manifest cannot name paths of its own, and import refuses while EDITH runs", () => {
+test("a manifest cannot name paths of its own, and import refuses while Wingman runs", () => {
   const folder = fresh("forged");
   write(join(folder, MANIFEST_NAME), JSON.stringify({ format: "edith-export", version: 1, categories: [{ id: "memory", path: "../../escape" }, { id: "../x" }] }));
   write(join(folder, DATA_FOLDER, "memory", "a.md"), "a\n");
@@ -120,12 +120,12 @@ test("a manifest cannot name paths of its own, and import refuses while EDITH ru
   assert.deepEqual(previewImport(folder, { home }).categories.map((category) => category.path), ["memory"]);
   const lines = [];
   assert.equal(runTransfer("import", [folder], { home, running: [{ pid: 7, what: "the scheduler" }], write: (text) => lines.push(text) }), 1);
-  assert.match(lines.join("\n"), /EDITH is running .*Nothing was imported/);
+  assert.match(lines.join("\n"), /Wingman is running .*Nothing was imported/);
   assert.equal(existsSync(join(home, ".edith")), false);
   assert.equal(runTransfer("import", [folder], { home, running: [], write: (text) => lines.push(text) }), 0);
   assert.ok(existsSync(join(home, ".edith", "memory", "a.md")));
   assert.equal(runTransfer("import", [join(base, "nowhere")], { home, running: [], write: (text) => lines.push(text) }), 1);
-  assert.match(lines.at(-1), /not an EDITH export/);
+  assert.match(lines.at(-1), /not a Wingman export/);
   assert.equal(runTransfer("export", [], { home, write: (text) => lines.push(text) }), 2);
 });
 
@@ -134,15 +134,15 @@ test("the desktop views: an export into a new dated folder, and an import previe
   const parent = fresh("parent");
   const now = new Date("2026-11-27T10:00:00Z");
   const first = exportForDesktop(parent, false, { home: machineA(), now });
-  assert.equal(first.folder, join(parent, "EDITH export 2026-11-27"));
+  assert.equal(first.folder, join(parent, "Wingman export 2026-11-27"));
   assert.equal(first.keysIncluded, false);
   assert.ok(first.categories.some((category) => category.label === "Memories" && category.files === 1));
-  assert.equal(exportForDesktop(parent, false, { home: machineA(), now }).folder, join(parent, "EDITH export 2026-11-27 (2)"));
+  assert.equal(exportForDesktop(parent, false, { home: machineA(), now }).folder, join(parent, "Wingman export 2026-11-27 (2)"));
   assert.throws(() => exportForDesktop(parent, "yes"), /Invalid export/);
   const home = fresh("e");
   write(join(home, ".edith", "memory", "local.md"), "mine\n");
   const preview = importPreviewForDesktop(first.folder, { home });
   assert.equal(preview.categories.find((category) => category.label === "Memories").conflict, true);
-  assert.match(preview.command, /^node ".*main\.js" import ".*EDITH export 2026-11-27" --replace$/);
+  assert.match(preview.command, /^node ".*main\.js" import ".*Wingman export 2026-11-27" --replace$/);
   assert.ok(preview.notMoved.length > 3);
 });

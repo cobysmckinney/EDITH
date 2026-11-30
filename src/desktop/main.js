@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { homedir } from 'node:os';
 import { createAgent } from '../agent.js';
 import { collectDebugPack, saveDebugPack, savedDebugPackText, setDebugStateProvider } from '../debug.js';
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
@@ -56,7 +57,7 @@ import { contextMenuTemplate } from './context-menu.js';
 import { createAttentionNotifier } from './attention.js';
 import { closePromptOptions, closePromptAnswer, onCloseSetting } from './close-prompt.js';
 import { createWindowStateStore } from './window-state.js';
-import { APP_USER_MODEL_ID, ICON_PNG, stableIconPath, refreshShortcuts, relaunchCommandLine } from './app-identity.js';
+import { APP_USER_MODEL_ID, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, relaunchCommandLine } from './app-identity.js';
 import { notifyExecute } from '../notify.js';
 
 // Company root certificates from the Windows store, for HTTPS on work networks
@@ -71,7 +72,7 @@ const page = new URL('./dist/index.html', import.meta.url).href;
 // the window and taskbar show the Electron runtime's own icon.
 const appIcon = fileURLToPath(new URL(`./icons/edith.${process.platform === 'win32' ? 'ico' : 'png'}`, import.meta.url));
 // inBackground: the window closed while chats were working; they finish
-// here, then EDITH exits. stopEverything: a quit that must not leave work
+// here, then Wingman exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
 let window, chats, updates, browser, artifacts, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
 function handle(name, handler) {
@@ -104,7 +105,7 @@ function sendEvent(event) {
 // Events that belong to no chat (scheduler, incidents, debug packs).
 const globalActivity = (text, level) => sendEvent({ type: 'activity', ...activityFields(text, level) });
 
-// "Run when EDITH is closed" (src/desktop/autostart.js): the sign-in entry
+// "Run when Wingman is closed" (src/desktop/autostart.js): the sign-in entry
 // runs the install folder's launcher, so it survives updates. Its status is
 // read from the system at most every STATUS_TTL_MS (the Schedule and Bots
 // views show it) and again after every change.
@@ -120,10 +121,10 @@ function backgroundStatus({ fresh = false } = {}) {
 const withBackground = async view => ({ ...view, background: await backgroundStatus() });
 
 // A run's notification, raised here while this window runs the scheduler, so
-// that a click brings EDITH forward on that bot's chat or that task's run
+// that a click brings Wingman forward on that bot's chat or that task's run
 // (the 'open-run' event). Where the system cannot show it, the run's own
 // kind of notification is shown instead, without the click: also on Windows
-// while no Start Menu shortcut carries EDITH's ID (nativeNotifications).
+// while no Start Menu shortcut carries Wingman's ID (nativeNotifications).
 const shownNotices = new Set();
 async function notifyRun({ title, message, job, result }) {
   if (!nativeNotifications || !Notification.isSupported()) return sendRunNotification({ title, message });
@@ -145,7 +146,7 @@ async function notifyRun({ title, message, job, result }) {
   return { ok: true };
 }
 
-// A second EDITH desktop would run its own agent and scheduler against the
+// A second Wingman desktop would run its own agent and scheduler against the
 // same ~/.edith state; it quits and the existing window comes forward.
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
@@ -193,15 +194,15 @@ function configuredMaxWorking() {
   try { return readSavedConfig().MAX_WORKING_CHATS; } catch { return undefined; }
 }
 
-// Windows: EDITH's identity for the taskbar, pins and notifications, set
+// Windows: Wingman's identity for the taskbar, pins and notifications, set
 // before any window exists (src/desktop/app-identity.js).
 if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
 // Whether Windows will show Electron's notifications: only once a Start Menu
-// shortcut carries EDITH's ID (set in installAppIdentity).
+// shortcut carries Wingman's ID (set in installAppIdentity).
 let nativeNotifications = process.platform !== 'win32';
 
 // A notification was clicked: bring the window forward on that chat. With
-// no window (chats finishing after it closed), open EDITH again.
+// no window (chats finishing after it closed), open Wingman again.
 function showChat(chatId) {
   if (!window || window.isDestroyed()) {
     if (process.env.EDITH_NODE) spawn(...relaunchCommand({ node: process.env.EDITH_NODE, root: installRoot(PACKAGE_ROOT) })).unref();
@@ -233,7 +234,7 @@ function raiseNotification({ title, body, chatId }) {
 }
 
 // Flashes the taskbar entry and notifies when a chat finishes or needs the
-// user while EDITH is not in front (Settings, General can turn it off).
+// user while Wingman is not in front (Settings, General can turn it off).
 const attention = createAttentionNotifier({
   attending: () => Boolean(window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && window.isFocused()),
   flash: () => { if (window && !window.isDestroyed()) window.flashFrame(true); },
@@ -457,7 +458,7 @@ function installSettingsHandlers() {
   };
   const settingsChat = () => {
     const chat = chats.settingsChat();
-    if (!chat) throw new Error('EDITH is still starting.');
+    if (!chat) throw new Error('Wingman is still starting.');
     return chat;
   };
   const settingsSnapshot = () => {
@@ -604,7 +605,7 @@ function installArtifactHandlers() {
 // transcribing recordings. The speech model runs in a utility process, so
 // its native code and memory stay out of this one. Main re-checks the audio.
 function forkDictationWorker() {
-  const child = utilityProcess.fork(DICTATION_WORKER, [], { serviceName: 'EDITH dictation', stdio: 'ignore', env: workerEnvironment() });
+  const child = utilityProcess.fork(DICTATION_WORKER, [], { serviceName: 'Wingman dictation', stdio: 'ignore', env: workerEnvironment() });
   return { send: message => child.postMessage(message), onMessage: handler => child.on('message', handler),
     onExit: handler => child.on('exit', handler), kill: () => child.kill() };
 }
@@ -620,12 +621,12 @@ function installDictationHandlers() {
   app.on('will-quit', () => dictation.dispose());
 }
 
-// EDITH's own browser: the Browser panel (the user's side) and the browser
+// Wingman's own browser: the Browser panel (the user's side) and the browser
 // tool's host (the agent's side). Its pages never reach these handlers: only
 // the main window's own page passes `handle`.
 function installBrowserHandlers() {
   browser = createBrowserManager({ profilePath: join(CONFIG_DIR, 'browser'), send: sendEvent,
-    // EDITH handed a tab to the user and waits: get their attention.
+    // Wingman handed a tab to the user and waits: get their attention.
     onHandoff: () => { if (window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true); } });
   browser.attachWindow(window);
   setBrowserHost({ run: browser.run, describe: browser.describe, endRun: browser.endRun });
@@ -656,7 +657,7 @@ function installBrowserHandlers() {
     if (index !== null && !(Number.isSafeInteger(index) && index >= 0 && index < 50)) throw new Error('Invalid certificate choice.');
     return browser.user.chooseCertificate(tab(id), requestId, index);
   });
-  // The user hands back a tab EDITH handed them: done, or "I can't do this".
+  // The user hands back a tab Wingman handed them: done, or "I can't do this".
   handle('browser:handoff', (id, done) => {
     if (typeof done !== 'boolean') throw new Error('Invalid hand-off answer.');
     return browser.user.handoff(tab(id), done);
@@ -678,7 +679,7 @@ function installDataHandlers() {
     globalActivity(`Debug pack saved: ${path}`);
     return path;
   });
-  // Only EDITH's own folders can be opened, by name.
+  // Only Wingman's own folders can be opened, by name.
   const openFolder = async name => {
     if (!Object.hasOwn(data.FOLDERS, name)) throw new Error('Unknown folder.');
     mkdirSync(data.FOLDERS[name], { recursive: true, mode: 0o700 });
@@ -706,7 +707,7 @@ function installDataHandlers() {
   handle('help:topic', id => helpTopic(id));
   // since: when the renderer last showed the welcome brief (data.overviewView checks it).
   handle('overview', async since => ({ ...data.overviewView(since), ...(windowsAdminAvailable() ? (await scriptsData()).scriptsOverview() : {}) }));
-  // "Run when EDITH is closed": the renderer sends only a boolean.
+  // "Run when Wingman is closed": the renderer sends only a boolean.
   handle('autostart', () => backgroundStatus({ fresh: true }));
   handle('autostart-set', async enabled => {
     if (typeof enabled !== 'boolean') throw new Error('Invalid setting.');
@@ -804,7 +805,7 @@ function installDataHandlers() {
   handle('debug-pack', (name, view) => savedDebugPackText(name, view));
   // Settings, Custom tools: a plain view of ~/.edith/tools.
   handle('custom-tools', () => data.customToolsSettingsView());
-  // Settings, Storage: moving EDITH's data to another computer. Folders come
+  // Settings, Storage: moving Wingman's data to another computer. Folders come
   // from dialogs shown here, never from the renderer; null when cancelled.
   handle('data-export', async includeKeys => {
     if (typeof includeKeys !== 'boolean') throw new Error('Invalid export.');
@@ -815,7 +816,7 @@ function installDataHandlers() {
     return exportForDesktop(filePaths[0], includeKeys);
   });
   handle('data-import-preview', async () => {
-    const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choose an EDITH export', properties: ['openDirectory'] });
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choose a Wingman export', properties: ['openDirectory'] });
     if (canceled || !filePaths[0]) return null;
     const { importPreviewForDesktop } = await import('../data-transfer.js');
     return importPreviewForDesktop(filePaths[0]);
@@ -840,7 +841,7 @@ function installZoomHandlers() {
   });
 }
 
-// Right-click in the app's own page (EDITH's browser pages are other
+// Right-click in the app's own page (Wingman's browser pages are other
 // contents and keep their rules): copy, paste, spelling suggestions and Copy
 // link address (src/desktop/context-menu.js). Nothing in it navigates.
 function installContextMenu() {
@@ -854,23 +855,36 @@ function installContextMenu() {
   });
 }
 
-// Windows: the taskbar pin starts EDITH again (node, this install's
-// launcher), with EDITH's icon; the current user's EDITH shortcuts get the
-// ID and icon (so Windows shows EDITH's notifications). Best effort.
+// Linux: the menu entry scripts/install-edith.sh made shows Wingman's name
+// and icon (an entry from before the rename said EDITH). Best effort.
+function refreshLinuxMenuEntry() {
+  const applications = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'applications');
+  const icon = stableIconPath({ configDir: CONFIG_DIR, source: ICON_PNG, name: STABLE_PNG_NAME });
+  if (refreshMenuEntry({ path: join(applications, 'edith.desktop'), launcherRoot: installRoot(PACKAGE_ROOT), icon })) {
+    recordDiagnostic('desktop_identity', { outcome: 'menu_entry_updated' });
+  }
+}
+
+// Windows: the taskbar pin starts Wingman again (node, this install's
+// launcher), with Wingman's icon; the current user's shortcuts get the ID
+// and icon (so Windows shows Wingman's notifications), and those an earlier
+// version named EDITH.lnk are renamed. Best effort.
 function installAppIdentity() {
+  if (process.platform === 'linux') return refreshLinuxMenuEntry();
   if (process.platform !== 'win32') return;
   const launcherRoot = installRoot(PACKAGE_ROOT);
-  const icon = stableIconPath({ launcherRoot, configDir: CONFIG_DIR });
+  const icon = stableIconPath({ configDir: CONFIG_DIR });
   try {
     window.setAppDetails({ appId: APP_USER_MODEL_ID, ...(icon ? { appIconPath: icon, appIconIndex: 0 } : {}),
-      ...(process.env.EDITH_NODE ? { relaunchCommand: relaunchCommandLine({ node: process.env.EDITH_NODE, root: launcherRoot }), relaunchDisplayName: 'EDITH' } : {}) });
+      ...(process.env.EDITH_NODE ? { relaunchCommand: relaunchCommandLine({ node: process.env.EDITH_NODE, root: launcherRoot }), relaunchDisplayName: 'Wingman' } : {}) });
   } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'app_details', error }); }
   const roaming = process.env.APPDATA ? join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
   const common = process.env.ProgramData ? join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
+  const pinned = process.env.APPDATA ? join(process.env.APPDATA, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar') : null;
   try {
     const startMenu = roaming ? [roaming] : [];
     const { registered, updated } = refreshShortcuts({ shell, folders: [app.getPath('desktop'), ...startMenu], startMenuFolders: startMenu,
-      otherFolders: common ? [common] : [], launcherRoot, icon });
+      otherFolders: common ? [common] : [], pinFolders: pinned ? [pinned] : [], launcherRoot, icon });
     nativeNotifications = registered;
     recordDiagnostic('desktop_identity', { outcome: registered ? 'registered' : 'unregistered', count: updated });
   } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'shortcuts', error }); }
@@ -900,7 +914,7 @@ app.whenReady().then(async () => {
   const windowState = createWindowStateStore(join(CONFIG_DIR, 'desktop-window.json'));
   const { maximized, ...placement } = windowState.load(screen.getAllDisplays());
   window = new BrowserWindow({
-    ...placement, minWidth: 480, minHeight: 480, title: 'EDITH',
+    ...placement, minWidth: 480, minHeight: 480, title: 'Wingman',
     backgroundColor: '#161819', show: false, icon: appIcon,
     webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false },
@@ -946,7 +960,7 @@ app.whenReady().then(async () => {
     }
   } });
   app.on('before-quit', () => scheduler.stop());
-  // With "Run when EDITH is closed" on, the background scheduler takes over
+  // With "Run when Wingman is closed" on, the background scheduler takes over
   // when this window goes; an entry left pointing elsewhere is fixed now.
   const handOverScheduler = () => { try { signInStart.startNow(); } catch (error) { recordDiagnostic('background_scheduler_start_failed', { phase: 'desktop', error }); } };
   signInStart.repair().catch(() => {});
@@ -954,7 +968,7 @@ app.whenReady().then(async () => {
   const power = installPowerAwareness({ powerMonitor, powerSaveBlocker,
     isBusy: () => chats.anyWorking() || scheduler.running,
     onLockChange: (locked) => globalActivity(locked
-      ? 'Screen locked: EDITH keeps working on non-screen steps; desktop actions wait until you unlock.'
+      ? 'Screen locked: Wingman keeps working on non-screen steps; desktop actions wait until you unlock.'
       : 'Screen unlocked.') });
   app.on('before-quit', () => power.dispose());
   // The shared PowerShell parse worker (check_script, run_shell syntax checks).
@@ -984,8 +998,8 @@ app.whenReady().then(async () => {
   });
   // Closing the window while chats work keeps them going without a window
   // when the user chooses so (closeChoice), and always when restarting into
-  // an update; EDITH exits once they finish.
-  // Opening EDITH again shows them as finishing in the background.
+  // an update; Wingman exits once they finish.
+  // Opening Wingman again shows them as finishing in the background.
   const continueInBackground = () => {
     inBackground = true;
     scheduler.stop();
@@ -994,7 +1008,7 @@ app.whenReady().then(async () => {
     app.releaseSingleInstanceLock();
     const count = chats.drain({ onDone: () => app.quit() });
     recordDiagnostic('desktop_background', { count });
-    // Pages nobody can see any more: the user's close, EDITH's go quiet.
+    // Pages nobody can see any more: the user's close, Wingman's go quiet.
     browser.continueWithoutWindow();
     startNewWindow();
     window.destroy();
@@ -1020,7 +1034,7 @@ app.whenReady().then(async () => {
     updates.dispose();
     // Only a task goes on without the window; an open picker or setup prompt does not.
     if (!stopEverything && chats.anyTaskRunning()) { continueInBackground(); return; }
-    // The browser's hidden window goes first, so closing this one ends EDITH.
+    // The browser's hidden window goes first, so closing this one ends Wingman.
     const finish = () => { browser.dispose(); artifacts.dispose(); if (!window.isDestroyed()) window.destroy(); };
     scheduler.stop();
     handOverScheduler();
@@ -1039,6 +1053,6 @@ app.whenReady().then(async () => {
   app.on('before-quit', startFeatureBackground());
 
 }).catch(error => {
-  dialog.showErrorBox('EDITH could not start', error.message);
+  dialog.showErrorBox('Wingman could not start', error.message);
   exitApp(1);
 });

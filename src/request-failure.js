@@ -116,7 +116,7 @@ function shortReason(error) {
   return withoutStatus.length > 300 ? `${withoutStatus.slice(0, 300)}…` : withoutStatus;
 }
 
-// The words for any failed request: EDITH's own sentence when the error
+// The words for any failed request: Wingman's own sentence when the error
 // already has a kind (src/api.js), else one made from the SDK error.
 export function explainRequestFailure(error, target = {}) {
   if (typeof error?.failureKind === "string") return String(error.message);

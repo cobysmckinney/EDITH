@@ -25,7 +25,7 @@
 //   description  one line on what it does
 //   scope        request: read before each request; window: the desktop
 //                window's own behavior, changed while chats work; app: the
-//                rest of EDITH (scheduler, learning, sign-ins); provider: set
+//                rest of Wingman (scheduler, learning, sign-ins); provider: set
 //                with the provider flows (/model, Settings, Models), never
 //                with /config
 //   env          an environment variable that overrides the saved value
@@ -91,14 +91,14 @@ export const SETTINGS = Object.freeze([
     group: "Model and provider", changedIn: "Settings, Models",
     docs: [
       "The endpoint's API key. A key set in the environment is used for that process only and never written here; a key typed at a prompt or in Settings is saved here in plain text.",
-      "A saved key is only sent to the address it was saved for: change API_URL and EDITH asks for the key again.",
+      "A saved key is only sent to the address it was saved for: change API_URL and Wingman asks for the key again.",
     ] },
   { key: "MODEL", type: "text", default: null, scope: "provider", env: "MODEL",
     label: "Model", description: "The model chats use unless they choose their own.",
     group: "Model and provider", changedIn: "the chat's model picker", docsValues: "a model ID without spaces",
     docs: "The model new chats, the terminal and scheduled runs use. Choosing a model in a desktop chat's picker writes it here." },
   { key: "TOOL_MODE", type: "enum", values: ["bridge", "native"], default: "bridge", scope: "provider", env: "TOOL_MODE",
-    label: "Tool mode", description: "bridge (EDITH's text protocol, recommended) or native (the provider's function calling).", safeForDiagnostics: true,
+    label: "Tool mode", description: "bridge (Wingman's text protocol, recommended) or native (the provider's function calling).", safeForDiagnostics: true,
     group: "Model and provider", changedIn: "Settings, Models",
     docs: "How the model asks for tools: bridge (recommended) has it write machine-readable directives, native uses the API's function calling. See [Tools](tools.md#bridge-and-native-tool-modes)." },
 
@@ -108,9 +108,9 @@ export const SETTINGS = Object.freeze([
     group: "Requests and context",
     docs: "Tool rounds one request may take. Raise it for long tasks that need many steps in a row. An unparsable value is reported and the default used. Three identical operations returning the same result stop the request as a loop whatever this is." },
   { key: "REQUEST_DEADLINE_MS", type: "integer", min: MIN_REQUEST_DEADLINE_MS, max: MAX_REQUEST_DEADLINE_MS, default: DEFAULT_REQUEST_DEADLINE_MS, scope: "request",
-    label: "Time budget per request", description: "Milliseconds per request; waiting for you does not count. When it is used up EDITH wraps up after its step.", help: true,
+    label: "Time budget per request", description: "Milliseconds per request; waiting for you does not count. When it is used up Wingman wraps up after its step.", help: true,
     group: "Requests and context",
-    docs: "Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval, a plan, a question) does not count. When it is used up EDITH finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped." },
+    docs: "Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval, a plan, a question) does not count. When it is used up Wingman finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped." },
   { key: "CONFIRM_TOOLS", type: "boolean", default: false, field: "confirmTools", scope: "request",
     label: "Ask before changes", description: "1: chats without a mode of their own ask before every change (ask mode); 0: they run changes (auto).", help: true, safeForDiagnostics: true,
     group: "Tools and approvals", changedIn: "Settings, General",
@@ -151,7 +151,7 @@ export const SETTINGS = Object.freeze([
     ] },
   { key: "COMPACTION", type: "enum", values: ["model", "deterministic"], default: "model", field: "compaction", scope: "request",
     invalid: "Choose how older messages are summarized.",
-    label: "Summarizing older messages", description: "model asks the model to summarize removed turns; deterministic keeps only EDITH's own record.", safeForDiagnostics: true,
+    label: "Summarizing older messages", description: "model asks the model to summarize removed turns; deterministic keeps only Wingman's own record.", safeForDiagnostics: true,
     group: "Requests and context", changedIn: "Settings, Models",
     docs: "When older turns must be removed, model asks the model to summarize them (goals, findings, what was done, problems, next steps) and keeps a factual record of requests and tool outcomes beside it; deterministic keeps only that record. If summarizing fails, the record is used." },
   { key: "REQUEST_TIMEOUT_MS", type: "integer", min: MIN_REQUEST_TIMEOUT_MS, max: MAX_REQUEST_TIMEOUT_MS, default: CHAT_TIMEOUT_MS, scope: "request",
@@ -161,7 +161,7 @@ export const SETTINGS = Object.freeze([
   { key: "REQUEST_RETRIES", type: "integer", min: 0, max: MAX_REQUEST_RETRIES, default: DEFAULT_REQUEST_RETRIES, scope: "request",
     label: "Retries", description: "Retries of a model request after a transient failure.", safeForDiagnostics: true,
     group: "Requests and context",
-    docs: "Retries of a model call after a transient failure. The SDK's own retries are off, so this is the one budget, and EDITH never replays a reply after showing its text or reasoning. Moving off a provider whose usage limit is used up does not count." },
+    docs: "Retries of a model call after a transient failure. The SDK's own retries are off, so this is the one budget, and Wingman never replays a reply after showing its text or reasoning. Moving off a provider whose usage limit is used up does not count." },
   { key: "TEMPERATURE", type: "number", min: MIN_TEMPERATURE, max: MAX_TEMPERATURE, default: null, scope: "request",
     label: "Temperature", description: "Sent to the provider only when set.", safeForDiagnostics: true,
     group: "Model and provider",
@@ -203,7 +203,7 @@ export const SETTINGS = Object.freeze([
   { key: "SEARCH_API_KEY", type: "secret", default: null, field: "searchKey", scope: "request",
     label: "Search key", description: "The brave or tavily key; it stays in this file and the main process.",
     group: "Web search", changedIn: "Settings, Web search",
-    docs: "The key for brave or tavily. It stays in this file and EDITH's main process." },
+    docs: "The key for brave or tavily. It stays in this file and Wingman's main process." },
   { key: "SEARCH_URL", type: "url", default: null, field: "searchUrl", scope: "request",
     label: "SearXNG address", description: "Your SearXNG instance, for SEARCH_PROVIDER=searxng.",
     group: "Web search", changedIn: "Settings, Web search",
@@ -219,27 +219,27 @@ export const SETTINGS = Object.freeze([
     group: "Desktop app", changedIn: "Settings, General",
     docs: "1 keeps the computer from idle sleep while a desktop chat or a scheduled task works; the display may still turn off and lock. 0 turns it off at once. EDITH_KEEP_AWAKE in the environment overrides it." },
   { key: "NOTIFY_CHATS", type: "boolean", default: true, field: "notifyChats", scope: "window",
-    label: "Notify when a chat needs you", description: "1: while EDITH is not in front, a chat that finishes or waits for you flashes the taskbar and notifies.", safeForDiagnostics: true,
+    label: "Notify when a chat needs you", description: "1: while Wingman is not in front, a chat that finishes or waits for you flashes the taskbar and notifies.", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, General",
-    docs: "1: while EDITH is not in front, the desktop flashes its taskbar entry and shows a notification (the chat's name and how its task ended, never its text) when a chat finishes or waits for an approval or answer. Clicking it opens that chat." },
+    docs: "1: while Wingman is not in front, the desktop flashes its taskbar entry and shows a notification (the chat's name and how its task ended, never its text) when a chat finishes or waits for an approval or answer. Clicking it opens that chat." },
   { key: "ON_CLOSE", type: "enum", values: ON_CLOSE_CHOICES, default: "ask", field: "onClose", scope: "window",
     invalid: "Choose what closing the window does with working chats.",
-    label: "Closing with chats working", description: "ask, background (they finish without a window) or stop (they stop and EDITH quits).", safeForDiagnostics: true,
+    label: "Closing with chats working", description: "ask, background (they finish without a window) or stop (they stop and Wingman quits).", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, General",
-    docs: "What closing the window does while chats have tasks running: ask (the question has \"Don't ask again\", which saves the answer here), background (they finish without a window) or stop (they stop and EDITH quits). Restart to update always keeps them working." },
+    docs: "What closing the window does while chats have tasks running: ask (the question has \"Don't ask again\", which saves the answer here), background (they finish without a window) or stop (they stop and Wingman quits). Restart to update always keeps them working." },
 
-  // --- The rest of EDITH ----------------------------------------------------
+  // --- The rest of Wingman ----------------------------------------------------
   { key: "SCHEDULER_ENABLED", type: "boolean", default: true, field: "schedulerEnabled", scope: "app",
-    label: "Scheduled tasks", description: "1 lets EDITH run scheduled tasks and bots; 0 pauses them all, in every EDITH process.", safeForDiagnostics: true,
+    label: "Scheduled tasks", description: "1 lets Wingman run scheduled tasks and bots; 0 pauses them all, in every Wingman process.", safeForDiagnostics: true,
     group: "Scheduled tasks and bots", changedIn: "Settings, General",
-    docs: "0 pauses every scheduled task and bot, in every EDITH process." },
+    docs: "0 pauses every scheduled task and bot, in every Wingman process." },
   { key: "LEARNING", type: "enum", values: LEARNING_MODES, default: "auto", field: "learningMode", scope: "app",
-    invalid: "Choose how EDITH learns from your work.",
+    invalid: "Choose how Wingman learns from your work.",
     label: "Learning", description: "auto applies learned skills and memories with undo, suggest queues them for review, off learns nothing.",
     group: "Learning", changedIn: "Settings, General; the Skills page",
-    docs: "How EDITH learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its chat. See [Skills and subagents](skills-and-subagents.md)." },
+    docs: "How Wingman learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its chat. See [Skills and subagents](skills-and-subagents.md)." },
   { key: "LEARNING_DAILY_LIMIT", type: "integer", min: 0, max: 500, default: 20, scope: "app",
-    label: "Reflections per day", description: "How many finished tasks EDITH reflects on per day.",
+    label: "Reflections per day", description: "How many finished tasks Wingman reflects on per day.",
     group: "Learning",
     docs: "Learning reviews per day." },
   { key: "LEARNING_SCHEDULED", type: "flag", default: false, scope: "app",
@@ -251,7 +251,7 @@ export const SETTINGS = Object.freeze([
     group: "Learning",
     docs: "Tool calls that make a task worth reviewing." },
   { key: "LEARNING_NUDGE_EVERY", type: "integer", min: 0, max: 1000, default: 8, scope: "app",
-    label: "Memory nudge", description: "Turns without memory_save before EDITH is reminded to save what it learned (0: never).",
+    label: "Memory nudge", description: "Turns without memory_save before Wingman is reminded to save what it learned (0: never).",
     group: "Learning",
     docs: "Turns without a memory_save before the model is reminded it can save one; 0 never reminds." },
   { key: "LEARNING_CURATE_WEEKLY", type: "flag", default: false, scope: "app",
@@ -261,7 +261,7 @@ export const SETTINGS = Object.freeze([
   { key: "ADMIN_IDLE_MINUTES", type: "integer", min: 1, max: MAX_ADMIN_IDLE_MINUTES, clamp: true, default: DEFAULT_ADMIN_IDLE_MINUTES, scope: "app",
     label: "Administrator session idle time", description: "Minutes without commands before a chat's elevated PowerShell session closes (Windows).",
     group: "Tools and approvals",
-    docs: "Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before EDITH closes it." },
+    docs: "Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before Wingman closes it." },
   { key: "GRAPH_CLIENT_ID", type: "text", default: null, scope: "app", env: "GRAPH_CLIENT_ID",
     label: "Microsoft 365 application", description: "An application registered in your own tenant, instead of the public Graph client.",
     group: "Microsoft 365", docsDefault: "Microsoft Graph Command Line Tools", docsValues: "an application (client) ID",
@@ -420,15 +420,15 @@ function editDistance(a, b) {
   return previous[b.length];
 }
 
-// Keys in a config that are no EDITH setting: [{ key, suggestion }].
+// Keys in a config that are no Wingman setting: [{ key, suggestion }].
 export function unknownSettingKeys(config = {}) {
   return Object.keys(config).filter((key) => !BY_KEY.has(key)).map((key) => ({ key, suggestion: nearestSettingKey(key) }));
 }
 
 export function unknownKeyWarning({ key, suggestion }) {
   return suggestion
-    ? `${key} in ~/.edith/config is not an EDITH setting; did you mean ${suggestion}? It is ignored.`
-    : `${key} in ~/.edith/config is not an EDITH setting; it is ignored.`;
+    ? `${key} in ~/.edith/config is not a Wingman setting; did you mean ${suggestion}? It is ignored.`
+    : `${key} in ~/.edith/config is not a Wingman setting; it is ignored.`;
 }
 
 // Every setting's value ({ KEY: value }) and every problem in the config:

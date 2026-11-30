@@ -162,7 +162,7 @@ test("hitting the limit switches the provider off and explains it", async () => 
   globalThis.fetch = async () => quota();
   await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 2, timeoutMs: 1000 },
     { read: () => stateWith({ otherServes: false }), record: (id) => { recorded.push(id); return nextDayStart(); } }),
-    (error) => error.usageLimit === true && /A reached its usage limit, so EDITH switched it off until/.test(error.message));
+    (error) => error.usageLimit === true && /A reached its usage limit, so Wingman switched it off until/.test(error.message));
   assert.deepEqual(recorded, ["a"]);
   const disabled = [];
   const until = recordUsageLimit("a", { now: new Date(2026, 10, 24, 15, 0), disable: (id, date, reason) => disabled.push([id, date.getDate(), date.getHours(), reason]) });

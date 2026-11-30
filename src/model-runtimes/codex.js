@@ -4,7 +4,7 @@ import { MAX_RESPONSE_CHARS } from '../constants.js';
 import { runtimeEnvironment } from './common.js';
 
 // JSON-RPC over the official local app-server protocol, never HTTP with copied
-// OAuth tokens. A fresh ephemeral thread keeps EDITH history authoritative.
+// OAuth tokens. A fresh ephemeral thread keeps Wingman history authoritative.
 // resolveCommand is a test seam; production resolves the real executable.
 export function createCodexClient(signal, { spawnProcess = spawn, resolveCommand = codexCommand } = {}) {
   signal?.throwIfAborted();
@@ -28,9 +28,9 @@ export function createCodexClient(signal, { spawnProcess = spawn, resolveCommand
   }
   function receive(message) {
     if (message.method && message.id != null) {
-      // Runtime-side approvals and tools must never bypass EDITH's dispatcher.
-      send({ id: message.id, error: { code: -32601, message: 'Use EDITH host operations.' } });
-      fail(new Error('Codex requested a runtime tool or approval. No EDITH operation was executed.'));
+      // Runtime-side approvals and tools must never bypass Wingman's dispatcher.
+      send({ id: message.id, error: { code: -32601, message: 'Use Wingman host operations.' } });
+      fail(new Error('Codex requested a runtime tool or approval. No Wingman operation was executed.'));
     } else if (message.id != null) {
       const entry = pending.get(message.id);
       if (!entry) return;
@@ -125,7 +125,7 @@ function orAborted(promise, signal) {
 }
 
 // One app-server process per agent: starting Codex for each model request
-// costs seconds. Every request still uses a fresh ephemeral thread, so EDITH
+// costs seconds. Every request still uses a fresh ephemeral thread, so Wingman
 // history stays authoritative. The process is shared by every request of the
 // agent that runs at once (parallel subagents, the learning call), so a
 // cancelled or timed-out request terminates it only when no other request is

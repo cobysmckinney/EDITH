@@ -2,7 +2,7 @@
 //
 // A program started by its bare name ("powershell.exe") is searched for, and
 // on Windows the search begins in the current folder: a file of that name
-// planted in the folder EDITH was started in would run instead. These paths
+// planted in the folder Wingman was started in would run instead. These paths
 // come from %SystemRoot%, never from PATH or the working folder (as
 // src/update/curl.js does for curl.exe).
 import { win32 } from "node:path";

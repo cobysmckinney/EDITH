@@ -1,4 +1,4 @@
-// Path forms and protection (src/paths.js): 8.3 short names, protected EDITH
+// Path forms and protection (src/paths.js): 8.3 short names, protected Wingman
 // files reached through either form, and wildcard patterns.
 
 import test from "node:test";
@@ -44,7 +44,7 @@ test("canonicalPath expands Windows 8.3 short names, including for new files", {
   assert.equal(canonicalPath(join(short, "not-yet.txt")), canonicalPath(join(long, "not-yet.txt")));
 });
 
-test("protection checks match EDITH files through short and long path forms", { skip: !windows }, (t) => {
+test("protection checks match Wingman files through short and long path forms", { skip: !windows }, (t) => {
   mkdirSync(constants.SESSION_DIR, { recursive: true });
   writeFileSync(constants.CONFIG_PATH, "API_KEY=secret");
   const longHome = realpathSync.native(home);

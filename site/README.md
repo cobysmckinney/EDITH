@@ -1,6 +1,6 @@
 # agent.ascii.computer
 
-The EDITH website, its one-line installers and the release tree, all on one
+The Wingman website, its one-line installers and the release tree, all on one
 host:
 
 | URL | What | From |
@@ -21,17 +21,16 @@ update address is `https://agent.ascii.computer/content/`
 
 Copy `site/public/` to the web root and keep `content/` beside it (it is not
 in the repository; the release script fills it). The site is static: no
-server code, no third-party requests. The page itself is about 70 KB
-compressed (10 KB of HTML, CSS and script, and 60 KB for its three font
-files); the demo frame loads lazily and is about 170 KB compressed, most of
-it the app's own renderer.
+server code, no third-party requests. The page itself is about 10 KB
+compressed (HTML, CSS, script and the logo); the demo frame loads lazily and
+is about 170 KB compressed, most of it the app's own renderer.
 
-The page is drawn like Greek painted pottery: black glaze on orange clay on a
-light system, clay on a black ground on a dark one, with square corners,
-ruled cells and bands of ornament. It does not use the desktop app's palette;
-the colours are the custom properties at the top of `styles.css`. Headings
-are GFS Didot and text is GFS Neohellenic, both self-hosted in
-`site/public/fonts` under the Open Font License.
+The page uses the Wingman brand: solid white (black on a dark system), near-
+black (near-white) text, hairline rules and the system UI typeface, with no
+web fonts. The one colour is the soft gradient glow behind the demo frame and
+the install command; buttons are solid ink. The colours are the custom
+properties at the top of `styles.css`. The logo is `favicon.svg`, the
+small-size variant of `src/desktop/icons/wingman.svg`.
 
 A Caddy configuration with the headers the pages expect:
 
@@ -75,7 +74,7 @@ once with the one-line command).
    (`--upload ftp://agent.ascii.computer:2121/content/`, account
    `edith-release`; curl uploads over explicit FTPS only, `--ssl-reqd`). It writes `channels/stable.json`,
    which the installers need: until a channel manifest is published,
-   `install.ps1` and `install.sh` stop with "No EDITH release has been published".
+   `install.ps1` and `install.sh` stop with "No Wingman release has been published".
 
 ## Publishing from GitHub Actions
 
@@ -132,16 +131,16 @@ and creates the shortcuts. Options are environment variables:
 `EDITH_BIN_DIR`. `test/site.test.js` covers signatures, tampering, unsafe
 paths, expiry, channels and the dependencies archive.
 
-Run again where EDITH is installed, the same command updates that copy. The
+Run again where Wingman is installed, the same command updates that copy. The
 desktop app updates itself from Settings, Updates, but a copy used from the
 terminal (macOS, Linux) has no other way to get a new release. `install.mjs`
-never writes over the installed files, which a running EDITH may be using: it
+never writes over the installed files, which a running Wingman may be using: it
 stages the newer release in `versions/<commit>` with its dependencies (the
 set for its lockfile in `versions/modules`, shared with other releases), names
 it in `versions/active.json`, and removes releases that no channel and no
-running EDITH uses. The launcher starts it the next time EDITH starts. This
+running Wingman uses. The launcher starts it the next time Wingman starts. This
 is the layout of `src/update/versions.js` and what the app's updater does,
-repeated in `install.mjs` because that file runs without EDITH;
+repeated in `install.mjs` because that file runs without Wingman;
 `test/installer-update.test.js` runs the app's launcher and updater over the
 result so the two cannot drift apart unnoticed. It takes the updater's
 staging lock, downloads every file of the release (it does not copy unchanged

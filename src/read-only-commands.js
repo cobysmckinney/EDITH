@@ -25,7 +25,7 @@ import { parsePowerShell, formatParseErrors } from "./script-check.js";
 // The command as text
 
 // Commands that change nothing outside the running PowerShell although their
-// verb (or a verb EDITH does not otherwise trust) says they might.
+// verb (or a verb Wingman does not otherwise trust) says they might.
 // Decision: run_remote accepted the location and variable cmdlets, which
 // change_preview refused (they would "really run", in PowerShell itself);
 // change_preview accepted Out-Host, Out-Default, New-Guid and the Import
@@ -351,7 +351,7 @@ export async function powerShellReadOnlyProblem(command, { suffix = "The command
   if (textProblem) return textProblem;
   let parsed = null;
   try { parsed = await parse(command, { signal, ...READ_ONLY_PARSE }); } catch (error) { if (signal?.aborted) throw error; }
-  if (!parsed?.available) return `Refused: EDITH could not parse the command to confirm it is read-only. ${suffix}`;
+  if (!parsed?.available) return `Refused: Wingman could not parse the command to confirm it is read-only. ${suffix}`;
   if (!parsed.ok) return `Refused: the command has syntax errors (${formatParseErrors(parsed.errors).join("; ")}). ${suffix}`;
   const findings = classifyParsedCommands(parsed).findings;
   if (findings.length) return `Refused: the safety classifier flagged this command (${describeRisk(findings).join("; ")}). ${suffix}`;
@@ -412,7 +412,7 @@ export function bashReadOnlyProblem(command, suffix = "The command must be read-
     if (program === "env" && words.length > 1) blocked.push("env running a command");
     if (program === "sort" && /(^|\s)(-[a-zA-Z]*o|--output)/.test(rest)) blocked.push("sort --output");
     if (program === "sed") { const problem = sedProblem(rest); if (problem) blocked.push(problem); }
-    // -i inplace edits files; -f and --include run a program EDITH cannot see.
+    // -i inplace edits files; -f and --include run a program Wingman cannot see.
     if (program === "awk" && /system\s*\(|print\s*>|\|\s*getline|close\s*\(|(^|\s)-(i|f|l|E)(\s|$)|--(include|file|load|exec)\b/.test(rest)) blocked.push("awk with side effects");
     // "hostname NAME" renames the computer; "uniq IN OUT" writes OUT.
     if (program === "hostname" && words.slice(1).some((word) => !HOSTNAME_READ_FLAG.test(word))) blocked.push("hostname changes");

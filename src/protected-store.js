@@ -1,4 +1,4 @@
-// What EDITH's DPAPI-protected stores share: a powershell.exe child that is
+// What Wingman's DPAPI-protected stores share: a powershell.exe child that is
 // handed its secret on stdin (never on a command line or in the environment)
 // and the ACL that restricts a file or folder to the current Windows user.
 //

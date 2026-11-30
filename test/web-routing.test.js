@@ -1,4 +1,4 @@
-// Web work that needs a sign-in or interaction goes to EDITH's own browser
+// Web work that needs a sign-in or interaction goes to Wingman's own browser
 // where the process has one (the desktop app) and to the computer tool
 // elsewhere. These tests run in plain Node, where there is no browser
 // feature, so the browser route is declared by hand where a test needs it.
@@ -52,7 +52,7 @@ test("the route is the computer tool until a feature declares its own, and only 
   assert.equal(hasOwnBrowser(), false);
   withOwnBrowser(() => {
     assert.equal(interactiveWebRoute().tool, "browser");
-    assert.match(interactiveWebRoute().label, /EDITH's own browser/);
+    assert.match(interactiveWebRoute().label, /Wingman's own browser/);
     assert.equal(hasOwnBrowser(), true);
     // A subagent whose tools do not include the browser is told about the computer tool.
     assert.equal(interactiveWebRoute((name) => name === "computer").tool, "computer");
@@ -73,8 +73,8 @@ test("the always-sent instructions name the computer tool in the terminal and th
   assert.match(terminal, /its browser operations for logged-in pages/);
 
   const desktop = withOwnBrowser(() => buildRuntimeContext("native", "", true, [], withBrowserTool));
-  assert.match(desktop, /much faster than the browser tool \(EDITH's own browser\), which is for logged-in sites and interaction/);
-  assert.match(desktop, /websites go to the browser tool \(EDITH's own browser\), not to the user's browser/);
+  assert.match(desktop, /much faster than the browser tool \(Wingman's own browser\), which is for logged-in sites and interaction/);
+  assert.match(desktop, /websites go to the browser tool \(Wingman's own browser\), not to the user's browser/);
   assert.doesNotMatch(desktop, /computer tool, which is for logged-in sites/);
   assert.doesNotMatch(desktop, /its browser operations for logged-in pages/);
 
@@ -88,13 +88,13 @@ test("web_fetch's description and its private-address refusal name the same tool
   assert.match(description(webToolDefinitions()), /Use the computer tool instead for pages behind a login/);
   assert.match(privateTargetNote(), /run_shell or the computer tool/);
   withOwnBrowser(() => {
-    assert.match(description(webToolDefinitions()), /Use the browser tool \(EDITH's own browser\) instead for pages behind a login/);
+    assert.match(description(webToolDefinitions()), /Use the browser tool \(Wingman's own browser\) instead for pages behind a login/);
     assert.doesNotMatch(description(webToolDefinitions()), /computer tool/);
     assert.match(privateTargetNote(), /run_shell or the browser tool/);
   });
 });
 
-test("with EDITH's own browser, web cues load the browser tools and only desktop cues select the computer-use skill", () => {
+test("with Wingman's own browser, web cues load the browser tools and only desktop cues select the computer-use skill", () => {
   const skills = readBuiltInSkills();
   const computerSelected = (request, options) => skillsForTask(skills, request, options).find((skill) => skill.name === "computer-use").selected;
 
@@ -146,17 +146,17 @@ test("the request sends the computer-use summary, not its full text, for a websi
   assert.doesNotMatch(text(desktop), full);
 });
 
-test("the computer-use skill is described without websites where EDITH has its own browser", () => {
+test("the computer-use skill is described without websites where Wingman has its own browser", () => {
   const description = (skills) => skills.find((skill) => skill.name === "computer-use").description;
   assert.match(description(readBuiltInSkills()), /logged-in browser pages/);
   assert.match(description(readBuiltInSkills({ ownBrowser: true })), /Websites go to the browser tool/);
   assert.equal(withOwnBrowser(() => description(readBuiltInSkills())), description(readBuiltInSkills({ ownBrowser: true })));
 });
 
-test("the built-in inbox and data-entry skills send web work to EDITH's browser first", () => {
+test("the built-in inbox and data-entry skills send web work to Wingman's browser first", () => {
   const content = (name) => readBuiltInSkills().find((skill) => skill.name === name).content;
   for (const name of ["inbox-triage", "data-entry", "browser-research"]) {
-    assert.match(content(name), /EDITH's own browser/, name);
+    assert.match(content(name), /Wingman's own browser/, name);
   }
   assert.match(content("inbox-triage"), /for web mail[^.]*use browser/);
   assert.match(content("inbox-triage"), /computer tool only for a desktop mail client/);
@@ -174,7 +174,7 @@ test("web_fetch hints at the interactive route for a page drawn by scripts", asy
   });
   await withFetch(async () => html(shell), async () => {
     const result = await withOwnBrowserAsync(() => fetchPage("https://app.example.test/"));
-    assert.match(result.hint, /Open it with the browser tool \(EDITH's own browser\)/);
+    assert.match(result.hint, /Open it with the browser tool \(Wingman's own browser\)/);
   });
 });
 

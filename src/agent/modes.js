@@ -117,7 +117,7 @@ export function installModes(ctx) {
       return { action: "plan_not_approved", note: "The user did not approve the plan. Stop here and wait for their feedback; stay in plan mode." };
     }
     setApprovalMode("auto");
-    ui.message("SYSTEM", "Plan approved. Switched to auto mode; EDITH is carrying it out.");
+    ui.message("SYSTEM", "Plan approved. Switched to auto mode; Wingman is carrying it out.");
     return { action: "plan_approved", mode: "auto",
       note: "The user approved the plan and the chat is now in auto mode. Carry it out now, step by step, keeping update_plan current." };
   }

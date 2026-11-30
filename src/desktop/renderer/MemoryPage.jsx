@@ -35,11 +35,11 @@ function MemoryEditor({ memory, onSave, onCancel }) {
       {!editing && <Field label="Short name" hint="Optional. Lowercase words joined by dashes; made from the summary if left empty.">
         <input value={fields.name} onChange={event => change('name', event.target.value)} maxLength={64} placeholder="prefers-short-replies" />
       </Field>}
-      <div className="wide"><Field label="Details" hint="What EDITH should know, with enough context to be useful months from now. No passwords or keys.">
+      <div className="wide"><Field label="Details" hint="What Wingman should know, with enough context to be useful months from now. No passwords or keys.">
         <textarea rows={5} value={fields.content} onChange={event => change('content', event.target.value)} maxLength={8000} required />
       </Field></div>
     </div>
-    {editing && memory.provenance === 'inferred' && <p className="page-note">EDITH inferred this memory. Saving your edit marks it as something you told EDITH.</p>}
+    {editing && memory.provenance === 'inferred' && <p className="page-note">Wingman inferred this memory. Saving your edit marks it as something you told Wingman.</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="editor-actions">
       <button type="button" className="outline-button" onClick={onCancel}>Cancel</button>
@@ -76,7 +76,7 @@ function MemoryRow({ memory, memories, focused, onEdit, onDelete, onOpenSession 
   </ExpandableRow>;
 }
 
-// A memory EDITH proposes while learning is set to "suggest": nothing is saved until approved.
+// A memory Wingman proposes while learning is set to "suggest": nothing is saved until approved.
 function SuggestedMemory({ item, onDecide }) {
   return <ExpandableRow meta={whenLabel(item.createdAt)}
     title={<><span>{item.title || item.name}</span><span className="tag tag-brass">Suggested</span></>}
@@ -111,7 +111,7 @@ export function MemoryPage({ refresh, focus, onError, onChanged, onOpenSession }
     onEdit={setEditing} onDelete={remove} onOpenSession={onOpenSession} />;
 
   return <main className="page" aria-label="Memory">
-    <PageHeader title="Memory" description="What EDITH knows about you across conversations. It sees these summaries before every reply and reads the details when they matter.">
+    <PageHeader title="Memory" description="What Wingman knows about you across conversations. It sees these summaries before every reply and reads the details when they matter.">
       <button className="primary-button" onClick={() => setEditing({})}><Icon name="plus" size={16} /> Add memory</button>
     </PageHeader>
     {editing && <MemoryEditor key={editing.name ?? 'new'} memory={editing.name ? editing : null} onSave={save} onCancel={() => setEditing(null)} />}
@@ -130,7 +130,7 @@ export function MemoryPage({ refresh, focus, onError, onChanged, onOpenSession }
     {data && (current.length
       ? <div className="rows">{current.map(rowFor)}</div>
       : !replaced.length && <Empty title={data.length ? 'Nothing matches' : 'Nothing remembered yet'}>
-          {data.length ? 'Try another search or kind.' : 'Say "remember that…" in a conversation, or add a memory here. EDITH also saves lasting preferences it learns along the way.'}
+          {data.length ? 'Try another search or kind.' : 'Say "remember that…" in a conversation, or add a memory here. Wingman also saves lasting preferences it learns along the way.'}
         </Empty>)}
     {replaced.length > 0 && <details className="archived-skills" open={replaced.some(memory => focusedNonce(memory.name)) || undefined}>
       <summary>Replaced by a newer memory ({replaced.length})</summary>

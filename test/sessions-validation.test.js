@@ -270,8 +270,8 @@ test("History's budget removes the oldest conversations that may go; kept, live 
   for (let index = 0; index < 14; index++) assert.equal(left.has(`recovery-inactive-${index}`), index >= 8, `recovery-inactive-${index}`);
   for (const id of [manual.id, live.id, "recovery-unknown", "recovery-kept"]) assert.ok(left.has(id), `${id} stays`);
   assert.throws(() => sessions.deleteSession("recovery-unknown"), /unknown ownership/);
-  assert.throws(() => sessions.saveRecovery(state(), live.id, "different-owner"), /running EDITH/);
-  assert.throws(() => sessions.deleteSession(live.id, "different-owner"), /running EDITH/);
+  assert.throws(() => sessions.saveRecovery(state(), live.id, "different-owner"), /running Wingman/);
+  assert.throws(() => sessions.deleteSession(live.id, "different-owner"), /running Wingman/);
   // Within the budget nothing goes: the default is generous.
   sessions.releaseRecovery(live.id, "other-owner");
   assert.equal(sessions.loadSession(live.id).owner, null);
@@ -349,7 +349,7 @@ test("a conversation keeps the name it was given and its Keep, and only records 
   assert.equal(group.kept, true);
   assert.equal(group.title, "Q3 vendor review");
   assert.ok(group.bytes > 0);
-  // A record a running EDITH holds is left to it.
+  // A record a running Wingman holds is left to it.
   sessions.saveRecovery({ ...state(), conversationId }, "recovery-held", "someone-else");
   assert.deepEqual(sessions.updateSavedConversation(["recovery-held"], { kept: true }), { updated: 0, held: 1 });
   // The name and Keep go with the conversation when it is resumed elsewhere.

@@ -15,8 +15,8 @@
 // PowerShell (see changes-powershell.js).
 //
 // Where the PowerShell runs (runnerFor):
-// - host "localhost": EDITH's own process. When the change needs admin and
-//   EDITH is not elevated, the change_* call runs in the chat's elevated
+// - host "localhost": Wingman's own process. When the change needs admin and
+//   Wingman is not elevated, the change_* call runs in the chat's elevated
 //   session (src/elevation.js runElevated, owner = the handler context) --
 //   only for calls the user approved as "Runs as Administrator": change_apply
 //   and change_rollback always ask, and change_snapshot/preview/verify ask
@@ -77,7 +77,7 @@ export function changesDir() { return join(CONFIG_DIR, "changes"); }
 //     -> { stdout, files?, skipped? } | { error, outcome_unknown?, not_executed? }
 //   runScript({ script, scriptPath, logPath, timeoutMs, signal })
 //     -> runScriptProcess-shaped { exit_code, output_head, output_tail, bytes, error?, ... }
-// The local runner runs as EDITH's own user; the others are chosen per call
+// The local runner runs as Wingman's own user; the others are chosen per call
 // from the handler context (runnerFor).
 
 const localRunner = {
@@ -88,7 +88,7 @@ const localRunner = {
 let elevationOverride = null;
 let elevationCache;
 
-// Tests may answer the "is EDITH itself elevated" question.
+// Tests may answer the "is Wingman itself elevated" question.
 export function setElevationProbe(probe) { elevationOverride = probe ?? null; elevationCache = undefined; }
 
 export async function isElevated(signal) {
@@ -196,7 +196,7 @@ function remoteRunner(host, context = {}) {
 const elevationApproved = new WeakSet();
 
 // The runner for one change_* call: the record's remote host, else the
-// chat's elevated session when the change needs admin, EDITH is not
+// chat's elevated session when the change needs admin, Wingman is not
 // elevated and the user approved this call to run elevated, else local.
 async function runnerFor(record, { signal, args, context } = {}) {
   if (isRemoteRecord(record)) return { runner: remoteRunner(winRmTarget(record.host), context), elevated: null, via: "remote" };
@@ -220,8 +220,8 @@ async function ensureRunner(runner, signal) {
 function needsAdminError(record) {
   const targets = record.targets.filter((target) => target.needs_admin).map((target) => target.label);
   return {
-    error: `${record.id} needs administrator rights (${targets.join("; ")}), and EDITH is not running elevated. Nothing was changed. `
-      + "Call it again through the agent so the user can approve running it as Administrator (UAC), or restart EDITH as administrator.",
+    error: `${record.id} needs administrator rights (${targets.join("; ")}), and Wingman is not running elevated. Nothing was changed. `
+      + "Call it again through the agent so the user can approve running it as Administrator (UAC), or restart Wingman as administrator.",
     needs_admin: true, not_executed: true,
   };
 }
@@ -622,7 +622,7 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
   const remoteHost = isRemoteRecord(record) ? getHost(record.host) : null;
   const elevated = remoteHost ? null : await isElevated(signal);
   const warnings = [];
-  if (record.requires_admin && elevated === false) warnings.push("This change needs administrator rights and EDITH is not elevated: change_apply and change_rollback will ask the user to run it as Administrator in this chat's elevated session (Windows shows one UAC prompt), and snapshots, preview and verify ask before running elevated.");
+  if (record.requires_admin && elevated === false) warnings.push("This change needs administrator rights and Wingman is not elevated: change_apply and change_rollback will ask the user to run it as Administrator in this chat's elevated session (Windows shows one UAC prompt), and snapshots, preview and verify ask before running elevated.");
   if (remoteHost?.read_only) warnings.push(`${remoteHost.name} is marked read-only: change_apply and change_rollback will be refused there.`);
   if (remoteHost && plan.timeout_seconds * 1000 > MAX_SHELL_TIMEOUT_MS) warnings.push(`Remote scripts are limited to ${MAX_SHELL_TIMEOUT_MS / 1000} s.`);
   return {
@@ -960,16 +960,16 @@ function readOnlyCommandReason(item) {
 export function classifyPreviewCommand(item) {
   const name = String(item.name ?? "");
   switch (item.kind) {
-    case "dynamic": return { blocking: true, reason: "the command name is computed at run time, so EDITH cannot tell whether it honors -WhatIf" };
+    case "dynamic": return { blocking: true, reason: "the command name is computed at run time, so Wingman cannot tell whether it honors -WhatIf" };
     // Decision: a command this machine does not have (repadmin without the
     // RSAT tools, a module installed only on the host) gets the read-only
     // verdict by its name, as run_remote gives it; anything else blocks.
     case "unknown": return readOnlyCommandReason(item)
-      ? { blocking: true, reason: `"${name}" was not found on this machine, so EDITH cannot tell whether it honors -WhatIf` }
+      ? { blocking: true, reason: `"${name}" was not found on this machine, so Wingman cannot tell whether it honors -WhatIf` }
       : { blocking: false, reason: "not found on this machine, but read-only by its name" };
     case "script-function": return { blocking: false, reason: "function defined in the script (its body is checked too)" };
     case "whatif_override": return { blocking: true, reason: "sets -WhatIf or $WhatIfPreference itself, which could switch the dry run off" };
-    case "truncated": return { blocking: true, reason: "the script has more parts than EDITH can check" };
+    case "truncated": return { blocking: true, reason: "the script has more parts than Wingman can check" };
     case "redirect": return redirectionProblem(item)
       ? { blocking: true, reason: "output redirection writes a file even under -WhatIf" }
       : { blocking: false, reason: "redirection to $null writes nothing" };
@@ -1105,7 +1105,7 @@ export async function applyChange(args = {}, context = {}) {
     const missing = beforeSnapshotGaps(record);
     if (missing.length && !record.scripts.rollback) {
       return {
-        error: `The before snapshot is incomplete (${missing.join("; ")}), so EDITH could not roll this change back. Nothing was applied.`
+        error: `The before snapshot is incomplete (${missing.join("; ")}), so Wingman could not roll this change back. Nothing was applied.`
           + (record.status === "planned" ? ` Take it again with change_snapshot {"id":"${record.id}","phase":"before"}.` : ""),
         not_executed: true,
       };
@@ -1405,7 +1405,7 @@ export async function changeLog(args = {}) {
 // Approval: text for change_apply / change_rollback (always asked) and the
 // approval-time assessment of every change_* call that runs PowerShell.
 
-const ELEVATION_REASON = "runs as Administrator in this chat's elevated PowerShell session (EDITH is not elevated); Windows shows a UAC prompt if that session is not open yet";
+const ELEVATION_REASON = "runs as Administrator in this chat's elevated PowerShell session (Wingman is not elevated); Windows shows a UAC prompt if that session is not open yet";
 const ELEVATION_FINDING = { category: "privilege", label: "Runs as Administrator", reason: `This change needs administrator rights: it ${ELEVATION_REASON}.` };
 
 function indent(block) { return block.split(/\r?\n/).map((line) => `    ${line}`).join("\n"); }
@@ -1424,7 +1424,7 @@ function hostLine(record, place) {
 }
 
 function placeLines(place) {
-  if (place.elevate) return ["Runs as Administrator: EDITH is not elevated, so the scripts run in this chat's elevated PowerShell session.", "Windows shows a UAC prompt if that session is not open yet."];
+  if (place.elevate) return ["Runs as Administrator: Wingman is not elevated, so the scripts run in this chat's elevated PowerShell session.", "Windows shows a UAC prompt if that session is not open yet."];
   if (place.host) return [`Runs on ${place.host.name} through this chat's PowerShell remoting session; snapshots are copied back to this machine.`];
   return [];
 }
@@ -1477,7 +1477,7 @@ async function localScriptFindings(script, signal) {
 function unattendedScriptRefusal(name, record, findings) {
   return {
     error: `Not executed: the PowerShell that ${name} would run for ${record.id} was flagged as risky (${findings.map((finding) => finding.label).join("; ")}), `
-      + "and this unattended run has no one to approve it. Do not retry or work around it. Tell the user so they can run it in an interactive EDITH chat.",
+      + "and this unattended run has no one to approve it. Do not retry or work around it. Tell the user so they can run it in an interactive Wingman chat.",
     denied: true, not_executed: true,
   };
 }
@@ -1487,7 +1487,7 @@ function unattendedScriptRefusal(name, record, findings) {
 // - local change: the scripts that snapshot, preview and verify run
 //   (scriptsRunBy) get run_shell's risk check. Findings make the call ask,
 //   whatever CONFIRM_TOOLS says, and refuse it in an unattended run.
-// - local change that needs admin while EDITH is not elevated (interactive
+// - local change that needs admin while Wingman is not elevated (interactive
 //   runs only): marks this call as approved to run elevated and returns
 //   elevated: true; snapshot/preview/verify are made to ask (policy), since
 //   they would otherwise run as Administrator without a prompt. Simple and
@@ -1538,7 +1538,7 @@ function scriptLines(scripts, count = SCRIPT_LINES_SHOWN) {
 
 const CALL_PURPOSE = {
   change_snapshot: (args) => `Snapshot (${text(args.phase) || "?"}): reads the state of every target into the change record.`,
-  change_preview: () => "Preview: a dry run of the apply script. EDITH first refuses it if a part would really run under -WhatIf.",
+  change_preview: () => "Preview: a dry run of the apply script. Wingman first refuses it if a part would really run under -WhatIf.",
   change_verify: () => "Verify: runs the verify script and records whether the desired state holds.",
 };
 
@@ -1554,7 +1554,7 @@ export async function scriptApprovalDetail(name, args = {}) {
     hostLine(record, place), ...placeLines(place), "",
     `${record.id}: ${record.title}`, `Status: ${record.status}`, CALL_PURPOSE[name]?.(args) ?? name,
     "Targets:", ...record.targets.map((target) => `  - ${target.label}${target.needs_admin ? " (admin)" : ""}`),
-    ...(scripts.length ? scriptLines(scripts) : ["", "Runs only EDITH's own read-only programs for these targets."]),
+    ...(scripts.length ? scriptLines(scripts) : ["", "Runs only Wingman's own read-only programs for these targets."]),
   ];
   return { approval_text: lines.join("\n") };
 }

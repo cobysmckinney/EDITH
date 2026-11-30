@@ -16,7 +16,7 @@ export function imageMessageForComputerResult(action, result) {
     const mime = inspectImage(bytes)?.mime;
     if (!mime || result.image?.mime_type && result.image.mime_type !== mime) return null;
     return { role: "user", content: [
-      { type: "text", text: "EDITH screenshot from the preceding computer result. Inspect this image for the current task; its file path remains in the tool result." },
+      { type: "text", text: "Wingman screenshot from the preceding computer result. Inspect this image for the current task; its file path remains in the tool result." },
       { type: "image_url", image_url: { url: `data:${mime};base64,${bytes.toString("base64")}`, detail: "high" } },
     ] };
   } catch { return null; }

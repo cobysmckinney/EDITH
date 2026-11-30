@@ -1,6 +1,6 @@
-// Subagent profiles: who EDITH can delegate to. A profile names a role, its
+// Subagent profiles: who Wingman can delegate to. A profile names a role, its
 // instructions, which tools it gets, whether it may change anything, and its
-// budget. Three ship with EDITH; users add their own as Markdown files in
+// budget. Three ship with Wingman; users add their own as Markdown files in
 // ~/.edith/subagents (see parseSubagentFile). The engine that runs them is
 // src/agent/subagents.js; this module is pure data and parsing.
 //
@@ -52,12 +52,12 @@ export const BUILT_IN_SUBAGENTS = Object.freeze([
   },
   {
     name: "worker",
-    description: "Carries out a self-contained task end to end with EDITH's tools (files, shell, browser and desktop). Can make changes; every change goes through the user's usual approvals.",
+    description: "Carries out a self-contained task end to end with Wingman's tools (files, shell, browser and desktop). Can make changes; every change goes through the user's usual approvals.",
     instructions:
       "Carry out the delegated task end to end: act, then check the result of each change before moving on. " +
       "Stay strictly inside the task's scope. If the task needs a decision only the user can make, or an " +
       "approval was denied, stop and report it as a gap instead of guessing or working around it. Your report " +
-      "must say what you changed and what you verified; EDITH also receives the host's own record of your changes.",
+      "must say what you changed and what you verified; Wingman also receives the host's own record of your changes.",
     tools: "all", readOnly: false, maxRounds: 30, maxToolCalls: 100,
   },
 ].map((profile) => Object.freeze({ ...profile, builtIn: true })));
@@ -95,7 +95,7 @@ const KNOWN_FIELDS = new Set(["description", "tools", "access", "model", "max_ro
 
 // A user profile from ~/.edith/subagents/<name>.md:
 //   ---
-//   description: Drafts replies to customer emails   (required, shown to EDITH)
+//   description: Drafts replies to customer emails   (required, shown to Wingman)
 //   tools: read-only | all | web_search, read_file   (default read-only)
 //   access: read-only | act                          (default: read-only unless
 //                                                     a listed tool can change things)

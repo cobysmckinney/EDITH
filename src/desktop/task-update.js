@@ -19,7 +19,7 @@ export function combineFollowUps(pending, taskId, text) {
   if (pending?.status !== 'received' || pending.taskId !== taskId || typeof pending.text !== 'string' || !pending.text.trim()) return text;
   const combined = `${pending.text.trim()}\n\n${text}`;
   if (combined.length > MAX_FOLLOW_UP_CHARS) {
-    throw new Error('Your unread follow-ups are too long to send together. Wait until EDITH has read the earlier one, then send this one.');
+    throw new Error('Your unread follow-ups are too long to send together. Wait until Wingman has read the earlier one, then send this one.');
   }
   return combined;
 }
