@@ -27,22 +27,35 @@ export function linkDestination(href) {
 // names ("notes.md", "Node.js") are left out, so those stay ordinary text.
 const BARE_SITE = /^(?:[a-z0-9-]+\.)+(?:com|org|net|gov|edu|io|co|ai|app|dev|uk|us|ca|de|fr|au)(?::\d+)?(?:[/?#]|$)/i;
 
-// The site a link's text names ("accounts.example.com" for the text
-// "https://accounts.example.com/login"), or '' when the text is not an address.
-export function siteNamedBy(label) {
-  const text = String(label).trim();
-  if (/\s/.test(text)) return '';
+// The site one word of a link's text names, or '' when the word is not an
+// address. Punctuation and emphasis around it ("paypal.com.", "**paypal.com**",
+// "(www.paypal.com)") do not hide the address.
+function siteOfWord(word) {
+  let end = word.length;
+  while (end > 0 && !/[a-z0-9/]/i.test(word[end - 1])) end--;
+  const text = word.slice(0, end).replace(/^[^a-z0-9]+/i, '');
   if (/^https?:\/\//i.test(text)) return siteOf(text);
   return /^www\./i.test(text) || BARE_SITE.test(text) ? siteOf(`https://${text}`) : '';
 }
 
-// Whether a link's text names one site while the link opens another. A page
-// under the named site ("example.com" opening docs.example.com) is that site.
+// Every site a link's text names, in order, anywhere in the text
+// ("Log in at paypal.com" names paypal.com).
+export function sitesNamedBy(label) {
+  return String(label).split(/\s+/).map(siteOfWord).filter(Boolean);
+}
+
+// The first site a link's text names ("accounts.example.com" for the text
+// "https://accounts.example.com/login"), or '' when it names none.
+export function siteNamedBy(label) {
+  return sitesNamedBy(label)[0] ?? '';
+}
+
+// Whether a link's text names a site other than the one the link opens. A
+// page under the named site ("example.com" opening docs.example.com) is that
+// site.
 export function namesAnotherSite(label, href) {
-  const named = siteNamedBy(label);
-  if (!named) return false;
   const site = siteOf(href);
-  return site !== named && !site.endsWith(`.${named}`);
+  return sitesNamedBy(label).some((named) => site !== named && !site.endsWith(`.${named}`));
 }
 
 function anchor(text, href) {

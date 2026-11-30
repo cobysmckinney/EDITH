@@ -111,10 +111,22 @@ test("link text that names the site it opens, or no site at all, is an ordinary 
     ["notes.md", "https://git.example/project/notes.md"],
     ["Node.js", "https://nodejs.example/"],
     ["v1.2", "https://example.com/releases/1.2"],
-    ["Ask example.com about it", "https://other.example/"],
+    ["Log in at paypal.com.", "https://www.paypal.com/signin"],
+    ["e.g. the docs", "https://example.com/docs"],
   ]) assert.equal(namesAnotherSite(label, href), false, `${label} -> ${href}`);
   assert.equal(siteNamedBy("https://Accounts.Example.com/login"), "accounts.example.com");
   assert.equal(siteNamedBy("plain words"), "");
+});
+
+test("an address in link text is found through punctuation, emphasis and other words (#400)", () => {
+  for (const label of [
+    "paypal.com.", "paypal.com,", "paypal.com!", "(paypal.com)", "**paypal.com**", "_www.paypal.com_",
+    "Log in at paypal.com", "Ask paypal.com about it", "Sign in: https://paypal.com/login.",
+  ]) assert.equal(namesAnotherSite(label, "https://evil.example/"), true, label);
+  assert.equal(namesAnotherSite("paypal.com or evil.example", "https://evil.example/"), true, "any other site named counts");
+  assert.equal(siteNamedBy("Log in at **PayPal.com**!"), "paypal.com");
+  assert.equal(fullRender("[Log in at paypal.com.](https://evil.example/)"),
+    '<div><p>Log in at paypal.com. (<a href="https://evil.example/" rel="noopener noreferrer" title="Opens evil.example">https://evil.example/</a>)</p></div>');
 });
 
 // --- Chat store ---------------------------------------------------------------
