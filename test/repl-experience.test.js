@@ -2,7 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
-import { createReplUI, editorCommand } from "../src/repl.js";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createReplUI, editorCommand, editorSpawn } from "../src/repl.js";
 import { completeCommand, compactLine, describeTool, COMMAND_DETAILS } from "../src/repl-style.js";
 import { readBuiltInSkills, skillsForTask, skillsForConversation } from "../src/built-in-skills.js";
 import { buildSkillsPromptContext } from "../src/extensions.js";
@@ -387,6 +391,28 @@ test("the AGENTS.md editor honors EDITOR arguments and a platform-appropriate fa
   assert.deepEqual(editorCommand({}, "linux"), { command: "vi", args: [] });
   assert.deepEqual(editorCommand({ EDITOR: "  " }, "darwin"), { command: "vi", args: [] });
   assert.deepEqual(editorCommand({}, "win32"), { command: "notepad", args: [] });
+});
+
+test("a .cmd editor on Windows runs through cmd.exe with every word quoted", () => {
+  const bin = mkdtempSync(join(tmpdir(), "edith editor "));
+  try {
+    writeFileSync(join(bin, "code.cmd"), "@echo edited> %2\r\n");
+    const env = { PATH: bin, PATHEXT: ".exe;.cmd", ComSpec: "C:\\Windows\\system32\\cmd.exe" };
+    const target = join(bin, "notes & more.md");
+    const launch = editorSpawn("code", ["--wait", target], "win32", env);
+    assert.equal(launch.file, env.ComSpec);
+    assert.deepEqual(launch.args, ["/d", "/v:off", "/s", "/c", `""${join(bin, "code.cmd")}" "--wait" "${target}""`]);
+    assert.equal(launch.options.windowsVerbatimArguments, true);
+    assert.throws(() => editorSpawn("code", ["%PATH%.md"], "win32", env), /safely/, "a % word is refused, not expanded");
+    assert.throws(() => editorSpawn("code", ['a" & calc & "'], "win32", env), /safely/);
+    assert.deepEqual(editorSpawn("code", ["x.md"], "linux", env), { file: "code", args: ["x.md"], options: {} });
+    assert.deepEqual(editorSpawn("notepad", ["x.md"], "win32", env), { file: "notepad", args: ["x.md"], options: {} }, "an .exe is started directly");
+    if (process.platform === "win32") {
+      const result = spawnSync(launch.file, launch.args, { ...launch.options, stdio: "ignore" });
+      assert.equal(result.status, 0);
+      assert.equal(readFileSync(target, "utf8").trim(), "edited", "the editor got the path with its & intact");
+    }
+  } finally { rmSync(bin, { recursive: true, force: true }); }
 });
 
 test("terminal replies and their live preview drop bare control characters", () => {

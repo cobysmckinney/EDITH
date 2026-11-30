@@ -81,6 +81,24 @@ test('the Linux menu entry carries the Electron the installer was given', { skip
   assert.match(entry({ EDITH_ELECTRON_PATH: '' }), /^Exec=".*node.*" ".*src\/main\.js" desktop$/m);
 });
 
+// What a launcher reads from Exec: first the string escapes of every value
+// (\\ \s \n \t \r), then the Exec quoting of one quoted argument.
+function readExecArgument(written) {
+  const string = written.replace(/\\(.)/g, (_, c) => ({ s: ' ', n: '\n', t: '\t', r: '\r' })[c] ?? c);
+  assert.match(string, /^"(?:[^"`$\\]|\\["`$\\])*"$/, `a valid quoted argument: ${string}`);
+  return string.slice(1, -1).replace(/\\(.)/g, '$1').replaceAll('%%', '%');
+}
+
+test('Exec quoting survives the Desktop Entry string escapes', { skip: !bash }, () => {
+  const source = readFileSync(script, 'utf8').replace(/\r\n/g, '\n');
+  const quote = source.match(/^desktop_quote\(\) \{\n[\s\S]*?\n\}\n/m)[0];
+  for (const value of ['/opt/plain/node', 'C:\\Users\\me\\node', '/home/a "b"/`c`/$HOME/100%/x\\y', '\\\\server\\share']) {
+    const result = spawnSync('bash', ['-c', `${quote}\ndesktop_quote "$1"`, 'bash', value], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readExecArgument(result.stdout), value);
+  }
+});
+
 test('installer rejects unknown options without creating anything', { skip: !supported }, (t) => {
   const root = mkdtempSync(join(tmpdir(), 'edith-shortcut-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
