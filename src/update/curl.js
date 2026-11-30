@@ -16,7 +16,8 @@ export function findCurl({ env = process.env, platform = process.platform, exist
 }
 
 // Arguments for one download to `output`. HTTPS may only redirect to HTTPS.
-export function curlArgs(url, output, { maxBytes = Infinity, platform = process.platform } = {}) {
+// resume: continue from the end of what `output` already holds.
+export function curlArgs(url, output, { maxBytes = Infinity, platform = process.platform, resume = false } = {}) {
   const secure = new URL(url).protocol === "https:";
   return [
     "--fail", "--silent", "--show-error", "--location", "--max-redirs", "5",
@@ -26,8 +27,31 @@ export function curlArgs(url, output, { maxBytes = Infinity, platform = process.
     // Networks that inspect HTTPS often break Windows' revocation check.
     ...(platform === "win32" ? ["--ssl-revoke-best-effort"] : []),
     ...(Number.isFinite(maxBytes) ? ["--max-filesize", String(maxBytes)] : []),
+    ...(resume ? ["--continue-at", "-"] : []),
     "--output", output, url,
   ];
+}
+
+// A connection that dropped or stalled part way (7 could not connect, 18
+// transfer cut short, 28 stalled, 52 empty reply, 55/56 send/receive failed
+// (connection reset), 16/92 HTTP/2 framing): the download continues from
+// where it stopped, a few times, after a short wait. 33: the server would not
+// continue part way, so that attempt starts the file again.
+const INTERRUPTED = new Set([7, 16, 18, 28, 52, 55, 56, 92]);
+const RANGE_REFUSED = 33;
+export const CURL_ATTEMPTS = 5;
+const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
+
+const sizeOf = (path) => { try { return statSync(path).size; } catch { return 0; } };
+
+function waitBeforeRetry(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const done = () => { signal?.removeEventListener("abort", stop); resolve(); };
+    const timer = setTimeout(done, ms);
+    const stop = () => { clearTimeout(timer); reject(signal.reason); };
+    signal?.addEventListener("abort", stop, { once: true });
+  });
 }
 
 // On an FTP server curl exits with 78 for a file that is not there and with 9
@@ -51,11 +75,36 @@ export function curlError(url, code, stderr) {
 }
 
 // Downloads url to path. onProgress({ received }) is called as it grows.
-export function curlDownload(url, path, { curl = findCurl(), maxBytes, signal, onProgress = () => {}, run = spawn, platform = process.platform } = {}) {
-  if (!curl) return Promise.reject(new Error("curl.exe was not found in Windows' System32 folder."));
+// A transfer that is interrupted continues where it stopped (INTERRUPTED);
+// the caller still checks the whole file's size and SHA-256.
+export async function curlDownload(url, path, { curl = findCurl(), maxBytes, signal, onProgress = () => {}, run = spawn, platform = process.platform,
+  attempts = CURL_ATTEMPTS, delays = RETRY_DELAYS_MS } = {}) {
+  if (!curl) throw new Error("curl.exe was not found in Windows' System32 folder.");
+  rmSync(path, { force: true });
+  let resume = false;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await curlTransfer(url, path, { curl, maxBytes, signal, onProgress, run, platform, resume });
+    } catch (error) {
+      const retryable = INTERRUPTED.has(error.curlCode) || error.curlCode === RANGE_REFUSED;
+      if (signal?.aborted || attempt >= attempts || !retryable) throw error;
+      // Already complete (the connection dropped as it closed): the caller's checksum decides.
+      if (error.curlCode !== RANGE_REFUSED && Number.isFinite(maxBytes) && sizeOf(path) === maxBytes) {
+        onProgress({ received: maxBytes });
+        return { size: maxBytes };
+      }
+      resume = error.curlCode !== RANGE_REFUSED && sizeOf(path) > 0;
+      if (!resume) rmSync(path, { force: true });
+      await waitBeforeRetry(delays[Math.min(attempt - 1, delays.length - 1)] ?? 0, signal);
+    }
+  }
+}
+
+// One run of curl, writing to (or with resume, appending to) path.
+function curlTransfer(url, path, { curl, maxBytes, signal, onProgress, run, platform, resume }) {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
-    const child = run(curl, curlArgs(url, path, { maxBytes, platform }), { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    const child = run(curl, curlArgs(url, path, { maxBytes, platform, resume }), { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
     child.stderr?.setEncoding("utf8");
     child.stderr?.on("data", (text) => { if (stderr.length < 4000) stderr += text; });
@@ -71,7 +120,7 @@ export function curlDownload(url, path, { curl = findCurl(), maxBytes, signal, o
       catch (failure) { reject(failure); }
     };
     child.once("error", (error) => finish(new Error(`Could not run curl: ${error.message}`)));
-    child.once("close", (code) => finish(code === 0 ? null : curlError(url, code, stderr)));
+    child.once("close", (code) => finish(code === 0 ? null : Object.assign(curlError(url, code, stderr), { curlCode: code })));
   });
 }
 

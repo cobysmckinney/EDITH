@@ -137,3 +137,42 @@ test("a release downloaded with curl is checked against the signed size and SHA-
     /did not match its signed checksum/);
   assert.equal(existsSync(join(directory, "tampered.zip")) || existsSync(join(directory, "tampered.zip.part")), false);
 });
+
+// Serves body, resetting the connection part way through the first `drops`
+// responses. ranges: honour "Range: bytes=N-" with a 206.
+async function flakyServer(t, body, { drops = 1, ranges = true } = {}) {
+  const requests = [];
+  const instance = http.createServer((request, response) => {
+    const start = ranges ? Number(/^bytes=(\d+)-$/.exec(request.headers.range ?? "")?.[1] ?? 0) : 0;
+    requests.push({ range: request.headers.range ?? null });
+    const part = body.subarray(start);
+    response.writeHead(start ? 206 : 200, { "content-length": part.length, ...(start ? { "content-range": `bytes ${start}-${body.length - 1}/${body.length}` } : {}) });
+    if (requests.length > drops) return response.end(part);
+    response.write(part.subarray(0, Math.floor(part.length / 3)), () => setTimeout(() => request.socket.resetAndDestroy(), 50));
+  });
+  await new Promise((resolve) => instance.listen(0, "127.0.0.1", resolve));
+  t.after(() => instance.close());
+  return { url: `http://127.0.0.1:${instance.address().port}/objects/a`, requests };
+}
+
+test("a curl download that is reset part way continues where it stopped", { skip: !usable && "curl is not available" }, async (t) => {
+  const body = Buffer.from(Array.from({ length: 400_000 }, (_, index) => index % 251));
+  const directory = mkdtempSync(join(tmpdir(), "edith-curl-resume-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const site = await flakyServer(t, body, { drops: 2 });
+  await curlDownload(site.url, join(directory, "a"), { curl, maxBytes: body.length, delays: [0] });
+  assert.deepEqual(readFileSync(join(directory, "a")), body);
+  assert.equal(site.requests.length, 3);
+  assert.equal(site.requests[0].range, null);
+  assert.match(site.requests[1].range, /^bytes=\d+-$/, "the second attempt asks for the rest");
+
+  // A server that will not continue part way: the file is fetched again whole.
+  const whole = await flakyServer(t, body, { drops: 1, ranges: false });
+  await curlDownload(whole.url, join(directory, "b"), { curl, maxBytes: body.length, delays: [0] });
+  assert.deepEqual(readFileSync(join(directory, "b")), body);
+
+  // It gives up after the last attempt with the usual message.
+  const broken = await flakyServer(t, body, { drops: 99 });
+  await assert.rejects(curlDownload(broken.url, join(directory, "c"), { curl, maxBytes: body.length, attempts: 3, delays: [0] }), /Could not reach the update server/);
+  assert.equal(broken.requests.length, 3);
+});
