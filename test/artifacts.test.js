@@ -345,6 +345,21 @@ test("files go to Wingman's artifacts folder unless a path is given, and never o
     ["//cdn.example.com/b.js", "https://cdn.example.com/a.css", "https://example.com/i.png", "https://fonts.example.com/f.css"]);
 });
 
+test("finding a page's external references takes time linear in its length (#386)", () => {
+  const started = Date.now();
+  assert.deepEqual(externalReferences("<img ".repeat(600_000)), []);
+  assert.deepEqual(externalReferences("<link ".repeat(500_000)), []);
+  assert.deepEqual(externalReferences(`<div style="background:url(${" ".repeat(2_999_000)}">`), []);
+  assert.deepEqual(externalReferences(`<img alt="${" src=".repeat(500_000)}" src="https://example.com/late.png">`), ["https://example.com/late.png"]);
+  assert.ok(Date.now() - started < 10_000, "three million characters of crafted markup finish quickly");
+  // Ordinary pages read as before: the first src of each tag, links, style addresses; upper-case names and spacing allowed.
+  assert.deepEqual(externalReferences(`<IMG data-x=1 SRC = " https://a.example/1.png"><img/src=//b.example/2.png><video poster=x src='https://c.example/v.mp4'>` +
+    `<a href="https://d.example/">no</a><LINK href=https://e.example/s.css rel=stylesheet><p style="background: url( 'https://f.example/bg.png' )">` +
+    `<img src="images/local.png"><script>let s = "<img src=https://g.example/in-script.png>";</script>`),
+    ["https://a.example/1.png", "//b.example/2.png", "https://c.example/v.mp4", "https://g.example/in-script.png", "https://e.example/s.css", "https://f.example/bg.png"]);
+  assert.equal(externalReferences(Array.from({ length: 80 }, (_unused, at) => `<img src="https://x.example/${at}.png">`).join("")).length, 50);
+});
+
 test("a chat's artifacts are listed once per file, saved with the session, and restored only when sound", () => {
   const seen = [];
   const state = store.createArtifactState({ ui: { artifact: (view, options) => seen.push([view, options]) } });
