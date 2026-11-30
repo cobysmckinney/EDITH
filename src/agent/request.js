@@ -11,19 +11,23 @@ import { partialOutcome } from "../outcomes.js";
 export const DEADLINE_GRACE_MS = 5 * 60_000;
 
 // A request's time budget (REQUEST_DEADLINE_MS), counted only while Wingman
-// works: hold() stops the clock while a prompt waits on the user (an
-// approval, a plan, ask_user) and its release starts it again. When the
-// budget is used up, `expired` turns true and the engine wraps up at its next
-// round boundary (frame policy, src/agent/turn-loop.js). Only if the request
-// is still running graceMs of working time later is it aborted.
+// works. work() marks a unit of work in flight (a frame's model round, a
+// tool call; src/agent/turn-loop.js, src/agent/tool-dispatch.js) and hold()
+// a prompt waiting on the user (an approval, a plan, ask_user); each returns
+// its release. The clock stops only while every unit in flight is waiting on
+// a prompt: a subagent still working beside an open prompt keeps it running
+// (#392). When the budget is used up, `expired` turns true and the engine
+// wraps up at its next round boundary (frame policy, src/agent/turn-loop.js).
+// Only if the request is still running graceMs of working time later is it
+// aborted.
 export function createRequestDeadline(controller, deadlineMs, { graceMs = Math.min(DEADLINE_GRACE_MS, deadlineMs), now = Date.now } = {}) {
   const minutes = Math.max(1, Math.round(deadlineMs / 60_000));
-  let used = 0, since = now(), holds = 0, timer = null, expired = false, done = false;
-  const elapsed = () => used + (holds ? 0 : now() - since);
+  let used = 0, since = now(), holds = 0, working = 0, paused = false, timer = null, expired = false, done = false;
+  const elapsed = () => used + (paused ? 0 : now() - since);
   function schedule() {
     clearTimeout(timer);
     timer = null;
-    if (done || holds) return;
+    if (done || paused) return;
     timer = setTimeout(fire, Math.max(0, (expired ? deadlineMs + graceMs : deadlineMs) - elapsed()));
     timer.unref?.();
   }
@@ -33,20 +37,33 @@ export function createRequestDeadline(controller, deadlineMs, { graceMs = Math.m
     controller.abort(new DOMException(`The request passed its ${minutes}-minute deadline (REQUEST_DEADLINE_MS) and a step ` +
       "still had not finished; inspect any in-flight action before retrying.", "TimeoutError"));
   }
+  // Stops or restarts the clock after a count changed.
+  function update() {
+    const waiting = holds > 0 && holds >= working;
+    if (waiting === paused) return;
+    if (waiting) { used += now() - since; clearTimeout(timer); timer = null; } else since = now();
+    paused = waiting;
+    schedule();
+  }
+  // Counts one more of a kind until its release (called at most once).
+  function track(change) {
+    if (done) return () => {};
+    change(1);
+    update();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      change(-1);
+      if (!done) update();
+    };
+  }
   schedule();
   return {
     minutes,
     get expired() { return expired; },
-    hold() {
-      if (done) return () => {};
-      if (holds++ === 0) { used += now() - since; clearTimeout(timer); timer = null; }
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        if (--holds === 0) { since = now(); schedule(); }
-      };
-    },
+    hold: () => track((step) => { holds += step; }),
+    work: () => track((step) => { working += step; }),
     clear() { done = true; clearTimeout(timer); timer = null; },
   };
 }
