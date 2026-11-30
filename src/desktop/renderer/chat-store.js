@@ -34,6 +34,9 @@ export function createChat(id) {
     // The documents this conversation created or showed, oldest first:
     // { id, kind, title, name, bytes, version, updatedAt }.
     artifacts: [],
+    // Counts the conversations this chat has held (/new, /resume). Artifact
+    // ids restart at a1 in each, so an id means something only with this.
+    conversation: 0,
     // One-off hints for the view: { nonce, ... } changes when they repeat.
     restoreInput: null, focusRequest: 0, followRequest: 0,
     // Wingman asks to bring an artifact into view: { id, nonce }.
@@ -251,7 +254,7 @@ function setTurnUsage(chat, text) {
 function resetChat(chat) {
   return { ...createChat(chat.id), seq: chat.seq, hydrated: chat.hydrated, queue: chat.queue,
     commands: chat.commands, meta: chat.meta, model: chat.model, phase: chat.phase, phaseSince: chat.phaseSince,
-    focusRequest: chat.focusRequest, followRequest: chat.followRequest + 1 };
+    focusRequest: chat.focusRequest, followRequest: chat.followRequest + 1, conversation: chat.conversation + 1 };
 }
 
 // Applies one event of this chat (already known to be in order).
@@ -321,7 +324,7 @@ function beginsInsideRun(events) {
 // Rebuilds a chat from its snapshot, then applies the live events that
 // arrived while the snapshot was on its way and are newer than it.
 export function hydrateChat(chat, snapshot, now = Date.now()) {
-  let next = { ...createChat(chat.id), reasoning: chat.reasoning };
+  let next = { ...createChat(chat.id), reasoning: chat.reasoning, conversation: chat.conversation };
   const events = Array.isArray(snapshot?.events) ? snapshot.events : [];
   if (snapshot?.truncated) {
     next = withGroups(next, [{ id: 'truncated', role: 'SYSTEM', text: 'Earlier messages of this chat are not shown.', at: now }]);

@@ -18,7 +18,7 @@ import { chatsWithoutBots } from './bots-view.js';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
 import { BrowserPanel } from './BrowserPanel.jsx';
 import { ArtifactPanel } from './ArtifactPanel.jsx';
-import { artifactToOpen } from './artifact-view.js';
+import { artifactToOpen, shownArtifact } from './artifact-view.js';
 import { EMPTY_BROWSER_VIEW, browserViewOf, fitsBesideChat, isBrowserSolo, panelShowingMain } from './browser-panel-view.js';
 import { Splash } from './Splash.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
@@ -154,12 +154,19 @@ function useBrowserPanel() {
 // Which artifact each chat's panel shows, and whether the artifact or the
 // browser has the side pane when both are open (the one asked for last).
 // The panel opens when Wingman makes or shows a document in the chat on
-// screen, not later for one made while the chat was hidden.
-function useArtifactPanel(chat, browserShows) {
-  const [open, setOpen] = useState({}); // chat id -> artifact id
+// screen, not later for one made while the chat was hidden. chats: every
+// chat by id, for the conversation an artifact is opened in.
+function useArtifactPanel(chat, chats, browserShows) {
+  const [open, setOpen] = useState({}); // chat id -> { id, conversation }
+  const chatsRef = useRef(chats);
+  chatsRef.current = chats;
   const [front, setFront] = useState('browser');
   const lastRequest = useRef(null); // the chat on screen and its request, as last seen
-  const openArtifact = useCallback((chatId, id) => { setOpen(value => ({ ...value, [chatId]: id })); setFront('artifact'); }, []);
+  const openArtifact = useCallback((chatId, id) => {
+    const conversation = chatsRef.current[chatId]?.conversation ?? 0;
+    setOpen(value => ({ ...value, [chatId]: { id, conversation } }));
+    setFront('artifact');
+  }, []);
   const closeArtifact = useCallback(chatId => setOpen(value => { const { [chatId]: _closed, ...rest } = value; return rest; }), []);
   const request = chat?.artifactRequest ?? null;
   useEffect(() => {
@@ -168,9 +175,8 @@ function useArtifactPanel(chat, browserShows) {
     if (id) openArtifact(chat.id, id);
   }, [chat?.id, request?.nonce]);
   useEffect(() => { if (browserShows) setFront('browser'); }, [browserShows]);
-  const id = chat ? open[chat.id] : null;
-  // An artifact no longer listed (a new conversation in the chat) is not shown.
-  const artifact = id ? chat.artifacts.find(item => item.id === id) ?? null : null;
+  // An artifact of an earlier conversation in the chat is not shown.
+  const artifact = shownArtifact(open, chat);
   return { artifact, front, opened: open, openArtifact, closeArtifact };
 }
 
@@ -243,7 +249,7 @@ export function App() {
   // one by default), which closes when no room is left beside it.
   const openPage = useCallback((target, chatId = storeRef.current.selectedChatId) => {
     setPage(target);
-    const artifactOpen = target === 'chat' && Boolean(chatId) && artifactsRef.current?.opened[chatId] != null;
+    const artifactOpen = target === 'chat' && Boolean(chatId) && shownArtifact(artifactsRef.current?.opened, storeRef.current.chats[chatId]) != null;
     const next = browser.showMain(collapsedRef.current, artifactOpen);
     if (next.collapseSidebar) { sidebarHiddenForPanel.current = true; setCollapsed(true); }
     if (artifactOpen && !next.open) artifactsRef.current.closeArtifact(chatId);
@@ -254,7 +260,7 @@ export function App() {
   const summary = store.list.find(item => item.id === selectedId) ?? null;
   const refresh = store.scheduleVersion + store.runsFinished;
   // The side pane beside the chat: the chat's artifact, or Wingman's browser.
-  const artifacts = useArtifactPanel(chat, browser.shows);
+  const artifacts = useArtifactPanel(chat, store.chats, browser.shows);
   const artifactShown = page === 'chat' && Boolean(artifacts.artifact) && (artifacts.front === 'artifact' || !browser.open);
   const browserShown = browser.open && !artifactShown;
   const sideOpen = artifactShown || browserShown;
@@ -632,7 +638,7 @@ export function App() {
     </div>
     {browserShown && <BrowserPanel view={browser.view} solo={browserSolo} canSplit={browserFits} wide={browser.wide} focusAddress={browser.focusAddress}
       waiting={hiddenRequest} onShowChat={select} onWide={browser.toggleWide} onClose={browser.close} onError={report} />}
-    {artifactShown && <ArtifactPanel key={chat.id} chatId={chat.id} artifact={artifacts.artifact} artifacts={chat.artifacts} solo={browserSolo} canSplit={browserFits} wide={browser.wide}
+    {artifactShown && <ArtifactPanel key={`${chat.id}:${chat.conversation}`} chatId={chat.id} artifact={artifacts.artifact} artifacts={chat.artifacts} solo={browserSolo} canSplit={browserFits} wide={browser.wide}
       onWide={browser.toggleWide} onPick={id => artifacts.openArtifact(chat.id, id)} onClose={() => artifacts.closeArtifact(chat.id)}
       onOpenLink={url => { api.browser.open(url).then(browser.show, report); }} waiting={hiddenRequest} onShowChat={select} onError={report} />}
     <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={() => dispatch({ type: 'drawer', open: false })} onOpenUsage={() => navigate('usage')} entries={activity}

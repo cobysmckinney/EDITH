@@ -63,3 +63,13 @@ export function artifactToOpen(last, chatId, request) {
   const opens = Boolean(request) && last?.chatId === chatId && last.nonce !== nonce;
   return { last: { chatId, nonce }, id: opens ? request.id : null };
 }
+
+// The artifact a chat's panel shows, or null. opened: chat id -> { id,
+// conversation }, what the user or Wingman opened. One opened in an earlier
+// conversation of the chat (before /new or /resume) is never matched against
+// the new list, whose ids start again at a1.
+export function shownArtifact(opened, chat) {
+  const entry = chat ? opened?.[chat.id] : null;
+  if (!entry || entry.conversation !== chat.conversation) return null;
+  return chat.artifacts.find(item => item.id === entry.id) ?? null;
+}
