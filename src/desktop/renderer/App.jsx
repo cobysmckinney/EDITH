@@ -18,6 +18,7 @@ import { chatsWithoutBots } from './bots-view.js';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
 import { BrowserPanel } from './BrowserPanel.jsx';
 import { ArtifactPanel } from './ArtifactPanel.jsx';
+import { artifactToOpen } from './artifact-view.js';
 import { EMPTY_BROWSER_VIEW, browserViewOf, fitsBesideChat, isBrowserSolo, panelShowingMain } from './browser-panel-view.js';
 import { Splash } from './Splash.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
@@ -152,18 +153,19 @@ function useBrowserPanel() {
 
 // Which artifact each chat's panel shows, and whether the artifact or the
 // browser has the side pane when both are open (the one asked for last).
-// The panel opens when Wingman makes or shows a document in the chat on screen.
+// The panel opens when Wingman makes or shows a document in the chat on
+// screen, not later for one made while the chat was hidden.
 function useArtifactPanel(chat, browserShows) {
   const [open, setOpen] = useState({}); // chat id -> artifact id
   const [front, setFront] = useState('browser');
-  const handled = useRef(new Map()); // chat id -> the last request acted on
+  const lastRequest = useRef(null); // the chat on screen and its request, as last seen
   const openArtifact = useCallback((chatId, id) => { setOpen(value => ({ ...value, [chatId]: id })); setFront('artifact'); }, []);
   const closeArtifact = useCallback(chatId => setOpen(value => { const { [chatId]: _closed, ...rest } = value; return rest; }), []);
   const request = chat?.artifactRequest ?? null;
   useEffect(() => {
-    if (!chat || !request || handled.current.get(chat.id) === request.nonce) return;
-    handled.current.set(chat.id, request.nonce);
-    openArtifact(chat.id, request.id);
+    const { last, id } = artifactToOpen(lastRequest.current, chat?.id ?? null, request);
+    lastRequest.current = last;
+    if (id) openArtifact(chat.id, id);
   }, [chat?.id, request?.nonce]);
   useEffect(() => { if (browserShows) setFront('browser'); }, [browserShows]);
   const id = chat ? open[chat.id] : null;

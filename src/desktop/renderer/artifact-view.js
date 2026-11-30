@@ -52,3 +52,14 @@ export function linkView(url) {
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return null;
   return { url: parsed.href, host: parsed.host, shown: parsed.href.length > 90 ? `${parsed.href.slice(0, 89)}…` : parsed.href };
 }
+
+// Wingman's request to show an artifact opens the panel only when it arrives
+// while its chat is on screen. last: { chatId, nonce } as this last saw them.
+// A request made while the chat was hidden is passed over when the chat is
+// shown later, so visiting a chat never pops its old document open.
+// Returns { last, id }: id is the artifact to open, or null.
+export function artifactToOpen(last, chatId, request) {
+  const nonce = request?.nonce ?? null;
+  const opens = Boolean(request) && last?.chatId === chatId && last.nonce !== nonce;
+  return { last: { chatId, nonce }, id: opens ? request.id : null };
+}
