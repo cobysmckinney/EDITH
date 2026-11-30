@@ -66,7 +66,7 @@ function png(width, height) {
 
 // A workbook as Excel writes one: shared strings, number formats, a styled and
 // frozen header row, stored formula results, a merged range and two sheets.
-async function styledWorkbook({ sheetName = "Sales", text = "North" } = {}) {
+async function styledWorkbook({ sheetName = "Sales", text = "North", columns = `<col min="1" max="1" width="20" customWidth="1"/>` } = {}) {
   const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
   const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
   const escape = (value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");
@@ -81,7 +81,7 @@ async function styledWorkbook({ sheetName = "Sales", text = "North" } = {}) {
     `<fonts count="3"><font><sz val="11"/><color theme="1"/></font><font><b/><sz val="11"/></font><font><i/><color rgb="FFC00000"/></font></fonts>` +
     `<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEEF1F5"/></patternFill></fill></fills>` +
     `<cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0"/><xf numFmtId="0" fontId="1" fillId="2"/><xf numFmtId="164" fontId="0" fillId="0"/><xf numFmtId="165" fontId="0" fillId="0"/><xf numFmtId="10" fontId="2" fillId="0"/><xf numFmtId="0" fontId="0" fillId="0"><alignment horizontal="center" wrapText="1"/></xf></cellXfs></styleSheet>`);
-  part("xl/worksheets/sheet1.xml", `<worksheet xmlns="${main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="20" customWidth="1"/></cols><sheetData>` +
+  part("xl/worksheets/sheet1.xml", `<worksheet xmlns="${main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols>${columns}</cols><sheetData>` +
     `<row r="1"><c r="A1" t="s" s="1"><v>0</v></c><c r="B1" t="s" s="1"><v>1</v></c><c r="C1" t="s" s="1"><v>2</v></c></row>` +
     `<row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2" s="2"><v>1200.5</v></c><c r="C2" s="3"><v>46352</v></c></row>` +
     `<row r="4"><c r="A4" t="inlineStr" s="5"><is><t>Total</t></is></c><c r="B4" s="2"><f>SUM(B2:B3)</f><v>2000.5</v></c><c r="C4" s="4"><v>0.1234</v></c><c r="D4"><f>NOW()</f></c><c r="E4" t="b"><v>1</v></c><c r="F4" t="e"><v>#DIV/0!</v></c><c r="G4" t="str"><f>A2&amp;"!"</f><v>North!</v></c></row>` +
@@ -226,6 +226,18 @@ test("a workbook preview shows each cell as Excel would, and never as markup", a
   assert.deepEqual(written.sheets.map((sheet) => [sheet.name, sheet.lastRow, sheet.frozenRows]), [["Data", 3, 1], ["Empty", 0, 0]]);
   assert.deepEqual(written.sheets[0].rows.map((row) => row.cells.map((cell) => cell.text)), [["Item", "Count"], ["00123", "4"], [HOSTILE, "TRUE"]]);
   assert.match(renderWorkbookHtml(written), /This sheet is empty\./);
+});
+
+test("a workbook's column widths are read only within the preview, whatever range the file states (#383)", async () => {
+  const started = Date.now();
+  const book = parseWorkbook(await styledWorkbook({ columns: `<col min="-2000000000" max="2" width="9"/><col min="99" max="4000000000" width="7"/><col min="5" max="3" width="30"/>` }));
+  assert.ok(Date.now() - started < 5_000, "a huge column range finishes quickly");
+  const [sales] = book.sheets;
+  assert.deepEqual([sales.columns[0], sales.columns[1], sales.columns[98], sales.columns[99]], [9, 9, 7, 7]);
+  assert.equal(sales.columns.length, 100, "nothing past the last column the preview shows");
+  assert.deepEqual(Object.keys(sales.columns).filter((key) => !/^\d+$/.test(key)), [], "no negative indexes");
+  assert.equal(sales.columns[2], undefined, "a range whose min is past its max sets nothing");
+  assert.deepEqual(sales.rows[0].cells.map((cell) => cell.text), ["Region", "Q1", "Closed"]);
 });
 
 test("the package reader hands a picture's bytes to a preview, within a limit", async () => {
