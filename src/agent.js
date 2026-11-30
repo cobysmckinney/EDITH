@@ -111,6 +111,9 @@ function connectDiagnostics(ctx) {
 // dependencies (all optional; tests and hosts override them):
 //   executeLlmCall, fetchAvailableModels, loadCustomTools, saveRecovery,
 //   runtimeSessions, excludeTools, headless  - see src/agent/agent-state.js
+//   scheduledJob            the scheduled task or bot an unattended run is for:
+//                           its recovery checkpoints are marked with it, so
+//                           History treats them like the run's saved session
 //   processHooks: false     do not claim process-wide debug/incident hooks
 //   computerSession         { reset(), shutdown() } for the shared Cua session
 //   otherWorkActive()       true while another agent in this process is working;

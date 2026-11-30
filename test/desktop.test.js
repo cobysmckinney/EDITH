@@ -420,6 +420,29 @@ test('tool diagnostics record the computer operation name', () => {
   assert.equal(telemetry.snapshot().tool_timeline.at(-1).action, 'click');
 });
 
+// #407: the operation is recorded before the tool validates it, so free text never reaches the log.
+test('tool diagnostics record only a known operation of that tool; any other text is "other"', () => {
+  const telemetry = createTelemetry();
+  const secret = 'https://bank.example/acct/123456';
+  for (const tool of [
+    { name: 'computer', args: { operation: secret, arguments: {} } },
+    { name: 'browser', args: { operation: '/home/user/private/report.pdf' } },
+    { name: 'my_custom_tool', args: { operation: secret } },
+    { name: 'browser', args: { operation: 'list_windows' } },
+  ]) {
+    telemetry.toolStarted(tool);
+    assert.equal(diagnosticEvents().at(-1).action, 'other');
+    telemetry.toolFinished(tool, { ok: true }, 5);
+    assert.equal(diagnosticEvents().at(-1).action, 'other');
+  }
+  assert.ok(!JSON.stringify(diagnosticEvents()).includes('bank.example'));
+  assert.ok(!JSON.stringify(telemetry.snapshot()).includes('bank.example'));
+  telemetry.toolStarted({ name: 'browser', args: { operation: 'navigate' } });
+  assert.equal(diagnosticEvents().at(-1).action, 'navigate');
+  telemetry.toolStarted({ name: 'read_file', args: { path: 'x' } });
+  assert.equal(diagnosticEvents().at(-1).action, undefined);
+});
+
 test("desktop settings reject model IDs that a slash command would reject", () => {
   assert.throws(() => desktopSettingsChanges({ model: "two words" }), /MODEL/);
   assert.throws(() => desktopSettingsChanges({ model: "bad\tmodel" }), /MODEL/);

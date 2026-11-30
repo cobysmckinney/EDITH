@@ -417,6 +417,91 @@ test("a step that never returns is still ended by the hard backstop", async () =
   assert(ui.events.some((event) => event[0] === "message" && event[1] === "ERROR" && /deadline \(REQUEST_DEADLINE_MS\)/.test(String(event[2]))));
 });
 
+test("/update during a request that is not a task turn is refused, not queued and dropped (#393)", async () => {
+  const ui = mockUi();
+  let pick;
+  ui.pickModel = () => new Promise((resolve) => { pick = resolve; });
+  const sent = [];
+  const { agent } = await agentWith(async (messages) => { sent.push(JSON.stringify(messages)); return final("Done."); },
+    { ui, deps: { fetchAvailableModels: async () => ["fixture", "other"] } });
+  await agent.submit("Tidy the notes");
+  const running = agent.submit("/models");
+  while (!pick) await new Promise((resolve) => setImmediate(resolve));
+  await agent.submit("/update use staging");
+  pick("fixture");
+  await running;
+  const said = JSON.stringify(ui.events);
+  assert.match(said, /Update requires a running task[^"]*Nothing queued/);
+  assert.doesNotMatch(said, /Follow-up queued/);
+  await agent.submit("/task");
+  assert.match(JSON.stringify(ui.events.slice(-3)), /Update: none/);
+  agent.quit();
+});
+
+test("the deadline stops only while every unit of work in flight waits on a prompt (#392)", () => {
+  let clock = 0;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const controller = new AbortController();
+    const deadline = createRequestDeadline(controller, 1000, { graceMs: 500, now: () => clock });
+    const advance = (ms) => { clock += ms; mock.timers.tick(ms); };
+    const asking = deadline.work();
+    const sibling = deadline.work();
+    const prompt = deadline.hold();
+    advance(999);
+    assert.equal(deadline.expired, false);
+    advance(1);
+    assert.equal(deadline.expired, true, "a sibling still working keeps the clock running");
+    sibling();
+    advance(10_000);
+    assert.equal(controller.signal.aborted, false, "only the prompt's own caller is left, waiting on the user");
+    prompt();
+    asking();
+    advance(499);
+    assert.equal(controller.signal.aborted, false);
+    advance(1);
+    assert.equal(controller.signal.aborted, true);
+  } finally { mock.timers.reset(); }
+});
+
+test("an open ask_user does not stop the clock while a subagent beside it keeps working (#392)", async () => {
+  config("REQUEST_DEADLINE_MS=60000\n");
+  const ui = mockUi();
+  let answer, stuckSignal;
+  ui.askUser = () => new Promise((resolve) => { answer = resolve; });
+  const tools = [custom("slow_lookup", (_args, context) => {
+    stuckSignal = context.signal;
+    return new Promise((resolve) => { stuckSignal.addEventListener("abort", () => resolve({ ok: false }), { once: true }); stuckSignal.release = resolve; });
+  }, "read-only")];
+  const api = async (messages) => {
+    const text = JSON.stringify(messages);
+    if (text.includes("WINGMAN SUBAGENT: worker")) return messages.some((message) => message.role === "tool") ? call("submit_report", { status: "complete", summary: "Looked up." }) : call("slow_lookup");
+    if (messages.some((message) => message.role === "tool")) return final("Done.");
+    return finishReply({ role: "assistant", content: null, tool_calls: [
+      { id: `call-${++callSerial}`, type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "Which folder?" }) } },
+      { id: `call-${++callSerial}`, type: "function", function: { name: "delegate_task", arguments: JSON.stringify({ agent: "worker", task: "Look it up" }) } },
+    ] }, "tool_calls");
+  };
+  const { agent } = await agentWith(api, { tools, ui });
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let aborted;
+  try {
+    const running = agent.submit("Ask me and look it up");
+    while (!answer || !stuckSignal) await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    aborted = stuckSignal.aborted;
+    // Let a run that was not stopped finish, so the test ends either way.
+    stuckSignal.release({ ok: true });
+    answer("Documents");
+    await running;
+  } finally { mock.timers.reset(); }
+  assert.equal(aborted, true, "the subagent's hung step is ended by the backstop");
+  assert.deepEqual(endRuns(ui), ["Stopped"]);
+});
+
 test("a config that cannot be read when a request starts fails that request and leaves the chat ready (#390)", async () => {
   const ui = mockUi();
   let rounds = 0;

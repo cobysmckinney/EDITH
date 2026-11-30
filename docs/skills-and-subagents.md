@@ -36,7 +36,7 @@ Saves follow the chat's approval mode: in ask mode every skill is shown first; i
 
 ## Teaching a skill: /author-skill
 
-`/author-skill <name> [description]` teaches Wingman a new skill by describing the task in conversation. Wingman asks follow-up questions (and may explore a live application or website itself) until it understands the task, then saves `~/.edith/skills/<name>.md` with `save_skill`, with your approval. Existing skills are never overwritten.
+`/author-skill <name> [description]` teaches Wingman a new skill by describing the task in conversation. Wingman asks follow-up questions (and may explore a live application or website itself) until it understands the task, then saves `~/.edith/skills/<name>.md` with `save_skill`, with your approval. The name is lowercase letters, digits and dashes. Like a learned skill, it is refused if it holds a password, key or token, tells Wingman to skip approvals, or changes Wingman's own settings, and it is saved with a history (`/skills undo <name>`). Existing skills are never overwritten.
 
 ## Subagents
 

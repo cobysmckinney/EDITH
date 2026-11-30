@@ -155,15 +155,26 @@ function writeBytes(target, bytes) {
 
 // Addresses a page would fetch. The artifact view is offline, so they would
 // not load; the result names them so the page can be made self-contained.
+// Each tag is read once, up to its ">", and every pattern moves forward
+// through the text, so the time stays linear in the page's length.
+const SOURCE_TAGS = new Set(["script", "img", "iframe", "video", "audio", "source", "embed", "input", "track"]);
+const TAG = /<([a-z][a-z0-9-]*)([^>]*)/gi;
+const ADDRESS = String.raw`\s*=\s*(?:["']\s*)?((?:https?:)?\/\/[^"'\s>]+)`;
+const SOURCE_ATTRIBUTE = new RegExp(String.raw`\bsrc${ADDRESS}`, "i");
+const HREF_ATTRIBUTE = new RegExp(String.raw`\bhref${ADDRESS}`, "i");
+const STYLE_REFERENCES = [/url\(\s*(?:["']\s*)?((?:https?:)?\/\/[^"')\s]+)/gi, /@import\s+["']\s*((?:https?:)?\/\/[^"'\s]+)/gi];
+const MAX_REFERENCES = 50;
+
 export function externalReferences(html) {
+  const sources = [], links = [], styles = [];
+  for (const [, name, attributes] of html.matchAll(TAG)) {
+    const tag = name.toLowerCase();
+    if (SOURCE_TAGS.has(tag)) sources.push(SOURCE_ATTRIBUTE.exec(attributes)?.[1]);
+    else if (tag === "link") links.push(HREF_ATTRIBUTE.exec(attributes)?.[1]);
+  }
+  for (const pattern of STYLE_REFERENCES) for (const match of html.matchAll(pattern)) styles.push(match[1]);
   const found = new Set();
-  const patterns = [
-    /<(?:script|img|iframe|video|audio|source|embed|input|track)\b[^>]*?\bsrc\s*=\s*["']?\s*((?:https?:)?\/\/[^"'\s>]+)/gi,
-    /<link\b[^>]*?\bhref\s*=\s*["']?\s*((?:https?:)?\/\/[^"'\s>]+)/gi,
-    /url\(\s*["']?\s*((?:https?:)?\/\/[^"')\s]+)/gi,
-    /@import\s+["']\s*((?:https?:)?\/\/[^"'\s]+)/gi,
-  ];
-  for (const pattern of patterns) for (const match of html.matchAll(pattern)) { if (found.size < 50) found.add(match[1].slice(0, 200)); }
+  for (const address of [...sources, ...links, ...styles]) if (address && found.size < MAX_REFERENCES) found.add(address.slice(0, 200));
   return [...found];
 }
 

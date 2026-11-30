@@ -269,8 +269,10 @@ const curlQuoted = (value) => value.replaceAll("\\", "\\\\").replaceAll('"', '\\
 
 // curl arguments for one upload. --ssl-reqd: the login and the files go over
 // TLS (explicit FTPS) or not at all; the account and password come on stdin.
+// --tls-max 1.2: over TLS 1.3 the server answers 426 to most uploads above
+// about 16 KB (seen 2026-11-30, every attempt for some files); TLS 1.2 works.
 export function uploadArgs(localPath, remoteUrl) {
-  return ["--fail", "--silent", "--show-error", "--ssl-reqd", "--ftp-create-dirs", "-K", "-", "-T", localPath, remoteUrl];
+  return ["--fail", "--silent", "--show-error", "--ssl-reqd", "--tls-max", "1.2", "--ftp-create-dirs", "-K", "-", "-T", localPath, remoteUrl];
 }
 
 // The server drops about one data transfer in a hundred (curl error 18,

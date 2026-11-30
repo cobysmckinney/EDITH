@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { WaitingBar } from './BrowserPanel.jsx';
 import { useStage } from './use-stage.js';
-import { artifactDetail, kindIcon, kindLabel, linkView, openLabel } from './artifact-view.js';
+import { artifactDetail, kindIcon, kindLabel, linkView, openLabel, opensInOwnApp } from './artifact-view.js';
 
 const api = window.edith;
 const SAVED_NOTICE_MS = 5000;
@@ -21,7 +21,7 @@ export function ArtifactCard({ artifact, onOpen }) {
 }
 
 // Loads the artifact into the panel's page (a native view owned by the main
-// process) whenever it or its version changes. Returns the view's state:
+// process) whenever it, its version or its file changes. Returns the view's state:
 // { note, problem } once loaded, null while loading.
 function useArtifactPage(chatId, artifact, onError) {
   const [view, setView] = useState(null);
@@ -32,7 +32,7 @@ function useArtifactPage(chatId, artifact, onError) {
     action().then(state => { if (request.current === mine) setView(state ?? { note: '', problem: '' }); },
       error => { if (request.current === mine) { setView({ note: '', problem: error?.message || 'The document could not be shown.' }); onError(error); } });
   };
-  useEffect(() => { load(() => api.artifacts.show(chatId, artifact.id)); }, [chatId, artifact.id, artifact.version]);
+  useEffect(() => { load(() => api.artifacts.show(chatId, artifact.id)); }, [chatId, artifact.id, artifact.version, artifact.updatedAt, artifact.name]);
   // The panel closed: the page shows nothing.
   useEffect(() => () => { request.current++; api.artifacts.clear().catch(() => {}); }, []);
   useEffect(() => api.chats.onEvent(event => {
@@ -81,7 +81,7 @@ export function ArtifactPanel({ chatId, artifact, artifacts, solo, canSplit, wid
       <div className="browser-head-actions">
         <button type="button" id="artifact-reload" className="icon-button" onClick={reload} aria-label="Reload from the file" title="Reload from the file"><Icon name="reload" size={16} /></button>
         <button type="button" id="artifact-save" className="icon-button" onClick={saveCopy} aria-label="Save a copy" title="Save a copy…"><Icon name="download" size={16} /></button>
-        <button type="button" id="artifact-open" className="icon-button" onClick={act('open')} aria-label={openLabel(artifact.kind)} title={openLabel(artifact.kind)}><Icon name="external" size={16} /></button>
+        {opensInOwnApp(artifact.kind) && <button type="button" id="artifact-open" className="icon-button" onClick={act('open')} aria-label={openLabel(artifact.kind)} title={openLabel(artifact.kind)}><Icon name="external" size={16} /></button>}
         <button type="button" id="artifact-reveal" className="icon-button" onClick={act('reveal')} aria-label="Show in its folder" title="Show in its folder"><Icon name="folder" size={16} /></button>
         {canSplit && <button type="button" className="icon-button" onClick={onWide} aria-pressed={wide}
           aria-label={wide ? 'Show the chat beside the artifact' : 'Give the artifact the whole pane'} title={wide ? 'Show the chat beside the artifact' : 'Hide the chat'}><Icon name="panel" size={16} /></button>}

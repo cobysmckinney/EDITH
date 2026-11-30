@@ -4,14 +4,13 @@
 // looked up, so the user approves real recipients and a real subject instead
 // of an opaque id.
 import { htmlToText } from "../web.js";
-import { classifyGraphRequest, normalizeMethod, parseGraphPath } from "./policy.js";
+import { classifyGraphRequest, normalizeMethod, parseGraphPath, repeatsPropertyNames } from "./policy.js";
 
 const MAX_BODY_PREVIEW = 1_200;
 const MAX_JSON_PREVIEW = 1_500;
 // Inside a $batch every request gets its own, shorter, description.
 const BATCH_PREVIEW = { text: 400, json: 300 };
 const FULL_PREVIEW = { text: MAX_BODY_PREVIEW, json: MAX_JSON_PREVIEW };
-const MAX_PEOPLE = 20;
 const MAX_ATTACHMENTS = 10;
 const LOOKUP_TIMEOUT_MS = 8_000;
 // A message is asked for with its text body and the names of its attachments,
@@ -34,24 +33,51 @@ function textLine(label, value, limit) {
   return `${label} (the first ${limit.toLocaleString("en-US")} of ${text.length.toLocaleString("en-US")} characters): ${text.slice(0, limit)}…`;
 }
 
+// Graph binds JSON property names without regard to case, as the policy
+// reads them: "ToRecipients" is the same property as "toRecipients". `field`
+// is the first value under a name; `fields` every one, for a body that names
+// a property twice in different case.
+const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const fields = (object, name) => (isObject(object) ? Object.keys(object).filter((key) => key.toLowerCase() === name).map((key) => object[key]) : []);
+const field = (object, name) => fields(object, name)[0];
+
+// Who a message or meeting reaches, as written in a request or read from
+// Graph. Every recipient is listed in full: a long list or a long address is
+// never shortened, and an entry Wingman cannot read is shown as it was given.
+const RECIPIENT_FIELDS = new Map([
+  ["torecipients", "To"], ["ccrecipients", "Cc"], ["bccrecipients", "Bcc"], ["replyto", "Reply-To"], ["attendees", "Attendees"],
+]);
+
 function person(entry) {
-  const address = entry?.emailAddress?.address ?? entry?.address;
-  const name = entry?.emailAddress?.name ?? entry?.name;
-  if (typeof address !== "string" || !address) return typeof name === "string" ? clip(name, 80) : "";
-  return typeof name === "string" && name && name !== address ? `${clip(name, 80)} <${clip(address, 120)}>` : clip(address, 120);
+  const mailbox = field(entry, "emailaddress");
+  const address = field(mailbox, "address") ?? field(entry, "address");
+  const name = field(mailbox, "name") ?? field(entry, "name");
+  if (typeof address !== "string" || !flat(address)) return JSON.stringify(entry);
+  return typeof name === "string" && flat(name) && flat(name) !== flat(address) ? `${flat(name)} <${flat(address)}>` : flat(address);
 }
 
 function people(label, list) {
-  if (!Array.isArray(list) || !list.length) return [];
-  const names = list.slice(0, MAX_PEOPLE).map(person).filter(Boolean);
-  const more = list.length > MAX_PEOPLE ? ` +${list.length - MAX_PEOPLE} more` : "";
-  return names.length ? [`${label}: ${names.join(", ")}${more}`] : [];
+  if (list === undefined || list === null || (Array.isArray(list) && !list.length)) return [];
+  if (!Array.isArray(list)) return [`${label}: ${JSON.stringify(list)}`];
+  return [`${label}: ${list.map(person).join(", ")}`];
+}
+
+// Every recipient field anywhere in a body, whatever the case of its name,
+// so none is left out of the approval or cut off with a long preview.
+function recipientLines(value) {
+  if (Array.isArray(value)) return value.flatMap(recipientLines);
+  if (!isObject(value)) return [];
+  return Object.entries(value).flatMap(([key, inner]) => {
+    const label = RECIPIENT_FIELDS.get(key.toLowerCase());
+    return label ? people(label, inner) : recipientLines(inner);
+  });
 }
 
 function bodyText(body) {
   if (typeof body === "string") return body;
-  if (typeof body?.content !== "string") return "";
-  return String(body.contentType).toLowerCase() === "html" ? htmlToText(body.content).text : body.content;
+  const content = field(body, "content");
+  if (typeof content !== "string") return "";
+  return String(field(body, "contenttype")).toLowerCase() === "html" ? htmlToText(content).text : content;
 }
 
 function byteSize(bytes) {
@@ -61,64 +87,101 @@ function byteSize(bytes) {
 }
 
 function attachmentName(attachment) {
-  const name = typeof attachment?.name === "string" && attachment.name.trim() ? clip(attachment.name, 120) : "(unnamed)";
-  const size = Number.isFinite(attachment?.size) ? attachment.size
-    : typeof attachment?.contentBytes === "string" ? Math.floor(attachment.contentBytes.length * 3 / 4) : null;
+  const given = field(attachment, "name");
+  const bytes = field(attachment, "contentbytes");
+  const name = typeof given === "string" && given.trim() ? clip(given, 120) : "(unnamed)";
+  const size = Number.isFinite(field(attachment, "size")) ? field(attachment, "size")
+    : typeof bytes === "string" ? Math.floor(bytes.length * 3 / 4) : null;
   return size === null ? name : `${name} (${byteSize(size)})`;
 }
 
 // What a message carries besides its text. `hasAttachments` alone (the names
 // could not be listed) still says that something is attached.
 function attachmentLines(message) {
-  const list = Array.isArray(message.attachments) ? message.attachments : [];
-  if (!list.length) return message.hasAttachments === true ? ["Attachments: yes (their names could not be listed)"] : [];
+  const list = fields(message, "attachments").filter(Array.isArray).flat();
+  if (!list.length) return field(message, "hasattachments") === true ? ["Attachments: yes (their names could not be listed)"] : [];
   const more = list.length > MAX_ATTACHMENTS ? ` +${list.length - MAX_ATTACHMENTS} more` : "";
   return [`Attachments: ${list.slice(0, MAX_ATTACHMENTS).map(attachmentName).join(", ")}${more}`];
 }
 
-function describeMessage(message = {}, limits = FULL_PREVIEW) {
-  const text = bodyText(message.body) || message.bodyPreview || "";
+// `recipients` replaces the message's own recipient lines when the caller
+// has listed them already.
+function describeMessage(message = {}, limits = FULL_PREVIEW, recipients = recipientLines(message)) {
+  const text = bodyText(field(message, "body")) || field(message, "bodypreview") || "";
+  const from = field(message, "from");
+  const subject = field(message, "subject");
   return [
-    ...(message.from ? people("From", [message.from]) : []),
-    ...people("To", message.toRecipients), ...people("Cc", message.ccRecipients), ...people("Bcc", message.bccRecipients),
-    ...(typeof message.subject === "string" ? [`Subject: ${clip(message.subject, 200)}`] : []),
+    ...(from ? people("From", [from]) : []),
+    ...recipients,
+    ...(typeof subject === "string" ? [`Subject: ${clip(subject, 200)}`] : []),
     ...attachmentLines(message),
     ...(flat(text) ? [textLine("Text", text, limits.text)] : []),
   ];
 }
 
-const when = (moment) => moment?.dateTime ? `${clip(moment.dateTime, 40)}${moment.timeZone ? ` ${clip(moment.timeZone, 60)}` : ""}` : "";
+const when = (moment) => {
+  const dateTime = field(moment, "datetime");
+  const timeZone = field(moment, "timezone");
+  return dateTime ? `${clip(dateTime, 40)}${timeZone ? ` ${clip(timeZone, 60)}` : ""}` : "";
+};
 
-function describeEvent(event = {}, limits = FULL_PREVIEW) {
-  const start = when(event.start);
-  const end = when(event.end);
+function describeEvent(event = {}, limits = FULL_PREVIEW, recipients = recipientLines(event)) {
+  const start = when(field(event, "start"));
+  const end = when(field(event, "end"));
+  const subject = field(event, "subject");
+  const where = field(field(event, "location"), "displayname");
+  const organizer = field(event, "organizer");
+  const text = bodyText(field(event, "body"));
   return [
-    ...(typeof event.subject === "string" ? [`Subject: ${clip(event.subject, 200)}`] : []),
+    ...(typeof subject === "string" ? [`Subject: ${clip(subject, 200)}`] : []),
     ...(start || end ? [`When: ${start || "?"} to ${end || "?"}`] : []),
-    ...(event.location?.displayName ? [`Where: ${clip(event.location.displayName, 120)}`] : []),
-    ...(event.organizer ? people("Organizer", [event.organizer]) : []),
-    ...people("Attendees", event.attendees),
-    ...(flat(bodyText(event.body)) ? [textLine("Text", bodyText(event.body), limits.text)] : []),
+    ...(where ? [`Where: ${clip(where, 120)}`] : []),
+    ...(organizer ? people("Organizer", [organizer]) : []),
+    ...recipients,
+    ...(flat(text) ? [textLine("Text", text, limits.text)] : []),
   ];
 }
 
-const looksLikeMessage = (body) => ["toRecipients", "ccRecipients", "bccRecipients"].some((field) => field in body);
-const looksLikeEvent = (body) => ["start", "end", "attendees"].some((field) => field in body);
-const commentLine = (body, limits) => typeof body.comment === "string" && flat(body.comment) ? [textLine("Comment", body.comment, limits.text)] : [];
+const hasField = (body, names) => Object.keys(body).some((key) => names.includes(key.toLowerCase()));
+const looksLikeMessage = (body) => hasField(body, ["torecipients", "ccrecipients", "bccrecipients", "replyto"]);
+const looksLikeEvent = (body) => hasField(body, ["start", "end", "attendees"]);
+const commentLine = (body, limits) => {
+  const comment = field(body, "comment");
+  return typeof comment === "string" && flat(comment) ? [textLine("Comment", comment, limits.text)] : [];
+};
+
+// body_text that is a JSON object is what Graph reads, so it is described
+// like `body`. Other text that names recipients is shown in full: a long
+// preview must not cut them off.
+function describeBodyText(text, limits) {
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { /* plain text */ }
+  if (isObject(parsed) && !repeatsPropertyNames(text)) return describeObject(parsed, limits);
+  if (/recipients|replyto|attendees/i.test(text)) return [`Text (shown in full: it names recipients): ${flat(text)}`];
+  return [textLine("Text", text, limits.text)];
+}
+
+function describeObject(body, limits) {
+  // Every recipient in the body comes first and in full, wherever it is.
+  const recipients = recipientLines(body);
+  // Reply and forward carry a comment beside (or instead of) the message.
+  const message = fields(body, "message").find(isObject);
+  if (message) return [...describeMessage(message, limits, recipients), ...commentLine(body, limits)];
+  if (looksLikeMessage(body)) return [...describeMessage(body, limits, recipients), ...commentLine(body, limits)];
+  if (looksLikeEvent(body)) return describeEvent(body, limits, recipients);
+  if (Object.keys(body).length === 1 && commentLine(body, limits).length) return commentLine(body, limits);
+  return [...recipients, clip(JSON.stringify(body, null, 1), limits.json)];
+}
 
 // Lines describing what the request itself carries.
 function describeBody(args, limits = FULL_PREVIEW) {
   if (typeof args.body_file === "string") return [`Uploads the local file: ${clip(args.body_file, 300)}`];
   if (typeof args.attachment_file === "string") return [`Attaches the local file: ${clip(args.attachment_file, 300)}`];
-  if (typeof args.body_text === "string") return [textLine("Text", args.body_text, limits.text)];
+  if (typeof args.body_text === "string") return describeBodyText(args.body_text, limits);
   const body = args.body;
   if (!body || typeof body !== "object") return [];
-  // Reply and forward carry a comment beside (or instead of) the message.
-  if (body.message && typeof body.message === "object") return [...describeMessage(body.message, limits), ...commentLine(body, limits)];
-  if (looksLikeMessage(body)) return [...describeMessage(body, limits), ...commentLine(body, limits)];
-  if (looksLikeEvent(body)) return describeEvent(body, limits);
-  if (typeof body.comment === "string" && Object.keys(body).length === 1) return commentLine(body, limits);
-  return [clip(JSON.stringify(body, null, 1), limits.json)];
+  if (Array.isArray(body)) return [...recipientLines(body), clip(JSON.stringify(body, null, 1), limits.json)];
+  return describeObject(body, limits);
 }
 
 // The message or event a path acts on: { kind, path }, or null. The item is
