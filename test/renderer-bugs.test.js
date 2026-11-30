@@ -129,6 +129,19 @@ test("an address in link text is found through punctuation, emphasis and other w
     '<div><p>Log in at paypal.com. (<a href="https://evil.example/" rel="noopener noreferrer" title="Opens evil.example">https://evil.example/</a>)</p></div>');
 });
 
+test("a long line that is almost a table separator is checked in linear time (#401)", () => {
+  const started = performance.now();
+  const html = fullRender(`| a |\n${" ".repeat(40_000)}x`);
+  assert.ok(performance.now() - started < 500, "no quadratic backtracking");
+  assert.ok(!html.includes("<table>"));
+  for (const separator of ["|---|", " | :--- | ---: | ", "---|:---:", "|\t---\t|"]) {
+    assert.ok(fullRender(`| A | B |\n${separator}`).includes("<table>"), JSON.stringify(separator));
+  }
+  for (const separator of ["|", "||", "| -- |", "|---||---|", "| --- | x |", ""]) {
+    assert.ok(!fullRender(`| A | B |\n${separator}`).includes("<table>"), JSON.stringify(separator));
+  }
+});
+
 // --- Chat store ---------------------------------------------------------------
 
 const { createStore, receiveEvent, hydrate, inputRestored, pendingRestore, awaitingUserNotice } = await import("../src/desktop/renderer/chat-store.js");

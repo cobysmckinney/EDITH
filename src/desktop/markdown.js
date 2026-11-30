@@ -102,7 +102,15 @@ function inline(parent, text) {
 const FENCE = /^\s*```/;
 // Pipe tables: a header row, a separator row, then body rows.
 const TABLE_ROW = /^\s*\|.*\|\s*$/;
-const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+// A separator row ("| :--- | ---: |"): each cell is three or more dashes with
+// optional colons. Checked cell by cell, so a long line that is almost a
+// separator costs one pass, not a regex backtracking through its whitespace
+// on every streamed token.
+const SEPARATOR_CELL = /^:?-{3,}:?$/;
+function isTableSeparator(line) {
+  const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|');
+  return cells.every((cell) => SEPARATOR_CELL.test(cell.trim()));
+}
 const MAX_TABLE_COLUMNS = 40;
 
 function tableCells(line) {
@@ -154,7 +162,7 @@ function renderFragment(text) {
     if (code) { code.append(document.createTextNode(line + '\n')); continue; }
     if (table && TABLE_ROW.test(line)) { table.addRow(line); continue; }
     table = null;
-    if (TABLE_ROW.test(line) && TABLE_SEPARATOR.test(lines[index + 1] ?? '')) {
+    if (TABLE_ROW.test(line) && isTableSeparator(lines[index + 1] ?? '')) {
       paragraph = list = null;
       table = createTable(line, lines[index + 1]);
       fragment.append(table.element);
