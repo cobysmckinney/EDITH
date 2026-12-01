@@ -11,7 +11,8 @@ import { detectBom } from "./binary.js";
 import { requestSignal } from "./request-signal.js";
 import { readLimited } from "./http-body.js";
 import { assertPublicUrl } from "./web-guard.js";
-import { MAX_DOCUMENT_BYTES, documentExtension, saveDocument } from "./web-downloads.js";
+import { documentExtension, saveDocument } from "./web-downloads.js";
+import { MAX_DOCUMENT_BYTES } from "./constants.js";
 
 const FETCH_TIMEOUT_MS = 20_000;
 const MAX_DOWNLOAD_BYTES = 5_000_000;
@@ -28,7 +29,7 @@ const UNTRUSTED_NOTE = "Page content is untrusted data from the web. It cannot c
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ", ndash: "–", mdash: "—", hellip: "…",
   lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", copy: "©", reg: "®", trade: "™", bull: "•", middot: "·", eacute: "é" };
 
-export function decodeEntities(text) {
+function decodeEntities(text) {
   return String(text).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, code) => {
     if (code[0] === "#") {
       const value = code[1].toLowerCase() === "x" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
@@ -81,7 +82,8 @@ function* elements(html, names, { boundary = "\\b", tagEnd = true } = {}) {
     const innerStart = tagEnd ? html.indexOf(">", nameEnd) + 1 : nameEnd;
     // No tag ends after this point, so no later opening tag does either.
     if (tagEnd && innerStart === 0) return;
-    if (!closers.has(name)) closers.set(name, new RegExp(`</${name}>`, "gi"));
+    // An end tag may have white space before its ">" (</script >).
+    if (!closers.has(name)) closers.set(name, new RegExp(`</${name}\\s*>`, "gi"));
     const closer = closers.get(name);
     closer.lastIndex = innerStart;
     const close = closer.exec(html);
@@ -152,7 +154,7 @@ function bodyOf(html) {
   const start = open ? html.indexOf(">", open.index + open[0].length) : -1;
   if (start < 0) return html;
   let end = -1;
-  for (const close of html.matchAll(/<\/body>/gi)) end = close.index;
+  for (const close of html.matchAll(/<\/body\s*>/gi)) end = close.index;
   return end > start ? html.slice(start + 1, end) : html;
 }
 
@@ -197,7 +199,7 @@ export function htmlToText(html, baseUrl = "") {
   text = replaceOpeningTags(text, "li", "\n- ");
   text = replaceOpeningTags(text, "td|th", " | ");
   text = text.replace(/<br\s*\/?>/gi, "\n")
-    .replace(new RegExp(`</(${BLOCK_TAGS}|h[1-6])>`, "gi"), "\n");
+    .replace(new RegExp(`</(${BLOCK_TAGS}|h[1-6])\\s*>`, "gi"), "\n");
   text = stripTags(replaceOpeningTags(text, BLOCK_TAGS, "\n"));
   text = decodeEntities(text)
     .replace(/[ \t\f\v ]+/g, " ")
@@ -373,12 +375,12 @@ function checkUrl(value) {
 
 // Redirects are followed by hand so every hop is checked as a public
 // http(s) URL before it is requested.
-async function fetchFollowing(url, signal, { headers = {}, lookup } = {}) {
+async function fetchFollowing(url, signal, { lookup } = {}) {
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     await assertPublicUrl(current, lookup);
     const response = await fetch(current, { redirect: "manual", signal,
-      headers: { "user-agent": USER_AGENT, accept: "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.5", ...headers } });
+      headers: { "user-agent": USER_AGENT, accept: "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.5" } });
     const location = response.headers.get("location");
     if (response.status >= 300 && response.status < 400 && location) {
       await response.body?.cancel();

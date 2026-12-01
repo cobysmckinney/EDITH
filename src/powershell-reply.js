@@ -37,3 +37,12 @@ export function readReply(stdout) {
   if (line === null) return { missing: true };
   try { return { value: JSON.parse(line) }; } catch { return { unreadable: line.slice(0, 300) }; }
 }
+
+// Every readable reply line, in order: a program that replies once per item
+// (src/changes-powershell.js targetsProgram). Lines that are not JSON are
+// left out.
+export function readReplies(stdout) {
+  return String(stdout ?? "").split(/\r?\n/).filter((line) => line.startsWith(REPLY_MARK)).flatMap((line) => {
+    try { return [JSON.parse(line.slice(REPLY_MARK.length))]; } catch { return []; }
+  });
+}

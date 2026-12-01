@@ -32,11 +32,9 @@ import { createAgentContext } from "./agent/agent-state.js";
 import { installDirectory } from "./agent/directory.js";
 import { installRecovery } from "./agent/recovery.js";
 import { installHostPosts } from "./agent/host-posts.js";
-// The CSV batch ledger is a feature module; pathHasSymlink stays exported here.
-import { pathHasSymlink } from "./features/batch-ledger.js";
-import { installSettings, normalizeMaxToolRounds } from "./agent/settings.js";
+import { installSettings } from "./agent/settings.js";
 import { installToolGroups } from "./agent/tool-groups.js";
-import { installToolDispatch, toolLocation, groupToolBatches, summarizeToolResult } from "./agent/tool-dispatch.js";
+import { installToolDispatch } from "./agent/tool-dispatch.js";
 import { installContextBudget } from "./agent/context-budget.js";
 import { installRequestBuilder } from "./agent/request-builder.js";
 import { installTurnLoop } from "./agent/turn-loop.js";
@@ -53,13 +51,13 @@ import { installCommands } from "./agent/commands.js";
 import { installLifecycle } from "./agent/lifecycle.js";
 import { installLearningHook } from "./agent/learning-hook.js";
 import { installSideQuestion } from "./agent/side-question.js";
-import { assertAgentContract } from "./agent/agent-contract.js";
+import { installAgentModules } from "./agent/agent-contract.js";
 import { runFeatureAction } from "./features/index.js";
 
-export { interactiveSetup, pathHasSymlink, normalizeMaxToolRounds, toolLocation, groupToolBatches, summarizeToolResult };
+export { interactiveSetup };
 
-// The agent modules, by the name AGENT_CONTRACT lists their functions under
-// (src/agent/agent-contract.js). Each installs its shared functions onto
+// The agent modules by name. Each install returns the functions the module
+// shares, which installAgentModules (src/agent/agent-contract.js) puts on
 // ctx; they reach one another through ctx only when they run, so the order
 // is the documented one, not a requirement.
 export const AGENT_MODULES = Object.freeze([
@@ -121,9 +119,8 @@ function connectDiagnostics(ctx) {
 //   onSettingsChanged()     called after this agent changed global settings
 export function createAgent(ui, dependencies = {}) {
   const ctx = createAgentContext(ui, dependencies);
-  for (const { install } of AGENT_MODULES) install(ctx);
-  // A module left out, or a function renamed on one side, fails here.
-  assertAgentContract(ctx);
+  // A module that shares nothing, or a name shared twice, fails here.
+  installAgentModules(ctx, AGENT_MODULES);
   // Cua authorization reaches this agent's serial approval prompt while it
   // holds the computer lease (src/agent/computer-lease.js).
   ctx.unregisterComputerUser = registerComputerUser(ctx);

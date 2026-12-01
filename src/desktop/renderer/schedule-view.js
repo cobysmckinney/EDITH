@@ -2,13 +2,15 @@
 import { isFailure } from '../../outcomes.js';
 import { toneTagClass } from './outcome-tags.js';
 import { filterByWords } from './search-view.js';
+import { formatDate } from './date-format.js';
+import { readStoredText, writeStoredText } from './stored-flag.js';
 
 // --- A schedule's text and the When fields (Schedule and Bots editors) ----------
 
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 function clock(hour, minute) {
-  return new Date(2000, 0, 1, Number(hour), Number(minute)).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return formatDate(new Date(2000, 0, 1, Number(hour), Number(minute)), { hour: 'numeric', minute: '2-digit' });
 }
 
 // A schedule in words, for the common shapes; anything else shows as written.
@@ -22,7 +24,7 @@ export function describeSchedule(spec) {
   const once = /^(?:at|once) (\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/i.exec(spec);
   if (once) {
     const [year, month, day] = once[1].split('-').map(Number);
-    return `Once, ${new Date(year, month - 1, day, Number(once[2]), Number(once[3])).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+    return `Once, ${formatDate(new Date(year, month - 1, day, Number(once[2]), Number(once[3])), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
   }
   const cron = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(spec);
   if (cron) {
@@ -74,10 +76,10 @@ const OFFER_KEY = 'edith.backgroundOffer';
 
 // The offer is made once: dismissing it (or turning it on) keeps it away.
 export function backgroundOfferDismissed(storage = globalThis.localStorage) {
-  try { return storage?.getItem(OFFER_KEY) === 'dismissed'; } catch { return false; }
+  return readStoredText(OFFER_KEY, null, storage) === 'dismissed';
 }
 export function dismissBackgroundOffer(storage = globalThis.localStorage) {
-  try { storage?.setItem(OFFER_KEY, 'dismissed'); } catch { /* storage unavailable */ }
+  writeStoredText(OFFER_KEY, 'dismissed', storage);
 }
 
 function text(value) {

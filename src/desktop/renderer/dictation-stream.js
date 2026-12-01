@@ -9,7 +9,6 @@
 //
 // If the gate never hears speech (a very quiet microphone), finish()
 // decodes the whole recording instead, as dictation did before streaming.
-export const STREAM_SAMPLE_RATE = 16000;
 const FRAME = 320; // 20 ms
 const frames = milliseconds => Math.round(milliseconds / 20);
 const ONSET = 3; // frames of sound before it counts as speech
@@ -36,7 +35,7 @@ export function joinChunks(chunks, maxSamples = Infinity) {
   return joined;
 }
 
-export function frameLoudness(frame) {
+function frameLoudness(frame) {
   let sum = 0;
   for (const value of frame) sum += value * value;
   return frame.length ? Math.sqrt(sum / frame.length) : 0;
@@ -191,6 +190,5 @@ export function createDictationStream({ transcribe, clean = text => String(text 
     // Throws the recording away; nothing more is shown.
     cancel() { cancelled = true; stopping = true; settle?.(''); },
     get text() { return text(); },
-    get hearing() { return run >= ONSET; },
   };
 }

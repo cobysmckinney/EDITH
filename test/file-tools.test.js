@@ -590,6 +590,27 @@ test("move_path falls back to copy and delete across volumes", (t) => {
   assert.equal(existsSync(source), false);
 });
 
+test("a cross-volume move_path copies links as written, so relative ones do not point into the deleted source", (t) => {
+  const source = join(workspace, "cross-links-src");
+  mkdirSync(source);
+  writeFileSync(join(source, "target.txt"), "linked");
+  let linked = true;
+  try { fs.symlinkSync("target.txt", join(source, "link.txt")); }
+  catch (error) { if (error.code !== "EPERM") throw error; linked = false; }
+  const destination = join(workspace, "cross-links-dst");
+  const realCopy = fs.cpSync;
+  let options = null;
+  const restoreCopy = mockFs(t, "cpSync", (from, to, given) => { options = given; return realCopy(from, to, given); });
+  const restore = mockFs(t, "renameSync", () => { const error = new Error("cross-device link not permitted"); error.code = "EXDEV"; throw error; });
+  let result;
+  try { result = movePathTool({ source, destination }); } finally { restore(); restoreCopy(); }
+  assert.equal(result.action, "moved", JSON.stringify(result));
+  assert.equal(options.verbatimSymlinks, true);
+  // Creating a link needs a privilege on Windows; where it worked, the moved link is unchanged.
+  if (linked) assert.equal(fs.readlinkSync(join(destination, "link.txt")), "target.txt");
+  rmSync(destination, { recursive: true, force: true });
+});
+
 // 19. New files on filesystems without hard links.
 test("atomicWriteFile creates new files without hard links when linking is unsupported", (t) => {
   const target = join(workspace, "fat32.txt");
@@ -680,4 +701,18 @@ test("a link inside Wingman's folder is protected wherever it points, and worksp
   fs.symlinkSync(join(dotfiles, "linked.md"), workspaceFile);
   assert.equal(deletePathTool({ path: workspaceFile }).action, "file_deleted", "a workspace file link is deleted like any file");
   assert.ok(existsSync(join(dotfiles, "linked.md")));
+});
+
+test("an edit_file refusal before writing is marked not_executed; a write is not", () => {
+  const target = join(workspace, "refusal.txt");
+  writeFileSync(target, "alpha\n");
+  const missing = editFileTool({ path: target, old_str: "beta", new_str: "gamma" });
+  assert.match(missing.error, /not found/);
+  assert.equal(missing.not_executed, true);
+  const stale = editFileTool({ path: target, old_str: "alpha", new_str: "x", expected_revision: "0".repeat(64) });
+  assert.equal(stale.not_executed, true);
+  const done = editFileTool({ path: target, old_str: "alpha", new_str: "beta" });
+  assert.equal(done.action, "modified");
+  assert.equal(done.not_executed, undefined);
+  rmSync(target);
 });

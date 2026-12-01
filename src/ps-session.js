@@ -28,7 +28,7 @@ import { randomBytes } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { psQuote, psEmbeddedText } from "./powershell-quote.js";
 import { recordDiagnostic } from "./diagnostics.js";
-import { shellLabel } from "./constants.js";
+import { shellLabel, MAX_SHELL_TIMEOUT_MS, MAX_INTERNAL_TIMEOUT_MS } from "./constants.js";
 import { shellEnvironment } from "./shell-environment.js";
 import { workspaceDirectory } from "./workspace.js";
 import {
@@ -37,6 +37,13 @@ import {
 } from "./shell.js";
 
 export const SESSION_STOP_GRACE_MS = 5_000;
+
+// The highest timeout_ms a command may have: 300 s unless an internal caller
+// raised it (bounded by MAX_INTERNAL_TIMEOUT_MS).
+function sessionTimeoutLimit(maxTimeoutMs) {
+  if (!Number.isFinite(maxTimeoutMs) || maxTimeoutMs <= MAX_SHELL_TIMEOUT_MS) return MAX_SHELL_TIMEOUT_MS;
+  return Math.min(Math.round(maxTimeoutMs), MAX_INTERNAL_TIMEOUT_MS);
+}
 export const SESSION_STARTUP_TIMEOUT_MS = 30_000;
 const STATUS_TIMEOUT_MS = 15_000;
 const STDERR_MARKER_WAIT_MS = 1_000;
@@ -170,7 +177,7 @@ function Stop-EdithChildren([datetime]$Since) {
     if ($child.Name -eq 'conhost.exe') { continue }
     if ($null -ne $child.CreationDate -and $child.CreationDate -lt $Since) { continue }
     try {
-      $info = New-Object System.Diagnostics.ProcessStartInfo 'taskkill.exe', ('/PID ' + $child.ProcessId + ' /T /F')
+      $info = New-Object System.Diagnostics.ProcessStartInfo ([IO.Path]::Combine([Environment]::SystemDirectory, 'taskkill.exe')), ('/PID ' + $child.ProcessId + ' /T /F')
       $info.UseShellExecute = $false
       $info.CreateNoWindow = $true
       $info.RedirectStandardOutput = $true
@@ -565,9 +572,11 @@ export class PowerShellSession {
   // Startup facts the host reported ({ pid, elevated, user_sid, ... }), or null.
   get info() { return this.#host?.alive ? { ...this.#host.info } : null; }
 
-  // context: { signal, onOutput? } where onOutput(text) receives the
-  // command's output as it arrives (display only).
-  run(args = {}, context = {}) { return this.#enqueue(() => this.#run(args, context.signal, context.onOutput)); }
+  // context: { signal, onOutput?, maxTimeoutMs? } where onOutput(text)
+  // receives the command's output as it arrives (display only) and
+  // maxTimeoutMs raises the 300 s limit on args.timeout_ms for Wingman's own
+  // long runs (internal callers only; tool arguments never set it).
+  run(args = {}, context = {}) { return this.#enqueue(() => this.#run(args, context.signal, context.onOutput, context.maxTimeoutMs)); }
 
   status() { return this.#enqueue(() => this.#status()); }
 
@@ -700,13 +709,13 @@ export class PowerShellSession {
     return this.#host;
   }
 
-  async #run(args, signal, onOutput) {
+  async #run(args, signal, onOutput, maxTimeoutMs) {
     if (this.#disposed) return { command: args.command, error: "The PowerShell session was closed; the command was not run." };
     if (signal?.aborted) return { command: args.command, error: "Cancelled before execution; the command was not run." };
     let command, timeoutMs, cwd;
     try {
       command = validateShellCommand(args.command);
-      timeoutMs = normalizeShellTimeout(args.timeout_ms);
+      timeoutMs = normalizeShellTimeout(args.timeout_ms, sessionTimeoutLimit(maxTimeoutMs));
       cwd = args.cwd === undefined || args.cwd === null || args.cwd === "" ? null : resolveShellCwd(args.cwd);
     } catch (err) {
       return { command: args.command, error: err.message };

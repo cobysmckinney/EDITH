@@ -1,11 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { SettingsGroup, usePoll } from './ui.jsx';
+import { SettingsGroup } from './ui.jsx';
 import { fullTour, latestNews } from './tour-steps.js';
 import { updateStatus, progressPercent, progressText } from './updates-view.js';
 
 const api = window.edith;
-const POLL_MS = 500;
 
 const day = iso => (iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
 const time = iso => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -110,16 +109,20 @@ function TourButtons({ version, onStart }) {
 
 // Settings, Updates: the installed release, the channel, and background
 // downloads that are ready after a restart.
-export function UpdatesSettings({ onError, onStartTour }) {
-  const [view, setView] = useState(null);
+// status: the app's update view (store.updateStatus, kept current by main's
+// update-status events); onStatus(view) hands it a view a request returned.
+export function UpdatesSettings({ status, onStatus, onError, onStartTour }) {
+  // What a click changed, shown until the next view arrives.
+  const [pending, setPending] = useState(null);
   const [restarting, setRestarting] = useState(false);
-  const refresh = useCallback(() => api.updates.status().then(setView, onError), [onError]);
-  useEffect(() => { refresh(); }, [refresh]);
-  const working = Boolean(view) && ['checking', 'downloading'].includes(view.phase);
-  usePoll(working, refresh, POLL_MS);
+  useEffect(() => setPending(null), [status]);
+  useEffect(() => { if (!status) api.updates.status().then(onStatus, onError); }, []);
+  const view = status && pending ? { ...status, ...pending } : status;
   if (!view) return <p className="page-note">Loading updates…</p>;
-  const check = () => { setView({ ...view, phase: 'checking', error: '' }); api.updates.check().then(setView, onError); };
-  const choose = channel => { setView({ ...view, channel, phase: 'checking', error: '' }); api.updates.setChannel(channel).then(setView, error => { onError(error); refresh(); }); };
+  const working = ['checking', 'downloading'].includes(view.phase);
+  const failed = error => { setPending(null); onError(error); };
+  const check = () => { setPending({ phase: 'checking', error: '' }); api.updates.check().then(onStatus, failed); };
+  const choose = channel => { setPending({ channel, phase: 'checking', error: '' }); api.updates.setChannel(channel).then(onStatus, failed); };
   const restart = () => { setRestarting(true); api.updates.restart().catch(error => { setRestarting(false); onError(error); }); };
 
   return <>

@@ -57,7 +57,7 @@ test("download progress: a percentage when the size is known", () => {
   assert.equal(progressPercent({ phase: "downloading", received: 5, total: 0 }), null);
   assert.equal(progressPercent({ phase: "downloading", received: 250, total: 1000 }), 25);
   assert.equal(progressPercent({ phase: "downloading", received: 2000, total: 1000 }), 100);
-  assert.equal(progressText({ phase: "downloading", received: 4_000_000, total: 8_000_000 }), "Downloading changed files… 50% of 8.0 MB");
+  assert.equal(progressText({ phase: "downloading", received: 4_000_000, total: 8_000_000 }), "Downloading changed files… 50% of 8 MB");
   assert.equal(progressText({ phase: "unpacking" }), "Unpacking…");
   assert.equal(progressText(null), "Preparing…");
 });

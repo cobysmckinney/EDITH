@@ -1,7 +1,10 @@
 // Running the one-line installer again on an installed copy brings it up to
-// date (site/public/install.mjs). The installer keeps its own copy of the
-// side-by-side layout, so these tests run the app's launcher and updater
-// (src/update) over what it leaves: the two must agree.
+// date (site/public/install.mjs). The installer is only a bootstrap: it
+// checks the release and runs the release's own src/update/install-release.js,
+// which updates with the app's updater (src/update). These tests publish
+// releases that carry this checkout's installer and updater
+// (test/installer-release.js), run the bootstrap over them, and check the
+// result with the app's launcher and updater: there is one implementation.
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -12,25 +15,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
 import { currentRelease } from "../src/update/release.js";
-import { checkChannel, lockFingerprint as appLockFingerprint, pruneVersions } from "../src/update/updater.js";
+import { checkChannel, lockFingerprint, pruneVersions } from "../src/update/updater.js";
 import { activeVersionEntry, activeVersionRoot, lockStaging, readActive, versionPath } from "../src/update/versions.js";
-import { install, lockFingerprint, reportResult, silentReporter, NOTHING_TO_DO } from "../site/public/install.mjs";
+import { install, reportResult, silentReporter, NOTHING_TO_DO } from "../site/public/install.mjs";
+import { installerSources, releaseFiles } from "./installer-release.js";
+import { installerDownloads } from "../src/update/install-release.js";
+import { findCurl } from "../src/update/curl.js";
 
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const keys = generateReleaseKeyPair();
-const DAY = 86_400_000;
 const LOCK = JSON.stringify({ name: "edith", version: "1.0.0", packages: { "": { version: "1.0.0" }, "node_modules/dep": { version: "1.0.0" } } });
-// The files a launcher needs to count as one that reads versions/.
-const BASE = { "package.json": "{\"name\":\"Wingman\"}", "package-lock.json": LOCK, "src/update/versions.js": "// layout" };
+// Every release carries this checkout's installer and updater.
+const BASE = { "package.json": "{\"name\":\"Wingman\",\"type\":\"module\"}", "package-lock.json": LOCK, ...installerSources() };
 
-// The signed files of one release: its channel manifest and its objects.
-function release(version, commit, releasedAt, { channel = "stable", files = {} } = {}) {
+// The signed files of one release (manifest and source archive).
+function release(version, commit, releasedAt, { channel = "stable", files = {}, archived = null, source = true } = {}) {
   const all = { ...BASE, "src/main.js": `// Wingman ${version}`, ...files };
-  const manifest = { format: 2, name: "EDITH", channel, version, commit, releasedAt, expires: new Date(Date.now() + 30 * DAY).toISOString(), notes: "test",
-    files: Object.entries(all).map(([path, content]) => [path, sha(Buffer.from(content)), Buffer.byteLength(content)]) };
-  const bytes = Buffer.from(JSON.stringify(manifest));
-  return { [`channels/${channel}.json`]: bytes, [`channels/${channel}.json.sig`]: Buffer.from(signRelease(bytes, keys.privateKey)),
-    ...Object.fromEntries(Object.values(all).map((content) => [`objects/${sha(Buffer.from(content))}`, Buffer.from(content)])) };
+  return releaseFiles(all, { keys, channel, version, commit, releasedAt, source, archived: archived?.(all) ?? null });
 }
 
 // A stand-in release server; publish(files) replaces or adds what it serves.
@@ -54,10 +55,13 @@ function folder(t) {
   return directory;
 }
 
-// npm ci stands in as a folder with one file; `ran` lists where it ran.
-function quietOptions(ran = []) {
-  return { report: silentReporter, publicKeys: [keys.publicKey], platformKey: "test-none",
-    npmCi: (directory) => { ran.push(directory); mkdirSync(join(directory, "node_modules", "dep"), { recursive: true }); writeFileSync(join(directory, "node_modules", "dep", "index.js"), "export default 1;"); } };
+// npm ci stands in as a folder with one file; `ran` lists where it ran. The
+// desktop runtime and the last-update record stay out of this computer's
+// own folders.
+function quietOptions(t, ran = []) {
+  return { report: silentReporter, publicKeys: [keys.publicKey], platformKey: "test-none", prepareRuntime: null, pruneRuntimes: () => {},
+    resultPath: join(folder(t), "last-update.json"),
+    install: async (directory) => { ran.push(directory); mkdirSync(join(directory, "node_modules", "dep"), { recursive: true }); writeFileSync(join(directory, "node_modules", "dep", "index.js"), "export default 1;"); } };
 }
 
 const ONE = "1111111aaaaaaa", TWO = "2222222bbbbbbb", THREE = "3333333ccccccc", FOUR = "4444444ddddddd";
@@ -72,13 +76,17 @@ async function installed(t, options, first = release("5.0.0", ONE, "2026-11-20T1
 
 test("the installer run again stages the newer release beside the installed copy, where the launcher finds it", async (t) => {
   const ran = [];
-  const options = quietOptions(ran);
+  const options = quietOptions(t, ran);
   const { site, target } = await installed(t, options);
+  site.requests.length = 0;
   assert.deepEqual(await install({ directory: target, base: site.base, ...options }),
     { status: "up-to-date", directory: target, channel: "stable", version: "5.0.0", commit: ONE });
+  assert.deepEqual(site.requests, ["channels/stable.json", "channels/stable.json.sig"], "nothing else is downloaded when up to date");
 
   site.publish(release("5.1.0", TWO, "2026-11-22T10:00:00.000Z", { files: { "docs/new.txt": "new" } }));
+  site.requests.length = 0;
   const result = await install({ directory: target, base: site.base, ...options });
+  assert.equal(site.requests.filter((path) => path.startsWith("source/")).length, 1, "the release's installer reuses the archive the bootstrap checked");
   assert.deepEqual(result, { status: "updated", directory: target, channel: "stable", version: "5.1.0", commit: TWO, from: "5.0.0", dependencies: "install_folder" });
 
   // The installed copy itself is untouched: a running Wingman may be using it.
@@ -110,7 +118,7 @@ test("the installer run again stages the newer release beside the installed copy
 
 test("changed dependencies get a shared set by lockfile, and releases nothing uses are removed", async (t) => {
   const ran = [];
-  const options = quietOptions(ran);
+  const options = quietOptions(t, ran);
   const { site, target } = await installed(t, options);
   const newLock = LOCK.replace("node_modules/dep", "node_modules/other");
   const withNewLock = { files: { "package-lock.json": newLock } };
@@ -118,7 +126,6 @@ test("changed dependencies get a shared set by lockfile, and releases nothing us
   site.publish(release("5.1.0", TWO, "2026-11-22T10:00:00.000Z", withNewLock));
   assert.equal((await install({ directory: target, base: site.base, ...options })).dependencies, "npm");
   const fingerprint = lockFingerprint(join(versionPath(target, TWO), "package-lock.json"));
-  assert.equal(fingerprint, appLockFingerprint(join(versionPath(target, TWO), "package-lock.json")), "the installer and the app name the set alike");
   assert.notEqual(fingerprint, lockFingerprint(join(target, "package-lock.json")));
   const shared = join(target, "versions", "modules", fingerprint);
   assert.equal(ran[1], join(target, "versions", "modules", `.staging-${fingerprint}`));
@@ -146,7 +153,7 @@ test("changed dependencies get a shared set by lockfile, and releases nothing us
 });
 
 test("an installed copy keeps the channel it follows unless one is asked for", async (t) => {
-  const options = quietOptions();
+  const options = quietOptions(t);
   const stable = release("5.0.0", ONE, "2026-11-20T10:00:00.000Z");
   const beta = release("5.1.0-beta", TWO, "2026-11-21T10:00:00.000Z", { channel: "beta" });
   const site = await server(t, { ...stable, ...beta });
@@ -164,28 +171,71 @@ test("an installed copy keeps the channel it follows unless one is asked for", a
   const switched = await install({ directory: target, channel: "stable", base: site.base, ...options });
   assert.deepEqual([switched.status, switched.channel, switched.version], ["up-to-date", "stable", "5.1.0"]);
   assert.deepEqual(readActive(target), { channel: "stable", stable: THREE, beta: THREE });
-  assert.equal(site.requests.some((path) => path.startsWith("objects/")), false);
+  assert.equal(site.requests.some((path) => path.startsWith("objects/") || path.startsWith("modules/")), false);
   await assert.rejects(install({ directory: target, channel: "nightly", base: site.base, ...options }), /--channel must be stable or beta/);
 });
 
-test("a failed update leaves the installed copy as it was", async (t) => {
-  const options = quietOptions();
+test("a beta release that stable has overtaken stops being beta's, as in the app's updater", async (t) => {
+  const options = quietOptions(t);
   const { site, target } = await installed(t, options);
+  site.publish(release("5.1.0-beta", TWO, "2026-11-21T10:00:00.000Z", { channel: "beta" }));
+  assert.equal((await install({ directory: target, channel: "beta", base: site.base, ...options })).commit, TWO);
+  assert.equal((await install({ directory: target, channel: "stable", base: site.base, ...options })).status, "up-to-date");
+  assert.deepEqual(readActive(target), { channel: "stable", stable: null, beta: TWO });
+  site.publish(release("5.1.0", THREE, "2026-11-22T10:00:00.000Z"));
+  assert.equal((await install({ directory: target, base: site.base, ...options })).commit, THREE);
+  assert.deepEqual(readActive(target), { channel: "stable", stable: THREE, beta: null }, "beta now runs stable's newer release");
+  assert.deepEqual(names(join(target, "versions")), [THREE, "active.json"], "the overtaken beta is removed");
+});
+
+test("a failed update leaves the installed copy as it was", async (t) => {
+  const options = quietOptions(t);
+  const { site, target } = await installed(t, options);
+  const unchanged = () => {
+    assert.deepEqual(names(join(target, "versions")), ["active.json"], "no partial release and no lock");
+    assert.deepEqual(readActive(target), { channel: "stable", stable: null, beta: null });
+    assert.equal(activeVersionEntry(target), null);
+  };
+  // An archive that is not the one the manifest names is never unpacked.
   const next = release("5.1.0", TWO, "2026-11-22T10:00:00.000Z");
-  next[`objects/${sha(Buffer.from("// Wingman 5.1.0"))}`] = Buffer.from("// evil 5.1.0!");
+  const archive = Object.keys(next).find((path) => path.startsWith("source/"));
+  next[archive] = Buffer.concat([next[archive].subarray(1), Buffer.from("!")]);
   site.publish(next);
-  await assert.rejects(install({ directory: target, base: site.base, ...options }), /did not match its signed checksum/);
-  assert.deepEqual(names(join(target, "versions")), ["active.json"], "no partial release and no lock");
-  assert.deepEqual(readActive(target), { channel: "stable", stable: null, beta: null });
-  assert.equal(activeVersionEntry(target), null);
+  await assert.rejects(install({ directory: target, base: site.base, ...options }), /The release archive did not match its signed checksum/);
+  unchanged();
+  // Nor is a release whose archive holds more, less or other than its signed
+  // list installed (the release's updater checks every file).
+  for (const archived of [(all) => ({ ...all, "src/extra.js": "// planted" }), ({ "src/main.js": _, ...rest }) => rest,
+    (all) => ({ ...all, "src/main.js": "// evil 5.1.0!" })]) {
+    site.publish(release("5.1.0", TWO, "2026-11-22T10:00:00.000Z", { archived }));
+    await assert.rejects(install({ directory: target, base: site.base, ...options }), /The downloaded release (holds|is missing|file)/);
+    unchanged();
+  }
   // An unsigned manifest is refused before anything is touched.
   site.publish({ "channels/stable.json.sig": Buffer.from(signRelease(Buffer.from("something else"), keys.privateKey)) });
   await assert.rejects(install({ directory: target, base: site.base, ...options }), /not signed by the Wingman release key/);
-  assert.deepEqual(names(join(target, "versions")), ["active.json"]);
+  unchanged();
+});
+
+test("a release published before the shared installer is refused, and nothing changes", async (t) => {
+  const options = quietOptions(t);
+  const { site, target } = await installed(t, options);
+  const { [ "src/update/install-release.js"]: _, ...withoutInstaller } = BASE;
+  for (const [name, files] of [["no source archive", release("5.1.0", TWO, "2026-11-22T10:00:00.000Z", { source: false })],
+    ["no installer", releaseFiles({ ...withoutInstaller, "src/main.js": "// Wingman 5.1.0" }, { keys, version: "5.1.0", commit: TWO, releasedAt: "2026-11-22T10:00:00.000Z" })]]) {
+    site.publish(files);
+    site.requests.length = 0;
+    await assert.rejects(install({ directory: target, base: site.base, ...options }), /Wingman 5\.1\.0 \(stable\) was published before this installer/, name);
+    assert.deepEqual(site.requests, ["channels/stable.json", "channels/stable.json.sig"], `${name}: nothing is downloaded`);
+    assert.deepEqual(names(join(target, "versions")), ["active.json"]);
+    const fresh = folder(t);
+    await assert.rejects(install({ directory: join(fresh, "EDITH"), base: site.base, ...options }), /published before this installer/);
+    assert.deepEqual(readdirSync(fresh), [], `${name}: no new copy either`);
+  }
 });
 
 test("a copy that the app is updating right now is left to it; a lock left by a process that ended is not in the way", async (t) => {
-  const options = quietOptions();
+  const options = quietOptions(t);
   const { site, target } = await installed(t, options);
   site.publish(release("5.1.0", TWO, "2026-11-22T10:00:00.000Z"));
   const lock = join(target, "versions", ".staging.lock");
@@ -193,6 +243,10 @@ test("a copy that the app is updating right now is left to it; a lock left by a 
   writeFileSync(lock, String(process.ppid));
   await assert.rejects(install({ directory: target, base: site.base, ...options }), /downloading an update into this folder right now/);
   assert.equal(readFileSync(lock, "utf8"), String(process.ppid), "the other process's lock is kept");
+  // A lock just created and not yet written is its holder's, not stale.
+  writeFileSync(lock, "");
+  await assert.rejects(install({ directory: target, base: site.base, ...options }), /downloading an update into this folder right now/);
+  assert.equal(existsSync(lock), true);
   assert.equal(existsSync(versionPath(target, TWO)), false);
   writeFileSync(lock, String(spawnSync(process.execPath, ["-e", ""]).pid));
   assert.equal((await install({ directory: target, base: site.base, ...options })).status, "updated");
@@ -200,12 +254,12 @@ test("a copy that the app is updating right now is left to it; a lock left by a 
 });
 
 test("a git checkout and a copy from before side-by-side releases are never changed", async (t) => {
-  const options = quietOptions();
+  const options = quietOptions(t);
   const site = await server(t, release("5.1.0", TWO, "2026-11-22T10:00:00.000Z"));
   const checkout = join(folder(t), "checkout");
   mkdirSync(join(checkout, "src", "update"), { recursive: true });
   mkdirSync(join(checkout, ".git"));
-  for (const [path, content] of Object.entries({ ...BASE, "src/main.js": "// mine" })) writeFileSync(join(checkout, path), content);
+  for (const [path, content] of Object.entries({ "package.json": "{}", "src/update/versions.js": "// layout", "src/main.js": "// mine" })) writeFileSync(join(checkout, path), content);
   assert.deepEqual(await install({ directory: checkout, base: site.base, ...options }), { status: "checkout", directory: checkout });
   const old = join(folder(t), "old");
   mkdirSync(join(old, "src"), { recursive: true });
@@ -215,6 +269,21 @@ test("a git checkout and a copy from before side-by-side releases are never chan
   assert.deepEqual(site.requests, [], "the release server is not even asked");
   assert.deepEqual(names(old), ["package.json", "src"]);
   assert.equal(existsSync(join(checkout, "versions")), false);
+});
+
+test("where fetch is refused, the release's installer downloads with curl, and a missing file is still missing", async (t) => {
+  const curl = findCurl();
+  if (!curl || spawnSync(curl, ["--version"]).status !== 0) return t.skip("no curl on this computer");
+  const site = await server(t, { "modules/deps.zip": Buffer.from("dependencies") });
+  const refused = async () => { throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } }); };
+  const cached = new Map([[`${site.base}channels/stable.json`, Buffer.from("checked")]]);
+  const downloads = installerDownloads({ cached, fetchImpl: refused });
+  assert.equal((await downloads.download(`${site.base}channels/stable.json`)).toString(), "checked", "what the bootstrap downloaded is not asked for again");
+  assert.deepEqual(site.requests, []);
+  await assert.rejects(downloads.download(`${site.base}channels/beta.json`, { maxBytes: 100 }), (error) => error.notFound === true);
+  const path = join(folder(t), "deps.zip");
+  await downloads.downloadFile(`${site.base}modules/deps.zip`, path, { maxBytes: 100 });
+  assert.equal(readFileSync(path, "utf8"), "dependencies");
 });
 
 test("the installer says what it did: installed, updated, or nothing to do", () => {
@@ -307,7 +376,7 @@ async function runInstallPs1(t, exitCode, env = {}) {
   // Not spawnSync: the stand-in site above answers from this process.
   const { spawn } = await import("node:child_process");
   const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
-    { env: { ...environment, EDITH_INSTALL_DIR: join(directory, "EDITH"), ...env }, windowsHide: true });
+    { env: { ...environment, EDITH_INSTALL_DIR: join(directory, "EDITH"), EDITH_ELECTRON_PATH: process.execPath, ...env }, windowsHide: true });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { output += text; });
   await new Promise((done) => child.once("close", done));

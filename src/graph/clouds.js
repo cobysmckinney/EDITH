@@ -1,7 +1,7 @@
 // Microsoft clouds: where a user signs in and where Microsoft Graph lives.
 // The cloud chosen at sign-in decides both, so a US Government account never
 // talks to the commercial endpoints (and the other way round).
-export const GRAPH_CLOUDS = Object.freeze({
+const GRAPH_CLOUDS = Object.freeze({
   Global: Object.freeze({ login: "https://login.microsoftonline.com", graph: "https://graph.microsoft.com", tenant: "common" }),
   USGov: Object.freeze({ login: "https://login.microsoftonline.us", graph: "https://graph.microsoft.us", tenant: "organizations" }),
   USGovDoD: Object.freeze({ login: "https://login.microsoftonline.us", graph: "https://dod-graph.microsoft.us", tenant: "organizations" }),

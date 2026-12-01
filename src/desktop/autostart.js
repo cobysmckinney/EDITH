@@ -2,12 +2,13 @@
 // entry that starts the background scheduler (src/scheduler-daemon.js,
 // `node src/main.js scheduler --sign-in`) hidden. Off by default. It is one
 // more shortcut, like the ones the installers create: it runs the install
-// folder's launcher with this computer's Node.js, so it keeps working across
-// updates (the launcher starts the active release) and installs nothing.
+// folder's launcher with the program that runs it (EDITH_NODE: on Windows the
+// desktop runtime, elsewhere this computer's Node.js), so it keeps working
+// across updates (the launcher starts the active release) and installs nothing.
 //
 //   Windows  a value under HKCU\Software\Microsoft\Windows\CurrentVersion\Run
 //            (written with reg.exe, which Constrained Language Mode allows);
-//            it starts node with --detach, so no console window stays open.
+//            it starts the scheduler with --detach, so no window stays open.
 //            Task Manager's Startup apps can switch it off too; that shows.
 //   Linux    an XDG autostart entry, ~/.config/autostart/edith-scheduler.desktop
 //   macOS    a LaunchAgent, ~/Library/LaunchAgents/<label>.plist (from the
@@ -15,10 +16,11 @@
 //
 // The renderer sends only a boolean; every path and command is built here.
 import { execFile, spawn } from "node:child_process";
-import { readFileSync, writeFileSync, mkdirSync, rmSync, renameSync } from "node:fs";
-import { join, dirname, win32, posix } from "node:path";
+import { readFileSync, rmSync } from "node:fs";
+import { join, win32, posix } from "node:path";
 import { homedir } from "node:os";
-import { randomUUID } from "node:crypto";
+import { replaceStoreFile } from "../store-file.js";
+import { asNodeEnvironment } from "../launcher-executable.js";
 import { backgroundWanted, setBackgroundWanted, runningDaemon } from "../scheduler-daemon.js";
 
 export const ENTRY_NAME = "Wingman scheduler";
@@ -28,7 +30,7 @@ export const LEGACY_ENTRY_NAME = "EDITH scheduler";
 const RUN_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
 const APPROVED_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
 const LAUNCH_AGENT_LABEL = "computer.ascii.edith.scheduler";
-const NO_NODE = "Start Wingman from its shortcut (node src/main.js desktop) to use this; Wingman then knows which Node.js to start it with.";
+const NO_NODE = "Start Wingman from its shortcut to use this; Wingman then knows which program starts it.";
 
 // The command the entry runs: [executable, ...arguments].
 export function signInCommand({ node, root, platform = process.platform }) {
@@ -110,10 +112,7 @@ function windowsEntry({ reg = runReg, name = ENTRY_NAME, legacyName = LEGACY_ENT
 // --- Files: Linux autostart and macOS LaunchAgents ------------------------------
 
 function writeFileAtomically(path, text) {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try { writeFileSync(temporary, text, { mode: 0o644, flag: "wx" }); renameSync(temporary, path); }
-  finally { rmSync(temporary, { force: true }); }
+  replaceStoreFile(path, text, { mode: 0o644, directoryMode: 0o777 });
 }
 
 function readFileOrNull(path) {
@@ -178,8 +177,8 @@ function macEntry({ home }) {
 
 // --- The switch ---------------------------------------------------------------------
 
-// options: platform, node (this computer's Node.js: EDITH_NODE, set by the
-// launcher), root (the install folder, not a versions/<commit> one), home,
+// options: platform, node (the program that runs the launcher: EDITH_NODE,
+// set by the launcher; src/launcher-executable.js), root (the install folder, not a versions/<commit> one), home,
 // reg (Windows registry runner, for tests), spawn (for tests).
 export function createSignInStart({ platform = process.platform, node = process.env.EDITH_NODE, root, home = homedir(), reg, entryName = ENTRY_NAME, spawnProcess = spawn } = {}) {
   const entry = platform === "win32" ? windowsEntry({ reg, name: entryName }) : platform === "linux" ? linuxEntry({ home }) : platform === "darwin" ? macEntry({ home }) : null;
@@ -219,7 +218,8 @@ export function createSignInStart({ platform = process.platform, node = process.
   function startNow() {
     if (!command || !backgroundWanted() || runningDaemon()) return false;
     const [executable, ...args] = command;
-    const child = spawnProcess(executable, args, { detached: true, stdio: "ignore", windowsHide: true, cwd: home });
+    // The desktop runtime starts it as Node at once (the Run value cannot set the variable).
+    const child = spawnProcess(executable, args, { detached: true, stdio: "ignore", windowsHide: true, cwd: home, env: asNodeEnvironment(executable) });
     child.on?.("error", () => {});
     child.unref?.();
     return true;

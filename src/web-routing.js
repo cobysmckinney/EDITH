@@ -37,7 +37,7 @@ export function hasOwnBrowser(offered) {
 // the web. A site name alone is not a cue: reading a public page needs only
 // web_fetch. "Sign in to ..." is one, but "login" alone is not ("design a
 // login form").
-const WEB_TASK = /\b(?:browser|web ?pages?|web ?sites?|web ?apps?|gmail|(?:sign|log)[ -]?(?:in|on) to|logged[ -]in)\b/i;
+const WEB_TASK = /\b(?:browser|bookmark(?:s|ed)?|web ?pages?|web ?sites?|web ?apps?|gmail|(?:sign|log)[ -]?(?:in|on) to|logged[ -]in)\b/i;
 
 // True when a user message is about working on a website.
 export function mentionsWebWork(text) {

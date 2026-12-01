@@ -6,8 +6,37 @@ export const EMPTY_BROWSER_VIEW = Object.freeze({ tabs: [], activeTabId: null, d
 // whole pane instead of sitting beside the chat.
 export const SIDE_BY_SIDE_MIN_WIDTH = 900;
 export const SIDEBAR_WIDTH = 280;
-export const NARROW_WIDTH = 760;
+const NARROW_WIDTH = 760;
 const MIN_STAGE = 50;
+const BOOKMARK_ID = /^b[1-9][0-9]{0,8}$/;
+// From this many bookmarks on, the list has a field to narrow it.
+export const BOOKMARK_FILTER_FROM = 8;
+
+// The saved pages as the panel lists them, or [] when the payload is not a
+// list. Titles and notes come from pages and the model: plain text only.
+export function bookmarksOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter(item => item && typeof item.id === 'string' && BOOKMARK_ID.test(item.id) && typeof item.url === 'string' && hostOf(item.url)).map(item => ({
+    id: item.id, url: item.url, title: String(item.title ?? '').trim() || hostOf(item.url), note: String(item.note ?? ''), byAgent: item.by === 'agent',
+  }));
+}
+
+// The line under a bookmark's title: where it leads, then why it was saved.
+export function bookmarkDetail(bookmark) {
+  return [hostOf(bookmark.url), bookmark.note].filter(Boolean).join(' · ');
+}
+
+// The bookmarks that have every word of the text in their title, address or note.
+export function filterBookmarks(bookmarks, text) {
+  const words = String(text ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return bookmarks;
+  return bookmarks.filter(bookmark => { const all = `${bookmark.title}\n${bookmark.url}\n${bookmark.note}`.toLowerCase(); return words.every(word => all.includes(word)); });
+}
+
+// Whether a tab shows a page that can be saved: a web page, not a blank or crashed tab.
+export function canBookmark(tab) {
+  return Boolean(tab) && !tab.crashed && /^https?:\/\//.test(tab.url);
+}
 
 // An event's browser view, or null when it is not one.
 export function browserViewOf(view) {
@@ -15,6 +44,7 @@ export function browserViewOf(view) {
   const tabs = view.tabs.filter(tab => tab && typeof tab.id === 'string').map(tab => ({
     id: tab.id, title: String(tab.title ?? ''), url: String(tab.url ?? ''), loading: tab.loading === true,
     canGoBack: tab.canGoBack === true, canGoForward: tab.canGoForward === true, agent: tab.agent === true, crashed: tab.crashed === true,
+    bookmark: typeof tab.bookmark === 'string' && BOOKMARK_ID.test(tab.bookmark) ? tab.bookmark : null,
     dialog: dialogOf(tab.dialog), certificate: certificateOf(tab.certificate), handoff: handoffOf(tab.handoff),
   }));
   const downloads = (Array.isArray(view.downloads) ? view.downloads : []).filter(item => item && typeof item.id === 'string').map(item => ({

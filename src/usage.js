@@ -2,10 +2,11 @@
 // ~/.edith/usage.json with daily totals (400 days) and hourly totals (the
 // last few days, for the rolling 24-hour view). Bucket keys are UTC. Costs
 // are estimates from the PRICE_* settings.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
 import { USAGE_PATH } from "./constants.js";
 import { replaceStoreFile, withStoreLock } from "./store-file.js";
+import { isRecord as isBucketMap } from "./is-record.js";
 
 const LEDGER_DAYS = 400;
 const LEDGER_HOURS = 96;
@@ -69,16 +70,36 @@ export function formatUsage(total) {
   return parts.join(" · ");
 }
 
-function isBucketMap(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+const emptyLedger = () => ({ days: {}, hours: {} });
+
+// The ledger file as it is, or null when there is none. Throws when it
+// cannot be read; a file that is there but holds no ledger (cut short, or
+// edited by hand) throws an error marked damaged.
+function loadLedger(path) {
+  let text;
+  try { text = readFileSync(path, "utf8"); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  let ledger;
+  try { ledger = JSON.parse(text); } catch { ledger = null; }
+  if (!ledger || !isBucketMap(ledger.days)) throw Object.assign(new Error(`The usage ledger ${path} is damaged.`), { damaged: true });
+  return { ...ledger, hours: isBucketMap(ledger.hours) ? ledger.hours : {} };
 }
 
+// For showing totals: an unreadable ledger shows as empty.
 function readLedger(path) {
-  try {
-    const ledger = JSON.parse(readFileSync(path, "utf8"));
-    if (!ledger || !isBucketMap(ledger.days)) return { days: {}, hours: {} };
-    return { ...ledger, hours: isBucketMap(ledger.hours) ? ledger.hours : {} };
-  } catch { return { days: {}, hours: {} }; }
+  try { return loadLedger(path) ?? emptyLedger(); } catch { return emptyLedger(); }
+}
+
+// For adding to it: a damaged ledger is moved aside (usage.json.damaged)
+// before a new one starts, and any other read failure stops the write, so
+// the file is never replaced by one holding only the newest replies.
+function ledgerToExtend(path) {
+  try { return loadLedger(path) ?? emptyLedger(); }
+  catch (error) {
+    if (!error.damaged) throw error;
+    renameSync(path, `${path}.damaged`);
+    return emptyLedger();
+  }
 }
 
 const dayKey = (date) => date.toISOString().slice(0, 10);
@@ -111,7 +132,7 @@ let ledgerTimer = null;
 let ledgerExitHooked = false;
 
 function addReplies(path, replies) {
-  const ledger = readLedger(path);
+  const ledger = ledgerToExtend(path);
   for (const { usage, cost, model, date } of replies) {
     ledger.days[dayKey(date)] = addToBucket(ledger.days[dayKey(date)], usage, cost, model);
     ledger.hours[hourKey(date)] = addToBucket(ledger.hours[hourKey(date)], usage, cost, model);
@@ -180,12 +201,6 @@ function sumBuckets(entries) {
     reasoning: total.reasoning + count(entry.reasoning), cost: total.cost + count(entry.cost),
     priced: total.priced && entry.priced !== false,
   }), { ...EMPTY });
-}
-
-export function ledgerTotals(days = 7, { path = USAGE_PATH, now = new Date() } = {}) {
-  const ledger = readUsageLedger(path);
-  const cutoff = dayKey(new Date(now.getTime() - (days - 1) * DAY_MS));
-  return sumBuckets(Object.entries(ledger.days).filter(([day]) => day >= cutoff).map(([, entry]) => entry));
 }
 
 // The bucket keys of a period, oldest first, ending with the current one.

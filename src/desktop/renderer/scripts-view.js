@@ -1,5 +1,6 @@
 // Pure helpers for the Scripts page (kept apart from React so they can be
 // tested directly).
+import { filterByWords } from './search-view.js';
 
 const text = value => (typeof value === 'string' ? value : '');
 const list = value => (Array.isArray(value) ? value : []);
@@ -7,12 +8,8 @@ const list = value => (Array.isArray(value) ? value : []);
 // Scripts whose name, description, tags or parameters contain every word of
 // the query, and that carry the tag when one is chosen.
 export function filterScripts(scripts, query = '', tag = '') {
-  const words = text(query).toLowerCase().split(/\s+/).filter(Boolean);
-  return list(scripts).filter(script => {
-    if (tag && !list(script.tags).includes(tag)) return false;
-    const haystack = [script.name, script.description, ...list(script.tags), ...list(script.parameters)].map(text).join('\n').toLowerCase();
-    return words.every(word => haystack.includes(word));
-  });
+  const tagged = list(scripts).filter(script => !tag || list(script.tags).includes(tag));
+  return filterByWords(tagged, query, script => [script.name, script.description, ...list(script.tags), ...list(script.parameters)]);
 }
 
 export function allTags(scripts) {

@@ -17,11 +17,10 @@ import { runRemoteScript, assessRemoteCommand } from "../remote.js";
 import { resolveTargets } from "../hosts.js";
 import { writeOutputFile } from "../output-files.js";
 import { commonTarget } from "../tool-presentation.js";
+import { toolDefinition } from "./tool-definition.js";
 import { formatArgValue, formatGenericApproval, formatRiskLines, formatTargetLines } from "../ui-helpers.js";
 
-function definition(name, description, properties = {}, required = []) {
-  return { type: "function", function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } } };
-}
+const definition = toolDefinition;
 
 const NAME = { type: "string", description: "Script name, e.g. Get-DiskReport (letters, digits, - and _)." };
 
@@ -307,7 +306,7 @@ async function runLocal(plan, args, context) {
   } finally { params.cleanup(); }
 }
 
-export async function handleRun(args = {}, context = {}) {
+async function handleRun(args = {}, context = {}) {
   let plan;
   try { plan = prepareScriptRun(args); } catch (error) { return { error: `Not executed: ${error.message}`, not_executed: true }; }
   const approved = approvedScripts.get(args);

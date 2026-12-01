@@ -164,3 +164,50 @@ test("PPTX hyperlinks keep their text instead of failing the deck", () => {
   assert.ok(result.warnings.some((warning) => /Hyperlink targets/.test(warning)));
   assert.doesNotMatch(JSON.stringify(result), /example\.test/);
 });
+
+// A deck create_artifact writes (pptxgenjs: jpg declared as image/jpg, chart
+// targets with a leading "/") reads back through extract_document.
+test("extract_document reads the decks Wingman writes, with charts, tables, pictures and notes", async () => {
+  const { validateDeckSpec, writeDeck } = await import("../src/artifacts/pptx-writer.js");
+  const picture = Buffer.from("89504E470D0A1A0A0000000D4948445200000001000000010806000000" + "1F15C4890000000D49444154789C6360000002000154A24F5D0000000049454E44AE426082", "hex");
+  const deck = validateDeckSpec({ slides: [
+    { title: "Quarterly review", subtitle: "2026" },
+    { title: "Highlights", bullets: ["Revenue up", "Costs down"], notes: "Mention the new office." },
+    { title: "Numbers", table: { columns: ["Region", "Sales"], rows: [["North", "12"]] } },
+    { title: "Trend", chart: { type: "bar", categories: ["Q1", "Q2"], series: [{ name: "Sales", values: [3, 5] }] } },
+    { title: "Team", image: { path: "team.png" } },
+  ] });
+  const { bytes } = await writeDeck(deck, { title: "Review", images: new Map([["team.png", { bytes: picture, type: "png", mime: "image/png", width: 1, height: 1 }]]) });
+  const result = TOOL_REGISTRY.extract_document({ path: file("written.pptx", bytes) });
+  assert.equal(result.error, undefined, JSON.stringify(result));
+  const texts = result.items.map((item) => item.text);
+  for (const expected of ["Quarterly review", "Revenue up", "Mention the new office.", "North", "Trend", "Team"]) assert.ok(texts.includes(expected), expected);
+  assert.ok(result.warnings.some((warning) => /Images omitted/.test(warning)));
+});
+
+// Every layout and chart type create_artifact offers reads back, so a deck it
+// writes is never one extract_document refuses.
+test("extract_document reads every layout and chart type create_artifact writes", async () => {
+  const { validateDeckSpec, writeDeck, CHART_TYPES } = await import("../src/artifacts/pptx-writer.js");
+  const deck = validateDeckSpec({ theme: { dark: true }, slides: [
+    { layout: "title", title: "Opening", subtitle: "Plan" },
+    { layout: "section", title: "Part one" },
+    { title: "Prose", text: "A paragraph of text." },
+    { title: "Side by side", columns: [{ heading: "Left", bullets: ["One"] }, { heading: "Right", text: "Two" }] },
+    ...CHART_TYPES.map((type) => ({ title: `Chart ${type}`, chart: { type, categories: ["A", "B"], series: [{ name: "S", values: [1, 2] }] } })),
+  ] });
+  const { bytes } = await writeDeck(deck, { title: "Every layout" });
+  const result = TOOL_REGISTRY.extract_document({ path: file("every-layout.pptx", bytes) });
+  assert.equal(result.error, undefined, JSON.stringify(result));
+  const texts = result.items.map((item) => item.text);
+  for (const expected of ["Opening", "Part one", "A paragraph of text.", "Left", "Two", ...CHART_TYPES.map((type) => `Chart ${type}`)]) assert.ok(texts.includes(expected), expected);
+});
+
+// Each slide is inflated and charged against the package limit once, so a
+// deck may hold as much XML as a document.
+test("a slide's XML counts once against the extraction limit", () => {
+  const bulky = (text) => slide(`${shape(text)}<!--${"x".repeat(5_000_000)}-->`);
+  const result = TOOL_REGISTRY.extract_document({ path: file("bulky.pptx", pptxZip([bulky("One"), bulky("Two")])) });
+  assert.equal(result.error, undefined, JSON.stringify(result).slice(0, 300));
+  assert.deepEqual(result.items.map((item) => item.text), ["One", "Two"]);
+});

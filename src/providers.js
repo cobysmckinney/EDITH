@@ -9,10 +9,10 @@ import { PROVIDERS_PATH } from "./constants.js";
 import { replaceStoreFile, withStoreLock } from "./store-file.js";
 import { readSavedConfig, normalizeConfigValue, normalizeToolMode } from "./config.js";
 import { isRecord } from "./is-record.js";
-import { DEFAULT_TOOL_MODE } from "./provider-presets.js";
+import { DEFAULT_TOOL_MODE, sameAddress } from "./provider-presets.js";
 
 import { runtimeKind } from "./model-runtimes/common.js";
-import { modelKey } from "./context-window.js";
+import { modelKey, validWindowTokens, MIN_WINDOW_TOKENS, MAX_WINDOW_TOKENS } from "./context-window.js";
 
 const MAX_PROVIDERS = 20;
 const MAX_RECENT_MODELS = 12;
@@ -25,24 +25,13 @@ function hostName(apiUrl) {
   try { return new URL(apiUrl).hostname; } catch { return "Provider"; }
 }
 
-// Where an endpoint's requests go: scheme, host, port and path. Spellings
-// that reach the same place compare equal (letter case of the scheme and
-// host, a default port, trailing slashes).
-function endpointAddress(apiUrl) {
-  try {
-    const url = new URL(apiUrl);
-    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
-  } catch { return null; }
-}
-
 // A saved API key is only ever sent to the address it was entered for. Any
 // other address needs its key entered again: another scheme, host or port,
 // and another path too, because gateways serve different services and
 // accounts under one host and a corrected path cannot be told from a move
 // to another of them.
 export function sameEndpoint(savedUrl, apiUrl) {
-  const address = endpointAddress(savedUrl);
-  return address !== null && address === endpointAddress(apiUrl);
+  return sameAddress(savedUrl, apiUrl);
 }
 
 export function keyNeededMessage(apiUrl) {
@@ -65,13 +54,7 @@ function cleanModels(models) {
 // Context windows the user set (or a server stated in an overflow error)
 // for this provider's models, in tokens: { [modelId]: tokens }.
 const MAX_WINDOWS = 50;
-export const MIN_WINDOW_TOKENS = 1_024;
-export const MAX_WINDOW_TOKENS = 10_000_000;
-
-export function validWindowTokens(value) {
-  const number = typeof value === "string" && /^\s*\d[\d,_]*\s*$/.test(value) ? Number(value.replace(/[\s,_]/g, "")) : value;
-  return Number.isInteger(number) && number >= MIN_WINDOW_TOKENS && number <= MAX_WINDOW_TOKENS ? number : null;
-}
+export { validWindowTokens, MIN_WINDOW_TOKENS, MAX_WINDOW_TOKENS };
 
 function cleanWindows(windows) {
   if (!isRecord(windows)) return {};
@@ -195,9 +178,6 @@ function changeProviders(path, change) {
 function replaceProvider(state, updated) {
   return { ...state, providers: state.providers.map((entry) => entry.id === updated.id ? updated : entry) };
 }
-
-// The name a model goes by without its vendor prefix (src/context-window.js).
-export { modelKey };
 
 // This provider's own ID for the model, or null when it does not list it.
 export function matchModel(provider, model) {

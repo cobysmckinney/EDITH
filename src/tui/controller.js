@@ -8,29 +8,22 @@
 // printed once into the terminal's own scrollback (Ink's <Static>). The live
 // part below them (the line being streamed, running steps, the plan, a
 // prompt, the composer and the status bar) is redrawn in place.
-import { spawnSync } from "node:child_process";
-import { writeFileSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 import { recordDiagnostic } from "../diagnostics.js";
-import { workspaceAgentsPath } from "../paths.js";
-import { APPROVALS_PATH } from "../constants.js";
 import { terminalText, formatToolApproval, createColorizer } from "../ui-helpers.js";
 import { createMarkdownRenderer } from "../terminal-markdown.js";
-import { commandSuggestions, compactLine, describeTool, elapsedLabel } from "../repl-style.js";
+import { commandSuggestions, compactLine, describeTool } from "../repl-style.js";
 import { toolStepSummary } from "../tool-presentation.js";
 import { isToolFailure } from "../tool-results.js";
 import { outcomeTone } from "../outcomes.js";
 import { appendTail } from "../desktop/step-progress.js";
-import { editorCommand } from "../repl.js";
+import {
+  APPROVAL_ARM_DELAY_MS, TOO_SOON_TEXT, isWarningActivity, busyCommand, runViewCommand, runDetails, statusText,
+  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally,
+} from "../terminal-ui-shared.js";
 import * as editor from "./editor.js";
 
-// How long a new approval refuses y, a and Enter, so a key already on its way
-// down cannot approve what has not been read. The desktop app waits as long
-// (ARM_DELAY_MS in src/desktop/renderer/focus-policy.js).
-export const APPROVAL_ARM_DELAY_MS = 600;
+export { APPROVAL_ARM_DELAY_MS };
 
 // Committed items are handed to <Static> in batches: once a batch is this
 // long the next item starts a new one, so the array the view holds stays small.
@@ -41,9 +34,6 @@ const PICKER_ROWS = 6;
 const PICK_ROWS = 10;
 const MAX_CARD_LINES = 12;
 const MAX_LIVE_PLAN = 8;
-
-// Activity lines that show even with the activity log off.
-const WARNING_ACTIVITY = /^(?:Configuration warning|Guidance warning|Recovery .*failed|Retry |Bridge protocol error|MAX_TOOL_ROUNDS ignored)/i;
 
 const plain = (value) => terminalText(stripVTControlCharacters(String(value ?? "")));
 const roleName = (role) => terminalText(role).toUpperCase();
@@ -234,21 +224,16 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
 
   // Commands that act at once while a task runs, as in the readline REPL.
   function handleLine(line) {
-    const command = line.trim();
     const answering = waiters[0]?.label;
-    if (busy && !answering && command === "/stop") { ui.onCancel(false, "/stop"); changed(); return; }
-    if (busy && !answering && /^\/(?:update|task|btw)(?:\s|$)/i.test(command)) {
+    const command = busy && !answering ? busyCommand(line) : null;
+    if (command === "stop") { ui.onCancel(false, "/stop"); changed(); return; }
+    if (command === "steer") {
       echo(line);
       ui.onSubmit(line);
       changed();
       return;
     }
-    if (busy && !answering && ["/activity", "/thinking", "/status"].includes(command)) {
-      if (command === "/activity") ui.toggleActivity();
-      else if (command === "/thinking") ui.toggleCollapsed();
-      else ui.showStatus();
-      return;
-    }
+    if (command) { runViewCommand(ui, command); return; }
     const waiter = waiters[0];
     if (waiter) deliver(waiter, line);
     else if (line.trim()) { lineBuffer.push(line); changed(); }
@@ -286,17 +271,14 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
 
   function chooseApproval(card, choice) {
     if (choice !== "no" && now() - card.shownAt < APPROVAL_ARM_DELAY_MS) {
-      setHint("That came too soon after the request appeared to count. Answer again.");
+      setHint(TOO_SOON_TEXT);
       return;
     }
     card.resolve(choice === "yes" ? true : choice === "always" ? "always" : false);
   }
 
   function answerQuestion(card, text) {
-    const value = text.trim();
-    if (!value) { card.resolve(card.selected >= 0 ? card.options[card.selected] : null); return; }
-    const index = /^\d+$/.test(value) ? Number(value) - 1 : -1;
-    card.resolve(card.options[index] ?? value);
+    card.resolve(optionAnswer(text, card.options, card.selected >= 0 ? card.options[card.selected] : null));
   }
 
   function pickMatches(card) {
@@ -579,10 +561,7 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       sealStream();
       thinking = null;
       if (plan.length) commit({ kind: "plan", items: plan });
-      const details = [elapsedLabel(now() - run.started), `${run.steps} ${run.steps === 1 ? "action" : "actions"}`];
-      if (run.errors) details.push(`${run.errors} tool ${run.errors === 1 ? "error" : "errors"}`);
-      if (usageText) details.push(usageText);
-      commit({ kind: "outcome", outcome: plain(outcome), tone: outcomeTone(outcome), details: details.join(" · ") });
+      commit({ kind: "outcome", outcome: plain(outcome), tone: outcomeTone(outcome), details: runDetails(run, now() - run.started, usageText) });
       run = null;
       steps = [];
       plan = [];
@@ -615,23 +594,17 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
         step.progress = "";
         step.summary = compactLine(toolStepSummary(tool, result, failed), 100);
       }
-      const label = nested ? `${nested.agent} › ${describeTool(tool)}` : describeTool(tool);
-      const indent = nested ? "      " : "  ";
-      if (failed) {
+      const { error, lines } = toolFinishedOutput(tool, result, nested, { activityVisible });
+      if (error) {
         if (run) run.errors++;
-        ui.message("ERROR", `${label}\n${result.error || `Exit ${result.exit_code}: ${result.stderr || "command failed"}`}`);
-      } else if (result?.action === "agent_report") {
-        out(color.dim(`${indent}${result.status === "complete" ? "✓" : "•"} ${label} · ${result.status}`));
-      } else if (activityVisible) {
-        out(color.dim(`${indent}✓ ${label} · ${compactLine(toolStepSummary(tool, result), 80)}`));
+        ui.message("ERROR", error);
       }
-      for (const warning of result?.warnings || []) out(color.yellow(`  ${compactLine(warning, 200)}`));
+      for (const line of lines) out(color[line.tone](line.text));
       changed();
     },
 
     showStatus() {
-      const progress = run ? ` · ${elapsedLabel(now() - run.started)} · ${run.steps} actions` : "";
-      out(`  ${phase}${progress}\n  ${process.env.MODEL || "No model"} · ${meta.toolMode} tools · guidance ${meta.guidanceEnabled ? "on" : "off"}`);
+      out(statusText({ phase, run, elapsedMs: run ? now() - run.started : 0, toolMode: meta.toolMode, guidanceEnabled: meta.guidanceEnabled }));
     },
 
     enterConversation() { viewMode = "conversation"; changed(); },
@@ -696,7 +669,7 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       activityEntries.push(`${new Date(now()).toLocaleTimeString()}  ${value}`);
       if (activityEntries.length > 100) activityEntries.shift();
       if (activityVisible) out(color.dim(`  ${new Date(now()).toLocaleTimeString()}  ${value}`));
-      else if (WARNING_ACTIVITY.test(value)) out(color.yellow(`  ${compactLine(value, 160)}`));
+      else if (isWarningActivity(value)) out(color.yellow(`  ${compactLine(value, 160)}`));
     },
 
     clearActivity() { activityEntries.length = 0; },
@@ -753,8 +726,7 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
 
     // One line from the background learning loop.
     learned(notice = {}) {
-      const undo = notice.kind === "skill" && notice.status === "applied" && notice.name ? ` (undo: /skills undo ${notice.name})` : "";
-      out(color.dim(`  ✦ ${compactLine(plain(notice.text ?? ""), 200)}${undo}`));
+      out(color.dim(`  ✦ ${learnedText(notice, plain)}`));
     },
 
     adminSession({ active } = {}) {
@@ -765,14 +737,8 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
     // alwaysScope says what "a" saves; alwaysUnavailable why it is not offered.
     async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable } = {}) {
       if (signal?.aborted) return false;
-      const risky = Boolean(tool?.risk?.findings?.length);
-      const elevated = tool?.elevated === true;
-      let heading = risky ? "Approve RISKY local operation?" : "Approve local operation?";
-      if (elevated) heading = `[ADMIN] Approve ${risky ? "RISKY " : ""}command as Administrator?`;
-      const always = allowAlways && typeof alwaysScope === "string" && alwaysScope;
-      const note = always
-        ? `Always skips this prompt from now on for ${alwaysScope}. Remove it in ${APPROVALS_PATH}.`
-        : typeof alwaysUnavailable === "string" && alwaysUnavailable ? `Always allow is not offered: ${alwaysUnavailable}` : "";
+      const { risky, elevated, heading, privileges, always, alwaysText, unavailableText } = approvalText(tool, { allowAlways, alwaysScope, alwaysUnavailable });
+      const note = always ? `Always ${alwaysText}` : unavailableText;
       const label = describeTool(tool);
       // The live area must fit the screen: long details (a diff, a script)
       // go into the scrollback right above the card.
@@ -784,8 +750,7 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       const card = {
         kind: "approval", heading, tone: risky || elevated ? "warn" : "normal",
         body,
-        privileges: elevated ? "Runs as Administrator (elevated, UAC); not a sandbox." : "Runs with your privileges; not a sandbox.",
-        note, allowAlways: Boolean(always), choice: 1, cancelValue: false,
+        privileges, note, allowAlways: always, choice: 1, cancelValue: false,
         onResolve: (value) => out(value
           ? color.dim(`  ${color.green("✓")} ${value === "always" ? "Always allowed" : "Approved"} · ${label}`)
           : color.dim(`  ${color.red("✗")} Declined · ${label}`)),
@@ -815,17 +780,16 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
     },
 
     setContinuation(value) {
-      if (value?.objective) {
-        out(color.dim(`  Your next message continues "${compactLine(plain(value.objective), 60)}" (${plain(value.outcome)}). /task new starts a new task instead.`));
-      }
+      const text = continuationText(value, plain);
+      if (text) out(color.dim(`  ${text}`));
     },
 
     // A remote host's credential: the password is read hidden and never kept
     // in history. Resolves { username, password } or null (cancelled).
     async requestCredential({ host, address, signal } = {}) {
       if (signal?.aborted) return null;
-      ui.notice(`Credential for ${plain(host ?? "")}${address ? ` (${plain(address)})` : ""}`,
-        "Stored encrypted for your Windows account (DPAPI); the model only sees the credential name. Esc cancels.");
+      const prompt = credentialPrompt({ host, address }, plain);
+      ui.notice(prompt.title, prompt.note);
       const username = await readLine("User name (DOMAIN\\user)", { signal, fresh: true, commands: false });
       if (username === null || !username.trim()) return null;
       const password = await readLine("Password", { signal, secret: true, fresh: true });
@@ -847,33 +811,9 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       return openCard(card);
     },
 
-    // No in-terminal editor: AGENTS.md goes to $EDITOR (notepad on Windows)
-    // in a temp file while the terminal is released, and what comes back is saved.
-    async editGuidance(text, save) {
-      const tmp = join(tmpdir(), `edith-agents-${process.pid}-${randomUUID()}.md`);
-      try { writeFileSync(tmp, text, "utf8"); } catch (err) {
-        out(`Could not stage AGENTS.md for editing: ${err.message}\nEdit ${workspaceAgentsPath()} directly instead.`);
-        return null;
-      }
-      const { command, args } = editorCommand();
-      out(color.dim(`  Opening ${workspaceAgentsPath()} in ${command}. Save and close the editor, or close without saving to discard.`));
-      let edited = null;
-      try {
-        await suspendTerminal(() => {
-          const result = spawnSync(command, [...args, tmp], { stdio: "inherit" });
-          if (result.error) throw result.error;
-          if (result.status !== 0) throw new Error(`Editor exited with status ${result.status}.`);
-        });
-        const value = readFileSync(tmp, "utf8");
-        edited = value === text ? null : value;
-      } catch (err) {
-        out(`Could not launch editor: ${err.message}`);
-      } finally { rmSync(tmp, { force: true }); }
-      if (edited === null) return null;
-      try { return save(edited); } catch (err) {
-        out(`Save failed: ${err.message}`);
-        return null;
-      }
+    // AGENTS.md is edited in $EDITOR while the terminal is released.
+    editGuidance(text, save) {
+      return editGuidanceExternally(text, save, { out, info: (line) => out(color.dim(`  ${line}`)), suspend: suspendTerminal });
     },
 
     close() {

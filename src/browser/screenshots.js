@@ -7,7 +7,7 @@ import { lstatSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { processAlive } from "../process-owner.js";
-import { createImageStore, leftOver, ownedByThisUser, pruneStaleImageFolders } from "../image-store.js";
+import { createImageStore, leftOver, ownedByThisUser } from "../image-store.js";
 
 // Folders are named edith-browser-pages-<owner's pid>-<six characters>.
 const KIND = "browser-pages";
@@ -29,16 +29,17 @@ function pruneLegacyScreenshots(folder, options) {
   } catch { /* not there, not empty, or not ours */ }
 }
 
-// Removes screenshot folders whose process is gone. keep: this process's
-// own folder. Only real folders of this user's with exactly our names.
-export function pruneStaleScreenshots(directory = tmpdir(), { keep = null, pid = process.pid, alive = processAlive } = {}) {
-  pruneStaleImageFolders(KIND, directory, { keep, pid, alive });
-  pruneLegacyScreenshots(join(directory, LEGACY_FOLDER), { pid, alive });
-}
-
 // options: directory (where the folder is made), keep (how many screenshots
 // stay; older ones are removed as new ones arrive).
 export function createScreenshotStore({ directory = tmpdir(), keep } = {}) {
   const store = createImageStore({ kind: KIND, file: "page", directory, ...(keep === undefined ? {} : { keep }) });
-  return { ...store, prune() { store.prune(); pruneLegacyScreenshots(join(directory, LEGACY_FOLDER), { pid: process.pid, alive: processAlive }); } };
+  return {
+    ...store,
+    // Removes screenshot folders whose process is gone, never this store's
+    // own: only real folders of this user's with exactly our names.
+    prune({ pid = process.pid, alive = processAlive } = {}) {
+      store.prune({ pid, alive });
+      pruneLegacyScreenshots(join(directory, LEGACY_FOLDER), { pid, alive });
+    },
+  };
 }

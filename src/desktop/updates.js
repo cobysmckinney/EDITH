@@ -12,9 +12,11 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve } from "../update/transport.js";
 import { curlDownload, curlDownloadBuffer, findCurl } from "../update/curl.js";
 
-export const FIRST_CHECK_MS = 20_000;
-export const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
+const FIRST_CHECK_MS = 20_000;
+const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const BUSY = new Set(["checking", "downloading"]);
+// Download progress reaches the window at most this often.
+export const PROGRESS_INTERVAL_MS = 250;
 
 // How updates are downloaded. On Windows: curl.exe from System32 (Windows'
 // own TLS and certificate store). Otherwise, or without curl.exe: fetch with
@@ -34,15 +36,33 @@ const runtimeManifest = (directory) => join(directory, "src", "desktop", "electr
 // onChange(view) (after each state change), packageRoot (the running copy),
 // root (its install folder), env, downloads, check, stage,
 // prepareRuntime(manifestPath, options), pruneRuntimes(manifestPaths),
-// firstCheckMs, intervalMs.
+// firstCheckMs, intervalMs, progressIntervalMs, now.
 export function createUpdateController({ restart = () => {}, onChange = () => {}, packageRoot = PACKAGE_ROOT, root = installRoot(packageRoot),
   env = process.env, downloads = updateDownloads(), check = checkChannel, stage = stageVersion, prepareRuntime = null, pruneRuntimes = () => {},
-  firstCheckMs = FIRST_CHECK_MS, intervalMs = CHECK_INTERVAL_MS } = {}) {
+  firstCheckMs = FIRST_CHECK_MS, intervalMs = CHECK_INTERVAL_MS, progressIntervalMs = PROGRESS_INTERVAL_MS, now = Date.now } = {}) {
   const current = currentRelease(packageRoot);
   const blocker = installBlocker(currentRelease(root), env);
   let state = { phase: "idle", latest: null, available: false, progress: null, error: "", checkedAt: null };
   let controller = null, timers = [], disposed = false;
-  const set = (changes) => { state = { ...state, ...changes }; onChange(view()); };
+  // The last view sent, and the progress waiting for its turn.
+  let sent = null, progressSentAt = 0, progressTimer = null;
+  const publish = (next) => { sent = next; onChange(next); };
+  const cancelPendingProgress = () => { clearTimeout(progressTimer); progressTimer = null; };
+  const set = (changes) => { cancelPendingProgress(); state = { ...state, ...changes }; publish(view()); };
+
+  // A progress tick (per network chunk, or every half second per file) sends
+  // the last view with the new progress, at most every progressIntervalMs;
+  // only a new step (unpacking, the runtime, ...) reads the files view() reads.
+  function setProgress(progress) {
+    const newStep = progress?.phase !== state.progress?.phase;
+    state = { ...state, progress };
+    if (newStep || !sent) { progressSentAt = now(); set({}); return; }
+    if (progressTimer) return;
+    const flush = () => { progressTimer = null; progressSentAt = now(); publish({ ...sent, progress: state.progress }); };
+    const wait = progressSentAt + progressIntervalMs - now();
+    if (wait <= 0) flush();
+    else { progressTimer = setTimeout(flush, wait); progressTimer.unref?.(); }
+  }
 
   // Ready: the launcher would now start a different release than this one.
   function readyRelease() {
@@ -90,7 +110,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
       set({ phase: "downloading", error: "", progress: { phase: "downloading", received: 0, total: 0 } });
       await stage(latest, { root, trees: [packageRoot], baseUrl: updateBaseUrl(env), env, signal: controller.signal,
         retrieve: downloads.retrieve, downloadFile: downloads.downloadFile ?? null, prepareRuntime,
-        onProgress: (progress) => { if (!disposed) set({ progress }); } });
+        onProgress: (progress) => { if (!disposed) setProgress(progress); } });
       // Kept on disk either way; only the channel still chosen is switched.
       if (readActive(root).channel === channel) activateVersion(root, channel, latest);
       prune();
@@ -159,6 +179,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
   // finish in the background, and a new window takes over updates).
   function dispose() {
     disposed = true;
+    cancelPendingProgress();
     for (const timer of timers) { clearTimeout(timer); clearInterval(timer); }
     controller?.abort(new DOMException("Wingman closed.", "AbortError"));
   }

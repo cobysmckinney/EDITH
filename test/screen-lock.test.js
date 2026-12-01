@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import {
-  isScreenLocked, setScreenLocked, screenLockSnapshot, parseTasklistSessions,
+  isScreenLocked, setScreenLocked, parseTasklistSessions,
   configureScreenLockForTests, resetScreenLockState,
 } from "../src/screen-lock.js";
-import { installCuaTestDriver, runCuaOperation, shutdownCua, SCREEN_OPERATIONS } from "../src/computer/cua.js";
+import { installCuaTestDriver, runCuaOperation, shutdownCua } from "../src/computer/cua.js";
+import { SCREEN_OPERATIONS, CUA_OPERATIONS, CUA_BROWSER_OPERATIONS, validateComputerOperation } from "../src/computer/operations.js";
 import { installPowerAwareness } from "../src/desktop-power.js";
 import { readTunables } from "../src/config.js";
 import { COMPUTER_SKILL_TEXT } from "../src/computer-skill.js";
@@ -24,7 +25,6 @@ test("authoritative lock state takes precedence over detection", async () => {
   setScreenLocked(true, "electron");
   assert.equal(await isScreenLocked(), true);
   assert.equal(checks, 1, "detection is not used once Electron reports");
-  assert.deepEqual(screenLockSnapshot(), { locked: true, source: "electron" });
 });
 
 test("detection is cached for two seconds and concurrent callers share one check", async () => {
@@ -135,6 +135,16 @@ test("Cua refuses desktop operations while locked without dispatching, and allow
 });
 
 test("the locked set covers every window-targeted desktop operation and no browser operation", () => {
+  // Whether an operation takes a native window handle at all.
+  const takesWindow = (operation) => {
+    try { validateComputerOperation(operation, { window: "w_abcdefgh" }); return true; }
+    catch (error) { return !/unknown argument window/.test(error.message); }
+  };
+  // capability_profile reads what Wingman recorded; it does not look at the screen.
+  const windowed = CUA_OPERATIONS.filter((operation) => takesWindow(operation) && !CUA_BROWSER_OPERATIONS.has(operation) && operation !== "capability_profile");
+  assert.ok(windowed.length >= 14, "the catalog's window operations were found");
+  for (const operation of windowed) assert.ok(SCREEN_OPERATIONS.has(operation), operation);
+  for (const operation of CUA_OPERATIONS.filter((name) => name.startsWith("browser_"))) assert.ok(CUA_BROWSER_OPERATIONS.has(operation), operation);
   for (const operation of ["click", "drag", "type_text", "set_value", "press_key", "hotkey", "scroll", "get_window_state", "verify_state"]) {
     assert.ok(SCREEN_OPERATIONS.has(operation), operation);
   }
@@ -184,6 +194,20 @@ test("keep-awake can be turned off and a throwing isBusy counts as idle", () => 
   const throwing = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => { throw new Error("x"); }, keepAwake: true, platform: "win32" });
   assert.equal(throwing.keepingAwake, false);
   throwing.dispose();
+});
+
+test("the keep-awake setting is read only while busy (#532)", () => {
+  const { powerMonitor, powerSaveBlocker } = fakeElectron();
+  let busy = false, reads = 0;
+  const power = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => busy, keepAwake: () => { reads++; return true; }, platform: "win32" });
+  try {
+    power.notifyBusyChanged();
+    assert.equal(reads, 0, "an idle check does not read the config");
+    busy = true;
+    power.notifyBusyChanged();
+    assert.equal(reads, 1);
+    assert.equal(power.keepingAwake, true);
+  } finally { power.dispose(); }
 });
 
 test("keep-awake setting defaults on and EDITH_KEEP_AWAKE overrides the saved value", () => {

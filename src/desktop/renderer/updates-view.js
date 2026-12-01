@@ -1,8 +1,7 @@
 // What Settings, Updates says about the update service's view
 // (src/desktop/updates.js): one state, its headline and the next step.
 // Plain functions so they can be tested without a window.
-
-const megabytes = bytes => `${(bytes / 1_000_000).toFixed(bytes < 10_000_000 ? 1 : 0)} MB`;
+import { byteLabel } from './text-format.js';
 
 const PHASES = {
   downloading: 'Downloading changed files',
@@ -22,7 +21,7 @@ export function progressPercent(progress) {
 export function progressText(progress) {
   const label = PHASES[progress?.phase] ?? 'Preparing';
   const percent = progressPercent(progress);
-  return percent === null ? `${label}…` : `${label}… ${percent}% of ${megabytes(progress.total)}`;
+  return percent === null ? `${label}…` : `${label}… ${percent}% of ${byteLabel(progress.total)}`;
 }
 
 const version = release => `Wingman ${release.version}`;

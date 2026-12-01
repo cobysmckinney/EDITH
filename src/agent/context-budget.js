@@ -114,5 +114,5 @@ export function installContextBudget(ctx) {
       (forSubagent ? "in Settings → Models (edit the provider and choose the model)." : "with /context window <tokens> (for example /context window 131072), or in Settings → Models."));
   }
 
-  Object.assign(ctx, { readRequestTunables, contextEndpoints, applyContextBudget, refreshContextBudget });
+  return { readRequestTunables, contextEndpoints, applyContextBudget, refreshContextBudget };
 }

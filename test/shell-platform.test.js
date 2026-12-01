@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runShellTool, shellForPlatform, withoutPowerShell7ModulePaths } from '../src/shell.js';
+import { windowsPowerShell } from '../src/windows-system.js';
 
 test('shell selection follows the host platform', () => {
-  assert.equal(shellForPlatform('win32').executable, 'powershell.exe');
+  // By full path: a bare name is looked up in the child's working folder first.
+  assert.equal(shellForPlatform('win32').executable, windowsPowerShell());
+  assert.match(shellForPlatform('win32').executable, /^[A-Z]:\\.*\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i);
   assert.equal(shellForPlatform('linux').executable, 'bash');
   assert.equal(shellForPlatform('darwin').executable, 'bash');
 });

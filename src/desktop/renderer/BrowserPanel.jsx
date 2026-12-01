@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
-import { ConfirmButton } from './ui.jsx';
+import { ConfirmButton, SearchField } from './ui.jsx';
 import { useStage } from './use-stage.js';
-import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDetail, defaultCertificate } from './browser-panel-view.js';
+import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDetail, defaultCertificate, bookmarkDetail, filterBookmarks, canBookmark, BOOKMARK_FILTER_FROM } from './browser-panel-view.js';
+import { mayTakeFocus, usePromptFocus } from './focus-policy.js';
 
 const api = window.edith;
 
@@ -35,8 +36,12 @@ function AddressBar({ tab, focusRequest, onError }) {
   const url = tab?.url ?? '';
   useEffect(() => { if (!editing) setText(addressOf(tab)); }, [url, tab?.id, editing]);
   useEffect(() => { if (focusRequest) { field.current?.focus(); field.current?.select(); } }, [focusRequest]);
-  // A blank tab starts in the address bar.
-  useEffect(() => { if (tab && !addressOf(tab) && !tab.loading) field.current?.focus(); }, [tab?.id]);
+  // A blank tab starts in the address bar, unless the user is typing in
+  // another field (a follow-up in the message box while Wingman opens a tab):
+  // the rest of their keys must not become a search in Wingman's tab.
+  useEffect(() => {
+    if (tab && !addressOf(tab) && !tab.loading && mayTakeFocus(document.activeElement, { ownField: field.current })) field.current?.focus();
+  }, [tab?.id]);
   const go = event => {
     event.preventDefault();
     const address = text.trim();
@@ -60,35 +65,43 @@ function AddressBar({ tab, focusRequest, onError }) {
 
 // A page's alert, confirm or prompt, answered here instead of in a native
 // window. The page waits until it is answered (by the user, or by Wingman).
+// Focus follows the prompt rule (focus-policy.js): someone typing elsewhere
+// keeps the keyboard, or it goes to the card where keys answer nothing, and
+// OK accepts nothing for a moment after the question appears.
 function PageDialog({ tab, onError }) {
   const { dialog } = tab;
   const [text, setText] = useState(dialog.defaultText);
+  const card = useRef(null);
   const primary = useRef(null);
   const field = useRef(null);
-  useEffect(() => { (dialog.type === 'prompt' ? field : primary).current?.focus(); }, [tab.id, dialog.message]);
+  const armed = usePromptFocus(`${tab.id}:${dialog.message}`, card, dialog.type === 'prompt' ? field : primary);
   const answer = accept => api.browser.answerDialog(tab.id, accept, dialog.type === 'prompt' && accept ? text : null).catch(onError);
-  return <form className="browser-dialog" role="alertdialog" aria-label="The page asks" onSubmit={event => { event.preventDefault(); answer(true); }}
+  return <form ref={card} tabIndex={-1} className="browser-dialog" role="alertdialog" aria-label="The page asks" onSubmit={event => { event.preventDefault(); if (armed) answer(true); }}
     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); answer(dialog.type === 'alert'); } }}>
     <p className="browser-dialog-origin">{hostOf(tab.url) || 'This page'} says</p>
     <p className="browser-dialog-message">{dialog.message || '(no message)'}</p>
     {dialog.type === 'prompt' && <input ref={field} type="text" aria-label="Your answer" maxLength={2000} value={text} onChange={event => setText(event.target.value)} />}
     <div className="browser-dialog-actions">
       {dialog.type !== 'alert' && <button type="button" className="outline-button small-button" onClick={() => answer(false)}>Cancel</button>}
-      <button ref={primary} type="submit" className="primary-button small-button">OK</button>
+      <button ref={primary} type="submit" className="primary-button small-button" aria-disabled={!armed}>OK</button>
     </div>
   </form>;
 }
 
 // A site asks for a client certificate: a smart card's, or one installed on
 // this computer. Only the user chooses; the computer then asks for a card's
-// PIN in its own window, which Wingman never sees.
+// PIN in its own window, which Wingman never sees. A certificate is never
+// sent by a key meant for something else: while the user is typing, focus
+// stays put or goes to the card, and "Use this certificate" accepts nothing
+// for a moment after the request appears (focus-policy.js).
 function CertificatePrompt({ tab, onError }) {
   const { certificate } = tab;
   const [selected, setSelected] = useState(() => defaultCertificate(certificate.choices));
+  const card = useRef(null);
   const primary = useRef(null);
-  useEffect(() => { primary.current?.focus(); }, [certificate.id]);
+  const armed = usePromptFocus(`${tab.id}:${certificate.id}`, card, primary);
   const answer = index => api.browser.chooseCertificate(tab.id, certificate.id, index).catch(onError);
-  return <form className="browser-dialog browser-certificate" role="alertdialog" aria-label="Choose a certificate" onSubmit={event => { event.preventDefault(); answer(selected); }}>
+  return <form ref={card} tabIndex={-1} className="browser-dialog browser-certificate" role="alertdialog" aria-label="Choose a certificate" onSubmit={event => { event.preventDefault(); if (armed) answer(selected); }}>
     <p className="browser-dialog-origin">{certificate.site || 'This site'} asks for a certificate to identify you</p>
     <div className="browser-certificate-list" role="radiogroup" aria-label="Your certificates">
       {certificate.choices.map((choice, index) => <label key={index} className={`browser-certificate-choice${choice.expired ? ' expired' : ''}`}>
@@ -102,7 +115,7 @@ function CertificatePrompt({ tab, onError }) {
     <p className="browser-certificate-note">For a smart card, your computer asks for the card's PIN in its own window. Wingman never sees the PIN and cannot choose for you.</p>
     <div className="browser-dialog-actions">
       <button type="button" className="outline-button small-button" title="The site is not sent a certificate. It will not ask again until Wingman restarts." onClick={() => answer(null)}>Continue without one</button>
-      <button ref={primary} type="submit" className="primary-button small-button">Use this certificate</button>
+      <button ref={primary} type="submit" className="primary-button small-button" aria-disabled={!armed}>Use this certificate</button>
     </div>
   </form>;
 }
@@ -132,6 +145,30 @@ function Downloads({ downloads, onError }) {
   </div>;
 }
 
+// The pages saved for later: by the user (the star) or by Wingman (the
+// browser tool's bookmark). A title comes from a page or the model, so each
+// row also says where it leads. onOpened() after one was opened.
+function Bookmarks({ bookmarks, onOpened, onError }) {
+  const [filter, setFilter] = useState('');
+  if (!bookmarks.length) return <p className="browser-bookmarks-note">No bookmarks yet. Press the star to save the page you are on, or ask Wingman to bookmark a site.</p>;
+  const shown = filterBookmarks(bookmarks, filter);
+  return <>
+    {bookmarks.length >= BOOKMARK_FILTER_FROM && <SearchField value={filter} onChange={setFilter} label="Find a bookmark" placeholder="Find a bookmark" maxLength={200} />}
+    <ul className="browser-bookmark-list">
+      {shown.map(bookmark => <li key={bookmark.id} className="browser-bookmark" data-bookmark-id={bookmark.id}>
+        <button type="button" className="browser-bookmark-open" title={bookmark.url} onClick={() => api.browser.openBookmark(bookmark.id).then(onOpened, onError)}>
+          <span className="browser-bookmark-title">{bookmark.title}</span>
+          <span className="browser-bookmark-detail">{bookmarkDetail(bookmark)}</span>
+        </button>
+        {bookmark.byAgent && <span className="tag" title="Wingman saved this page">Wingman</span>}
+        <button type="button" className="icon-button browser-bookmark-remove" aria-label={`Remove the bookmark ${bookmark.title}`} title="Remove bookmark"
+          onClick={() => api.browser.removeBookmark(bookmark.id).catch(onError)}>×</button>
+      </li>)}
+    </ul>
+    {!shown.length && <p className="browser-bookmarks-note">No bookmark matches.</p>}
+  </>;
+}
+
 // A chat hidden behind a side pane (the browser or an artifact) waits on
 // the user. waiting: { chatId, text } or null.
 export function WaitingBar({ waiting, onShowChat }) {
@@ -145,12 +182,16 @@ export function WaitingBar({ waiting, onShowChat }) {
 // solo: the browser has the whole pane (the chat is hidden behind it).
 // waiting: { chatId, text } while a chat hidden that way waits on the user;
 // onShowChat(chatId) brings that chat back into view.
-export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, waiting = null, onShowChat, onWide, onClose, onError }) {
+export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], solo, canSplit, wide, focusAddress, waiting = null, onShowChat, onWide, onClose, onError }) {
   const stage = useRef(null);
-  const [more, setMore] = useState(false);
+  // What is open under the toolbar: 'bookmarks', 'more' (the options) or nothing.
+  const [drawer, setDrawer] = useState(null);
+  const toggleDrawer = name => () => setDrawer(value => (value === name ? null : name));
   const tab = view.tabs.find(item => item.id === view.activeTabId) ?? null;
   const covered = useStage(stage, Boolean(tab), api.browser.setBounds);
   const act = name => () => { if (tab) api.browser[name](tab.id).catch(onError); };
+  const saved = Boolean(tab?.bookmark);
+  const toggleBookmark = () => (saved ? api.browser.removeBookmark(tab.bookmark) : api.browser.addBookmark(tab.id)).catch(onError);
   return <section id="browser-panel" className="browser-panel" aria-label="Wingman's browser">
     <header className="browser-head">
       <TabStrip view={view} onError={onError} />
@@ -167,11 +208,17 @@ export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, waiting
       <button type="button" className="icon-button" onClick={act(tab?.loading ? 'stop' : 'reload')} disabled={!tab} aria-label={tab?.loading ? 'Stop loading' : 'Reload'} title={tab?.loading ? 'Stop loading' : 'Reload'}>
         <Icon name={tab?.loading ? 'stop' : 'reload'} size={16} /></button>
       <AddressBar tab={tab} focusRequest={focusAddress} onError={onError} />
-      <button type="button" className="icon-button" onClick={() => setMore(value => !value)} aria-expanded={more} aria-controls="browser-more" aria-label="Browser options" title="Browser options"><Icon name="settings" size={15} /></button>
+      <button type="button" id="browser-bookmark" className="icon-button browser-star" onClick={toggleBookmark} disabled={!canBookmark(tab)} aria-pressed={saved}
+        aria-label={saved ? 'Remove this page from bookmarks' : 'Bookmark this page'} title={saved ? 'Bookmarked. Press to remove it' : 'Bookmark this page'}><Icon name="star" size={16} /></button>
+      <button type="button" id="browser-bookmarks-toggle" className="icon-button" onClick={toggleDrawer('bookmarks')} aria-expanded={drawer === 'bookmarks'} aria-controls="browser-bookmarks" aria-label="Bookmarks" title="Bookmarks"><Icon name="bookmarks" size={16} /></button>
+      <button type="button" className="icon-button" onClick={toggleDrawer('more')} aria-expanded={drawer === 'more'} aria-controls="browser-more" aria-label="Browser options" title="Browser options"><Icon name="settings" size={15} /></button>
     </div>
-    {more && <div id="browser-more" className="browser-more">
-      <p>Sign-ins are kept in Wingman's own browser profile on this computer. Wingman works in these tabs with you: the model sees a page's content when Wingman reads that page, and is never given your cookies or what a password field holds.</p>
-      <ConfirmButton confirmLabel="Sign out of every site?" onConfirm={() => api.browser.clearData().then(() => setMore(false), onError)}>Clear browsing data</ConfirmButton>
+    {drawer === 'bookmarks' && <div id="browser-bookmarks" className="browser-bookmarks" role="region" aria-label="Bookmarks">
+      <Bookmarks bookmarks={bookmarks} onOpened={() => setDrawer(null)} onError={onError} />
+    </div>}
+    {drawer === 'more' && <div id="browser-more" className="browser-more">
+      <p>Sign-ins are kept in Wingman's own browser profile on this computer. Wingman works in these tabs with you: the model sees a page's content when Wingman reads that page, and is never given your cookies or what a password field holds. Clearing browsing data keeps your bookmarks.</p>
+      <ConfirmButton confirmLabel="Sign out of every site?" onConfirm={() => api.browser.clearData().then(() => setDrawer(null), onError)}>Clear browsing data</ConfirmButton>
     </div>}
     <WaitingBar waiting={waiting} onShowChat={onShowChat} />
     {tab?.dialog && <PageDialog key={`${tab.id}:${tab.dialog.message}`} tab={tab} onError={onError} />}
@@ -186,7 +233,10 @@ export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, waiting
         <Icon name="globe" size={30} />
         <h2>Wingman's browser</h2>
         <p>Open a site and sign in once; Wingman can then work there for you, and you can watch or take over at any time. Enter an address above, or ask Wingman to open a page.</p>
+        {bookmarks.length > 0 && drawer !== 'bookmarks' && <div className="browser-empty-bookmarks" role="region" aria-label="Bookmarks">
+          <Bookmarks bookmarks={bookmarks} onOpened={() => {}} onError={onError} />
+        </div>}
       </div>}
     <Downloads downloads={view.downloads} onError={onError} />
   </section>;
-}
+});

@@ -15,20 +15,22 @@ import { app, BrowserWindow, WebContentsView, dialog, session, shell } from "ele
 import { mkdirSync } from "node:fs";
 import { basename } from "node:path";
 import { createPageDriver, PageRefusal } from "./browser-driver.js";
-import { isWebUrl, browserOperationEffect, MAX_WAIT_MS } from "../browser/operations.js";
+import { isWebUrl, isTabId, browserOperationEffect, MAX_WAIT_MS } from "../browser/operations.js";
 import { pageRequestNotes } from "../browser/page-requests.js";
 import { refuseBluetoothChoice, refuseDevicePermissions } from "../browser/devices.js";
 import { createScreenshotStore } from "../browser/screenshots.js";
 import { claimProfile, refreshProfileClaim, releaseProfile, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../browser/profile-owner.js";
 import { browserUserAgent, addressToUrl, safeFileName, uniquePath, downloadPathTaken, trimDownloads } from "../browser/addresses.js";
-import { certificateChoices, certificateSite, certificateWaitNote, CERTIFICATE_REQUEST_ID, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
+import { certificateChoices, certificateSite, certificateWaitNote, checkCertificateAnswer, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { shortcutFor } from "./shortcuts.js";
-import { fillApprovalText } from "../browser/fill-form.js";
+import { fillApprovalText, typedText } from "../browser/fill-form.js";
+import { createBookmarkStore, bookmarkMatches, MAX_LISTED_BOOKMARKS } from "../browser/bookmarks.js";
 import { writeOutputFile } from "../output-files.js";
+import { notExecuted, outcomeUnknown } from "../tool-results.js";
 
-export const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
-export const MAX_TABS = 12;
+const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
+const MAX_TABS = 12;
 const MAX_DOWNLOADS = 20;
 // Certificate requests one tab may have waiting; a later one is declined.
 const MAX_CERTIFICATE_REQUESTS = 8;
@@ -38,11 +40,10 @@ const AGENT_ACTIVE_MS = 4_000;
 const AGENT_GESTURE_MS = 5_000;
 // The longest the first load of a window a page opened waits to be connected.
 const FIRST_LOAD_HOLD_MS = 3_000;
-const TAB_ID = /^t[1-9][0-9]{0,5}$/;
 const hostOf = (url) => { try { return new URL(url).host; } catch { return ""; } };
 const BLANK = "about:blank";
 // The longest show with wait holds a tab for the user (#234).
-export const HANDOFF_LIMIT_MS = 10 * 60 * 1000;
+const HANDOFF_LIMIT_MS = 10 * 60 * 1000;
 const HANDOFF_DEFAULT_REASON = "Take over this tab, then hand it back.";
 // Sites may copy to the clipboard and go fullscreen; nothing else (camera,
 // microphone, location, notifications, ...) without a way to ask the user.
@@ -50,6 +51,8 @@ const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"])
 // Downloads extract_document reads once they are complete.
 const DOCUMENT_DOWNLOAD = /\.(pdf|docx|xlsx|pptx|csv|tsv|txt|md)$/i;
 const DOWNLOAD_POLL_MS = 250;
+// Operations on the saved pages, not on a tab.
+const BOOKMARK_OPERATIONS = new Set(["bookmarks", "bookmark", "remove_bookmark"]);
 // Every tab's page, whoever opened it. disableDialogs: no native message
 // boxes; page dialogs are held by the driver (src/browser/page-dialogs.js)
 // and answered in the panel or by Wingman.
@@ -64,8 +67,10 @@ function validBounds(bounds) {
 
 // options: profilePath (the browser's own profile folder), send(event) to the
 // renderer, screenshots (where page screenshots are kept: src/browser/screenshots.js),
-// onHandoff() when Wingman hands a tab to the user and waits (to get their attention).
-export function createBrowserManager({ profilePath, send = () => {}, screenshots = createScreenshotStore(), onHandoff = () => {}, handoffLimitMs = HANDOFF_LIMIT_MS } = {}) {
+// onHandoff() when Wingman hands a tab to the user and waits (to get their attention),
+// bookmarks (the pages saved for later: src/browser/bookmarks.js).
+export function createBrowserManager({ profilePath, send = () => {}, screenshots = createScreenshotStore(), onHandoff = () => {}, handoffLimitMs = HANDOFF_LIMIT_MS,
+  bookmarks = createBookmarkStore() } = {}) {
   const tabs = new Map();
   const downloads = [];
   let mainWindow = null, holder = null, browserSession = null;
@@ -155,6 +160,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       // Wingman acted in this tab moments ago.
       agent: Date.now() - tab.agentAt < AGENT_ACTIVE_MS,
       crashed: tab.crashed === true,
+      // The id of this page's bookmark, or null when it is not saved.
+      bookmark: bookmarks.find(contents.getURL())?.id ?? null,
       // A page dialog (alert, confirm, prompt) waiting for an answer.
       dialog: tab.driver.pendingDialog(),
       // A site waiting for the user to choose a client certificate.
@@ -180,7 +187,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // Not a page of this browser: Electron's own handling stands.
     if (!tab || disposed) return;
     event.preventDefault();
-    recordDiagnostic("browser_certificate_request", { offered: list.length });
+    recordDiagnostic("browser_certificate_request", { count: list.length });
     if (tab.certificateRequests.length >= MAX_CERTIFICATE_REQUESTS) { callback(); return; }
     const offered = list.slice(0, MAX_CERTIFICATE_CHOICES);
     tab.certificateRequests.push({ id: `c${nextCertificateRequest++}`, site: certificateSite(url), list: offered, choices: certificateChoices(offered), callback });
@@ -253,6 +260,58 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     stateTimer = setTimeout(publish, 80);
   }
 
+  // --- Bookmarks (src/browser/bookmarks.js) ---------------------------------
+
+  // A bookmark as the panel lists it. by: who saved it, "user" or "agent".
+  const bookmarkView = ({ id, url, title, note, by }) => ({ id, url, title, note, by });
+  // A bookmark as Wingman is told of it.
+  const agentBookmark = ({ id, url, title, note, by, savedAt }) => ({ id, title, url, ...(note ? { note } : {}),
+    saved_by: by === "agent" ? "Wingman" : "the user", saved: savedAt.slice(0, 10) });
+
+  // The list changed: the panel gets it, and each tab whether its page is saved.
+  function bookmarksChanged(kind, by) {
+    recordDiagnostic("browser_bookmark", { kind, origin: by });
+    if (disposed) return;
+    send({ type: "browser-bookmarks", bookmarks: bookmarks.list().map(bookmarkView) });
+    publish();
+  }
+
+  // Saves a page for later; null when its address is not one a bookmark keeps.
+  function saveBookmark(page, by) {
+    const saved = bookmarks.save({ ...page, by });
+    if (saved) bookmarksChanged(saved.updated ? "updated" : "saved", by);
+    return saved;
+  }
+
+  function removeBookmark(id, by) {
+    const removed = bookmarks.remove(id);
+    if (removed) bookmarksChanged("removed", by);
+    return removed;
+  }
+
+  // The browser tool's bookmark operations. They are the user's list, the
+  // same for a chat and a run; a tab is still only the caller's own.
+  function bookmarkOperation(operation, args, run) {
+    if (operation === "bookmarks") {
+      const all = bookmarks.list();
+      const matching = args.query === undefined ? all : all.filter((bookmark) => bookmarkMatches(bookmark, args.query));
+      return { ok: true, bookmarks: matching.slice(0, MAX_LISTED_BOOKMARKS).map(agentBookmark), total: all.length,
+        ...(matching.length > MAX_LISTED_BOOKMARKS ? { note: `Showing the newest ${MAX_LISTED_BOOKMARKS} of ${matching.length}; narrow them with query.` } : {}) };
+    }
+    // A full list, or a file that cannot be written: the list is as it was.
+    const unchanged = (work) => { try { return work(); } catch (error) { throw new PageRefusal(`${error.message} The bookmarks were not changed.`); } };
+    if (operation === "remove_bookmark") {
+      const removed = unchanged(() => removeBookmark(args.bookmark_id, "agent"));
+      if (!removed) throw new PageRefusal(`There is no bookmark ${args.bookmark_id}. Use operation bookmarks to list them.`);
+      return { ok: true, removed: agentBookmark(removed) };
+    }
+    const page = args.tab === undefined ? { url: args.url } : agentTab(args.tab, run).driver.location();
+    const saved = unchanged(() => saveBookmark({ url: page.url, title: args.title ?? page.title, note: args.note }, "agent"));
+    if (!saved) throw new PageRefusal(args.tab === undefined ? "That address cannot be bookmarked." : "This tab has no web page to bookmark.");
+    return { ok: true, bookmark: agentBookmark(saved.bookmark), ...(saved.updated ? { already_saved: true } : {}),
+      note: "The user sees it under Bookmarks in the Browser panel." };
+  }
+
   // Only web pages: never file:, chrome: or another app's link scheme.
   const blockUnlessWeb = (event, url) => { if (!isWebUrl(url)) event.preventDefault(); };
 
@@ -301,9 +360,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       // The new tab belongs to whoever made the page open it: Wingman when its
       // action here did, the user when their own click did. The opener's
       // owner says nothing about that (Wingman also works in the user's tabs).
-      const owner = agentCaused(tab) ? "agent" : "user";
-      // What a run's action opens is the run's too (a sign-in popup).
-      const run = owner === "agent" ? tab.run : null;
+      // A run's tab is the exception: whatever its page opens, however long
+      // after the run's last action (a slow sign-in popup), is the run's too,
+      // out of the panel and closed when the run ends (#515).
+      const run = tab.run ?? null;
+      const owner = run || agentCaused(tab) ? "agent" : "user";
       // A link or popup the page opens becomes a tab, still tied to its opener
       // (sign-in popups report back to the page that opened them). Electron
       // hands a page's new window only the opener's security preferences:
@@ -404,8 +465,18 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     finally { choosingFiles = false; }
   }
 
+  // Takes a tab's view out of the window that holds it.
+  function detachView(tab) {
+    const host = tab.host;
+    tab.host = null;
+    if (!host || host.isDestroyed()) return;
+    try { host.contentView.removeChildView(tab.view); } catch { /* the window is going */ }
+  }
+
+  // A tab is gone: closed here, or by its own page (a sign-in popup).
   function forget(tab) {
     if (!tabs.delete(tab.id)) return;
+    detachView(tab);
     tab.handoff?.answer?.("closed");
     tab.driver.dispose();
     // The panel falls back to the newest tab that is not a run's.
@@ -414,14 +485,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
 
   function requireTab(id) {
-    const tab = typeof id === "string" && TAB_ID.test(id) ? tabs.get(id) : null;
+    const tab = isTabId(id) ? tabs.get(id) : null;
     if (!tab || tab.view.webContents.isDestroyed()) throw new PageRefusal(`There is no tab ${String(id).slice(0, 12)}. Use operation tabs to list the open tabs.`);
     return tab;
   }
 
   function closeTab(id) {
     const tab = requireTab(id);
-    if (tab.host && !tab.host.isDestroyed()) tab.host.contentView.removeChildView(tab.view);
+    detachView(tab);
     tab.view.webContents.close({ waitForBeforeUnload: false });
     forget(tab);
     return true;
@@ -471,8 +542,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // request is no longer waiting.
     chooseCertificate(id, requestId, index) {
       const tab = requireTab(id);
-      if (typeof requestId !== "string" || !CERTIFICATE_REQUEST_ID.test(requestId)) throw new Error("Invalid certificate request.");
-      if (index !== null && !(Number.isSafeInteger(index) && index >= 0 && index < MAX_CERTIFICATE_CHOICES)) throw new Error("Invalid certificate choice.");
+      checkCertificateAnswer(requestId, index);
       const answered = answerCertificateRequest(tab, requestId, index);
       if (answered && displayed(tab)) tab.view.webContents.focus();
       return answered;
@@ -494,11 +564,6 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       placeAll();
       return true;
     },
-    focus() {
-      const tab = tabs.get(activeTabId);
-      if (tab && displayed(tab)) tab.view.webContents.focus();
-      return true;
-    },
     // Signs out of every site: cookies, site storage and cache.
     async clearData() {
       const active = profile();
@@ -512,6 +577,28 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (!entry || entry.state !== "completed") throw new Error("That download is not available.");
       shell.showItemInFolder(entry.path);
       return true;
+    },
+    // The pages saved for later, newest first.
+    bookmarks: () => bookmarks.list().map(bookmarkView),
+    // Saves the page a tab shows. Resolves the bookmark.
+    addBookmark(id) {
+      const contents = requireTab(id).view.webContents;
+      const saved = saveBookmark({ url: contents.getURL(), title: contents.getTitle() }, "user");
+      if (!saved) throw new Error("This page cannot be bookmarked.");
+      return bookmarkView(saved.bookmark);
+    },
+    // False when that bookmark is no longer saved.
+    removeBookmark: (id) => Boolean(removeBookmark(id, "user")),
+    // Opens a bookmark: in the shown tab while it is a blank one of the
+    // user's, else in a new tab. Resolves the tab id.
+    openBookmark(id) {
+      const bookmark = bookmarks.get(id);
+      if (!bookmark) throw new Error("That bookmark is no longer saved.");
+      const shown = tabs.get(activeTabId);
+      const blank = shown && shown.owner === "user" && !shown.view.webContents.isDestroyed() && [BLANK, ""].includes(shown.view.webContents.getURL());
+      if (!blank) return user.open(bookmark.url);
+      user.navigate(shown.id, bookmark.url);
+      return shown.id;
     },
   };
 
@@ -633,9 +720,12 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // The downloads that began while an operation in `tab` ran; they count as
   // that tab's for wait_for download, also those a window it opened started.
   // Only the tab's own caller's (the same run, or the chats): another run's
-  // downloads are not this one's to see.
-  function downloadsSince(known, tab) {
-    const started = downloads.filter((entry) => !known.has(entry.id) && (entry.run ?? null) === (tab.run ?? null));
+  // downloads are not this one's to see. Only from this tab, a tab that
+  // opened during the operation (knownTabs: those open before it), or no
+  // tab: the user's own download in another tab is not the operation's (#516).
+  function downloadsSince(known, tab, knownTabs) {
+    const fromHere = (entry) => entry.tab === null || entry.tab === tab.id || !knownTabs.has(entry.tab);
+    const started = downloads.filter((entry) => !known.has(entry.id) && (entry.run ?? null) === (tab.run ?? null) && fromHere(entry));
     for (const entry of started) entry.via = tab.id;
     if (!started.length) return {};
     const note = downloadNote(started);
@@ -673,40 +763,48 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // run: the scheduled or bot run asking (src/browser/run-channel.js), null
   // for a chat. unattended: nobody is watching the caller.
   async function runForAgent(operation, args, { signal, run = null, unattended = false } = {}) {
-    if (disposed) return { error: "Wingman's browser is closed.", not_executed: true };
+    if (disposed) return notExecuted("Wingman's browser is closed.");
     if (operation === "status") return { ok: true, available: true, tabs: agentTabs(run).length, max_tabs: MAX_TABS, panel_open: panelBounds !== null };
     if (operation === "tabs") return { ok: true, tabs: agentTabs(run).map(describeTab) };
     if (operation === "downloads") {
       return { ok: true, downloads: downloads.filter((entry) => entry.run === run).map(({ name, path, state, received, total, tab }) => ({ name, path, state, bytes: received, ...(total ? { total_bytes: total } : {}), ...(tab ? { tab } : {}) })) };
     }
+    if (BOOKMARK_OPERATIONS.has(operation)) return bookmarkOperation(operation, args, run);
     const knownDownloads = new Set(downloads.map((entry) => entry.id));
     if (operation === "open") {
+      const known = new Set(tabs.keys());
       // A run's tab opens out of the way: nobody asked to watch it.
       const tab = createTab({ owner: "agent", run, activate: !run });
       markAgent(tab);
       // The user sees what Wingman opened (unless they closed the panel).
       if (!run) send({ type: "browser-show", tab: tab.id, requested: false });
-      const result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal, viewOf(args)), { acts: true });
-      return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}), ...downloadsSince(knownDownloads, tab), ...certificateWait(tab, unattended) };
+      let result;
+      try { result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal, viewOf(args)), { acts: true }); }
+      catch (error) {
+        // Cancelled or failed while loading: no result names the tab, so it does not stay (#578).
+        if (tabs.has(tab.id) && !tab.view.webContents.isDestroyed()) closeTab(tab.id);
+        throw error;
+      }
+      return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}), ...downloadsSince(knownDownloads, tab, known), ...certificateWait(tab, unattended) };
     }
     const tab = agentTab(args.tab, run);
     // Handed to the user: nobody else types there until they hand it back.
-    if (tab.handoff?.waiting) return { error: "The user has this tab: it was handed to them and they have not handed it back yet. Nothing was done.", not_executed: true, tab: tab.id };
+    if (tab.handoff?.waiting) return notExecuted("The user has this tab: it was handed to them and they have not handed it back yet. Nothing was done.", { tab: tab.id });
     // A reason shown without waiting stays until Wingman works in the tab again.
     if (tab.handoff) { tab.handoff = null; publish(); }
     if (operation === "close_tab") {
       // A tab the user opened may hold their unsaved work.
-      if (tab.owner !== "agent") return { error: "The user opened this tab, so Wingman does not close it. Ask the user to close it, or leave it open.", not_executed: true };
+      if (tab.owner !== "agent") return notExecuted("The user opened this tab, so Wingman does not close it. Ask the user to close it, or leave it open.");
       closeTab(tab.id);
       return { ok: true, closed: tab.id, tabs: agentTabs(run).map(describeTab) };
     }
     if (operation === "show") {
       // Nobody can take the tab over: not in an unattended run, nor once the window has closed.
-      if (unattended || windowless) return { error: `Not executed: ${nobodyThereNote(hostOf(tab.driver.location().url), "needs the user to take over this tab", unattended)}`, not_executed: true, tab: tab.id };
+      if (unattended || windowless) return notExecuted(`Not executed: ${nobodyThereNote(hostOf(tab.driver.location().url), "needs the user to take over this tab", unattended)}`, { tab: tab.id });
       return showTab(tab, args, signal);
     }
     if (tab.crashed) {
-      if (operation !== "reload" && operation !== "navigate") return { error: "This tab's page crashed. Reload it (operation reload) or navigate somewhere, then continue.", not_executed: true };
+      if (operation !== "reload" && operation !== "navigate") return notExecuted("This tab's page crashed. Reload it (operation reload) or navigate somewhere, then continue.");
     }
     markAgent(tab);
     const known = new Set(tabs.keys());
@@ -722,7 +820,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       ...(tabOperations[operation] && tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}),
       ...(opened.length ? { opened_tabs: opened } : {}),
       // (wait_for download reports its own.)
-      ...(waitsForDownload ? {} : downloadsSince(knownDownloads, tab)),
+      ...(waitsForDownload ? {} : downloadsSince(knownDownloads, tab, known)),
       // The operation's own tab closed under it: the tabs that are left.
       ...(result.tab_closed ? { tabs: agentTabs(run).map(describeTab) } : {}),
       ...certificateWait(tab, unattended),
@@ -745,7 +843,12 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       case "reload": return `Reload the page${page}`;
       case "close_tab": return `Close the tab${page}`;
       case "click": return `${args.double ? "Double-click" : args.button === "right" ? "Right-click" : "Click"} ${target || `the point (${args.x}, ${args.y})`}${page}`;
-      case "type": return `Type ${quoted(args.text)} into ${target}${args.replace ? ", replacing what it holds" : ""}${args.submit ? ", then press Enter" : ""}${page}`;
+      case "type": {
+        // As fill does: the page says whether the field holds a secret, whose text is never shown.
+        const seen = live ? (await live.driver.describeFill([{ ref: args.ref, text: args.text }]))?.fields?.[0] ?? null : null;
+        const text = args.text ? typedText(args.text, seen) : quoted(args.text);
+        return `Type ${text} into ${target}${args.replace ? ", replacing what it holds" : ""}${args.submit ? ", then press Enter" : ""}${page}`;
+      }
       case "press": return `Press ${args.key}${target ? ` on ${target}` : ""}${page}`;
       case "select": return `Choose ${args.options.map(quoted).join(", ")} in ${target}${page}`;
       // Every field and its value, since one approval covers them all.
@@ -754,6 +857,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       case "dialog": {
         const open = live?.driver.pendingDialog();
         return `${args.accept ? "Accept" : "Dismiss"} the page's ${open ? `${open.type} dialog ${quoted(open.message)}` : "dialog"}${page}`;
+      }
+      case "bookmark": return live ? `Bookmark the page${page}` : `Bookmark ${args.url ?? "the page"}`;
+      case "remove_bookmark": {
+        const saved = bookmarks.get(args.bookmark_id);
+        return saved ? `Remove the bookmark ${quoted(saved.title)} — ${saved.url}` : `Remove the bookmark ${args.bookmark_id} (not in the list now)`;
       }
       default: return `${operation}${page}`;
     }
@@ -765,7 +873,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     catch (error) {
       if (context.signal?.aborted) throw error;
       // A refusal happened before anything was sent to the page.
-      if (error instanceof PageRefusal) return { error: error.message, not_executed: true };
+      if (error instanceof PageRefusal) return notExecuted(error.message);
+      // It failed once input was on its way to the page (#482).
+      if (error?.sentToPage && browserOperationEffect(operation) === "mutating") {
+        return outcomeUnknown(`${error.message} The action was being sent, so it is not known whether the page received it; check the page before repeating it.`);
+      }
       return { error: error.message };
     }
   }

@@ -12,6 +12,8 @@ import { join } from "node:path";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-subagents-together-"));
 const originalCwd = process.cwd();
+// Every action of the task: its own and its subagents' records.
+const allActions = (evidence) => [...evidence.actions, ...(evidence.subrecords ?? []).flatMap((record) => record.actions)];
 const originalEnv = { ...process.env };
 const home = join(fixture, "home");
 const workspace = join(fixture, "workspace");
@@ -323,7 +325,7 @@ for (const toolMode of ["native", "bridge"]) {
     }
     // (Evidence keeps a digest of the arguments, never the entry itself.)
     assert.deepEqual(posted, ["alpha"]);
-    assert.deepEqual(checkpoint.taskEvidence.actions.filter((action) => action.name === "post_entry").map((action) => action.state).sort(),
+    assert.deepEqual(allActions(checkpoint.taskEvidence).filter((action) => action.name === "post_entry").map((action) => action.state).sort(),
       ["outcome_unknown", "submitted"]);
 
     // Wingman starts again and the conversation is resumed from that checkpoint.
@@ -352,5 +354,65 @@ for (const toolMode of ["native", "bridge"]) {
     // The task's outcome still says an effect is unknown.
     assert.deepEqual(outcomes(ui), ["Unknown"]);
     after.quit();
+  });
+}
+
+for (const toolMode of ["native", "bridge"]) {
+  // #481: the same change from a parallel subagent while the first one runs.
+  test(`${toolMode}: a change still running in one subagent is refused to another as running, not as an unknown effect`, async () => {
+    configure(toolMode);
+    let ran = 0;
+    let router_;
+    const slow = fixtureTool("slow_change", "mutating", async () => {
+      ran++;
+      // Hold the first call until the other subagent has had its answer.
+      await until(() => router_.childRequests().some((entry) => entry.sub.rounds >= 1));
+      return { ok: true };
+    });
+    router_ = router({
+      root: (messages) => (hasResults(messages) ? final("All done.") : calls(...delegations("alpha", "beta"))),
+      child: (sub) => (sub.rounds === 0 ? calls(["slow_change", { entry: "same" }]) : report({ summary: `${sub.task} done` })),
+    });
+    const { agent, ui } = await agentWith(router_.api, { tools: [slow] });
+    await agent.submit("Make the same change twice");
+    assert.equal(ran, 1, "the change ran once");
+    const results = delegationResults(agent.conversation);
+    for (const result of results) assert.doesNotMatch(result.gaps.join(" "), /unknown effect/);
+    assert.deepEqual(results.map((result) => result.status), ["complete", "complete"]);
+    assert.equal(router_.childRequests().filter((entry) => entry.text.includes("running now in another subagent")).length, 1,
+      "the other subagent was told the change is running");
+    const actions = allActions(agent.sessionSnapshot().taskEvidence).filter((action) => action.name === "slow_change");
+    assert.deepEqual(actions.map((action) => action.state), ["submitted"], "the refused call left no action in the record");
+    assert.deepEqual(outcomes(ui), ["Finished"]);
+    assert.deepEqual(errorsShown(ui), []);
+    agent.quit();
+  });
+
+  // #568: an update while a subagent's tool runs stops it without another request.
+  test(`${toolMode}: a task update that arrives while a subagent's tool runs stops it before its next request`, async () => {
+    configure(toolMode);
+    let ran = 0;
+    let releaseTool;
+    const held = new Promise((resolve) => { releaseTool = resolve; });
+    const touch = fixtureTool("touch_entry", "mutating", async () => { ran++; await held; return { ok: true }; });
+    const { api, childRequests } = router({
+      root: (messages) => {
+        if (JSON.stringify(messages).includes("Use the March figures")) return final("Switched to the March figures.");
+        return hasResults(messages) ? final("All done.") : calls(...delegations("alpha"));
+      },
+      child: () => calls(["touch_entry", { entry: "alpha" }]),
+    });
+    const { agent } = await agentWith(api, { tools: [touch] });
+    const run = agent.submit("Update the entry");
+    await until(() => ran === 1);
+    const taskId = agent.sessionSnapshot().taskEvidence.taskId;
+    await agent.submit(`/update ${taskId} Use the March figures`);
+    releaseTool();
+    await run;
+    assert.equal(childRequests().length, 1, "the subagent sent no request whose reply would be discarded");
+    const [result] = delegationResults(agent.conversation);
+    assert.equal(result.status, "stopped");
+    assert.match(result.gaps.join(" "), /task update arrived/);
+    agent.quit();
   });
 }

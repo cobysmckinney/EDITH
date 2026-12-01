@@ -6,9 +6,9 @@
 import { basename, dirname, isAbsolute } from "node:path";
 import { isToolFailure } from "../tool-results.js";
 
-export const MAX_TURN_FILES = 20;
+const MAX_TURN_FILES = 20;
 // Files a chat remembers for "Show in folder"; the oldest are forgotten first.
-export const MAX_RECORDED_FILES = 500;
+const MAX_RECORDED_FILES = 500;
 const MAX_PATH_CHARS = 4096;
 
 const usablePath = (value) => typeof value === "string" && value.length > 0 && value.length <= MAX_PATH_CHARS && isAbsolute(value) && !value.includes("\0");

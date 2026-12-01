@@ -74,14 +74,17 @@ function standInDocument(build, { url = "https://example.test/", title = "Stand-
 // Runs page code with the stand-in page as its globals and the document's
 // own isolated world: the agent's state lives and dies with the document.
 function inPage(page, run) {
-  const names = ["document", "location", "innerWidth", "innerHeight", "window", "getComputedStyle", "__edithPageAgent"];
+  // The world's own globals: the agent's state and the installed agent.
+  const worldNames = ["__edithPageAgent", "__edithPageAgentCall"];
+  const pageNames = ["document", "location", "innerWidth", "innerHeight", "window", "getComputedStyle"];
+  const names = [...pageNames, ...worldNames];
   const saved = Object.fromEntries(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
-  for (const name of names.slice(0, -1)) Object.defineProperty(globalThis, name, { value: page[name], configurable: true, writable: true });
-  delete globalThis.__edithPageAgent;
-  if (page.agentState) globalThis.__edithPageAgent = page.agentState;
+  for (const name of pageNames) Object.defineProperty(globalThis, name, { value: page[name], configurable: true, writable: true });
+  page.world ??= {};
+  for (const name of worldNames) { delete globalThis[name]; if (page.world[name]) globalThis[name] = page.world[name]; }
   try { return run(); }
   finally {
-    page.agentState = globalThis.__edithPageAgent;
+    for (const name of worldNames) page.world[name] = globalThis[name];
     for (const name of names) { if (saved[name]) Object.defineProperty(globalThis, name, saved[name]); else delete globalThis[name]; }
   }
 }
@@ -97,7 +100,7 @@ const outline = (build) => agent(standInDocument(build), "snapshot").content.spl
 function standInTab(firstPage) {
   const listeners = [], detachListeners = [];
   const worlds = new Map();
-  const tab = { page: firstPage, destroyed: false, loading: false, sent: [], onInput: () => {} };
+  const tab = { page: firstPage, destroyed: false, loading: false, sent: [], expressions: [], onInput: () => {} };
   const alive = () => { if (tab.destroyed) throw new TypeError("Object has been destroyed"); };
   // A new document in the tab. announce: false leaves the driver to find out
   // from the failing call, as when the event is still on its way.
@@ -115,10 +118,15 @@ function standInTab(firstPage) {
       tab.sent.push(method);
       if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
       if (method === "Page.createIsolatedWorld") { worlds.set(worlds.size + 1, tab.page); return { executionContextId: worlds.size }; }
-      if (method.startsWith("Input.")) { await tab.onInput(method, params); alive(); return {}; }
+      if (method.startsWith("Input.") || method === "DOM.setFileInputFiles") { await tab.onInput(method, params); alive(); return {}; }
       if (method !== "Runtime.evaluate" || params.contextId === undefined) return {};
       if (worlds.get(params.contextId) !== tab.page) throw new Error("Cannot find context with specified id");
-      try { return { result: { value: structuredClone(inPage(tab.page, () => new Function(`return ${params.expression}`)())) } }; }
+      tab.expressions.push(params.expression);
+      try {
+        const value = inPage(tab.page, () => new Function(`return ${params.expression}`)());
+        // A handle (upload's file field): the element stays in the page.
+        return params.returnByValue === false ? { result: { objectId: "element-1" } } : { result: { value: structuredClone(value) } };
+      }
       catch (error) { return { exceptionDetails: { exception: { description: `Error: ${error.message}\n    at <anonymous>` } } }; }
     },
   };
@@ -263,6 +271,7 @@ test("a tab that closes before or while its input is sent is an error that says 
   const pressed = await abrupt.driver.run("click", { ref: "e1" });
   assert.deepEqual([pressed.ok, pressed.tab_closed, pressed.not_executed], [undefined, true, undefined]);
   assert.match(pressed.error, /closed while the action was being sent.*not known whether the page received it/);
+  assert.equal(pressed.outcome_unknown, true, "held as unknown in the task record (#482)");
 
   // Before: nothing was sent, whatever the operation.
   const tab = standInTab(consentPage());
@@ -534,4 +543,107 @@ test("an ARIA grid is a table too, and its result says it holds the rows the pag
 test("a table that only lays out the page gets no line of its own", () => {
   const lines = outline((el) => el("body", {}, el("table", {}, el("tr", {}, el("td", {}, "Logo"), el("td", {}, el("table", {}, el("tr", {}, el("td", {}, "Menu"))))))));
   assert.equal(lines.some((line) => line.includes("table")), false, lines.join("\n"));
+});
+
+// --- Fields that hold a secret without type=password (#468) -------------------
+
+const { typedText } = await import("../src/browser/fill-form.js");
+
+test("a field marked or masked as a password, or one that was, never gives its value", async () => {
+  const page = standInDocument((el) => el("body", {},
+    el("input", { "aria-label": "Code", autocomplete: "current-password", value: "s3cret-a", rect: at(0) }),
+    el("input", { "aria-label": "PIN", value: "s3cret-b", style: { webkitTextSecurity: "disc" }, rect: at(30) }),
+    el("input", { "aria-label": "Shown", type: "password", value: "s3cret-c", rect: at(60) }),
+    el("input", { "aria-label": "Note", value: "plain", rect: at(90) })));
+  const tab = standInTab(page);
+  const first = await tab.driver.run("snapshot", {});
+  // The page's "show password" button turns the field into a text field.
+  elementByLabel(tab, "Shown").type = "text";
+  const again = await tab.driver.run("snapshot", {});
+  for (const result of [first, again]) {
+    assert.equal(/s3cret/.test(JSON.stringify(result)), false, result.content);
+    assert.match(result.content, /textbox "Note" value="plain"/);
+  }
+  assert.match(again.content, /textbox "Shown" value="\(hidden\)"/);
+  const ref = (label) => new RegExp(`\\[(e\\d+)\\] textbox "${label}"`).exec(again.content)[1];
+  tab.onInput = (method, params) => { if (method === "Input.insertText") tab.page.document.activeElement.value += params.text; };
+  for (const label of ["Code", "PIN", "Shown"]) {
+    const typed = await tab.driver.run("type", { ref: ref(label), text: "x" });
+    assert.equal(typed.field_holds, "9 hidden characters", label);
+    assert.equal((await tab.driver.run("read", { ref: ref(label) })).text, "", label);
+    // type's approval prompt asks the page, as fill's does.
+    const seen = (await tab.driver.describeFill([{ ref: ref(label), text: "1234" }])).fields[0];
+    assert.equal(typedText("1234", seen), "4 characters, not shown (a password)", label);
+  }
+  const plain = (await tab.driver.describeFill([{ ref: ref("Note"), text: "hello" }])).fields[0];
+  assert.equal(typedText("hello", plain), '"hello"');
+  assert.equal(typedText("hello", null), "5 characters, not shown (the field cannot be checked)");
+});
+
+// --- Uploads and actions whose effect is not known (#483, #482) ----------------
+
+test("an upload whose field the page replaces once it has its files is reported attached, not refused", async () => {
+  const page = standInDocument((el) => el("body", {}, el("input", { type: "file", "aria-label": "Receipt" })));
+  const tab = standInTab(page);
+  const [, ref] = /\[(e\d+)\] file input/.exec((await tab.driver.run("snapshot", {})).content);
+  const given = [];
+  tab.onInput = (method, params) => { if (method === "DOM.setFileInputFiles") { given.push(params.files); elementByLabel(tab, "Receipt").isConnected = false; } };
+  const result = await tab.driver.run("upload", { ref, files: ["C:/receipt.pdf"] });
+  assert.deepEqual([result.ok, result.not_executed, result.attached_count], [true, undefined, 1]);
+  assert.match(result.note, /given to the field.*do not attach them again/);
+  assert.deepEqual(given, [["C:/receipt.pdf"]]);
+});
+
+test("an action that fails once its input is on its way is marked as sent; a refusal is not", async () => {
+  const tab = standInTab(consentPage());
+  await tab.driver.run("snapshot", {});
+  tab.onInput = (_method, params) => { if (params.type === "mouseReleased") throw new Error("The page did not respond in time."); };
+  await assert.rejects(tab.driver.run("click", { ref: "e1" }), (error) => error.sentToPage === true);
+  await assert.rejects(tab.driver.run("click", { ref: "e99" }), (error) => error.sentToPage === undefined && /not on this page/.test(error.message));
+});
+
+// --- Results that fit the result budget (#485) ---------------------------------
+
+test("a long outline is paged by size as well, and next_offset says where it stopped", async () => {
+  const links = (el) => Array.from({ length: 150 }, (_, index) => el("a", { href: `/item/${index}/${"x".repeat(250)}` }, `Item ${index} ${"y".repeat(100)}`));
+  const page = standInDocument((el) => el("body", {}, ...links(el)), { url: `https://example.test/?state=${"s".repeat(200_000)}` });
+  const tab = standInTab(page);
+  const first = await tab.driver.run("snapshot", { max_items: 400, links: true });
+  assert.ok(first.items > 0 && first.items < 150, String(first.items));
+  assert.equal(first.next_offset, first.items);
+  assert.equal(first.content.split("\n").length, first.items, "whole lines only");
+  assert.ok(JSON.stringify(first).length < 60_000);
+  assert.ok(first.url.length <= 2_000, "the address is clipped");
+  const seen = [];
+  for (let offset = 0, pages = 0; offset !== undefined; pages++) {
+    assert.ok(pages < 20);
+    const next = await tab.driver.run("snapshot", { offset, max_items: 400, links: true });
+    seen.push(...next.content.split("\n"));
+    offset = next.next_offset;
+  }
+  assert.equal(new Set(seen).size, 150, "every line once");
+  // The outline with an action's result is smaller, and says where it stopped.
+  const pressed = await tab.driver.run("press", { key: "Tab", snapshot: true, links: true });
+  assert.equal(pressed.ok, true);
+  assert.ok(pressed.url.length <= 2_000);
+  assert.ok(JSON.stringify(pressed).length < 30_000);
+  assert.equal(pressed.page.next_offset, pressed.page.items);
+});
+
+// --- The page agent, sent once (#533) ------------------------------------------
+
+test("the page agent is sent to a document's world once, then called by name", async () => {
+  const tab = standInTab(accountPage("Cancel"));
+  for (let count = 0; count < 3; count++) await tab.driver.run("snapshot", {});
+  await tab.driver.run("wait_for", { url_contains: "account" });
+  const withSource = () => tab.expressions.filter((expression) => expression.includes("function pageAgent"));
+  assert.equal(withSource().length, 1);
+  assert.ok(tab.expressions.length >= 5);
+  assert.ok(tab.expressions.filter((expression) => !expression.includes("function pageAgent")).every((expression) => expression.length < 1_000));
+  tab.load(accountPage("Delete"));
+  assert.match((await tab.driver.run("snapshot", {})).content, /Delete/);
+  assert.equal(withSource().length, 2, "a new document's world gets it once too");
+  // wait_for reads only what its condition needs.
+  assert.deepEqual(Object.keys(agent(accountPage("x"), "waitState", {})).sort(), ["ready", "url"]);
+  assert.deepEqual(Object.keys(agent(accountPage("x"), "waitState", { settled: true })).sort(), ["ready", "size", "url"]);
 });

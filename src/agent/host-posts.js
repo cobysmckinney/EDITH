@@ -9,6 +9,7 @@
 // and sent to the model like any other message.
 import { CLIENT_NOTE_PREFIX, isMarkerLine } from "../context.js";
 import { readTunables } from "../config.js";
+import { oneLine } from "../tool-presentation.js";
 
 const POST_MARK = "MESSAGE PLACED BY WINGMAN, SHOWN AS: ";
 // Notes saved before the rename to Wingman carry this one.
@@ -20,8 +21,6 @@ const LABEL_PATTERN = /^[A-Z][A-Z ]{0,30}[A-Z]$/;
 // run, and nothing compacts a conversation that has no turns. Only the newest
 // of that unanswered run are kept; a post followed by a turn is never dropped.
 export const MAX_UNANSWERED_POSTS = 20;
-
-const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 
 // The note that precedes a posted message in history.
 export function postNote(label, note) {
@@ -81,5 +80,5 @@ export function installHostPosts(ctx) {
     return true;
   }
 
-  Object.assign(ctx, { postMessage });
+  return { postMessage };
 }

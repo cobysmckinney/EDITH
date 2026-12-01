@@ -1,0 +1,16 @@
+[Unit]
+Description=Publish Wingman next to the beta channel when it changed
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=wingman
+Group=wingman
+ExecStart=/usr/local/bin/wingman-release nightly
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/wingman-release
+TimeoutStartSec=2h

@@ -70,8 +70,9 @@ test("the desktop check runs the installed copy's launcher and reports a runtime
   let seen;
   const line = checkDesktopRuntime(directory, { run: (node, args) => { seen = args; return { status: 0, stdout: "Desktop runtime v44.4.5 starts: C:\\x\\electron.exe\n" }; } });
   assert.match(line, /^Desktop runtime v44\.4\.5 starts/);
-  assert.equal(seen[0], join(directory, "src", "desktop", "launch.js"));
-  assert.equal(seen[1], "--check");
+  // The launcher's check mode, so an updated install checks its active release's runtime (#523).
+  assert.equal(seen[0], join(directory, "src", "main.js"));
+  assert.deepEqual(seen.slice(1), ["check", "--every-percent"]);
   assert.throws(() => checkDesktopRuntime(directory, { run: () => ({ status: 1, stdout: "" }) }), /desktop runtime does not start \(exit code 1\)/);
 });
 
@@ -131,7 +132,9 @@ test("the Publish workflow installs from the live server on both platforms befor
   assert.match(publish, /verify-install\.js[^\n]*--desktop --site "\$SITE_URL"/);
   assert.match(linux, /runs-on: ubuntu-latest/);
   assert.doesNotMatch(publish, /gh release create/, "the release is recorded by its own job");
-  assert.match(record, /needs: \[publish, verify-linux\]/);
+  assert.match(record, /needs: \[plan, publish, verify-linux\]/);
+  // Or the channel already serves the commit (published by hand) and the run only records it.
+  assert.match(record, /needs\.plan\.outputs\.publish == 'false'/);
   assert.match(record, /needs\.publish\.result == 'success' && needs\.verify-linux\.result == 'success'/);
   assert.match(record, /gh release create/);
   assert.match(record, /contents: write/);

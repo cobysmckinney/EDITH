@@ -20,7 +20,7 @@ export function artifactHost() {
 }
 
 export const PDF_PAGE_SIZES = Object.freeze(["Letter", "A4", "Legal", "Tabloid", "A3", "A5"]);
-export const MAX_PDF_MARGIN_MM = 60;
+const MAX_PDF_MARGIN_MM = 60;
 
 // The page settings of a PDF, checked: { size, landscape, marginMm }.
 // marginMm null leaves the margins to the page's own CSS (@page), or

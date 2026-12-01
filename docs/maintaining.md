@@ -26,7 +26,7 @@ Node.js 22.13 or newer. Run `npm ci` once, then:
 
 `npm test` runs Node's built-in test runner over `test/*.test.js`, including offline computer-use contract, translation and validation cases. Tests use temporary fixture homes and workspaces and mocked provider, UI and process adapters, never live credentials or providers. Windows-only cases run only on Windows; passing on Linux does not establish Windows or PowerShell behavior. `test/remote-hosts.test.js` and `test/changes.test.js` must be run whole, not filtered.
 
-CI (`.github/workflows/ci.yml`) runs on pull requests: the suite on Linux, then on Windows; the desktop smoke test on Windows; and a check that the committed builds of the renderer (`src/desktop/dist`) and of the demo (`site/public/demo`) match the source. Changes that only touch Markdown skip CI.
+CI (`.github/workflows/ci.yml`) runs on pull requests: the suite on Linux, then on Windows; the desktop smoke test on Windows; and a check that the committed builds of the renderer (`src/desktop/dist`) and of the demo (`site/public/demo`) match the source. The suite checks that too, without Vite: each build records its inputs (`src/desktop/dist-inputs.json`, `site/demo-inputs.json`) and `test/build-inputs.test.js` fails when the source, the bundled packages or the output no longer match. The desktop build keeps fixed file names, so a rebuild edits the same files and two renderer branches do not conflict over renamed ones. Changes that only touch Markdown skip CI.
 
 ## Built files
 
@@ -38,7 +38,13 @@ The manual is `README.md` and `docs/*.md`. The desktop Help page and the termina
 
 ## Releases
 
-Releases are distributed from https://agent.ascii.computer/content/, one tree for both channels; [site/README.md](../site/README.md) covers the host, the installers and publishing from GitHub Actions.
+Releases are distributed from https://agent.ascii.computer/content/, one tree for both channels. This section covers how a release is built. Releases are published by the release server's `wingman-release` command (`scripts/release-server/`). For the step-by-step deploy (the host, the release server, the GitHub Actions and by-hand fallbacks, checking a release, and deploying the site), see [site/README.md](../site/README.md#publishing-a-release).
+
+### Branches
+
+- `next` is the default branch. Pull requests go to it once the suite and the desktop smoke test pass, including changes still waiting to be tried on real hardware. The nightly beta is cut from it.
+- `master` holds only what is released as stable. A stable release merges `next` into `master`, sets the version and is tagged `v<version>` there. The website deploys from `master`.
+- A fix for stable is made on `master`, released, and merged into `next` straight away.
 
 ### Versions
 
@@ -51,33 +57,38 @@ Move `package.json` and `package-lock.json` together: `npm version --no-git-tag-
 ### Publishing
 
 ```
-npm run release:ftp [-- --channel stable|beta] [-- --upload ftp://agent.ascii.computer:2121/content/]
+npm run release:ftp [-- --channel stable|beta] [-- --platform win32-x64] [-- --upload ftp://agent.ascii.computer:2121/content/]
 ```
 
-builds `release/ftp/edith/` from the last commit (see [Code signing](#code-signing) for `--sign` and `--no-sign`). `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD` set) sends, over FTPS only (`curl --ssl-reqd`), only the files the published manifests do not already list, manifests last. It refuses to sign with a key the app does not trust. Publish at least every 180 days: installed copies refuse an expired manifest.
+builds `release/ftp/edith/` from the last commit (see [Code signing](#code-signing) for `--sign` and `--no-sign`). `--platform win32-x64[,linux-x64,...]` chooses the prebuilt dependency sets the manifest carries (default: this computer's); another platform's is installed with `npm ci --os --cpu`, which works because every native dependency is a prebuilt package for each platform. The release server passes `win32-x64`. `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD` set) sends, over FTPS only (`curl --ssl-reqd`), only the files the published manifests do not already list, manifests last. It refuses to sign with a key the app does not trust. Publish at least every 180 days: installed copies refuse an expired manifest.
 
 The release tree (`/content/`) is content-addressed and shared by both channels:
 
 ```
 channels/stable.json(.sig)   signed manifest of the newest stable release
 channels/beta.json(.sig)     signed manifest of the newest beta release
-objects/<sha256>             every file of every release but test/, named by content
+source/<sha256>.zip          a release's files (every tracked file but test/) in one
+                             archive, named by content (scripts/zip.js: the same
+                             files always give the same archive)
+objects/<sha256>             the same files one by one, named by content, for copies
+                             up to 6.1 (see the transition below)
 modules/<fp>-<os>-<arch>-<sha>.zip   prebuilt node_modules for a lockfile
                              (npm ci --omit=dev on the publishing computer;
                              cached in release/cache/modules)
 electron/<archive>           the pinned desktop runtime (not uploaded by the script)
-latest.json(.sig), EDITH-*.zip   the format-1 release that copies older than 5.1 read
 ```
 
-A channel manifest holds the version, commit, release notes (every commit since the channel's previous release), each file's path, size and SHA-256, the dependencies archive, and an expiry 180 days out. Promoting a beta to stable uploads one manifest, and switching channel in the app downloads only what differs. A stable release also writes `EDITH-<version>-<commit>.zip` and `latest.json(.sig)`. A server with only `latest.json` still updates stable (the whole zip).
+A channel manifest holds the version, commit, release notes (every commit since the channel's previous release), each file's path, size and SHA-256, the source archive and the dependencies archive (each with its size and SHA-256), and an expiry 180 days out. Installs and updates download the source archive, check it, unpack it (tar.exe on Windows, unzip elsewhere) and check the unpacked tree against the file list: exactly the listed files, each with its size and SHA-256. Promoting a beta to stable rebuilds the same archive, so it uploads one manifest.
 
-A release is every tracked file except those `.gitattributes` marks `export-ignore` (`test/`). Copies up to 5.1.0 update by copying files over the old ones, which deletes nothing, so a file an earlier release shipped that the tree no longer has must be listed in `OBSOLETE_FILES` (`src/update/cleanup.js`); the release script refuses to publish while that list misses such a file or names one still shipped.
+Transition: copies up to 6.1 ignore `source` and download each file from `objects/` (copying unchanged ones from releases on disk). So every release still publishes `objects/` and keeps the file list in the manifest, and the updater still reads a release without `source` file by file (a stable manifest published before the archive, for example). The website's `install.mjs` does not: it runs the release's own `src/update/install-release.js` from its source archive, so it refuses a release without `source` or without that file (see [site/README.md](../site/README.md#the-installers) for when to deploy it). Stop publishing `objects/` once installed copies have moved past 6.1; the file list stays, because it is what the unpacked archive is checked against.
+
+A release is every tracked file except those `.gitattributes` marks `export-ignore` (`test/`). Installed copies read only the channel manifests, and download over HTTPS (or HTTP when `EDITH_UPDATE_URL` names an http:// server); FTPS is only how the release script uploads.
 
 ### Code signing
 
 The release's PowerShell scripts (`.ps1`, `.psm1`, `.psd1`) are Authenticode-signed with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/quickstart) before the release names its files by content, so the manifest's SHA-256 covers the signed bytes and the scripts run where policy allows only signed scripts. Git keeps them unsigned. `scripts/code-signing.js` runs SignTool with Microsoft's signing dlib, which signs in as the Azure CLI's `az login` (or a service principal through `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET`). Each signature is checked with `signtool verify /pa` and must only append to the script. Signed copies are cached in `release/cache/signed` by the unsigned content's SHA-256, so an unchanged script keeps its object name across releases.
 
-`--sign` makes signing required, `--no-sign` skips it; with neither, the scripts are signed when the tools are present and the run prints a warning when they are not (as on CI, which has no signing identity yet). The tools live outside the repository in `EDITH_SIGNING_DIR` (default `%LOCALAPPDATA%\ArtifactSigning`), with no administrator rights needed:
+`--sign` makes signing required, `--no-sign` skips it; with neither, the scripts are signed when the tools are present and the run prints a warning when they are not (as on CI and the release server, which have no signing identity yet: both pass `--sign` for stable, so neither builds one, and beta ships unsigned). The tools live outside the repository in `EDITH_SIGNING_DIR` (default `%LOCALAPPDATA%\ArtifactSigning`), with no administrator rights needed:
 
 ```
 metadata.json                                 {"Endpoint": "https://<region>.codesigning.azure.net",

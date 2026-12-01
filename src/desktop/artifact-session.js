@@ -8,7 +8,7 @@
 import { session } from "electron";
 import { randomBytes } from "node:crypto";
 
-export const ARTIFACT_SCHEME = "edith-artifact";
+const ARTIFACT_SCHEME = "edith-artifact";
 // Chromium's own PDF viewer, which shows a PDF artifact.
 const PDF_VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/";
 const ALLOWED_PREFIXES = [`${ARTIFACT_SCHEME}:`, PDF_VIEWER, "chrome://resources/", "blob:", "data:", "about:"];
@@ -25,8 +25,8 @@ export const HTML_ARTIFACT_CSP = "default-src 'none'; script-src 'unsafe-inline'
   "img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; child-src blob:; connect-src 'none'; " +
   "form-action 'none'; base-uri 'none'; webrtc 'block'; sandbox allow-scripts allow-popups";
 
-export const isArtifactUrl = (url) => typeof url === "string" && url.startsWith(`${ARTIFACT_SCHEME}://`);
-export const isWebLink = (url) => typeof url === "string" && /^https?:\/\//i.test(url) && url.length <= 2048;
+const isArtifactUrl = (url) => typeof url === "string" && url.startsWith(`${ARTIFACT_SCHEME}://`);
+const isWebLink = (url) => typeof url === "string" && /^https?:\/\//i.test(url) && url.length <= 2048;
 
 // Web preferences of every page in the session.
 export function artifactWebPreferences(artifactSession, extra = {}) {

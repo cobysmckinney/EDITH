@@ -11,6 +11,7 @@
 //
 // Nothing here grants anything: a permission is added only by the user, on
 // Microsoft's consent page in their browser.
+import { segmentName, SENDING_ACTIONS } from "./policy.js";
 
 // "Wingman can ...", in the user's words. Shown in Settings and in results.
 const DESCRIPTIONS = new Map(Object.entries({
@@ -133,10 +134,7 @@ const SHARED_AREAS = new Map(Object.entries({
   people: { read: need("People.Read.All") },
 }));
 
-const SENDING = new Set(["send", "reply", "replyall", "forward"]);
-
-// "microsoft.graph.sendMail" and "send()" name the same things as "sendMail" and "send".
-const segmentName = (segment) => segment.toLowerCase().replace(/^microsoft\.graph\./, "").replace(/\(.*$/, "");
+const SENDING = new Set(SENDING_ACTIONS);
 
 // Teams chats: listing them needs less than reading what was said.
 function chatNeed(names, reading) {

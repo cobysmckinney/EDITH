@@ -15,6 +15,10 @@ import { featureContextCategories, featureTurnNotes } from "../features/index.js
 import { LEARN_NOTE_TITLE, learnStandards } from "../learning/from-source.js";
 import { cappedTuning } from "./output-cap.js";
 
+// Sent in place of a screenshot that does not fit the request.
+export const OMITTED_IMAGE_NOTE = "The image from the previous step could not be attached: the request is at its size limit. " +
+  "You have not seen it; rely on text results.";
+
 export function installRequestBuilder(ctx) {
   const { ui, callApi, activeSkills, telemetry, usage, publishUsage } = ctx;
 
@@ -59,7 +63,10 @@ export function installRequestBuilder(ctx) {
       "Approval mode": ctx.modeNote(tunables) ?? "",
       ...(ctx.resumeNotice ? { "Resumed history": ctx.resumeNotice } : {}) };
     categories.Memory = "Saved memories about the user (read one with memory_search):\n" + memory.index;
-    Object.assign(categories, featureContextCategories());
+    // Feature blocks (schedules, hosts) are read once per turn, like guidance:
+    // not every round, and another chat's change does not alter the prefix
+    // mid-turn (#532).
+    Object.assign(categories, turn.featureContext ??= featureContextCategories());
     const notes = volatileNotes(turn);
     if (memory.changes) notes.push(`\n${memory.changes}`);
     const turnState = { now: new Date(), plan: ctx.plan, taskNotes: ctx.taskNotes, activeSkills: [...activeSkills], currentImages: turn.currentImages,
@@ -133,6 +140,9 @@ export function installRequestBuilder(ctx) {
         messages = mode === "bridge" ? mergeConsecutiveUserMessages(withImages) : withImages;
         images += turn.pendingImages.length;
       } else {
+        // The model was told the image is attached, so the request says it is not.
+        const note = { role: "user", content: OMITTED_IMAGE_NOTE };
+        messages = mode === "bridge" ? mergeConsecutiveUserMessages([...messages, note]) : [...messages, note];
         turn.sink.activity("Screenshot omitted because the complete request exceeded MAX_CONTEXT_CHARS; text results remain available.", "warning");
       }
     }
@@ -146,10 +156,11 @@ export function installRequestBuilder(ctx) {
     history.splice(0, history.length, ...compaction.history);
     // The prefix changed anyway: take a fresh memory index with it.
     ctx.memorySnapshot = null;
-    if (compaction.dropCount) ctx.noteCompaction();
+    if (compaction.dropCount || compaction.folded) ctx.noteCompaction();
     if (compaction.forStorage) ui.activity("The saved conversation was nearing its size limit, so earlier turns were compacted to keep it saving.");
     if (compaction.summaryError) ui.activity(`Model summary failed; used the deterministic record instead: ${compaction.summaryError.message}`, "warning");
     if (compaction.shortened) ui.activity(`Shortened ${compaction.shortened} earlier tool results in the current task to fit MAX_CONTEXT_CHARS.`);
+    if (compaction.folded) ui.activity(`Summarized ${compaction.folded} earlier messages of the current task to fit MAX_CONTEXT_CHARS.`);
     if (compaction.dropCount) ui.activity(`Context compacted (${compaction.mode} summary): ${compaction.dropCount} messages; ${compaction.charsBefore} -> ${compaction.charsAfter} characters`);
     telemetry.compacted({ kind: compaction.mode, dropped: compaction.dropCount, chars_before: compaction.charsBefore, chars_after: compaction.charsAfter });
   }
@@ -170,5 +181,5 @@ export function installRequestBuilder(ctx) {
     return reply.text;
   }
 
-  Object.assign(ctx, { buildTurnRequest, rootRequestContext, compactRootHistory, applyCompaction, summarizeForCompaction });
+  return { buildTurnRequest, rootRequestContext, compactRootHistory };
 }

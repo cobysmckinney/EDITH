@@ -39,7 +39,7 @@ function deadline(ms) {
 // The page for a file: { body, type, csp }, and a note when the page is a
 // simplified view of the file. A file that cannot be shown gets a message
 // page; `problem` then says why.
-export function artifactDocument(record) {
+function artifactDocument(record) {
   const kind = ARTIFACT_KINDS[record.kind];
   const message = (problem) => ({ body: renderMessageHtml(`${basename(record.path)} cannot be shown`, problem), type: HTML_TYPE, csp: PREVIEW_CSP, problem });
   let bytes;
@@ -171,10 +171,6 @@ export function createArtifactManager({ send = () => {}, lookup }) {
       if (!validBounds(next)) throw new Error("Invalid artifact bounds.");
       bounds = next === null ? null : { x: next.x, y: next.y, width: next.width, height: next.height };
       place();
-      return true;
-    },
-    focus() {
-      if (view && attached) view.webContents.focus();
       return true;
     },
   };

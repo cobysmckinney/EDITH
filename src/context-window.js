@@ -25,8 +25,17 @@ export function charsPerTokenEstimate(measured) {
 }
 const OUTPUT_RESERVE_SHARE = 0.15;
 const MAX_OUTPUT_RESERVE = 16_000;
-const MIN_WINDOW = 1_024;
-const MAX_WINDOW = 10_000_000;
+// The range a context window can be, in tokens, wherever it comes from: a
+// model listing, the user, or a server's overflow reply.
+export const MIN_WINDOW_TOKENS = 1_024;
+export const MAX_WINDOW_TOKENS = 10_000_000;
+
+// A window in tokens (a number, or digits with , or _ separators), or null
+// when it is not a whole number in that range.
+export function validWindowTokens(value) {
+  const number = typeof value === "string" && /^\s*\d[\d,_]*\s*$/.test(value) ? Number(value.replace(/[\s,_]/g, "")) : value;
+  return Number.isInteger(number) && number >= MIN_WINDOW_TOKENS && number <= MAX_WINDOW_TOKENS ? number : null;
+}
 
 // Where listings put a model's window. A runtime setting (num_ctx) comes
 // before a trained maximum, since it is what the server actually uses.
@@ -42,16 +51,11 @@ const WINDOW_FIELDS = [
   ["top_provider", "context_length"],
 ];
 
-function windowValue(value) {
-  const number = typeof value === "string" && value.trim() ? Number(value) : value;
-  return Number.isInteger(number) && number >= MIN_WINDOW && number <= MAX_WINDOW ? number : null;
-}
-
 // The window one model-listing entry reports, or null.
 export function modelContextWindow(entry) {
   if (!entry || typeof entry !== "object") return null;
   for (const path of WINDOW_FIELDS) {
-    const value = windowValue(path.reduce((node, key) => (node && typeof node === "object" ? node[key] : undefined), entry));
+    const value = validWindowTokens(path.reduce((node, key) => (node && typeof node === "object" ? node[key] : undefined), entry));
     if (value) return value;
   }
   return null;

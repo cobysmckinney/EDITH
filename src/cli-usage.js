@@ -4,8 +4,8 @@ import { PACKAGE_ROOT } from "./constants.js";
 import { currentRelease } from "./update/release.js";
 import { installRoot, readActive } from "./update/versions.js";
 
-// One line per mode. Windows has no edith command; the shortcuts and
-// `node src/main.js` take the same modes.
+// One line per mode. On Windows edith.cmd runs src\main.js with the desktop
+// runtime as Node (scripts/install-edith.ps1); the shortcuts take the same modes.
 export const USAGE = [
   "Usage: edith [mode]    (or: node src/main.js [mode])",
   "",

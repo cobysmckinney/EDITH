@@ -5,6 +5,8 @@ import { recordDiagnostic } from "./diagnostics.js";
 import { installCrashReporting, reportIncident } from "./incidents.js";
 import { trustSystemCertificates } from "./system-ca.js";
 import { isSuccess } from "./outcomes.js";
+import { asNodeEnvironment, insideElectronMain } from "./launcher-executable.js";
+import { releaseTerminalInput, terminalInput } from "./console-input.js";
 
 // Company root certificates from the Windows store, for HTTPS on work networks.
 trustSystemCertificates();
@@ -38,12 +40,15 @@ async function main() {
     import("./agent.js"),
   ]);
   installCrashReporting();
-  const ui = tui.tuiSupported() ? tui.createTuiUI() : (await import("./repl.js")).createReplUI();
+  // The console's input where Node's stdin is not a TTY (Windows: the desktop runtime run as Node).
+  const stdin = terminalInput();
+  const ui = tui.tuiSupported({ stdin }) ? tui.createTuiUI({ stdin }) : (await import("./repl.js")).createReplUI({ stdin });
   const agent = createAgent(ui);
   const { startScheduler, sendRunNotification } = await import("./scheduler.js");
   const scheduler = startScheduler({ notify: sendRunNotification, role: "terminal", onEvent: ({ type, job, result }) => ui.activity(type === "started"
     ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}${result.sessionId ? ` (session ${result.sessionId})` : ""}`) });
   // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
+  setInterval(() => daemon.beatDaemon(), daemon.DAEMON_BEAT_MS);
   const stopBackground = (await import("./features/index.js")).startFeatureBackground();
   // A signal handler has no caller to hand a failure to, so it is reported here.
   const terminate = () => agent.quit().catch((error) => {
@@ -77,7 +82,7 @@ async function main() {
     const clean = await quitWithinDeadline(agent);
     process.removeListener("SIGTERM", terminate);
     process.removeListener("SIGHUP", terminate);
-    process.stdin.pause();
+    releaseTerminalInput(stdin);
     if (!clean) {
       console.error(`Wingman: shutdown did not finish within ${QUIT_DEADLINE_MS / 1000}s; exiting.`);
       process.exit(process.exitCode ?? 0);
@@ -104,7 +109,7 @@ const SIGN_IN_CHECK_MS = 30_000;
 async function detachScheduler(options) {
   const [{ spawn }, { homedir }] = await Promise.all([import("node:child_process"), import("node:os")]);
   const child = spawn(process.execPath, [process.argv[1], "scheduler", ...options.filter((option) => option === "--sign-in")],
-    { detached: true, stdio: "ignore", windowsHide: true, cwd: homedir() });
+    { detached: true, stdio: "ignore", windowsHide: true, cwd: homedir(), env: asNodeEnvironment(process.execPath) });
   child.unref();
 }
 
@@ -198,8 +203,16 @@ function unknownMode(mode) {
 }
 
 // The mode named by argv[2] (process.argv of src/main.js, the launcher).
-// No argument opens the terminal interface.
+// No argument opens the terminal interface. Started as Electron rather than
+// Node (the Windows shortcuts, src/desktop/electron-launcher.js), the mode
+// runs from Electron's main process.
 export function runCli(argv = process.argv) {
+  if (insideElectronMain()) return import("./desktop/electron-launcher.js").then(({ runInElectronMain }) => runInElectronMain(argv));
+  // Read once, when the desktop runtime started as Node. Programs Wingman
+  // starts must not inherit it: another Electron app (an editor, a chat app)
+  // would start as Node too. Code that starts Wingman again as Node sets it
+  // itself (src/launcher-executable.js).
+  delete process.env.ELECTRON_RUN_AS_NODE;
   const mode = argv[2];
   if (mode === undefined) return start();
   return Object.hasOwn(MODES, mode) ? MODES[mode](argv) : unknownMode(mode);

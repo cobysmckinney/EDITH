@@ -1,24 +1,26 @@
-// Updates from the release server (HTTPS, or FTP): check a channel's signed
-// manifest, stage the release side by side under <install>/versions (only
-// changed files are downloaded; the rest are copied from releases already on
-// disk), prepare its dependencies and desktop runtime, then make it the
-// channel's release. The launcher (src/main.js) starts it on the next launch;
-// running copies are never modified. See src/update/versions.js.
-import { spawnSync } from "node:child_process";
+// Updates from the release server (HTTPS): check a channel's signed
+// manifest, stage the release side by side under <install>/versions (its
+// source archive, unpacked and checked file by file; a release published
+// before the archive comes file by file, copying unchanged files from
+// releases already on disk), prepare its dependencies and desktop runtime,
+// then make it the channel's release. The launcher (src/main.js) starts it on
+// the next launch; running copies are never modified. See src/update/versions.js.
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync,
   renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
 import { windowsPowerShell } from "../windows-system.js";
+import { asNodeEnvironment } from "../launcher-executable.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
 import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
-import { currentRelease, isExpired, isNewer, parseChannelManifest, sameCommit, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
+import { currentRelease, isExpired, isNewer, parseChannelManifest, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
 import { channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 
-// The release tree on the Wingman website (channels/, objects/, modules/,
-// electron/). EDITH_UPDATE_URL overrides it (https://, http:// or ftp://).
+// The release tree on the Wingman website (channels/, source/, objects/, modules/,
+// electron/). EDITH_UPDATE_URL overrides it (https:// or http://).
 export const DEFAULT_UPDATE_URL = "https://agent.ascii.computer/content/";
 export const UPDATES_DIR = join(CONFIG_DIR, "updates");
 export const LAST_UPDATE_PATH = join(UPDATES_DIR, "last-update.json");
@@ -34,7 +36,7 @@ export function updateBaseUrl(env = process.env) {
 // install folder's own release (currentRelease of the install root).
 export function installBlocker(install, env = process.env) {
   if (install.checkout) return "This copy is a git checkout. Update it with git pull instead.";
-  if (!env.EDITH_NODE) return "Start Wingman from its shortcut (node src/main.js desktop) to install updates.";
+  if (!env.EDITH_NODE) return "Start Wingman from its shortcut to install updates.";
   return null;
 }
 
@@ -132,17 +134,37 @@ export function lockFingerprint(path) {
   } catch { return createHash("sha256").update(text).digest("hex"); }
 }
 
+const NPM_OUTPUT_CHARS = 20_000;
+const NPM_ERROR_LINES = 12;
+
+// Runs a program without blocking (a progress line keeps redrawing).
+// Resolves { status, error, output }: the exit code (null when it could not
+// start or was stopped) and the end of what it wrote.
+function runQuietly(command, args, options, run = spawn) {
+  return new Promise((done) => {
+    let output = "";
+    const keep = (chunk) => { output = `${output}${chunk}`.slice(-NPM_OUTPUT_CHARS); };
+    const child = run(command, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...options });
+    child.stdout?.on("data", keep);
+    child.stderr?.on("data", keep);
+    child.once("error", (error) => done({ status: null, error, output }));
+    child.once("close", (status) => done({ status, error: null, output }));
+  });
+}
+
 // npm ci in directory (package.json and package-lock.json only). Needs
 // registry access; used only when no prebuilt node_modules fits.
-export function installModules(directory, node, run = spawnSync) {
+export async function installModules(directory, node, run = spawn) {
   // Windows keeps npm beside node.exe; Linux and macOS keep it under ../lib.
   const npm = node && [join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js"),
     join(dirname(node), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")].find((candidate) => existsSync(candidate));
-  if (!npm) throw new Error("The release changes dependencies, but npm was not found next to Node.js.");
-  const result = run(node, [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, encoding: "utf8", windowsHide: true, timeout: 900_000 });
-  if (result.error || result.status !== 0) {
-    throw new Error(`The release changes dependencies and npm ci failed, so nothing was installed: ${(result.error?.message || result.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
-  }
+  if (!npm) throw new Error("npm was not found next to Node.js, so the dependencies could not be installed.");
+  // The desktop runtime (Windows) runs npm as Node; it has no npm of its own, so npm comes from a Node.js beside it, if any.
+  const result = await runQuietly(node, [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, timeout: 900_000, env: asNodeEnvironment(node) }, run);
+  if (result.status === 0) return;
+  // npm's own last lines say why (no registry access, a proxy, a full disk).
+  const reason = (result.error?.message || result.output).trim().split(/\r?\n/).slice(-NPM_ERROR_LINES).join("\n");
+  throw new Error(`npm ci failed, so nothing was installed. This computer needs access to the npm registry (or your proxy or mirror).${reason ? `\n${reason}` : ""}`);
 }
 
 // --- Checking ---------------------------------------------------------------
@@ -158,9 +180,8 @@ async function downloadSigned(url, { download, maxBytes, publicKeys, signal }) {
 
 // One channel's newest release, or null if the server has no manifest for
 // the channel. Throws when it has expired (error.expired), is malformed or is
-// not signed. Only channel manifests are read: they expire. The format-1
-// latest.json the server keeps for copies older than 5.1 has no expiry, so a
-// server that hid the channel manifests could keep serving an old one forever.
+// not signed. Only channel manifests are read: they expire, so a server cannot
+// keep serving an old release forever.
 export async function channelManifest(channel, { baseUrl = updateBaseUrl(), download = downloadBuffer, publicKeys, signal, now = Date.now() } = {}) {
   let bytes;
   try {
@@ -300,7 +321,7 @@ async function gatherFiles(manifest, staging, { trees, baseUrl, retrieve, downlo
   await inParallel(unique, DOWNLOAD_CONCURRENCY, signal, async ([first, ...duplicates], stopSignal) => {
     await downloadRelease({ file: `objects/${first.sha256}`, size: first.size, sha256: first.sha256 }, first.destination, {
       baseUrl, retrieve, downloadFile, signal: stopSignal, onProgress: ({ received }) => { progress.set(first.sha256, received); report(); },
-      mismatch: `A downloaded file (${first.path}) did not match its signed checksum, so the update was stopped. Try again.`,
+      mismatch: `A downloaded file (${first.path}) did not match its signed checksum, so nothing was installed. Try again.`,
     });
     progress.set(first.sha256, first.size);
     report();
@@ -309,28 +330,86 @@ async function gatherFiles(manifest, staging, { trees, baseUrl, retrieve, downlo
   return { copied, downloaded: unique.length, bytes: total };
 }
 
-// A format-1 release: the whole zip, unpacked into staging. No update check
-// returns one any more (see channelManifest).
-async function unpackLegacyRelease(manifest, staging, { root, baseUrl, retrieve, downloadFile, onProgress, signal, extract }) {
-  const archive = join(versionsDir(root), `.staging-${manifest.commit}.zip`);
-  const unpacked = join(versionsDir(root), `.staging-${manifest.commit}-zip`);
-  removeTree(unpacked);
-  try {
-    await downloadRelease(manifest, archive, { baseUrl, retrieve, downloadFile, onProgress, signal });
-    onProgress({ phase: "unpacking" });
-    extract(archive, unpacked);
-    const source = join(unpacked, "EDITH");
-    const stamped = (() => { try { return JSON.parse(readFileSync(join(source, "release.json"), "utf8")); } catch { return null; } })();
-    if (!existsSync(join(source, "src", "main.js")) || !sameCommit(stamped?.commit, manifest.commit)) {
-      throw new Error("The downloaded release does not contain the expected Wingman files.");
+// Throws unless directory holds exactly the listed files (no more, no fewer,
+// nothing but regular files and folders), each with its signed size and SHA-256.
+export async function checkReleaseTree(directory, files, { signal } = {}) {
+  const wrong = (why) => new Error(`The downloaded release ${why}, so nothing was installed. Try again.`);
+  const listed = new Map(files.map((file) => [file.path, file]));
+  const found = [];
+  const walk = (folder, prefix) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(join(folder, entry.name), path);
+      else if (entry.isFile()) found.push(path);
+      else throw wrong(`holds ${path}, which is not a plain file`);
     }
-    removeTree(staging);
-    renameSync(source, staging);
-    return { copied: 0, downloaded: 1, bytes: manifest.size };
-  } finally {
-    rmSync(archive, { force: true });
-    removeTree(unpacked);
+  };
+  walk(directory, "");
+  for (const path of found) {
+    signal?.throwIfAborted();
+    const file = listed.get(path);
+    if (!file) throw wrong(`holds ${path}, which its signed manifest does not list`);
+    listed.delete(path);
+    const actual = await hashFile(join(directory, ...path.split("/")));
+    if (actual.size !== file.size || actual.sha256 !== file.sha256) throw wrong(`file ${path} did not match its signed checksum`);
   }
+  if (listed.size) throw wrong(`is missing ${[...listed.keys()][0]}`);
+}
+
+// Every file of the release from its source archive: one download checked
+// against the signed size and SHA-256, unpacked into staging, then the
+// unpacked tree checked against the signed file list. sourceArchive: the
+// archive already on disk (the installer downloaded it to run this code);
+// it is checked again here and left where it is.
+async function unpackSource(manifest, staging, { sourceArchive, baseUrl, retrieve, downloadFile, onProgress, signal, extract }) {
+  const local = sourceArchive ? await hashFile(sourceArchive).catch(() => null) : null;
+  const reuse = local?.size === manifest.source.size && local?.sha256 === manifest.source.sha256;
+  const archive = reuse ? sourceArchive : `${staging}.zip`;
+  try {
+    if (!reuse) {
+      await downloadRelease(manifest.source, archive, { baseUrl, retrieve, downloadFile, onProgress, signal,
+        mismatch: "The downloaded release did not match its signed checksum, so nothing was installed. Try again." });
+    }
+    signal?.throwIfAborted();
+    onProgress({ phase: "unpacking" });
+    extract(archive, staging);
+  } finally { if (!reuse) rmSync(archive, { force: true }); }
+  await checkReleaseTree(staging, manifest.files, { signal });
+  return { copied: 0, downloaded: reuse ? 0 : 1, bytes: reuse ? 0 : manifest.source.size };
+}
+
+// Writes every file of the release into staging (an empty folder), each
+// checked against the signed manifest: its source archive, or for a release
+// published before the archive, file by file (copying unchanged files from
+// `trees`). Returns { copied, downloaded, bytes }.
+export async function writeReleaseFiles(manifest, staging, { trees = [], sourceArchive = null, baseUrl = updateBaseUrl(), retrieve = transportRetrieve,
+  downloadFile = null, onProgress = () => {}, signal, extract = extractZip } = {}) {
+  const common = { baseUrl, retrieve, downloadFile, onProgress, signal, extract };
+  return manifest.source ? unpackSource(manifest, staging, { ...common, sourceArchive }) : gatherFiles(manifest, staging, { ...common, trees });
+}
+
+// node_modules in folder (which holds the release's package.json and
+// package-lock.json): the release's prebuilt archive for this platform when
+// it was built from this lockfile (fingerprint), else npm ci. Returns
+// "prebuilt" or "npm".
+export async function addModules(manifest, fingerprint, folder, { baseUrl = updateBaseUrl(), retrieve = transportRetrieve, downloadFile = null,
+  onProgress = () => {}, signal, extract = extractZip, install = installModules, node, platformKey = `${process.platform}-${process.arch}` } = {}) {
+  const build = fingerprint && manifest.modules?.fingerprint === fingerprint ? manifest.modules.builds?.[platformKey] : null;
+  if (!build) {
+    onProgress({ phase: "installing dependencies" });
+    await install(folder, node);
+    return "npm";
+  }
+  const archive = `${folder}.modules.zip`;
+  try {
+    await downloadRelease(build, archive, { baseUrl, retrieve, downloadFile, signal,
+      onProgress: (progress) => onProgress({ ...progress, phase: "downloading dependencies" }),
+      mismatch: "The downloaded dependencies did not match their signed checksum, so nothing was installed. Try again." });
+    onProgress({ phase: "unpacking dependencies" });
+    extract(archive, folder);
+  } finally { rmSync(archive, { force: true }); }
+  if (!existsSync(join(folder, "node_modules"))) throw new Error("The downloaded dependencies archive has no node_modules folder.");
+  return "prebuilt";
 }
 
 // node_modules for the staged release: a shared set for its lockfile,
@@ -351,25 +430,9 @@ async function prepareModules(manifest, staging, { root, baseUrl, retrieve, down
     removeTree(building);
     mkdirSync(building, { recursive: true });
     try {
-      const build = manifest.modules?.fingerprint === fingerprint ? manifest.modules.builds?.[platformKey] : null;
-      if (build) {
-        const archive = join(modulesRoot(root), `.staging-${fingerprint}.zip`);
-        try {
-          await downloadRelease(build, archive, { baseUrl, retrieve, downloadFile, signal,
-            onProgress: (progress) => onProgress({ ...progress, phase: "downloading dependencies" }),
-            mismatch: "The downloaded dependencies did not match their signed checksum, so the update was stopped. Try again." });
-          onProgress({ phase: "unpacking dependencies" });
-          extract(archive, building);
-        } finally { rmSync(archive, { force: true }); }
-        if (!existsSync(join(building, "node_modules"))) throw new Error("The downloaded dependencies archive has no node_modules folder.");
-        source = "prebuilt";
-      } else {
-        onProgress({ phase: "installing dependencies" });
-        copyFileSync(join(staging, "package.json"), join(building, "package.json"));
-        copyFileSync(join(staging, "package-lock.json"), join(building, "package-lock.json"));
-        install(building, node);
-        source = "npm";
-      }
+      copyFileSync(join(staging, "package.json"), join(building, "package.json"));
+      copyFileSync(join(staging, "package-lock.json"), join(building, "package-lock.json"));
+      source = await addModules(manifest, fingerprint, building, { baseUrl, retrieve, downloadFile, onProgress, signal, extract, install, node, platformKey });
       writeFileSync(join(building, COMPLETE_MARKER), `${fingerprint}\n`);
       removeTree(shared);
       renameSync(building, shared);
@@ -382,12 +445,20 @@ async function prepareModules(manifest, staging, { root, baseUrl, retrieve, down
   return source;
 }
 
-// Stages a release into versions/<commit>. Returns { directory, reused }.
+// release.json of a copy of the release (currentRelease in release.js reads it).
+export function writeReleaseStamp(directory, manifest) {
+  const stamp = { version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt, channel: manifest.channel };
+  writeFileSync(join(directory, "release.json"), `${JSON.stringify(stamp, null, 2)}\n`);
+}
+
+// Stages a release into versions/<commit>. Returns { directory, reused,
+// modules } (modules: where its node_modules came from, when staged now).
 // options: root (install folder), trees (folders to copy unchanged files
-// from), baseUrl, retrieve, downloadFile, onProgress, signal, env, extract,
+// from), sourceArchive (the release's source archive already on disk),
+// baseUrl, retrieve, downloadFile, onProgress, signal, env, extract,
 // install, platformKey, prepareRuntime(manifestPath, { onProgress, signal }),
 // record (diagnostics).
-export async function stageVersion(manifest, { root, trees = [], baseUrl = updateBaseUrl(), retrieve = transportRetrieve, downloadFile = null,
+export async function stageVersion(manifest, { root, trees = [], sourceArchive = null, baseUrl = updateBaseUrl(), retrieve = transportRetrieve, downloadFile = null,
   onProgress = () => {}, signal, env = process.env, extract = extractZip, install = installModules,
   platformKey = `${process.platform}-${process.arch}`, prepareRuntime = null, record = recordDiagnostic } = {}) {
   const commit = validCommit(manifest.commit);
@@ -407,8 +478,7 @@ export async function stageVersion(manifest, { root, trees = [], baseUrl = updat
   try {
     const localTrees = [...new Set([...trees, root, ...completeVersions(root)].map((tree) => resolve(tree)))];
     await timed("files", async () => {
-      const counts = manifest.format === 1 ? await unpackLegacyRelease(manifest, staging, common)
-        : await gatherFiles(manifest, staging, { ...common, trees: localTrees });
+      const counts = await writeReleaseFiles(manifest, staging, { ...common, trees: localTrees, sourceArchive });
       return { count: counts.downloaded, items: counts.copied, bytes: counts.bytes };
     });
     const modules = await timed("dependencies", async () => ({ source: await prepareModules(manifest, staging, { ...common, install, node: env.EDITH_NODE, platformKey }) }));
@@ -418,11 +488,11 @@ export async function stageVersion(manifest, { root, trees = [], baseUrl = updat
           signal, onProgress: (progress) => onProgress({ ...progress, phase: "downloading runtime" }) });
       });
     }
-    writeFileSync(join(staging, "release.json"), `${JSON.stringify({ version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt, channel: manifest.channel }, null, 2)}\n`);
+    writeReleaseStamp(staging, manifest);
     writeFileSync(join(staging, COMPLETE_MARKER), `${JSON.stringify({ commit, staged: new Date().toISOString(), modules: modules.source })}\n`);
     removeTree(directory);
     renameSync(staging, directory);
-    return { directory, reused: false };
+    return { directory, reused: false, modules: modules.source };
   } catch (error) {
     // The error that stopped the update is the one to report, also when the
     // half-staged folder cannot be removed now; pruneVersions removes it later.

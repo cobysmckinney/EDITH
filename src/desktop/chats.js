@@ -16,11 +16,11 @@ import { createBotReports } from "./chats/bot-reports.js";
 import { createBackgroundHandoff, BACKGROUND_NOTES } from "./chats/background-handoff.js";
 import { bounded } from "./chats/shared.js";
 import { isFailure } from "../outcomes.js";
+import { discardStagedAttachments } from "../attachments.js";
 
 // The pieces that live in ./chats/ are exported from here too.
 export { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN, createReplayBuffer, REPLAY_LIMITS, createChatListStore, validSelection, MAX_OPEN_CHATS, MAX_TITLE_CHARS };
 export { DEFAULT_MAX_WORKING, HARD_MAX_WORKING };
-export const STATUSES = Object.freeze(["idle", "working", "awaiting_approval", "error", "done"]);
 const BOT_CHAT_SETTLE = "A bot's chat stays with its bot. Close it instead; the bot keeps the conversation.";
 export const BACKGROUND_PHASE = "Finishing in the background";
 const BACKGROUND_BUSY = "This chat is finishing its task in the background. It opens here when the task ends; Stop ends it now.";
@@ -31,7 +31,7 @@ export function normalizeMaxWorking(value) {
   return parseSetting("MAX_WORKING_CHATS", value);
 }
 
-export function newChatId() {
+function newChatId() {
   return `chat-${randomBytes(6).toString("hex")}`;
 }
 
@@ -396,8 +396,8 @@ export function createChatManager(options) {
     const finishing = new Map(records.flatMap((record) => record.chats.map((entry) => [entry.id, { ...entry, pid: record.pid, alive: record.alive }])));
     for (const entry of saved?.chats ?? []) {
       const handoff = finishing.get(entry.id);
-      if (handoff?.alive) handoffs.consume(handoff.pid);
       const ended = handoff && !(handoff.alive && !handoff.done);
+      if (handoff?.alive) handoffs.consume(handoff.pid);
       try {
         // The saved list's id is the chat's recovery record, which a task
         // keeps; the record's id covers a chat saved without one, and a task
@@ -409,6 +409,8 @@ export function createChatManager(options) {
           // A bot deleted since leaves an ordinary chat with its conversation.
           botId: entry.botId && bots?.find(entry.botId) ? entry.botId : null });
         if (handoff && !chat.background) handoffs.noteHandoff(chat, handoff);
+        // Applied here once: later windows no longer see it (#498).
+        if (ended && handoff.alive) handoffs.take(handoff.pid, chat.id);
       } catch { /* Skip an entry that cannot be restored. */ }
     }
     for (const record of records) if (!record.alive) background.remove(record.pid);
@@ -720,6 +722,7 @@ export function createChatManager(options) {
       const sessionId = chat.agent.ready && !chat.agent.busy ? chat.agent.persistConversation?.() ?? null
         : !chat.startPromise ? chat.restoreSessionId ?? null : null;
       await bounded(chat.agent.quit(), timeoutMs);
+      discardStagedAttachments(chat.staged);
       chats.delete(chat.id);
       recordChat("close");
       if (activeChatId === chat.id) {
@@ -820,17 +823,6 @@ export function createChatManager(options) {
     if (chat.agent.conversation === previousConversation) throw new Error("The session was not resumed. See the conversation for details.");
     onSessionsChanged();
     return { chatId };
-  }
-
-  // Save: /save in the (idle) chat. Resolves the new saved session's id.
-  async function saveConversation(chatId) {
-    // Every conversation counts here: a save made in a bot's chat is not in History.
-    const before = new Set(conversations.all().map((item) => item.id));
-    await command(chatId, "/save", { housekeeping: true });
-    const saved = conversations.all().find((item) => !before.has(item.id));
-    onSessionsChanged();
-    if (!saved) throw new Error("The conversation was not saved. See the message in the conversation for details.");
-    return saved.id;
   }
 
   // Deleting a conversation removes every record of it: the manual save and
@@ -950,6 +942,8 @@ export function createChatManager(options) {
     persistList();
     quitting = true;
     const deadline = Date.now() + timeoutMs;
+    // Files attached to a message never sent: staging lives only in this process.
+    for (const chat of chats.values()) discardStagedAttachments(chat.staged);
     await bounded(Promise.all([...chats.values()].map((chat) => chat.agent.quit())), timeoutMs);
     await bounded(shutdownComputer(), Math.max(0, deadline - Date.now()));
   }
@@ -972,9 +966,9 @@ export function createChatManager(options) {
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
     list, start, create, snapshot, whenStarted, activate, rename, keep, submit, settle, clearSettled, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory, setForeground,
-    openSession, resumeInto, saveConversation, deleteConversation, chatWithSession, openBot, closeBot, forgetMissingBots,
-    botRunFinished: reports.botRunFinished, deliverBotReports: reports.deliverBotReports, sessionBot, anyWorking, anyTaskRunning, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
-    workingCount, drain: handoffs.drain, runningTasks,
+    openSession, resumeInto, deleteConversation, chatWithSession, openBot, closeBot, forgetMissingBots,
+    botRunFinished: reports.botRunFinished, deliverBotReports: reports.deliverBotReports, anyWorking, anyTaskRunning, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState,
+    drain: handoffs.drain, runningTasks,
     get draining() { return handoffs.draining; },
   };
 }

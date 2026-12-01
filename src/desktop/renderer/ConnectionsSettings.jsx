@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { SettingsGroup, SettingRow, ConfirmButton, Toggle, CopyButton, usePoll } from './ui.jsx';
+import { SettingsGroup, SettingRow, ConfirmButton, Toggle, CopyButton, useLatest, usePoll } from './ui.jsx';
 import { CLOUD_LABELS, abilitiesNote, accountLabel, cloudLabel, connectionState, isBusy, refreshNote, storageNote, waitingText } from './connections-view.js';
 
 const api = window.edith;
@@ -88,7 +88,8 @@ function Connected({ view, onRefresh, onSignOut }) {
 export function ConnectionsSettings({ onError }) {
   const [view, setView] = useState(null);
   const show = useCallback(next => setView(next.microsoft), []);
-  const load = useCallback(() => api.connections.status().then(show, onError), [show, onError]);
+  const reportError = useLatest(onError);
+  const load = useCallback(() => api.connections.status().then(show, error => reportError.current(error)), [show]);
   useEffect(() => { load(); }, [load]);
   const busy = isBusy(view);
   usePoll(busy, load, POLL_MS);

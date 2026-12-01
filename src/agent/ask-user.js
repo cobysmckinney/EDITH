@@ -10,7 +10,7 @@
 //                                 the same queue as approvals (promptSerially),
 //                                 and the chat shows "Needs your answer".
 //   a subagent                    nobody: it is never offered one
-//                                 (SUBAGENT_EXCLUDED_TOOLS); a subagent reports
+//                                 (subagents: false); a subagent reports
 //                                 an open question as a gap in submit_report.
 //   an unattended run (scheduled  nobody: the call returns at once, answered:
 //     task, bot run, headless)    false, with how to go on. It never waits.
@@ -19,6 +19,8 @@
 // A dismissed question also returns answered: false. Neither is an error.
 // Time spent waiting for the answer does not count against the request's
 // deadline (src/agent/request.js).
+
+import { oneLine } from "../tool-presentation.js";
 
 export const ASK_USER_NAME = "ask_user";
 export const MAX_QUESTION_CHARS = 2000;
@@ -30,6 +32,8 @@ export const ASK_USER_DEFINITION = {
   type: "function",
   // Not task evidence: an answer is not a look at anything (tool-dispatch.js).
   evidence: false,
+  // A subagent cannot talk to the user (src/agent/subagents.js).
+  subagents: false,
   function: {
     name: ASK_USER_NAME,
     description: "Ask the user and wait; the answer is this call's result. Only when the answer changes " +
@@ -49,12 +53,12 @@ export const ASK_USER_DEFINITION = {
 const NOBODY_NOTE = "Nobody can answer in this run. Proceed on a stated assumption, or report the question as an open item.";
 const DISMISSED_NOTE = "The user closed the question without answering. Proceed on a stated assumption, or say what you need and stop.";
 
-const oneLine = (value, limit) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, limit) : "");
+const optionText = (value, limit) => (typeof value === "string" ? oneLine(value, limit) : "");
 
 // The question and its choices as the UI shows them: bounded, no blanks or repeats.
 export function normalizeQuestion(args = {}) {
   const question = typeof args.question === "string" ? args.question.trim().slice(0, MAX_QUESTION_CHARS) : "";
-  const options = [...new Set((Array.isArray(args.options) ? args.options : []).map((option) => oneLine(option, MAX_OPTION_CHARS)).filter(Boolean))]
+  const options = [...new Set((Array.isArray(args.options) ? args.options : []).map((option) => optionText(option, MAX_OPTION_CHARS)).filter(Boolean))]
     .slice(0, MAX_ASK_OPTIONS);
   return { question, options };
 }
@@ -84,5 +88,5 @@ export function installAskUser(ctx) {
     return { action: "answered", answered: true, answer };
   }
 
-  Object.assign(ctx, { askUser });
+  return { askUser };
 }

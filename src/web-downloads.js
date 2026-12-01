@@ -6,8 +6,6 @@ import { mkdirSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync
 import { extname, join } from "node:path";
 import { DOWNLOADS_DIR } from "./constants.js";
 
-// Matches document-extraction.js's per-file limit.
-export const MAX_DOCUMENT_BYTES = 25_000_000;
 const MAX_DOWNLOAD_FILES = 40;
 const MAX_DOWNLOADS_TOTAL_BYTES = 250_000_000;
 const MAX_NAME_CHARS = 80;

@@ -2,7 +2,8 @@ import { rmSync, readdirSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { validateComputerOperation, computerOperationEffect, CUA_OPERATIONS } from "./operations.js";
+import { validateComputerOperation, computerOperationEffect, CUA_OPERATIONS, SCREEN_OPERATIONS, CUA_BROWSER_OPERATIONS,
+  ACTION_TARGET_OPERATIONS, SESSIONLESS_OPERATIONS } from "./operations.js";
 import { uniqueWindowControl, prepareWindowFill } from "./control-lookup.js";
 import { pageWindowTable } from "./table-read.js";
 import { waitForBrowserCondition } from "./browser-wait.js";
@@ -10,14 +11,20 @@ import { describeAction, refusedByCua, refusalCode } from "./cua-results.js";
 import { inspectImage, MAX_IMAGE_BYTES } from "../image-format.js";
 import { createImageStore } from "../image-store.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { notExecuted, outcomeUnknown } from "../tool-results.js";
 import { isScreenLocked } from "../screen-lock.js";
 
 const MAX_RESULT_CHARS = 40_000;
 let driverPromise;
 let queue = Promise.resolve();
 let session = `edith_${randomUUID()}`;
-let handles = new Map();
-let profiles = new Map();
+// Window handles and what was observed through them, one table per caller
+// (each chat's agent): one chat's list_windows replaces only its own handles,
+// never those another chat is using. Callers that name no owner share one.
+const SHARED_OWNER = Object.freeze({});
+let windowTables = new WeakMap();
+// Bumped when the session restarts: every table's observations are forgotten.
+let profileEpoch = 0;
 let quarantined = false;
 let closing = false;
 let driverReady = false;
@@ -70,9 +77,35 @@ export function installCuaTestDriver(fake) {
   queue = Promise.resolve();
   closing = false;
   quarantined = false;
-  handles = new Map();
-  profiles = new Map();
+  windowTables = new WeakMap();
   session = `edith_${randomUUID()}`;
+}
+
+// The caller's handle table.
+function windowTable(owner) {
+  const key = owner && typeof owner === "object" ? owner : SHARED_OWNER;
+  let table = windowTables.get(key);
+  if (!table) {
+    table = { handles: new Map(), profiles: new Map(), epoch: profileEpoch };
+    windowTables.set(key, table);
+  }
+  return table;
+}
+
+// The table that holds `handle` for this caller: its own, or else the shared
+// one, which only callers outside any chat (tests, direct uses) fill. Every
+// chat's computer calls name their owner, so no chat's listing reaches another.
+function tableHolding(owner, handle) {
+  const own = windowTable(owner);
+  if (own.handles.has(handle)) return own;
+  const shared = windowTable(SHARED_OWNER);
+  return shared.handles.has(handle) ? shared : own;
+}
+
+// A table's observations; those from before a session restart are dropped.
+function tableProfiles(table) {
+  if (table.epoch !== profileEpoch) { table.profiles = new Map(); table.epoch = profileEpoch; }
+  return table.profiles;
 }
 
 // The model cannot approve its own browser-profile access: a request is only put to
@@ -169,7 +202,7 @@ async function restartEndedSession(cua, kind) {
   recordDiagnostic("cua_session_restart", { outcome: "restarted", kind });
   if (kind !== NAMED_SESSION) return true;
   sessionRestarts += 1;
-  profiles = new Map();
+  profileEpoch += 1;
   await applyAgentCursor(cua, session);
   return true;
 }
@@ -232,7 +265,8 @@ function boundResult(data) {
 
 // Long clipboard text is cut before the size bound, which would otherwise
 // drop all of it and leave a read that looks like "no text".
-const MAX_CLIPBOARD_TEXT_CHARS = 25_000;
+// Below the 60,000-character tool result budget, including JSON escaping.
+export const MAX_CLIPBOARD_TEXT_CHARS = 25_000;
 function clipClipboardText(data) {
   const holder = typeof data?.text === "string" ? data : typeof data?.content?.text === "string" ? data.content : null;
   if (!holder || holder.text.length <= MAX_CLIPBOARD_TEXT_CHARS) return data;
@@ -250,8 +284,8 @@ function saveImage(images) {
   return { path, mime_type: item.mimeType };
 }
 
-function targetFor(handle) {
-  const target = handles.get(handle);
+function targetFor(table, handle) {
+  const target = table.handles.get(handle);
   if (!target) throw new Error("Unknown or expired window handle. Call list_windows again.");
   return target;
 }
@@ -265,8 +299,9 @@ function diagnosticForError(code, operation) {
   if (["wrong_target", "target_mismatch"].includes(code)) return "wrong_target";
   return "incomplete_observation";
 }
-function observeCapability(operation, args, result) {
-  if (!result.ok || !args.window || !handles.has(args.window) || !result.complete) return;
+function observeCapability(table, operation, args, result) {
+  if (!result.ok || !args.window || !table.handles.has(args.window) || !result.complete) return;
+  const profiles = tableProfiles(table);
   const profile = profiles.get(args.window) ?? { support: unknownSupport() };
   const data = result.data;
   if (operation === "browser_prepare" && typeof data?.target_id === "string" && data.target_id) {
@@ -296,13 +331,13 @@ const driverToolName = (operation) => DRIVER_TOOLS[operation]?.name ?? operation
 
 // The SDK's generic JSON adapter requires uint64 window IDs as JSON numbers.
 // Insert only host-owned bigint IDs after JSON encoding, never model text.
-function wireArguments(operation, args) {
+function wireArguments(table, operation, args) {
   const wire = { ...args, session };
-  if (["launch_app", "bring_to_front", "zoom"].includes(operation)) delete wire.session;
+  if (SESSIONLESS_OPERATIONS.has(operation)) delete wire.session;
   if (args.window) {
-    const { pid, windowId } = targetFor(args.window);
+    const { pid, windowId } = targetFor(table, args.window);
     delete wire.window;
-    if (["click", "drag", "type_text", "press_key", "hotkey", "scroll"].includes(operation)) {
+    if (ACTION_TARGET_OPERATIONS.has(operation)) {
       // The SDK rejects mixing an action target with legacy top-level IDs.
       wire.target = { kind: "window", pid, window_id: "__EDITH_WINDOW_ID__" };
       wire.delivery_mode ??= "background";
@@ -319,7 +354,7 @@ function wireArguments(operation, args) {
   Object.assign(wire, DRIVER_TOOLS[operation]?.fixed);
   const encoded = JSON.stringify(wire);
   if (!args.window) return encoded;
-  return encoded.replaceAll('"__EDITH_WINDOW_ID__"', targetFor(args.window).windowId.toString());
+  return encoded.replaceAll('"__EDITH_WINDOW_ID__"', targetFor(table, args.window).windowId.toString());
 }
 
 function responseData(response) {
@@ -370,15 +405,9 @@ function cuaSuccessResult(operation, args, response, bounded, image) {
 
 // While the session is locked Windows shows the secure desktop: window
 // screenshots come back blank and synthesized input does not reach apps.
-// These operations observe or act on native windows or the screen, so they are
-// refused before dispatch. Browser operations go through the browser's
-// DevTools connection and stay allowed; list_windows, list_apps, status,
-// clipboard and wait do not depend on what is on screen.
-export const SCREEN_OPERATIONS = Object.freeze(new Set(["get_window_state", "get_desktop_state", "zoom", "verify_state",
-  "find_window_control", "prepare_window_fill", "read_window_table", "click", "drag", "type_text", "set_value",
-  "press_key", "hotkey", "scroll", "bring_to_front", "launch_app"]));
-const BROWSER_OPERATIONS = new Set(["browser_prepare", "get_browser_state", "browser_navigate", "browser_click", "browser_type",
-  "browser_scroll", "browser_upload", "browser_wait_for"]);
+// Operations on the screen (src/computer/operations.js) are refused before
+// dispatch. Browser operations go through the browser's DevTools connection
+// and stay allowed; host operations do not depend on what is on screen.
 const LOCKED_IMAGE_NOTE = "The user's screen is locked: this screenshot may be blank or stale. Rely on the page refs and text.";
 let lockedRefusals = 0;
 
@@ -388,40 +417,41 @@ function screenLockedResult(operation) {
   recordDiagnostic("cua_screen_locked", { tool: "computer", action: operation, count: lockedRefusals });
   const repeat = lockedRefusals > 1
     ? ` ${lockedRefusals} desktop actions have been refused while locked; stop trying desktop actions in this request.` : "";
-  return { error: "The user's screen is locked, so desktop windows cannot be seen or controlled. Nothing was done. " +
+  return notExecuted("The user's screen is locked, so desktop windows cannot be seen or controlled. Nothing was done. " +
     "Do not retry desktop actions while locked. Continue with shell, file, web and browser operations, finish everything " +
     "else, and tell the user which steps need the unlocked desktop (they can unlock and send a message to continue)." + repeat,
-  source: "cua", operation, not_executed: true, screen_locked: true, diagnostic: "screen_locked" };
+  { source: "cua", operation, screen_locked: true, diagnostic: "screen_locked" });
 }
 
-async function execute(operation, args, signal) {
-  if (signal?.aborted) return { error: "Cua operation cancelled before dispatch.", not_executed: true };
-  if (closing || quarantined) return { error: "Cua is unavailable after shutdown or an interrupted native action. Restart Wingman before another computer action.", not_executed: true };
+async function execute(operation, args, signal, owner) {
+  const table = typeof args.window === "string" ? tableHolding(owner, args.window) : windowTable(owner);
+  if (signal?.aborted) return notExecuted("Cua operation cancelled before dispatch.");
+  if (closing || quarantined) return notExecuted("Cua is unavailable after shutdown or an interrupted native action. Restart Wingman before another computer action.");
   if (SCREEN_OPERATIONS.has(operation)) {
     if (await isScreenLocked()) return screenLockedResult(operation);
     lockedRefusals = 0;
   }
   if (operation === "wait") {
     return new Promise(resolve => {
-      const onAbort = () => { clearTimeout(timer); resolve({ error: "Wait cancelled.", not_executed: true }); };
+      const onAbort = () => { clearTimeout(timer); resolve(notExecuted("Wait cancelled.")); };
       const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve({ ok: true, operation, waited_ms: args.ms }); }, args.ms);
       signal?.addEventListener("abort", onAbort, { once: true });
     });
   }
   let dispatched = false;
   if (operation === "capability_profile") {
-    if (!handles.has(args.window)) return { error: "Unknown or expired window handle. Call list_windows again.", diagnostic: "stale_reference", not_executed: true };
-    const profile = profiles.get(args.window) ?? { support: unknownSupport() };
+    if (!table.handles.has(args.window)) return notExecuted("Unknown or expired window handle. Call list_windows again.", { diagnostic: "stale_reference" });
+    const profile = tableProfiles(table).get(args.window) ?? { support: unknownSupport() };
     if ((args.target_id && args.target_id !== profile.target_id) || (args.tab_id && args.tab_id !== profile.tab_id)) {
-      return { error: "Requested target has not been observed for this exact window.", diagnostic: "wrong_target", not_executed: true };
+      return notExecuted("Requested target has not been observed for this exact window.", { diagnostic: "wrong_target" });
     }
     return { ok: true, source: "cua", operation, data: structuredClone(profile), complete: true,
       note: "Only observed support is recorded; unknown is not unsupported. This does not verify application state." };
   }
   // Every operation on a window: an expired handle is a stale reference,
   // not an unavailable transport.
-  if (typeof args.window === "string" && !handles.has(args.window)) {
-    return { error: "Unknown or expired window handle. Call list_windows again.", diagnostic: "stale_reference", not_executed: true };
+  if (typeof args.window === "string" && !table.handles.has(args.window)) {
+    return notExecuted("Unknown or expired window handle. Call list_windows again.", { diagnostic: "stale_reference" });
   }
   let actionSignal;
   try {
@@ -429,7 +459,7 @@ async function execute(operation, args, signal) {
     const deadline = AbortSignal.timeout(120_000);
     actionSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const options = { signal: actionSignal };
-    if (actionSignal.aborted) return { error: "Cua operation cancelled before dispatch.", not_executed: true };
+    if (actionSignal.aborted) return notExecuted("Cua operation cancelled before dispatch.");
     if (operation === "status") {
       return { ok: true, source: "cua", operation, available: cua.isAvailable(),
         platform: process.platform, session, backend: "cua", operations_admitted: CUA_OPERATIONS,
@@ -447,8 +477,9 @@ async function execute(operation, args, signal) {
         return { handle, pid: window.pid, app_name: window.appName, title: window.title,
           bounds: window.bounds, is_on_screen: window.isOnScreen, minimized: window.minimized };
       });
-      handles = next;
-      profiles = new Map();
+      table.handles = next;
+      table.profiles = new Map();
+      table.epoch = profileEpoch;
       const bounded = boundResult({ windows });
       return { ok: true, source: "cua", operation, ...bounded };
     }
@@ -458,7 +489,7 @@ async function execute(operation, args, signal) {
       return { ok: true, source: "cua", operation, ...bounded };
     }
     if (["find_window_control", "prepare_window_fill", "read_window_table"].includes(operation)) {
-      const target = targetFor(args.window);
+      const target = targetFor(table, args.window);
       dispatched = true;
       const state = await withLiveSession(cua, NAMED_SESSION, () => cua.getWindowState({ pid: target.pid, windowId: target.windowId, session,
         includeAccessibilityTree: true, includeScreenshot: false, maxElements: operation === "read_window_table" ? 500 : args.max_elements ?? 500 }, options));
@@ -468,6 +499,7 @@ async function execute(operation, args, signal) {
         : operation === "prepare_window_fill" ? prepareWindowFill(state, { ...target, handle: args.window }, args)
           : uniqueWindowControl(state, { ...target, handle: args.window }, args);
       if (found.ok) {
+        const profiles = tableProfiles(table);
         const profile = profiles.get(args.window) ?? { support: unknownSupport() };
         profile.support.accessibility = "observed";
         profiles.set(args.window, profile);
@@ -478,12 +510,12 @@ async function execute(operation, args, signal) {
       dispatched = true;
       return await waitForBrowserCondition({ args, signal: actionSignal, sample: (request) => sampleBrowserState(cua, request, options) });
     }
-    const wireArgs = wireArguments(operation, args);
+    const wireArgs = wireArguments(table, operation, args);
     dispatched = true;
     const response = await withLiveSession(cua, NAMED_SESSION, () => cua.callTool(driverToolName(operation), wireArgs, options));
     if (actionSignal.aborted && computerOperationEffect(operation) === "mutating") {
       quarantined = true;
-      return { error: "Cua action was interrupted; its outcome is unknown. Restart Wingman before another computer action.", outcome_unknown: true };
+      return outcomeUnknown("Cua action was interrupted; its outcome is unknown. Restart Wingman before another computer action.");
     }
     const image = saveImage(response.images);
     const data = responseData(response);
@@ -497,8 +529,8 @@ async function execute(operation, args, signal) {
     if (result.ok && operation === "get_browser_state" && (bounded.data?.continuation || !bounded.data?.target_id || !bounded.data?.tab_id)) {
       result.diagnostic = "incomplete_observation";
     }
-    observeCapability(operation, args, result);
-    if (result.image && BROWSER_OPERATIONS.has(operation) && await isScreenLocked()) result.screen_locked_note = LOCKED_IMAGE_NOTE;
+    observeCapability(table, operation, args, result);
+    if (result.image && CUA_BROWSER_OPERATIONS.has(operation) && await isScreenLocked()) result.screen_locked_note = LOCKED_IMAGE_NOTE;
     return result;
   } catch (error) {
     // Only an interrupted state change is uncertain; an interrupted read is
@@ -506,30 +538,30 @@ async function execute(operation, args, signal) {
     if (dispatched && actionSignal?.aborted && computerOperationEffect(operation) === "mutating") quarantined = true;
     // A typed SDK call throws DriverError.Tool, whose reason is in `inner`.
     const code = error.inner?.errorCode ?? error.code;
-    return { error: error.inner?.message ?? error.message, source: "cua", operation,
+    const mutating = computerOperationEffect(operation) === "mutating";
+    return (dispatched && mutating ? outcomeUnknown : notExecuted)(error.inner?.message ?? error.message, { source: "cua", operation,
       diagnostic: !dispatched || code === "transport_unavailable" ? "transport_unavailable"
-        : computerOperationEffect(operation) === "mutating" ? "uncertain_action_effect"
-          : diagnosticForError(code, operation),
-      ...(dispatched && computerOperationEffect(operation) === "mutating" ? { outcome_unknown: true } : { not_executed: true }) };
+        : mutating ? "uncertain_action_effect" : diagnosticForError(code, operation) });
   }
 }
 
-export async function runCuaOperation(operation, args = {}, signal) {
+// owner: the agent the call is for (each chat's handles are its own).
+export async function runCuaOperation(operation, args = {}, signal, owner) {
   try { validateComputerOperation(operation, args); }
-  catch (error) { return { error: error.message, not_executed: true }; }
+  catch (error) { return notExecuted(error.message); }
   args = structuredClone(args);
   if ((args.delivery_mode === "foreground" || ["bring_to_front", "launch_app"].includes(operation)) && !foregroundAllowed) {
-    return { error: "Not executed: foreground control is off. This takes focus from the user, so only they can turn it on: ask them to switch on Foreground under the message box (or type /foreground on), then try again.", not_executed: true, foreground_off: true };
+    return notExecuted("Not executed: foreground control is off. This takes focus from the user, so only they can turn it on: ask them to switch on Foreground under the message box (or type /foreground on), then try again.", { foreground_off: true });
   }
-  return enqueue(() => executeNotingRestart(operation, args, signal));
+  return enqueue(() => executeNotingRestart(operation, args, signal, owner));
 }
 
 // The queue runs one operation at a time, so a restart counted during this
 // call belongs to it. The model is told, because what it observed earlier may
 // have ended with the old session.
-async function executeNotingRestart(operation, args, signal) {
+async function executeNotingRestart(operation, args, signal, owner) {
   const restartsBefore = sessionRestarts;
-  const result = await execute(operation, args, signal);
+  const result = await execute(operation, args, signal, owner);
   if (sessionRestarts === restartsBefore) return result;
   return { ...result, session_restarted: true, session_note: SESSION_RESTARTED_NOTE };
 }
@@ -549,10 +581,6 @@ async function discardDriver(cua) {
   try { await cua.shutdown(); } catch { /* Already unusable. */ } finally { cua.uniffiDestroy(); }
 }
 
-function removeImageDirectory() {
-  screenshots.dispose();
-}
-
 // A quarantined driver is shut down and destroyed rather than given a new
 // session: the interrupted native call belonged to it. The next computer
 // call then starts a fresh driver, so the quarantine can end with the reset.
@@ -561,8 +589,7 @@ function removeImageDirectory() {
 async function resetSessionNow() {
   const oldSession = session;
   session = `edith_${randomUUID()}`;
-  handles = new Map();
-  profiles = new Map();
+  windowTables = new WeakMap();
   if (driverPromise) {
     const cua = await driverPromise.catch(() => null);
     if (cua) {
@@ -579,7 +606,7 @@ async function resetSessionNow() {
     }
   }
   if (!driverPromise && !closing) quarantined = false;
-  removeImageDirectory();
+  screenshots.dispose();
 }
 
 export function resetCuaSession() {

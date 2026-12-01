@@ -21,7 +21,7 @@ export function curlArgs(url, output, { maxBytes = Infinity, platform = process.
   const secure = new URL(url).protocol === "https:";
   return [
     "--fail", "--silent", "--show-error", "--location", "--max-redirs", "5",
-    "--proto", "=https,http,ftp", "--proto-redir", secure ? "=https" : "=https,http,ftp",
+    "--proto", "=https,http", "--proto-redir", secure ? "=https" : "=https,http",
     "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "60",
     "--header", "Cache-Control: no-cache",
     // Networks that inspect HTTPS often break Windows' revocation check.
@@ -54,17 +54,12 @@ function waitBeforeRetry(ms, signal) {
   });
 }
 
-// On an FTP server curl exits with 78 for a file that is not there and with 9
-// for a folder on the way to it that is not (the server's 550 reply, which
-// the Node FTP transport also reads as "not found").
-const FTP_NOT_FOUND = [78, 9];
-
 // curl's exit code and message as a Wingman error. A missing file carries
 // notFound, like the other transports.
 export function curlError(url, code, stderr) {
   const detail = String(stderr ?? "").trim().split(/\r?\n/).filter(Boolean).at(-1) ?? `exit ${code}`;
-  const { host, protocol } = new URL(url);
-  const missing = protocol === "ftp:" ? FTP_NOT_FOUND.includes(code) : code === 22 && /\b(404|410)\b/.test(detail);
+  const { host } = new URL(url);
+  const missing = code === 22 && /\b(404|410)\b/.test(detail);
   if (missing) return Object.assign(new Error(`${url} was not found on the update server.`), { notFound: true });
   if (code === 63) return new Error("The download is larger than expected, so it was stopped.");
   if ([35, 53, 54, 58, 59, 60, 66, 77, 80, 83, 90, 91].includes(code)) {

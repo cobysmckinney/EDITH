@@ -1030,6 +1030,21 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-security + input { padding-left: 30px; }
 .browser-more { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .browser-more p { flex: 1 1 260px; }
+/* Bookmarks: the star in the toolbar, and the list of saved pages under it
+   (or on the empty panel). */
+.browser-star[aria-pressed=true] { color: var(--attention); }
+.browser-star[aria-pressed=true] svg { fill: currentColor; }
+.browser-bookmarks { flex: none; display: flex; flex-direction: column; gap: 6px; max-height: min(45%, 340px); padding: 8px; overflow: auto; background: var(--ground); border-top: 1px solid var(--line); }
+.browser-bookmarks-note { padding: 4px 6px; font-size: 12px; color: var(--muted); }
+.browser-bookmarks .search-field, .browser-empty-bookmarks .search-field { flex: none; height: 32px; }
+.browser-bookmark-list { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.browser-bookmark { display: flex; align-items: center; gap: 6px; border-radius: var(--radius); }
+.browser-bookmark:hover, .browser-bookmark:focus-within { background: var(--hover); }
+.browser-bookmark-open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 5px 8px; text-align: left; }
+.browser-bookmark-title { font-size: 13px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-bookmark-detail { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-bookmark-remove { width: 24px; height: 24px; margin-right: 4px; font-size: 15px; color: var(--faint); }
+.browser-empty-bookmarks { flex: 0 1 auto; min-height: 0; width: min(100%, 440px); margin-top: 10px; display: flex; flex-direction: column; gap: 6px; overflow: auto; text-align: left; }
 .browser-agent-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 14px; background: var(--working-tint); color: var(--working); font-size: 12px; }
 .browser-waiting-bar { flex: none; display: flex; align-items: center; gap: 12px; padding: 7px 14px; border-top: 1px solid var(--attention); border-bottom: 1px solid var(--attention); background: var(--attention-tint); color: var(--ink); font-size: 13px; }
 .browser-waiting-bar span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

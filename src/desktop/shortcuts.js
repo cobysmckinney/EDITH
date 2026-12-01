@@ -31,7 +31,7 @@ const SHIFTED = { "+": "=", "_": "-" };
 
 // A key press as plain fields, from a DOM KeyboardEvent (ctrlKey, metaKey...)
 // or an Electron input event (control, meta...).
-export function chordOf(event) {
+function chordOf(event) {
   const ctrl = Boolean(event?.ctrlKey ?? event?.control);
   const meta = Boolean(event?.metaKey ?? event?.meta);
   return {

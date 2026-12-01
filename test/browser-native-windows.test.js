@@ -7,10 +7,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { claimProfile, refreshProfileClaim, releaseProfile, profileOwnerPath, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../src/browser/profile-owner.js";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { createScreenshotStore, pruneStaleScreenshots } from "../src/browser/screenshots.js";
+import { createScreenshotStore } from "../src/browser/screenshots.js";
 import { pageRequestNotes, PAGE_REQUEST_KINDS } from "../src/browser/page-requests.js";
 import { pageDialogScript, frameWindowScript, parseDialogRequest, DIALOG_PATH, PRINT_REQUEST, COLOR_REQUEST } from "../src/browser/page-dialogs.js";
-import { createPageDriver } from "../src/desktop/browser-driver.js";
+import { createPageDriver, MAX_HELD_DIALOGS } from "../src/desktop/browser-driver.js";
 import { refuseBluetoothChoice, refuseDevicePermissions } from "../src/browser/devices.js";
 
 const TOKEN = "ab12cd34ef56ab12cd34ef56";
@@ -221,6 +221,24 @@ test("a frame that goes away while it is set up is still let go", async () => {
   assert.ok(tab.sent.some((command) => command.method === "Runtime.runIfWaitingForDebugger" && command.sessionId === "frame-2"));
 });
 
+test("a page cannot pile up held dialogs: past the cap each is declined at once (#474)", async () => {
+  const tab = standInTab();
+  let changes = 0;
+  const driver = createPageDriver(tab.webContents, { onDialogChange: () => { changes++; } });
+  await driver.prepare();
+  const token = /"([a-f0-9]{24})"/.exec(tab.sent.find((command) => command.method === "Page.addScriptToEvaluateOnNewDocument").params.source)[1];
+  const asked = (n) => ({ url: `https://shop.example${DIALOG_PATH}${token}?d=${encodeURIComponent(JSON.stringify({ type: "alert", message: `m${n}` }))}` });
+  tab.sent.length = 0;
+  for (let n = 0; n < MAX_HELD_DIALOGS + 30; n++) tab.emit("Fetch.requestPaused", { requestId: `r${n}`, request: asked(n) });
+  await settle();
+  assert.equal(changes, MAX_HELD_DIALOGS, "the panel hears of the held ones only");
+  const declined = tab.sent.filter((command) => command.method === "Fetch.fulfillRequest");
+  assert.equal(declined.length, 30);
+  assert.equal(declined[0].params.requestId, `r${MAX_HELD_DIALOGS}`);
+  assert.deepEqual(JSON.parse(Buffer.from(declined[0].params.body, "base64").toString("utf8")), { accept: false });
+  assert.equal(driver.pendingDialog().message, "m0", "the oldest still waits for its answer");
+});
+
 test("a print request is answered at once and is never a dialog to answer", async () => {
   const tab = standInTab();
   const asked = [];
@@ -296,7 +314,7 @@ test("screenshots a process left behind are removed by the next one", () => {
   const LIVE = 4242, GONE = 4343, SELF = 4444;
   const alive = (pid) => pid === LIVE;
   const folderOf = (pid, suffix = "AbC123") => { const path = join(directory, `edith-browser-pages-${pid}-${suffix}`); mkdirSync(path); writeFileSync(join(path, "page-1.png"), "x"); return path; };
-  const live = folderOf(LIVE), gone = folderOf(GONE), earlierSelf = folderOf(SELF), own = folderOf(SELF, "Own456");
+  const live = folderOf(LIVE), gone = folderOf(GONE), earlierSelf = folderOf(SELF);
   // Not ours to remove: other names, and a file that only looks like one of the folders.
   const others = ["edith-browser-tool-AbC123", "edith-browser-pages-4343-toolong1", "edith-browser-pages-x-AbC123"].map((name) => { mkdirSync(join(directory, name)); return join(directory, name); });
   const lookalike = join(directory, "edith-browser-pages-4343-File12");
@@ -306,8 +324,11 @@ test("screenshots a process left behind are removed by the next one", () => {
   mkdirSync(legacy);
   for (const name of [`page-${GONE}-3.png`, `page-${SELF}-1.jpg`, `page-${LIVE}-1.png`, "notes.txt"]) writeFileSync(join(legacy, name), "x");
 
-  pruneStaleScreenshots(directory, { keep: own, pid: SELF, alive });
-  assert.deepEqual([live, gone, earlierSelf, own].map((path) => existsSync(path)), [true, false, false, true]);
+  const store = createScreenshotStore({ directory });
+  const own = dirname(store.save(Buffer.from("own"), "png"));
+  store.prune({ pid: SELF, alive });
+  assert.deepEqual([live, gone, earlierSelf, own].map((path) => existsSync(path)), [true, false, false, true], "this store's own folder stays");
+  store.dispose();
   assert.ok([...others, lookalike].every((path) => existsSync(path)));
   assert.deepEqual(readdirSync(legacy).sort(), ["notes.txt", `page-${LIVE}-1.png`], "pictures of processes that are gone are removed; the rest stays");
 
@@ -315,10 +336,10 @@ test("screenshots a process left behind are removed by the next one", () => {
   const emptied = emptyFolder("legacy-only");
   mkdirSync(join(emptied, "edith-browser"));
   writeFileSync(join(emptied, "edith-browser", `page-${GONE}-1.png`), "x");
-  pruneStaleScreenshots(emptied, { pid: SELF, alive });
+  createScreenshotStore({ directory: emptied }).prune({ pid: SELF, alive });
   assert.deepEqual(readdirSync(emptied), []);
   // A missing directory is nothing to do.
-  assert.doesNotThrow(() => pruneStaleScreenshots(join(fixture, "missing"), { alive }));
+  assert.doesNotThrow(() => createScreenshotStore({ directory: join(fixture, "missing") }).prune({ alive }));
 });
 
 test("a link where a screenshot folder should be is never followed", { skip: process.platform === "win32" && "creating links needs a privilege on Windows" }, () => {
@@ -328,7 +349,7 @@ test("a link where a screenshot folder should be is never followed", { skip: pro
   symlinkSync(target, join(directory, "edith-browser-pages-4343-Link12"));
   symlinkSync(target, join(directory, "edith-browser"));
   writeFileSync(join(target, "page-4343-1.png"), "x");
-  pruneStaleScreenshots(directory, { pid: 1, alive: () => false });
+  createScreenshotStore({ directory }).prune({ pid: 1, alive: () => false });
   assert.deepEqual(readdirSync(target).sort(), ["keep.txt", "page-4343-1.png"]);
   assert.equal(readdirSync(directory).length, 2);
 });

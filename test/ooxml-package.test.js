@@ -15,7 +15,10 @@ const types = (body) => `<Types xmlns="${TYPES}">${body}</Types>`;
 test('relationships: each format states which targets it takes', () => {
   const absolute = rels(`<Relationship Id="rId1" Type="${RELATIONSHIPS_NS}/worksheet" Target="/xl/worksheets/sheet1.xml"/>`);
   assert.deepEqual([...readRelationships(absolute, none, 'XLSX')], [['rId1', { type: `${RELATIONSHIPS_NS}/worksheet`, target: '/xl/worksheets/sheet1.xml' }]]);
-  assert.throws(() => readRelationships(absolute, none, 'PPTX', { hyperlinks: true, strictTargets: true }), { message: 'Malformed or unsafe PPTX package.' });
+  // A package-absolute target (pptxgenjs writes chart targets so) is a path inside the package; "//" is not.
+  assert.equal(readRelationships(absolute, none, 'PPTX', { hyperlinks: true, strictTargets: true }).get('rId1').target, '/xl/worksheets/sheet1.xml');
+  const network = rels(`<Relationship Id="rId1" Type="${RELATIONSHIPS_NS}/chart" Target="//server/share/chart1.xml"/>`);
+  assert.throws(() => readRelationships(network, none, 'PPTX', { hyperlinks: true, strictTargets: true }), { message: 'Malformed or unsafe PPTX package.' });
   const link = rels(`<Relationship Id="rId1" Type="${HYPERLINK_RELATIONSHIP}" Target="https://example.com/" TargetMode="External"/>`);
   assert.equal(readRelationships(link, none, 'PPTX', { hyperlinks: true, strictTargets: true }).get('rId1').hyperlink, true);
   assert.throws(() => readRelationships(link, none, 'XLSX'), { message: 'Malformed or unsafe XLSX package.' });
@@ -34,6 +37,15 @@ test('content types: one strict reader, with the stricter defaults where a forma
   assert.throws(() => readContentTypes(plain, names, none, 'PPTX'), { message: 'Malformed or unsafe PPTX package.' });
   const strict = { strictDefaults: true, knownDefaults: { png: 'image/png' } };
   assert.equal(readContentTypes(types('<Default Extension="PNG" ContentType="image/png"/>'), names, none, 'PPTX', strict).defaults.get('png'), 'image/png');
+  // An override for a part the package lacks is passed over only where a format allows it.
+  const stray = types('<Override PartName="/ppt/slideMasters/slideMaster2.xml" ContentType="a"/><Override PartName="/xl/workbook.xml" ContentType="b"/>');
+  assert.deepEqual([...readContentTypes(stray, names, none, 'PPTX', { absentOverrides: true }).overrides], [['xl/workbook.xml', 'b']]);
+  assert.throws(() => readContentTypes(stray, names, none, 'PPTX'), { message: 'Malformed or unsafe PPTX package.' });
+  assert.throws(() => readContentTypes(types('<Override PartName="/../x.xml" ContentType="a"/>'), names, none, 'PPTX', { absentOverrides: true }), { message: 'Malformed or unsafe PPTX package.' });
+  // A known extension may allow several names for its type (pptxgenjs writes image/jpg).
+  const jpeg = { strictDefaults: true, knownDefaults: { jpg: ['image/jpeg', 'image/jpg'] } };
+  assert.equal(readContentTypes(types('<Default Extension="jpg" ContentType="image/jpg"/>'), names, none, 'PPTX', jpeg).defaults.get('jpg'), 'image/jpg');
+  assert.throws(() => readContentTypes(types('<Default Extension="jpg" ContentType="image/png"/>'), names, none, 'PPTX', jpeg), { message: 'Malformed or unsafe PPTX package.' });
   for (const body of ['<Default Extension="png" ContentType="image/jpeg"/>', '<Default Extension="x-y" ContentType="a"/>',
     '<Default Extension="bin" ContentType="a"/><Default Extension="BIN" ContentType="a"/>', '<Default Extension="constructor" ContentType="a"/>']) {
     assert.throws(() => readContentTypes(types(body), names, none, 'PPTX', strict), { message: 'Malformed or unsafe PPTX package.' }, body);

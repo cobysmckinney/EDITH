@@ -1,8 +1,8 @@
-import React, { useCallback, useState } from 'react';
+import React, { memo, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
-import { PageHeader, Empty, ExpandableRow, SearchField, useLoader } from './ui.jsx';
-import { skillBadge, skillStatsText, skillSourceText, canEditSkill, diffLines, suggestionChanges, editErrorText, filterSkills, LEARNING_MODE_LABELS } from './learning-view.js';
+import { PageHeader, Empty, ExpandableRow, SearchField, useLoader, LineDiff } from './ui.jsx';
+import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, editErrorText, filterSkills, LEARNING_MODE_LABELS } from './learning-view.js';
 
 const api = window.edith;
 
@@ -10,14 +10,6 @@ function summary(skill) {
   if (skill.description) return skill.description;
   const paragraph = skill.content.split(/\n\s*\n/).map(part => part.replace(/^#+\s.*$/m, '').trim()).find(Boolean);
   return paragraph?.replace(/\s+/g, ' ').slice(0, 160) || 'Your workflow.';
-}
-
-// A line diff of skill text. Skill text is written or influenced by the
-// model, so every line is a text node: nothing in it is treated as markup.
-function DiffText({ text, label }) {
-  return <pre className="skill-diff" aria-label={label}>
-    {diffLines(text).map((line, index) => <span key={index} className={`diff-line diff-${line.kind}`}>{line.text}{'\n'}</span>)}
-  </pre>;
 }
 
 // A text editor for skill Markdown with Save and Cancel. onSave resolves when
@@ -43,8 +35,7 @@ function SkillTextEditor({ initial, label, saveLabel, note, onSave, onCancel }) 
 
 // Opens a personal skill's Markdown and saves the edit as its next version.
 function SkillEditor({ name, onSaved, onCancel }) {
-  const fetchSource = useCallback(() => api.learning.source(name), [name]);
-  const { data, error } = useLoader(fetchSource, name);
+  const { data, error } = useLoader(() => api.learning.source(name), 0, name);
   if (error) return <p className="load-error">{editErrorText(error)}</p>;
   if (!data) return <p className="page-note">Loading…</p>;
   return <SkillTextEditor initial={data.text} label={`Edit the skill ${name}`} saveLabel="Save as new version"
@@ -55,8 +46,7 @@ function SkillEditor({ name, onSaved, onCancel }) {
 // Versions of a learned skill, each with a plain-text diff against the one
 // it replaced, and a button to bring an earlier version back.
 function History({ name, refresh, onChanged, onError }) {
-  const fetchHistory = useCallback(() => api.learning.history(name), [name]);
-  const { data, error } = useLoader(fetchHistory, refresh);
+  const { data, error } = useLoader(() => api.learning.history(name), refresh, name);
   const [shown, setShown] = useState(null);
   if (error) return <p className="load-error">{error}</p>;
   if (!data) return <p className="page-note">Loading history…</p>;
@@ -70,7 +60,7 @@ function History({ name, refresh, onChanged, onError }) {
         </button>
         {!entry.current && <button type="button" className="outline-button small-button" onClick={() => restore(entry.version)}>Restore</button>}
       </div>
-      {shown === entry.version && <DiffText text={entry.diff} label={`Changes in version ${entry.version}`} />}
+      {shown === entry.version && <LineDiff diff={entry.diff} label={`Changes in version ${entry.version}`} />}
     </div>)}
   </div>;
 }
@@ -129,7 +119,7 @@ function Suggestion({ item, onDecide, onError }) {
     {!editing && changes.text && (changes.isDiff
       ? <>
         <p className="page-note">Against the current skill: {changes.added} added, {changes.removed} removed.</p>
-        <DiffText text={changes.text} label={`Changes suggested for ${item.name}`} />
+        <LineDiff diff={changes.text} label={`Changes suggested for ${item.name}`} />
       </>
       : <pre className="skill-diff">{changes.text}</pre>)}
   </ExpandableRow>;
@@ -159,7 +149,7 @@ function Learning({ view, onChanged, onError }) {
   </>;
 }
 
-export function SkillsPage({ refresh, onError, onCompose }) {
+export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose }) {
   const [version, setVersion] = useState(0);
   const { data, error } = useLoader(api.skills, `${refresh}:${version}`);
   const { data: learning } = useLoader(api.learning.view, `${refresh}:${version}`);
@@ -193,4 +183,4 @@ export function SkillsPage({ refresh, onError, onCompose }) {
       <div className="rows">{builtIn.map(skill => <SkillRow key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
     </>}
   </main>;
-}
+});

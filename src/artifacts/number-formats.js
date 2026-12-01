@@ -115,7 +115,7 @@ function formatSection(value, section) {
 }
 
 // Excel refuses a format code longer than this.
-export const MAX_FORMAT_CODE_CHARS = 255;
+const MAX_FORMAT_CODE_CHARS = 255;
 
 // A number as the format code shows it. Unsupported codes (fractions,
 // scientific notation, codes longer than Excel allows) show the plain number.

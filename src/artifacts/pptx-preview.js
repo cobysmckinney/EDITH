@@ -7,24 +7,21 @@
 // positions, text sizes, colors, background), but it is a simplified view:
 // effects, gradients, SmartArt and animations are not drawn.
 import { zipParts } from "../ooxml-package.js";
-import { xmlTree, child, children, path, descendants, textOf, relationshipsOf } from "./xml-tree.js";
+import { xmlTree, child, children, path, descendants, textOf, relationshipsOf, integer } from "./xml-tree.js";
+import { OFFICE_THEME_COLORS } from "./office-colors.js";
 
-export const MAX_PREVIEW_SLIDES = 300;
+const MAX_PREVIEW_SLIDES = 300;
 const MAX_ELEMENTS = 400;
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 const MAX_IMAGES_TOTAL = 48 * 1024 * 1024;
 const IMAGE_TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", bmp: "image/bmp", svg: "image/svg+xml", webp: "image/webp" };
 const DEFAULT_SIZE = Object.freeze({ width: 12_192_000, height: 6_858_000 });
 
-const integer = (value, fallback = 0) => { const number = Number(value); return Number.isFinite(number) ? number : fallback; };
-
 // --- Colors ---------------------------------------------------------------------
 
 const PRESET_COLORS = { black: "000000", white: "FFFFFF", red: "FF0000", green: "008000", blue: "0000FF", yellow: "FFFF00", gray: "808080", grey: "808080",
   orange: "FFA500", purple: "800080", navy: "000080", teal: "008080", silver: "C0C0C0", maroon: "800000", lime: "00FF00", aqua: "00FFFF" };
 const COLOR_MAP_DEFAULT = { bg1: "lt1", tx1: "dk1", bg2: "lt2", tx2: "dk2" };
-const THEME_DEFAULT = { dk1: "000000", lt1: "FFFFFF", dk2: "44546A", lt2: "E7E6E6", accent1: "4472C4", accent2: "ED7D31", accent3: "A5A5A5",
-  accent4: "FFC000", accent5: "5B9BD5", accent6: "70AD47", hlink: "0563C1", folHlink: "954F72" };
 
 const channels = (hex) => [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16));
 const hexOf = (rgb) => rgb.map((value) => Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, "0")).join("").toUpperCase();
@@ -418,7 +415,7 @@ function backgroundOf(tree, look) {
 }
 
 function themeOf(zip, part, check) {
-  const theme = { ...THEME_DEFAULT }, fonts = { major: "Calibri", minor: "Calibri" };
+  const theme = { ...OFFICE_THEME_COLORS }, fonts = { major: "Calibri", minor: "Calibri" };
   if (!part || !zip.names.includes(part)) return { theme, fonts };
   const elements = path(xmlTree(zip.read(part), check), "themeElements");
   for (const node of child(elements, "clrScheme")?.children ?? []) {

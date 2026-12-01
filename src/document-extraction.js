@@ -11,10 +11,8 @@ import { parsePptx } from './pptx-extraction.js';
 import { parsePdf } from './pdf-extraction.js';
 import { MAX_ITEMS, MAX_ITEM_CHARS } from './ooxml-package.js';
 import { searchQuery, searchItems, searchNote } from './document-search.js';
+import { MAX_DOCUMENT_BYTES as MAX_BYTES } from './constants.js';
 
-// Office files with images are often several MB; the ZIP reader's per-part
-// and total decompression limits remain the zip-bomb protection.
-const MAX_BYTES = 25_000_000;
 const MAX_RECORDS = MAX_ITEMS;
 // A page of items is at most this much JSON, like read_file's and web_fetch's
 // 40,000-character pages; the rest of the 60,000-character tool-result
@@ -74,15 +72,22 @@ function load(path, signal, deadline) {
   if (bytes.length > MAX_BYTES) throw new Error('Document changed or exceeds the extraction limit.');
   return { bytes, sha: createHash('sha256').update(bytes).digest('hex') };
 }
+// A file longer than the record limit is read up to it, as a workbook is;
+// the warning names what was left out.
+const recordsOmitted = (what, total, kept) => `${what} limit reached: the first ${kept.toLocaleString('en-US')} were read; ` +
+  `${total === null ? 'the rest' : `${(total - kept).toLocaleString('en-US')} more`} omitted.`;
 function lines(text, signal, deadline) {
   const parts = text ? text.split(/\r\n|\n|\r/) : [];
   if (parts.length > 1 && parts.at(-1) === '') parts.pop();
-  if (parts.length > MAX_RECORDS) throw new Error('Document exceeds the line limit.');
-  return parts.map((value, index) => {
+  const total = parts.length;
+  const omitted = total > MAX_RECORDS ? recordsOmitted('Line', total, MAX_RECORDS) : null;
+  if (omitted) parts.length = MAX_RECORDS;
+  const items = parts.map((value, index) => {
     check(signal, deadline);
     if (value.length > MAX_ITEM_CHARS) throw new Error('Document line exceeds the extraction item limit.');
     return { line: index + 1, text: value };
   });
+  return { items, omitted };
 }
 function csv(text, separator, signal, deadline) {
   if (!text) return { items: [], header: null };
@@ -91,9 +96,11 @@ function csv(text, separator, signal, deadline) {
   const addCell = () => { cells.push(cell); cell = ''; if (cells.length > 200) throw new Error('CSV column limit exceeded.'); };
   const addRow = (endLine) => {
     addCell();
-    if (rows.length >= MAX_RECORDS) throw new Error('CSV row limit exceeded.');
+    // The header and MAX_RECORDS records; a longer file is read up to there.
+    if (rows.length > MAX_RECORDS) return false;
     rows.push({ row: rows.length + 1, start_line: rowStart, end_line: endLine, cells });
     cells = []; rowStart = endLine + 1; state = 'start';
+    return true;
   };
   for (let i = 0; i < text.length; i++) {
     if ((i & 1023) === 0) check(signal, deadline);
@@ -102,7 +109,7 @@ function csv(text, separator, signal, deadline) {
       const newline = c === '\r' && text[i + 1] === '\n' ? '\r\n' : c;
       const physical = line++;
       if (state === 'quoted') { cell += newline; if (newline.length === 2) i++; }
-      else { addRow(physical); if (newline.length === 2) i++; }
+      else { if (!addRow(physical)) return csvResult(rows, true); if (newline.length === 2) i++; }
     } else if (state === 'quoted') {
       if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
       else if (c === '"') state = 'closed';
@@ -115,13 +122,20 @@ function csv(text, separator, signal, deadline) {
   }
   check(signal, deadline);
   if (state === 'quoted') throw new Error(`Malformed CSV: unclosed quote near line ${rowStart}.`);
-  if (cells.length || cell || !/[\r\n]$/.test(text)) addRow(line);
+  if ((cells.length || cell || !/[\r\n]$/.test(text)) && !addRow(line)) return csvResult(rows, true);
+  return csvResult(rows, false);
+}
+function csvResult(rows, truncated) {
   const header = rows.shift()?.cells ?? null;
   if (header && JSON.stringify(header).length > 1_000) throw new Error('CSV header exceeds the extraction output limit.');
   // A blank line at the end of the file is not a record with one empty cell.
   while (header && header.length > 1 && rows.length && rows.at(-1).cells.length === 1 && rows.at(-1).cells[0] === '') rows.pop();
   for (const row of rows) if (row.cells.length !== header.length) throw new Error(`Malformed CSV: inconsistent column count at row ${row.row}.`);
-  return { header, items: rows };
+  return { header, items: rows, omitted: truncated ? recordsOmitted('CSV row', null, rows.length) + ` Rows after line ${rows.at(-1)?.end_line ?? 1} were not read.` : null };
+}
+// Adds what a text or CSV read left out to its result's warnings.
+function withOmitted({ omitted, ...result }, warnings = []) {
+  return omitted ? { ...result, complete: false, warnings: [...warnings, omitted] } : (warnings.length ? { ...result, warnings } : result);
 }
 // One item per sheet row with its cells keyed by column letter, so a page
 // reads like the sheet and every value keeps its sheet, row and column.
@@ -144,10 +158,10 @@ function parse(bytes, format, signal, deadline) {
   // Excel uses for "CSV" exports on Windows.
   const { text, encoding } = decodeText(bytes);
   if (text.includes('\0')) throw new Error('Binary data is not supported as text.');
-  const encodingWarnings = encoding === 'utf-8' || encoding.startsWith('utf-16') ? {} :
-    { warnings: [`Decoded as ${encoding} because the file is not valid UTF-8; check special characters.`] };
-  if (format === 'text') return { items: lines(text, signal, deadline), header: null, encoding, ...encodingWarnings };
-  return { ...csv(text, format === 'tsv' ? '\t' : ',', signal, deadline), encoding, ...encodingWarnings };
+  const encodingWarnings = encoding === 'utf-8' || encoding.startsWith('utf-16') ? [] :
+    [`Decoded as ${encoding} because the file is not valid UTF-8; check special characters.`];
+  if (format === 'text') return { ...withOmitted(lines(text, signal, deadline), encodingWarnings), header: null, encoding };
+  return { ...withOmitted(csv(text, format === 'tsv' ? '\t' : ',', signal, deadline), encodingWarnings), encoding };
 }
 // Reuse the protected path and strict CSV parser; resume re-reads the exact file.
 export function collectCsvBatch(args = {}, context = {}) {

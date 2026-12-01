@@ -7,6 +7,9 @@
 //               written only by that process; beat changes each time it
 //               writes, and it writes every few seconds while it works
 //   <pid>.stop  chat ids a window asked to stop; written only by windows
+//   <pid>.taken chat ids whose finished task a window has opened; written
+//               only by windows. Those entries are no longer reported, so a
+//               later window does not apply the same result again (#498).
 //
 // Records hold chat ids and recovery ids, never conversation content. A
 // record outlives its process so the last results are not missed; whoever
@@ -16,9 +19,10 @@
 // to another program once the process is gone. A record whose heartbeat stops
 // changing is therefore taken as dead even though its PID answers. A record
 // without a heartbeat (written by an older release) is judged by its PID alone.
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
+import { replaceStoreFile } from "../store-file.js";
 import { PROCESS_STARTED_AT, processAlive } from "../process-owner.js";
 import { CHAT_ID_PATTERN as CHAT_ID, SESSION_ID_PATTERN as SESSION_ID } from "./ids.js";
 
@@ -36,13 +40,26 @@ export const STALE_AFTER_MS = 60_000;
 const MIN_STALE_READS = 12;
 
 function writeAtomic(path, value) {
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
-  renameSync(temporary, path);
+  replaceStoreFile(path, JSON.stringify(value));
 }
 
 function readJson(path) {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+}
+
+// The chat ids in a .stop or .taken file.
+function readChatIds(path) {
+  const ids = readJson(path);
+  return Array.isArray(ids) ? ids.filter((id) => CHAT_ID.test(id)) : [];
+}
+
+function addChatId(directory, path, chatId) {
+  if (!CHAT_ID.test(chatId)) return;
+  const ids = new Set(readChatIds(path));
+  if (ids.has(chatId)) return;
+  ids.add(chatId);
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  writeAtomic(path, [...ids]);
 }
 
 function cleanChats(value) {
@@ -57,6 +74,7 @@ export function createBackgroundRegistry({ directory = BACKGROUND_DIR, pid = pro
   staleAfterMs = STALE_AFTER_MS, now = () => performance.now() } = {}) {
   const recordPath = (owner) => join(directory, `${owner}.json`);
   const stopPath = (owner) => join(directory, `${owner}.stop`);
+  const takenPath = (owner) => join(directory, `${owner}.taken`);
   // Per other process: the heartbeat last read, and for how long this
   // process has kept reading that same one.
   const watched = new Map();
@@ -81,12 +99,12 @@ export function createBackgroundRegistry({ directory = BACKGROUND_DIR, pid = pro
       writeAtomic(recordPath(pid), { pid, startedAt, beat: Date.now(), chats: cleanChats(chats) });
     },
     // This process: the chat ids a window asked it to stop.
-    stopRequests() {
-      const ids = readJson(stopPath(pid));
-      return Array.isArray(ids) ? ids.filter((id) => CHAT_ID.test(id)) : [];
-    },
+    stopRequests() { return readChatIds(stopPath(pid)); },
+    // This process: the finished chats a window has opened since.
+    takenChats() { return readChatIds(takenPath(pid)); },
     // Other processes' records: [{ pid, alive, chats }]. Each call is one
-    // read of their heartbeats; a window calls it once per poll.
+    // read of their heartbeats; a window calls it once per poll. A finished
+    // chat a window has already taken is left out.
     others() {
       let names = [];
       try { names = readdirSync(directory); } catch { return []; }
@@ -95,23 +113,22 @@ export function createBackgroundRegistry({ directory = BACKGROUND_DIR, pid = pro
           const record = readJson(recordPath(owner));
           if (!record || record.pid !== owner) return null;
           const stopped = heartbeatStopped(owner, record.beat);
-          return { pid: owner, alive: alive(owner, record.startedAt) && !stopped, chats: cleanChats(record.chats) };
+          const taken = new Set(readChatIds(takenPath(owner)));
+          const chats = cleanChats(record.chats).filter((entry) => !(entry.done && taken.has(entry.id)));
+          return { pid: owner, alive: alive(owner, record.startedAt) && !stopped, chats };
         }).filter(Boolean);
       for (const owner of [...watched.keys()]) if (!records.some((record) => record.pid === owner)) watched.delete(owner);
       return records;
     },
     // A window: ask the process finishing chatId to stop it.
-    requestStop(owner, chatId) {
-      if (!CHAT_ID.test(chatId)) return;
-      const ids = new Set(readJson(stopPath(owner)) ?? []);
-      ids.add(chatId);
-      mkdirSync(directory, { recursive: true, mode: 0o700 });
-      writeAtomic(stopPath(owner), [...ids].filter((id) => CHAT_ID.test(id)));
-    },
+    requestStop(owner, chatId) { addChatId(directory, stopPath(owner), chatId); },
+    // A window: it opened chatId, whose task owner finished.
+    markTaken(owner, chatId) { addChatId(directory, takenPath(owner), chatId); },
     // Removes a finished process's record once its results were read.
     remove(owner) {
       rmSync(recordPath(owner), { force: true });
       rmSync(stopPath(owner), { force: true });
+      rmSync(takenPath(owner), { force: true });
     },
   };
 }

@@ -132,6 +132,13 @@ test("a rule can be tied to a folder by hand, and a block rule tied to one appli
   assert.equal(decide({ name: "edit_file", args: { path: "a.md" } }, compile({ tool: "*", cwd: workspace, decision: "allow" })).decision, "ask");
 });
 
+test("a rule's cwd may start with ~/ or ~\\ (#554)", () => {
+  for (const cwd of ["~/proj", "~\\proj"]) {
+    const { rules, warnings } = parseRules({ rules: [{ tool: "run_shell", cwd, decision: "allow" }] });
+    assert.deepEqual([rules.length, warnings], [1, []], cwd);
+  }
+});
+
 test("rules with a malformed folder or script list are ignored with a warning", () => {
   const { rules, warnings } = parseRules({ rules: [
     { tool: "run_shell", cwd: "relative/folder", decision: "allow" },
@@ -219,6 +226,11 @@ test("commandScripts finds the files a command runs from its text", () => {
   assert.deepEqual(found("npm test && git status"), []);
   // The same file named twice is one file.
   assert.deepEqual(found("./run.sh; bash run.sh"), [at("run.sh")]);
+  // Read with the classifier's scanner (#554): a comment runs nothing, a
+  // stream number is no file, and text that cannot be read to its end is unknowable.
+  assert.deepEqual(found("Get-Date # ./run.sh"), []);
+  assert.deepEqual(found("./run.sh 2>&1"), [at("run.sh")]);
+  assert.equal(commandScripts("./run.sh 'unclosed", folder), null);
 });
 
 test("a command whose scripts cannot be established gets no rule and is covered by none", () => {

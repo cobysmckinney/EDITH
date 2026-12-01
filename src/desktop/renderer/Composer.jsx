@@ -57,7 +57,7 @@ function ForegroundSwitch({ foreground, onForeground }) {
 }
 
 // The last part of a folder path ("C:" for a drive root).
-export function folderName(path) {
+function folderName(path) {
   const parts = String(path ?? '').split(/[\\/]+/).filter(Boolean);
   return parts.at(-1) ?? String(path ?? '');
 }
@@ -94,8 +94,11 @@ export function FolderBar({ directory, ready, disabled, onPick, onClear, onOpen 
 }
 
 // recipient: who the message goes to (a bot's name in the chat with that bot).
-// history: this chat's own sent messages, oldest first, for Up-arrow recall.
-export function Composer({ chatId, busy, waiting, commands, history = [], saved, onDraft, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, foreground, onForeground, recipient = BRAND }) {
+// sentHistory(): this chat's own sent messages, oldest first, for Up-arrow
+// recall; read when an arrow is pressed, not on every streamed frame.
+// onUnsent(text, attachments): a send that failed after this box went away
+// (another chat was shown) hands its message back that way.
+export function Composer({ chatId, busy, waiting, commands, sentHistory = () => [], saved, onDraft, onUnsent, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, foreground, onForeground, recipient = BRAND }) {
   const [text, setText] = useState(saved?.text ?? '');
   const [attachments, setAttachments] = useState(saved?.attachments ?? []);
   const [selected, setSelected] = useState(0);
@@ -103,6 +106,9 @@ export function Composer({ chatId, busy, waiting, commands, history = [], saved,
   // Which sent message Up/Down shows in the box (null: the box's own text).
   const recalled = useRef(null);
   const input = inputRef;
+  // Whether this box is still on screen, for a send that fails later.
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { onDraft({ text, attachments }); }, [text, attachments]);
   const addAttachments = promise => promise.then(added => setAttachments(previous => [...previous, ...added])).catch(onError);
   const removeAttachment = id => { setAttachments(previous => previous.filter(item => item.id !== id)); api.chats.removeAttachment(chatId, id).catch(() => {}); };
@@ -197,14 +203,21 @@ export function Composer({ chatId, busy, waiting, commands, history = [], saved,
     const sent = attachments;
     setText(''); setSelected(0); recalled.current = null; if (!busy) setAttachments([]);
     const request = busy ? onUpdate(value) : onSubmit(value, sent.map(item => item.id));
-    request.catch(error => { onError(error); setText(value); if (!busy) setAttachments(sent); });
+    request.catch(error => {
+      onError(error);
+      // What was typed since stays; an empty box gets the message back.
+      const attached = busy ? [] : sent;
+      if (!mounted.current) { onUnsent?.(value, attached); return; }
+      setText(current => (current.trim() ? current : value));
+      if (attached.length) setAttachments(current => (current.length ? current : attached));
+    });
   };
   // Up in an empty box shows the previous message sent in this chat, Down the
   // next; not while the box holds other text or more than one line.
   const recall = event => {
     if (suggestions.length || dictating || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
     if (text.includes('\n')) return false;
-    const step = recallStep({ key: event.key, text, sent: history, position: recalled.current });
+    const step = recallStep({ key: event.key, text, sent: sentHistory(), position: recalled.current });
     if (!step) return false;
     event.preventDefault();
     recalled.current = step.position;

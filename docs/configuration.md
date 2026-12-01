@@ -14,13 +14,13 @@ These are read from the environment only:
 | --- | --- |
 | `EDITH_ELECTRON_PATH` | Use this Electron executable for the desktop app instead of the downloaded runtime (needed outside Windows). |
 | `EDITH_CODEX_PATH`, `EDITH_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when Wingman cannot find it. A path, not a shell command. |
-| `EDITH_NODE` | The node executable the shortcut scripts use, when node is not on PATH. |
+| `EDITH_NODE` | macOS, Linux and Git Bash: the node executable the shortcut scripts use, when node is not on PATH. (Windows runs on the desktop runtime's own Node.js; the desktop sets this for itself.) |
 | `EDITH_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
 | `EDITH_CUA_FOREGROUND` | `1` turns foreground control of the computer tool on at startup. |
 | `EDITH_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
-| `EDITH_UPDATE_URL` | Another update server (https://, http:// or ftp://). |
+| `EDITH_UPDATE_URL` | Another update server (https:// or http://). |
 | `EDITH_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
-| `EDITH_INSTALL_DIR`, `EDITH_BIN_DIR` | Where the website installer puts Wingman, and (macOS, Linux) the `edith` command. |
+| `EDITH_INSTALL_DIR`, `EDITH_BIN_DIR` | Where the website installer puts Wingman, and the `edith` command (Windows: `%LOCALAPPDATA%\Microsoft\WindowsApps` by default). |
 | `NO_COLOR` | No colors in the terminal and the installers. |
 | `TERM=dumb` | No interactive rendering in the terminal. |
 

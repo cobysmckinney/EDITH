@@ -18,7 +18,15 @@ export function pageAgent(request) {
   const POINTER_CHECK_LIMIT = 8_000;
   const OWN_TEXT_NODES = 3_000;
   const OWN_POINT_TRIES = 12;
-  const state = globalThis.__edithPageAgent ??= { next: Number.isSafeInteger(request?.firstRef) && request.firstRef > 0 ? request.firstRef : 1, byRef: new Map(), byElement: new WeakMap() };
+  // A page address in a result is clipped: a page can make its own any length.
+  const URL_CHARS = 2_000;
+  // The most characters (as JSON) of outline lines one snapshot returns; an
+  // outline returned with an action's result (outlineChars) gets less.
+  const SNAPSHOT_CHARS = 40_000;
+  const state = globalThis.__edithPageAgent ??= { next: Number.isSafeInteger(request?.firstRef) && request.firstRef > 0 ? request.firstRef : 1, byRef: new Map(), byElement: new WeakMap(),
+    // Fields seen holding a secret: one a "show password" button turned into
+    // a text field is still one.
+    secrets: new WeakSet() };
 
   const SKIPPED = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "META", "LINK", "TITLE", "BASE", "PARAM", "SOURCE", "TRACK", "COLGROUP", "COL"]);
   const BLOCKS = new Set(["P", "DIV", "LI", "UL", "OL", "DL", "DT", "DD", "TR", "TABLE", "THEAD", "TBODY", "TFOOT", "SECTION", "ARTICLE", "HEADER", "FOOTER",
@@ -158,11 +166,26 @@ export function pageAgent(request) {
     return !element.querySelector(NATIVE_CONTROLS);
   }
 
+  // A field whose value is never returned: a password field, one the page
+  // marks as a password (autocomplete) or masks like one, or one that was
+  // any of these earlier in this document.
+  function isSecret(element) {
+    if (element?.nodeType !== 1) return false;
+    if (state.secrets.has(element)) return true;
+    const tag = element.tagName;
+    if (tag !== "INPUT" && tag !== "TEXTAREA") return false;
+    const style = getComputedStyle(element);
+    const masked = String(style.getPropertyValue?.("-webkit-text-security") || style.webkitTextSecurity || "none").trim();
+    const secret = element.type === "password" || /password/i.test(element.getAttribute("autocomplete") ?? "") || masked !== "none";
+    if (secret) state.secrets.add(element);
+    return secret;
+  }
+
   function valueOf(element) {
     const tag = element.tagName;
+    if (isSecret(element)) return element.value ? "(hidden)" : "";
     if (tag === "INPUT") {
       if (["checkbox", "radio", "button", "submit", "reset", "image", "file"].includes(element.type)) return null;
-      if (element.type === "password") return element.value ? "(hidden)" : "";
       return element.value;
     }
     if (tag === "TEXTAREA") return element.value;
@@ -439,17 +462,31 @@ export function pageAgent(request) {
   function pageInfo() {
     const scroller = document.scrollingElement ?? document.documentElement;
     return {
-      url: location.href, title: clip(clean(document.title), 200),
+      url: clip(location.href, URL_CHARS), title: clip(clean(document.title), 200),
       viewport: { width: innerWidth, height: innerHeight },
       scroll: { y: Math.round(scroller.scrollTop), max_y: Math.max(0, Math.round(scroller.scrollHeight - innerHeight)) },
     };
   }
 
-  function snapshot({ query, offset = 0, maxItems = 150 }) {
+  // The lines from offset that fit both maxItems and maxChars (as JSON);
+  // always at least one line, however long.
+  function outlinePage(lines, offset, maxItems, maxChars) {
+    const page = [];
+    let used = 0;
+    for (let index = offset; index < lines.length && page.length < maxItems; index++) {
+      const size = JSON.stringify(lines[index]).length - 1;
+      if (page.length && used + size > maxChars) break;
+      page.push(lines[index]);
+      used += size;
+    }
+    return page;
+  }
+
+  function snapshot({ query, offset = 0, maxItems = 150, outlineChars = SNAPSHOT_CHARS }) {
     const { lines, truncated } = outline();
     const needle = query ? query.toLowerCase() : "";
     const matching = needle ? lines.filter((line) => line.toLowerCase().includes(needle)) : lines;
-    const page = matching.slice(offset, offset + maxItems);
+    const page = outlinePage(matching, offset, maxItems, Math.min(outlineChars, SNAPSHOT_CHARS));
     const end = offset + page.length;
     return {
       ...pageInfo(), items: page.length, total_items: matching.length, offset,
@@ -463,7 +500,7 @@ export function pageAgent(request) {
   function read({ ref, offset = 0, maxChars = 12_000 }) {
     const element = ref ? resolve(ref) : document.body;
     const tag = element?.tagName;
-    const raw = !element ? "" : tag === "INPUT" || tag === "TEXTAREA" ? (element.type === "password" ? "" : element.value) : element.innerText ?? element.textContent ?? "";
+    const raw = !element ? "" : tag === "INPUT" || tag === "TEXTAREA" ? (isSecret(element) ? "" : element.value) : element.innerText ?? element.textContent ?? "";
     const text = String(raw).replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
     const page = text.slice(offset, offset + maxChars);
     const end = offset + page.length;
@@ -633,7 +670,7 @@ export function pageAgent(request) {
     const current = tag === "INPUT" || tag === "TEXTAREA" ? element.value : element.innerText;
     if (replace) selectAll(element);
     else if (tag === "INPUT" || tag === "TEXTAREA") { try { element.setSelectionRange(current.length, current.length); } catch { /* no caret for this type */ } }
-    return { target: describe(element), had_text: current.length > 0, password: element.type === "password" };
+    return { target: describe(element), had_text: current.length > 0, password: isSecret(element) };
   }
 
   function focusRef({ ref }) {
@@ -646,7 +683,7 @@ export function pageAgent(request) {
   // What a field holds now, for the result of type. Never a password.
   function fieldValue({ ref }) {
     const element = resolve(ref);
-    if (element.type === "password") return { password: true, length: element.value.length };
+    if (isSecret(element)) return { password: true, length: element.value.length };
     const tag = element.tagName;
     const value = tag === "INPUT" || tag === "TEXTAREA" ? element.value : element.innerText ?? "";
     return { value: clip(String(value), 400), length: String(value).length };
@@ -709,7 +746,7 @@ export function pageAgent(request) {
       const element = state.byRef.get(ref)?.deref();
       if (!element?.isConnected) return { refused: goneMessage(ref) };
       const refused = refusal(element);
-      return { target: describe(element), ...(element.type === "password" ? { password: true } : {}), ...extra(element), ...(refused ? { refused } : {}) };
+      return { target: describe(element), ...(isSecret(element) ? { password: true } : {}), ...extra(element), ...(refused ? { refused } : {}) };
     };
     const disabled = (element) => (element.disabled || element.getAttribute("aria-disabled") === "true" ? `${describe(element)} is disabled.` : null);
     return {
@@ -753,13 +790,15 @@ export function pageAgent(request) {
     };
   }
 
-  function waitState({ text }) {
+  // What wait_for checks, and only that: the page's text is read for text,
+  // and its size (text and element count) for settled.
+  function waitState({ text, settled }) {
     const body = document.body;
-    const content = body ? body.innerText ?? "" : "";
+    const content = () => (body ? body.innerText ?? "" : "");
     return {
       url: location.href, ready: document.readyState,
-      size: `${content.length}:${document.getElementsByTagName("*").length}`,
-      ...(text ? { found: content.toLowerCase().includes(text.toLowerCase()) } : {}),
+      ...(settled ? { size: `${content().length}:${document.getElementsByTagName("*").length}` } : {}),
+      ...(text ? { found: content().toLowerCase().includes(text.toLowerCase()) } : {}),
     };
   }
 
@@ -792,7 +831,15 @@ export function pageAgent(request) {
 
 export const PAGE_AGENT_SOURCE = pageAgent.toString();
 
-// The expression that calls a page-agent method with JSON arguments.
+// The page agent is installed once in each isolated world (PAGE_AGENT_INSTALL)
+// and then called by name: its source is not sent and compiled on every call.
+const INSTALLED_NAME = "__edithPageAgentCall";
+// What a call in a world without the agent fails with: install it and call again.
+export const PAGE_AGENT_MISSING = "Wingman page agent is not installed in this world";
+export const PAGE_AGENT_INSTALL = `(globalThis.${INSTALLED_NAME} = (${PAGE_AGENT_SOURCE}), true)`;
+
+// The expression that calls a page-agent method with JSON arguments, in a
+// world where PAGE_AGENT_INSTALL has run.
 export function pageAgentCall(method, args = {}) {
-  return `(${PAGE_AGENT_SOURCE})(${JSON.stringify({ ...args, method })})`;
+  return `(typeof ${INSTALLED_NAME} === "function" ? ${INSTALLED_NAME} : () => { throw new Error(${JSON.stringify(PAGE_AGENT_MISSING)}); })(${JSON.stringify({ ...args, method })})`;
 }

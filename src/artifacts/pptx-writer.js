@@ -7,27 +7,29 @@
 //
 // The package is written by pptxgenjs. Images are embedded from bytes the
 // caller read (never fetched), and nothing in a slide can link outside it.
-import PptxGenJS from "pptxgenjs";
 import { repackWithoutFolders } from "./package.js";
 import { unsupportedCharacter } from "../documents/xml.js";
+import { isRecord } from "../is-record.js";
+import { luminance } from "./office-colors.js";
 
 export const PPTX_LIMITS = Object.freeze({
   slides: 100, bullets: 40, columns: 3, titleChars: 300, textChars: 6_000, bulletChars: 1_000, notesChars: 8_000,
   tableRows: 40, tableColumns: 12, cellChars: 500, chartSeries: 12, chartPoints: 60, images: 40, imageBytes: 12 * 1024 * 1024,
+  // All pictures of one deck together: what the preview shows (pptx-preview.js MAX_IMAGES_TOTAL).
+  imagesTotalBytes: 48 * 1024 * 1024,
 });
 export const CHART_TYPES = Object.freeze(["bar", "bar_horizontal", "stacked_bar", "line", "area", "pie", "doughnut"]);
 const LAYOUTS = ["title", "section", "content"];
 const SLIDE_KEYS = ["layout", "title", "subtitle", "bullets", "text", "columns", "image", "table", "chart", "notes"];
 
 // Slide geometry, in inches (13.333 x 7.5: PowerPoint's widescreen).
-export const SLIDE = Object.freeze({ width: 13.333, height: 7.5 });
+const SLIDE = Object.freeze({ width: 13.333, height: 7.5 });
 const MARGIN_X = 0.75;
 const CONTENT = Object.freeze({ x: MARGIN_X, y: 1.8, w: SLIDE.width - 2 * MARGIN_X, h: 4.85 });
 const GAP = 0.45;
 const FONT_SIZES = [22, 20, 18, 16, 14, 12];
 
 const invalid = (message) => { throw new Error(message); };
-const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const clean = (value) => String(value).replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
 
 function textOf(value, limit, where, { required = false } = {}) {
@@ -48,12 +50,6 @@ function colorOf(value, where) {
   const match = typeof value === "string" ? HEX.exec(value.trim()) : null;
   if (!match) invalid(`${where} must be a color such as "#2563EB".`);
   return match[1].toUpperCase();
-}
-
-// Relative luminance of an RRGGBB color (0 black to 1 white).
-function luminance(hex) {
-  const channel = (at) => { const value = parseInt(hex.slice(at, at + 2), 16) / 255; return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4; };
-  return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
 }
 
 function mix(hex, other, share) {
@@ -353,6 +349,8 @@ function contentSlide(pptx, slide, theme, spec, images, number) {
 // slides, charts, tables, images }.
 export async function writeDeck(deck, { title = "Presentation", images = new Map() } = {}) {
   for (const path of deck.imagePaths) if (!images.has(path)) throw new Error(`Image not loaded: ${path}`);
+  // Loaded on first use: only writing a deck needs it, not every process that lists the tool.
+  const { default: PptxGenJS } = await import("pptxgenjs");
   const pptx = new PptxGenJS();
   pptx.layout = "LAYOUT_WIDE";
   pptx.author = "Wingman";

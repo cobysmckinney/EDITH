@@ -38,6 +38,10 @@ the release file names. Everything people read says Wingman.
   src/browser/page-dialogs.js). Input goes through the tab's DevTools
   connection so it never takes the keyboard from the user; every operation is
   validated before dispatch and its result says where the page ended up.
+  Bookmarks (src/browser/bookmarks.js, ~/.edith/bookmarks.json) are one list
+  for the user's star in the panel and the browser tool: addresses without
+  credentials, titles and notes, never page content, kept apart from the
+  profile. Show a bookmark's host beside its title.
   A site that asks for a client certificate (a smart card such as a CAC, or
   one in the operating system's store; src/browser/client-certificates.js)
   waits for the user to choose it in the Browser panel. Never choose one for
@@ -74,11 +78,14 @@ the release file names. Everything people read says Wingman.
 - `run_shell` uses Windows PowerShell on Windows and bash on Linux/macOS.
 - Electron is the desktop UI runtime. `npm start desktop` opens the app;
   `npm start` opens the terminal interface. Both share the same agent and tools.
-- The React renderer is built with Vite into `src/desktop/dist`; commit updated
-  build output with renderer changes. Electron loads the built files directly.
-  `npm run build` rebuilds it and the site demo together; CI fails a pull
-  request when either committed build is stale, and runs the desktop smoke
-  test (`npm run test:desktop`) on Windows.
+- The React renderer is built with Vite into `src/desktop/dist` (fixed file
+  names; Electron loads the built files directly); commit updated build output
+  with renderer changes. `npm run build` rebuilds it and the site demo
+  together, and writes what each was built from (src/desktop/dist-inputs.json,
+  site/demo-inputs.json, scripts/build-inputs.js): `npm test`
+  (test/build-inputs.test.js) fails when either committed build is stale,
+  without running Vite. CI also runs the desktop smoke test
+  (`npm run test:desktop`) on Windows.
 - The website (https://agent.ascii.computer) is `site/`; `site/public` is what
   gets deployed (see site/README.md). Its live demo bundles the renderer
   unchanged with a stand-in `window.edith` (site/demo/backend.js) that replays
@@ -105,19 +112,39 @@ the release file names. Everything people read says Wingman.
   only draws its snapshot and forwards keys. Piped input, dumb terminals and
   WINGMAN_CLASSIC_CLI=1 keep the plain readline REPL in src/repl.js; both take
   the same UI contract, so a change to one usually belongs in the other.
+  What both say and decide alike (approval wording and wait, tool and run
+  lines, busy-time commands, ask_user answers, the external editor) lives
+  once in src/terminal-ui-shared.js.
   Wingman runs from
-  source with Node.js: no packaged installer or .exe. scripts/install-edith.sh
-  and scripts/install-edith.ps1 (Windows; also checks the desktop runtime
-  starts) only create shortcuts that run `node src/main.js desktop`; their
-  remove option runs `node src/main.js uninstall` (src/update/uninstall.js)
-  in an installed copy, which keeps ~/.edith unless asked and never touches
-  Node.js or a git checkout.
+  source: no packaged installer or .exe. On Windows it runs on the Node.js
+  inside the pinned, signed desktop runtime and needs no Node.js (#565):
+  scripts/install-edith.ps1 (also checks the runtime starts) creates
+  shortcuts that run `electron.exe src\main.js desktop` (the launcher then
+  runs in Electron's main process, src/desktop/electron-launcher.js) and the
+  `edith` command, which runs it with ELECTRON_RUN_AS_NODE=1; site/public/
+  install.ps1 verifies that runtime in PowerShell (its pin must match
+  src/desktop/electron-runtime.json; a test checks) before any JavaScript
+  runs. On macOS and Linux scripts/install-edith.sh creates shortcuts that run
+  `node src/main.js desktop`. Their remove option runs `src/main.js
+  uninstall` (src/update/uninstall.js) in an installed copy, which keeps
+  ~/.edith unless asked and never touches Node.js or a git checkout.
+- Branches: pull requests go to `next` (the default branch, cut nightly to
+  beta). `master` holds only stable releases: `next` is merged into it, and
+  stable released, only when the maintainer says so. See docs/maintaining.md.
 - Releases are distributed from https://agent.ascii.computer/content/ (one
   tree for both channels; see site/README.md). Never install anything from it without verifying the
-  Ed25519 signature on the manifest (channels/<channel>.json, or latest.json
-  for the legacy zip) against src/update/release-key.js and every downloaded
+  Ed25519 signature on the manifest (channels/<channel>.json) against
+  src/update/release-key.js and every downloaded
   file's SHA-256 from that signed manifest. The private release key never
   enters the repository.
+  Releases are published by the release server's `wingman-release`
+  (scripts/release-server/): one command tests, signs, uploads, checks the
+  live release, deploys the site and records the GitHub release, plus a
+  nightly beta timer (from `next`). Stable's PowerShell scripts must be
+  signed (`--sign`), which the release server cannot do: stable is uploaded
+  from the Windows computer with the signing tools, and `wingman-release
+  stable` then deploys the site and records it. The Publish workflow is a
+  manual fallback only.
 - Updates install side by side under <install>/versions (src/update/versions.js);
   never modify files a running Wingman uses. Chats still working when the window
   closes finish in that process (src/desktop/background.js) and reopen in the
@@ -127,9 +154,9 @@ the release file names. Everything people read says Wingman.
   The chat's turn is the root frame (src/agent/root-frame.js); subagents
   (delegate_task, src/agent/subagents.js, profiles in src/subagents/) are
   child frames of the same engine. Add behavior as frame policy; never a
-  second agent loop. Agent modules share functions through `ctx`; list each
-  in src/agent/agent-contract.js (createAgent refuses to start without one)
-  and call them without `?.`.
+  second agent loop. Agent modules share functions through `ctx`: a
+  module's install returns the ones it shares, and only those
+  (src/agent/agent-contract.js puts them on ctx); call them without `?.`.
   `ask_user` (src/agent/ask-user.js) asks within the turn through the chat's
   prompt queue; subagents never get it, and unattended runs get "not
   answered" at once, never a wait. Time waiting on the user does not count

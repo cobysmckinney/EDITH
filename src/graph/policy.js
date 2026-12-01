@@ -15,6 +15,8 @@
 // The default is outward: a write is only "write" when its path is on the
 // short list below. Mail and documents are untrusted text, so a message that
 // talks the model into sending or deleting still stops at the user.
+import { isRecord } from "../is-record.js";
+
 export const GRAPH_METHODS = Object.freeze(["GET", "POST", "PATCH", "PUT", "DELETE"]);
 export const GRAPH_VERSIONS = Object.freeze(["v1.0", "beta"]);
 const MAX_PATH_CHARS = 4_000;
@@ -27,11 +29,18 @@ const READ_ONLY_POSTS = new Set([
   "/me/getmembergroups", "/me/getmemberobjects", "/me/checkmembergroups", "/me/checkmemberobjects",
 ]);
 
+// Actions on a message or event that send mail as the user. The permission
+// hints (src/graph/permissions.js) read them as sending, too.
+const SENDING = new Map([
+  ["send", "sends a message as you"], ["reply", "sends a reply as you"], ["replyall", "sends a reply to everyone as you"],
+  ["forward", "forwards it to other people as you"],
+]);
+export const SENDING_ACTIONS = Object.freeze([...SENDING.keys()]);
+
 // Action names that reach other people or destroy something, wherever they
 // appear in a path.
 const OUTWARD_ACTIONS = new Map([
-  ["send", "sends a message as you"], ["sendmail", "sends an email as you"],
-  ["reply", "sends a reply as you"], ["replyall", "sends a reply to everyone as you"], ["forward", "forwards it to other people as you"],
+  ...SENDING, ["sendmail", "sends an email as you"],
   ["accept", "answers a meeting invitation as you"], ["decline", "answers a meeting invitation as you"],
   ["tentativelyaccept", "answers a meeting invitation as you"], ["cancel", "cancels a meeting and tells its attendees"],
   ["invite", "shares a file with other people"], ["createlink", "creates a sharing link"], ["grant", "gives other people access"],
@@ -102,15 +111,41 @@ export function parseGraphPath(value, { origin, version, relativeOnly = false } 
   return { version: chosen, pathname, search, segments };
 }
 
-// "microsoft.graph.sendMail" and "send()" name the same things as "sendMail"
-// and "send". A key in parentheses is the item below the collection:
-// "events('AAMk…')" is the same place as "events/AAMk…".
-function segmentNames(segment) {
-  const lowered = segment.toLowerCase().replace(/^microsoft\.graph\./, "");
+// The name a path segment stands for, as every Graph rule here reads it
+// (the policy, the approval text and the permission hints):
+// "microsoft.graph.sendMail", "graph.sendMail" (the namespace alias) and
+// "send()" name the same things as "sendMail" and "send". A qualified name is
+// matched on its part after the last dot, in lower case, without what is in
+// parentheses.
+export function segmentName(segment) {
+  const lowered = segment.toLowerCase();
   const open = lowered.indexOf("(");
-  if (open < 0) return [lowered];
-  const hasKey = lowered.slice(open + 1).replace(/\)$/, "").trim() !== "";
-  return hasKey ? [lowered.slice(0, open), ITEM_KEY] : [lowered.slice(0, open)];
+  return unqualified(open < 0 ? lowered : lowered.slice(0, open));
+}
+
+// A key in parentheses is the item below the collection: "events('AAMk…')"
+// is the same place as "events/AAMk…".
+function segmentNames(segment) {
+  const name = segmentName(segment);
+  const open = segment.indexOf("(");
+  if (open < 0) return [name];
+  const hasKey = segment.slice(open + 1).replace(/\)$/, "").trim() !== "";
+  return hasKey ? [name, ITEM_KEY] : [name];
+}
+
+function unqualified(name) {
+  const dot = name.lastIndexOf(".");
+  return dot < 0 ? name : name.slice(dot + 1);
+}
+
+// A qualified name is an action only as the last segment below an area
+// (/me/messages/ID/microsoft.graph.createReply). Anywhere else it is a type
+// cast (/me/messages/ID/microsoft.graph.eventMessage/event), which reaches a
+// part of the account the rules here do not describe.
+const TYPE_CAST = "writes through a type cast to a part of your account that Wingman does not treat as routine";
+function castsToAnotherType(segments) {
+  const last = segments.length - 1;
+  return segments.some((segment, index) => (index < 2 || index < last) && segment.split("(")[0].includes("."));
 }
 
 const read = () => ({ effect: "read", reasons: [] });
@@ -118,20 +153,19 @@ const write = () => ({ effect: "write", reasons: [] });
 const outward = (reason) => ({ effect: "outward", reasons: [reason] });
 
 // Graph binds JSON property names without regard to case, so "Attendees" is
-// the same property as "attendees".
-function bodyValues(body, name) {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return [];
-  return Object.keys(body).filter((key) => key.toLowerCase() === name).map((key) => body[key]);
+// the same property as "attendees": every value of an object under `name`
+// (in lower case), in any case.
+export function propertyValues(object, name) {
+  if (!isRecord(object)) return [];
+  return Object.keys(object).filter((key) => key.toLowerCase() === name).map((key) => object[key]);
 }
 
 // Whether a new event invites anyone. A body Wingman cannot inspect counts as
 // inviting.
 function invitesAttendees(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return true;
-  return bodyValues(body, "attendees").some((attendees) => !Array.isArray(attendees) || attendees.length > 0);
+  return propertyValues(body, "attendees").some((attendees) => !Array.isArray(attendees) || attendees.length > 0);
 }
-
-const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 // Whether JSON text names a property twice in one object (in any case).
 // JSON.parse keeps the last; Graph may read the first, so such text cannot be
@@ -159,11 +193,13 @@ export function repeatsPropertyNames(text) {
 // Content-Type, so judging only `body` would let it past the rules.
 const UNREADABLE = Symbol("unreadable body");
 function sentBody({ body, body_text: text, body_file: file, attachment_file: attachment }) {
-  if (body !== undefined && body !== null) return body;
+  // A string body (a $batch request may carry base64 or JSON text) is read by
+  // Graph, so it is as unreadable as any other text.
+  if (body !== undefined && body !== null) return typeof body === "object" ? body : UNREADABLE;
   if (typeof text === "string") {
     let parsed;
     try { parsed = JSON.parse(text); } catch { return UNREADABLE; }
-    return isPlainObject(parsed) && !repeatsPropertyNames(text) ? parsed : UNREADABLE;
+    return isRecord(parsed) && !repeatsPropertyNames(text) ? parsed : UNREADABLE;
   }
   if (text !== undefined && text !== null) return UNREADABLE;
   return [file, attachment].some((value) => value !== undefined && value !== null) ? UNREADABLE : undefined;
@@ -184,8 +220,8 @@ const ROUTINE_DESTINATIONS = new Set(["inbox", "archive", "deleteditems", "draft
 function moveDestinationRisk(names, body) {
   const action = names.at(-1);
   if (action !== "move" && action !== "copy") return undefined;
-  if (!isPlainObject(body)) return UNREAD_DESTINATION;
-  const destinations = bodyValues(body, "destinationid");
+  if (!isRecord(body)) return UNREAD_DESTINATION;
+  const destinations = propertyValues(body, "destinationid");
   if (destinations.some((destination) => typeof destination !== "string")) return UNREAD_DESTINATION;
   if (destinations.some((destination) => /^\s*recoverableitems/i.test(destination))) return "moves an item into Recoverable Items, where it is hidden and later purged";
   if (MAIL_AREAS.has(names[1]) && !destinations.length) return UNKNOWN_DESTINATION;
@@ -249,17 +285,19 @@ function classifyCalendarWrite(verb, names, body) {
 // parentReference path outside the user's own drive.
 const FOREIGN_PLACE_KEYS = new Set(["driveid", "groupid", "siteid", "sitecollectionid"]);
 const OWN_DRIVE_PATH = /^\/(?:me\/)?drive\/root(?::|$)/i;
-const COPY_ACTIONS = new Set(["copy", "move", "copynotebook", "copytonotebook", "copytosection"]);
+// copyNotebook, copyToNotebook, copyToSection, copyToSectionGroup and any
+// copy or move action Graph adds later.
+const isCopyAction = (name) => /^(?:copy|move)/.test(name);
 const FOREIGN_PLACE = "copies or moves an item into a drive, group or site that may belong to other people";
 const UNREAD_PLACE = "copies or moves an item to a place Wingman cannot read, which may belong to other people";
 
 function namesForeignPlace(value) {
   if (Array.isArray(value)) return value.some(namesForeignPlace);
-  if (!isPlainObject(value)) return false;
+  if (!isRecord(value)) return false;
   return Object.entries(value).some(([key, inner]) => {
     const name = key.toLowerCase();
     if (FOREIGN_PLACE_KEYS.has(name)) return true;
-    if (name === "parentreference" && bodyValues(inner, "path").some((path) => typeof path !== "string" || !OWN_DRIVE_PATH.test(path))) return true;
+    if (name === "parentreference" && propertyValues(inner, "path").some((path) => typeof path !== "string" || !OWN_DRIVE_PATH.test(path))) return true;
     return namesForeignPlace(inner);
   });
 }
@@ -268,7 +306,7 @@ function namesForeignPlace(value) {
 // /me/onenote is read for one.
 function sharedPlaceRisk(verb, names, body) {
   if ((names[1] !== "drive" && names[1] !== "onenote") || names.at(-1) === "content") return undefined;
-  if (body === UNREADABLE) return COPY_ACTIONS.has(names.at(-1)) || (verb === "PATCH" && names[1] === "drive") ? UNREAD_PLACE : undefined;
+  if (body === UNREADABLE) return isCopyAction(names.at(-1)) || (verb === "PATCH" && names[1] === "drive") ? UNREAD_PLACE : undefined;
   return namesForeignPlace(body) ? FOREIGN_PLACE : undefined;
 }
 
@@ -293,7 +331,8 @@ function classifyBatch(body) {
 export function classifyGraphRequest(args = {}, { nested = false } = {}) {
   const { method, path } = args;
   const verb = normalizeMethod(method);
-  const names = withoutDriveFilePath(parseGraphPath(path, { relativeOnly: nested }).segments).flatMap(segmentNames);
+  const segments = withoutDriveFilePath(parseGraphPath(path, { relativeOnly: nested }).segments);
+  const names = segments.flatMap(segmentNames);
   const joined = `/${names.join("/")}`;
   if (joined === "/$batch") {
     if (nested || verb !== "POST") throw new Error("$batch is a top-level POST.");
@@ -310,7 +349,10 @@ export function classifyGraphRequest(args = {}, { nested = false } = {}) {
     if (sensitive) return outward(sensitive);
   }
   if (names[0] !== "me") return outward("changes something outside your own mailbox, calendar, contacts, tasks and OneDrive");
+  if (castsToAnotherType(segments)) return outward(TYPE_CAST);
   if (CALENDAR_AREAS.has(names[1])) return classifyCalendarWrite(verb, names, body);
+  // A meeting message leads to its event (/me/messages/ID/event).
+  if (names.slice(2).some((name) => name === "event" || CALENDAR_AREAS.has(name))) return outward(EXISTING_EVENT);
   const moveRisk = moveDestinationRisk(names, body);
   if (moveRisk) return outward(moveRisk);
   const placeRisk = sharedPlaceRisk(verb, names, body);

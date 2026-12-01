@@ -9,10 +9,12 @@ import { activityEntry } from './activity-view.js';
 import { artifactOf } from './artifact-view.js';
 import { isFailure } from '../../outcomes.js';
 import { outcomeBadgeTone } from './outcome-tags.js';
+import { formatDate } from './date-format.js';
+import { boundedText } from './text-format.js';
 
-export const ACTIVITY_LIMIT = 200;
+const ACTIVITY_LIMIT = 200;
 // Live events that arrive for a chat before its snapshot do: kept, bounded.
-export const QUEUE_LIMIT = 20_000;
+const QUEUE_LIMIT = 20_000;
 const MAX_TITLE = 80;
 
 // ---------------------------------------------------------------- chats --
@@ -50,7 +52,6 @@ export function createStore() {
     list: [],             // ChatSummary[] from chats:status, in order
     selectedChatId: null, // the chat this window shows
     serverActiveId: null, // the main process's activeChatId, last seen
-    maxWorking: 0, working: 0, awaitingApproval: 0,
     sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
     globalActivity: [], drawerOpen: false, activitySerial: 0,
     showChatRequest: 0,   // counts 'show-chat' events: the window shows the chat page
@@ -99,13 +100,12 @@ function addMessage(chat, event, now) {
 
 // A notice from the learning loop ("Wingman learned a new skill: X"), shown as
 // its own row with View and Undo. Fields are copied as plain, bounded values.
-const LEARNED_TEXT = (value, limit) => (typeof value === 'string' ? value.slice(0, limit) : '');
-export function learnedEntry(notice, now) {
+function learnedEntry(notice, now) {
   const source = notice && typeof notice === 'object' ? notice : {};
   return { id: `learned-${Number.isSafeInteger(source.id) ? source.id : now}`, role: 'LEARNED', at: now,
-    text: LEARNED_TEXT(source.text, 300) || 'Wingman learned something from this task.',
-    learned: { kind: LEARNED_TEXT(source.kind, 20), status: source.status === 'queued' ? 'queued' : 'applied',
-      name: LEARNED_TEXT(source.name, 64), version: Number.isSafeInteger(source.version) ? source.version : null,
+    text: boundedText(source.text, 300) || 'Wingman learned something from this task.',
+    learned: { kind: boundedText(source.kind, 20), status: source.status === 'queued' ? 'queued' : 'applied',
+      name: boundedText(source.name, 64), version: Number.isSafeInteger(source.version) ? source.version : null,
       // A learned skill, a bot's notebook update (name: the bot's id) and a
       // memory the learning loop created (not one it rewrote) can be undone.
       undoable: source.status !== 'queued' && Boolean(source.name) && (['skill', 'notebook'].includes(source.kind) ||
@@ -207,7 +207,7 @@ function applyFollowUp(chat, event, now, replay) {
   return chat;
 }
 
-export const SIDE_ANSWER_LIMIT = 100_000;
+const SIDE_ANSWER_LIMIT = 100_000;
 
 // A side question's answer as it streams: start, delta, done or error.
 // Events for a question other than the one shown are ignored.
@@ -357,8 +357,7 @@ function applyStatus(store, view) {
   // Otherwise keep the chat the window picked, while it is still open.
   let selectedChatId = store.selectedChatId;
   if (serverActiveId !== store.serverActiveId || !ids.has(selectedChatId)) selectedChatId = ids.has(serverActiveId) ? serverActiveId : list[0]?.id ?? null;
-  return { ...store, chats, list, serverActiveId, selectedChatId,
-    maxWorking: view.maxWorking ?? store.maxWorking, working: view.working ?? 0, awaitingApproval: view.awaitingApproval ?? 0 };
+  return { ...store, chats, list, serverActiveId, selectedChatId };
 }
 
 // event: an `activity` event's { text, level, at }.
@@ -445,6 +444,14 @@ export function pendingRestore(chat) {
   return chat?.restoreInput ? { ...chat.restoreInput, ifEmpty: true } : null;
 }
 
+// A message the window could not send, handed back to its chat's message
+// box after that box went away (the user switched chats). Like a released
+// follow-up it only fills an empty box: what was typed there since stays.
+export function unsentInput(store, chatId, text, nonce) {
+  if (!store.chats[chatId] || !text) return store;
+  return updateChat(store, chatId, (chat) => ({ ...chat, restoreInput: { text: String(text), nonce, ifEmpty: true } }));
+}
+
 // The message box was offered this hint: it is not offered again.
 export function inputRestored(store, chatId, nonce) {
   if (!store.chats[chatId]) return store;
@@ -495,7 +502,7 @@ export function relativeTime(time, now = Date.now()) {
   const day = new Date(time), today = new Date(now);
   const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
   if (day.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return day.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return formatDate(day, { month: 'short', day: 'numeric' });
 }
 
 // How long a finished turn took. A turn rebuilt from a snapshot has no real
@@ -556,7 +563,7 @@ export function stepParts(label) {
 }
 
 // Long output is shown collapsed to its first lines.
-export const OUTPUT_PREVIEW_LINES = 12;
+const OUTPUT_PREVIEW_LINES = 12;
 export function outputPreview(text, lines = OUTPUT_PREVIEW_LINES) {
   const all = String(text ?? '').replace(/\s+$/, '').split('\n');
   return { text: all.slice(0, lines).join('\n'), total: all.length, truncated: all.length > lines };
@@ -570,14 +577,14 @@ export const RISK_CATEGORIES = {
   git_data_loss: 'Git data loss', network_exposure: 'Network exposure', desktop_takeover: 'Desktop takeover',
 };
 const RISK_LINE = /^⚠ Risky command: /;
-const text = (value, limit) => (typeof value === 'string' ? value.slice(0, limit) : '');
+const text = boundedText;
 
 const TARGET_LINE = /^(Targets \(\d+ hosts?\): |Always asks: )/;
 const AGENT_LINE = /^Requested by the .{1,40} subagent$/;
 
 // run_remote target hosts for the approval card: { count, hosts, reasons,
 // production } or null.
-export function targetsView(targets) {
+function targetsView(targets) {
   if (!targets || typeof targets !== 'object' || !Array.isArray(targets.hosts)) return null;
   const hosts = targets.hosts.slice(0, 100).filter((host) => host && typeof host.name === 'string')
     .map((host) => ({ name: text(host.name, 80), production: host.production === true, readOnly: host.read_only === true }));
