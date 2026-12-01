@@ -28,7 +28,7 @@ const botsData = await import("../src/desktop/bots-data.js");
 const data = await import("../src/desktop/data.js");
 const { botStatus, runTone, botScheduleText, botSidebarView, botChatOf, chatsWithoutBots, botChatStarters, latestReport, waitingReportsText } = await import("../src/desktop/renderer/bots-view.js");
 const sessions = await import("../src/sessions.js");
-const { reviewPrompt, parseReview, createChatReviewer, botChatReviewsIdle } = await import("../src/bot-chat-review.js");
+const { reviewPrompt, parseReview, createChatReviewer, botChatReviewsIdle, reviewBotChat } = await import("../src/bot-chat-review.js");
 
 after(() => {
   process.chdir(originalCwd);
@@ -657,13 +657,17 @@ test("a review changes nothing when the chat held no lesson, the reply is unusab
   assert.equal(bots.readNotebook(bot.id), "- Written by a run.");
   assert.equal(bots.pendingChat(bot.id).length, 2, "the chat stays queued for the next review or run");
 
-  // A notebook that would hold a secret is refused and not proposed again.
+  // A notebook that would hold a secret is refused and not proposed again,
+  // but the user's words stay queued for the next run.
   const leaky = chatTurn(`SUMMARY: key\nNOTEBOOK:\n- The key is sk-${"a1B2".repeat(12)}`);
   botsFeature.onRequestFinished(leaky.event, { state });
   assert.equal((await state.reviewer.flush()).status, "rejected");
   assert.equal(bots.readNotebook(bot.id), "- Written by a run.");
-  assert.deepEqual(bots.pendingChat(bot.id), []);
+  assert.equal(bots.pendingChat(bot.id).length, 3);
+  assert.ok(bots.pendingChat(bot.id).every((entry) => entry.reviewed));
   assert.match(leaky.seen.activity[0], /refused/);
+  assert.equal((await reviewBotChat(bot.id, { callModel: async () => assert.fail("reviewed again") })).status, "none");
+  assert.match(bots.botRunPrompt(bots.findBot(bot.id)), /And skip receipts\./);
   state.reviewer.close();
 });
 
