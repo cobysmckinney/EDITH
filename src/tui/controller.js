@@ -8,7 +8,6 @@
 // printed once into the terminal's own scrollback (Ink's <Static>). The live
 // part below them (the line being streamed, running steps, the plan, a
 // prompt, the composer and the status bar) is redrawn in place.
-import { spawnSync } from "node:child_process";
 import { writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -24,7 +23,7 @@ import { toolStepSummary } from "../tool-presentation.js";
 import { isToolFailure } from "../tool-results.js";
 import { outcomeTone } from "../outcomes.js";
 import { appendTail } from "../desktop/step-progress.js";
-import { editorCommand } from "../repl.js";
+import { editorCommand, runEditor } from "../repl.js";
 import * as editor from "./editor.js";
 
 // How long a new approval refuses y, a and Enter, so a key already on its way
@@ -855,15 +854,12 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
         out(`Could not stage AGENTS.md for editing: ${err.message}\nEdit ${workspaceAgentsPath()} directly instead.`);
         return null;
       }
-      const { command, args } = editorCommand();
-      out(color.dim(`  Opening ${workspaceAgentsPath()} in ${command}. Save and close the editor, or close without saving to discard.`));
+      const editorToRun = editorCommand();
+      out(color.dim(`  Opening ${workspaceAgentsPath()} in ${editorToRun.command}. Save and close the editor, or close without saving to discard.`));
       let edited = null;
       try {
-        await suspendTerminal(() => {
-          const result = spawnSync(command, [...args, tmp], { stdio: "inherit" });
-          if (result.error) throw result.error;
-          if (result.status !== 0) throw new Error(`Editor exited with status ${result.status}.`);
-        });
+        // runEditor starts a .cmd or .bat editor (VS Code's code.cmd) through cmd.exe.
+        await suspendTerminal(() => runEditor(tmp, editorToRun));
         const value = readFileSync(tmp, "utf8");
         edited = value === text ? null : value;
       } catch (err) {
