@@ -15,6 +15,10 @@ import { featureContextCategories, featureTurnNotes } from "../features/index.js
 import { LEARN_NOTE_TITLE, learnStandards } from "../learning/from-source.js";
 import { cappedTuning } from "./output-cap.js";
 
+// Sent in place of a screenshot that does not fit the request.
+export const OMITTED_IMAGE_NOTE = "The image from the previous step could not be attached: the request is at its size limit. " +
+  "You have not seen it; rely on text results.";
+
 export function installRequestBuilder(ctx) {
   const { ui, callApi, activeSkills, telemetry, usage, publishUsage } = ctx;
 
@@ -133,6 +137,9 @@ export function installRequestBuilder(ctx) {
         messages = mode === "bridge" ? mergeConsecutiveUserMessages(withImages) : withImages;
         images += turn.pendingImages.length;
       } else {
+        // The model was told the image is attached, so the request says it is not.
+        const note = { role: "user", content: OMITTED_IMAGE_NOTE };
+        messages = mode === "bridge" ? mergeConsecutiveUserMessages([...messages, note]) : [...messages, note];
         turn.sink.activity("Screenshot omitted because the complete request exceeded MAX_CONTEXT_CHARS; text results remain available.", "warning");
       }
     }

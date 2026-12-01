@@ -1497,6 +1497,10 @@ test("an oversized Cua screenshot is dropped to stay within MAX_CONTEXT_CHARS an
       if (count === 1) return screenshotCall();
       assert(!messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "image_url")),
         "the oversized screenshot must be dropped once it cannot fit the budget");
+      // The model was told the image is attached; the request says it is not (#517).
+      const last = messages.at(-1);
+      assert.equal(last.role, "user");
+      assert.match(JSON.stringify(last.content), /could not be attached: the request is at its size limit/);
       return final("described without the screenshot");
     });
     await agent.submit("Take a screenshot");
@@ -1527,6 +1531,28 @@ test("newConversation revokes previously issued Cua window handles", async () =>
     const stale = await runCuaOperation("click", { window: handle, x: 1, y: 1 });
     assert.match(stale.error, /expired window handle/);
     assert.equal(stale.not_executed, true);
+  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
+});
+
+test("each chat's Cua window handles are its own: another chat's list_windows does not expire them (#514)", async () => {
+  process.env.EDITH_TEST_CUA = "1";
+  installCuaTestDriver(fakeCuaDriver());
+  const { leaseComputerTools } = await import("../src/agent/computer-lease.js");
+  const { computerExecute } = await import("../src/computer.js");
+  const chatA = { closed: false, ui: {} }, chatB = { closed: false, ui: {} };
+  const toolsA = leaseComputerTools(chatA, { computer: computerExecute });
+  const toolsB = leaseComputerTools(chatB, { computer: computerExecute });
+  const call = (tools, operation, args) => tools.computer({ operation, arguments: args }, {});
+  try {
+    const handleA = (await call(toolsA, "list_windows", {})).data.windows[0].handle;
+    const handleB = (await call(toolsB, "list_windows", {})).data.windows[0].handle;
+    assert.equal((await call(toolsA, "click", { window: handleA, x: 1, y: 1 })).ok, true, "B's listing left A's handle valid");
+    assert.match((await call(toolsB, "click", { window: handleA, x: 1, y: 1 })).error, /expired window handle/, "a handle is only good in its own chat");
+    assert.match((await runCuaOperation("click", { window: handleB, x: 1, y: 1 })).error, /expired window handle/);
+    // Within one chat a new listing still replaces the old handles.
+    await call(toolsA, "list_windows", {});
+    assert.match((await call(toolsA, "click", { window: handleA, x: 1, y: 1 })).error, /expired window handle/);
+    assert.equal((await call(toolsB, "click", { window: handleB, x: 1, y: 1 })).ok, true);
   } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
 });
 
