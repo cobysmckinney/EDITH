@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -44,6 +45,48 @@ test("beta is cut from next, and stable is never rebuilt unsigned", () => {
   const otherwise = stable.indexOf("\n  else\n", served);
   assert.ok(served > 0 && otherwise > served && otherwise < stable.indexOf("run_tests"), "tests and upload run only when stable does not serve the commit yet");
   assert.ok(stable.indexOf("\n  fi\n", otherwise) < stable.indexOf("deploy_site"), "the website and the GitHub release follow either way");
+});
+
+// Runs the command's own `logged` and `verify_install` around stand-in steps.
+function runLogged(steps) {
+  const script = read("wingman-release");
+  const home = mkdtempSync(join(tmpdir(), "wingman-release-test-"));
+  const harness = [
+    "set -euo pipefail",
+    `STATE_DIR='${home}'; LOG_DIR=$STATE_DIR/logs; HISTORY=$STATE_DIR/history; CHECKOUT=$STATE_DIR; CONTENT_URL=; SITE_URL=`,
+    `export TMPDIR='${home}'`,
+    "say() { printf '%s\\n' \"$*\"; }; step() { say \"== $*\"; }; fail() { say \"$*\" >&2; exit 1; }",
+    "short() { echo abc; }; node() { say \"node $1\"; }",
+    `${body(script, "logged")}\n}`,
+    `${body(script, "verify_install")}\n}`,
+    steps,
+    "logged beta release",
+  ].join("\n");
+  try {
+    const result = spawnSync("bash", ["-c", harness], { encoding: "utf8" });
+    return { ...result, history: readFileSync(join(home, "history"), "utf8"), left: readdirSync(home).filter((name) => name.startsWith("wingman-verify.")) };
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test("a step that fails stops the release, and a release that worked says so", { skip: process.platform === "win32" }, () => {
+  const failed = runLogged("run_tests() { say testing; false; }\nrelease() { run_tests; say uploaded; }");
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stdout, /testing/);
+  assert.doesNotMatch(failed.stdout, /uploaded/, "nothing is uploaded after failed tests");
+  assert.match(failed.history, /beta\s+FAILED/);
+
+  const worked = runLogged("record() { say recorded; }\nrelease() { verify_install beta; record; }");
+  assert.equal(worked.status, 0, worked.stderr);
+  assert.match(worked.stdout, /node site\/public\/install\.mjs\nnode scripts\/verify-install\.js\nrecorded/);
+  assert.match(worked.history, /beta\s+ok/);
+  assert.deepEqual(worked.left, [], "the trial install is removed");
+
+  const notInstalled = runLogged("node() { return 3; }\nrecord() { say recorded; }\nrelease() { verify_install beta; record; }");
+  assert.equal(notInstalled.status, 3);
+  assert.doesNotMatch(notInstalled.stdout, /recorded/, "a release that does not install is not recorded");
+  assert.deepEqual(notInstalled.left, []);
 });
 
 test("the nightly beta runs at midnight Pacific as the service account", () => {

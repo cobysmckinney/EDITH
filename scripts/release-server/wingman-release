@@ -147,12 +147,15 @@ upload() {
 }
 
 verify_install() {
-  local channel=$1 site=${2:-} target
+  local channel=$1 site=${2:-} target status=0
   step "Install $channel from the live server and start it"
   target=$(mktemp -d "${TMPDIR:-/tmp}/wingman-verify.XXXXXX")
-  trap 'rm -rf "$target"' RETURN
+  # No RETURN trap: bash keeps one after the function and runs it again when
+  # the caller returns, where $target is unset.
   (cd "$CHECKOUT" && node site/public/install.mjs --dir "$target/copy" --channel "$channel" --base "$CONTENT_URL" \
-    && node scripts/verify-install.js --dir "$target/copy" --commit "$(short HEAD)" ${site:+--site "$SITE_URL"})
+    && node scripts/verify-install.js --dir "$target/copy" --commit "$(short HEAD)" ${site:+--site "$SITE_URL"}) || status=$?
+  rm -rf "$target"
+  return "$status"
 }
 
 deploy_site() {
@@ -281,8 +284,13 @@ logged() {
   exec 9>"$STATE_DIR/lock"
   flock -n 9 || fail "another release is running (see $LOG_DIR)."
   find "$LOG_DIR" -name '*.log' -mtime +60 -delete
-  local status=0
-  ("$@") 2>&1 | tee "$log" || status=$?
+  # The run gets a shell of its own with errexit on. Left of `||` bash ignores
+  # errexit, and a failed step (the tests) would not stop the release.
+  local status
+  set +e
+  (set -e; "$@") 2>&1 | tee "$log"
+  status=${PIPESTATUS[0]}
+  set -e
   printf '%s  %-8s %s  %s\n' "$(date '+%F %T')" "$name" "$([ $status -eq 0 ] && echo ok || echo FAILED)" "$log" >> "$HISTORY"
   [ $status -eq 0 ] || { printf '\nwingman-release %s FAILED; log: %s\n' "$name" "$log" >&2; exit $status; }
 }
