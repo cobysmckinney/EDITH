@@ -234,3 +234,28 @@ test('in an installed copy, install-edith.sh --remove runs node src/main.js unin
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'started.json'), 'utf8')).args, ['uninstall']);
 });
+
+// #523: setup checks the runtime through the launcher's check mode, which
+// runs in the active release. #569: the copied-file mark is cleared only
+// outside node_modules, versions and .git, and not at all when nested.
+test('setup checks the runtime through src/main.js check and clears the copied-file mark only where it matters', { skip: process.platform !== 'win32' }, (t) => {
+  const root = fakeInstalledCopy(t);
+  const marked = (path) => existsSync(`${path}:Zone.Identifier`);
+  const mark = (path) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, 'x\n'); writeFileSync(`${path}:Zone.Identifier`, '[ZoneTransfer]\r\nZoneId=3\r\n'); };
+  const own = join(root, 'src', 'helper.ps1'), release = join(root, 'versions', '9.9.9', 'helper.ps1'), dependency = join(root, 'node_modules', 'dep', 'index.js');
+  for (const path of [own, release, dependency]) mark(path);
+  if (!marked(own)) return t.skip('this file system has no alternate data streams');
+  const shortcuts = join(root, 'shortcuts');
+  const setup = (env = {}) => spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
+    '-Node', process.execPath, '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root, env: { ...process.env, ...env } });
+  const result = setup();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'started.json'), 'utf8')).args, ['check', '--every-percent']);
+  assert.equal(marked(own), false, "Wingman's own files are unblocked");
+  assert.equal(marked(release), true, 'versions is not walked');
+  assert.equal(marked(dependency), true, 'node_modules is not walked');
+  mark(own);
+  const nested = setup({ EDITH_SETUP_NESTED: '1' });
+  assert.equal(nested.status, 0, nested.stdout + nested.stderr);
+  assert.equal(marked(own), true, 'files install.mjs wrote carry no mark, so a nested run skips the step');
+});
