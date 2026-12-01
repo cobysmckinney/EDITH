@@ -92,6 +92,16 @@ const ESCAPE = { powershell: "`", bash: "\\", cmd: "^" };
 // command given a here-document or here-string has inputs: [{ text, quoted }].
 // A token that holds a bracketed body also has bodies: the text between the
 // brackets, so an argument written as @('/c', 'del x') can still be read.
+// Every token has start and end: where it is written in text, and every
+// command has redirectSpans, the same for its redirect targets (for the
+// readers that look at how a word was written, src/read-only-commands.js).
+// A token after "<" has source: true (a file the command reads), digits
+// right before ">" or "<" have descriptor: true (2>file names stream 2).
+// A command after a single "&" (PowerShell's call operator) has called: true.
+//
+// This is the one shell tokenizer: the read-only check (readBashCommands)
+// and the files an approval rule pins (src/command-scripts.js) read its
+// output, so a fix here reaches all three.
 //
 // Text that is data is skipped as data: the body of a bash here-document, a
 // PowerShell here-string, a $'…' string. Scanned as code, one apostrophe in
@@ -117,12 +127,19 @@ export function scanCommands(text, shell = defaultShell()) {
   };
   const scanSubstitutions = (body) => { for (const inner of substitutions(body, shell)) scanInner(inner); };
   const frame = () => frames[frames.length - 1];
-  const endToken = () => {
+  const endToken = (descriptor = false) => {
     const f = frame();
     if (f.started) {
-      if (f.redirectNext) { f.redirects.push(f.tok); f.redirectNext = false; }
+      if (f.redirectNext) { f.redirects.push(f.tok); f.redirectSpans.push({ start: f.tokStart, end: i }); f.redirectNext = false; }
       else if (f.inputNext) { f.inputs.push({ text: f.tok, quoted: f.quoted }); f.inputNext = false; }
-      else f.tokens.push(f.bodies.length ? { value: f.tok, quoted: f.quoted, bodies: f.bodies } : { value: f.tok, quoted: f.quoted });
+      else {
+        const token = f.bodies.length ? { value: f.tok, quoted: f.quoted, bodies: f.bodies } : { value: f.tok, quoted: f.quoted };
+        Object.defineProperties(token, { start: { value: f.tokStart }, end: { value: i } });
+        if (f.sourceNext) Object.defineProperty(token, "source", { value: true });
+        if (descriptor) Object.defineProperty(token, "descriptor", { value: true });
+        f.tokens.push(token);
+      }
+      f.sourceNext = false;
     }
     f.tok = ""; f.started = false; f.quoted = false; f.bodies = [];
   };
@@ -133,13 +150,15 @@ export function scanCommands(text, shell = defaultShell()) {
     const f = frame();
     if (f.tokens.length || f.redirects.length || f.inputs.length) {
       const command = { tokens: f.tokens, redirects: f.redirects };
+      Object.defineProperty(command, "redirectSpans", { value: f.redirectSpans });
       if (f.inputs.length) command.inputs = f.inputs;
+      if (f.called) Object.defineProperty(command, "called", { value: true });
       if (f.pipeline) linkPipeline(command, "upstream", f.pipeline);
       if (f.blockInput) linkPipeline(command, "blockInput", f.blockInput);
       out.push(command);
       f.pipeline = piped ? { command, previous: f.pipeline, length: (f.pipeline?.length ?? 0) + 1 } : null;
     } else if (!keepPipeline) f.pipeline = null;
-    f.tokens = []; f.redirects = []; f.inputs = []; f.redirectNext = false; f.inputNext = false;
+    f.tokens = []; f.redirects = []; f.redirectSpans = []; f.inputs = []; f.redirectNext = false; f.inputNext = false; f.sourceNext = false; f.called = false;
   };
   // The enclosing token stays open, so "$(...)" remains one token. Inside the
   // block of a piped command ("... | ForEach-Object { ... }") the pipeline is
@@ -161,6 +180,7 @@ export function scanCommands(text, shell = defaultShell()) {
     const c = text[i];
     const next = text[i + 1];
     const f = frame();
+    if (!f.started) f.tokStart = i;
     if (quote === "'") {
       if (c === "'" && shell === "powershell" && next === "'") { f.tok += "'"; i += 2; continue; }
       if (c === "'") quote = null; else f.tok += c;
@@ -168,7 +188,9 @@ export function scanCommands(text, shell = defaultShell()) {
     }
     if (quote === '"') {
       if (shell === "bash" && c === "\\" && (next === "\n" || next === "\r")) { i += lineBreakLength(text, i + 1) + 1; continue; }
-      if (shell !== "cmd" && c === escape && next !== undefined) { f.tok += next; i += 2; continue; }
+      // bash: a backslash in double quotes escapes only $ ` " \ (and a line
+      // break, above); before anything else it is kept.
+      if (shell !== "cmd" && c === escape && next !== undefined && (shell !== "bash" || '$`"\\'.includes(next))) { f.tok += next; i += 2; continue; }
       if (c === '"' && shell === "powershell" && next === '"') { f.tok += '"'; i += 2; continue; }
       if (c === '"') { quote = null; i++; continue; }
       // $( ) inside double quotes still runs: scan its body as a command.
@@ -245,13 +267,28 @@ export function scanCommands(text, shell = defaultShell()) {
       continue;
     }
     if (c === "\n" || c === "\r") { endCommand(false, true); i++; continue; }
-    if (c === ";" || c === "&") { endCommand(); i++; continue; }
+    if (c === ";" || c === "&") {
+      endCommand();
+      // A single "&" before a command: PowerShell's call operator.
+      frame().called = c === "&" && next !== "&" && text[i - 1] !== "&";
+      i++; continue;
+    }
     if (c === ">" || (c === "<" && next !== "(")) {
-      endToken();
+      endToken(f.started && !f.quoted && /^\d+$/.test(f.tok));
       i++;
       if (text[i] === ">") i++;
-      if (text[i] === "&") { i++; while (/\d/.test(text[i] ?? "")) i++; continue; }
+      if (text[i] === "&") {
+        i++;
+        let end = i;
+        while (/\d/.test(text[end] ?? "")) end++;
+        if (end === i && text[end] === "-") end++;
+        // 2>&1 and >&- name a stream. In bash a longer word after >& is one
+        // word, a file to write ("2>&1#;rm x" is not a comment): read it as
+        // a redirect target. PowerShell ends the operator at the digits.
+        if (shell !== "bash" || end >= text.length || /[\s;|&<>()]/.test(text[end])) { i = end; continue; }
+      }
       frame().redirectNext = c === ">";
+      frame().sourceNext = c === "<";
       continue;
     }
     if (c === "$" && next === "{" && shell !== "cmd") {
@@ -292,7 +329,7 @@ function pipelineCommands(link) {
 
 function newFrame(closer) {
   return { closer, tokens: [], redirects: [], tok: "", started: false, quoted: false, redirectNext: false, pipeline: null, blockInput: null,
-    inputs: [], inputNext: false, bodies: [], start: 0 };
+    inputs: [], inputNext: false, bodies: [], start: 0, tokStart: 0, redirectSpans: [], sourceNext: false, called: false };
 }
 
 // 2 for a CRLF at text[index], otherwise 1.
@@ -1373,18 +1410,41 @@ function classifyInto(text, ctx, depth, add) {
   }
 }
 
+// Two findings are the same when their category and label are.
+const findingKey = (finding) => `${finding.category}\0${finding.label}`;
+
+// Adds to target each finding whose category and label it does not have yet,
+// with prefix before its reason, and returns target. Every place that unions
+// findings (the parser's with the text classifier's, a script's, a remote
+// host's shells) goes through this.
+export function mergeFindings(target, findings = [], prefix = "") {
+  const seen = new Set(target.map(findingKey));
+  for (const finding of findings ?? []) {
+    const key = findingKey(finding);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    target.push(prefix ? { ...finding, reason: `${prefix}${finding.reason}` } : finding);
+  }
+  return target;
+}
+
+// add(category, label, reason) for a classifier building its findings.
+function findingAdder(findings) {
+  const seen = new Set(findings.map(findingKey));
+  return (category, label, reason) => {
+    const finding = { category, label, reason };
+    if (seen.has(findingKey(finding))) return;
+    seen.add(findingKey(finding));
+    findings.push(finding);
+  };
+}
+
 export function classifyCommand(command, { shell = defaultShell(), cwd, workspace } = {}) {
   const findings = [];
   if (typeof command !== "string" || !command.trim()) return { risky: false, findings };
   const text = command.length > MAX_COMMAND_CHARS ? command.slice(0, MAX_COMMAND_CHARS) : command;
   const root = workspace || workspaceDirectory();
-  const seen = new Set();
-  const add = (category, label, reason) => {
-    const key = `${category}\0${label}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    findings.push({ category, label, reason });
-  };
+  const add = findingAdder(findings);
   classifyInto(text, { shell, cwd: cwd || root, workspace: root }, 0, add);
   if (text.length < command.length) {
     add("remote_code", UNREAD_LABEL, `only the first ${MAX_COMMAND_CHARS.toLocaleString("en-US")} characters of this command were checked`);
@@ -1443,13 +1503,7 @@ export function classifyParsedCommands(parsed, { cwd, workspace } = {}) {
   if (!parsed || typeof parsed !== "object") return { risky: false, findings };
   const root = workspace || workspaceDirectory();
   const ctx = { shell: "powershell", cwd: cwd || root, workspace: root };
-  const seen = new Set();
-  const add = (category, label, reason) => {
-    const key = `${category}\0${label}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    findings.push({ category, label, reason });
-  };
+  const add = findingAdder(findings);
   let location = ctx.cwd;
   for (const command of parsed.commands ?? []) {
     const tokens = parsedCommandTokens(command);
@@ -1475,9 +1529,4 @@ export function classifyParsedCommands(parsed, { cwd, workspace } = {}) {
 // One line per finding, for approval prompts and error results.
 export function describeRisk(findings = []) {
   return findings.map((finding) => `${finding.label} — ${finding.reason}`);
-}
-
-export function riskSummary(findings = []) {
-  if (!findings.length) return "";
-  return `⚠ Risky command: ${describeRisk(findings).join("; ")}`;
 }

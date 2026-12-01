@@ -1,9 +1,8 @@
 import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { workspaceDirectory } from "./workspace.js";
+import { shellFolder } from "./paths.js";
 import { createOutputSpool } from "./output-files.js";
 import { stopChildTree } from "./process-tree.js";
 import { shellEnvironment } from "./shell-environment.js";
@@ -123,13 +122,7 @@ export function resolveShellCwd(value) {
     throw new Error("run_shell cwd must not contain null characters.");
   }
 
-  let target = value.trim();
-  if (target === "~") target = homedir();
-  else if (target.startsWith("~/") || target.startsWith("~\\")) {
-    target = join(homedir(), target.slice(2));
-  }
-
-  const resolved = isAbsolute(target) ? target : resolvePath(fallback, target);
+  const resolved = shellFolder(value.trim(), fallback);
 
   if (!existsSync(resolved)) {
     throw new Error(`run_shell cwd does not exist: ${resolved}`);

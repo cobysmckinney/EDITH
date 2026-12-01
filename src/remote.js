@@ -18,7 +18,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
+import { classifyCommand, classifyParsedCommands, mergeFindings } from "./command-safety.js";
 import { parsePowerShell, formatParseErrors } from "./script-check.js";
 import { readOnlyCommandProblem, parsedReadOnlyProblem, bashReadOnlyProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
 import { encodePowerShellCommand, validateShellCommand } from "./shell.js";
@@ -55,15 +55,6 @@ export function normalizeParallel(value) {
 
 export function remoteShell(host) {
   return host.transport === "ssh" && host.os === "linux" ? "bash" : "powershell";
-}
-
-function mergeFindings(target, findings) {
-  const seen = new Set(target.map((finding) => `${finding.category}\0${finding.label}`));
-  for (const finding of findings ?? []) {
-    const key = `${finding.category}\0${finding.label}`;
-    if (!seen.has(key)) { seen.add(key); target.push(finding); }
-  }
-  return target;
 }
 
 const names = (hosts) => hosts.map((host) => host.name).join(", ");
