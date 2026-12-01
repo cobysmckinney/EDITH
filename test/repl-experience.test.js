@@ -6,7 +6,8 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createReplUI, editorCommand, editorSpawn } from "../src/repl.js";
+import { createReplUI } from "../src/repl.js";
+import { editorCommand, editorSpawn } from "../src/terminal-ui-shared.js";
 import { completeCommand, compactLine, describeTool, COMMAND_DETAILS } from "../src/repl-style.js";
 import { readBuiltInSkills, skillsForTask, skillsForConversation } from "../src/built-in-skills.js";
 import { buildSkillsPromptContext } from "../src/extensions.js";
@@ -37,7 +38,7 @@ test("quiet mode retains diagnostic detail without routine tool or reasoning hea
     t.ui.toolFinished({ name: "read_file", args: { filename: "fixture.txt" } }, { content: "a" });
     t.ui.endRun();
     assert.doesNotMatch(t.text(), /fixture.txt|THINKING|private reasoning/);
-    assert.match(t.text(), /Finished.*1 actions/);
+    assert.match(t.text(), /Finished.*1 action\b/);
     t.ui.toggleActivity();
     assert.match(t.text(), /read_file fixture.txt/);
     t.ui.toggleCollapsed();
