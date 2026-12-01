@@ -59,7 +59,10 @@ export function installRequestBuilder(ctx) {
       "Approval mode": ctx.modeNote(tunables) ?? "",
       ...(ctx.resumeNotice ? { "Resumed history": ctx.resumeNotice } : {}) };
     categories.Memory = "Saved memories about the user (read one with memory_search):\n" + memory.index;
-    Object.assign(categories, featureContextCategories());
+    // Feature blocks (schedules, hosts) are read once per turn, like guidance:
+    // not every round, and another chat's change does not alter the prefix
+    // mid-turn (#532).
+    Object.assign(categories, turn.featureContext ??= featureContextCategories());
     const notes = volatileNotes(turn);
     if (memory.changes) notes.push(`\n${memory.changes}`);
     const turnState = { now: new Date(), plan: ctx.plan, taskNotes: ctx.taskNotes, activeSkills: [...activeSkills], currentImages: turn.currentImages,
