@@ -185,7 +185,7 @@ test("the working-chat limit is enforced and global settings wait for every chat
   const second = await newChat(manager);
   const third = await newChat(manager);
   const runs = [manager.submit(first, "hold one").done, manager.submit(second, "hold two").done];
-  await until(() => manager.workingCount() === 2, "two working");
+  await until(() => manager.list().working === 2, "two working");
   assert.throws(() => manager.submit(third, "one more"), /2 chats are already working.*Settings, General changes the limit/);
   // The question asked on close names the chats with a task, by title only.
   assert.deepEqual(manager.runningTasks().map(({ id, waiting }) => [id, waiting]), [[first, false], [second, false]]);
@@ -513,7 +513,7 @@ test("the working-chat limit is read when a message is sent and after a settings
   let reads = 0, limit = 1;
   const { manager, first } = await managerWith(async () => final("ok"), { maxWorking: () => { reads++; return limit; } });
   const atStart = reads;
-  manager.list(); manager.emitStatus(true); manager.rename(first, "Renamed"); manager.activate(first);
+  manager.list(); manager.rename(first, "Renamed"); manager.activate(first);
   assert.equal(reads, atStart, "status views reuse the value read last");
   await manager.submit(first, "hello").done;
   assert.equal(reads, atStart + 1, "sending reads it once; the run's own status events do not");

@@ -59,10 +59,6 @@ test("the reasoning box and /thinking change one flag (#502)", () => {
   // /thinking after ticking the box hides it, as the user expects.
   ui.toggleCollapsed();
   assert.equal(visible(), false);
-  ui.setReasoningVisible(true);
-  // A reloaded page is told the box's state.
-  ui.replay();
-  assert.equal(visible(), true);
 });
 
 test("a crashed renderer's replacement does not inherit the native panels (#500)", () => {

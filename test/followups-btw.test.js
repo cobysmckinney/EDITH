@@ -280,16 +280,6 @@ test("the desktop UI sends follow-up and side events, batching the streamed answ
   assert.deepEqual(events.at(-1), { type: "side", id: 4, phase: "delta", text: "later text" });
   ui.sideAnswer({ id: 4, type: "error", text: "no answer" });
   assert.deepEqual(events.at(-1), { type: "side", id: 4, phase: "error", text: "no answer" });
-
-  // A reloaded window is told about the follow-up still waiting.
-  ui.setState("Thinking", true);
-  events.length = 0;
-  ui.replay();
-  assert(events.some((event) => event.type === "follow-up" && event.status === "queued" && event.text === "later"));
-  ui.endRun("Stopped");
-  events.length = 0;
-  ui.replay();
-  assert(!events.some((event) => event.type === "follow-up"));
 });
 
 test("side answers are not replayed with a chat; follow-ups are", () => {

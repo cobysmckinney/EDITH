@@ -1,6 +1,6 @@
 // The chat manager's parts outside src/desktop/chats.js (#264): the replay
 // buffer and open-chat list store, bot run reports, the background handoff,
-// the session rules main.js's handlers call (resumeInto, saveConversation,
+// the session rules main.js's handlers call (resumeInto,
 // deleteConversation) and the provider rules (providers-controller.js).
 // No Electron: fakes, or real agents with mock model replies in an isolated home.
 import test, { after } from "node:test";
@@ -159,8 +159,10 @@ test("Save, Resume and Delete keep their rules in the chat manager", async () =>
   const { manager, first, changes } = await managerWithSessions();
   await manager.submit(first, "remember the blue folder").done;
   const before = changes();
-  const savedId = await manager.saveConversation(first);
-  assert.ok(conversations.all().some((item) => item.id === savedId), "the new save is listed");
+  const listed = new Set(conversations.all().map((item) => item.id));
+  await manager.command(first, "/save", { housekeeping: true });
+  const savedId = conversations.all().find((item) => !listed.has(item.id))?.id;
+  assert.ok(savedId, "the new save is listed");
   assert.ok(changes() > before, "History hears of it");
 
   // Resuming a session another chat shows activates that chat instead.

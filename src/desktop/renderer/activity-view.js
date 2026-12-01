@@ -10,7 +10,7 @@ export function activityEntry(id, event, now) {
     at: Number.isFinite(event?.at) ? event.at : now };
 }
 
-export const isProblem = entry => entry.level === 'warning' || entry.level === 'error';
+const isProblem = entry => entry.level === 'warning' || entry.level === 'error';
 
 // The log as the drawer shows it, newest first. `lines` is the list (only
 // problems when filter is 'problems'), `details` the lines folded away, and

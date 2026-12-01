@@ -10,13 +10,13 @@ import { CustomToolsSettings } from './CustomToolsSettings.jsx';
 import { DataTransferSettings } from './DataTransferSettings.jsx';
 import { LEARNING_MODE_LABELS } from './learning-view.js';
 import { SETTINGS_TABS } from './settings-tabs.js';
+import { byteLabel } from './text-format.js';
 
 const api = window.edith;
 
 // One tab per area (./settings-tabs.js); only the chosen one is shown. Every
 // change saves as it is made: toggles and choices at once, typed values when
 // the field is left.
-export { SETTINGS_TABS };
 
 function SettingsTabs({ tab, onTab }) {
   const select = id => () => onTab(id);
@@ -284,10 +284,6 @@ function Storage({ onError }) {
   </SettingsGroup>;
 }
 
-const megabytes = bytes => (bytes >= 1_000_000_000
-  ? `${(bytes / 1_000_000_000).toLocaleString(undefined, { maximumFractionDigits: 1 })} GB`
-  : `${(bytes / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: bytes < 10_000_000 ? 1 : 0 })} MB`);
-
 // History's budget: what it holds and the limits past which the oldest
 // conversations that are not kept are removed.
 function HistoryBudget() {
@@ -295,7 +291,7 @@ function HistoryBudget() {
   if (!data) return null;
   const { conversations, kept, bytes, limits } = data;
   return <p id="history-budget" className="settings-empty">
-    History: {conversations.toLocaleString()} of {limits.conversations.toLocaleString()} conversations ({kept.toLocaleString()} kept), {megabytes(bytes)} of {megabytes(limits.bytes)}.
+    History: {conversations.toLocaleString()} of {limits.conversations.toLocaleString()} conversations ({kept.toLocaleString()} kept), {byteLabel(bytes)} of {byteLabel(limits.bytes)}.
     {' '}Every conversation stays until you delete it; past either limit the oldest that are not kept are removed. Kept ones never are.
   </p>;
 }
@@ -307,7 +303,7 @@ function SaveStatus({ saving, error, saved }) {
   </p>;
 }
 
-export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, saving, error, onError }) {
+export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, updateStatus, onUpdateStatus, saving, error, onError }) {
   const [values, setValues] = useState(null);
   const [saved, setSaved] = useState(false);
   const initialRef = useRef(initial);
@@ -340,7 +336,7 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, 
         {id === 'subagents' && <SubagentsSettings providers={providers} onError={onError} />}
         {id === 'connections' && <ConnectionsSettings onError={onError} />}
         {id === 'permissions' && <Permissions onError={onError} />}
-        {id === 'system' && <><Storage onError={onError} /><DataTransferSettings onError={onError} /><CustomToolsSettings onError={onError} /><UpdatesSettings onError={onError} onStartTour={onStartTour} /></>}
+        {id === 'system' && <><Storage onError={onError} /><DataTransferSettings onError={onError} /><CustomToolsSettings onError={onError} /><UpdatesSettings status={updateStatus} onStatus={onUpdateStatus} onError={onError} onStartTour={onStartTour} /></>}
         {['general', 'models', 'web'].includes(id) && (!settingsReady ? <p className="page-note">Loading settings…</p> : <>
           {id === 'general' && <GeneralSettings values={values} commit={commit} onEditGuidance={onEditGuidance} />}
           {id === 'models' && <ContextSettings values={values} saved={initial} commit={commit} />}
