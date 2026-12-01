@@ -108,6 +108,21 @@ test('the channel release reads every file from git archive, long paths and CRLF
   assert.equal(typeof releaseNotes, 'function');
 });
 
+// #539: the same commit gives the same release bytes and renderer build from
+// any clone: LF everywhere (even with core.autocrlf=true), CRLF only where a
+// Windows script needs it.
+test("a release does not depend on the clone's line endings", () => {
+  const archived = (autocrlf) => readTar(execFileSync('git', ['-c', `core.autocrlf=${autocrlf}`, 'archive', '--format=tar', 'HEAD',
+    'src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js', 'scripts/install-edith.ps1'], { maxBuffer: 100_000_000 }));
+  const crlf = archived('true'), lf = archived('false');
+  for (const path of ['src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js']) {
+    assert.ok(!crlf.get(path).includes(13), `${path} is LF in a CRLF clone's archive`);
+    assert.ok(crlf.get(path).equals(lf.get(path)), path);
+  }
+  assert.match(crlf.get('scripts/install-edith.ps1').toString(), /^<#\r\n/);
+  assert.match(readFileSync(new URL('../.gitattributes', import.meta.url), 'utf8'), /^\* text=auto eol=lf\r?$/m);
+});
+
 // Installed copies never run the tests, and network filters refuse to deliver
 // the ones that quote malicious commands (test/command-safety.test.js).
 test('a release holds every tracked file except the tests', () => {
