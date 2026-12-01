@@ -574,8 +574,11 @@ try {
     await until("document.querySelector('.browser-dialog .browser-dialog-message')?.textContent === 'Delete order 1042?'");
     assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-alert')?.textContent"), '!');
     assert.equal((await browserState()).tabs[0].dialog.type, 'confirm');
-    await until("document.activeElement?.closest('.browser-dialog') !== null && document.activeElement?.textContent === 'OK'");
+    // The message box had focus, so it keeps it: no key meant for it answers the page (#463).
+    assert.equal(await js("document.activeElement?.id"), 'input', 'a page dialog does not take focus from a field');
     await shot('browser-dialog');
+    // OK accepts nothing for a moment after the question appears.
+    await until("document.querySelector('.browser-dialog button[type=submit]')?.getAttribute('aria-disabled') === 'false'");
     await js("document.querySelector('.browser-dialog button[type=submit]').click()");
     await until("!document.querySelector('.browser-dialog')");
     for (let i = 0; i < 80 && await page.executeJavaScript("document.getElementById('out').textContent") !== 'Deleted'; i++) await new Promise(resolve => setTimeout(resolve, 25));
@@ -608,6 +611,7 @@ try {
     assert.equal(fromSite.answers.length, 0, 'a refused choice answers nothing');
     await shot('browser-certificate');
     await js("document.querySelectorAll('.browser-certificate input[type=radio]')[1].click()");
+    await until("document.querySelector('.browser-certificate button[type=submit]')?.getAttribute('aria-disabled') === 'false'");
     await js("document.querySelector('.browser-certificate button[type=submit]').click()");
     await until("!document.querySelector('.browser-certificate')");
     assert.deepEqual(fromSite.answers, [[cardCertificates[1]]], 'the site gets the certificate the user chose');
