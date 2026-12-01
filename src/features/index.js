@@ -64,8 +64,8 @@
 //                undefined: the workspace, as for every other tool. null: the
 //                tool has a current directory but it is not known; relative
 //                paths then count as outside the workspace.
-//   context():   optional { title, text } block for the model context, rebuilt
-//                every request (empty text is left out)
+//   context():   optional { title, text } block for the model context, read
+//                once per turn (empty text is left out)
 //   guidance:    one line for the model's WORKFLOW FOCUS list, optional
 //   group:       { id, title, summary }, optional. Puts the feature's tools in an
 //                on-demand tool group (src/toolsets.js): requests leave them
@@ -482,6 +482,11 @@ export function pickFeatureSessionFields(saved = {}) {
   const fields = {};
   for (const { session } of sessionFeatures()) fields[session.field] = saved[session.field];
   return fields;
+}
+
+// The session fields featureSessionKeepKey reads: a listing carries them.
+export function featureSessionKeepFields() {
+  return sessionFeatures().filter(({ session }) => typeof session.keepNewest === "function").map(({ session }) => session.field);
 }
 
 // A key for a saved session whose newest recovery record must be kept (see
