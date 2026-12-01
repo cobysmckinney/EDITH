@@ -70,7 +70,9 @@ test("Always allow states its scope for each kind of rule, and the rule carries 
 
   const script = join(workspace, "build.ps1");
   writeFileSync(script, "Write-Output build");
-  assert.match(offer({ name: "run_shell", args: { command: ".\\build.ps1" } }).scope, /when it runs in .* and the script file it runs is unchanged$/);
+  // Written the way run_shell's shell reads it: bash takes ".\build.ps1" as ".build.ps1".
+  const runScript = process.platform === "win32" ? ".\\build.ps1" : "./build.ps1";
+  assert.match(offer({ name: "run_shell", args: { command: runScript } }).scope, /when it runs in .* and the script file it runs is unchanged$/);
   rmSync(script);
 
   assert.equal(offer({ name: "run_remote", args: { hosts: ["web01"], command: "Get-Date" } }).scope, "this exact command, on any host");
