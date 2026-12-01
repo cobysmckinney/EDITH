@@ -5,7 +5,9 @@ import { PassThrough, Writable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCodexClient, createCodexSession, codexModels, codexReply } from '../src/model-runtimes/codex.js';
-import { claudeExecutable, claudeReply } from '../src/model-runtimes/claude.js';
+import { claudeExecutable, claudeReply, claudeEffort } from '../src/model-runtimes/claude.js';
+import { REASONING_EFFORTS } from '../src/constants.js';
+import { SETTINGS } from '../src/settings-registry.js';
 import { warmExecutable } from '../src/model-runtimes/executable.js';
 import { runtimeInput, runtimeEnvironment, runtimeKind } from '../src/model-runtimes/common.js';
 import { createRuntimeSessions } from '../src/model-runtimes/index.js';
@@ -332,4 +334,17 @@ test('Codex session replaces a process that sent malformed output', async () => 
   assert.equal(mock.spawned, 2);
   assert(first.killed);
   session.close();
+});
+
+test('every reasoning effort the setting accepts runs on Claude Code; minimal runs as low', async () => {
+  const accepted = SETTINGS.find(setting => setting.key === 'REASONING_EFFORT').values;
+  assert.deepEqual(accepted, REASONING_EFFORTS);
+  for (const effort of accepted) assert.ok(['low', 'medium', 'high'].includes(claudeEffort(effort)), effort);
+  assert.equal(claudeEffort('minimal'), 'low');
+  assert.equal(claudeEffort(null), null);
+  assert.throws(() => claudeEffort('max'), /Choose minimal, low, medium, high\./);
+  const efforts = [];
+  const mock = fakeClaude([delta('Done'), success('Done')], ({ options }) => efforts.push(options.effort));
+  await claudeReply(input, { ...options(), tuning: { reasoningEffort: 'minimal' } }, mock);
+  assert.deepEqual(efforts, ['low']);
 });
