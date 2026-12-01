@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { ensureElectronArchive } from '../scripts/bundle.js';
-import { modulesFileName, readTar, releaseFiles, releaseNotes, uploadArgs } from '../scripts/release-ftp.js';
+import { modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, uploadArgs } from '../scripts/release-ftp.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -127,6 +127,16 @@ test('the dependencies archive is named by its content', () => {
   assert.equal(name, `${'f'.repeat(64)}-win32-x64-${'a'.repeat(16)}.zip`);
   assert.notEqual(name, modulesFileName(build, 'b'.repeat(64)));
   assert.match(`modules/${name}`, /^modules\/[A-Za-z0-9._-]{1,160}\.zip$/, 'a name installers and the updater accept');
+});
+
+// The release server is Linux and builds the Windows dependencies with npm's
+// platform selection; the publishing computer's own platform installs as before.
+test('dependencies are built for the platforms asked for', () => {
+  assert.deepEqual(parsePlatforms('win32-x64, linux-x64,win32-x64'), ['win32-x64', 'linux-x64']);
+  assert.deepEqual(parsePlatforms(undefined), [`${process.platform}-${process.arch}`]);
+  for (const bad of ['', 'windows-x64', 'win32-ia32', 'win32-x64;rm']) assert.throws(() => parsePlatforms(bad), /--platform/);
+  assert.deepEqual(npmCiArgs('win32-x64', 'win32-x64'), ['ci', '--omit=dev', '--no-audit', '--no-fund']);
+  assert.deepEqual(npmCiArgs('win32-x64', 'linux-x64'), ['ci', '--omit=dev', '--no-audit', '--no-fund', '--os=win32', '--cpu=x64']);
 });
 
 test('release uploads require TLS and never put the password on the command line', () => {

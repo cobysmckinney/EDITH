@@ -1,12 +1,16 @@
 name: Publish
 
+# The fallback for the release server (scripts/release-server/wingman-release),
+# which normally publishes releases, runs the nightly beta and creates the
+# tags. This workflow runs only by hand, so it never publishes a release the
+# server already published (tags the server creates do not start it).
 # Publishes signed releases to https://agent.ascii.computer/content/
 # (scripts/release-ftp.js) and records each one as a GitHub release.
-#   stable: push a tag v<version> (it must match package.json's version and
-#           be on master).
-#   beta:   cut nightly from master at midnight Pacific, when master has
-#           changed since the last release. A pushed nightly-* tag, or running
-#           this workflow by hand, publishes beta too.
+#   gh workflow run publish.yml                 beta: cut nightly-YYYYMMDD from
+#                                               master, unless it is released
+#   gh workflow run publish.yml -f tag=v6.2.0   stable: an existing tag v<version>
+#                                               on master, matching package.json
+#   gh workflow run publish.yml -f tag=nightly-20261201   beta: an existing tag
 # Secrets live in the "release" environment: EDITH_RELEASE_KEY_PEM (the
 # Ed25519 private key), EDITH_FTP_PASSWORD; variable EDITH_FTP_USER.
 # Releases are built on Windows, so the dependencies archive in the manifest
@@ -18,12 +22,12 @@ name: Publish
 # GitHub release is recorded only when both succeed. A failed check does not
 # take the uploaded manifest back: it is live, and the fix is a new release.
 on:
-  push:
-    tags: ['v*', 'nightly-*']
-  schedule:
-    - cron: '0 0 * * *'
-      timezone: America/Los_Angeles
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'An existing v<version> (stable) or nightly-* (beta) tag; empty cuts a nightly from master'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -36,7 +40,7 @@ concurrency:
 jobs:
   cut-nightly:
     name: Cut nightly
-    if: github.event_name != 'push'
+    if: inputs.tag == ''
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.cut.outputs.tag }}
@@ -61,11 +65,11 @@ jobs:
           echo "Cutting $tag from $(git rev-parse --short HEAD)"
 
   publish:
-    name: Publish ${{ startsWith(github.ref_name, 'v') && github.event_name == 'push' && 'stable' || 'beta' }}
+    name: Publish ${{ startsWith(inputs.tag, 'v') && 'stable' || 'beta' }}
     needs: cut-nightly
     if: >-
       !cancelled() && (
-        (github.event_name == 'push' && needs.cut-nightly.result == 'skipped') ||
+        (inputs.tag != '' && needs.cut-nightly.result == 'skipped') ||
         (needs.cut-nightly.result == 'success' && needs.cut-nightly.outputs.tag != ''))
     runs-on: windows-latest
     timeout-minutes: 60
@@ -78,9 +82,9 @@ jobs:
       run:
         shell: bash
     env:
-      TAG: ${{ github.event_name == 'push' && github.ref_name || needs.cut-nightly.outputs.tag }}
-      SHA: ${{ github.event_name == 'push' && github.sha || needs.cut-nightly.outputs.sha }}
-      CHANNEL: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'v') && 'stable' || 'beta' }}
+      TAG: ${{ inputs.tag != '' && inputs.tag || needs.cut-nightly.outputs.tag }}
+      SHA: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || needs.cut-nightly.outputs.sha }}
+      CHANNEL: ${{ startsWith(inputs.tag, 'v') && 'stable' || 'beta' }}
       CONTENT_URL: https://agent.ascii.computer/content/
       UPLOAD_URL: ftp://agent.ascii.computer:2121/content/
       SITE_URL: https://agent.ascii.computer/

@@ -38,7 +38,7 @@ The manual is `README.md` and `docs/*.md`. The desktop Help page and the termina
 
 ## Releases
 
-Releases are distributed from https://agent.ascii.computer/content/, one tree for both channels. This section covers how a release is built. For the step-by-step deploy (the host, publishing from GitHub Actions or by hand, checking a release, and deploying the site), see [site/README.md](../site/README.md#publishing-a-release).
+Releases are distributed from https://agent.ascii.computer/content/, one tree for both channels. This section covers how a release is built. Releases are published by the release server's `wingman-release` command (`scripts/release-server/`). For the step-by-step deploy (the host, the release server, the GitHub Actions and by-hand fallbacks, checking a release, and deploying the site), see [site/README.md](../site/README.md#publishing-a-release).
 
 ### Versions
 
@@ -51,10 +51,10 @@ Move `package.json` and `package-lock.json` together: `npm version --no-git-tag-
 ### Publishing
 
 ```
-npm run release:ftp [-- --channel stable|beta] [-- --upload ftp://agent.ascii.computer:2121/content/]
+npm run release:ftp [-- --channel stable|beta] [-- --platform win32-x64] [-- --upload ftp://agent.ascii.computer:2121/content/]
 ```
 
-builds `release/ftp/edith/` from the last commit (run it on Windows: the manifest's prebuilt dependencies are for the publishing computer's platform). `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD` set) sends, over FTPS only (`curl --ssl-reqd`), only the files the published manifests do not already list, manifests last. It refuses to sign with a key the app does not trust. Publish at least every 180 days: installed copies refuse an expired manifest.
+builds `release/ftp/edith/` from the last commit. `--platform win32-x64[,linux-x64,...]` chooses the prebuilt dependency sets the manifest carries (default: this computer's); another platform's is installed with `npm ci --os --cpu`, which works because every native dependency is a prebuilt package for each platform. The release server passes `win32-x64`. `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD` set) sends, over FTPS only (`curl --ssl-reqd`), only the files the published manifests do not already list, manifests last. It refuses to sign with a key the app does not trust. Publish at least every 180 days: installed copies refuse an expired manifest.
 
 The release tree (`/content/`) is content-addressed and shared by both channels:
 

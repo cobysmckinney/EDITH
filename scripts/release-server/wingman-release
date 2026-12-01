@@ -1,0 +1,276 @@
+#!/bin/bash
+# wingman-release: publish a Wingman release, deploy the website and record
+# the release on GitHub, in one command. It runs on the release server (see
+# "Publishing a release" in site/README.md), which holds the signing key.
+#
+#   wingman-release stable          publish master to stable (package.json's
+#                                   version must not be released yet)
+#   wingman-release beta [ref]      publish master (or a ref of it) to beta
+#   wingman-release nightly         beta from master, unless master is already
+#                                   released (the nightly timer runs this)
+#   wingman-release site [ref]      deploy the website only (default master)
+#   wingman-release status          what is live, and the last runs
+#   wingman-release check           test the secrets and connections, publish nothing
+#
+# A release: fetch master, npm ci and npm test, build and sign with
+# scripts/release-ftp.js and upload over FTPS (manifests last), check the
+# live manifest names the commit, install it from the live server and start
+# it (install.mjs, scripts/verify-install.js), deploy the website from the
+# same commit, then create the tag and GitHub release. A step that fails stops
+# the run; once the manifest is uploaded the release is live, and the fix is
+# a new release.
+#
+# Settings: /etc/wingman-release/config (shell variables, below). Secrets in
+# /etc/wingman-release/, readable only by the service account:
+#   release-key.pem   the Ed25519 release key (scripts/release-key.js)
+#   ftp-password      the edith-release upload password
+#   github-token      fine-grained token: this repository, Contents read/write
+#   site-key          SSH key whose only use on the web host is edith-site-update
+set -euo pipefail
+
+CONFIG_DIR=${WINGMAN_RELEASE_CONFIG:-/etc/wingman-release}
+SERVICE_USER=wingman
+REPO=cobysmckinney/EDITH
+CONTENT_URL=https://agent.ascii.computer/content/
+UPLOAD_URL=ftp://agent.ascii.computer:2121/content/
+SITE_URL=https://agent.ascii.computer/
+FTP_USER=edith-release
+SITE_HOST=
+PLATFORMS=win32-x64
+STATE_DIR=/var/lib/wingman-release
+# shellcheck source=/dev/null
+[ -r "$CONFIG_DIR/config" ] && . "$CONFIG_DIR/config"
+
+CHECKOUT=$STATE_DIR/EDITH
+LOG_DIR=$STATE_DIR/logs
+HISTORY=$STATE_DIR/history
+
+say() { printf '%s\n' "$*"; }
+step() { printf '\n== %s\n' "$*"; }
+fail() { printf 'wingman-release: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//'
+  exit 2
+}
+
+# Everything runs as the service account, which alone can read the secrets.
+as_service_user() {
+  if [ "$(id -un)" != "$SERVICE_USER" ]; then
+    [ "$(id -u)" -eq 0 ] || fail "run it with sudo (it runs as $SERVICE_USER)."
+    exec runuser -u "$SERVICE_USER" -- "$0" "$@"
+  fi
+}
+
+secret() {
+  local path="$CONFIG_DIR/$1"
+  [ -s "$path" ] || fail "missing $path (see the header of $0)."
+  printf '%s' "$path"
+}
+
+# Before a run starts, so a missing secret never stops one half way.
+require_secrets() {
+  local name
+  for name in "$@"; do secret "$name" >/dev/null; done
+}
+
+github() {
+  GH_TOKEN=$(cat "$(secret github-token)") gh "$@"
+}
+
+fetch() {
+  if [ ! -d "$CHECKOUT/.git" ]; then
+    git clone --quiet "https://github.com/$REPO.git" "$CHECKOUT"
+  fi
+  # Release notes read the commits since a channel's last release: full history.
+  git -C "$CHECKOUT" fetch --quiet --force --tags origin "+refs/heads/master:refs/remotes/origin/master"
+}
+
+checkout() {
+  git -C "$CHECKOUT" checkout --quiet --force --detach "$1"
+  # release/cache keeps dependency archives between runs (named by lockfile).
+  git -C "$CHECKOUT" clean -qfdx -e /release/cache/
+}
+
+short() { git -C "$CHECKOUT" rev-parse --short=12 "$1"; }
+version_at() { git -C "$CHECKOUT" show "$1:package.json" | node -p "JSON.parse(require('fs').readFileSync(0)).version"; }
+remote_tag() { git -C "$CHECKOUT" rev-parse -q --verify "refs/tags/$1^{commit}" 2>/dev/null || true; }
+released_tags() { git -C "$CHECKOUT" tag --points-at "$1" --list 'v*' 'nightly-*'; }
+
+live_field() {
+  curl -fsS "${CONTENT_URL}channels/$1.json" 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s)['$2']??'')}catch{console.log('')}})" || true
+}
+
+run_tests() {
+  step "Install and test $(short HEAD)"
+  (cd "$CHECKOUT" && npm ci --no-audit --no-fund --ignore-scripts && npm test)
+}
+
+upload() {
+  local channel=$1
+  step "Build, sign and upload to $channel"
+  (cd "$CHECKOUT" && EDITH_RELEASE_KEY=$(secret release-key.pem) EDITH_FTP_USER=$FTP_USER \
+    EDITH_FTP_PASSWORD=$(cat "$(secret ftp-password)") EDITH_UPDATE_URL=$CONTENT_URL \
+    node scripts/release-ftp.js --channel "$channel" --platform "$PLATFORMS" --upload "$UPLOAD_URL")
+  local published
+  published=$(live_field "$channel" commit)
+  [ "$published" = "$(short HEAD)" ] || fail "channels/$channel.json names '$published', expected $(short HEAD)."
+  say "${CONTENT_URL}channels/$channel.json now names $published"
+}
+
+verify_install() {
+  local channel=$1 site=${2:-} target
+  step "Install $channel from the live server and start it"
+  target=$(mktemp -d "${TMPDIR:-/tmp}/wingman-verify.XXXXXX")
+  trap 'rm -rf "$target"' RETURN
+  (cd "$CHECKOUT" && node site/public/install.mjs --dir "$target/copy" --channel "$channel" --base "$CONTENT_URL" \
+    && node scripts/verify-install.js --dir "$target/copy" --commit "$(short HEAD)" ${site:+--site "$SITE_URL"})
+}
+
+deploy_site() {
+  local ref=$1
+  [ -n "$SITE_HOST" ] || fail "SITE_HOST is not set in $CONFIG_DIR/config."
+  step "Deploy the website from $ref"
+  # The web host's key entry runs edith-site-update with this ref and nothing else.
+  ssh -i "$(secret site-key)" -o IdentitiesOnly=yes -o BatchMode=yes "$SITE_HOST" "$ref"
+}
+
+record() {
+  local tag=$1 channel=$2 sha version
+  sha=$(git -C "$CHECKOUT" rev-parse HEAD)
+  version=$(version_at HEAD)
+  step "Record $tag on GitHub"
+  if github release view "$tag" -R "$REPO" >/dev/null 2>&1; then say "Release $tag already exists."; return; fi
+  if [ "$channel" = stable ]; then
+    github release create "$tag" -R "$REPO" --target "$sha" --title "Wingman $version" --generate-notes --latest
+  else
+    github release create "$tag" -R "$REPO" --target "$sha" --prerelease --generate-notes \
+      --title "Wingman $version nightly $(git -C "$CHECKOUT" log -1 --format=%cs HEAD) ($(git -C "$CHECKOUT" rev-parse --short HEAD))"
+  fi
+}
+
+nightly_tag() {
+  local sha=$1 tag
+  tag="nightly-$(TZ=America/Los_Angeles date +%Y%m%d)"
+  local existing
+  existing=$(remote_tag "$tag")
+  if [ -n "$existing" ] && [ "$existing" != "$(git -C "$CHECKOUT" rev-parse "$sha")" ]; then tag="$tag-$(git -C "$CHECKOUT" rev-parse --short "$sha")"; fi
+  printf '%s' "$tag"
+}
+
+publish_stable() {
+  require_secrets release-key.pem ftp-password github-token site-key
+  fetch
+  local sha version tag existing
+  sha=$(git -C "$CHECKOUT" rev-parse origin/master)
+  version=$(version_at "$sha")
+  tag="v$version"
+  existing=$(remote_tag "$tag")
+  if [ -n "$existing" ] && [ "$existing" != "$sha" ]; then
+    fail "$tag is already released (at $(git -C "$CHECKOUT" rev-parse --short "$existing")). Bump the version on master first: npm version --no-git-tag-version <x.y.z>"
+  fi
+  if [ "$(live_field stable version)" = "$version" ] && [ "$(live_field stable commit)" != "$(git -C "$CHECKOUT" rev-parse --short=12 "$sha")" ]; then
+    fail "stable already has version $version from another commit. Bump the version on master first."
+  fi
+  checkout "$sha"
+  say "Publishing $tag ($(short HEAD)) to stable"
+  run_tests
+  upload stable
+  deploy_site "$sha"
+  verify_install stable site
+  record "$tag" stable
+}
+
+publish_beta() {
+  local ref=${1:-origin/master} nightly=${2:-}
+  require_secrets release-key.pem ftp-password github-token site-key
+  fetch
+  local sha tag
+  sha=$(git -C "$CHECKOUT" rev-parse --verify -q "$ref^{commit}") || fail "unknown ref: $ref"
+  git -C "$CHECKOUT" merge-base --is-ancestor "$sha" origin/master || fail "$ref ($(git -C "$CHECKOUT" rev-parse --short "$sha")) is not on master."
+  if [ -n "$nightly" ] && [ -n "$(released_tags "$sha")" ]; then
+    say "master ($(git -C "$CHECKOUT" rev-parse --short "$sha")) is already released as: $(released_tags "$sha" | tr '\n' ' ')"
+    return 0
+  fi
+  tag=$(nightly_tag "$sha")
+  checkout "$sha"
+  say "Publishing $tag ($(short HEAD)) to beta"
+  run_tests
+  upload beta
+  # The website follows master: deploy it only for master's own commit.
+  if [ "$sha" = "$(git -C "$CHECKOUT" rev-parse origin/master)" ]; then deploy_site "$sha"; verify_install beta site
+  else verify_install beta; fi
+  record "$tag" beta
+}
+
+check() {
+  step "Secrets and settings"
+  for name in release-key.pem ftp-password github-token site-key; do say "  $(secret "$name")"; done
+  step "Release key"
+  fetch
+  checkout origin/master
+  (cd "$CHECKOUT" && EDITH_RELEASE_KEY=$(secret release-key.pem) node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    import { signRelease, verifyRelease } from "./src/update/signing.js";
+    const bytes = Buffer.from("wingman-release check");
+    if (!verifyRelease(bytes, signRelease(bytes, readFileSync(process.env.EDITH_RELEASE_KEY, "utf8")))) { console.error("  the key does not match src/update/release-key.js"); process.exit(1); }
+    console.log("  signs releases installed copies accept");')
+  step "Upload account"
+  printf 'user = "%s:%s"\n' "$FTP_USER" "$(cat "$(secret ftp-password)")" | curl -fsS --ssl-reqd -K - --list-only "${UPLOAD_URL}channels/" | sed 's/^/  /'
+  step "GitHub"
+  github api "repos/$REPO" --jq '"  " + .full_name + ": push " + (.permissions.push|tostring)'
+  step "Web host"
+  ssh -i "$(secret site-key)" -o IdentitiesOnly=yes -o BatchMode=yes "$SITE_HOST" check
+  say ""
+  say "Ready."
+}
+
+status() {
+  for channel in stable beta; do
+    printf '%-7s %s %s (released %s)\n' "$channel" "$(live_field "$channel" version)" "$(live_field "$channel" commit)" "$(live_field "$channel" releasedAt)"
+  done
+  if [ -s "$HISTORY" ]; then printf '\nLast runs:\n'; tail -n 10 "$HISTORY"; fi
+  printf '\nNightly timer: '; systemctl list-timers wingman-release-nightly.timer --no-pager --no-legend 2>/dev/null | awk '{print $1, $2, $3}' || true
+}
+
+# Every run but status is logged and serialized: both channels write one tree.
+logged() {
+  local name=$1; shift
+  mkdir -p "$LOG_DIR"
+  local log
+  log="$LOG_DIR/$(date +%Y%m%d-%H%M%S)-$name.log"
+  exec 9>"$STATE_DIR/lock"
+  flock -n 9 || fail "another release is running (see $LOG_DIR)."
+  find "$LOG_DIR" -name '*.log' -mtime +60 -delete
+  local status=0
+  ("$@") 2>&1 | tee "$log" || status=$?
+  printf '%s  %-8s %s  %s\n' "$(date '+%F %T')" "$name" "$([ $status -eq 0 ] && echo ok || echo FAILED)" "$log" >> "$HISTORY"
+  [ $status -eq 0 ] || { printf '\nwingman-release %s FAILED; log: %s\n' "$name" "$log" >&2; exit $status; }
+}
+
+main() {
+  [ $# -ge 1 ] || usage
+  as_service_user "$@"
+  cd "$STATE_DIR"
+  export HOME=$STATE_DIR npm_config_update_notifier=false
+  local command=$1; shift
+  case $command in
+    stable) [ $# -eq 0 ] || usage; logged stable publish_stable ;;
+    beta) [ $# -le 1 ] || usage; logged beta publish_beta "${1:-origin/master}" ;;
+    nightly) [ $# -eq 0 ] || usage; logged nightly publish_beta origin/master nightly ;;
+    site) [ $# -le 1 ] || usage; logged site deploy_site_ref "${1:-master}" ;;
+    check) [ $# -eq 0 ] || usage; logged check check ;;
+    status) [ $# -eq 0 ] || usage; status ;;
+    *) usage ;;
+  esac
+}
+
+deploy_site_ref() {
+  require_secrets site-key
+  fetch
+  local sha
+  sha=$(git -C "$CHECKOUT" rev-parse --verify -q "origin/${1#origin/}^{commit}" || git -C "$CHECKOUT" rev-parse --verify -q "$1^{commit}") || fail "unknown ref: $1"
+  deploy_site "$sha"
+}
+
+main "$@"

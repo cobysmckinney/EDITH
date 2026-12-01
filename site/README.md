@@ -97,24 +97,25 @@ way round.
 
 ## Deploying the site
 
-No workflow deploys the site. After a change to `site/public/` (including
-the built demo, `npm run build:site`) is merged to master, deploy it from a
-shell on the host:
+Every release published by the release server deploys the site from the
+same commit of master (below). To deploy the site without a release, for
+example after a change to the landing page, run this on the release server:
 
 ```
-sudo edith-site-update            # master
-sudo edith-site-update <ref>      # a branch, tag or commit instead
+sudo wingman-release site            # master
+sudo wingman-release site <commit>   # a commit of master instead
 ```
 
-It fetches the ref from GitHub with a read-only deploy key and copies
-`site/public/` to `/srv/agent` byte for byte. Files the site no longer has
-are deleted. It never touches `/content/`. The deployed commit is in
-`/var/lib/edith-site/deployed-commit`.
+Either way the web host runs `edith-site-update`. It fetches the commit from
+GitHub with a read-only deploy key and copies `site/public/` to `/srv/agent`
+byte for byte. Files the site no longer has are deleted. It never touches
+`/content/`. The deployed commit is in `/var/lib/edith-site/deployed-commit`.
+From a shell on the web host, `sudo edith-site-update [ref]` does the same.
 
-The site has to be deployed by hand even when only the installers
-(`install.mjs`, `install.ps1`, `install.sh`) changed. After a release built
-from a commit that changed them, deploy the site from master. The Publish
-workflow warns while the site's installers differ from the released commit.
+The release server's SSH key on the web host (the `edith` account) is
+limited to `/usr/local/sbin/wingman-site-deploy-command`
+(`scripts/release-server/site-deploy-command`). That command accepts only a
+full commit id, or `check`, which prints the deployed commit.
 
 ## Setting up /content/
 
@@ -150,24 +151,96 @@ script sends only files the server does not have yet, and it sends the
 manifests last, so a client never sees a manifest whose files are missing. A
 manifest that is live stays live: a bad release is fixed with a new one.
 
-The normal way is GitHub Actions (next section). Publish by hand only when
-Actions cannot run.
+The release server publishes releases. GitHub Actions and a Windows computer
+are fallbacks.
+
+### The release server
+
+A small Debian container on the home network, `release.home.arpa`. It cannot
+be reached from the internet, and it is the only computer besides GitHub
+that holds the release key. Its command is `wingman-release`
+(`scripts/release-server/`). Run it with sudo in a shell on that server:
+
+| Command | What it does |
+| --- | --- |
+| `sudo wingman-release stable` | Publishes master to stable. It refuses if package.json's version is already released. |
+| `sudo wingman-release beta [commit]` | Publishes master, or an earlier commit of it, to beta |
+| `sudo wingman-release site [commit]` | Deploys the website only |
+| `sudo wingman-release status` | Shows what each channel serves, the last runs and the next nightly |
+| `sudo wingman-release check` | Tests the key, the upload account, GitHub and the web host; publishes nothing |
+
+The **nightly beta** is a systemd timer (`wingman-release-nightly.timer`,
+00:00 Pacific). It runs `wingman-release nightly`, which publishes master to
+beta unless master's commit already has a `v*` or `nightly-*` tag.
+
+A stable release, start to finish:
+
+1. Merge a pull request that bumps the version
+   (`npm version --no-git-tag-version 6.2.0`).
+2. On the release server: `sudo wingman-release stable`.
+
+For each release, the command:
+
+1. fetches master, and for stable checks that `v<version>` is not taken;
+2. runs `npm ci` (without install scripts) and `npm test`;
+3. builds, signs and uploads with `scripts/release-ftp.js --platform win32-x64`.
+   The Windows dependencies are installed with `npm ci --os=win32 --cpu=x64`:
+   every native dependency is a prebuilt package for each platform, so the
+   set matches a Windows build file for file. The `.bin` command shims are
+   left out; Wingman runs none of them;
+4. checks that `channels/<channel>.json` on the live server names the commit;
+5. deploys the website from the same commit (beta from an older commit
+   leaves the site alone);
+6. installs the release from the live server with `install.mjs` and starts it
+   with `scripts/verify-install.js`. This checks Linux and the `npm ci` path;
+   it does not start the Windows desktop runtime;
+7. creates the tag (`v<version>`, or `nightly-YYYYMMDD`) and the GitHub
+   release with generated notes.
+
+Only one run happens at a time. A step that fails stops the run, and the
+command exits with an error. Each run is logged to
+`/var/lib/wingman-release/logs/` (kept 60 days), and `status` lists the
+recent ones. If the run stops after the upload, the release is already live:
+fix the problem and publish again. The command publishes each version to
+stable only once, but if it stopped before recording the release, running
+`stable` again picks up where it left off.
+
+**Settings and secrets** are in `/etc/wingman-release/`, readable by root and
+the `wingman` service account only:
+
+| File | What | When it changes |
+| --- | --- | --- |
+| `config` | `SITE_HOST`, `PLATFORMS` (default `win32-x64`; add `linux-x64`, `darwin-arm64` to prebuild those too) | rarely |
+| `release-key.pem` | the release key (`EDITH_RELEASE_KEY_PEM` in GitHub) | only with a new key in `src/update/release-key.js` |
+| `ftp-password` | the `edith-release` upload password | whenever it changes on the web host (update GitHub's `EDITH_FTP_PASSWORD` too) |
+| `github-token` | fine-grained token: this repository only, Contents read/write | before it expires (`check` reports a token that no longer works) |
+| `site-key` | SSH key for the web host's deploy command | never |
+
+To set up a new server, copy `scripts/release-server/` onto a Debian 13
+container and run `sudo ./setup.sh`. It installs Node.js 22 and the GitHub
+CLI, creates the `wingman` service account, installs the command and enables
+the timer. Then add the files above, add `site-key.pub` to the web host (the
+`authorized_keys` line is in `site-deploy-command`), and run
+`sudo wingman-release check`. Run `setup.sh` again after changing anything in
+`scripts/release-server/`; it updates the command and the timer and leaves
+the secrets alone.
 
 ### Publishing from GitHub Actions
 
-`.github/workflows/publish.yml` runs the release script on a Windows runner,
-after `npm test`, and records each release as a GitHub release:
+`.github/workflows/publish.yml` is the fallback for when the release server is
+down. It runs only by hand, so it never publishes again what the release
+server already published; tags the server creates do not start it. It runs
+the release script on a Windows runner after `npm test`, and records the
+release on GitHub:
 
-- **stable**: merge the version bump to master, then tag that commit with
-  `v<version>` matching package.json's version and push the tag:
-  `git checkout master && git pull && git tag v6.2.0 && git push origin v6.2.0`.
-  A tag that is not on master, or that does not match the version, fails the run.
-- **beta (nightly)**: every night at 00:00 Pacific it cuts `nightly-YYYYMMDD`
-  from master, unless master's commit is already released. Running the
-  workflow by hand (`gh workflow run publish.yml`) cuts one now; pushing a
-  `nightly-*` tag publishes that commit to beta.
+- **beta**: `gh workflow run publish.yml` cuts `nightly-YYYYMMDD` from
+  master, unless master's commit is already released.
+- **stable**: tag the version bump on master and push the tag
+  (`git tag v6.2.0 && git push origin v6.2.0`). Then run
+  `gh workflow run publish.yml -f tag=v6.2.0`. A tag that is not on master,
+  or that does not match the version, fails the run.
 
-The tag and GitHub release are created only after the upload succeeds,
+The GitHub release is created only after the upload succeeds,
 `channels/<channel>.json` names the new commit, and the release has been
 installed from the live server and started:
 
@@ -178,36 +251,29 @@ installed from the live server and started:
 - on a Linux runner the same way without the desktop runtime, which exercises
   the `npm ci` path that macOS and Linux installs take.
 
-The run log shows the installed version and commit on both. A failed check
-fails the run and records no GitHub release, but it does not take the
-uploaded manifest back: that release is live, and the fix is a new one. The
-Windows check also compares `/install.mjs`, `/install.ps1` and `/install.sh`
-on the site with the released commit and warns when the site, which is
-deployed by hand, is behind.
+A failed check fails the run and records no GitHub release, but it does not
+take the uploaded manifest back. The workflow does not deploy the site: run
+`sudo wingman-release site` afterwards if the installers changed (the
+Windows check warns when they differ).
 
-Secrets are in the repository's
-`release` environment (deployable from master and `v*`/`nightly-*` tags only):
-`EDITH_RELEASE_KEY_PEM`, `EDITH_FTP_PASSWORD`, and the variable
-`EDITH_FTP_USER` (`edith-release`). If you change the upload password on the
-host, update `EDITH_FTP_PASSWORD` too. Watch a run with `gh run watch`.
+Secrets are in the repository's `release` environment (deployable from
+master and `v*`/`nightly-*` tags only): `EDITH_RELEASE_KEY_PEM`,
+`EDITH_FTP_PASSWORD`, and the variable `EDITH_FTP_USER` (`edith-release`).
 A run that fails within seconds with no steps run usually means GitHub would
-not start a job (for example, an account billing problem). Fix that, or
-publish by hand.
-
+not start a job (for example, an account billing problem).
 
 ### Publishing by hand
 
-You need:
+Publish from your own computer only when neither of the others can. You need:
 
-- a Windows computer (the manifest carries prebuilt dependencies only for
-  the platform it was built on; Windows installs need them, while macOS and
-  Linux installs run `npm ci` anyway), with Node.js 22.13+, git and the
-  system `curl.exe`;
+- Node.js 22.13+, git and curl. On Windows the dependencies are built for
+  Windows by default. Elsewhere, pass `--platform win32-x64` so Windows
+  installs get prebuilt dependencies;
 - the release key at `~/.edith-release/edith-release-key.pem`, or its path in
   `EDITH_RELEASE_KEY` (see [the release key](../docs/maintaining.md#the-release-key)).
   The script refuses a key that `src/update/release-key.js` does not list;
-- the upload password (the `EDITH_FTP_PASSWORD` secret of the `release`
-  environment).
+- the upload password (`/etc/wingman-release/ftp-password` on the release
+  server).
 
 Then, in a clean checkout of the commit to release:
 
@@ -216,13 +282,13 @@ git checkout master; git pull; git status        # nothing uncommitted
 npm ci; npm test
 $env:EDITH_FTP_USER = "edith-release"
 $env:EDITH_FTP_PASSWORD = "<upload password>"
-npm run release:ftp -- --channel stable --upload ftp://agent.ascii.computer:2121/content/
+npm run release:ftp -- --channel stable --platform win32-x64 --upload ftp://agent.ascii.computer:2121/content/
 Remove-Item Env:EDITH_FTP_PASSWORD
 ```
 
-(`--channel beta` for a beta.) Without `--upload` it only builds and signs
+Use `--channel beta` for a beta. Without `--upload` it only builds and signs
 into `release/ftp/edith/` and lists what it would send, which is a safe
-rehearsal. Then check the release the way the workflow does:
+rehearsal. Then check the release:
 
 ```powershell
 curl.exe -fsS https://agent.ascii.computer/content/channels/stable.json | node -p "JSON.parse(require('fs').readFileSync(0)).commit"
@@ -231,11 +297,9 @@ node site/public/install.mjs --dir $env:TEMP\edith-verify --channel stable --bas
 node scripts/verify-install.js --dir $env:TEMP\edith-verify --commit (git rev-parse --short=12 HEAD) --desktop --site https://agent.ascii.computer/
 ```
 
-Last, record a stable release with its tag: `git tag v<version>` and
-`git push origin v<version>`. Then the nightly job treats the commit as released.
-When Actions can run, pushing the tag also starts Publish, which publishes
-the same commit again. Installed copies see no new release, and the run
-creates the GitHub release. Deploy the site if the installers changed.
+Last, record a stable release with its tag: `git tag v<version>`, then
+`git push origin v<version>`. The nightly then treats the commit as released.
+Deploy the site if the installers changed.
 
 ## The installers
 
