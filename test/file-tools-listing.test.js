@@ -3,7 +3,7 @@
 // `next_start` wherever a result has a next page.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, utimesSync, linkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, utimesSync, linkSync, symlinkSync, readlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, isAbsolute } from "node:path";
 
@@ -158,6 +158,18 @@ test("copy_path copies a file and never overwrites", async () => {
   assert.ok((await copyPathTool({ source: template, destination: join(root, "no-such-folder", "x.docx") })).error);
   assert.match((await copyPathTool({ source: template })).error, /needs both source and destination/);
   assert.equal(existsSync(join(root, "no-such-folder")), false);
+});
+
+test("copy_path keeps a relative link relative, not pointing back into the source", async (t) => {
+  const root = folder("copy-links");
+  const source = join(root, "tree");
+  mkdirSync(source);
+  writeFileSync(join(source, "target.txt"), "linked");
+  try { symlinkSync("target.txt", join(source, "link.txt")); }
+  catch (error) { if (error.code === "EPERM") return t.skip("creating symbolic links needs a privilege this account lacks"); throw error; }
+  const result = await copyPathTool({ source, destination: join(root, "copy") });
+  assert.equal(result.action, "copied", JSON.stringify(result));
+  assert.equal(readlinkSync(join(root, "copy", "link.txt")), "target.txt");
 });
 
 test("copy_path resolves relative paths in the chat's folder", async () => {
