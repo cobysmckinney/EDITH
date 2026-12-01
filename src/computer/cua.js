@@ -16,8 +16,13 @@ const MAX_RESULT_CHARS = 40_000;
 let driverPromise;
 let queue = Promise.resolve();
 let session = `edith_${randomUUID()}`;
-let handles = new Map();
-let profiles = new Map();
+// Window handles and what was observed through them, one table per caller
+// (each chat's agent): one chat's list_windows replaces only its own handles,
+// never those another chat is using. Callers that name no owner share one.
+const SHARED_OWNER = Object.freeze({});
+let windowTables = new WeakMap();
+// Bumped when the session restarts: every table's observations are forgotten.
+let profileEpoch = 0;
 let quarantined = false;
 let closing = false;
 let driverReady = false;
@@ -70,9 +75,35 @@ export function installCuaTestDriver(fake) {
   queue = Promise.resolve();
   closing = false;
   quarantined = false;
-  handles = new Map();
-  profiles = new Map();
+  windowTables = new WeakMap();
   session = `edith_${randomUUID()}`;
+}
+
+// The caller's handle table.
+function windowTable(owner) {
+  const key = owner && typeof owner === "object" ? owner : SHARED_OWNER;
+  let table = windowTables.get(key);
+  if (!table) {
+    table = { handles: new Map(), profiles: new Map(), epoch: profileEpoch };
+    windowTables.set(key, table);
+  }
+  return table;
+}
+
+// The table that holds `handle` for this caller: its own, or else the shared
+// one, which only callers outside any chat (tests, direct uses) fill. Every
+// chat's computer calls name their owner, so no chat's listing reaches another.
+function tableHolding(owner, handle) {
+  const own = windowTable(owner);
+  if (own.handles.has(handle)) return own;
+  const shared = windowTable(SHARED_OWNER);
+  return shared.handles.has(handle) ? shared : own;
+}
+
+// A table's observations; those from before a session restart are dropped.
+function tableProfiles(table) {
+  if (table.epoch !== profileEpoch) { table.profiles = new Map(); table.epoch = profileEpoch; }
+  return table.profiles;
 }
 
 // The model cannot approve its own browser-profile access: a request is only put to
@@ -169,7 +200,7 @@ async function restartEndedSession(cua, kind) {
   recordDiagnostic("cua_session_restart", { outcome: "restarted", kind });
   if (kind !== NAMED_SESSION) return true;
   sessionRestarts += 1;
-  profiles = new Map();
+  profileEpoch += 1;
   await applyAgentCursor(cua, session);
   return true;
 }
@@ -250,8 +281,8 @@ function saveImage(images) {
   return { path, mime_type: item.mimeType };
 }
 
-function targetFor(handle) {
-  const target = handles.get(handle);
+function targetFor(table, handle) {
+  const target = table.handles.get(handle);
   if (!target) throw new Error("Unknown or expired window handle. Call list_windows again.");
   return target;
 }
@@ -265,8 +296,9 @@ function diagnosticForError(code, operation) {
   if (["wrong_target", "target_mismatch"].includes(code)) return "wrong_target";
   return "incomplete_observation";
 }
-function observeCapability(operation, args, result) {
-  if (!result.ok || !args.window || !handles.has(args.window) || !result.complete) return;
+function observeCapability(table, operation, args, result) {
+  if (!result.ok || !args.window || !table.handles.has(args.window) || !result.complete) return;
+  const profiles = tableProfiles(table);
   const profile = profiles.get(args.window) ?? { support: unknownSupport() };
   const data = result.data;
   if (operation === "browser_prepare" && typeof data?.target_id === "string" && data.target_id) {
@@ -296,11 +328,11 @@ const driverToolName = (operation) => DRIVER_TOOLS[operation]?.name ?? operation
 
 // The SDK's generic JSON adapter requires uint64 window IDs as JSON numbers.
 // Insert only host-owned bigint IDs after JSON encoding, never model text.
-function wireArguments(operation, args) {
+function wireArguments(table, operation, args) {
   const wire = { ...args, session };
   if (["launch_app", "bring_to_front", "zoom"].includes(operation)) delete wire.session;
   if (args.window) {
-    const { pid, windowId } = targetFor(args.window);
+    const { pid, windowId } = targetFor(table, args.window);
     delete wire.window;
     if (["click", "drag", "type_text", "press_key", "hotkey", "scroll"].includes(operation)) {
       // The SDK rejects mixing an action target with legacy top-level IDs.
@@ -319,7 +351,7 @@ function wireArguments(operation, args) {
   Object.assign(wire, DRIVER_TOOLS[operation]?.fixed);
   const encoded = JSON.stringify(wire);
   if (!args.window) return encoded;
-  return encoded.replaceAll('"__EDITH_WINDOW_ID__"', targetFor(args.window).windowId.toString());
+  return encoded.replaceAll('"__EDITH_WINDOW_ID__"', targetFor(table, args.window).windowId.toString());
 }
 
 function responseData(response) {
@@ -394,7 +426,8 @@ function screenLockedResult(operation) {
   source: "cua", operation, not_executed: true, screen_locked: true, diagnostic: "screen_locked" };
 }
 
-async function execute(operation, args, signal) {
+async function execute(operation, args, signal, owner) {
+  const table = typeof args.window === "string" ? tableHolding(owner, args.window) : windowTable(owner);
   if (signal?.aborted) return { error: "Cua operation cancelled before dispatch.", not_executed: true };
   if (closing || quarantined) return { error: "Cua is unavailable after shutdown or an interrupted native action. Restart Wingman before another computer action.", not_executed: true };
   if (SCREEN_OPERATIONS.has(operation)) {
@@ -410,8 +443,8 @@ async function execute(operation, args, signal) {
   }
   let dispatched = false;
   if (operation === "capability_profile") {
-    if (!handles.has(args.window)) return { error: "Unknown or expired window handle. Call list_windows again.", diagnostic: "stale_reference", not_executed: true };
-    const profile = profiles.get(args.window) ?? { support: unknownSupport() };
+    if (!table.handles.has(args.window)) return { error: "Unknown or expired window handle. Call list_windows again.", diagnostic: "stale_reference", not_executed: true };
+    const profile = tableProfiles(table).get(args.window) ?? { support: unknownSupport() };
     if ((args.target_id && args.target_id !== profile.target_id) || (args.tab_id && args.tab_id !== profile.tab_id)) {
       return { error: "Requested target has not been observed for this exact window.", diagnostic: "wrong_target", not_executed: true };
     }
@@ -420,7 +453,7 @@ async function execute(operation, args, signal) {
   }
   // Every operation on a window: an expired handle is a stale reference,
   // not an unavailable transport.
-  if (typeof args.window === "string" && !handles.has(args.window)) {
+  if (typeof args.window === "string" && !table.handles.has(args.window)) {
     return { error: "Unknown or expired window handle. Call list_windows again.", diagnostic: "stale_reference", not_executed: true };
   }
   let actionSignal;
@@ -447,8 +480,9 @@ async function execute(operation, args, signal) {
         return { handle, pid: window.pid, app_name: window.appName, title: window.title,
           bounds: window.bounds, is_on_screen: window.isOnScreen, minimized: window.minimized };
       });
-      handles = next;
-      profiles = new Map();
+      table.handles = next;
+      table.profiles = new Map();
+      table.epoch = profileEpoch;
       const bounded = boundResult({ windows });
       return { ok: true, source: "cua", operation, ...bounded };
     }
@@ -458,7 +492,7 @@ async function execute(operation, args, signal) {
       return { ok: true, source: "cua", operation, ...bounded };
     }
     if (["find_window_control", "prepare_window_fill", "read_window_table"].includes(operation)) {
-      const target = targetFor(args.window);
+      const target = targetFor(table, args.window);
       dispatched = true;
       const state = await withLiveSession(cua, NAMED_SESSION, () => cua.getWindowState({ pid: target.pid, windowId: target.windowId, session,
         includeAccessibilityTree: true, includeScreenshot: false, maxElements: operation === "read_window_table" ? 500 : args.max_elements ?? 500 }, options));
@@ -468,6 +502,7 @@ async function execute(operation, args, signal) {
         : operation === "prepare_window_fill" ? prepareWindowFill(state, { ...target, handle: args.window }, args)
           : uniqueWindowControl(state, { ...target, handle: args.window }, args);
       if (found.ok) {
+        const profiles = tableProfiles(table);
         const profile = profiles.get(args.window) ?? { support: unknownSupport() };
         profile.support.accessibility = "observed";
         profiles.set(args.window, profile);
@@ -478,7 +513,7 @@ async function execute(operation, args, signal) {
       dispatched = true;
       return await waitForBrowserCondition({ args, signal: actionSignal, sample: (request) => sampleBrowserState(cua, request, options) });
     }
-    const wireArgs = wireArguments(operation, args);
+    const wireArgs = wireArguments(table, operation, args);
     dispatched = true;
     const response = await withLiveSession(cua, NAMED_SESSION, () => cua.callTool(driverToolName(operation), wireArgs, options));
     if (actionSignal.aborted && computerOperationEffect(operation) === "mutating") {
@@ -497,7 +532,7 @@ async function execute(operation, args, signal) {
     if (result.ok && operation === "get_browser_state" && (bounded.data?.continuation || !bounded.data?.target_id || !bounded.data?.tab_id)) {
       result.diagnostic = "incomplete_observation";
     }
-    observeCapability(operation, args, result);
+    observeCapability(table, operation, args, result);
     if (result.image && BROWSER_OPERATIONS.has(operation) && await isScreenLocked()) result.screen_locked_note = LOCKED_IMAGE_NOTE;
     return result;
   } catch (error) {
@@ -514,22 +549,23 @@ async function execute(operation, args, signal) {
   }
 }
 
-export async function runCuaOperation(operation, args = {}, signal) {
+// owner: the agent the call is for (each chat's handles are its own).
+export async function runCuaOperation(operation, args = {}, signal, owner) {
   try { validateComputerOperation(operation, args); }
   catch (error) { return { error: error.message, not_executed: true }; }
   args = structuredClone(args);
   if ((args.delivery_mode === "foreground" || ["bring_to_front", "launch_app"].includes(operation)) && !foregroundAllowed) {
     return { error: "Not executed: foreground control is off. This takes focus from the user, so only they can turn it on: ask them to switch on Foreground under the message box (or type /foreground on), then try again.", not_executed: true, foreground_off: true };
   }
-  return enqueue(() => executeNotingRestart(operation, args, signal));
+  return enqueue(() => executeNotingRestart(operation, args, signal, owner));
 }
 
 // The queue runs one operation at a time, so a restart counted during this
 // call belongs to it. The model is told, because what it observed earlier may
 // have ended with the old session.
-async function executeNotingRestart(operation, args, signal) {
+async function executeNotingRestart(operation, args, signal, owner) {
   const restartsBefore = sessionRestarts;
-  const result = await execute(operation, args, signal);
+  const result = await execute(operation, args, signal, owner);
   if (sessionRestarts === restartsBefore) return result;
   return { ...result, session_restarted: true, session_note: SESSION_RESTARTED_NOTE };
 }
@@ -561,8 +597,7 @@ function removeImageDirectory() {
 async function resetSessionNow() {
   const oldSession = session;
   session = `edith_${randomUUID()}`;
-  handles = new Map();
-  profiles = new Map();
+  windowTables = new WeakMap();
   if (driverPromise) {
     const cua = await driverPromise.catch(() => null);
     if (cua) {

@@ -32,8 +32,9 @@ export const computerDefinition = {
 
 // runCuaOperation validates before dispatch. Missing arguments are passed as
 // null, not undefined, so its {} default cannot make them look valid.
+// computerOwner (set by the computer lease) keeps each chat's window handles.
 export async function computerExecute(args = {}, context = {}) {
-  return runCuaOperation(args.operation, args.arguments ?? null, context.signal);
+  return runCuaOperation(args.operation, args.arguments ?? null, context.signal, context.computerOwner);
 }
 
 export default { definition: computerDefinition, execute: computerExecute };
