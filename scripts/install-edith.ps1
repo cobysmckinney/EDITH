@@ -74,6 +74,23 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# PowerShell 7 (pwsh) puts its own module folders on PSModulePath, and a
+# Windows PowerShell 5.1 started from it inherits them. 5.1 then loads pwsh's
+# copies of its built-in modules, which fail to load: Get-FileHash and Get-Acl
+# disappear. pwsh drops these folders only when it starts powershell.exe
+# itself, so a window opened from pwsh another way, or a child of Wingman,
+# keeps them. The same folders as src\shell.js.
+function Remove-PowerShell7ModulePaths([string]$ModulePath) {
+  if (-not $ModulePath) { return $ModulePath }
+  $kept = @($ModulePath -split ';' | Where-Object {
+    $entry = $_.Trim()
+    -not ($entry -match '\\powershell\\\d+(\.\d+)*(-preview)?\\modules\\?$' -or
+      $entry -match '^[a-z]:\\program files( \(x86\))?\\powershell\\modules\\?$' -or
+      $entry -match '\\documents\\powershell\\modules\\?$')
+  })
+  return $kept -join ';'
+}
+if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }
 # EDITH.lnk and EDITH.cmd: what versions before the rename to Wingman created.
 $ShortcutNames = @('Wingman.lnk', 'Wingman.cmd', 'EDITH.lnk', 'EDITH.cmd')
 # The website's install.ps1 sets this: it prints the heading and the closing
