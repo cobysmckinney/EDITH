@@ -15,6 +15,7 @@ import { toolStepSummary } from "../tool-presentation.js";
 import { imageMessageForComputerResult } from "../vision.js";
 import { MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
 import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 import { BOOKKEEPING_TOOLS } from "../task-evidence.js";
@@ -146,16 +147,14 @@ function headlessApprovalDenial(tool, source) {
 
 const updateRejection = () => ({ error: 'Not executed: task update received before dispatch; pending proposal rejected.', not_executed: true, blocked_by_update: true });
 
-// Delegating is a container for the subagent's own calls, which record their
-// own effects. The delegation itself is never an action in the task record.
-// Presenting a plan changes nothing either; once approved the chat leaves
-// plan mode, so its definition (and read-only effect) is gone by the time it
-// is recorded. A built-in or feature tool keeps itself out of the record with
-// `evidence: false` on its definition (ask_user; src/features/index.js).
-const UNRECORDED_TOOLS = new Set([...FEATURE_UNRECORDED_TOOLS,
-  ...TOOL_DEFINITIONS.filter((definition) => definition.evidence === false).map((definition) => definition.function.name)]);
-const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "propose_plan" &&
-  !UNRECORDED_TOOLS.has(tool.name);
+// A built-in or feature tool keeps itself out of the task record with
+// `evidence: false` on its definition (delegate_task, save_skill,
+// propose_plan, ask_user; src/features/index.js). propose_plan is named by
+// its definition here: once approved the chat leaves plan mode, so it is no
+// longer among the chat's definitions by the time it is recorded.
+const UNRECORDED_TOOLS = new Set([...FEATURE_UNRECORDED_TOOLS, ...[...TOOL_DEFINITIONS, PROPOSE_PLAN_DEFINITION]
+  .filter((definition) => definition.evidence === false).map((definition) => definition.function.name)]);
+const recordsEvidence = (tool) => !UNRECORDED_TOOLS.has(tool.name);
 // Whether a read-only call looks at something: a read can stand in for the
 // read-back of a change, notes and questions cannot. A read-only subagent
 // (researcher, verifier) counts as a look.

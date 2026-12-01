@@ -377,6 +377,8 @@ export const MEMORY_TOOL_DEFINITIONS = [
   {
     type: "function",
     approval: "never",
+    // Subagents never get it (src/agent/subagents.js).
+    subagents: false,
     function: {
       name: "memory_save",
       description: "Save or update a durable memory. Do not save secrets, private paths, one-off task state or unverified model claims as observations. Reusing a name edits it; replaces links to an obsolete named memory.",
@@ -418,6 +420,8 @@ export const MEMORY_TOOL_DEFINITIONS = [
   },
   {
     type: "function",
+    // Subagents never get it (src/agent/subagents.js).
+    subagents: false,
     function: {
       name: "memory_delete",
       description: "Delete a saved memory that is wrong or outdated, or that the user asked you to forget.",

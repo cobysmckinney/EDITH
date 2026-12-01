@@ -14,6 +14,8 @@ const MAX_PLAN_TEXT = 200;
 export const AGENT_TOOL_DEFINITIONS = [
   {
     type: "function",
+    // Subagents never get it (src/agent/subagents.js).
+    subagents: false,
     function: {
       name: "update_plan",
       description: "Show the user a checklist for a multi-step task and keep it current. Send the complete list each time (it replaces the last): one step in_progress while you work on it, done when verified, blocked when waiting on the user. WINGMAN TURN CONTEXT repeats it.",
@@ -41,6 +43,8 @@ export const AGENT_TOOL_DEFINITIONS = [
   },
   {
     type: "function",
+    // Subagents never get it (src/agent/subagents.js).
+    subagents: false,
     function: {
       name: "use_skill",
       description: "Load a workflow from the skill index when the task matches its description. Its full instructions then appear in WINGMAN TURN CONTEXT until the user moves on to a different task.",
@@ -67,6 +71,8 @@ export const AGENT_TOOL_DEFINITIONS = [
   },
   {
     type: "function",
+    // Subagents never get it (src/agent/subagents.js).
+    subagents: false,
     function: {
       name: "task_notes",
       description: "Keep notes for this chat: findings and decisions with their sources. WINGMAN TURN CONTEXT shows them on every step " +

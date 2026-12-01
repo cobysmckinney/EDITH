@@ -22,6 +22,10 @@ const MAX_PLAN_CHARS = 20_000;
 export const PROPOSE_PLAN_DEFINITION = {
   type: "function",
   effect: "read-only",
+  subagents: false,
+  // Presenting a plan changes nothing; once approved the chat leaves plan
+  // mode, so it is never an action in the task record.
+  evidence: false,
   function: {
     name: PROPOSE_PLAN_NAME,
     description:

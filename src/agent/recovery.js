@@ -6,7 +6,7 @@ import { readTunables } from "../config.js";
 import { toolResultMessage } from "../protocol.js";
 import { reportIncident } from "../incidents.js";
 import { createTaskEvidence } from "../task-evidence.js";
-import { featureSessionFields, restoreFeatureSessionFields } from "../features/index.js";
+import { featureSessionFields, pickFeatureSessionFields, restoreFeatureSessionFields } from "../features/index.js";
 import { normalizeTaskNotes } from "../task-notes.js";
 
 export function installRecovery(ctx) {
@@ -17,18 +17,35 @@ export function installRecovery(ctx) {
     catch (err) { ui.activity(`Recovery release failed: ${err.message}`, "warning"); }
   }
 
+  // The conversation's own fields in a session record, from the live chat.
+  // The one list of them: savedSessionState copies the same keys from a
+  // saved session, so a field added here reaches both.
+  function conversationFields() {
+    return { toolMode: ctx.toolMode, conversationId: ctx.conversationId, plan: ctx.plan, activeSkills: [...activeSkills],
+      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, openTask: ctx.openTask,
+      toolGroups: ctx.getActiveToolGroups(), approvalMode: ctx.approvalMode, taskNotes: ctx.taskNotes, directory: ctx.workspace.directory };
+  }
+
   function sessionState(messages = ctx.conversation) {
-    return { messages, model: ctx.currentModel(), toolMode: ctx.toolMode, conversationId: ctx.conversationId, plan: ctx.plan, activeSkills: [...activeSkills],
-      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, openTask: ctx.openTask, ...featureSessionFields(ctx.featureStates), toolGroups: ctx.getActiveToolGroups(), approvalMode: ctx.approvalMode, taskNotes: ctx.taskNotes,
-      directory: ctx.workspace.directory, ...conversationDetails() };
+    return { messages, model: ctx.currentModel(), ...conversationFields(), ...featureSessionFields(ctx.featureStates),
+      ...conversationDetails(ctx.conversationTitle, ctx.conversationKept) };
+  }
+
+  // The record /resume checkpoints for a saved session before it switches to
+  // it: the saved conversation's fields with these messages and the current
+  // model.
+  function savedSessionState(saved, messages) {
+    const fields = Object.fromEntries(Object.keys(conversationFields()).map((key) => [key, saved[key]]));
+    return { messages, model: ctx.currentModel(), ...fields, ...pickFeatureSessionFields(saved),
+      ...conversationDetails(saved.customTitle === true ? saved.title : null, saved.kept) };
   }
 
   // What the user decided about the conversation: the name they gave it
   // (null: named after its first message) and whether History keeps it
   // (Keep). Both belong to the conversation: /resume restores them, /new
   // clears them.
-  function conversationDetails() {
-    return { kept: ctx.conversationKept === true, ...(ctx.conversationTitle ? { title: ctx.conversationTitle, customTitle: true } : {}) };
+  function conversationDetails(title, kept) {
+    return { kept: kept === true, ...(title ? { title, customTitle: true } : {}) };
   }
 
   function restoreTaskState(saved = {}) {
@@ -163,5 +180,5 @@ export function installRecovery(ctx) {
     return save && !readTunables().tunables.recoveryEnabled ? save.id : ctx.recoveryId;
   }
 
-  return { persistConversation, updateConversation, noteConversationSaved, reopenSessionId, releaseCheckpoint, sessionState, restoreTaskState, checkpoint, checkpointAsync, checkpointTools };
+  return { persistConversation, updateConversation, noteConversationSaved, reopenSessionId, releaseCheckpoint, sessionState, savedSessionState, restoreTaskState, checkpoint, checkpointAsync, checkpointTools };
 }

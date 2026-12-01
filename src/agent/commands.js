@@ -14,6 +14,7 @@ import { undoSkillChange } from "../learning/skill-store.js";
 import { LEARNED_NAME } from "../learning/safety.js";
 import { createCustomToolFile } from "../custom-tool-template.js";
 import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
+import { runFeatureAction } from "../features/index.js";
 
 const MAX_TASK_TEXT_CHARS = 50000;
 // A task id as Wingman makes them (randomUUID).
@@ -238,11 +239,11 @@ export function installCommands(ctx) {
   // The learning curator on demand: merge near-duplicate learned skills and
   // retire unused ones (archived, never deleted). See src/learning/curator.js.
   function curateSkillsCommand(raw) {
-    const learner = ctx.featureStates?.learning;
-    if (!learner?.curateNow) return display("Skills", "The learning loop is not available.");
+    const curate = runFeatureAction(ctx.featureStates, "skillCurator");
+    if (!curate) return display("Skills", "The learning loop is not available.");
     if (ctx.refuseWhenBusy(raw, true)) return;
     return ctx.startRequest({ kind: "curate", state: "Reviewing learned skills", run: async (current) => {
-      const result = await learner.curateNow({ ...ctx.learningEvent(), skills: ctx.userSkills, signal: current.controller.signal });
+      const result = await curate({ ...ctx.learningEvent(), skills: ctx.userSkills, signal: current.controller.signal });
       ctx.checkCurrent(current);
       return display("Skills", result.text);
     } });

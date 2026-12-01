@@ -10,7 +10,7 @@
 //                                 the same queue as approvals (promptSerially),
 //                                 and the chat shows "Needs your answer".
 //   a subagent                    nobody: it is never offered one
-//                                 (SUBAGENT_EXCLUDED_TOOLS); a subagent reports
+//                                 (subagents: false); a subagent reports
 //                                 an open question as a gap in submit_report.
 //   an unattended run (scheduled  nobody: the call returns at once, answered:
 //     task, bot run, headless)    false, with how to go on. It never waits.
@@ -32,6 +32,8 @@ export const ASK_USER_DEFINITION = {
   type: "function",
   // Not task evidence: an answer is not a look at anything (tool-dispatch.js).
   evidence: false,
+  // A subagent cannot talk to the user (src/agent/subagents.js).
+  subagents: false,
   function: {
     name: ASK_USER_NAME,
     description: "Ask the user and wait; the answer is this call's result. Only when the answer changes " +
