@@ -130,7 +130,15 @@ test("every method the renderer calls is in the demo, or refused there by its re
     if (!bridge.methods.has(path)) continue;
     const method = path.split(".").reduce((object, key) => object?.[key], api);
     assert.equal(typeof method, "function", `${path} answers in the demo`);
+    // The same function on every read, like the bridge's: the renderer may
+    // key an effect on it (a new one per read re-rendered the demo endlessly).
+    const again = path.split(".").reduce((object, key) => object?.[key], api);
+    assert.equal(again, method, `${path} is one function in the demo`);
   }
+  assert.equal(api.chats, api.chats, "a group is one object");
+  assert.equal(api.notInTheBridge, api.notInTheBridge, "a refused method is one function");
+  await assert.rejects(api.notInTheBridge(), /demo/);
+  assert.deepEqual(await api.diagnostics(), { packs: [], logs: { bytes: 0, files: 0 } }, "Activity and Settings, Storage read real figures");
 });
 
 test("the preload's id patterns are the canonical ones", () => {

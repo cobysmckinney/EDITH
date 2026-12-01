@@ -5,6 +5,7 @@ import { settingsPointer } from './settings-tabs.js';
 import { readStoredFlag, writeStoredFlag } from './stored-flag.js';
 import { latestOnly } from './latest-only.js';
 import { offeredFilter } from './search-view.js';
+import { formatDate } from './date-format.js';
 
 // Small pieces shared by the pages.
 
@@ -22,23 +23,44 @@ export function offUntilLabel(provider) {
   return until.toDateString() === new Date().toDateString() ? `until ${time}` : `until ${until.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`;
 }
 
+// A ref that always holds the newest value: a callback (onError, a fetcher)
+// an effect calls without running again when the callback's identity changes.
+export function useLatest(value) {
+  const ref = useRef(value);
+  ref.current = value;
+  return ref;
+}
+
+// A function whose identity never changes and that calls the newest fn: a
+// prop for a memoized page or panel, so it is not re-rendered on every
+// streamed frame because a handler was re-created.
+export function useStableCallback(fn) {
+  const latest = useLatest(fn);
+  return useCallback((...args) => latest.current(...args), []);
+}
+
 // Loads data from the main process; reload() fetches again. `refresh` is any
-// value whose change should trigger a reload (for example, a finished run).
-// Only the newest request's reply is shown: after a quick switch (another
-// chat's figures) an older reply arriving last is dropped.
-export function useLoader(fetcher, refresh) {
+// value whose change should trigger a reload (for example, a finished run),
+// and `key` names what is loaded (a chat id, a period): a new key loads again.
+// Nothing else does: the fetcher may be a new function on every render (an
+// inline arrow, the website demo's stand-in API), and the newest one is the
+// one called. Only the newest request's reply is shown: after a quick switch
+// (another chat's figures) an older reply arriving last is dropped.
+export function useLoader(fetcher, refresh, key) {
   const [state, setState] = useState({ data: null, error: '' });
   const requests = useRef(null);
   requests.current ??= latestOnly();
+  const latest = useLatest(fetcher);
   const reload = useCallback(() => {
     const newest = requests.current.start();
-    return fetcher().then(
+    return Promise.resolve().then(() => latest.current()).then(
       data => { if (newest()) setState({ data, error: '' }); },
-      error => { if (newest()) setState(previous => ({ ...previous, error: error.message || String(error) })); },
+      error => { if (newest()) setState(previous => ({ ...previous, error: error?.message || String(error) })); },
     );
-  }, [fetcher]);
-  useEffect(() => { reload(); }, [reload, refresh]);
-  return { ...state, reload, setData: data => setState({ data, error: '' }) };
+  }, []);
+  useEffect(() => { reload(); }, [refresh, key]);
+  const setData = useCallback(data => setState({ data, error: '' }), []);
+  return { ...state, reload, setData };
 }
 
 // A list filter whose choices come from the page's data ('' is "All").
@@ -69,14 +91,23 @@ export function usePoll(active, poll, ms) {
 }
 
 // While active: a press outside ref's element calls onClose, and with
-// escape, so does the Escape key anywhere.
-export function useDismiss(active, ref, onClose, { escape = false } = {}) {
+// escape, so does the Escape key anywhere. returnTo: the control focus goes
+// back to when Escape closes it with focus inside (or nowhere), so the
+// keyboard is not left on the page body. A press outside leaves focus where
+// it lands.
+export function useDismiss(active, ref, onClose, { escape = false, returnTo = null } = {}) {
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
     if (!active) return undefined;
     const outside = event => { if (!ref.current?.contains(event.target)) close.current(); };
-    const key = event => { if (event.key === 'Escape') close.current(); };
+    const key = event => {
+      if (event.key !== 'Escape') return;
+      const focused = document.activeElement;
+      const lost = !focused || focused === document.body || ref.current?.contains(focused);
+      close.current();
+      if (lost) returnTo?.current?.focus();
+    };
     // contextmenu also comes from the keyboard (the Menu key, Shift+F10),
     // with no press before it. Caught on the way down, before a menu it
     // opens has a listener of its own.
@@ -89,6 +120,19 @@ export function useDismiss(active, ref, onClose, { escape = false } = {}) {
       document.removeEventListener('keydown', key);
     };
   }, [active, escape]);
+}
+
+// Focuses ref's element after the next render: for a control that comes back
+// when what replaced it goes (a row's button after its rename field closes).
+// Returns the function that asks for it.
+export function useFocusAfterRender(ref) {
+  const pending = useRef(false);
+  useEffect(() => {
+    if (!pending.current) return;
+    pending.current = false;
+    ref.current?.focus();
+  });
+  return useCallback(() => { pending.current = true; }, []);
 }
 
 export function PageHeader({ title, description, children }) {
@@ -236,11 +280,11 @@ export function whenLabel(iso, now = Date.now()) {
   if (Math.abs(hours) < 24) return relative.format(hours, 'hour');
   const days = Math.round(hours / 24);
   if (Math.abs(days) < 7) {
-    const clock = new Date(time).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    const clock = formatDate(new Date(time), { hour: 'numeric', minute: '2-digit' });
     return `${relative.format(days, 'day')}, ${clock}`;
   }
   const otherYear = new Date(time).getFullYear() !== new Date(now).getFullYear();
-  return new Date(time).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(otherYear ? { year: 'numeric' } : {}), hour: 'numeric', minute: '2-digit' });
+  return formatDate(new Date(time), { month: 'short', day: 'numeric', ...(otherYear ? { year: 'numeric' } : {}), hour: 'numeric', minute: '2-digit' });
 }
 
 export function formatTokens(count) {

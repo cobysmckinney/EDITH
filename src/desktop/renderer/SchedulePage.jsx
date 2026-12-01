@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { PageHeader, Field, Toggle, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
@@ -150,7 +150,7 @@ function SchedulerLine({ scheduler, background, count = 0, rename = text => text
   </>;
 }
 
-export function SchedulePage({ refresh, onError, onChanged, onOpenSession, onOpenBot }) {
+export const SchedulePage = memo(function SchedulePage({ refresh, onError, onChanged, onOpenSession, onOpenBot }) {
   const { data, error, setData } = useLoader(api.schedule, refresh);
   const [editing, setEditing] = useState(null); // null | 'new' | job
   const [query, setQuery] = useState('');
@@ -179,4 +179,4 @@ export function SchedulePage({ refresh, onError, onChanged, onOpenSession, onOpe
       : !loadError && <Empty title="Nothing scheduled">Add a task here, or ask in a conversation: "every weekday at 8, summarize my unread email."</Empty>)}
     {data && <SchedulerLine scheduler={data.scheduler} background={data.background} count={jobs.length} />}
   </main>;
-}
+});

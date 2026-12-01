@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { ConfirmButton, SettingRow, SettingsGroup, Toggle, usePoll } from './ui.jsx';
+import { ConfirmButton, SettingRow, SettingsGroup, Toggle, useLatest, usePoll } from './ui.jsx';
 import { levelHeight, startRecording } from './dictation-recorder.js';
 import { createDictationStream } from './dictation-stream.js';
 import { cleanDictation } from './dictation-text.js';
@@ -16,7 +16,8 @@ const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(second
 // demo) or this computer cannot run it.
 export function useDictationStatus(onError) {
   const [view, setView] = useState(null);
-  const refresh = useCallback(() => (api.dictation ? api.dictation.status().then(setView, onError) : Promise.resolve()), [onError]);
+  const reportError = useLatest(onError);
+  const refresh = useCallback(() => (api.dictation ? api.dictation.status().then(setView, error => reportError.current(error)) : Promise.resolve()), []);
   useEffect(() => { refresh(); }, [refresh]);
   usePoll(view?.phase === 'downloading', refresh, POLL_MS);
   const act = action => () => api.dictation[action]().then(setView, error => { onError(error); refresh(); });

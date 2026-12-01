@@ -413,7 +413,8 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       error: '', refreshedAt: null, refreshHours: 4, refreshError: '', clouds: ['Global', 'USGov', 'USGovDoD'], cloud: 'Global' } })) },
     getSettings: value(() => data.settings),
     permissions: value(() => data.permissions),
-    // The demo saves no debug packs, so there is none to read or copy.
+    // The demo saves no debug packs or event log, so there is none to read or copy.
+    diagnostics: value(() => ({ packs: [], logs: { bytes: 0, files: 0 } })),
     debugPack: refuse,
     // No custom tools in the demo's recorded runs.
     customTools: value(() => ({ tools: [], folder: '~/.edith/tools' })),
@@ -437,14 +438,22 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
 
 // Methods the demo does not implement reject with READ_ONLY instead of
 // being undefined, so a newer renderer still runs against this backend.
+// Every read gives the same value, as the real bridge's functions do: the
+// renderer may key effects on a method (useLoader once did), and a new
+// function on each read re-rendered the page endlessly.
+const refuseReadOnly = () => Promise.reject(new Error(READ_ONLY));
+const fallbacks = new WeakMap();
 export function readOnlyFallback(target) {
-  return new Proxy(target, {
+  if (fallbacks.has(target)) return fallbacks.get(target);
+  const proxy = new Proxy(target, {
     get(object, key) {
       if (typeof key === 'symbol' || key === 'then' || key === 'toJSON') return object[key];
       const found = object[key];
       if (found && typeof found === 'object' && !Array.isArray(found)) return readOnlyFallback(found);
       if (found !== undefined) return found;
-      return () => Promise.reject(new Error(READ_ONLY));
+      return refuseReadOnly;
     },
   });
+  fallbacks.set(target, proxy);
+  return proxy;
 }
