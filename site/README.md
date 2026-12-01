@@ -84,11 +84,18 @@ once with the one-line command).
 after `npm test`, and records each release as a GitHub release:
 
 - **stable**: push a tag `v<version>` matching package.json's version, on
-  master (`git tag v5.3.0 && git push origin v5.3.0`).
+  master (`git tag v5.3.0 && git push origin v5.3.0`). The runner cannot
+  sign the PowerShell scripts, so stable is published from the desktop with
+  `--sign` first; the tag then only records the release, because the run
+  sees `channels/stable.json` already names its commit.
 - **beta (nightly)**: every night at 00:00 Pacific it cuts `nightly-YYYYMMDD`
-  from master, unless master's commit is already released. Running the
+  from `next`, unless either channel already serves that commit. Running the
   workflow by hand (`gh workflow run publish.yml`) cuts one now; pushing a
-  `nightly-*` tag publishes that commit to beta.
+  `nightly-*` tag (on `next` or `master`) publishes that commit to beta.
+
+The Plan job (`scripts/release-plan.js`) makes these decisions from the
+live manifests, not from git tags alone, and warns when a channel's
+manifest expires within 30 days.
 
 The tag and GitHub release are created only after the upload succeeds,
 `channels/<channel>.json` names the new commit, and the release has been
@@ -109,7 +116,7 @@ on the site with the released commit and warns when the site, which is
 deployed by hand, is behind.
 
 Secrets are in the repository's
-`release` environment (deployable from master and `v*`/`nightly-*` tags only):
+`release` environment (deployable from master, next and `v*`/`nightly-*` tags only):
 `EDITH_RELEASE_KEY_PEM`, `EDITH_FTP_PASSWORD`, and the variable
 `EDITH_FTP_USER`.
 

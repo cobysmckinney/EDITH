@@ -132,7 +132,9 @@ test("the Publish workflow installs from the live server on both platforms befor
   assert.match(publish, /verify-install\.js[^\n]*--desktop --site "\$SITE_URL"/);
   assert.match(linux, /runs-on: ubuntu-latest/);
   assert.doesNotMatch(publish, /gh release create/, "the release is recorded by its own job");
-  assert.match(record, /needs: \[publish, verify-linux\]/);
+  assert.match(record, /needs: \[plan, publish, verify-linux\]/);
+  // Or the channel already serves the commit (published by hand) and the run only records it.
+  assert.match(record, /needs\.plan\.outputs\.publish == 'false'/);
   assert.match(record, /needs\.publish\.result == 'success' && needs\.verify-linux\.result == 'success'/);
   assert.match(record, /gh release create/);
   assert.match(record, /contents: write/);

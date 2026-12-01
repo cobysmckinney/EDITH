@@ -112,6 +112,9 @@ the release file names. Everything people read says Wingman.
   remove option runs `node src/main.js uninstall` (src/update/uninstall.js)
   in an installed copy, which keeps ~/.edith unless asked and never touches
   Node.js or a git checkout.
+- Branches: pull requests go to `next` (the default branch, cut nightly to
+  beta). `master` holds only stable releases: `next` is merged into it, and
+  stable released, only when the maintainer says so. See docs/maintaining.md.
 - Releases are distributed from https://agent.ascii.computer/content/ (one
   tree for both channels; see site/README.md). Never install anything from it without verifying the
   Ed25519 signature on the manifest (channels/<channel>.json, or latest.json
