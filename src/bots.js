@@ -16,9 +16,9 @@
 // Each bot also has a chat (botChatBrief below): the user talks to the bot
 // about its work, corrects it, or has it do the task while they watch. The
 // report of every unattended run is placed in that chat (unreportedRuns).
-import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, rmSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID, createHash } from "node:crypto";
+import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
 import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, convertJobToBot } from "./schedule.js";
@@ -27,7 +27,7 @@ import { removeScheduledJob } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
 import { lineDiff } from "./learning/skill-file.js";
 import { recordDiagnostic } from "./diagnostics.js";
-import { withStoreLock } from "./store-file.js";
+import { replaceStoreFile, withStoreLock } from "./store-file.js";
 
 export const MAX_NOTEBOOK_CHARS = 8_000;
 export const MAX_MISSION_CHARS = 8_000;
@@ -182,12 +182,7 @@ export function notebookInfo(id) {
 }
 
 function atomicWrite(path, text) {
-  mkdirSync(BOTS_DIR, { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    renameSync(temporary, path);
-  } finally { rmSync(temporary, { force: true }); }
+  replaceStoreFile(path, text);
 }
 
 export function validateNotebook(text) {
@@ -258,13 +253,8 @@ function readVersion(id, version) {
 }
 
 function writeVersion(id, version, author, text, at) {
-  mkdirSync(historyDirectory(id), { recursive: true, mode: 0o700 });
   const path = join(historyDirectory(id), `${version}.md`);
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, `<!-- edith-notebook ${JSON.stringify({ at, ...author })} -->\n${text}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    renameSync(temporary, path);
-  } finally { rmSync(temporary, { force: true }); }
+  replaceStoreFile(path, `<!-- edith-notebook ${JSON.stringify({ at, ...author })} -->\n${text}\n`);
 }
 
 function pruneVersions(id, numbers) {

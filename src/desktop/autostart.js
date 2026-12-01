@@ -15,10 +15,10 @@
 //
 // The renderer sends only a boolean; every path and command is built here.
 import { execFile, spawn } from "node:child_process";
-import { readFileSync, writeFileSync, mkdirSync, rmSync, renameSync } from "node:fs";
-import { join, dirname, win32, posix } from "node:path";
+import { readFileSync, rmSync } from "node:fs";
+import { join, win32, posix } from "node:path";
 import { homedir } from "node:os";
-import { randomUUID } from "node:crypto";
+import { replaceStoreFile } from "../store-file.js";
 import { backgroundWanted, setBackgroundWanted, runningDaemon } from "../scheduler-daemon.js";
 
 export const ENTRY_NAME = "Wingman scheduler";
@@ -110,10 +110,7 @@ function windowsEntry({ reg = runReg, name = ENTRY_NAME, legacyName = LEGACY_ENT
 // --- Files: Linux autostart and macOS LaunchAgents ------------------------------
 
 function writeFileAtomically(path, text) {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try { writeFileSync(temporary, text, { mode: 0o644, flag: "wx" }); renameSync(temporary, path); }
-  finally { rmSync(temporary, { force: true }); }
+  replaceStoreFile(path, text, { mode: 0o644, directoryMode: 0o777 });
 }
 
 function readFileOrNull(path) {

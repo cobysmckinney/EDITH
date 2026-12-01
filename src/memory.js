@@ -2,9 +2,9 @@
 // ~/.edith/memory with a small front matter header. The index (names and
 // one-line descriptions) goes into every request; full text is read on
 // demand with memory_search.
-import { readdirSync, readFileSync, statSync, mkdirSync, rmSync, chmodSync, renameSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, mkdirSync, rmSync, chmodSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { replaceStoreFile } from "./store-file.js";
 import { MEMORY_DIR } from "./constants.js";
 import { tokenize, rankDocuments } from "./search-terms.js";
 
@@ -181,14 +181,11 @@ export function saveMemory({ name, description, type = "fact", content, provenan
 // One atomic write of a memory's file (a temporary file renamed into place).
 function writeMemoryFile(memory, failure) {
   const path = join(MEMORY_DIR, `${memory.name}.md`);
-  const temporary = join(MEMORY_DIR, `.${memory.name}.${randomUUID()}.tmp`);
   try {
-    writeFileSync(temporary, formatMemory(memory), { mode: 0o600, flag: "wx" });
-    renameSync(temporary, path);
+    replaceStoreFile(path, formatMemory(memory));
   } catch {
     throw new Error(failure);
   } finally {
-    rmSync(temporary, { force: true });
     invalidateMemoryCache();
   }
   return path;
