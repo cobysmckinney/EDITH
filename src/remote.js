@@ -22,7 +22,7 @@ import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
 import { parsePowerShell, formatParseErrors } from "./script-check.js";
 import { readOnlyCommandProblem, parsedReadOnlyProblem, bashReadOnlyProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
 import { encodePowerShellCommand, validateShellCommand } from "./shell.js";
-import { MAX_SHELL_TIMEOUT_MS } from "./constants.js";
+import { MAX_SHELL_TIMEOUT_MS, MAX_INTERNAL_TIMEOUT_MS } from "./constants.js";
 import { isValidAddress, resolveTargets, readHosts, isLocalHostName } from "./hosts.js";
 import { credentialPath, credentialStamp } from "./credentials.js";
 import { runPowerShellJson } from "./powershell-json.js";
@@ -164,6 +164,16 @@ if ($null -eq $global:EdithRemoteSessionKeys) { $global:EdithRemoteSessionKeys =
 $__results = [ordered]@{}
 $__toCreate = New-Object System.Collections.ArrayList
 $__running = @{}
+$__queue = New-Object System.Collections.Queue
+# Each host's result is saved to its own file (host-<index>.json) whenever it
+# changes, so a run stopped from outside still reports the hosts that finished.
+$__index = @{}
+$__i = 0
+foreach ($__h in @($__spec.hosts)) { $__index[[string]$__h.name] = $__i; $__i++ }
+function Save-EdithHostResult([string]$Name) {
+  $__file = Join-Path ([string]$__spec.result_dir) ('host-' + [string]$__index[$Name] + '.json')
+  [System.IO.File]::WriteAllText($__file, (ConvertTo-Json -InputObject $__results[$Name] -Depth 4 -Compress), $__utf8)
+}
 try {
   foreach ($__h in @($__spec.hosts)) {
     $__r = @{ host = [string]$__h.name; session = 'reused' }
@@ -215,8 +225,10 @@ try {
     }
   }
   $__block = [scriptblock]::Create(${psEmbeddedText(REMOTE_COMMAND_BLOCK)})
-  $__queue = New-Object System.Collections.Queue
-  foreach ($__h in @($__spec.hosts)) { if (-not $__results[[string]$__h.name].error) { $__queue.Enqueue($__h) } }
+  foreach ($__h in @($__spec.hosts)) {
+    if (-not $__results[[string]$__h.name].error) { $__queue.Enqueue($__h) }
+    Save-EdithHostResult ([string]$__h.name)
+  }
   $__timeout = [double]$__spec.timeout_ms
   while ($__queue.Count -gt 0 -or $__running.Count -gt 0) {
     while ($__queue.Count -gt 0 -and $__running.Count -lt [int]$__spec.parallel) {
@@ -224,10 +236,12 @@ try {
       try {
         $__job = Invoke-Command -Session $global:EdithRemoteSessions[[string]$__h.name] -ScriptBlock $__block -ArgumentList ([string]$__spec.command), ([string]$__spec.data) -AsJob -ErrorAction Stop
         $__running[$__job.Id] = @{ name = [string]$__h.name; job = $__job; started = [DateTime]::UtcNow }
+        $__results[[string]$__h.name].started = $true
       } catch {
         $__results[[string]$__h.name].error = 'Could not start the command: ' + $_.Exception.Message
         $__results[[string]$__h.name].duration_ms = 0
       }
+      Save-EdithHostResult ([string]$__h.name)
     }
     if ($__running.Count -eq 0) { continue }
     [void](Wait-Job -Job @($__running.Values | ForEach-Object { $_.job }) -Any -Timeout 1)
@@ -269,6 +283,7 @@ try {
       }
       Remove-Job -Job $__job -Force -ErrorAction SilentlyContinue
       $__running.Remove($__id)
+      Save-EdithHostResult $__entry.name
     }
   }
 } finally {
@@ -277,8 +292,14 @@ try {
     Remove-Job -Job $__entry.job -Force -ErrorAction SilentlyContinue
     $__results[$__entry.name].cancelled = $true
     $__results[$__entry.name].error = 'Stopped before the remote command finished; its outcome is unknown.'
+    Save-EdithHostResult $__entry.name
   }
-  [System.IO.File]::WriteAllText([string]$__spec.result_path, (ConvertTo-Json -InputObject @($__results.Values) -Depth 4 -Compress), $__utf8)
+  while ($__queue.Count -gt 0) {
+    $__name = [string]$__queue.Dequeue().name
+    $__results[$__name].not_executed = $true
+    $__results[$__name].error = 'Not started: the run was stopped before this host''s turn; nothing ran there.'
+    Save-EdithHostResult $__name
+  }
 }
 `;
 }
@@ -299,11 +320,28 @@ export function winRmHostSpec(host, { credentialDir } = {}) {
   };
 }
 
-function readResultFile(path) {
-  try {
-    const value = JSON.parse(readFileSync(path, "utf8").replace(/^﻿/, ""));
-    return Array.isArray(value) ? value : value ? [value] : [];
-  } catch { return null; }
+// The per-host results the WinRM script saved (host-<index>.json), null for
+// a host it never wrote.
+function readHostResults(directory, hosts) {
+  return hosts.map((host, index) => {
+    try { return JSON.parse(readFileSync(join(directory, `host-${index}.json`), "utf8").replace(/^\uFEFF/, "")); } catch { return null; }
+  });
+}
+
+// A saved host result without an outcome belongs to a run that was stopped
+// (timeout, cancel, lost session) before its finally block could mark it.
+function completeHostResult(saved, run) {
+  if (saved.error || typeof saved.exit_code === "number") return saved;
+  if (!saved.started) return { ...saved, not_executed: true, error: "Not started: the run was stopped before this host's turn; nothing ran there." };
+  return { ...saved, ...(run.timed_out ? { timed_out: true } : { cancelled: true }), error: "Stopped before the remote command finished; its outcome is unknown." };
+}
+
+// The budget of a whole WinRM run: connecting, then each wave of `parallel`
+// hosts with its own timeout. It is not cut to run_shell's 300 s, which would
+// stop hosts still waiting for their turn.
+export function winRmRunBudget(hostCount, parallel, timeoutMs) {
+  const waves = Math.ceil(hostCount / Math.max(1, parallel));
+  return Math.min(MAX_INTERNAL_TIMEOUT_MS, OPEN_TIMEOUT_MS * 2 + waves * (timeoutMs + 2_000) + 10_000);
 }
 
 // Returns the WinRM transport: (request) => per-host results. `sessionFor`
@@ -313,14 +351,15 @@ export function createWinRmTransport({ sessionFor, credentialDir } = {}) {
     const session = sessionFor?.(state);
     if (!session) return hosts.map((host) => ({ host: host.name, error: "WinRM needs Wingman running on Windows." }));
     const directory = mkdtempSync(join(tmpdir(), "edith-remote-"));
-    const resultPath = join(directory, "result.json");
     try {
-      const spec = { hosts: hosts.map((host) => winRmHostSpec(host, { credentialDir })), command, ...(data ? { data } : {}), timeout_ms: timeoutMs, parallel, open_timeout_ms: OPEN_TIMEOUT_MS, result_path: resultPath };
-      const waves = Math.ceil(hosts.length / parallel);
-      const budget = Math.min(MAX_SHELL_TIMEOUT_MS, OPEN_TIMEOUT_MS * 2 + waves * (timeoutMs + 2_000) + 10_000);
-      const run = await session.run({ command: buildWinRmScript(spec), timeout_ms: budget }, { signal });
-      const results = readResultFile(resultPath);
-      if (results) return results;
+      const spec = { hosts: hosts.map((host) => winRmHostSpec(host, { credentialDir })), command, ...(data ? { data } : {}), timeout_ms: timeoutMs, parallel, open_timeout_ms: OPEN_TIMEOUT_MS, result_dir: directory };
+      const budget = winRmRunBudget(hosts.length, parallel, timeoutMs);
+      const run = await session.run({ command: buildWinRmScript(spec), timeout_ms: budget }, { signal, maxTimeoutMs: budget });
+      const saved = readHostResults(directory, hosts);
+      if (saved.some(Boolean)) {
+        return hosts.map((host, index) => (saved[index] ? completeHostResult(saved[index], run)
+          : { host: host.name, error: "No result was reported for this host.", ...(run.timed_out ? { timed_out: true } : {}), ...(run.cancelled ? { cancelled: true } : {}) }));
+      }
       const reason = run.error || String(run.stderr || "").trim().split(/\r?\n/).slice(-3).join(" ") || "The WinRM run reported no results.";
       return hosts.map((host) => ({ host: host.name, error: reason.slice(0, 500), ...(run.timed_out ? { timed_out: true } : {}), ...(run.cancelled ? { cancelled: true } : {}) }));
     } finally {
@@ -463,7 +502,7 @@ function rowFor(result, host, budget) {
   const row = { host: host.name, transport: host.transport, ok, exit_code: result.exit_code ?? null, duration_ms: result.duration_ms ?? null };
   if (host.transport === "winrm") row.had_errors = Boolean(result.had_errors);
   if (result.error) row.error = String(result.error).slice(0, 500);
-  for (const flag of ["timed_out", "cancelled", "connect_failed", "session_broken", "output_truncated"]) if (result[flag]) row[flag] = true;
+  for (const flag of ["timed_out", "cancelled", "not_executed", "connect_failed", "session_broken", "output_truncated"]) if (result[flag]) row[flag] = true;
   if (result.session) row.session = result.session;
   const clipped = clip(output, budget);
   row.output_head = clipped.head;
@@ -603,6 +642,15 @@ export function parseChildOutput(text) {
   return { output: lines.join("\n").replace(/\n+$/, ""), files, skipped };
 }
 
+// runRemoteChild's callers are Wingman's own (safe changes): a change's
+// apply or rollback script keeps its timeout_seconds (up to an hour), unlike
+// run_remote's 300 s.
+function childTimeout(value) {
+  const ms = Number(value);
+  if (value === undefined || value === null || !Number.isFinite(ms) || ms <= 0) return DEFAULT_REMOTE_TIMEOUT_MS;
+  return Math.min(Math.round(ms), MAX_INTERNAL_TIMEOUT_MS);
+}
+
 // One WinRM (Windows) inventory host, or throws.
 export function winRmTarget(name, hosts) {
   const targets = resolveTargets([name], hosts ?? readHosts());
@@ -621,7 +669,7 @@ export async function runRemoteChild(host, { files, collect = "", maxCollectByte
   const data = JSON.stringify({ files: encoded, collect, max_collect_bytes: maxCollectBytes });
   let results;
   try {
-    results = await winrm({ hosts: [host], command: REMOTE_CHILD_COMMAND, data, timeoutMs: Math.min(normalizeRemoteTimeout(timeoutMs), MAX_SHELL_TIMEOUT_MS), parallel: 1, signal, state });
+    results = await winrm({ hosts: [host], command: REMOTE_CHILD_COMMAND, data, timeoutMs: childTimeout(timeoutMs), parallel: 1, signal, state });
   } catch (error) { results = [{ host: host.name, error: error.message }]; }
   const result = (results ?? []).find((entry) => entry?.host === host.name) ?? { host: host.name, error: "No result was reported for this host." };
   const parsed = parseChildOutput(result.output);

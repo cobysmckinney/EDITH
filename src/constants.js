@@ -50,6 +50,9 @@ export const MAX_SKILLS_CHARS = 40_000;
 export const CHAT_TIMEOUT_MS = 300_000;
 export const DEFAULT_SHELL_TIMEOUT_MS = 60_000;
 export const MAX_SHELL_TIMEOUT_MS = 300_000;
+// Wingman's own long runs (a change's apply or rollback script, a WinRM
+// fan-out) may raise a session's limit up to this; a tool argument never can.
+export const MAX_INTERNAL_TIMEOUT_MS = 4 * 3_600_000;
 export function shellLabel(platform = process.platform) {
   return platform === "win32" ? "Windows PowerShell (powershell.exe)" : "bash";
 }

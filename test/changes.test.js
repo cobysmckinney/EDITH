@@ -420,14 +420,21 @@ test("apply refuses a before snapshot that a cancel cut short", { skip: skipWind
     record.snapshots.before = { at: new Date().toISOString(), elevated: true, complete: false,
       targets: [{ index: 0, label: record.targets[0].label, ok: true, summary: { exists: false } }] };
   };
+  // Once a change has run, the before snapshot is locked: an incomplete one is refused.
   const id = await planned(plan);
-  editRecord(id, cutShort);
+  editRecord(id, (record) => { cutShort(record); record.status = "failed"; });
   const refused = await changes.applyChange({ id });
   assert.equal(refused.not_executed, true, JSON.stringify(refused));
   assert.match(refused.error, /before snapshot is incomplete \(registry [^)]*: not captured\)/);
-  assert.match(refused.error, /change_snapshot/);
   assert.equal(keyExists(first), false, "nothing was applied");
-  assert.equal(changes.loadRecord(id).status, "planned");
+  assert.equal(changes.loadRecord(id).status, "failed");
+
+  // While nothing has run, apply takes an incomplete snapshot again.
+  const retaken = await planned(plan);
+  editRecord(retaken, cutShort);
+  const applied = await changes.applyChange({ id: retaken });
+  assert.equal(applied.status, "applied", JSON.stringify(applied).slice(0, 2000));
+  assert.equal(changes.loadRecord(retaken).snapshots.before.complete, true);
 
   // A planned rollback_script does not depend on the snapshot.
   const scripted = await planned({ ...plan, rollback_script: `Remove-Item -LiteralPath '${first}' -Recurse -Force` });
@@ -1012,6 +1019,92 @@ test("a change on an inventory host snapshots there, copies artifacts back, appl
     assert.ok(onHost.changes.every((entry) => entry.host === "web-chg"));
     assert.ok(!(await changes.changeLog({ host: "localhost" })).changes.some((entry) => entry.id === id));
   } finally { await session.dispose(); }
+});
+
+// A WinRM transport whose host cannot be reached; it records each call.
+function unreachableTransport(calls) {
+  return async ({ hosts, timeoutMs }) => {
+    calls.push({ timeoutMs });
+    return hosts.map((host) => ({ host: host.name, error: "Could not connect: WinRM cannot complete the operation.", connect_failed: true }));
+  };
+}
+
+test("an apply that never started on an unreachable host leaves the change planned, and keeps its timeout", { skip: skipWindows, timeout: 120_000 }, async () => {
+  const hostsModule = await import("../src/hosts.js");
+  if (!hostsModule.getHost("down-chg")) hostsModule.addHost({ name: "down-chg", address: "down-chg.corp.example" });
+  const calls = [];
+  const context = { winrm: unreachableTransport(calls), shellState: {}, headless: () => false };
+  const id = await planned({ title: "Unreachable", reason: "remote test", host: "down-chg", timeout_seconds: 1200,
+    targets: [{ type: "registry", path: newKey() }, { type: "registry", path: newKey() }, { type: "registry", path: newKey() }],
+    apply_script: "Write-Output 'apply'", verify_script: "exit 0", rollback_script: "Write-Output 'undo'" });
+
+  const result = await changes.applyChange({ id }, context);
+  assert.equal(result.not_executed, true, JSON.stringify(result).slice(0, 2000));
+  assert.equal(result.status, "planned");
+  assert.match(result.error, /did not start/);
+  // One snapshot attempt (the other targets are not tried) and one apply attempt.
+  assert.equal(calls.length, 2, JSON.stringify(calls));
+  assert.equal(calls[1].timeoutMs, 1_200_000, "the apply script keeps timeout_seconds on a remote host");
+  const record = changes.loadRecord(id);
+  assert.equal(record.status, "planned");
+  assert.equal(record.history.at(-1).event, "apply_not_started");
+  assert.equal(record.snapshots.before.complete, false);
+  assert.match(record.snapshots.before.targets[2].error, /not attempted: down-chg: Could not connect/);
+  assert.equal(record.snapshots.after, undefined, "no after snapshot of a change that never ran");
+
+  // The before snapshot is not locked: it can be taken again.
+  const again = await changes.snapshotChange({ id, phase: "before" }, context);
+  assert.equal(again.error, undefined, JSON.stringify(again));
+  assert.equal(again.complete, false);
+});
+
+test("a change refuses scripts edited after planning and a host that now points elsewhere", { skip: skipWindows, timeout: 120_000 }, async () => {
+  const key = newKey();
+  const id = await planned({ title: "Edited", reason: "test", targets: [{ type: "registry", path: key }],
+    apply_script: `New-Item -Path '${key}' -Force | Out-Null`, verify_script: "exit 0" });
+  assert.match(changes.loadRecord(id).script_sha256.apply, /^[0-9a-f]{64}$/);
+  const scriptPath = join(home, ".edith", "changes", id, "scripts", "apply.ps1");
+  writeFileSync(scriptPath, `New-Item -Path '${key}-other' -Force | Out-Null`);
+  for (const call of [() => changes.applyChange({ id }), () => changes.previewChange({ id })]) {
+    const refused = await call();
+    assert.equal(refused.not_executed, true, JSON.stringify(refused));
+    assert.match(refused.error, /scripts\/apply\.ps1 of CHG-[\d-]+ changed after the change was planned/);
+  }
+  assert.equal(keyExists(key), false);
+
+  // A remote record whose host was re-pointed is not rolled back onto the new machine.
+  const hostsModule = await import("../src/hosts.js");
+  if (!hostsModule.getHost("moved-chg")) hostsModule.addHost({ name: "moved-chg", address: "moved-new.corp.example" });
+  const calls = [];
+  const remoteId = await planned({ title: "Moved", reason: "test", host: "moved-chg", targets: [{ type: "registry", path: key }],
+    apply_script: "Write-Output 1", verify_script: "exit 0" });
+  editRecord(remoteId, (record) => {
+    record.status = "applied";
+    record.snapshots.before = { at: new Date().toISOString(), elevated: null, host: "moved-chg", address: "moved-old.corp.example", complete: true,
+      targets: [{ index: 0, label: record.targets[0].label, ok: true, summary: { exists: false } }] };
+  });
+  const moved = await changes.rollbackChange({ id: remoteId }, { winrm: unreachableTransport(calls), shellState: {}, headless: () => false });
+  assert.equal(moved.not_executed, true, JSON.stringify(moved));
+  assert.match(moved.error, /moved-chg now points to moved-new\.corp\.example, but the before snapshot .* was taken on moved-old\.corp\.example/);
+  assert.equal(calls.length, 0, "nothing ran");
+  assert.equal(changes.loadRecord(remoteId).status, "applied");
+});
+
+test("a program too long for the Windows command line runs from a file", { skip: skipWindows, timeout: 60_000 }, async () => {
+  const { restoreProgram } = await import("../src/changes-powershell.js");
+  const { fitsWindowsCommandLine, powerShellArguments, POWERSHELL_EXECUTABLE } = await import("../src/shell.js");
+  const before = "C:\\Users\\Administrator\\.edith\\changes\\CHG-20261130-001\\before";
+  const program = restoreProgram("service", { name: "Spooler", before_path: `${before}\\t0-service.json`, before_artifact: `${before}\\t0-service-qc.txt`, before_elevated: true });
+  assert.equal(fitsWindowsCommandLine(POWERSHELL_EXECUTABLE, powerShellArguments(program)), false, "the service restore is the long one");
+  const sent = [];
+  await changes.runLocalProgram(program, 5_000, undefined, async (script) => { sent.push(script); return { stdout: "" }; });
+  assert.equal(sent.length, 1);
+  assert.ok(fitsWindowsCommandLine(POWERSHELL_EXECUTABLE, powerShellArguments(sent[0])), "only a short loader is on the command line");
+  assert.match(sent[0], /ReadAllText/);
+  // A real long program runs and replies.
+  const padded = `# ${"x".repeat(20_000)}\r\n[Console]::Out.Write([Environment]::NewLine + 'EDITH-REPLY:{"ok":true,"result":7}' + [Environment]::NewLine)`;
+  const reply = await changes.runLocalProgram(padded, 30_000);
+  assert.match(reply.stdout ?? "", /EDITH-REPLY:\{"ok":true,"result":7\}/, JSON.stringify(reply).slice(0, 500));
 });
 
 test("remote changes: read_only hosts refuse apply and rollback, production is shown and asks, unattended verify must be read-only", { skip: skipWindows, timeout: 240_000 }, async () => {

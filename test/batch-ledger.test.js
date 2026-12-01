@@ -157,6 +157,10 @@ test("batch_export is the ledger's only mutating tool; batch_link reaches edit_f
   const plain = { path: "/x" };
   assert.equal(features.ownToolArgs("edit_file", plain), plain);
   assert.equal(features.ownToolArgs("custom_tool", args), args, "only parameters a feature added to that tool are removed");
+  // Preflight, assess and handler of one call get the same object, so what the
+  // call was approved against (keyed by it) is found again.
+  assert.equal(features.ownToolArgs("graph_request", args), features.ownToolArgs("graph_request", args));
+  assert.notEqual(features.ownToolArgs("graph_request", { ...args }), features.ownToolArgs("graph_request", args), "another call gets its own copy");
 });
 
 // A ledger with two proposed rows, for the hook-level tests.

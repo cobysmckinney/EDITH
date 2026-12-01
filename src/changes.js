@@ -29,16 +29,17 @@
 //   folder (bounded, REMOTE_FILE_BUDGET_BYTES per target), and rollback sends
 //   them back. read_only hosts refuse apply/rollback; production hosts are
 //   shown prominently in the approval.
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { basename, join, win32 } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { stopChildTree } from "./process-tree.js";
 import { shellEnvironment } from "./shell-environment.js";
-import { randomUUID } from "node:crypto";
-import { CONFIG_DIR, MAX_SHELL_TIMEOUT_MS } from "./constants.js";
+import { createHash, randomUUID } from "node:crypto";
+import { CONFIG_DIR } from "./constants.js";
 import { runPowerShellScript } from "./powershell-run.js";
-import { POWERSHELL_EXECUTABLE, powerShellArguments, encodePowerShellCommand } from "./shell.js";
+import { POWERSHELL_EXECUTABLE, powerShellArguments, encodePowerShellCommand, fitsWindowsCommandLine } from "./shell.js";
+import { psEmbeddedText } from "./powershell-quote.js";
 import { classifyCommand, describeRisk, isSystemPath } from "./command-safety.js";
 import { preflightShellCommand, parsePowerShell, scriptReport, SCRIPT_REPORT_PARSE } from "./script-check.js";
 import { commandProblem, memberCallProblem, redirectionProblem, readOnlyCommandProblem, typeConversionProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
@@ -80,9 +81,23 @@ export function changesDir() { return join(CONFIG_DIR, "changes"); }
 // The local runner runs as Wingman's own user; the others are chosen per call
 // from the handler context (runnerFor).
 
+// Runs a generated program in its own powershell.exe. A program too long for
+// -EncodedCommand (Windows limits a command line to 32,766 characters; a
+// service restore is about 12,000 characters before encoding) is written to a
+// private temp file, and the command line only loads and runs it.
+export async function runLocalProgram(script, timeoutMs, signal, run = runPowerShellScript) {
+  if (fitsWindowsCommandLine(POWERSHELL_EXECUTABLE, powerShellArguments(script))) return run(script, timeoutMs, signal);
+  const directory = mkdtempSync(join(tmpdir(), "edith-change-"));
+  try {
+    const path = join(directory, "program.ps1");
+    writeFileSync(path, `\uFEFF${script}`, { mode: 0o600 });
+    return await run(`& ([scriptblock]::Create([System.IO.File]::ReadAllText(${psEmbeddedText(path)}, [System.Text.Encoding]::UTF8)))`, timeoutMs, signal);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}
+
 const localRunner = {
   kind: "local",
-  runProgram: (script, { timeoutMs, signal } = {}) => runPowerShellScript(script, timeoutMs, signal),
+  runProgram: (script, { timeoutMs, signal } = {}) => runLocalProgram(script, timeoutMs, signal),
   runScript: (options) => runScriptProcess(options),
 };
 let elevationOverride = null;
@@ -102,7 +117,10 @@ export async function isElevated(signal) {
 }
 
 const isRemoteRecord = (record) => Boolean(record?.host) && record.host !== "localhost";
-const clampTimeout = (ms) => Math.min(ms ?? SNAPSHOT_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS);
+// Every runner honors the caller's timeout: a change's apply and rollback
+// scripts keep their timeout_seconds (up to an hour) in the elevated session
+// and on a remote host too, not run_shell's 300 s.
+const runTimeout = (ms) => ms ?? SNAPSHOT_TIMEOUT_MS;
 const psLiteral = (value) => `'${String(value).replace(/['‘’‚‛]/g, "$&$&")}'`;
 
 // Writes a run's complete output to logPath; returns the runScriptProcess
@@ -142,7 +160,7 @@ function elevatedSessionRunner(owner) {
   return {
     kind: "elevated",
     async runProgram(script, { timeoutMs, signal } = {}) {
-      const run = await runElevated(owner, `& {\n${script}\n}`, { signal, timeoutMs: clampTimeout(timeoutMs) });
+      const run = await runElevated(owner, `& {\n${script}\n}`, { signal, timeoutMs: runTimeout(timeoutMs), maxTimeoutMs: runTimeout(timeoutMs) });
       if (run?.not_executed) return { error: run.error, not_executed: true };
       if (run?.timed_out || run?.cancelled) return { error: run.error, outcome_unknown: true };
       const stdout = String(run?.stdout ?? "");
@@ -152,7 +170,7 @@ function elevatedSessionRunner(owner) {
     async runScript({ script, scriptPath, logPath, timeoutMs, signal }) {
       if (signal?.aborted) return { error: "Cancelled before the script started; nothing executed.", not_executed: true };
       writeFileSync(scriptPath, `﻿${script}`, { mode: 0o600 });
-      const run = await runElevated(owner, elevatedScriptCommand(scriptPath), { signal, timeoutMs: clampTimeout(timeoutMs) });
+      const run = await runElevated(owner, elevatedScriptCommand(scriptPath), { signal, timeoutMs: runTimeout(timeoutMs), maxTimeoutMs: runTimeout(timeoutMs) });
       if (run?.not_executed) return loggedRun(logPath, "", { error: run.error, not_executed: true });
       const status = run.timed_out ? { error: run.error, timed_out: true, exit_code: null }
         : run.cancelled ? { error: run.error, cancelled: true, exit_code: null }
@@ -172,14 +190,14 @@ function remoteRunner(host, context = {}) {
   return {
     kind: "remote", host,
     async runProgram(script, { timeoutMs, signal, files = {}, collect = "" } = {}) {
-      const run = await runRemoteChild(host, { files: { ...files, "main.ps1": bom(script) }, collect, timeoutMs: clampTimeout(timeoutMs), signal, state, winrm: transport });
-      if (run.error && !hasReply(run.output)) return { error: `${host.name}: ${run.error}`, outcome_unknown: !run.connect_failed };
+      const run = await runRemoteChild(host, { files: { ...files, "main.ps1": bom(script) }, collect, timeoutMs: runTimeout(timeoutMs), signal, state, winrm: transport });
+      if (run.error && !hasReply(run.output)) return { error: `${host.name}: ${run.error}`, outcome_unknown: !run.connect_failed, ...(run.connect_failed ? { connect_failed: true } : {}) };
       return { stdout: run.output, files: run.files, skipped: run.skipped };
     },
     async runScript({ script, scriptPath, logPath, timeoutMs, signal }) {
       if (signal?.aborted) return { error: "Cancelled before the script started; nothing executed.", not_executed: true };
       writeFileSync(scriptPath, `﻿${script}`, { mode: 0o600 });
-      const run = await runRemoteChild(host, { files: { "main.ps1": bom(script) }, timeoutMs: clampTimeout(timeoutMs), signal, state, winrm: transport });
+      const run = await runRemoteChild(host, { files: { "main.ps1": bom(script) }, timeoutMs: runTimeout(timeoutMs), signal, state, winrm: transport });
       const output = `${run.output ?? ""}${run.error ? `\r\n---- ${host.name}: ${run.error} ----\r\n` : ""}`;
       const status = run.connect_failed ? { error: `${host.name}: ${run.error}`, not_executed: true }
         : run.timed_out ? { error: `${host.name}: ${run.error}`, timed_out: true, exit_code: null }
@@ -234,7 +252,7 @@ function readOnlyHostError(record, action) {
 // runners also return the files the program wrote (collect prefix).
 async function runProgram(runner, script, { timeoutMs = SNAPSHOT_TIMEOUT_MS, signal, files, collect } = {}) {
   const reply = await runner.runProgram(script, { timeoutMs, signal, ...(files ? { files } : {}), ...(collect ? { collect } : {}) });
-  if (reply?.error) return { ok: false, error: reply.error, outcome_unknown: reply.outcome_unknown === true };
+  if (reply?.error) return { ok: false, error: reply.error, outcome_unknown: reply.outcome_unknown === true, ...(reply.connect_failed ? { connect_failed: true } : {}) };
   const text = String(reply?.stdout ?? "");
   const read = readReply(text);
   if (read.missing) return { ok: false, error: `Unexpected PowerShell reply: ${text.trim().slice(0, 300) || "(empty)"}` };
@@ -527,6 +545,26 @@ const readScript = (id, name) => {
   try { return readFileSync(join(recordDir(id), "scripts", `${name}.ps1`), "utf8"); } catch { return ""; }
 };
 
+const scriptHash = (script) => createHash("sha256").update(String(script ?? ""), "utf8").digest("hex");
+
+// The refusal when a record's script no longer has the text it was planned
+// with (records from before script_sha256 are not checked), else null.
+function changedScriptRefusal(record, names) {
+  const hashes = record.script_sha256;
+  if (!hashes) return null;
+  const changed = names.filter((name) => hashes[name] && scriptHash(readScript(record.id, name)) !== hashes[name]);
+  if (!changed.length) return null;
+  return { error: `Not executed: ${changed.map((name) => `scripts/${name}.ps1`).join(", ")} of ${record.id} changed after the change was planned. Plan a new change to run a different script.`, not_executed: true };
+}
+
+// The refusal when the record's inventory host now names another address
+// than the one its before snapshot was taken on, else null.
+function movedHostRefusal(record, runner) {
+  const taken = record.snapshots?.before?.address;
+  if (runner.kind !== "remote" || !taken || taken === runner.host.address) return null;
+  return { error: `Not executed: ${record.host} now points to ${runner.host.address}, but the before snapshot of ${record.id} was taken on ${taken}. Restore the host's address with host_update, or plan a new change.`, not_executed: true };
+}
+
 // One operation at a time per change id, across this process's chats.
 const locks = new Map();
 async function withLock(id, work) {
@@ -609,6 +647,8 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
     requires_admin: plan.targets.some((target) => target.needs_admin),
     timeout_seconds: plan.timeout_seconds,
     scripts: { apply: "scripts/apply.ps1", verify: "scripts/verify.ps1", rollback: plan.scripts.rollback ? "scripts/rollback.ps1" : null },
+    // What the user approved runs, not whatever scripts/*.ps1 holds later.
+    script_sha256: Object.fromEntries(Object.entries(scripts).map(([name, script]) => [name, scriptHash(script)])),
     risk: risk.map(({ category, label }) => ({ category, label })),
     // Whether change_preview can dry-run the apply script, and what prevents it.
     analysis: storedAnalysis(dryRun),
@@ -624,7 +664,6 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
   const warnings = [];
   if (record.requires_admin && elevated === false) warnings.push("This change needs administrator rights and Wingman is not elevated: change_apply and change_rollback will ask the user to run it as Administrator in this chat's elevated session (Windows shows one UAC prompt), and snapshots, preview and verify ask before running elevated.");
   if (remoteHost?.read_only) warnings.push(`${remoteHost.name} is marked read-only: change_apply and change_rollback will be refused there.`);
-  if (remoteHost && plan.timeout_seconds * 1000 > MAX_SHELL_TIMEOUT_MS) warnings.push(`Remote scripts are limited to ${MAX_SHELL_TIMEOUT_MS / 1000} s.`);
   return {
     action: "change_planned", id, status: record.status, host: record.host, record_path: dir,
     targets: plan.targets.map((target) => target.label),
@@ -672,8 +711,10 @@ export function readState(id, phase, target) {
 
 // Remote programs see these paths relative to their own temp folder (see
 // changes-powershell.js); "out-" files come back, "in-" files are sent.
+// Files come back in name order within REMOTE_FILE_BUDGET_BYTES: the state,
+// which restore needs, sorts before the optional artifact ("0" < "a").
 const REMOTE_ROOT = "@@ROOT@@";
-const REMOTE_STATE = "out-state.json";
+const REMOTE_STATE = "out-0-state.json";
 const REMOTE_ARTIFACT = "out-artifact-";
 
 // Snapshots one target on a remote host and stores the state JSON and the
@@ -721,7 +762,10 @@ function markNeedsAdmin(record, target) {
 async function beforeSnapshotIsDue(record, runner, signal) {
   const before = record.snapshots.before;
   if (!before) return true;
-  if (record.status !== "planned" || before.elevated !== false) return false;
+  if (record.status !== "planned") return false;
+  // A snapshot that missed targets (unreachable host, cancel) is taken again.
+  if (before.complete === false) return true;
+  if (before.elevated !== false) return false;
   return runner.kind === "elevated" || (runner.kind === "local" && await isElevated(signal));
 }
 
@@ -732,11 +776,16 @@ export async function takeSnapshot(record, phase, { signal, runner }) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const elevated = runner.kind === "elevated" ? true : runner.kind === "remote" ? null : await isElevated(signal);
   const results = [];
+  let unreachable = null;
   for (const target of record.targets) {
     if (signal?.aborted) break;
+    if (unreachable) { results.push({ index: target.index, label: target.label, ok: false, error: `not attempted: ${unreachable}` }); continue; }
     let reply;
     try { reply = await snapshotTarget(record, phase, target, { signal, runner }); }
     catch (error) { reply = { ok: false, error: error.message }; }
+    // The host could not be reached: the other targets would each wait out
+    // the same connection timeout.
+    if (reply.connect_failed) unreachable = reply.error;
     const needsAdmin = reply.ok && reply.result?.needs_admin === true;
     if (needsAdmin) markNeedsAdmin(record, target);
     results.push({
@@ -745,7 +794,7 @@ export async function takeSnapshot(record, phase, { signal, runner }) {
       ...(needsAdmin ? { needs_admin: true, error: "Reading this target needs administrator rights." } : {}),
     });
   }
-  const summary = { at: nowIso(), elevated, ...(runner.kind === "remote" ? { host: record.host } : {}),
+  const summary = { at: nowIso(), elevated, ...(runner.kind === "remote" ? { host: record.host, address: runner.host.address } : {}),
     complete: results.length === record.targets.length && results.every((result) => result.ok), targets: results };
   record.snapshots[phase] = summary;
   addHistory(record, `snapshot_${phase}`, { complete: summary.complete });
@@ -1055,6 +1104,8 @@ export async function previewChange(args = {}, context = {}) {
         ...(scriptCheck ? { script_check: scriptCheck } : {}),
       };
     }
+    const changed = changedScriptRefusal(record, ["apply"]);
+    if (changed) return changed;
     const { runner } = await runnerFor(record, { signal, args, context });
     const unavailable = await ensureRunner(runner, signal);
     if (unavailable) return unavailable;
@@ -1103,9 +1154,13 @@ export async function applyChange(args = {}, context = {}) {
     if (!APPLYABLE.has(record.status)) {
       return { error: `${record.id} is ${record.status}; only planned (or failed) changes can be applied. Roll it back or plan a new change.` };
     }
+    const changed = changedScriptRefusal(record, ["apply", "verify"]);
+    if (changed) return changed;
     const { runner, refusal } = await changingRunner(record, "change_apply", { signal, args, context });
     if (refusal) return refusal;
-    if (await beforeSnapshotIsDue(record, runner, signal)) await takeSnapshot(record, "before", { signal, runner });
+    const snapshotDue = await beforeSnapshotIsDue(record, runner, signal);
+    if (!snapshotDue) { const moved = movedHostRefusal(record, runner); if (moved) return moved; }
+    if (snapshotDue) await takeSnapshot(record, "before", { signal, runner });
     if (signal?.aborted) return { error: "Cancelled before the change was applied; nothing executed.", not_executed: true };
     const missing = beforeSnapshotGaps(record);
     if (missing.length && !record.scripts.rollback) {
@@ -1116,10 +1171,12 @@ export async function applyChange(args = {}, context = {}) {
       };
     }
 
+    const previousStatus = record.status;
     record.status = "applying";
     addHistory(record, "apply_started");
     saveRecord(record);
     const applyRun = await runRecordScript(record, "apply", { signal, runner, timeoutMs: (record.timeout_seconds ?? DEFAULT_APPLY_TIMEOUT_S) * 1000 });
+    if (applyRun.not_executed) return applyNotStarted(record, previousStatus, applyRun);
     let verifyRun = null;
     if (passed(applyRun) && !signal?.aborted) verifyRun = await runRecordScript(record, "verify", { signal, runner, timeoutMs: VERIFY_TIMEOUT_MS });
     record.status = !passed(applyRun) ? "failed" : verifyRun && passed(verifyRun) ? "applied" : "verify_failed";
@@ -1152,6 +1209,21 @@ export async function applyChange(args = {}, context = {}) {
   });
 }
 
+// The apply script never started (unreachable host, no elevated session,
+// cancelled first): nothing changed, so the record keeps its status and its
+// before snapshot stays open to be taken again.
+function applyNotStarted(record, status, run) {
+  record.status = status;
+  addHistory(record, "apply_not_started");
+  saveRecord(record);
+  recordDiagnostic("change", { action: "apply", outcome: "not_started" });
+  return {
+    action: "change_applied", id: record.id, host: record.host, status: record.status, not_executed: true,
+    error: `The apply script did not start (${run.error ?? "no reason reported"}); nothing was changed and ${record.id} stays ${record.status}. Call change_apply again when the cause is fixed.`,
+    apply: scriptSummary(run), record_path: recordDir(record.id),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // change_verify
 
@@ -1173,6 +1245,8 @@ export async function verifyChange(args = {}, context = {}) {
   const { signal } = context;
   return changeOperation(args, async (record) => {
     if (record.status === "planned") return { error: `${record.id} has not been applied yet.` };
+    const changed = changedScriptRefusal(record, ["verify"]);
+    if (changed) return changed;
     const { runner } = await runnerFor(record, { signal, args, context });
     const unavailable = await ensureRunner(runner, signal);
     if (unavailable) return unavailable;
@@ -1236,8 +1310,12 @@ export async function rollbackChange(args = {}, context = {}) {
     const useScript = Boolean(record.scripts.rollback);
     const problems = useScript ? [] : restorableProblems(record);
     if (problems.length) return { error: `${record.id} cannot be restored from its snapshots: ${problems.join("; ")}. Nothing was changed.`, not_executed: true };
+    const changed = changedScriptRefusal(record, useScript ? ["rollback"] : []);
+    if (changed) return changed;
     const { runner, refusal } = await changingRunner(record, "change_rollback", { signal, args, context });
     if (refusal) return refusal;
+    const moved = movedHostRefusal(record, runner);
+    if (moved) return moved;
     if (signal?.aborted) return { error: "Cancelled before rollback; nothing executed.", not_executed: true };
 
     record.status = "rolling_back";
@@ -1250,11 +1328,14 @@ export async function rollbackChange(args = {}, context = {}) {
       scriptRun = await runRecordScript(record, "rollback", { signal, runner, timeoutMs: (record.timeout_seconds ?? DEFAULT_APPLY_TIMEOUT_S) * 1000 });
       steps.push({ method: "rollback_script", ok: passed(scriptRun), ...scriptSummary(scriptRun) });
     } else {
+      let unreachable = null;
       for (const target of [...record.targets].reverse()) {
         if (signal?.aborted) { steps.push({ label: target.label, ok: false, error: "cancelled before this target" }); continue; }
+        if (unreachable) { steps.push({ label: target.label, ok: false, error: `not attempted: ${unreachable}` }); continue; }
         let reply;
         try { reply = await restoreTarget(record, target, { signal, runner }); }
         catch (error) { reply = { ok: false, error: error.message }; }
+        if (reply.connect_failed) unreachable = reply.error;
         steps.push({ label: target.label, ok: reply.ok === true, ...(reply.ok ? reply.result : { error: reply.error }) });
       }
     }
