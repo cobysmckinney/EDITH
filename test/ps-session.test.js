@@ -277,8 +277,20 @@ test("timeout stops the command and its native children while keeping session st
   result = await session.run({ command: "cmd /c \"ping -n 30 127.0.0.1 >nul\"", timeout_ms: 1_500 });
   assert.equal(result.timed_out, true);
   assert.equal(result.session_reset, undefined, JSON.stringify(result));
-  result = await session.run({ command: "@(Get-CimInstance Win32_Process -Filter \"ParentProcessId = $PID\" | Where-Object Name -ne 'conhost.exe').Count; $keep" });
-  assert.deepEqual(result.stdout.trim().split(/\r?\n/), ["0", "kept"], "native child terminated, variable kept");
+  // taskkill /F returns before Windows has finished ending the processes, so
+  // a stopped child may still be listed for a moment. The ping it ran would
+  // last 30 seconds: one still there after a few seconds really survived.
+  const children = "(@(Get-CimInstance Win32_Process -Filter \"ParentProcessId = $PID\" | Where-Object Name -ne 'conhost.exe') | ForEach-Object { $_.Name + ':' + $_.ProcessId }) -join ','";
+  let left;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    result = await session.run({ command: children });
+    left = result.stdout.trim();
+    if (!left) break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  assert.equal(left, "", "native child terminated");
+  result = await session.run({ command: "$keep" });
+  assert.equal(result.stdout.trim(), "kept", "variable kept");
   assert.equal(session.pid, pid, "same session process");
 });
 
