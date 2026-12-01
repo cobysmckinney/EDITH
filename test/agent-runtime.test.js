@@ -2552,3 +2552,115 @@ test("a custom tool that returns null does not end the turn or drop its neighbou
   assert.equal(actions.length, 2);
   assert(!actions.some((action) => action.state === "outcome_unknown"), "no call is left with an unknown outcome");
 });
+
+// #477: the later write carries the read-back; the earlier one cannot ever be
+// verified and must not keep the task Partial.
+test("a file edited twice and read back once ends Verified without a warning", async () => {
+  const target = join(workspace, `twice-${Date.now()}.txt`);
+  let turn = 0;
+  const ui = mockUi();
+  ui.endRun = (outcome) => ui.events.push(["endRun", outcome]);
+  const { agent } = await agentWith(async () => {
+    turn++;
+    if (turn === 1) return callWith("edit_file", { path: target, old_str: "", new_str: "one" }, "e1");
+    if (turn === 2) return callWith("edit_file", { path: target, old_str: "one", new_str: "two" }, "e2");
+    if (turn === 3) return callWith("read_file", { filename: target }, "r1");
+    return final("Done");
+  }, [], ui);
+  await agent.submit("edit the file twice");
+  assert.equal(readFileSync(target, "utf8"), "two");
+  assert(!ui.events.some((event) => event[0] === "message" && event[1] === "SYSTEM" && /Not checked yet/.test(String(event[2]))));
+  assert.deepEqual(ui.events.filter((event) => event[0] === "endRun").at(-1), ["endRun", "Verified"]);
+  assert.equal(agent.sessionSnapshot().openTask, null, "the next message starts a new task");
+});
+
+// #479: whatever a tool throws, its result is a failure.
+for (const [label, thrown] of [["a string", "boom"], ["a plain object", { code: 7 }], ["an empty Error", new Error()], ["null", null]]) {
+  test(`a tool that throws ${label} is recorded as failed, not as a success`, async () => {
+    let turn = 0;
+    const ui = mockUi();
+    ui.endRun = (outcome) => ui.events.push(["endRun", outcome]);
+    const { agent } = await agentWith(async () => (++turn === 1 ? calls("explode") : final("Done")), [
+      custom("explode", () => { throw thrown; }, "mutating"),
+    ], ui);
+    await agent.submit("run it");
+    const result = JSON.parse(agent.sessionSnapshot().messages.find((message) => message.role === "tool").content);
+    assert.equal(typeof result.error, "string");
+    assert(result.error.length > 0);
+    if (typeof thrown === "string") assert.equal(result.error, "boom");
+    assert.deepEqual(agent.sessionSnapshot().taskEvidence.actions.map((action) => action.state), ["failed"]);
+    assert.deepEqual(ui.events.filter((event) => event[0] === "endRun").at(-1), ["endRun", "Blocked"]);
+  });
+}
+
+// #480: marking the plan after an edit is not a read-back.
+test("an update_plan call after an edit still gets the read-back follow-up", async () => {
+  const target = join(workspace, `plan-follow-up-${Date.now()}.txt`);
+  let requests = 0;
+  let offered = false;
+  const { agent } = await agentWith(async (messages) => {
+    const text = JSON.stringify(messages);
+    // The learning loop's own review after the task is not part of it.
+    if (text.includes("WINGMAN LEARNING REVIEW")) return final("{}");
+    requests++;
+    if (text.includes("one bounded follow-up")) offered = true;
+    if (requests === 1) return callWith("edit_file", { path: target, old_str: "", new_str: "x" }, "e1");
+    if (requests === 2) return callWith("update_plan", { items: [{ text: "Write the file", status: "done" }] }, "p1");
+    return final("Done");
+  });
+  await agent.submit("write the file and mark the plan");
+  assert(offered, "the read-back follow-up round was offered");
+  assert.equal(requests, 4);
+});
+
+// #478: a full task record cannot take a plain message forever.
+test("after a task's record fills up, the next plain message starts a new task", async () => {
+  const { createTaskEvidence } = await import("../src/task-evidence.js");
+  const { saveSession } = await import("../src/sessions.js");
+  const ledger = createTaskEvidence("capacity-next", null, "bounded task");
+  for (let i = 0; i < 100; i++) ledger.record("filled", { i }, { ok: true }, "mutating");
+  const saved = saveSession({ messages: [{ role: "user", content: "bounded task" }], toolMode: "native", taskEvidence: ledger.snapshot() });
+  let dispatched = 0, round = 0;
+  // The /continue round is refused before dispatch; the new task calls once.
+  const api = async () => (++round <= 2 ? calls("next_action") : final());
+  const ui = mockUi(); ui.endRun = (outcome) => ui.events.push(["endRun", outcome]);
+  const { agent } = await agentWith(api, [custom("next_action", () => { dispatched++; return { ok: true }; }, "mutating")], ui);
+  await agent.submit(`/resume ${saved.id}`);
+  await agent.submit("/continue capacity-next keep going");
+  assert.equal(dispatched, 0);
+  assert.deepEqual(ui.events.filter((event) => event[0] === "endRun").at(-1), ["endRun", "Partial"]);
+  assert.equal(agent.sessionSnapshot().openTask, null);
+  await agent.submit("ok try a completely different job");
+  assert.equal(dispatched, 1);
+  assert.notEqual(agent.sessionSnapshot().taskEvidence.taskId, "capacity-next");
+  assert.deepEqual(ui.events.filter((event) => event[0] === "endRun").at(-1), ["endRun", "Finished"]);
+  await agent.quit();
+});
+
+// #476: a task of many rounds whose call arguments alone outgrow the budget
+// keeps going: its oldest rounds are summarized.
+test("a long task whose call arguments outgrow the budget summarizes its oldest rounds and continues", async () => {
+  config("MAX_CONTEXT_CHARS=60000\nMAX_TOOL_ROUNDS=60\n");
+  let requests = 0;
+  const ui = mockUi();
+  const { agent } = await agentWith(async () => {
+    requests++;
+    if (requests <= 40) return callWith("write_note", { text: `${requests}:${"n".repeat(3_000)}` }, `w${requests}`);
+    return final("All notes written");
+  }, [{ ...custom("write_note", () => ({ ok: true }), "mutating"),
+    definition: { type: "function", effect: "mutating", function: { name: "write_note", description: "Fixture operation",
+      parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false } } } }], ui);
+  await agent.submit("write forty long notes");
+  // (A long task may be followed by the learning review's own request.)
+  assert(requests >= 41);
+  assert(!ui.events.some((event) => (event[0] === "notice" && event[1] === "Request error") || (event[0] === "message" && event[1] === "ERROR")));
+  assert(ui.events.some((event) => event[0] === "activity" && /^Summarized \d+ earlier messages of the current task/.test(String(event[1]))));
+  const history = agent.sessionSnapshot().messages;
+  assert.equal(history[0].content, "write forty long notes");
+  assert.match(String(history[1].content), /^WINGMAN CONVERSATION SUMMARY[^\n]*\nEarlier rounds of the current task/);
+  // Every call still has its result.
+  const callIds = history.filter((message) => message.role === "assistant").flatMap((message) => (message.tool_calls ?? []).map((call) => call.id));
+  const resultIds = history.filter((message) => message.role === "tool").map((message) => message.tool_call_id);
+  assert.deepEqual(resultIds, callIds);
+  assert.equal(history.at(-1).content, "All notes written");
+});

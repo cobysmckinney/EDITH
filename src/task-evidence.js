@@ -16,7 +16,7 @@ const FILE_OBSERVATIONS = new Set(['read_file', 'file_info']);
 const FILE_MUTATIONS = new Set(['edit_file', 'delete_path', 'move_path', 'make_directory']);
 const NON_TARGET_OBSERVATIONS = new Set(['status', 'wait', 'get_screen_size', 'list_apps', 'list_windows']);
 // Read-only calls that keep Wingman's own notes and look at nothing.
-const BOOKKEEPING_TOOLS = new Set(['update_plan', 'task_notes', 'use_skill', 'load_tools']);
+export const BOOKKEEPING_TOOLS = new Set(['update_plan', 'task_notes', 'use_skill', 'load_tools']);
 // file_info on a path that is not there: a definite answer about the target.
 const confirmsAbsence = result => result.exists === false && /ENOENT/.test(String(result.error));
 function computerTarget(args = {}) {
@@ -86,7 +86,19 @@ export function wasRetried(action, actions) {
   return actions.some(later => (later.state === 'submitted' || later.state === 'verified') &&
     later.name === action.name && later.target === action.target && serialOf(later) > serial);
 }
-export const openActions = evidence => evidence.unresolved().filter(action => !isUnchecked(action) && !wasRetried(action, evidence.actions));
+// A file change that a later successful change to the same file replaced
+// (an edit, then another edit): the file never holds its revision again, so
+// no read can verify it. The later change carries the obligation. Archived
+// actions were verified.
+const LATER_SETTLED_STATES = new Set(['submitted', 'verified']);
+export function wasSuperseded(action, actions, archived = []) {
+  if (action.state !== 'submitted' || !FILE_MUTATIONS.has(action.name) || !action.target) return false;
+  const serial = serialOf(action);
+  return [...actions, ...archived].some(later => FILE_MUTATIONS.has(later.name) && later.target === action.target &&
+    LATER_SETTLED_STATES.has(later.state ?? 'verified') && serialOf(later) > serial);
+}
+export const openActions = evidence => evidence.unresolved().filter(action => !isUnchecked(action) &&
+  !wasRetried(action, evidence.actions) && !wasSuperseded(action, evidence.actions, evidence.archived));
 export const uncheckedActions = evidence => evidence.unresolved().filter(isUnchecked);
 
 export function taskOutcome(evidence) {
@@ -265,7 +277,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
   }
   function reserve() {
     if (actions.length >= 100) compact();
-    if (actions.length >= 100) throw new TaskEvidenceCapacityError('Task evidence capacity reached: preserve this task and start a new one before dispatch; archived and unresolved receipts cannot be evicted.');
+    if (actions.length >= 100) throw new TaskEvidenceCapacityError('Task evidence capacity reached: the record of this task is full, so nothing more was dispatched. Your next message starts a new task; /continue returns to this one. Archived and unresolved receipts cannot be evicted.');
   }
   // The saved record holds at most 100 observations: plain screen states go
   // first, then observations no retained verification refers to.
@@ -292,6 +304,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
     objective: taskObjective,
     actions,
     observations,
+    archived,
     snapshot() { if (actions.length > 90) compact(); return { version: 1, taskId, actions, observations, archived, nextSerial: serial, verifiedCount,
       ...(taskObjective !== undefined ? { objective: taskObjective } : {}), excludedActionIds: [...excludedActionIds] }; },
     exclude(actionId) {
@@ -394,14 +407,32 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
       return action;
     },
     unresolved() { return actions.filter(action => action.state !== 'verified' && !excludedActionIds.includes(action.id)); },
+    // An earlier matching action whose effect is unknown. One still running
+    // (another subagent's call in flight) is not unknown: see runningFor.
     unknownFor(name, args = {}) {
-      const target = actionTarget(name, args);
-      // Without a target, one unknown command must not block unrelated calls
-      // of the same tool. Legacy records without a digest still block by name.
-      // An action whose target was inspected since (noteInspection) no longer blocks.
-      const operation = target === null ? operationHash(name, args) : null;
-      return actions.find(action => action.state === 'outcome_unknown' && !action.inspectedAt && action.name === name && action.target === target &&
-        (target !== null || !action.operationHash || action.operationHash === operation)) ?? null;
+      return matching(name, args, action => !inFlight.has(action.id) && !action.inspectedAt);
+    },
+    // A matching action begun and not yet recorded: the same change running
+    // now in a parallel subagent.
+    runningFor(name, args = {}) {
+      return matching(name, args, action => inFlight.has(action.id));
+    },
+    // An action begun for a call that was then refused before dispatch (a
+    // feature's bind hook): the call stays out of the record.
+    discard(actionId) {
+      if (!inFlight.delete(actionId)) return false;
+      const index = actions.findIndex(action => action.id === actionId);
+      if (index >= 0 && actions[index].state === 'outcome_unknown') actions.splice(index, 1);
+      return true;
     },
   };
+  function matching(name, args, accept) {
+    const target = actionTarget(name, args);
+    // Without a target, one unknown command must not block unrelated calls
+    // of the same tool. Legacy records without a digest still block by name.
+    // An action whose target was inspected since (noteInspection) no longer blocks.
+    const operation = target === null ? operationHash(name, args) : null;
+    return actions.find(action => action.state === 'outcome_unknown' && action.name === name && action.target === target &&
+      (target !== null || !action.operationHash || action.operationHash === operation) && accept(action)) ?? null;
+  }
 }

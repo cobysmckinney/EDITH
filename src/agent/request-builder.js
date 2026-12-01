@@ -146,10 +146,11 @@ export function installRequestBuilder(ctx) {
     history.splice(0, history.length, ...compaction.history);
     // The prefix changed anyway: take a fresh memory index with it.
     ctx.memorySnapshot = null;
-    if (compaction.dropCount) ctx.noteCompaction();
+    if (compaction.dropCount || compaction.folded) ctx.noteCompaction();
     if (compaction.forStorage) ui.activity("The saved conversation was nearing its size limit, so earlier turns were compacted to keep it saving.");
     if (compaction.summaryError) ui.activity(`Model summary failed; used the deterministic record instead: ${compaction.summaryError.message}`, "warning");
     if (compaction.shortened) ui.activity(`Shortened ${compaction.shortened} earlier tool results in the current task to fit MAX_CONTEXT_CHARS.`);
+    if (compaction.folded) ui.activity(`Summarized ${compaction.folded} earlier messages of the current task to fit MAX_CONTEXT_CHARS.`);
     if (compaction.dropCount) ui.activity(`Context compacted (${compaction.mode} summary): ${compaction.dropCount} messages; ${compaction.charsBefore} -> ${compaction.charsAfter} characters`);
     telemetry.compacted({ kind: compaction.mode, dropped: compaction.dropCount, chars_before: compaction.charsBefore, chars_after: compaction.charsAfter });
   }

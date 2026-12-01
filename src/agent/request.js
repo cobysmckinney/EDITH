@@ -145,6 +145,14 @@ export function installRequests(ctx) {
     catch (err) { ui.activity(`Request ${current.id}: recovery checkpoint not saved: ${err.message}`, "warning"); }
   }
 
+  // A task whose record is full cannot take another step, so the next plain
+  // message starts a new task instead of failing the same way; /continue
+  // still reaches this one.
+  function noteOutcome(outcome, failure) {
+    ctx.noteTaskOutcome(outcome);
+    if (failure instanceof TaskEvidenceCapacityError) ctx.closeOpenTask();
+  }
+
   // request: { kind, state, run(current), taskTurn, checkpointAfter, userMessage }
   //   kind: telemetry/incident label ("turn", "models", "tool_test", "author_skill", "learn").
   //   taskTurn: the outcome comes from the task's evidence.
@@ -183,7 +191,7 @@ export function installRequests(ctx) {
       telemetry.requestFinished(outcome, failure);
       if (isCurrent(current)) {
         // Whether the chat's next plain message continues this task.
-        if (request.taskTurn || current.turn) ctx.noteTaskOutcome(outcome);
+        if (request.taskTurn || current.turn) noteOutcome(outcome, failure);
         if (request.checkpointAfter) checkpointAfter(current);
         ctx.operation = null;
         ui.setState("Ready");

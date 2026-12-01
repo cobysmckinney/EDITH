@@ -22,7 +22,7 @@
 import { isReadOnlyTool } from "../tool-definitions.js";
 import { createAgentToolHandlers } from "../agent-tools.js";
 import { buildRequestMessages, toolResultMessage } from "../protocol.js";
-import { CLIENT_NOTE_PREFIX, measureRequest, shrinkToolResults, leanResults } from "../context.js";
+import { CLIENT_NOTE_PREFIX, measureRequest, fitActiveTurn, leanResults } from "../context.js";
 import { memoryIndexText } from "../memory.js";
 import { featureContextCategories } from "../features/index.js";
 import { readProviders, matchModel, providerToolMode, isProviderDisabled } from "../providers.js";
@@ -123,12 +123,19 @@ function briefing(profile, { task, context }, { mode }) {
   ].join("\n");
 }
 
+function stopOnUpdate(turn) {
+  if (turn.current.pendingUpdate) {
+    throw Object.assign(new Error("A task update arrived for Wingman, so this subagent stopped before its next step."), { subagentStop: true });
+  }
+}
+
 // A subagent's whole history is one task, so instead of summarizing turns it
-// shortens its oldest tool results until the request fits, the same way the
-// conversation's active turn does. Throws when even that is not enough.
+// shortens its oldest tool results, and then folds its oldest rounds, until
+// the request fits, the same way the conversation's active turn does. Throws
+// when even that is not enough.
 function compactSubagentHistory(turn, build, measuredTools) {
-  const fits = (items) => measureRequest(build(items), measuredTools).chars <= turn.tunables.maxContextChars;
-  const shrunk = shrinkToolResults(turn.history, 1, fits);
+  const fits = (items, share = 1) => measureRequest(build(items), measuredTools).chars <= turn.tunables.maxContextChars * share;
+  const shrunk = fitActiveTurn(turn.history, fits);
   if (!shrunk) throw Object.assign(new Error("The subagent's material exceeds its context budget (MAX_CONTEXT_CHARS)."), { subagentStop: true });
   turn.history.splice(0, turn.history.length, ...shrunk.items);
 }
@@ -224,11 +231,12 @@ export function installSubagents(ctx) {
         }
       },
       interrupt(turn) {
-        if (turn.current.pendingUpdate) {
-          throw Object.assign(new Error("A task update arrived for Wingman, so this subagent stopped before its next step."), { subagentStop: true });
-        }
+        stopOnUpdate(turn);
         return false;
       },
+      // An update that arrived while the child's tools ran stops it here,
+      // before it sends a request whose reply would only be discarded.
+      afterTools: stopOnUpdate,
       onFinal(turn, reply, round) {
         if (ctx.clarifyLocalAccess(turn, reply, round)) return { continue: true };
         if (!turn.askedForReport && round < turn.maxRounds()) {
