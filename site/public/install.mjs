@@ -6,8 +6,10 @@
 //   1. downloads channels/<channel>.json and its .sig, and refuses it unless
 //      the Ed25519 signature is from the Wingman release key below (the same
 //      keys as src/update/release-key.js) and it has not expired;
-//   2. downloads every file of the release from objects/<sha256> and checks
-//      each one's size and SHA-256 against that signed manifest;
+//   2. downloads the release's source archive (source/<sha256>.zip), checks
+//      its size and SHA-256 against that signed manifest, unpacks it and
+//      checks every file's size and SHA-256 against the manifest's list (a
+//      release published before the archive: each file from objects/<sha256>);
 //   3. adds dependencies: the release's prebuilt node_modules for this
 //      platform (checked the same way), else npm ci;
 //   4. moves the finished copy into --dir in one step. Nothing is left
@@ -23,7 +25,7 @@
 // Node.js built-ins only: this runs before Wingman and its dependencies exist.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import tls from "node:tls";
 import { fileURLToPath } from "node:url";
@@ -179,7 +181,13 @@ export function parseManifest(bytes, channel, now = Date.now()) {
   const builds = manifest.modules?.builds && typeof manifest.modules.builds === "object" ? manifest.modules.builds : {};
   const modules = Object.fromEntries(Object.entries(builds).filter(([, build]) => build && MODULES_FILE.test(build.file ?? "") &&
     Number.isSafeInteger(build.size) && build.size > 0 && build.size <= MAX_RELEASE_BYTES && SHA256.test(build.sha256 ?? "")));
-  return { channel, version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt, files, modules };
+  // The source archive, named by its own SHA-256 (optional: older releases have none).
+  const source = manifest.source ?? null;
+  if (source !== null && !(source && SHA256.test(source.sha256 ?? "") && source.file === `source/${source.sha256}.zip` &&
+    Number.isSafeInteger(source.size) && source.size > 0 && source.size <= MAX_RELEASE_BYTES)) {
+    throw new Error("The release manifest is missing fields or has invalid values.");
+  }
+  return { channel, version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt, files, source, modules };
 }
 
 class NotFound extends Error {}
@@ -301,6 +309,41 @@ async function writeFiles(release, staging, base, options) {
     received += first.size;
     options.report.update(`${megabytes(received)} of ${megabytes(total)} MB`, total ? received / total : 1);
   });
+}
+
+// The release's files: its source archive, unpacked and checked file by file
+// against the manifest, else (a release published before the archive) each
+// file on its own. The archive goes beside staging, never inside it.
+async function writeRelease(release, staging, base, options) {
+  const { source } = release;
+  if (!source) return writeFiles(release, staging, base, options);
+  const archive = `${staging}.source.zip`;
+  try {
+    const onProgress = (received) => options.report.update(`${megabytes(received)} of ${megabytes(source.size)} MB`, received / source.size);
+    writeFileSync(archive, await verifiedDownload(base, source.file, source.size, source.sha256, "The release archive", { ...options, onProgress }));
+    if (!(await extractZip(archive, staging))) throw new Error("The release archive could not be unpacked, so nothing was installed.");
+  } finally { rmSync(archive, { force: true }); }
+  checkUnpacked(release, staging);
+}
+
+// Throws unless staging holds exactly the manifest's files, each with its
+// signed size and SHA-256.
+function checkUnpacked(release, staging) {
+  const listed = new Map(release.files.map((file) => [file.path, file]));
+  const wrong = (why) => new Error(`The release archive ${why}, so nothing was installed.`);
+  const walk = (folder, prefix) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const full = join(folder, entry.name);
+      if (entry.isDirectory()) { walk(full, path); continue; }
+      const file = listed.get(path);
+      if (!entry.isFile() || !file) throw wrong(`holds ${path}, which its signed manifest does not list`);
+      listed.delete(path);
+      if (statSync(full).size !== file.size || sha256(readFileSync(full)) !== file.sha256) throw wrong(`file ${path} did not match its signed checksum`);
+    }
+  };
+  walk(staging, "");
+  if (listed.size) throw wrong(`is missing ${[...listed.keys()][0]}`);
 }
 
 // Runs a program without blocking, so the running step keeps redrawing.
@@ -503,7 +546,7 @@ async function stageRelease(release, target, base, options) {
   try {
     const size = release.files.reduce((sum, file) => sum + file.size, 0);
     report.start("Downloading", `${release.files.length} files`);
-    await writeFiles(release, staging, base, options);
+    await writeRelease(release, staging, base, options);
     report.done(`${release.files.length} files, ${megabytes(size)} MB`, "every file matches its signed SHA-256");
     const dependencies = await linkDependencies(release, staging, target, base, options);
     writeFileSync(join(staging, "release.json"), `${JSON.stringify(releaseStamp(release), null, 2)}\n`);
@@ -610,7 +653,7 @@ export async function install({ directory, channel = null, base = DEFAULT_BASE, 
     rmSync(staging, { recursive: true, force: true });
     mkdirSync(staging, { recursive: true });
     report.start("Downloading", `${release.files.length} files`);
-    await writeFiles(release, staging, root, settings);
+    await writeRelease(release, staging, root, settings);
     report.done(`${release.files.length} files, ${megabytes(size)} MB`, "every file matches its signed SHA-256");
     const dependencies = await addDependencies(release, staging, root, settings);
     writeFileSync(join(staging, "release.json"), `${JSON.stringify(releaseStamp(release), null, 2)}\n`);

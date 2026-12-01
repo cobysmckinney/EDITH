@@ -13,15 +13,16 @@ import { DEFAULT_UPDATE_URL } from "../src/update/updater.js";
 import { arrivedInstead, createReporter, download, glyphsFor, install, parseManifest, safePath, silentReporter, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
 import { createDemoBackend, readOnlyFallback, shiftDates, titleFor, SIDE_ANSWER } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
+import { zipFiles } from "../scripts/zip.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
 
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const keys = generateReleaseKeyPair();
 const DAY = 86_400_000;
 
-function release(files, { channel = "stable", releasedAt = "2026-11-20T10:00:00.000Z", expires = new Date(Date.now() + 30 * DAY).toISOString(), commit = "abcdef1234567", modules } = {}) {
+function release(files, { channel = "stable", releasedAt = "2026-11-20T10:00:00.000Z", expires = new Date(Date.now() + 30 * DAY).toISOString(), commit = "abcdef1234567", modules, source } = {}) {
   const manifest = { format: 2, name: "EDITH", channel, version: "9.9.9", commit, releasedAt, expires, notes: "test",
-    files: Object.entries(files).map(([path, content]) => [path, sha(Buffer.from(content)), Buffer.byteLength(content)]), ...(modules ? { modules } : {}) };
+    files: Object.entries(files).map(([path, content]) => [path, sha(Buffer.from(content)), Buffer.byteLength(content)]), ...(modules ? { modules } : {}), ...(source ? { source } : {}) };
   const bytes = Buffer.from(JSON.stringify(manifest));
   return { [`channels/${channel}.json`]: bytes, [`channels/${channel}.json.sig`]: Buffer.from(signRelease(bytes, keys.privateKey)),
     ...Object.fromEntries(Object.values(files).map((content) => [`objects/${sha(Buffer.from(content))}`, Buffer.from(content)])) };
@@ -69,6 +70,28 @@ test("the installer installs a signed release, checks every file and leaves an u
   assert.equal(site.requests.filter((path) => path === `objects/${sha(Buffer.from("same"))}`).length, 1, "duplicate content downloads once");
   assert.deepEqual(readdirSync(join(target, "..")), ["EDITH"], "no staging folder is left");
   // Running it again updates the copy: test/installer-update.test.js.
+});
+
+test("the installer installs a release from its source archive, checked against the signed file list", async (t) => {
+  const withArchive = (archived) => {
+    const zip = zipFiles(Object.entries(archived).map(([path, content]) => ({ path, content: Buffer.from(content) })));
+    const source = { file: `source/${sha(zip)}.zip`, size: zip.length, sha256: sha(zip) };
+    const files = release(FILES, { source });
+    for (const name of Object.keys(files)) if (name.startsWith("objects/")) delete files[name];
+    return { ...files, [source.file]: zip };
+  };
+  const site = await server(t, withArchive(FILES));
+  const parent = folder(t);
+  const target = join(parent, "EDITH");
+  assert.equal((await install({ directory: target, base: site.base, ...quiet })).status, "installed");
+  for (const [path, content] of Object.entries(FILES)) assert.equal(readFileSync(join(target, ...path.split("/")), "utf8"), content, path);
+  assert.deepEqual(site.requests.filter((path) => !path.startsWith("channels/")).map((path) => path.split("/")[0]), ["source"], "one download");
+  assert.deepEqual(readdirSync(parent), ["EDITH"], "no archive or staging folder is left");
+  // An archive with a file its manifest does not list installs nothing.
+  const planted = await server(t, withArchive({ ...FILES, "src/planted.js": "// planted" }));
+  const other = folder(t);
+  await assert.rejects(install({ directory: join(other, "EDITH"), base: planted.base, ...quiet }), /holds src\/planted\.js, which its signed manifest does not list/);
+  assert.deepEqual(readdirSync(other), []);
 });
 
 // --- What the installer prints ----------------------------------------------

@@ -15,6 +15,7 @@ import { currentRelease } from "../src/update/release.js";
 import { checkChannel, lockFingerprint as appLockFingerprint, pruneVersions } from "../src/update/updater.js";
 import { activeVersionEntry, activeVersionRoot, lockStaging, readActive, versionPath } from "../src/update/versions.js";
 import { install, lockFingerprint, reportResult, silentReporter, NOTHING_TO_DO } from "../site/public/install.mjs";
+import { zipFiles } from "../scripts/zip.js";
 
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const keys = generateReleaseKeyPair();
@@ -24,12 +25,17 @@ const LOCK = JSON.stringify({ name: "edith", version: "1.0.0", packages: { "": {
 const BASE = { "package.json": "{\"name\":\"Wingman\"}", "package-lock.json": LOCK, "src/update/versions.js": "// layout" };
 
 // The signed files of one release: its channel manifest and its objects.
-function release(version, commit, releasedAt, { channel = "stable", files = {} } = {}) {
+// archive: also its source archive, named in the manifest (archived: what it
+// holds, when that should differ from the release's files).
+function release(version, commit, releasedAt, { channel = "stable", files = {}, archive = false, archived = null } = {}) {
   const all = { ...BASE, "src/main.js": `// Wingman ${version}`, ...files };
+  const zip = archive ? zipFiles(Object.entries(archived ?? all).map(([path, content]) => ({ path, content: Buffer.from(content) }))) : null;
+  const source = zip ? { file: `source/${sha(zip)}.zip`, size: zip.length, sha256: sha(zip) } : undefined;
   const manifest = { format: 2, name: "EDITH", channel, version, commit, releasedAt, expires: new Date(Date.now() + 30 * DAY).toISOString(), notes: "test",
-    files: Object.entries(all).map(([path, content]) => [path, sha(Buffer.from(content)), Buffer.byteLength(content)]) };
+    files: Object.entries(all).map(([path, content]) => [path, sha(Buffer.from(content)), Buffer.byteLength(content)]), source };
   const bytes = Buffer.from(JSON.stringify(manifest));
   return { [`channels/${channel}.json`]: bytes, [`channels/${channel}.json.sig`]: Buffer.from(signRelease(bytes, keys.privateKey)),
+    ...(zip ? { [source.file]: zip } : {}),
     ...Object.fromEntries(Object.values(all).map((content) => [`objects/${sha(Buffer.from(content))}`, Buffer.from(content)])) };
 }
 
@@ -77,8 +83,12 @@ test("the installer run again stages the newer release beside the installed copy
   assert.deepEqual(await install({ directory: target, base: site.base, ...options }),
     { status: "up-to-date", directory: target, channel: "stable", version: "5.0.0", commit: ONE });
 
-  site.publish(release("5.1.0", TWO, "2026-11-22T10:00:00.000Z", { files: { "docs/new.txt": "new" } }));
+  // The newer release comes as one archive; the older one came file by file.
+  site.publish(release("5.1.0", TWO, "2026-11-22T10:00:00.000Z", { files: { "docs/new.txt": "new" }, archive: true }));
+  site.requests.length = 0;
   const result = await install({ directory: target, base: site.base, ...options });
+  assert.equal(site.requests.filter((path) => path.startsWith("source/")).length, 1);
+  assert.equal(site.requests.some((path) => path.startsWith("objects/")), false, "no file is downloaded on its own");
   assert.deepEqual(result, { status: "updated", directory: target, channel: "stable", version: "5.1.0", commit: TWO, from: "5.0.0", dependencies: "install_folder" });
 
   // The installed copy itself is untouched: a running Wingman may be using it.
@@ -178,6 +188,14 @@ test("a failed update leaves the installed copy as it was", async (t) => {
   assert.deepEqual(names(join(target, "versions")), ["active.json"], "no partial release and no lock");
   assert.deepEqual(readActive(target), { channel: "stable", stable: null, beta: null });
   assert.equal(activeVersionEntry(target), null);
+  // So does an archive that holds more, less or other than its signed list,
+  // and the archive is not left beside the staging folder.
+  for (const archived of [{ ...BASE, "src/main.js": "// Wingman 5.1.0", "src/extra.js": "// planted" }, { ...BASE },
+    { ...BASE, "src/main.js": "// evil 5.1.0!" }]) {
+    site.publish(release("5.1.0", TWO, "2026-11-22T10:00:00.000Z", { archive: true, archived }));
+    await assert.rejects(install({ directory: target, base: site.base, ...options }), /The release archive (holds|is missing|file)/);
+    assert.deepEqual(names(join(target, "versions")), ["active.json"]);
+  }
   // An unsigned manifest is refused before anything is touched.
   site.publish({ "channels/stable.json.sig": Buffer.from(signRelease(Buffer.from("something else"), keys.privateKey)) });
   await assert.rejects(install({ directory: target, base: site.base, ...options }), /not signed by the Wingman release key/);

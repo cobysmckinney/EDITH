@@ -13,6 +13,7 @@ import { currentRelease, isNewer, parseChannelManifest, safeReleasePath, sameCom
 import { activateVersion, channelManifest, checkChannel, downloadRelease, installBlocker, lockFingerprint, pruneVersions, removeTree, selectChannel, stageVersion } from "../src/update/updater.js";
 import { activeVersionEntry, channelCommit, installRoot, lockStaging, readActive, registerRunningVersion, registerThisRelease, releaseCommitOf, runningCommits, versionPath, writeActive } from "../src/update/versions.js";
 import { createUpdateController } from "../src/desktop/updates.js";
+import { zipFiles } from "../scripts/zip.js";
 
 test("HTTP downloads stream with limits, report missing files, and never downgrade HTTPS", async (t) => {
   const payload = Buffer.alloc(200_000, 7);
@@ -121,6 +122,60 @@ test("channel manifests list every file safely and expire", () => {
   assert.throws(() => parseChannelManifest(noMain.bytes, "stable"), /does not contain Wingman/);
   const badModules = channelRelease({ "src/main.js": "a" }, { modules: { fingerprint: "a".repeat(64), builds: { "win32-x64": { file: "../x.zip", size: 1, sha256: "b".repeat(64) } } } });
   assert.throws(() => parseChannelManifest(badModules.bytes, "stable"), /invalid values/);
+  // The source archive is optional, and named by its own SHA-256.
+  assert.equal(parsed.source, null);
+  const archived = { file: `source/${"c".repeat(64)}.zip`, size: 10, sha256: "c".repeat(64) };
+  assert.deepEqual(parseChannelManifest(channelRelease({ "src/main.js": "a" }, { source: archived }).bytes, "stable").source, archived);
+  for (const source of [{ ...archived, file: "source/other.zip" }, { ...archived, file: `../${"c".repeat(64)}.zip` }, { ...archived, size: 0 }, "source.zip", null]) {
+    assert.throws(() => parseChannelManifest(channelRelease({ "src/main.js": "a" }, { source }).bytes, "stable"), /invalid values/, JSON.stringify(source));
+  }
+});
+
+// A release with its source archive: the manifest names the zip of
+// `archived` (the release's own files unless a test plants others).
+function archivedRelease(files, { archived = files, ...options } = {}) {
+  const zip = zipFiles(Object.entries(archived).map(([path, content]) => ({ path, content: Buffer.from(content) })));
+  const source = { file: `source/${sha(zip)}.zip`, size: zip.length, sha256: sha(zip) };
+  const release = channelRelease(files, { ...options, source });
+  return { ...release, objects: { [source.file]: zip } };
+}
+
+test("a release with a source archive stages from that one download, checked file by file", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "edith-update-source-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  installedCopy(root, { files: { "src/same.js": "// unchanged" } });
+  const files = { "src/main.js": "// new main", "src/same.js": "// unchanged", "src/empty.txt": "", "docs/a b.txt": "spaced",
+    "scripts/run.cmd": "@echo off\r\n", "package-lock.json": lockText(), "package.json": JSON.stringify({ version: "5.2.0" }) };
+  const staged = archivedRelease(files);
+  const server = await releaseServer(t, published(staged));
+  const phases = [], records = [];
+  const options = { root, baseUrl: server.baseUrl, env: { EDITH_NODE: process.execPath }, record: (name, data) => records.push(data), onProgress: (value) => phases.push(value.phase) };
+  const result = await stageVersion(parseChannelManifest(staged.bytes, "stable"), options);
+  for (const [path, content] of Object.entries(files)) assert.equal(readFileSync(join(result.directory, ...path.split("/")), "utf8"), content, path);
+  assert.deepEqual(server.requests.filter((path) => !path.startsWith("channels/")), [Object.keys(staged.objects)[0]], "one download, no objects");
+  assert.ok(phases.includes("downloading") && phases.includes("unpacking"));
+  assert.deepEqual(records[0], { phase: "files", duration_ms: records[0].duration_ms, count: 1, items: 0, bytes: Object.values(staged.objects)[0].length });
+  assert.equal(existsSync(`${join(root, "versions", ".staging-abcdef123456")}.zip`), false, "the archive is not kept");
+
+  // An archive that holds more, less or other than the signed list stops the
+  // update and leaves nothing half-staged.
+  const cases = [
+    [{ ...files, "src/planted.js": "// planted" }, /holds src\/planted\.js, which its signed manifest does not list/],
+    [{ ...files, "src/main.js": "// evil main" }, /file src\/main\.js did not match its signed checksum/],
+    [Object.fromEntries(Object.entries(files).filter(([path]) => path !== "docs/a b.txt")), /is missing docs\/a b\.txt/],
+  ];
+  for (const [index, [archived, error]] of cases.entries()) {
+    const commit = `bad${index}bad01234`;
+    const bad = archivedRelease(files, { archived, commit });
+    Object.assign(server.files, published(bad));
+    await assert.rejects(stageVersion(parseChannelManifest(bad.bytes, "stable"), options), error);
+    assert.equal(existsSync(versionPath(root, commit)), false);
+    assert.equal(existsSync(join(root, "versions", `.staging-${commit}`)), false);
+  }
+  // An archive that is not the one the manifest names never gets unpacked.
+  const swapped = archivedRelease(files, { commit: "5a5a5a5a5a5a" });
+  Object.assign(server.files, published(swapped), { [Object.keys(swapped.objects)[0]]: zipFiles([{ path: "src/main.js", content: Buffer.from("x") }]) });
+  await assert.rejects(stageVersion(parseChannelManifest(swapped.bytes, "stable"), options), /did not match its signed checksum/);
 });
 
 test("checking a channel verifies its manifest and picks the newer of beta and stable", async (t) => {

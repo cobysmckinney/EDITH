@@ -49,7 +49,7 @@ agent.ascii.computer {
 	}
 
 	# Named by content: never changes.
-	@immutable path /demo/assets/* /content/objects/* /content/modules/* /content/electron/*
+	@immutable path /demo/assets/* /content/source/* /content/objects/* /content/modules/* /content/electron/*
 	header @immutable Cache-Control "public, max-age=31536000, immutable"
 	# Must always be current.
 	@fresh path / /index.html /site.js /styles.css /install.* /demo/ /demo/index.html /content/channels/*
@@ -126,7 +126,10 @@ Secrets are in the repository's
 newer and stop with instructions if it is missing: they never install Node.js.
 Both run `install.mjs`, which installs only a release whose channel manifest
 carries a valid Ed25519 signature from the key in `src/update/release-key.js`,
-and only files whose size and SHA-256 match that manifest. It stages the copy
+and only files whose size and SHA-256 match that manifest: the release's
+source archive (`source/<sha256>.zip`), whose unpacked files are each checked
+against the manifest's list (a release published before the archive comes
+file by file from `objects/`). It stages the copy
 next to the target folder and moves it into place at the end, so a failure
 leaves nothing behind. Work networks that filter the web may refuse one
 client and allow another: `install.ps1` downloads `install.mjs` with
@@ -152,8 +155,9 @@ is the layout of `src/update/versions.js` and what the app's updater does,
 repeated in `install.mjs` because that file runs without Wingman;
 `test/installer-update.test.js` runs the app's launcher and updater over the
 result so the two cannot drift apart unnoticed. It takes the updater's
-staging lock, downloads every file of the release (it does not copy unchanged
-ones from disk as the app does), keeps the copy's channel unless
+staging lock, downloads the release's source archive (or, for a release
+without one, every file; it does not copy unchanged ones from disk as the app
+does), keeps the copy's channel unless
 `EDITH_CHANNEL` is set, and leaves a git checkout alone. `install.mjs` exits
 with 0 when it installed or updated, 3 when there was nothing to do, 1 when it
 failed.
