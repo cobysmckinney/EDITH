@@ -36,10 +36,10 @@ const RESULT_MARKER = "EDITH_JOB_RESULT ";
 const SESSIONS_KEPT_PER_JOB = 5;
 const DEFAULT_OWNER = randomUUID();
 const RECLAIM_MARKER_MAX_AGE_MS = 86_400_000;
-export const INTERRUPTED_STATUS = "Interrupted";
+const INTERRUPTED_STATUS = "Interrupted";
 // A run whose job was removed while it ran. It is not a status a job can
 // have: the job is gone.
-export const REMOVED_OUTCOME = "Removed";
+const REMOVED_OUTCOME = "Removed";
 const INTERRUPTED_NOTE = "Wingman's scheduler stopped while this task was running. It was not retried; check its effects before running it again.";
 
 function readLock(path) {
@@ -155,7 +155,7 @@ export function beatSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER) {
   return touchLock(path);
 }
 
-export function releaseSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER) {
+function releaseSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER) {
   try {
     const current = readLock(path);
     if (current.pid === process.pid && current.owner === owner) unlinkSync(path);
@@ -197,10 +197,6 @@ export function installScheduledJobFence() {
   process.once('disconnect', onDisconnect);
   return () => process.removeListener('disconnect', onDisconnect);
 }
-
-// Kills a job process and everything it started (the child leads its own
-// group outside Windows).
-export { killProcessTree };
 
 function parseJobResult(stdout) {
   const line = stdout.split("\n").reverse().find((entry) => entry.startsWith(RESULT_MARKER));
@@ -368,7 +364,7 @@ function markFailed(job) {
     ? { ...withoutChild(entry), last_status: "Failed", last_error: "Wingman's scheduler hit an internal error while running this task." } : entry));
 }
 
-export function dueJobs(now = Date.now()) {
+function dueJobs(now = Date.now()) {
   return readJobs().filter((job) => job.enabled && job.next_run_at && Date.parse(job.next_run_at) <= now);
 }
 

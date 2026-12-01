@@ -102,9 +102,9 @@ test("a direct job kind keeps its options under its own name and lists what its 
   schedule.declareJobKinds({ sample: { listed: (job) => ({ last_sample: job.last_sample ?? null }) } });
   const job = schedule.addJob({ kind: "sample", sample: { checks: ["a"] }, name: "Sample", schedule: "every 1d", prompt: "Sample checks." });
   assert.deepEqual(job.sample, { checks: ["a"] });
-  assert.throws(() => schedule.createJob({ kind: "sample", name: "x", schedule: "every 1d", prompt: "p" }), /need their options/);
-  assert.throws(() => schedule.createJob({ kind: "prompt", prompt: { a: 1 }, name: "x", schedule: "every 1d" }), /Unknown job kind|prompt must be/);
-  assert.throws(() => schedule.createJob({ kind: "Bad Kind", name: "x", schedule: "every 1d", prompt: "p" }), /Unknown job kind/);
+  assert.throws(() => schedule.addJob({ kind: "sample", name: "x", schedule: "every 1d", prompt: "p" }), /need their options/);
+  assert.throws(() => schedule.addJob({ kind: "prompt", prompt: { a: 1 }, name: "x", schedule: "every 1d" }), /Unknown job kind|prompt must be/);
+  assert.throws(() => schedule.addJob({ kind: "Bad Kind", name: "x", schedule: "every 1d", prompt: "p" }), /Unknown job kind/);
   const listed = schedule.listScheduledTasksTool().jobs.find((entry) => entry.id === job.id);
   assert.equal(listed.kind, "sample");
   assert.equal(listed.last_sample, null);

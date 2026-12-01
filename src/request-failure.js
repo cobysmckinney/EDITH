@@ -5,6 +5,7 @@
 // the provider's reply only to recognise a context-window overflow and the
 // limit it states. The provider's text is never part of the kind, which is
 // all diagnostics and incident packs keep (src/diagnostics.js).
+import { validWindowTokens } from "./context-window.js";
 
 const TLS_CODES = /^(?:CERT_|UNABLE_TO_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT|ERR_TLS_|ERR_SSL_)/;
 const DNS_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_NONAME", "EAI_FAIL"]);
@@ -21,8 +22,6 @@ const LIMIT_PATTERNS = [
   /\d[\d,]*\s*tokens\s*>\s*(\d[\d,]*)\s*maximum/i,
   /maximum number of tokens allowed\s*\((\d[\d,]*)\)/i,
 ];
-const MIN_LIMIT = 1_024;
-const MAX_LIMIT = 10_000_000;
 
 // The error and its causes, nearest first (bounded: a cause chain can loop).
 function causeChain(error) {
@@ -56,8 +55,8 @@ export function statedContextLimit(text) {
   for (const pattern of LIMIT_PATTERNS) {
     const match = pattern.exec(String(text ?? ""));
     if (!match) continue;
-    const tokens = Number(match[1].replace(/,/g, ""));
-    if (Number.isInteger(tokens) && tokens >= MIN_LIMIT && tokens <= MAX_LIMIT) return tokens;
+    const tokens = validWindowTokens(match[1]);
+    if (tokens) return tokens;
   }
   return null;
 }

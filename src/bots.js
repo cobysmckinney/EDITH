@@ -190,7 +190,7 @@ function atomicWrite(path, text) {
   } finally { rmSync(temporary, { force: true }); }
 }
 
-export function validateNotebook(text) {
+function validateNotebook(text) {
   if (typeof text !== "string") throw new Error("notebook must be text.");
   const trimmed = text.trim();
   if (trimmed.length > MAX_NOTEBOOK_CHARS) throw new Error(`The notebook is limited to ${MAX_NOTEBOOK_CHARS} characters; condense it (merge duplicates, drop stale details).`);
@@ -227,7 +227,7 @@ export const NOTEBOOK_VERSIONS_KEPT = 30;
 // Who wrote a version: an unattended run (with its start time), a turn of
 // the bot's chat, the chat review, the user on the Bots page, Undo last
 // change, Restore of an earlier version (with its number), or "earlier".
-export const NOTEBOOK_AUTHORS = Object.freeze(["run", "chat", "review", "user", "undo", "restore", "earlier"]);
+const NOTEBOOK_AUTHORS = Object.freeze(["run", "chat", "review", "user", "undo", "restore", "earlier"]);
 const VERSION_FILE = /^([1-9][0-9]{0,8})\.md$/;
 const VERSION_HEADER = /^<!-- edith-notebook (\{.*\}) -->\n/;
 
@@ -317,7 +317,7 @@ export function notebookHistory(id) {
 
 // Which version each run wrote: { [run start time]: version } (the newest
 // version a run wrote, when it wrote several).
-export function notebookVersionsByRun(id) {
+function notebookVersionsByRun(id) {
   const byRun = {};
   for (const version of versionNumbers(id)) {
     const entry = readVersion(id, version);

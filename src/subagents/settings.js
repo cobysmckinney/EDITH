@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { SUBAGENTS_DIR } from "../constants.js";
+import { isRecord as record } from "../is-record.js";
 import { SUBAGENT_NAME_PATTERN, MAX_SUBAGENT_ROUNDS, MAX_SUBAGENT_TOOL_CALLS } from "./profiles.js";
 
 export const SUBAGENT_SETTINGS_FILE = "settings.json";
@@ -17,8 +18,6 @@ const MAX_OVERRIDES = 64;
 const MODEL_PATTERN = /^[^\s\x00-\x1f\x7f]{1,120}$/;
 
 export const DEFAULT_SUBAGENT_SETTINGS = Object.freeze({ enabled: true, profiles: Object.freeze({}) });
-
-const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 function wholeNumber(value, field, max) {
   if (value === undefined || value === null) return undefined;
