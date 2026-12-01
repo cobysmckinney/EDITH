@@ -4,7 +4,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { ensureElectronArchive } from '../scripts/bundle.js';
-import { assertRuntimePublished, modulesFileName, readTar, releaseFiles, releaseNotes, uploadArgs } from '../scripts/release-ftp.js';
+import { assertRuntimePublished, modulesFileName, readTar, releaseFiles, releaseNotes, sourceArchive, uploadArgs } from '../scripts/release-ftp.js';
+import { checkReleaseTree, extractZip } from '../src/update/updater.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -155,6 +156,24 @@ test('the dependencies archive is named by its content', () => {
   assert.equal(name, `${'f'.repeat(64)}-win32-x64-${'a'.repeat(16)}.zip`);
   assert.notEqual(name, modulesFileName(build, 'b'.repeat(64)));
   assert.match(`modules/${name}`, /^modules\/[A-Za-z0-9._-]{1,160}\.zip$/, 'a name installers and the updater accept');
+});
+
+// What the release script publishes as source/<sha256>.zip unpacks, with the
+// installs' own tool, to exactly the files the manifest lists.
+test('the source archive holds every release file, byte for byte, and the same files give the same archive', async t => {
+  const files = releaseFiles();
+  const releasedAt = '2026-11-30T12:00:00-08:00';
+  const archive = sourceArchive(files, releasedAt);
+  assert.equal(archive.file, `source/${archive.sha256}.zip`);
+  assert.equal(archive.size, archive.bytes.length);
+  assert.ok(archive.size < files.reduce((sum, file) => sum + file.content.length, 0), 'compressed');
+  assert.deepEqual(sourceArchive(files, releasedAt).bytes, archive.bytes, 'rebuilding the commit names the same archive');
+  const directory = mkdtempSync(join(tmpdir(), 'edith-source-archive-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(join(directory, 'source.zip'), archive.bytes);
+  extractZip(join(directory, 'source.zip'), join(directory, 'release'));
+  const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  await checkReleaseTree(join(directory, 'release'), files.map(file => ({ path: file.path, size: file.content.length, sha256: sha(file.content) })));
 });
 
 test('release uploads require TLS and never put the password on the command line', () => {

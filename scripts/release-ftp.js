@@ -1,6 +1,9 @@
 // Builds a signed release of the last commit for the update server, in
 // release/ftp/edith/:
-//   objects/<sha256>                 every tracked file but the tests, named by its content
+//   source/<sha256>.zip              every tracked file but the tests, in one archive
+//                                    (scripts/zip.js), named by its content
+//   objects/<sha256>                 the same files one by one, named by content: what
+//                                    copies up to 6.1 download (see "Transition" below)
 //   modules/<fingerprint>-<os-arch>-<sha256, 16 chars>.zip  node_modules for the lockfile, built
 //                                    here with npm ci (installs then need no npm)
 //   channels/<channel>.json(.sig)    the signed channel manifest (format 2)
@@ -30,6 +33,7 @@ import { lockFingerprint, updateBaseUrl } from "../src/update/updater.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
 import { needsSignature, signingSetup, signScripts } from "./code-signing.js";
+import { zipFiles } from "./zip.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const outputDirectory = join(root, "release", "ftp", "edith");
@@ -195,6 +199,19 @@ function writeSigned(path, value, privateKey) {
   return bytes;
 }
 
+// The release's files as one archive, "source/<sha256>.zip". Its timestamp is
+// the commit's, so rebuilding a commit (promoting a beta) gives the same name.
+export function sourceArchive(files, releasedAt) {
+  const bytes = zipFiles(files, { modified: releasedAt });
+  const hash = sha256(bytes);
+  return { file: `source/${hash}.zip`, size: bytes.length, sha256: hash, bytes };
+}
+
+// Transition: copies up to 6.1 read only files[] and download objects/<sha256>;
+// they ignore `source`. So each release publishes both until those copies
+// have updated, and files[] stays in the manifest either way: newer copies
+// check the unpacked archive against it.
+
 const headRequest = (url) => fetch(url, { method: "HEAD", redirect: "follow", signal: AbortSignal.timeout(30_000) });
 
 // Release files carry no Electron; installs and updates download the archive
@@ -232,12 +249,16 @@ async function buildRelease(channel, signing, { head } = {}) {
   copyFileSync(modules.path, join(outputDirectory, modulesFile));
   const previous = Object.fromEntries(await Promise.all(CHANNELS.map(async (name) => [name, await publishedManifest(name)])));
   const releasedAt = stamp.releasedAt;
+  const source = sourceArchive(files, releasedAt);
+  mkdirSync(join(outputDirectory, "source"), { recursive: true });
+  writeFileSync(join(outputDirectory, source.file), source.bytes);
   const manifest = {
     // name "EDITH": what every installed copy checks for (Wingman was called EDITH before 5.5).
     format: CHANNEL_FORMAT, name: "EDITH", channel, ...stamp,
     expires: new Date(Math.max(Date.now(), Date.parse(releasedAt)) + MANIFEST_LIFETIME_MS).toISOString(),
     notes: releaseNotes(previous[channel]?.commit),
     files: files.map((file) => [file.path, sha256(file.content), file.content.length]),
+    source: { file: source.file, size: source.size, sha256: source.sha256 },
     modules: { fingerprint: modules.fingerprint, builds: { [modules.platform]: {
       file: modulesFile, size: statSync(modules.path).size, sha256: modulesSha256 } } },
   };
@@ -245,8 +266,8 @@ async function buildRelease(channel, signing, { head } = {}) {
   parseChannelManifest(bytes, channel);
   // Already on the server: anything a published channel manifest lists.
   const published = new Set(Object.values(previous).filter(Boolean).flatMap((item) => [
-    ...item.files.map((file) => `objects/${file.sha256}`), ...Object.values(item.modules?.builds ?? {}).map((build) => build.file)]));
-  const uploads = [...new Set([...files.map((file) => `objects/${sha256(file.content)}`), modulesFile])].filter((path) => !published.has(path));
+    ...item.files.map((file) => `objects/${file.sha256}`), ...(item.source ? [item.source.file] : []), ...Object.values(item.modules?.builds ?? {}).map((build) => build.file)]));
+  const uploads = [...new Set([source.file, ...files.map((file) => `objects/${sha256(file.content)}`), modulesFile])].filter((path) => !published.has(path));
   const manifests = [`channels/${channel}.json.sig`, `channels/${channel}.json`];
   return { manifest, uploads: [...uploads, ...manifests] };
 }
@@ -301,7 +322,7 @@ async function main() {
   if (!CHANNELS.includes(channel)) throw new Error("--channel must be stable or beta.");
   const { manifest, uploads } = await buildRelease(channel, signingMode());
   const size = manifest.files.reduce((sum, [, , bytes]) => sum + bytes, 0);
-  console.log(`Release ${manifest.version} (${manifest.commit}) on ${channel}: ${manifest.files.length} files, ${(size / 1_000_000).toFixed(1)} MB, signed.`);
+  console.log(`Release ${manifest.version} (${manifest.commit}) on ${channel}: ${manifest.files.length} files, ${(size / 1_000_000).toFixed(1)} MB (${manifest.source.file}, ${(manifest.source.size / 1_000_000).toFixed(1)} MB), signed.`);
   console.log(`New on the server: ${uploads.length} files (manifests last). Files in ${outputDirectory}.`);
   const target = argument("--upload");
   if (target !== null) {

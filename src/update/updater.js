@@ -1,9 +1,10 @@
 // Updates from the release server (HTTPS): check a channel's signed
-// manifest, stage the release side by side under <install>/versions (only
-// changed files are downloaded; the rest are copied from releases already on
-// disk), prepare its dependencies and desktop runtime, then make it the
-// channel's release. The launcher (src/main.js) starts it on the next launch;
-// running copies are never modified. See src/update/versions.js.
+// manifest, stage the release side by side under <install>/versions (its
+// source archive, unpacked and checked file by file; a release published
+// before the archive comes file by file, copying unchanged files from
+// releases already on disk), prepare its dependencies and desktop runtime,
+// then make it the channel's release. The launcher (src/main.js) starts it on
+// the next launch; running copies are never modified. See src/update/versions.js.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync,
@@ -17,7 +18,7 @@ import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
 import { currentRelease, isExpired, isNewer, parseChannelManifest, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
 import { channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 
-// The release tree on the Wingman website (channels/, objects/, modules/,
+// The release tree on the Wingman website (channels/, source/, objects/, modules/,
 // electron/). EDITH_UPDATE_URL overrides it (https:// or http://).
 export const DEFAULT_UPDATE_URL = "https://agent.ascii.computer/content/";
 export const UPDATES_DIR = join(CONFIG_DIR, "updates");
@@ -308,6 +309,48 @@ async function gatherFiles(manifest, staging, { trees, baseUrl, retrieve, downlo
   return { copied, downloaded: unique.length, bytes: total };
 }
 
+// Throws unless directory holds exactly the listed files (no more, no fewer,
+// nothing but regular files and folders), each with its signed size and SHA-256.
+export async function checkReleaseTree(directory, files, { signal } = {}) {
+  const wrong = (why) => new Error(`The downloaded release ${why}, so the update was stopped. Try again.`);
+  const listed = new Map(files.map((file) => [file.path, file]));
+  const found = [];
+  const walk = (folder, prefix) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(join(folder, entry.name), path);
+      else if (entry.isFile()) found.push(path);
+      else throw wrong(`holds ${path}, which is not a plain file`);
+    }
+  };
+  walk(directory, "");
+  for (const path of found) {
+    signal?.throwIfAborted();
+    const file = listed.get(path);
+    if (!file) throw wrong(`holds ${path}, which its signed manifest does not list`);
+    listed.delete(path);
+    const actual = await hashFile(join(directory, ...path.split("/")));
+    if (actual.size !== file.size || actual.sha256 !== file.sha256) throw wrong(`file ${path} did not match its signed checksum`);
+  }
+  if (listed.size) throw wrong(`is missing ${[...listed.keys()][0]}`);
+}
+
+// Every file of the release from its source archive: one download checked
+// against the signed size and SHA-256, unpacked into staging, then the
+// unpacked tree checked against the signed file list.
+async function unpackSource(manifest, staging, { baseUrl, retrieve, downloadFile, onProgress, signal, extract }) {
+  const archive = `${staging}.zip`;
+  try {
+    await downloadRelease(manifest.source, archive, { baseUrl, retrieve, downloadFile, onProgress, signal,
+      mismatch: "The downloaded release did not match its signed checksum, so the update was stopped. Try again." });
+    signal?.throwIfAborted();
+    onProgress({ phase: "unpacking" });
+    extract(archive, staging);
+  } finally { rmSync(archive, { force: true }); }
+  await checkReleaseTree(staging, manifest.files, { signal });
+  return { copied: 0, downloaded: 1, bytes: manifest.source.size };
+}
+
 // node_modules for the staged release: a shared set for its lockfile,
 // reused when another release has it, else unpacked from the release's
 // prebuilt archive, else installed with npm ci. Returns where it came from.
@@ -382,7 +425,9 @@ export async function stageVersion(manifest, { root, trees = [], baseUrl = updat
   try {
     const localTrees = [...new Set([...trees, root, ...completeVersions(root)].map((tree) => resolve(tree)))];
     await timed("files", async () => {
-      const counts = await gatherFiles(manifest, staging, { ...common, trees: localTrees });
+      // Releases published before the source archive come file by file.
+      const counts = manifest.source ? await unpackSource(manifest, staging, common)
+        : await gatherFiles(manifest, staging, { ...common, trees: localTrees });
       return { count: counts.downloaded, items: counts.copied, bytes: counts.bytes };
     });
     const modules = await timed("dependencies", async () => ({ source: await prepareModules(manifest, staging, { ...common, install, node: env.EDITH_NODE, platformKey }) }));

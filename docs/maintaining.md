@@ -67,14 +67,20 @@ The release tree (`/content/`) is content-addressed and shared by both channels:
 ```
 channels/stable.json(.sig)   signed manifest of the newest stable release
 channels/beta.json(.sig)     signed manifest of the newest beta release
-objects/<sha256>             every file of every release but test/, named by content
+source/<sha256>.zip          a release's files (every tracked file but test/) in one
+                             archive, named by content (scripts/zip.js: the same
+                             files always give the same archive)
+objects/<sha256>             the same files one by one, named by content, for copies
+                             up to 6.1 (see the transition below)
 modules/<fp>-<os>-<arch>-<sha>.zip   prebuilt node_modules for a lockfile
                              (npm ci --omit=dev on the publishing computer;
                              cached in release/cache/modules)
 electron/<archive>           the pinned desktop runtime (not uploaded by the script)
 ```
 
-A channel manifest holds the version, commit, release notes (every commit since the channel's previous release), each file's path, size and SHA-256, the dependencies archive, and an expiry 180 days out. Promoting a beta to stable uploads one manifest, and switching channel in the app downloads only what differs.
+A channel manifest holds the version, commit, release notes (every commit since the channel's previous release), each file's path, size and SHA-256, the source archive and the dependencies archive (each with its size and SHA-256), and an expiry 180 days out. Installs and updates download the source archive, check it, unpack it (tar.exe on Windows, unzip elsewhere) and check the unpacked tree against the file list: exactly the listed files, each with its size and SHA-256. Promoting a beta to stable rebuilds the same archive, so it uploads one manifest.
+
+Transition: copies up to 6.1 ignore `source` and download each file from `objects/` (copying unchanged ones from releases on disk). So every release still publishes `objects/` and keeps the file list in the manifest, and the updater and `install.mjs` still read a release without `source` file by file (a stable manifest published before the archive, for example). Stop publishing `objects/` once installed copies have moved past 6.1; the file list stays, because it is what the unpacked archive is checked against.
 
 A release is every tracked file except those `.gitattributes` marks `export-ignore` (`test/`). Installed copies read only the channel manifests, and download over HTTPS (or HTTP when `EDITH_UPDATE_URL` names an http:// server); FTPS is only how the release script uploads.
 
