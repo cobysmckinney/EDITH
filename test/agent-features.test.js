@@ -743,7 +743,7 @@ test("desktop data layer validates writes from the renderer for memory, schedule
   assert.ok(permissions.tools.includes("run_shell") && permissions.tools.includes("edit_file"));
   assert.throws(() => data.addPermissionFromDesktop({ tool: "run_shell", decision: "sometimes" }), /decision/);
   assert.throws(() => data.addPermissionFromDesktop({ tool: "x", decision: "allow", evil: "1" }), /Invalid approval rule/);
-  assert.equal(data.removePermissionFromDesktop(0).rules.length, 0);
+  assert.equal(data.removePermissionFromDesktop(0, permissions.details[0].id).rules.length, 0);
 
   assert.ok(data.skillsView().some((skill) => skill.name === "browser-research" && skill.builtIn));
   assert.equal(typeof data.overviewView().memories, "number");

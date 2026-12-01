@@ -26,7 +26,7 @@ const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { canonicalPath } = await import("../src/paths.js");
 const {
-  decideApproval, parseRules, alwaysAllowOffer, addApprovalRule, loadApprovalRules, readApprovalRules, moveApprovalRule, exactCommandText, ruleId, ruleNote, declareCommandTools,
+  decideApproval, parseRules, alwaysAllowOffer, addApprovalRule, loadApprovalRules, readApprovalRules, moveApprovalRule, removeApprovalRule, exactCommandText, ruleId, ruleNote, declareCommandTools,
 } = await import("../src/approvals.js");
 // run_remote (Windows admin pack) declares its command as one for other hosts;
 // the rules for such a tool are checked on every platform.
@@ -296,6 +296,23 @@ test("the desktop data layer moves rules, validates the move and dates rules add
   const added = data.addPermissionFromDesktop({ tool: "unknown_tool_name", decision: "deny" });
   assert.match(added.rules[0].note, /^Added in Settings, \d{4}-\d{2}-\d{2}$/);
   assert.ok(!added.tools.includes("unknown_tool_name"), "the page warns: no tool has that name");
+});
+
+test("removing a rule from a list that is out of date is refused, not applied to another rule (#471)", () => {
+  const block = { tool: "delete_path", decision: "deny" };
+  const target = { tool: "edit_file", path: "c:/x/**", decision: "allow" };
+  writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [block, target] }));
+  const stale = data.permissionsView();
+  // "Always allow" in a chat adds a rule at the top while Settings still shows the old list.
+  addApprovalRule({ tool: "run_shell", command: "^ls$", decision: "allow" });
+  assert.throws(() => data.removePermissionFromDesktop(1, stale.details[1].id), /changed or no longer exists/);
+  assert.ok(readApprovalRules().rules.some((rule) => rule.tool === "delete_path"), "the block rule is still there");
+  const fresh = data.permissionsView();
+  const left = data.removePermissionFromDesktop(2, fresh.details[2].id).rules;
+  assert.deepEqual(left.map((rule) => rule.tool), ["run_shell", "delete_path"]);
+  assert.throws(() => data.removePermissionFromDesktop(0), /Invalid rule removal/);
+  assert.throws(() => data.removePermissionFromDesktop("0", fresh.details[0].id), /Invalid rule removal/);
+  assert.throws(() => removeApprovalRule(0, "0000000000000000"), /changed or no longer exists/);
 });
 
 test("the Permissions page no longer claims that the first matching rule wins for every rule", () => {

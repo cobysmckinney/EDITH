@@ -804,7 +804,7 @@ function installDataHandlers() {
   });
   handle('permissions', () => data.permissionsView());
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));
-  handle('permission-remove', index => data.removePermissionFromDesktop(index));
+  handle('permission-remove', (index, id) => data.removePermissionFromDesktop(index, id));
   handle('permission-move', (index, direction, id) => data.movePermissionFromDesktop(index, direction, id));
   handle('diagnostics', () => data.diagnosticsView());
   // A listed pack, by name: its plain-text summary or its file's text.

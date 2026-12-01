@@ -315,7 +315,9 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   openChangeFolder: id => (typeof id === 'string' && CHANGE_ID.test(id) ? invoke('change-folder', id) : Promise.reject(new Error('Invalid change.'))),
   permissions: () => invoke('permissions'),
   addPermission: rule => invoke('permission-add', rule),
-  removePermission: index => invoke('permission-remove', index),
+  // Removes a rule; id is the rule's id as listed. Main re-validates.
+  removePermission: (index, id) => (Number.isSafeInteger(index) && typeof id === 'string' && /^[0-9a-f]{16}$/.test(id)
+    ? invoke('permission-remove', index, id) : Promise.reject(new Error('Invalid rule removal.'))),
   // Moves an allow or ask rule up or down; id is the rule's id as listed. Main re-validates.
   movePermission: (index, direction, id) => (Number.isSafeInteger(index) && ['up', 'down'].includes(direction)
     && typeof id === 'string' && /^[0-9a-f]{16}$/.test(id) ? invoke('permission-move', index, direction, id) : Promise.reject(new Error('Invalid rule move.'))),

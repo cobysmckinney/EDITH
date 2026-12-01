@@ -241,8 +241,11 @@ export function addPermissionFromDesktop(rule) {
   return permissionsView();
 }
 
-export function removePermissionFromDesktop(index) {
-  removeApprovalRule(index);
+// index and the rule's id as listed; a list that is out of date is refused
+// by removeApprovalRule.
+export function removePermissionFromDesktop(index, id) {
+  if (!Number.isSafeInteger(index) || typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) throw new Error('Invalid rule removal.');
+  removeApprovalRule(index, id);
   return permissionsView();
 }
 
