@@ -82,8 +82,9 @@ export function createImageStore({ kind, file = "image", directory = tmpdir(), k
       }
       return path;
     },
-    // Removes what processes that are gone left behind.
-    prune() { pruneStaleImageFolders(kind, directory, { keep: folder }); },
+    // Removes what processes that are gone left behind. options: pid and
+    // alive, as pruneStaleImageFolders takes them.
+    prune(options = {}) { pruneStaleImageFolders(kind, directory, { ...options, keep: folder }); },
     // Removes every image of this store.
     dispose() {
       if (!folder) return;

@@ -1,7 +1,7 @@
 // Strict read-only PPTX subset: exact slide relationships, bounded text and
 // notes. The package (ZIP, XML, relationships, content types) is read by
 // src/ooxml-package.js.
-import { zipParts, parseXml, readRelationships, readContentTypes, unreadParts, createWarnings, grouped, firstFive,
+import { zipParts, parseXml, readRelationships, relationshipsPartOf, resolveRelationshipTarget, readContentTypes, unreadParts, createWarnings, grouped, firstFive,
   PACKAGE_RELATIONSHIPS_NS as PR, RELATIONSHIPS_NS as R, MAX_ITEMS, MAX_ITEM_CHARS as MAX_TEXT } from './ooxml-package.js';
 // Going over one of these is reported by name; it does not mean the deck is damaged.
 const MAX_SLIDES = 256;
@@ -146,23 +146,6 @@ const expectedType = {
   core: 'application/vnd.openxmlformats-package.core-properties+xml',
   app: 'application/vnd.openxmlformats-officedocument.extended-properties+xml',
 };
-function relFile(part) {
-  if (!part) return '_rels/.rels';
-  const i = part.lastIndexOf('/');
-  return `${part.slice(0, i)}/_rels/${part.slice(i + 1)}.rels`;
-}
-// A target with a leading / is package-absolute (pptxgenjs writes chart
-// targets that way); any other is relative to the source part's folder.
-function resolveTarget(source, target) {
-  const absolute = target.startsWith('/');
-  const segments = (source && !absolute ? source.slice(0, source.lastIndexOf('/') + 1) : '').split('/').filter(Boolean);
-  for (const segment of (absolute ? target.slice(1) : target).split('/')) {
-    if (segment === '..') { if (!segments.length) fail(); segments.pop(); }
-    else if (segment === '.' || !segment || !/^[A-Za-z0-9_.-]+$/.test(segment)) fail();
-    else segments.push(segment);
-  }
-  return segments.join('/');
-}
 function packageGraph(zip, names, content, check) {
   const { overrides: types, defaults } = content;
   const seen = new Set(), edges = new Map(), referenced = new Map();
@@ -204,7 +187,7 @@ function packageGraph(zip, names, content, check) {
         referenced.set(part, refs);
       }
     }
-    const relationshipPart = relFile(part);
+    const relationshipPart = relationshipsPartOf(part);
     const rels = names.has(relationshipPart) ? relationships(zip.read(relationshipPart), check) : new Map();
     if (!part && !rels.size) fail();
     if (names.has(relationshipPart)) seen.add(relationshipPart);
@@ -214,7 +197,7 @@ function packageGraph(zip, names, content, check) {
       const relKind = rel.type.startsWith(`${R}/`) ? rel.type.slice(R.length + 1) :
         rel.type === `${PR}/metadata/thumbnail` ? 'metadata/thumbnail' :
         rel.type === `${PR}/metadata/core-properties` ? 'metadata/core-properties' : '';
-      const target = resolveTarget(part, rel.target);
+      const target = resolveRelationshipTarget(part, rel.target, fail);
       const followed = allowed[category]?.[relKind];
       if (followed) {
         if (kind(target) !== followed) unsupported();

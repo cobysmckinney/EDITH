@@ -8,6 +8,7 @@ import { xmlText, xmlAttribute, unsupportedCharacter } from "./xml.js";
 import { CONTENT_TYPES_NS as CONTENT_TYPES, PACKAGE_RELATIONSHIPS_NS as PACKAGE_RELATIONSHIPS, RELATIONSHIPS_NS as RELATIONSHIPS,
   MAX_ITEMS, MAX_ITEM_CHARS } from "../ooxml-package.js";
 import { MAX_SHEETS as READER_SHEETS } from "../xlsx-extraction.js";
+import { columnLetters, MAX_COLUMNS } from "../cell-reference.js";
 
 const SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const SHEET_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml";
@@ -18,18 +19,14 @@ export const MAX_SHEETS = READER_SHEETS;
 export const MAX_CELLS = MAX_ITEMS;
 export const MAX_CELL_CHARS = MAX_ITEM_CHARS;
 const MAX_ROWS = 100_000;
-const MAX_COLUMNS = 16_384;
 const NAME_FORBIDDEN = /[:\\/?*[\]]/;
 const SHEET_FIELDS = new Set(["name", "rows", "header"]);
 // Cell formats: 0 plain, 1 bold, 2 text, 3 bold text.
 const STYLE = { plain: 0, bold: 1, text: 2, boldText: 3 };
 const LOOKS_NUMERIC = /^[+-]?(?:\d|\.\d)/;
 
-export function columnName(index) {
-  let name = "";
-  for (let column = index + 1; column > 0; column = Math.floor((column - 1) / 26)) name = String.fromCharCode(65 + ((column - 1) % 26)) + name;
-  return name;
-}
+// Column index 0 is "A".
+const columnName = (index) => columnLetters(index + 1);
 
 function sheetName(value, index, seen) {
   const name = value === undefined ? `Sheet${index + 1}` : value;

@@ -119,3 +119,8 @@ export const HARD_MAX_TOOL_ROUNDS = 2_000;
 export const MAX_TOOL_CALLS = 16;
 export const SHELL_TOOL_NAME = "run_shell";
 export const MAX_RESPONSE_CHARS = 2_000_000;
+// The largest document extract_document reads, and so the largest one
+// web_fetch saves for it and a Microsoft 365 download or upload carries.
+// Office files with images are often several MB; the ZIP reader's per-part
+// and total decompression limits remain the zip-bomb protection.
+export const MAX_DOCUMENT_BYTES = 25_000_000;

@@ -5,7 +5,8 @@ import {
   isScreenLocked, setScreenLocked, screenLockSnapshot, parseTasklistSessions,
   configureScreenLockForTests, resetScreenLockState,
 } from "../src/screen-lock.js";
-import { installCuaTestDriver, runCuaOperation, shutdownCua, SCREEN_OPERATIONS } from "../src/computer/cua.js";
+import { installCuaTestDriver, runCuaOperation, shutdownCua } from "../src/computer/cua.js";
+import { SCREEN_OPERATIONS, CUA_OPERATIONS, CUA_BROWSER_OPERATIONS, validateComputerOperation } from "../src/computer/operations.js";
 import { installPowerAwareness } from "../src/desktop-power.js";
 import { readTunables } from "../src/config.js";
 import { COMPUTER_SKILL_TEXT } from "../src/computer-skill.js";
@@ -135,6 +136,16 @@ test("Cua refuses desktop operations while locked without dispatching, and allow
 });
 
 test("the locked set covers every window-targeted desktop operation and no browser operation", () => {
+  // Whether an operation takes a native window handle at all.
+  const takesWindow = (operation) => {
+    try { validateComputerOperation(operation, { window: "w_abcdefgh" }); return true; }
+    catch (error) { return !/unknown argument window/.test(error.message); }
+  };
+  // capability_profile reads what Wingman recorded; it does not look at the screen.
+  const windowed = CUA_OPERATIONS.filter((operation) => takesWindow(operation) && !CUA_BROWSER_OPERATIONS.has(operation) && operation !== "capability_profile");
+  assert.ok(windowed.length >= 14, "the catalog's window operations were found");
+  for (const operation of windowed) assert.ok(SCREEN_OPERATIONS.has(operation), operation);
+  for (const operation of CUA_OPERATIONS.filter((name) => name.startsWith("browser_"))) assert.ok(CUA_BROWSER_OPERATIONS.has(operation), operation);
   for (const operation of ["click", "drag", "type_text", "set_value", "press_key", "hotkey", "scroll", "get_window_state", "verify_state"]) {
     assert.ok(SCREEN_OPERATIONS.has(operation), operation);
   }

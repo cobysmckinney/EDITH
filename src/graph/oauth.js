@@ -13,7 +13,7 @@ import { abortableSleep } from "../abortable-sleep.js";
 import { networkReason } from "../http-body.js";
 
 const TOKEN_TIMEOUT_MS = 30_000;
-export const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
+const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 const DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 // Answers that mean "the user has to sign in again", not "try again later".
 const INTERACTION_ERRORS = new Set(["invalid_grant", "interaction_required", "login_required", "consent_required"]);

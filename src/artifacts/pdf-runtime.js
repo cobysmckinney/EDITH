@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const PDF_PRINT_TIMEOUT_MS = 90_000;
+const PDF_PRINT_TIMEOUT_MS = 90_000;
 const ENTRYPOINT = fileURLToPath(new URL("../desktop/pdf-print-main.js", import.meta.url));
 const UNAVAILABLE = "Creating a PDF needs Wingman's desktop runtime, which is not available here";
 

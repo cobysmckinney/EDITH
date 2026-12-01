@@ -15,17 +15,18 @@ import { app, BrowserWindow, WebContentsView, dialog, session, shell } from "ele
 import { mkdirSync } from "node:fs";
 import { basename } from "node:path";
 import { createPageDriver, PageRefusal } from "./browser-driver.js";
-import { isWebUrl, browserOperationEffect, MAX_WAIT_MS } from "../browser/operations.js";
+import { isWebUrl, isTabId, browserOperationEffect, MAX_WAIT_MS } from "../browser/operations.js";
 import { pageRequestNotes } from "../browser/page-requests.js";
 import { refuseBluetoothChoice, refuseDevicePermissions } from "../browser/devices.js";
 import { createScreenshotStore } from "../browser/screenshots.js";
 import { claimProfile, refreshProfileClaim, releaseProfile, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../browser/profile-owner.js";
 import { browserUserAgent, addressToUrl, safeFileName, uniquePath, downloadPathTaken, trimDownloads } from "../browser/addresses.js";
-import { certificateChoices, certificateSite, certificateWaitNote, CERTIFICATE_REQUEST_ID, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
+import { certificateChoices, certificateSite, certificateWaitNote, checkCertificateAnswer, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { shortcutFor } from "./shortcuts.js";
 import { fillApprovalText, typedText } from "../browser/fill-form.js";
 import { writeOutputFile } from "../output-files.js";
+import { notExecuted, outcomeUnknown } from "../tool-results.js";
 
 export const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
 export const MAX_TABS = 12;
@@ -38,7 +39,6 @@ const AGENT_ACTIVE_MS = 4_000;
 const AGENT_GESTURE_MS = 5_000;
 // The longest the first load of a window a page opened waits to be connected.
 const FIRST_LOAD_HOLD_MS = 3_000;
-const TAB_ID = /^t[1-9][0-9]{0,5}$/;
 const hostOf = (url) => { try { return new URL(url).host; } catch { return ""; } };
 const BLANK = "about:blank";
 // The longest show with wait holds a tab for the user (#234).
@@ -426,7 +426,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
 
   function requireTab(id) {
-    const tab = typeof id === "string" && TAB_ID.test(id) ? tabs.get(id) : null;
+    const tab = isTabId(id) ? tabs.get(id) : null;
     if (!tab || tab.view.webContents.isDestroyed()) throw new PageRefusal(`There is no tab ${String(id).slice(0, 12)}. Use operation tabs to list the open tabs.`);
     return tab;
   }
@@ -483,8 +483,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // request is no longer waiting.
     chooseCertificate(id, requestId, index) {
       const tab = requireTab(id);
-      if (typeof requestId !== "string" || !CERTIFICATE_REQUEST_ID.test(requestId)) throw new Error("Invalid certificate request.");
-      if (index !== null && !(Number.isSafeInteger(index) && index >= 0 && index < MAX_CERTIFICATE_CHOICES)) throw new Error("Invalid certificate choice.");
+      checkCertificateAnswer(requestId, index);
       const answered = answerCertificateRequest(tab, requestId, index);
       if (answered && displayed(tab)) tab.view.webContents.focus();
       return answered;
@@ -688,7 +687,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // run: the scheduled or bot run asking (src/browser/run-channel.js), null
   // for a chat. unattended: nobody is watching the caller.
   async function runForAgent(operation, args, { signal, run = null, unattended = false } = {}) {
-    if (disposed) return { error: "Wingman's browser is closed.", not_executed: true };
+    if (disposed) return notExecuted("Wingman's browser is closed.");
     if (operation === "status") return { ok: true, available: true, tabs: agentTabs(run).length, max_tabs: MAX_TABS, panel_open: panelBounds !== null };
     if (operation === "tabs") return { ok: true, tabs: agentTabs(run).map(describeTab) };
     if (operation === "downloads") {
@@ -713,22 +712,22 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     }
     const tab = agentTab(args.tab, run);
     // Handed to the user: nobody else types there until they hand it back.
-    if (tab.handoff?.waiting) return { error: "The user has this tab: it was handed to them and they have not handed it back yet. Nothing was done.", not_executed: true, tab: tab.id };
+    if (tab.handoff?.waiting) return notExecuted("The user has this tab: it was handed to them and they have not handed it back yet. Nothing was done.", { tab: tab.id });
     // A reason shown without waiting stays until Wingman works in the tab again.
     if (tab.handoff) { tab.handoff = null; publish(); }
     if (operation === "close_tab") {
       // A tab the user opened may hold their unsaved work.
-      if (tab.owner !== "agent") return { error: "The user opened this tab, so Wingman does not close it. Ask the user to close it, or leave it open.", not_executed: true };
+      if (tab.owner !== "agent") return notExecuted("The user opened this tab, so Wingman does not close it. Ask the user to close it, or leave it open.");
       closeTab(tab.id);
       return { ok: true, closed: tab.id, tabs: agentTabs(run).map(describeTab) };
     }
     if (operation === "show") {
       // Nobody can take the tab over: not in an unattended run, nor once the window has closed.
-      if (unattended || windowless) return { error: `Not executed: ${nobodyThereNote(hostOf(tab.driver.location().url), "needs the user to take over this tab", unattended)}`, not_executed: true, tab: tab.id };
+      if (unattended || windowless) return notExecuted(`Not executed: ${nobodyThereNote(hostOf(tab.driver.location().url), "needs the user to take over this tab", unattended)}`, { tab: tab.id });
       return showTab(tab, args, signal);
     }
     if (tab.crashed) {
-      if (operation !== "reload" && operation !== "navigate") return { error: "This tab's page crashed. Reload it (operation reload) or navigate somewhere, then continue.", not_executed: true };
+      if (operation !== "reload" && operation !== "navigate") return notExecuted("This tab's page crashed. Reload it (operation reload) or navigate somewhere, then continue.");
     }
     markAgent(tab);
     const known = new Set(tabs.keys());
@@ -792,10 +791,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     catch (error) {
       if (context.signal?.aborted) throw error;
       // A refusal happened before anything was sent to the page.
-      if (error instanceof PageRefusal) return { error: error.message, not_executed: true };
+      if (error instanceof PageRefusal) return notExecuted(error.message);
       // It failed once input was on its way to the page (#482).
       if (error?.sentToPage && browserOperationEffect(operation) === "mutating") {
-        return { error: `${error.message} The action was being sent, so it is not known whether the page received it; check the page before repeating it.`, outcome_unknown: true };
+        return outcomeUnknown(`${error.message} The action was being sent, so it is not known whether the page received it; check the page before repeating it.`);
       }
       return { error: error.message };
     }

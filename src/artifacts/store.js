@@ -27,7 +27,7 @@ export function cleanTitle(value, fallback = "Untitled") {
 }
 
 // What the user interface is told about an artifact: no path, only its name.
-export function artifactView(record) {
+function artifactView(record) {
   return { id: record.id, kind: record.kind, title: record.title, name: basename(record.path), bytes: record.bytes,
     version: record.version, updatedAt: record.updatedAt };
 }
