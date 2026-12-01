@@ -33,7 +33,11 @@ const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constan
 const elevation = await import("../src/elevation.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
-const { decideApproval, parseRules } = await import("../src/approvals.js");
+const { decideApproval, parseRules, declareCommandTools } = await import("../src/approvals.js");
+// The Windows admin pack is loaded only on Windows (src/features/windows-admin.js);
+// elsewhere run_shell_elevated is declared a local shell command here, as
+// src/features/index.js does there, so its commands are classified like run_shell's.
+declareCommandTools((await import("../src/features/elevation.js")).default.definitions);
 const { createHeadlessUI } = await import("../src/headless-ui.js");
 const { diagnosticEvents } = await import("../src/diagnostics.js");
 const { setScreenLocked, resetScreenLockState } = await import("../src/screen-lock.js");
