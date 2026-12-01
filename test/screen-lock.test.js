@@ -186,6 +186,20 @@ test("keep-awake can be turned off and a throwing isBusy counts as idle", () => 
   throwing.dispose();
 });
 
+test("the keep-awake setting is read only while busy (#532)", () => {
+  const { powerMonitor, powerSaveBlocker } = fakeElectron();
+  let busy = false, reads = 0;
+  const power = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => busy, keepAwake: () => { reads++; return true; }, platform: "win32" });
+  try {
+    power.notifyBusyChanged();
+    assert.equal(reads, 0, "an idle check does not read the config");
+    busy = true;
+    power.notifyBusyChanged();
+    assert.equal(reads, 1);
+    assert.equal(power.keepingAwake, true);
+  } finally { power.dispose(); }
+});
+
 test("keep-awake setting defaults on and EDITH_KEEP_AWAKE overrides the saved value", () => {
   const saved = process.env.EDITH_KEEP_AWAKE;
   try {

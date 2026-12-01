@@ -4,11 +4,12 @@
 // ssh argument construction, host facts and the ENVIRONMENT context block.
 // Real remoting against localhost runs only when Test-WSMan localhost works;
 // this suite never enables or configures WinRM.
-import test, { after } from "node:test";
+import test, { after, mock } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -858,6 +859,16 @@ test("environment index is bounded and injected into the model context", { skip:
   const staleText = hosts.environmentIndexText({ hosts: [winHost("web01")], now: NOW + 30 * 86_400_000, root: factsRoot });
   assert.match(staleText, /facts: STALE \(29d\)/);
   assert.equal(hosts.environmentIndexText({ hosts: [] }), "");
+  // Once the budget is full, the remaining hosts are counted without reading their facts (#532).
+  const reads = mock.method(fs, "readFileSync");
+  syncBuiltinESMExports();
+  let bounded;
+  try { bounded = hosts.environmentIndexText({ hosts: many, now: NOW, root: join(root, "no-facts"), maxChars: 200 }); }
+  finally { reads.mock.restore(); syncBuiltinESMExports(); }
+  const listed = bounded.split("\n").length - 1;
+  assert.ok(listed > 0 && listed < many.length);
+  assert.ok(bounded.endsWith(`[${many.length - listed} more hosts not listed; see host_list.]`));
+  assert.equal(reads.mock.calls.filter((call) => String(call.arguments[0]).includes("no-facts")).length, listed + 1);
 
   // The live inventory (temp home) feeds the ENVIRONMENT block.
   const categories = features.featureContextCategories();
