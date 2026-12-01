@@ -62,6 +62,60 @@ test('schedulerStatus reports blocked with a reason', () => {
   fs.rmSync(lock);
 });
 
+test('a lock whose holder stopped beating is stale even when its PID belongs to a live program', () => {
+  const lock = join(fixture, 'beat.lock');
+  // A live PID (this test's parent) whose holder stated it beats every 30 s.
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.ppid, owner: 'crashed', started: new Date().toISOString(), process_started: Date.now(), beat_ms: 30_000 }));
+  assert.equal(scheduler.schedulerStatus(lock).running, true, 'freshly touched: held');
+  const old = new Date(Date.now() - 48 * 3_600_000);
+  fs.utimesSync(lock, old, old);
+  assert.equal(scheduler.schedulerStatus(lock).running, false);
+  assert.equal(scheduler.schedulerStatus(lock).blocked, true);
+  assert.equal(scheduler.acquireSchedulerLock(lock, 'me', null, 30_000), true, 'the stale lock is reclaimed');
+  assert.equal(JSON.parse(fs.readFileSync(lock, 'utf8')).beat_ms, 30_000);
+  fs.utimesSync(lock, old, old);
+  assert.equal(scheduler.beatSchedulerLock(lock, 'someone-else'), false, 'only the holder beats');
+  assert.equal(scheduler.beatSchedulerLock(lock, 'me'), true);
+  assert.ok(Date.now() - fs.statSync(lock).mtimeMs < 60_000);
+  // A lock from an older version states no beat: the PID rule alone applies.
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.ppid, owner: 'older', started: new Date().toISOString() }));
+  fs.utimesSync(lock, old, old);
+  assert.equal(scheduler.schedulerStatus(lock).running, true);
+  fs.rmSync(lock);
+});
+
+test('a timed-out job whose kill fails is still reported, so the scheduler goes on', async () => {
+  let pid = null;
+  const stopped = [];
+  try {
+    const result = await scheduler.spawnJobProcess({ id: 'no-such-job', workspace: fixture },
+      { timeoutMs: 1, killGraceMs: 20, onSpawn: (value) => { pid = value; }, stop: async (child) => { stopped.push(child.pid); return false; } });
+    assert.equal(result.outcome, 'Timed out');
+    assert.match(result.error, /did not exit/);
+    assert.deepEqual(stopped, [pid]);
+  } finally { try { process.kill(pid, 'SIGKILL'); } catch {} }
+});
+
+test('a stored schedule that no longer parses pauses its job with the reason', async () => {
+  schedule.writeJobs([job('broken', { schedule: 'banana' }), job('fine')]);
+  const ran = [];
+  const loop = scheduler.startScheduler({ intervalMs: 60_000, runJob: async (entry) => { ran.push(entry.id); return { outcome: 'Finished' }; } });
+  try { await loop.tick(); } finally { loop.stop(); }
+  assert.deepEqual(ran, ['fine']);
+  const broken = schedule.findJob('broken');
+  assert.equal(broken.enabled, false);
+  assert.equal(broken.next_run_at, null);
+  assert.equal(broken.last_status, 'Failed');
+  assert.match(broken.last_error, /schedule can no longer be read/);
+  // Nothing is due any more, and a change that keeps every job writes nothing.
+  const before = fs.statSync(SCHEDULE_PATH).mtimeMs;
+  const old = new Date(Date.now() - 3_600_000);
+  fs.utimesSync(SCHEDULE_PATH, old, old);
+  schedule.updateJobs((jobs) => jobs.map((entry) => entry));
+  assert.equal(fs.statSync(SCHEDULE_PATH).mtimeMs, old.getTime());
+  assert.ok(before > old.getTime());
+});
+
 test('a job that breaks the scheduler is marked failed and later jobs still run', async () => {
   schedule.writeJobs([job('first'), job('second')]);
   const ran = [];

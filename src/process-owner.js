@@ -9,6 +9,7 @@
 // recovery record is retained (and reported), never reclaimed while it might
 // belong to a running Wingman.
 import { uptime } from "node:os";
+import { statSync, utimesSync } from "node:fs";
 
 // os.uptime() has coarse precision and clocks drift; only records clearly
 // older than the boot count as dead.
@@ -24,4 +25,24 @@ export function processAlive(pid, startedAt) {
   if (!Number.isSafeInteger(pid) || pid < 1) return false;
   if (Number.isFinite(startedAt) && startedAt < bootTime() - BOOT_SLACK_MS) return false;
   try { process.kill(pid, 0); return true; } catch (error) { return error.code !== "ESRCH"; }
+}
+
+// A lock whose holder touches it every beatMs (touchLock) also dies when the
+// touches stop: a holder that crashed leaves a lock whose PID another program
+// may get, and the PID check alone would then keep it held until a reboot.
+// Locks that never state beatMs (older versions) keep the PID rule only.
+const STALE_BEATS = 4;
+const MIN_STALE_MS = 60_000;
+const MAX_BEAT_MS = 10 * 60_000;
+
+export function heartbeatStopped(path, beatMs, now = Date.now()) {
+  if (!Number.isFinite(beatMs) || beatMs <= 0) return false;
+  let touched;
+  try { touched = statSync(path).mtimeMs; } catch { return false; }
+  return now - touched > Math.max(STALE_BEATS * Math.min(beatMs, MAX_BEAT_MS), MIN_STALE_MS);
+}
+
+// The holder's beat. A lock that is gone or unwritable is left alone.
+export function touchLock(path, now = new Date()) {
+  try { utimesSync(path, now, now); return true; } catch { return false; }
 }

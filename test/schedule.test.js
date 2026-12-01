@@ -115,4 +115,12 @@ test('a wildcard-hour cron runs in both passes of the hour repeated when clocks 
   // Spring forward is unchanged for hourly jobs: 01:00 EST, then 03:00 EDT.
   assert.equal(schedule.nextRunAfter('0 * * * *', local(2026, 2, 8, 1, 0)), local(2026, 2, 8, 3, 0));
   assert.equal(schedule.nextRunAfter('*/15 * * * *', local(2026, 2, 8, 1, 50)), local(2026, 2, 8, 3, 0));
+  // An hourly job at a non-zero minute gets no extra run at 03:00 for the missing 02:30.
+  assert.equal(schedule.nextRunAfter('30 * * * *', local(2026, 2, 8, 1, 30)), local(2026, 2, 8, 3, 30));
+  assert.equal(schedule.nextRunAfter('30 * * * *', local(2026, 2, 8, 3, 30)), local(2026, 2, 8, 4, 30));
+});
+
+test('intervals are bounded so every slot is a valid time', () => {
+  assert.throws(() => schedule.parseSchedule('every 99999999999d'), /at most 366 days/);
+  assert.equal(schedule.parseSchedule('every 366d').minutes, 366 * 1440);
 });
