@@ -3,7 +3,10 @@
 # writes one framed JSON reply per line on stdout. It only PARSES scripts with
 # [System.Management.Automation.Language.Parser]::ParseInput; it never runs,
 # dot-sources or imports them. Get-Command / Get-Module -ListAvailable are
-# used only to describe names (and are cached).
+# used only to describe names (and are cached), in forms that import no module
+# (Find-CommandInfo). To read whether a command has -WhatIf, only a module in a
+# folder an administrator controls is imported; any other module's script
+# files are parsed instead (Test-ModuleFunctionWhatIf).
 #
 # Request:  {"id":1,"textB64":"<utf-8 base64>","resolveTypes":false,"analyzer":false,"scriptInfo":false,"readOnly":false}
 # readOnly adds what the read-only test needs (src/read-only-commands.js):
@@ -35,6 +38,74 @@ $whatIfName = '^(wi|wh(a(t(i(f)?)?)?)?)$'
 $moduleCache = @{}
 $analyzerAvailable = $null
 
+# Folders only an administrator can write: a module found there may be
+# imported to read a command's parameters.
+$trustedModuleRoots = @([Environment]::SystemDirectory, $PSHOME,
+  [Environment]::GetFolderPath('ProgramFiles'), [Environment]::GetFolderPath('ProgramFilesX86')) |
+  Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') + '\' }
+$commandPrecedence = @{ 'Alias' = 0; 'Function' = 1; 'Filter' = 1; 'Cmdlet' = 2 }
+
+# Looks a command name up without importing anything. Get-Command with an
+# exact name imports the module that exports it (running that module's code);
+# a wildcard-form name only reads module manifests and the analysis cache.
+# Programs are looked up with module auto-loading off, which also imports nothing.
+function Find-CommandInfo([string]$name) {
+  if ($name -match '[*?\[\]`]' -or $name.Length -eq 0) { return $null }
+  $pattern = $name.Substring(0, $name.Length - 1) + '[' + $name.Substring($name.Length - 1) + ']'
+  $best = $null
+  foreach ($candidate in @(Get-Command -Name $pattern -ErrorAction SilentlyContinue)) {
+    $type = [string]$candidate.CommandType
+    if (-not $commandPrecedence.ContainsKey($type)) { continue }
+    if ($null -eq $best -or $commandPrecedence[$type] -lt $commandPrecedence[[string]$best.CommandType]) { $best = $candidate }
+  }
+  if ($best) { return $best }
+  # Local to this function: Wingman's own commands still load as usual.
+  $PSModuleAutoLoadingPreference = 'None'
+  return Get-Command -Name $name -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+}
+
+# A command from a module that is not loaded has no parameters yet. Its module
+# is imported only from a folder in $trustedModuleRoots (importing one already
+# loaded changes nothing).
+function Get-ImportedCommandInfo($info) {
+  $module = $info.Module
+  if (-not $module -or -not $module.Path) { return $info }
+  $path = [IO.Path]::GetFullPath($module.Path)
+  if (-not ($trustedModuleRoots | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })) { return $info }
+  try { Import-Module -Name $path -ErrorAction Stop } catch { return $info }
+  $imported = Get-Command -Name ($module.Name + '\' + $info.Name) -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($imported) { return $imported }
+  return $info
+}
+
+# Whether a module function that was not imported declares
+# [CmdletBinding(SupportsShouldProcess)], read by parsing the module's script
+# files (never running them). Bounded: 50 files of up to 2 MB.
+function Test-ModuleFunctionWhatIf($info) {
+  $base = [string]$info.Module.ModuleBase
+  if (-not $base -or -not [IO.Directory]::Exists($base)) { return $false }
+  try { $files = @([IO.Directory]::GetFiles($base, '*.ps*1', [IO.SearchOption]::AllDirectories) | Where-Object { $_ -match '\.psm?1$' } | Select-Object -First 50) }
+  catch { return $false }
+  foreach ($file in $files) {
+    if ((New-Object System.IO.FileInfo $file).Length -gt 2MB) { continue }
+    $tokens = $null; $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errors)
+    $definitions = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $info.Name }, $true)
+    foreach ($definition in $definitions) {
+      $paramBlock = $definition.Body.ParamBlock
+      if (-not $paramBlock) { continue }
+      foreach ($attribute in $paramBlock.Attributes) {
+        if ($attribute.TypeName.Name -notmatch '^(System\.Management\.Automation\.)?CmdletBinding(Attribute)?$') { continue }
+        foreach ($argument in $attribute.NamedArguments) {
+          if ($argument.ArgumentName -ne 'SupportsShouldProcess') { continue }
+          if ($argument.ExpressionOmitted -or $argument.Argument.Extent.Text -match '^(\$true|1)$') { return $true }
+        }
+      }
+    }
+  }
+  return $false
+}
+
 function Get-CommandKind([string]$name) {
   $key = $name.ToLowerInvariant()
   if ($kindCache.ContainsKey($key)) { return $kindCache[$key] }
@@ -42,7 +113,7 @@ function Get-CommandKind([string]$name) {
   if ($name -match '[*?\[\]]') { $kind = 'unknown' }
   elseif ($name -match '[\\/]' -or $name -match '\.(ps1|psm1)$') { if ($name -match '\.ps1$') { $kind = 'script' } else { $kind = 'application' } }
   else {
-    $info = Get-Command -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1
+    $info = Find-CommandInfo $name
     if ($info) {
       switch ([string]$info.CommandType) {
         'Cmdlet' { $kind = 'cmdlet' }
@@ -69,10 +140,14 @@ function Test-CommandWhatIf([string]$name) {
   $found = $false
   if ($name -notmatch '[*?\[\]]') {
     try {
-      $info = Get-Command -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1
-      if ($info -and [string]$info.CommandType -eq 'Alias') { $info = $info.ResolvedCommand }
+      $info = Find-CommandInfo $name
+      # An alias's ResolvedCommand would import its target's module: look the definition up instead.
+      if ($info -and [string]$info.CommandType -eq 'Alias') { $info = Find-CommandInfo ([string]$info.Definition) }
+      if ($info) { $info = Get-ImportedCommandInfo $info }
       $found = [bool]$info
       if ($info -and [string]$info.CommandType -notin 'Application', 'ExternalScript' -and $info.Parameters -and $info.Parameters.ContainsKey('WhatIf')) { $result = $true }
+      # A function whose module was not imported has no parameters to read.
+      elseif ($info -and [string]$info.CommandType -in 'Function', 'Filter' -and $info.Module) { $result = Test-ModuleFunctionWhatIf $info }
     } catch { $result = $false }
   }
   if ($found) { $whatIfCache[$key] = $result }
