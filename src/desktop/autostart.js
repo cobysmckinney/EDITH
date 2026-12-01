@@ -129,8 +129,8 @@ export function desktopEntryText(command) {
     `Exec=${command.map(desktopArgument).join(" ")}`, "Terminal=false", "NoDisplay=true", "X-GNOME-Autostart-enabled=true", ""].join("\n");
 }
 
-function linuxEntry({ home }) {
-  const base = process.env.XDG_CONFIG_HOME && process.env.XDG_CONFIG_HOME.startsWith("/") ? process.env.XDG_CONFIG_HOME : join(home, ".config");
+function linuxEntry({ home, env }) {
+  const base = env.XDG_CONFIG_HOME && env.XDG_CONFIG_HOME.startsWith("/") ? env.XDG_CONFIG_HOME : join(home, ".config");
   const path = join(base, "autostart", "edith-scheduler.desktop");
   return {
     path,
@@ -179,9 +179,10 @@ function macEntry({ home }) {
 
 // options: platform, node (the program that runs the launcher: EDITH_NODE,
 // set by the launcher; src/launcher-executable.js), root (the install folder, not a versions/<commit> one), home,
-// reg (Windows registry runner, for tests), spawn (for tests).
-export function createSignInStart({ platform = process.platform, node = process.env.EDITH_NODE, root, home = homedir(), reg, entryName = ENTRY_NAME, spawnProcess = spawn } = {}) {
-  const entry = platform === "win32" ? windowsEntry({ reg, name: entryName }) : platform === "linux" ? linuxEntry({ home }) : platform === "darwin" ? macEntry({ home }) : null;
+// env (where XDG_CONFIG_HOME is read; for tests), reg (Windows registry
+// runner, for tests), spawn (for tests).
+export function createSignInStart({ platform = process.platform, node = process.env.EDITH_NODE, root, home = homedir(), env = process.env, reg, entryName = ENTRY_NAME, spawnProcess = spawn } = {}) {
+  const entry = platform === "win32" ? windowsEntry({ reg, name: entryName }) : platform === "linux" ? linuxEntry({ home, env }) : platform === "darwin" ? macEntry({ home }) : null;
   const command = node && root ? signInCommand({ node, root, platform }) : null;
 
   // { supported, enabled, reason?, current?, switchedOffElsewhere?, running }

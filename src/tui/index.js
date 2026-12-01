@@ -22,6 +22,10 @@ export function createTuiUI({ stdin = process.stdin, stdout = process.stdout, ho
     exitOnCtrlC: false,
     patchConsole: true,
     maxFps: 30,
+    // tuiSupported already decided a person is at this terminal. Left to
+    // itself Ink treats CI=1 as non-interactive and draws only the last
+    // frame at unmount, so a prompt would never show.
+    interactive: Boolean(stdout.isTTY),
   });
   // However the process ends (a crash, process.exit, a signal), the terminal
   // gets its cursor and cooked mode back.
