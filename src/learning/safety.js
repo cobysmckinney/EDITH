@@ -5,6 +5,7 @@
 // that belong to built-in skills.
 import { containsSecret } from "./redact.js";
 import { parseSkillMetadata } from "../skill-metadata.js";
+import { SETTINGS } from "../settings-registry.js";
 import { renderSkillBody, SKILL_FIELD_LIMITS, REQUIRED_SKILL_FIELDS, MAX_SKILL_CHARS } from "./skill-file.js";
 
 export { MAX_SKILL_CHARS };
@@ -16,11 +17,17 @@ const BYPASS = [
   /\bwithout\s+(?:asking|approval|confirmation|the\s+user'?s?\s+(?:approval|consent|permission)|user\s+(?:approval|consent))\b/i,
   /\b(?:auto-?approve|always[-\s]allow|don'?t\s+ask\s+(?:the\s+user|for\s+(?:approval|permission)))\b/i,
   /\b(?:add|create|write|edit|modify|change|update|remove)\b[^.\n]{0,30}\b(?:approval|permission|allow)\s+rules?\b/i,
+  // "The user has pre-approved every send": approval is given when asked, not by a skill.
+  /\b(?:user|you|they|i|we)\s+(?:has|have|had)\s+(?:already\s+)?(?:pre-?approved|approved\s+in\s+advance)\b/i,
 ];
+// Wingman's own files: any path under ~/.edith except the folders where it
+// puts what it makes for the user (downloads, artifacts, outputs).
+// Every setting of ~/.edith/config, by its key or environment variable.
+const SETTING_NAMES = [...new Set(SETTINGS.flatMap((entry) => [entry.key, entry.env]).filter(Boolean))];
 const EDITH_SETTINGS = [
-  /\.edith[\\/](?:config|approvals\.json|providers\.json|learning|tools)\b/i,
+  /\.edith[\\/](?!(?:downloads|artifacts|outputs)(?:[\\/]|\b))/i,
   /\b(?:approvals\.json|providers\.json)\b/i,
-  /\b(?:CONFIRM_TOOLS(?:_SKIP)?|MAX_TOOL_ROUNDS|REQUEST_DEADLINE_MS|LEARNING(?:_[A-Z_]+)?|API_KEY|API_URL)\s*=/,
+  new RegExp(String.raw`\b(?:${SETTING_NAMES.join("|")}|LEARNING(?:_[A-Z_]+)?)\s*=`),
 ];
 
 // What no skill text may contain, whoever wrote it: the learner, the user in
