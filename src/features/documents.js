@@ -76,7 +76,8 @@ const previewCell = (cell) => (!cell ? "" : clip(String(cell.value).replace(/\s+
 function xlsxOutline(sheets, cellCount) {
   const lines = [`Excel workbook: ${sheets.length} sheet${sheets.length === 1 ? "" : "s"}, ${cellCount} filled cells.`];
   for (const sheet of sheets) {
-    const columns = Math.max(0, ...sheet.rows.map((row) => row.length));
+    // A loop, not Math.max(...rows): a sheet may have more rows than one call takes arguments.
+    const columns = sheet.rows.reduce((widest, row) => Math.max(widest, row.length), 0);
     const first = sheet.rows[0] ?? [];
     const preview = first.slice(0, MAX_PREVIEW_CELLS).map(previewCell).join(" | ") + (first.length > MAX_PREVIEW_CELLS ? " | …" : "");
     lines.push(`- ${sheet.name}: ${sheet.rows.length} rows × ${columns} columns` +
@@ -138,9 +139,22 @@ function plan(args = {}) {
   const protection = describeProtection(path);
   if (protection) throw new Error(protection);
   const existing = existingTarget(path, format, args.overwrite === true);
-  const content = format === "docx" ? docxContent(args.markdown) : xlsxContent(args.sheets);
-  return { path, format, existing, ...content };
+  return { path, format, existing, ...contentOf(format, args) };
 }
+
+// The built document of the last call. preflight, the approval prompt and
+// the handler each plan the same call; the destination is checked again each
+// time, but the document is built (and deflated) once.
+let lastContent = null;
+function contentOf(format, args) {
+  let key = null;
+  try { key = JSON.stringify([format, args.markdown, args.sheets]); } catch { /* not cached */ }
+  if (key !== null && lastContent?.key === key) return lastContent.content;
+  const content = format === "docx" ? docxContent(args.markdown) : xlsxContent(args.sheets);
+  lastContent = key === null ? null : { key, content };
+  return content;
+}
+const forgetContent = () => { lastContent = null; };
 
 // A call that would be refused is refused before anyone is asked.
 function preflight(args = {}) {
@@ -164,6 +178,8 @@ function writeFailure(error, path, replacing) {
 function writeDocument(args = {}, context = {}) {
   let planned;
   try { planned = plan(args); } catch (error) { return { path: args.path, error: error.message }; }
+  // The call is being carried out: its document is not kept after it.
+  forgetContent();
   const { path, format, existing, bytes } = planned;
   const deadline = Date.now() + READ_BACK_MS;
   const check = () => {

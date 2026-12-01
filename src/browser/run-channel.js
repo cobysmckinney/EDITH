@@ -67,7 +67,7 @@ export function createRunBrowserHost({ channel = process, env = process.env, lim
   }
   // Whether a call that was sent ran is not known once the desktop is gone.
   function onDisconnect() {
-    for (const id of [...pending.keys()]) settle(id, { error: `${DESKTOP_GONE}; whether this operation ran is unknown. Check before repeating it.`, uncertain: true });
+    for (const id of [...pending.keys()]) settle(id, { error: `${DESKTOP_GONE}; whether this operation ran is unknown. Check before repeating it.`, uncertain: true, outcome_unknown: true });
   }
 
   function run(operation, args, { signal } = {}) {
@@ -79,7 +79,7 @@ export function createRunBrowserHost({ channel = process, env = process.env, lim
     signal?.throwIfAborted();
     const id = nextId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => settle(id, { error: "The desktop app did not answer in time; whether this operation ran is unknown. Check before repeating it.", uncertain: true }), limitMs);
+      const timer = setTimeout(() => settle(id, { error: "The desktop app did not answer in time; whether this operation ran is unknown. Check before repeating it.", uncertain: true, outcome_unknown: true }), limitMs);
       timer.unref?.();
       const onAbort = () => {
         if (!take(id)) return;

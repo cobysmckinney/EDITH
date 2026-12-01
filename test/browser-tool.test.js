@@ -2,7 +2,7 @@
 // checks, the feature module and its hooks, page dialogs, key events and the
 // panel's view rules. The browser itself (tabs, pages, input) is exercised in
 // the real desktop app by test/desktop-smoke.js.
-import test, { after } from "node:test";
+import test, { after, mock } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,6 +28,7 @@ const { keyEvents, createPageDriver } = await import("../src/desktop/browser-dri
 const certificates = await import("../src/browser/client-certificates.js");
 const { alwaysAllowRule, ruleMatches, parseRules, decideApproval } = await import("../src/approvals.js");
 const { describeTool } = await import("../src/repl-style.js");
+const { createRequestDeadline } = await import("../src/agent/request.js");
 const { getToolEffect, isReadOnlyTool } = await import("../src/tool-definitions.js");
 const { subagentDefinitions } = await import("../src/agent/subagents.js");
 const panel = await import("../src/desktop/renderer/browser-panel-view.js");
@@ -563,4 +564,33 @@ test("the panel's view of a tab handed to the user", () => {
   assert.deepEqual(view.tabs[1].handoff, { reason: "x".repeat(200), waiting: false });
   assert.equal(view.tabs[2].handoff, null);
   assert.equal(view.tabs[3].handoff, null);
+});
+
+test("a hand-off (show with wait) does not use up the request's time budget; other calls do (#484)", async () => {
+  let clock = 0;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const advance = (ms) => { clock += ms; mock.timers.tick(ms); };
+  const deadline = createRequestDeadline(new AbortController(), 1_000, { graceMs: 500, now: () => clock });
+  let handBack;
+  setBrowserHost({ run: (_operation, args) => (args.wait ? new Promise((resolve) => { handBack = resolve; }) : Promise.resolve({ ok: true })) });
+  try {
+    // As dispatch runs it: the call in flight is work, and the handler gets holdDeadline (src/agent/settings.js).
+    const context = { holdDeadline: () => deadline.hold() };
+    const working = deadline.work();
+    const shown = browserTool({ operation: "show", tab: "t1", wait: true }, context);
+    advance(60_000);
+    assert.equal(deadline.expired, false, "the minute with the user does not count");
+    handBack({ ok: true, handed_back: true });
+    assert.deepEqual(await shown, { ok: true, handed_back: true });
+    working();
+    // A show without wait is ordinary work.
+    const looking = deadline.work();
+    const plain = browserTool({ operation: "show", tab: "t1" }, context);
+    advance(999);
+    await plain;
+    assert.equal(deadline.expired, false);
+    advance(1);
+    looking();
+    assert.equal(deadline.expired, true, "the clock ran again once the user handed the tab back");
+  } finally { setBrowserHost(null); deadline.clear(); mock.timers.reset(); }
 });

@@ -342,6 +342,12 @@ export function App() {
   }, [toast]);
   useEffect(() => { writeFlag(SIDEBAR_KEY, collapsed); }, [collapsed]);
 
+  // "Show reasoning in replies": shown at once; main owns the setting (#502)
+  // and its reasoning-visible event confirms it, or the box goes back.
+  const setReasoningVisible = useCallback((chatId, visible) => {
+    dispatch({ type: 'reasoning', chatId, visible });
+    api.chats.setReasoning(chatId, visible).catch(error => { dispatch({ type: 'reasoning', chatId, visible: !visible }); report(error); });
+  }, []);
   const closeSidebarIfNarrow = () => { if (window.matchMedia?.(NARROW).matches) setCollapsed(true); };
   const select = useCallback(chatId => {
     openPage('chat', chatId);
@@ -633,7 +639,7 @@ export function App() {
     document.getElementById('activity-toggle')?.focus();
   }, []);
   const openUsage = useCallback(() => navigate('usage'), []);
-  const changeReasoning = useStableCallback(visible => dispatch({ type: 'reasoning', chatId: selectedId, visible }));
+  const changeReasoning = useStableCallback(visible => setReasoningVisible(selectedId, visible));
 
   artifactsRef.current = { ...artifacts, shown: artifactShown };
   // Beside the chat when there is room; otherwise the side pane has the place.

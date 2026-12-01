@@ -554,10 +554,13 @@ export function readApprovalRules(path = APPROVALS_PATH) {
   }
 }
 
-export function removeApprovalRule(index, path = APPROVALS_PATH) {
+// id: the rule's ruleId as listed. A list that is out of date ("Always allow"
+// added a rule at the top since) is refused rather than removing another rule.
+export function removeApprovalRule(index, id, path = APPROVALS_PATH) {
   const current = JSON.parse(readFileSync(path, "utf8"));
-  if (!Array.isArray(current.rules) || !Number.isInteger(index) || index < 0 || index >= current.rules.length) {
-    throw new Error("That approval rule no longer exists.");
+  if (!Array.isArray(current.rules) || !Number.isInteger(index) || index < 0 || index >= current.rules.length
+    || ruleId(current.rules[index]) !== id) {
+    throw new Error("That approval rule changed or no longer exists. Look at the list again.");
   }
   const rules = current.rules.filter((_, position) => position !== index);
   writeRules(path, current, rules);

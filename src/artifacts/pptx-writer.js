@@ -7,13 +7,14 @@
 //
 // The package is written by pptxgenjs. Images are embedded from bytes the
 // caller read (never fetched), and nothing in a slide can link outside it.
-import PptxGenJS from "pptxgenjs";
 import { repackWithoutFolders } from "./package.js";
 import { unsupportedCharacter } from "../documents/xml.js";
 
 export const PPTX_LIMITS = Object.freeze({
   slides: 100, bullets: 40, columns: 3, titleChars: 300, textChars: 6_000, bulletChars: 1_000, notesChars: 8_000,
   tableRows: 40, tableColumns: 12, cellChars: 500, chartSeries: 12, chartPoints: 60, images: 40, imageBytes: 12 * 1024 * 1024,
+  // All pictures of one deck together: what the preview shows (pptx-preview.js MAX_IMAGES_TOTAL).
+  imagesTotalBytes: 48 * 1024 * 1024,
 });
 export const CHART_TYPES = Object.freeze(["bar", "bar_horizontal", "stacked_bar", "line", "area", "pie", "doughnut"]);
 const LAYOUTS = ["title", "section", "content"];
@@ -353,6 +354,8 @@ function contentSlide(pptx, slide, theme, spec, images, number) {
 // slides, charts, tables, images }.
 export async function writeDeck(deck, { title = "Presentation", images = new Map() } = {}) {
   for (const path of deck.imagePaths) if (!images.has(path)) throw new Error(`Image not loaded: ${path}`);
+  // Loaded on first use: only writing a deck needs it, not every process that lists the tool.
+  const { default: PptxGenJS } = await import("pptxgenjs");
   const pptx = new PptxGenJS();
   pptx.layout = "LAYOUT_WIDE";
   pptx.author = "Wingman";

@@ -31,7 +31,9 @@ function waitForExit(child, signal, timeoutMs) {
     signal?.addEventListener("abort", onAbort, { once: true });
     child.stderr?.on("data", (chunk) => { if (stderr.length < 4_000) stderr += chunk; });
     child.once("error", (error) => settle(reject, new Error(`${UNAVAILABLE}: ${error.message}`)));
-    child.once("exit", (code) => settle(resolve, { code, stderr }));
+    // "close" comes after stderr has been read to its end; "exit" can come
+    // before, which would lose the reason the child printed.
+    child.once("close", (code) => settle(resolve, { code, stderr }));
   });
 }
 

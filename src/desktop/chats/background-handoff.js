@@ -30,7 +30,9 @@ export function createBackgroundHandoff({
   // draining: this process finishes chats after its window closed.
   // watching: this window waits for chats another process finishes.
   // consumed: processes whose results this window took; their records are
-  // removed once they exit, so a later start does not apply them again.
+  // removed once they exit. Each result taken is also marked in the owner's
+  // <pid>.taken file (markTaken), so a later window does not apply it again
+  // while that process still runs or once this window has closed (#498).
   let draining = null, watchTimer = null;
   const consumed = new Set();
 
@@ -73,7 +75,17 @@ export function createBackgroundHandoff({
     catch { /* the next window then restores the last saved list */ }
   }
 
+  // Finished chats a window has opened are no longer published.
+  function dropTaken() {
+    let dropped = false;
+    for (const id of background?.takenChats?.() ?? []) {
+      if (draining.entries.get(id)?.done) { draining.entries.delete(id); dropped = true; }
+    }
+    if (dropped) publishDrain();
+  }
+
   async function checkDrain() {
+    dropTaken();
     for (const id of background?.stopRequests() ?? []) {
       const chat = chats.get(id);
       if (chat) stopInBackground(chat, "stopped");
@@ -142,7 +154,8 @@ export function createBackgroundHandoff({
       const entry = record?.chats.find((item) => item.id === chat.id);
       if (record?.alive && entry && !entry.done) continue;
       chat.background = null;
-      if (record?.alive) consumed.add(record.pid);
+      if (record?.alive && entry) take(record.pid, chat.id);
+      else if (record?.alive) consumed.add(record.pid);
       chat.restoreSessionId = handoffSession(entry, chat.restoreSessionId);
       noteHandoff(chat, entry ? { ...entry, done: entry.done } : { done: false });
       chat.lastActivity = now();
@@ -163,6 +176,12 @@ export function createBackgroundHandoff({
     if (!watching()) { clearInterval(watchTimer); watchTimer = null; }
   }
 
+  // This window opened chatId, whose task the live process pid finished.
+  function take(pid, chatId) {
+    consumed.add(pid);
+    try { background?.markTaken(pid, chatId); } catch { /* applied again by a later window at worst */ }
+  }
+
   const watching = () => consumed.size > 0 || [...chats.values()].some((chat) => chat.background);
 
   function watchBackground() {
@@ -175,6 +194,8 @@ export function createBackgroundHandoff({
     drain, stopInBackground, handoffSession, noteHandoff, watchBackground,
     // This window took the results of a process still running (restoreList).
     consume: (pid) => { consumed.add(pid); },
+    // This window took a finished chat's result from a process still running.
+    take,
     // Whether this process finishes chats without a window, and that chat.
     get draining() { return Boolean(draining); },
     drainingChat: (chatId) => Boolean(draining?.entries.has(chatId)),

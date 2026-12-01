@@ -4,11 +4,12 @@
 // ssh argument construction, host facts and the ENVIRONMENT context block.
 // Real remoting against localhost runs only when Test-WSMan localhost works;
 // this suite never enables or configures WinRM.
-import test, { after } from "node:test";
+import test, { after, mock } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -375,6 +376,58 @@ test("WinRM run: sessions are created, reused, recreated when broken; per-host t
   const timed = await run(["web01", "web02"], "if ($env:COMPUTERNAME) { Start-Sleep -Seconds 30 }; 'done'", { timeout_ms: 2_000, parallel: 1 });
   assert.ok(timed.results.every((row) => row.timed_out), JSON.stringify(timed.results));
   assert.equal(timed.summary.timed_out, 2);
+});
+
+test("a WinRM fan-out has the budget of all its waves, past run_shell's 300 s, and internal callers may raise a session's limit", async () => {
+  const { normalizeShellTimeout } = await import("../src/shell.js");
+  // 30 hosts, 8 at a time, 90 s each: four waves.
+  assert.ok(remote.winRmRunBudget(30, 8, 90_000) > 4 * 90_000);
+  assert.ok(remote.winRmRunBudget(1, 1, 300_000) > 300_000, "one host at the maximum is not cut off by the outer limit");
+  assert.equal(normalizeShellTimeout(900_000), 300_000, "tool arguments stay capped");
+  assert.equal(normalizeShellTimeout(900_000, 1_200_000), 900_000);
+  // runRemoteChild (safe changes) passes a long timeout through.
+  const seen = [];
+  const winrm = async ({ hosts: targets, timeoutMs }) => { seen.push(timeoutMs); return targets.map((host) => ({ host: host.name, exit_code: 0, output: "" })); };
+  await remote.runRemoteChild(winHost("long01"), { files: { "main.ps1": "exit 0" }, timeoutMs: 1_800_000, winrm, state: {} });
+  assert.deepEqual(seen, [1_800_000]);
+});
+
+test("a stopped WinRM fan-out keeps finished hosts and says which hosts never started", { skip: !windows, timeout: 240_000 }, async () => {
+  const session = new PowerShellSession({ cwd: root, stopGraceMs: 5_000 });
+  sessions.push(session);
+  assert.equal((await session.run({ command: FAKE_REMOTING })).exit_code, 0);
+  const winrm = remote.createWinRmTransport({ sessionFor: () => session });
+  const marks = mkdtempSync(join(root, "fanout-"));
+  const list = [winHost("wave01"), winHost("wave02"), winHost("wave03")];
+  // The first host to run finishes at once; the next one waits.
+  const command = `$d = ${psQuote(marks)}; $n = @(Get-ChildItem -LiteralPath $d).Count; New-Item -ItemType File -Path (Join-Path $d ([guid]::NewGuid().ToString())) | Out-Null; if ($n -ge 1) { Start-Sleep -Seconds 120 }; 'done'`;
+  const controller = new AbortController();
+  const pending = remote.runRemote({ hosts: list.map((host) => host.name), command, parallel: 1, timeout_ms: 200_000 }, { winrm, hosts: list, state: {}, signal: controller.signal });
+  const deadline = Date.now() + 120_000;
+  while (readdirSync(marks).length < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 250));
+  controller.abort();
+  const result = await pending;
+  const byName = Object.fromEntries(result.results.map((row) => [row.host, row]));
+  assert.equal(byName.wave01.ok, true, JSON.stringify(result.results));
+  assert.equal(byName.wave02.cancelled, true);
+  assert.equal(byName.wave03.not_executed, true);
+  assert.match(byName.wave03.error, /Not started/);
+});
+
+test("a remote child sends its files back in name order within the budget", { skip: !windows, timeout: 180_000 }, async () => {
+  const session = new PowerShellSession({ cwd: root, stopGraceMs: 2_000 });
+  sessions.push(session);
+  assert.equal((await session.run({ command: FAKE_REMOTING })).exit_code, 0);
+  const winrm = remote.createWinRmTransport({ sessionFor: () => session });
+  // Safe changes name the state out-0-state.json so it comes back before the
+  // artifact, which holds the same text and is optional.
+  const main = [
+    "[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'out-artifact-t0-custom-output.txt'), ('x' * 800))",
+    "[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'out-0-state.json'), ('{\"output\":\"' + ('x' * 800) + '\"}'))",
+  ].join("\r\n");
+  const run = await remote.runRemoteChild(winHost("order01"), { files: { "main.ps1": main }, collect: "out-", maxCollectBytes: 1_000, winrm, state: {} });
+  assert.ok(run.files["out-0-state.json"], JSON.stringify(run).slice(0, 1000));
+  assert.deepEqual(run.skipped, ["out-artifact-t0-custom-output.txt"]);
 });
 
 // Puts a credential file in place the way host_credential_set does: a new
@@ -858,6 +911,16 @@ test("environment index is bounded and injected into the model context", { skip:
   const staleText = hosts.environmentIndexText({ hosts: [winHost("web01")], now: NOW + 30 * 86_400_000, root: factsRoot });
   assert.match(staleText, /facts: STALE \(29d\)/);
   assert.equal(hosts.environmentIndexText({ hosts: [] }), "");
+  // Once the budget is full, the remaining hosts are counted without reading their facts (#532).
+  const reads = mock.method(fs, "readFileSync");
+  syncBuiltinESMExports();
+  let bounded;
+  try { bounded = hosts.environmentIndexText({ hosts: many, now: NOW, root: join(root, "no-facts"), maxChars: 200 }); }
+  finally { reads.mock.restore(); syncBuiltinESMExports(); }
+  const listed = bounded.split("\n").length - 1;
+  assert.ok(listed > 0 && listed < many.length);
+  assert.ok(bounded.endsWith(`[${many.length - listed} more hosts not listed; see host_list.]`));
+  assert.equal(reads.mock.calls.filter((call) => String(call.arguments[0]).includes("no-facts")).length, listed + 1);
 
   // The live inventory (temp home) feeds the ENVIRONMENT block.
   const categories = features.featureContextCategories();

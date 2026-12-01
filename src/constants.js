@@ -50,6 +50,9 @@ export const MAX_SKILLS_CHARS = 40_000;
 export const CHAT_TIMEOUT_MS = 300_000;
 export const DEFAULT_SHELL_TIMEOUT_MS = 60_000;
 export const MAX_SHELL_TIMEOUT_MS = 300_000;
+// Wingman's own long runs (a change's apply or rollback script, a WinRM
+// fan-out) may raise a session's limit up to this; a tool argument never can.
+export const MAX_INTERNAL_TIMEOUT_MS = 4 * 3_600_000;
 export function shellLabel(platform = process.platform) {
   return platform === "win32" ? "Windows PowerShell (powershell.exe)" : "bash";
 }
@@ -74,6 +77,8 @@ export const MAX_TOOL_RESULT_CHARS = 60_000;
 // Request tuning defaults. Values are optional: Wingman only sends the fields the
 // user configures, so gateways that reject unknown keys keep working.
 export const REASONING_EFFORTS = ["minimal", "low", "medium", "high"];
+// The effort Claude Code is asked for at each setting: it has no "minimal".
+export const CLAUDE_REASONING_EFFORTS = { minimal: "low", low: "low", medium: "medium", high: "high" };
 export const MIN_TEMPERATURE = 0;
 export const MAX_TEMPERATURE = 2;
 export const MIN_TOP_P = 0;

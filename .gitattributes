@@ -1,3 +1,8 @@
+# LF in every checkout, whatever core.autocrlf says: the renderer build copies
+# some files byte for byte (their hashed names change with CRLF), and
+# releases are built with git archive, so a CRLF clone would publish
+# different bytes for nearly every file. Windows scripts stay CRLF below.
+* text=auto eol=lf
 test/fixtures/*.pdf -diff
 *.sh text eol=lf
 *.cmd text eol=crlf

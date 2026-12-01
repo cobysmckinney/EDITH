@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runUninstall, runsThisCopy, scannedEdithProcesses, sizeLabel } from "../src/update/uninstall.js";
@@ -118,6 +118,29 @@ test("an install folder Windows keeps open is removed after exit", async () => {
   assert.equal(code, 0, output);
   assert.deepEqual(later, [fixture.root]);
   assert.match(output, /removed once this window closes/);
+});
+
+// #519: an all-users copy under Program Files, run without elevation.
+test("an install folder this account cannot change is left for an administrator, not reported removed", async () => {
+  const fixture = installed();
+  const later = [], removed = [];
+  const { code, output } = await run(fixture, ["--yes"], { platform: "win32", canChange: (path) => path !== fixture.root,
+    remove: (path, options) => { removed.push(path); rmSync(path, options); }, later: (path) => later.push(path) });
+  assert.equal(code, 1, output);
+  assert.equal(existsSync(fixture.root), true);
+  assert.ok(!removed.includes(fixture.root));
+  assert.deepEqual(later, []);
+  assert.match(output, /need an administrator and are left in place:\n\s+Install folder \(installed by an administrator\): /);
+  assert.match(output, /Wingman was partly removed; its install folder needs an administrator/);
+  assert.doesNotMatch(output, /Wingman was removed/);
+});
+
+test("canChangeFolder: a folder this account can write to, and one that does not exist", async () => {
+  const { canChangeFolder } = await import("../src/update/uninstall.js");
+  const fixture = installed();
+  assert.equal(canChangeFolder(fixture.root), true);
+  assert.deepEqual(readdirSync(fixture.root).filter((name) => name.startsWith(".uninstall-check")), []);
+  assert.equal(canChangeFolder(join(fixture.base, "missing")), true, "a missing folder is not an administrator's");
 });
 
 test("launcher matching: a shortcut must run this copy's src/main.js", () => {

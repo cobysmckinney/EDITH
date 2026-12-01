@@ -364,6 +364,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
         }
         return foreground;
       }),
+      setReasoning: guarded((chatId, visible) => { emit(find(chatId), { type: 'reasoning-visible', visible }); return visible; }),
       setMode: guarded((chatId, mode) => {
         const chat = find(chatId);
         const meta = chat.events.findLast(event => event.type === 'meta')?.meta ?? {};

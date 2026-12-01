@@ -743,7 +743,7 @@ test("desktop data layer validates writes from the renderer for memory, schedule
   assert.ok(permissions.tools.includes("run_shell") && permissions.tools.includes("edit_file"));
   assert.throws(() => data.addPermissionFromDesktop({ tool: "run_shell", decision: "sometimes" }), /decision/);
   assert.throws(() => data.addPermissionFromDesktop({ tool: "x", decision: "allow", evil: "1" }), /Invalid approval rule/);
-  assert.equal(data.removePermissionFromDesktop(0).rules.length, 0);
+  assert.equal(data.removePermissionFromDesktop(0, permissions.details[0].id).rules.length, 0);
 
   assert.ok(data.skillsView().some((skill) => skill.name === "browser-research" && skill.builtIn));
   assert.equal(typeof data.overviewView().memories, "number");
@@ -850,4 +850,28 @@ test("task_notes are repeated in the turn context, survive later turns, save wit
   await agent.submit("Fresh");
   assert.doesNotMatch(sent.at(-1), /Fare is \$212/);
   agent.quit();
+});
+
+test("a usage ledger that cannot be read is never replaced by one holding only the newest reply", async () => {
+  const { recordLedger, flushLedger, ledgerTotals } = await import("../src/usage.js");
+  const directory = mkdtempSync(join(tmpdir(), "edith-usage-damaged-"));
+  const path = join(directory, "usage.json");
+  const usage = { input: 10, output: 1, cached: 0, reasoning: 0 };
+  try {
+    // Cut short (a crash mid-write): moved aside, and a new ledger starts.
+    const days = Object.fromEntries(Array.from({ length: 30 }, (_, index) => [`2026-10-${String(index + 1).padStart(2, "0")}`, { requests: 1, input: 5, output: 5 }]));
+    const whole = JSON.stringify({ days, hours: {} });
+    writeFileSync(path, whole.slice(0, Math.floor(whole.length / 2)));
+    recordLedger(usage, null, { path });
+    flushLedger(path);
+    assert.equal(readFileSync(`${path}.damaged`, "utf8"), whole.slice(0, Math.floor(whole.length / 2)), "the damaged ledger is kept");
+    assert.equal(ledgerTotals(1, { path }).requests, 1);
+    // Any other read failure (here: a folder in its place) leaves it alone.
+    rmSync(path); rmSync(`${path}.damaged`);
+    mkdirSync(path);
+    recordLedger(usage, null, { path });
+    flushLedger(path);
+    assert.equal(existsSync(`${path}.damaged`), false);
+    assert.equal(ledgerTotals(1, { path }).requests, 0, "an unreadable ledger shows as empty");
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });

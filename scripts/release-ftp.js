@@ -214,12 +214,29 @@ export function assertObsoleteFilesListed(listed = OBSOLETE_FILES, releases = CO
   if (shipped.length) throw new Error(`Remove these files from OBSOLETE_FILES in src/update/cleanup.js; this release ships them: ${shipped.join(", ")}`);
 }
 
-async function buildRelease(channel, signing) {
+const headRequest = (url) => fetch(url, { method: "HEAD", redirect: "follow", signal: AbortSignal.timeout(30_000) });
+
+// Release files carry no Electron; installs and updates download the archive
+// the committed electron-runtime.json names (src/desktop/launch.js), so it
+// must be on the server, whole, before anything is uploaded.
+// scripts/sign-electron.js without --upload rewrites that file anyway.
+// head(url) resolves to a fetch Response (tests pass their own).
+export async function assertRuntimePublished(runtime, { head = headRequest } = {}) {
+  const missing = (why) => new Error(`The desktop runtime this release names is not on the server: ${runtime.url} ${why}. ` +
+    "Upload it (node scripts/sign-electron.js --upload) or commit the electron-runtime.json that names the published one, then release again.");
+  let response;
+  try { response = await head(runtime.url); }
+  catch (error) { throw new Error(`Could not check that the desktop runtime ${runtime.url} is on the server (${error.message}). Nothing was uploaded.`, { cause: error }); }
+  if (!response.ok) throw missing(`answered HTTP ${response.status}`);
+  const length = response.headers.get("content-length");
+  if (length === null) throw missing("did not say its size");
+  if (Number(length) !== runtime.size) throw missing(`is ${length} bytes, not the ${runtime.size} the manifest says`);
+}
+
+async function buildRelease(channel, signing, { head } = {}) {
   assertCommittedTree();
   assertObsoleteFilesListed();
-  // Release files carry no Electron; installs download the archive this
-  // committed manifest names (src/desktop/launch.js), so it must be there.
-  committedElectronManifest();
+  await assertRuntimePublished(committedElectronManifest(), { head });
   const privateKey = readPrivateKey();
   const stamp = releaseStamp();
   rmSync(outputDirectory, { recursive: true, force: true });

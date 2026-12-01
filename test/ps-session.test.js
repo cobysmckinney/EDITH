@@ -25,7 +25,8 @@ process.env.USERPROFILE = home;
 process.chdir(workspace);
 
 const { CONFIG_DIR, MAX_TOOL_RESULT_CHARS } = await import("../src/constants.js");
-const { PowerShellSession, createMarkerReader, buildSessionScript } = await import("../src/ps-session.js");
+const { PowerShellSession, createMarkerReader, buildSessionScript, launchLocalHost, SESSION_HOST_SCRIPT } = await import("../src/ps-session.js");
+const { windowsPowerShell } = await import("../src/windows-system.js");
 const { createOutputSpool, OUTPUT_DIR } = await import("../src/output-files.js");
 const { boundToolResult } = await import("../src/tool-results.js");
 const features = await import("../src/features/index.js");
@@ -442,4 +443,19 @@ test("shell_session reset starts a fresh session", { skip: !windows }, async () 
   } finally {
     await features.disposeFeatureStates(states);
   }
+});
+
+// A bare name is looked up in the working folder first (the chat folder, where
+// the host also sets the process's current directory): a planted
+// powershell.exe or taskkill.exe there must never be what runs.
+test("the session host and its child kills start programs by full path", async () => {
+  assert.doesNotMatch(SESSION_HOST_SCRIPT, /ProcessStartInfo 'taskkill(\.exe)?'/);
+  assert.match(SESSION_HOST_SCRIPT, /\[Environment\]::SystemDirectory, 'taskkill\.exe'/);
+  const calls = [];
+  const fakeSpawn = (executable, args, options) => {
+    calls.push({ executable, cwd: options.cwd });
+    throw new Error("not started in this test");
+  };
+  await assert.rejects(launchLocalHost({ config: {}, cwd: workspace, spawn: fakeSpawn }), /not started/);
+  assert.deepEqual(calls, [{ executable: windowsPowerShell(), cwd: workspace }]);
 });

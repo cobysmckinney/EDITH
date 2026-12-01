@@ -97,7 +97,7 @@ installed from the live server and started:
 - on the Windows runner with `install.mjs` (the prebuilt dependencies), then
   `scripts/verify-install.js` checks the installed `release.json` names the
   published commit, loads the copy's main modules with an empty home folder
-  and test-starts its desktop runtime (`launch.js --check`);
+  and test-starts its desktop runtime (`src/main.js check`);
 - on a Linux runner the same way without the desktop runtime, which exercises
   the `npm ci` path that macOS and Linux installs take.
 

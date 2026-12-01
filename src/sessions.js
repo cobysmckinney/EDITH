@@ -16,7 +16,7 @@ import { validTaskEvidence } from './task-evidence.js';
 import { validOpenTask } from './agent/continuation.js';
 // Per-task feature state (the batch ledger's taskBatch). Only used inside
 // functions: features/index.js reaches this module back through learning/.
-import { validateFeatureSessionFields, featureSessionKeepKey } from './features/index.js';
+import { validateFeatureSessionFields, featureSessionKeepKey, featureSessionKeepFields } from './features/index.js';
 import { processAlive, PROCESS_STARTED_AT } from './process-owner.js';
 import { normalizeTaskNotes } from './task-notes.js';
 import { normalizeDirectory } from './workspace.js';
@@ -259,14 +259,24 @@ function markPlaced(id, serial) {
   order.placed = Math.max(order.placed, serial);
 }
 
-// What a listing shows of a session, from the payload as it is written: the
-// same fields loadSession gives, without the messages and the summary.
-function writtenMetadata(id, payload) {
-  const { messages, summary, ...rest } = payload;
+// What a listing shows of a session: the fields History, the desktop, the
+// terminal's /sessions and pruning read, never the task state (#525). A
+// feature's field that keeps a record (a bot's chat) is listed too.
+// session: a loaded session or a payload as written, recovery, owner and
+// kept already settled.
+const LISTED_FIELDS = ["title", "customTitle", "savedAt", "model", "workspace", "directory", "toolMode", "conversationId", "scheduled", "automatic"];
+function listedMetadata(id, session, messageCount) {
+  const listed = {};
+  for (const field of [...LISTED_FIELDS, ...featureSessionKeepFields()]) if (session[field] != null) listed[field] = session[field];
   // Through JSON, like the file: a copy that holds exactly what was written.
-  const written = JSON.parse(JSON.stringify(rest));
-  return { ...written, recovery: written.recovery === true, owner: Object.hasOwn(written, "owner") ? written.owner : { unknown: true },
-    kept: keptOf(written), id, file: sessionPath(id), messageCount: messages.length };
+  return { ...JSON.parse(JSON.stringify(listed)), recovery: session.recovery, owner: structuredClone(session.owner), kept: session.kept,
+    id, file: sessionPath(id), messageCount };
+}
+
+// What a listing shows of a session, from the payload as it is written.
+function writtenMetadata(id, payload) {
+  return listedMetadata(id, { ...payload, recovery: payload.recovery === true,
+    owner: Object.hasOwn(payload, "owner") ? payload.owner : { unknown: true }, kept: keptOf(payload) }, payload.messages.length);
 }
 
 // Puts a completely written temporary file in place as the file of session id.
@@ -561,8 +571,9 @@ function sessionMetadata(name) {
   if (cached?.key === key) return cached.metadata;
   let metadata = null;
   try {
-    const { messages, summary, ...rest } = loadSession(name.slice(0, -5));
-    metadata = { ...rest, messageCount: messages.length };
+    const id = name.slice(0, -5);
+    const session = loadSession(id);
+    metadata = listedMetadata(id, session, session.messages.length);
   } catch { /* Corrupt/oversize files never prevent discovery of valid sessions. */ }
   const stored = storedInListing(metadata);
   if (stored || cached?.stored) storedListingStale = true;

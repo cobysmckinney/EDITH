@@ -52,11 +52,27 @@ export function streamDeadline(signal, idleMs, totalMs = idleMs * OVERALL_TIMEOU
   };
 }
 
+// A transport failure while the stream is read (a connection reset after
+// the headers) surfaces as the fetch error itself. It is reported as the
+// SDK's connection error, so it is retried like one that came before the
+// headers, while nothing has been shown yet. Cancellation, timeouts and the
+// provider's own error events pass through unchanged.
 async function* touchEach(chunks, touch) {
-  for await (const chunk of chunks) {
-    touch();
-    yield chunk;
+  try {
+    for await (const chunk of chunks) {
+      touch();
+      yield chunk;
+    }
+  } catch (error) {
+    throw isStreamTransportError(error) ? new OpenAI.APIConnectionError({ cause: error }) : error;
   }
+}
+
+// fetch reports a dropped body as a TypeError ("terminated"); a socket error
+// carries a code (ECONNRESET, UND_ERR_SOCKET).
+function isStreamTransportError(error) {
+  if (OpenAI === null || error instanceof OpenAI.APIError || ["AbortError", "TimeoutError"].includes(error?.name)) return false;
+  return error instanceof TypeError || typeof error?.code === "string";
 }
 
 // Only genuinely transient failures are retried: rate limits, lock timeouts,
@@ -325,8 +341,9 @@ function requestTargets(options) {
 
 // A usage limit is reported (options.onUsageLimit switches the provider off)
 // and marked, so the caller can explain it.
+// target: the endpoint that answered (null: the process-wide local runtime).
 function usageLimitReached(error, target, options) {
-  options.onUsageLimit?.(target?.id ? target : null, error);
+  options.onUsageLimit?.(target ?? null, error);
   return Object.assign(error, { usageLimit: true });
 }
 
@@ -483,7 +500,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       if (result.usage) onUsage(result.usage);
       return { ...reply, usage: result.usage };
     } catch (error) {
-      throw !deadline.signal.aborted && isUsageLimitError(error) ? usageLimitReached(error, null, options) : error;
+      throw !deadline.signal.aborted && isUsageLimitError(error) ? usageLimitReached(error, endpoint, options) : error;
     } finally { deadline.dispose(); }
   }
   await loadModelSdk();
@@ -595,6 +612,9 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       if (handle?.deadline.signal.aborted && !handle.deadline.cancelled) throw handle.deadline.signal.reason;
       if (error.name === "TimeoutError") throw error;
       const failed = error.target ?? handle?.target ?? target;
+      // A failure after the response opened was not recorded by open().
+      const lateKind = handle ? failureKind(error) : null;
+      if (lateKind) balancer?.failed(failed, { kind: lateKind });
       // A usage limit will not clear soon: never retried on the same provider.
       const limited = !emitted && error.usageLimit === true;
       const retryable = !limited && (isRetryableStatus(error.status) || isRetryableNetworkError(error));

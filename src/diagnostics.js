@@ -49,21 +49,26 @@ export function errorFingerprint(error) {
 }
 
 // Short identifiers only: names of tools, operations, models, phases.
-const NAME_FIELDS = ["tool", "action", "source", "phase", "mode", "kind", "outcome", "job", "provider", "decision", "origin"];
+export const NAME_FIELDS = Object.freeze(["tool", "action", "source", "phase", "mode", "kind", "outcome", "job", "provider", "decision", "origin"]);
 const NAME_PATTERN = /^[a-zA-Z0-9_.:/-]{1,80}$/;
-const NUMBER_FIELDS = [
+// A source is one word ("cua", "rule", "policy"). A custom tool's result can
+// name anything as its source, so an address or a path is never recorded.
+const FIELD_PATTERNS = { source: /^[a-zA-Z0-9_-]{1,40}$/ };
+// Set by sanitizeDiagnostic from the error, never passed in.
+export const ERROR_FIELDS = Object.freeze(["failure", "error_code", "error_fingerprint"]);
+export const NUMBER_FIELDS = Object.freeze([
   "ok", "attempted", "port", "duration_ms", "status", "exit_code", "tab_count", "selection_required", "script_line",
   "round", "rounds", "tool_calls", "attempt", "retries", "count", "chars", "chars_before", "chars_after", "dropped",
   "messages", "result_chars", "bytes", "prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens",
   "total_tokens", "request", "depth", "items", "images", "cost_microusd",
-];
+]);
 
 // Deliberately store metadata only. Arbitrary error messages can echo passwords,
 // shell arguments, page text or provider request bodies and are not exportable.
 export function sanitizeDiagnostic(event, fields = {}) {
   const entry = { at: new Date().toISOString(), elapsed_ms: Date.now() - started, event: String(event) };
   for (const key of NAME_FIELDS) {
-    if (NAME_PATTERN.test(fields[key] ?? "")) entry[key] = fields[key];
+    if ((FIELD_PATTERNS[key] ?? NAME_PATTERN).test(fields[key] ?? "")) entry[key] = fields[key];
   }
   for (const key of NUMBER_FIELDS) {
     if (typeof fields[key] === "boolean" || Number.isFinite(fields[key])) entry[key] = fields[key];

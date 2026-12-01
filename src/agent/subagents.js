@@ -22,7 +22,7 @@
 import { isReadOnlyTool } from "../tool-definitions.js";
 import { createAgentToolHandlers } from "../agent-tools.js";
 import { buildRequestMessages, toolResultMessage } from "../protocol.js";
-import { CLIENT_NOTE_PREFIX, measureRequest, shrinkToolResults, leanResults } from "../context.js";
+import { CLIENT_NOTE_PREFIX, measureRequest, fitActiveTurn, leanResults } from "../context.js";
 import { memoryIndexText } from "../memory.js";
 import { featureContextCategories } from "../features/index.js";
 import { readProviders, matchModel, providerToolMode, isProviderDisabled } from "../providers.js";
@@ -123,12 +123,19 @@ function briefing(profile, { task, context }, { mode }) {
   ].join("\n");
 }
 
+function stopOnUpdate(turn) {
+  if (turn.current.pendingUpdate) {
+    throw Object.assign(new Error("A task update arrived for Wingman, so this subagent stopped before its next step."), { subagentStop: true });
+  }
+}
+
 // A subagent's whole history is one task, so instead of summarizing turns it
-// shortens its oldest tool results until the request fits, the same way the
-// conversation's active turn does. Throws when even that is not enough.
+// shortens its oldest tool results, and then folds its oldest rounds, until
+// the request fits, the same way the conversation's active turn does. Throws
+// when even that is not enough.
 function compactSubagentHistory(turn, build, measuredTools) {
-  const fits = (items) => measureRequest(build(items), measuredTools).chars <= turn.tunables.maxContextChars;
-  const shrunk = shrinkToolResults(turn.history, 1, fits);
+  const fits = (items, share = 1) => measureRequest(build(items), measuredTools).chars <= turn.tunables.maxContextChars * share;
+  const shrunk = fitActiveTurn(turn.history, fits);
   if (!shrunk) throw Object.assign(new Error("The subagent's material exceeds its context budget (MAX_CONTEXT_CHARS)."), { subagentStop: true });
   turn.history.splice(0, turn.history.length, ...shrunk.items);
 }
@@ -191,6 +198,17 @@ export function installSubagents(ctx) {
     return registry;
   }
 
+  // The child's checkpoint (see checkpointTools below): the conversation's
+  // record is saved when the child has begun an action since the last save,
+  // and once more at the next boundary for that action's outcome.
+  function childCheckpoint(child, parent) {
+    const begun = child.ownActions.size;
+    if (begun > (child.savedActions ?? 0)) { child.savedActions = begun; child.owedSaves = 2; }
+    if (!child.owedSaves) return Promise.resolve(true);
+    child.owedSaves--;
+    return ctx.checkpointAsync(parent.tunables);
+  }
+
   // The child's own request inputs. Guidance (AGENTS.md) applies to it; the
   // skill index, plan and conversation-level notes do not.
   function childRequestContext(child) {
@@ -200,7 +218,8 @@ export function installSubagents(ctx) {
         : ctx.confirmTools(tunables) ? "required" : "autonomous (no host confirmation)",
       ...(toolset.definitions.some((definition) => nameOf(definition) === "memory_search")
         ? { Memory: "Saved memories about the user (read one with memory_search):\n" + memoryIndexText() } : {}),
-      ...featureContextCategories(),
+      // Read once per subagent, not every round (#532).
+      ...(child.featureContext ??= featureContextCategories()),
     };
     const turnState = { now: new Date(), plan: [], activeSkills: [], currentImages: [], toolGroups: toolset.activeGroups() };
     // The child's whole history is one task: results outside its working set
@@ -224,11 +243,12 @@ export function installSubagents(ctx) {
         }
       },
       interrupt(turn) {
-        if (turn.current.pendingUpdate) {
-          throw Object.assign(new Error("A task update arrived for Wingman, so this subagent stopped before its next step."), { subagentStop: true });
-        }
+        stopOnUpdate(turn);
         return false;
       },
+      // An update that arrived while the child's tools ran stops it here,
+      // before it sends a request whose reply would only be discarded.
+      afterTools: stopOnUpdate,
       onFinal(turn, reply, round) {
         if (ctx.clarifyLocalAccess(turn, reply, round)) return { continue: true };
         if (!turn.askedForReport && round < turn.maxRounds()) {
@@ -322,8 +342,10 @@ export function installSubagents(ctx) {
       // saved again: there the delegate_task call is already marked in
       // flight (outcome unknown), and the shared task evidence now holds the
       // child's own in-flight actions. A failed save refuses the child's
-      // changes, exactly as it would Wingman's.
-      checkpointTools: () => ctx.checkpointAsync(parent.tunables),
+      // changes, exactly as it would Wingman's. Only a batch that began an
+      // action changes what the record holds: it is saved before the batch
+      // and once after (its outcome); read-only rounds save nothing (#531).
+      checkpointTools: () => childCheckpoint(child, parent),
       ...(model?.selection ? { apiOverrides: { selection: model.selection }, modelName: model.modelName } : {}),
     };
     child.affinity = child;

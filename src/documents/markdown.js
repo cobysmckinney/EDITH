@@ -16,7 +16,9 @@ const MAX_LINK_CHARS = 2_000;
 const MAX_LIST_LEVEL = 8;
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
-const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/;
+// The heading's text is taken whole and trimmed in code (headingText): a lazy
+// capture before [ \t]*$ is quadratic in a long run of inner spaces.
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
 const QUOTE = /^ {0,3}>[ \t]?(.*)$/;
@@ -227,6 +229,21 @@ function continuation(lines, at, { indented }) {
   return { taken, next: line };
 }
 
+const isBlank = (character) => character === " " || character === "\t";
+const trimBlankEnd = (text, end = text.length) => { while (end && isBlank(text[end - 1])) end--; return text.slice(0, end); };
+
+// A heading's text without trailing blanks and an optional closing run of
+// "#" ("Title ##" is "Title"; "##" alone is empty). Scanned from the end, so
+// the time stays linear however long the line's runs of spaces are.
+function headingText(raw = "") {
+  const text = trimBlankEnd(raw);
+  let hashes = text.length;
+  while (hashes && text[hashes - 1] === "#") hashes--;
+  if (!hashes) return "";
+  if (hashes === text.length || !isBlank(text[hashes - 1])) return text;
+  return trimBlankEnd(text, hashes);
+}
+
 export function parseMarkdown(markdown) {
   const lines = String(markdown).replace(/\r\n?/g, "\n").split("\n");
   const blocks = [];
@@ -239,7 +256,7 @@ export function parseMarkdown(markdown) {
     if (FENCE.test(line)) { const { block, next } = readFence(lines, at); blocks.push(block); at = next; continue; }
     const heading = HEADING.exec(line);
     if (heading) {
-      const text = (heading[2] ?? "").replace(/[ \t]+#+$/, "").replace(/^#+$/, "");
+      const text = headingText(heading[2]);
       blocks.push({ type: "heading", level: heading[1].length, lines: [parseInline(text)] });
       at++; continue;
     }

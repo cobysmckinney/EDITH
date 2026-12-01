@@ -331,6 +331,8 @@ export function environmentIndexText({ hosts, now = Date.now(), maxChars = MAX_E
   let used = 0;
   let omitted = 0;
   for (const host of list) {
+    // Once one host does not fit, the rest are counted, not read (#532).
+    if (omitted) { omitted++; continue; }
     const line = hostIndexLine(host, readFacts(host.name, root), now);
     if (used + line.length + 1 > maxChars) { omitted++; continue; }
     used += line.length + 1;

@@ -82,7 +82,9 @@ export function installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy, 
   // call any time. Turning keep-awake off releases a blocker in use.
   function notifyBusyChanged() {
     if (disposed || !powerSaveBlocker) return;
-    const busy = wanted() && safeBusy(isBusy);
+    // The setting is read only while busy: reading it reads the config file,
+    // and this runs every few seconds for as long as the app is open (#532).
+    const busy = safeBusy(isBusy) && wanted();
     if (busy && blockerId === null) startBlocker();
     else if (!busy && blockerId !== null) stopBlocker();
   }

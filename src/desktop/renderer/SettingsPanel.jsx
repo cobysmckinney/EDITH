@@ -235,7 +235,7 @@ function RuleRow({ item, detail, index, onRemove, onMove, first, last }) {
       <button type="button" className="icon-button" disabled={first} onClick={() => onMove(index, 'up', detail.id)} aria-label="Move up" title="Move up">↑</button>
       <button type="button" className="icon-button" disabled={last} onClick={() => onMove(index, 'down', detail.id)} aria-label="Move down" title="Move down">↓</button>
     </div>}
-    <ConfirmButton className="text-button small-button" confirmLabel="Confirm remove" onConfirm={() => onRemove(index)}>Remove</ConfirmButton>
+    <ConfirmButton className="text-button small-button" confirmLabel="Confirm remove" onConfirm={() => onRemove(index, detail?.id)}>Remove</ConfirmButton>
   </div>;
 }
 
@@ -245,7 +245,7 @@ function RuleRow({ item, detail, index, onRemove, onMove, first, last }) {
 function Permissions({ onError }) {
   const { data, setData } = useLoader(api.permissions);
   const [adding, setAdding] = useState(false);
-  const remove = index => api.removePermission(index).then(setData).catch(onError);
+  const remove = (index, id) => api.removePermission(index, id).then(setData).catch(onError);
   const move = (index, direction, id) => api.movePermission(index, direction, id).then(setData).catch(onError);
   const rules = (data?.rules ?? []).map((item, index) => ({ item, index, detail: data?.details?.[index] }));
   const blocks = rules.filter(({ item }) => item?.decision === 'deny');

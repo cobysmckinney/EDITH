@@ -53,6 +53,50 @@ test('one read-back does not verify two writes to the same target', () => {
   assert.equal(first.state, 'submitted');
 });
 
+test('a file edited twice and read back once no longer holds the task open (#477)', async () => {
+  const { openActions } = await import('../src/task-evidence.js');
+  const ledger = createTaskEvidence('task-twice');
+  const first = ledger.record('edit_file', { path: '/tmp/twice' }, { revision: revisionA }, 'mutating');
+  ledger.record('edit_file', { path: '/tmp/twice' }, { revision: revisionB }, 'mutating');
+  // The later write carries the obligation until it is read back.
+  assert.deepEqual(openActions(ledger).map(action => action.expectedRevision), [revisionB]);
+  assert.equal(taskOutcome(ledger), 'Partial');
+  ledger.record('read_file', { filename: '/tmp/twice' }, { revision: revisionB }, 'read-only');
+  assert.equal(first.state, 'submitted', 'the record keeps the first write as it was');
+  assert.deepEqual(openActions(ledger), []);
+  assert.equal(taskOutcome(ledger), 'Verified');
+  // Still superseded once the verified write has been archived.
+  for (let i = 0; i < 95; i++) ledger.record('custom', { i }, { ok: true }, 'mutating');
+  ledger.snapshot();
+  assert(ledger.archived.length > 0);
+  assert.deepEqual(openActions(ledger).filter(action => action.name === 'edit_file'), []);
+  // A failed or different-file later change does not replace it.
+  const other = createTaskEvidence('task-other');
+  other.record('edit_file', { path: '/tmp/one' }, { revision: revisionA }, 'mutating');
+  other.record('edit_file', { path: '/tmp/one' }, { error: 'disk full' }, 'mutating');
+  other.record('edit_file', { path: '/tmp/two' }, { revision: revisionB }, 'mutating');
+  assert.equal(openActions(other).filter(action => action.state === 'submitted').length, 2);
+});
+
+test('a matching change in flight is running, not unknown, and a refused begin leaves no record (#481)', () => {
+  const ledger = createTaskEvidence('task-flight');
+  const running = ledger.begin('slow_change', { entry: 'same' });
+  assert.equal(ledger.unknownFor('slow_change', { entry: 'same' }), null);
+  assert.equal(ledger.runningFor('slow_change', { entry: 'same' }).id, running.id);
+  assert.equal(ledger.runningFor('slow_change', { entry: 'other' }), null);
+  ledger.record('slow_change', { entry: 'same' }, { ok: true }, 'mutating', running.id);
+  assert.equal(ledger.runningFor('slow_change', { entry: 'same' }), null);
+  // An interrupted call (begun, then the process restarted) still blocks.
+  const interrupted = ledger.begin('edit_file', { path: '/tmp/flight' });
+  const restored = createTaskEvidence('task-flight', ledger.snapshot());
+  assert.equal(restored.unknownFor('edit_file', { path: '/tmp/flight' }).id, interrupted.id);
+  assert.equal(restored.runningFor('edit_file', { path: '/tmp/flight' }), null);
+  // discard: a call refused right after it began stays out of the record.
+  assert.equal(ledger.discard(interrupted.id), true);
+  assert.equal(ledger.actions.some(action => action.id === interrupted.id), false);
+  assert.equal(ledger.discard(running.id), false, 'a recorded action is never discarded');
+});
+
 test('pre-dispatch uncertainty is replaced by a receipt without creating a second action', () => {
   const ledger = createTaskEvidence('task-4');
   const pending = ledger.begin('edit_file', { path: '/tmp/A' });
@@ -159,7 +203,9 @@ test('archive exhaustion refuses the next action without dropping unknown receip
     ledger.snapshot();
   }
   assert.throws(() => ledger.begin('custom', {}), /capacity/);
-  assert.equal(ledger.unknownFor('custom', {}).id, unknown.id);
+  // Begun and never recorded: running in this process, unknown once restored.
+  assert.equal(ledger.runningFor('custom', {}).id, unknown.id);
+  assert.equal(createTaskEvidence('task-exhaust', ledger.snapshot()).unknownFor('custom', {}).id, unknown.id);
   assert.equal(ledger.snapshot().archived.length, 100);
   assert.equal(ledger.snapshot().verifiedCount + ledger.actions.filter(a => a.state === 'verified').length, 199);
 });

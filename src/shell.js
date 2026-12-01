@@ -8,13 +8,16 @@ import { createOutputSpool } from "./output-files.js";
 import { stopChildTree } from "./process-tree.js";
 import { shellEnvironment } from "./shell-environment.js";
 import { psQuote } from "./powershell-quote.js";
+import { windowsPowerShell } from "./windows-system.js";
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
   MAX_SHELL_TIMEOUT_MS,
   shellLabel,
 } from "./constants.js";
 
-export const POWERSHELL_EXECUTABLE = "powershell.exe";
+// By full path: started by bare name, Windows would first look in the child's
+// working folder (the chat folder, or any cwd the model passes) for a planted copy.
+export const POWERSHELL_EXECUTABLE = windowsPowerShell();
 const BASH_EXECUTABLE = "bash";
 
 // PowerShell 7 (pwsh) puts its own module folders on PSModulePath, and
@@ -84,7 +87,8 @@ function commandTooLongError(command) {
     "or split it into smaller commands.";
 }
 
-export function normalizeShellTimeout(value) {
+// maxMs: a higher limit an internal caller set (never a tool argument).
+export function normalizeShellTimeout(value, maxMs = MAX_SHELL_TIMEOUT_MS) {
   if (value === undefined || value === null || value === "") {
     return DEFAULT_SHELL_TIMEOUT_MS;
   }
@@ -96,7 +100,7 @@ export function normalizeShellTimeout(value) {
     );
   }
 
-  return Math.min(Math.round(numeric), MAX_SHELL_TIMEOUT_MS);
+  return Math.min(Math.round(numeric), maxMs);
 }
 
 export function validateShellCommand(value) {

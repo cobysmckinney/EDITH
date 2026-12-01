@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { MAX_RESPONSE_CHARS } from '../constants.js';
+import { MAX_RESPONSE_CHARS, REASONING_EFFORTS, CLAUDE_REASONING_EFFORTS } from '../constants.js';
 import { runtimeEnvironment } from './common.js';
 import { warmExecutable } from './executable.js';
 
@@ -72,9 +72,15 @@ function imagePart(url) {
   throw new Error('Claude requires a PNG, JPEG, GIF, or WebP attachment, or an HTTPS image URL.');
 }
 
+// The REASONING_EFFORT setting as Claude Code's effort (minimal runs as low).
+export function claudeEffort(setting) {
+  if (!setting) return null;
+  if (!Object.hasOwn(CLAUDE_REASONING_EFFORTS, setting)) throw new Error(`Claude does not support that reasoning effort. Choose ${REASONING_EFFORTS.join(', ')}.`);
+  return CLAUDE_REASONING_EFFORTS[setting];
+}
+
 export async function claudeReply(input, { model, signal, onText, onReasoning, tuning }, dependencies) {
-  const effort = tuning?.reasoningEffort;
-  if (effort && !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) throw new Error('Claude does not support that reasoning effort. Choose low, medium, high, xhigh, or max.');
+  const effort = claudeEffort(tuning?.reasoningEffort);
   const content = [{ type: 'text', text: input.text }, ...input.images.map(imagePart)];
   async function* prompt() { yield { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: '' }; }
   const { session, close } = await openQuery(prompt(), signal, { model, systemPrompt: input.instructions, ...(effort ? { effort } : {}) }, dependencies);

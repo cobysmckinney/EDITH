@@ -52,7 +52,9 @@
 //   command's children first); taskkill is tried afterwards and may be denied.
 //
 // JS API for other features (for example safe changes):
-//   runElevated(owner, script, { signal, timeoutMs, cwd, onOutput }) -> run_shell-style result
+//   runElevated(owner, script, { signal, timeoutMs, cwd, onOutput, maxTimeoutMs }) -> run_shell-style result
+//     (maxTimeoutMs lets timeoutMs exceed run_shell's 300 s: Wingman's own
+//     long runs, such as a change's apply script; never a tool argument)
 //     (onOutput(text) receives output as it arrives, for the user's view only)
 //     owner: the elevation feature state, an agent id, or any object with
 //     agentId (a feature handler's context). It starts the helper (UAC) when
@@ -416,7 +418,7 @@ function refusal(code, message, command) {
 }
 
 // Runs one script in the chat's elevated session; see the API notes on top.
-export async function runElevated(owner, script, { signal, timeoutMs, cwd, onOutput } = {}) {
+export async function runElevated(owner, script, { signal, timeoutMs, cwd, onOutput, maxTimeoutMs } = {}) {
   const state = resolveState(owner);
   if (process.platform !== "win32") return refusal("unsupported", "Administrator sessions are only available on Windows.", script);
   if (!state) return refusal("no_state", "No chat owns this elevated session request.", script);
@@ -431,7 +433,7 @@ export async function runElevated(owner, script, { signal, timeoutMs, cwd, onOut
   state.busy++;
   let result;
   try {
-    result = await session.run({ command: script, ...(timeoutMs === undefined ? {} : { timeout_ms: timeoutMs }), ...(cwd ? { cwd } : {}) }, { signal, onOutput });
+    result = await session.run({ command: script, ...(timeoutMs === undefined ? {} : { timeout_ms: timeoutMs }), ...(cwd ? { cwd } : {}) }, { signal, onOutput, maxTimeoutMs });
   } finally {
     state.busy--;
   }

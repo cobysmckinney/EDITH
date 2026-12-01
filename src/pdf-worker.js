@@ -18,14 +18,18 @@ async function parse(bytes) {
       disableFontFace: true, isEvalSupported: false, verbosity: 0,
       stopAtErrors: true });
     const document = await task.promise;
-    if (document.numPages > MAX_PAGES) throw new Error('PDF page limit exceeded.');
     const items = [], warnings = [];
+    // A longer document is read up to the page limit; the rest is named as omitted.
+    const pages = Math.min(document.numPages, MAX_PAGES);
+    if (document.numPages > MAX_PAGES) {
+      warnings.push(`PDF page limit reached: the document has ${document.numPages} pages; pages ${MAX_PAGES + 1}-${document.numPages} omitted.`);
+    }
     let textCount = 0;
-    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
+    for (let pageNumber = 1; pageNumber <= pages; pageNumber++) {
       const page = await document.getPage(pageNumber);
       const content = await page.getTextContent();
       if (textCount + content.items.length > MAX_TEXT_ITEMS) {
-        warnings.push(`PDF text item limit reached; pages ${pageNumber}-${document.numPages} omitted.`);
+        warnings.push(`PDF text item limit reached; pages ${pageNumber}-${pages} omitted.`);
         page.cleanup();
         break;
       }

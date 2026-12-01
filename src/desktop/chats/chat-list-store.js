@@ -1,7 +1,6 @@
 // The open-chat list (src/desktop/chats.js) as saved in
 // ~/.edith/desktop-chats.json. Independent of Electron.
-import { readFileSync } from "node:fs";
-import { writeJsonAtomic } from "../json-file.js";
+import { readStateText, setAsideFile, writeJsonAtomic } from "../json-file.js";
 import { normalizeDirectory } from "../../workspace.js";
 import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN, PROVIDER_ID_PATTERN } from "../ids.js";
 
@@ -16,15 +15,32 @@ export function validSelection(value) {
   return model && model.length <= 200 && !/[\s\x00-\x1f\x7f]/.test(model) ? { providerId: value.providerId, model } : null;
 }
 
+// Where a list that cannot be used is kept: desktop-chats.unreadable.json.
+export const unreadableListPath = (path) => path.replace(/(\.json)?$/, ".unreadable.json");
+
+// The saved list's data, or null when there is none. A list that is there
+// but cannot be used is moved aside first, so the next save does not replace
+// it; while it can be neither read nor moved, nothing is saved (`blocked`).
+function readList(path, state) {
+  let text;
+  try { text = readStateText(path); }
+  catch { state.blocked = true; return null; }
+  if (text === null) return null;
+  let data = null;
+  try { data = JSON.parse(text); } catch { /* set aside below */ }
+  if (data && data.version === 1 && Array.isArray(data.chats)) return data;
+  try { setAsideFile(path, unreadableListPath(path)); } catch { state.blocked = true; }
+  return null;
+}
+
 // Persists the open-chat list (ids, titles, session ids, working folders) so a restarted
 // Wingman shows the same chats. Conversation content stays in the sessions.
 export function createChatListStore(path) {
+  const state = { blocked: false };
   return {
     load() {
-      let data;
-      try { data = JSON.parse(readFileSync(path, "utf8")); }
-      catch (err) { if (err.code === "ENOENT") return null; return null; }
-      if (!data || data.version !== 1 || !Array.isArray(data.chats)) return null;
+      const data = readList(path, state);
+      if (!data) return null;
       const chats = data.chats.slice(0, MAX_OPEN_CHATS).filter((entry) => entry && CHAT_ID_PATTERN.test(entry.id))
         .map((entry) => ({
           id: entry.id,
@@ -42,6 +58,7 @@ export function createChatListStore(path) {
       return { activeChatId, chats };
     },
     save(data) {
+      if (state.blocked) throw new Error("The saved chat list could not be read; it is left as it is.");
       writeJsonAtomic(path, { version: 1, ...data });
     },
   };

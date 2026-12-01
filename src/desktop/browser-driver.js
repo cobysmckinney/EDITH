@@ -10,7 +10,7 @@
 // exercised with a stand-in.
 import { randomBytes } from "node:crypto";
 import { abortableSleep as sleep } from "../abortable-sleep.js";
-import { pageAgentCall } from "../browser/page-agent.js";
+import { pageAgentCall, PAGE_AGENT_INSTALL, PAGE_AGENT_MISSING } from "../browser/page-agent.js";
 import { pageDialogScript, frameWindowScript, parseDialogRequest, dialogResponse, DIALOG_URL_PATTERN, PRINT_REQUEST, COLOR_REQUEST } from "../browser/page-dialogs.js";
 import { parseKey } from "../browser/operations.js";
 import { fillQuestion, fillRefusal, fillStopMessage } from "../browser/fill-form.js";
@@ -32,6 +32,14 @@ const WORLD_NAME = "edith-browser";
 // PNG screenshots above this are sent as JPEG instead.
 const MAX_PNG_BYTES = 3_500_000;
 const MODIFIER_BITS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+// Page dialogs one tab may hold at once; a page asking for more is declined.
+export const MAX_HELD_DIALOGS = 20;
+// The longest page address a result gives (a page can make its own any length).
+const URL_CHARS = 2_000;
+// The outline returned with an action's result (snapshot: true): smaller than
+// a snapshot's, so the result around it still fits.
+const OUTLINE_CHARS = 20_000;
+const clipText = (text, limit) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
 // Another site's frame inside the page runs in a process of its own and is
 // reached through a connection of its own, held until it is prepared.
 const FRAME_CONNECTIONS = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "iframe" }] };
@@ -157,6 +165,11 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
         pageRequested({ kind: asked.type === PRINT_REQUEST ? "print" : "color_chooser" });
         return;
       }
+      // A page asking again and again cannot pile up dialogs: past the cap, it gets "Cancel" at once.
+      if (heldDialogs.length >= MAX_HELD_DIALOGS) {
+        debug.sendCommand("Fetch.fulfillRequest", { requestId: params.requestId, ...dialogResponse(false) }).catch(() => {});
+        return;
+      }
       heldDialogs.push({ requestId: params.requestId, ...asked });
       dialogsChanged();
     } else if (method === "Page.frameNavigated" && !params.frame?.parentId) {
@@ -219,6 +232,9 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     if (worldContextId !== null) return worldContextId;
     const { frameTree } = await cdp("Page.getFrameTree");
     const { executionContextId } = await cdp("Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: WORLD_NAME });
+    // The page agent goes into the new world once; later calls name it.
+    const installed = await cdp("Runtime.evaluate", { expression: PAGE_AGENT_INSTALL, contextId: executionContextId, returnByValue: true });
+    if (installed.exceptionDetails) throw new Error(evaluationError(installed.exceptionDetails));
     worldContextId = executionContextId;
     return executionContextId;
   }
@@ -240,7 +256,12 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
         if (attempt === 0 && /context|Execution context|uniqueContextId/i.test(error.message)) { worldContextId = null; continue; }
         throw error;
       }
-      if (response.exceptionDetails) throw new PageRefusal(evaluationError(response.exceptionDetails));
+      if (response.exceptionDetails) {
+        const message = evaluationError(response.exceptionDetails);
+        // A world without the page agent: make a new one, which gets it.
+        if (attempt === 0 && message.includes(PAGE_AGENT_MISSING)) { worldContextId = null; continue; }
+        throw new PageRefusal(message);
+      }
       if (handle) return response.result.objectId;
       const { result, nextRef: reached } = response.result.value;
       nextRef = Math.max(nextRef, reached);
@@ -293,7 +314,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     return !tabClosed() && webContents.isLoadingMainFrame();
   }
 
-  const location = () => ({ url: webContents.getURL(), title: String(webContents.getTitle() ?? "").slice(0, 200) });
+  const location = () => ({ url: clipText(String(webContents.getURL() ?? ""), URL_CHARS), title: String(webContents.getTitle() ?? "").slice(0, 200) });
 
   // An action can close its own tab: a sign-in or consent window closes
   // itself on the click that finishes it. That is where the page ended up.
@@ -512,7 +533,8 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       const { ok: _ok, ...where } = await afterAction(before, signal, {
         filled, ...(stop.uncertain && stop.at < fields.length ? { uncertain: [fields[stop.at].ref] } : {}), ...(left.length ? { not_filled: left } : {}),
       });
-      return { error: fillStopMessage({ fields, ...stop, submitRef }), ...where };
+      // A field (or the submit click) the page was sent and may not have taken.
+      return { error: fillStopMessage({ fields, ...stop, submitRef }), ...where, ...(stop.uncertain ? { outcome_unknown: true } : {}) };
     },
 
     async press({ key, ref }, signal) {
@@ -543,9 +565,14 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       dispatched = true;
       try { await cdp("DOM.setFileInputFiles", { files, objectId }); }
       finally { cdp("Runtime.releaseObject", { objectId }).catch(() => {}); }
-      const attached = await evaluate("fileNames", { ref });
+      // Many upload widgets replace their field once it has a file: the
+      // files were given to it all the same.
+      let attached = null;
+      try { attached = (await evaluate("fileNames", { ref })).files; } catch { /* the field went away once it had its files */ }
       await nudge();
-      return { ok: true, attached: attached.files, ...location() };
+      if (attached) return { ok: true, attached, ...location() };
+      return { ok: true, attached_count: files.length, ...location(),
+        note: "The files were given to the field, but it was gone before they could be read back (pages often replace the field once it has a file). Take a snapshot to check; do not attach them again." };
     },
 
     async wait_for({ text, url_contains: urlContains, settled, timeout_ms: timeoutMs = DEFAULT_WAIT_MS }, signal) {
@@ -553,7 +580,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       let previous = null, state = null;
       for (;;) {
         await nudge();
-        state = await evaluate("waitState", { text });
+        state = await evaluate("waitState", { text, settled: text === undefined && urlContains === undefined });
         const satisfied = text !== undefined ? state.found === true
           : urlContains !== undefined ? state.url.includes(urlContains)
           : state.ready === "complete" && !webContents.isLoadingMainFrame() && previous === `${state.url} ${state.size}`;
@@ -584,7 +611,11 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     // A load held for the user's answer is reported as still loading at once.
     let over = false;
     const held = (async () => { while (!over && !waitingForUser()) await sleep(100, signal); return { status: "loading" }; })();
-    const outcome = await Promise.race([loaded, held, sleep(LOAD_TIMEOUT_MS, signal).then(() => ({ status: "loading" }))]).finally(() => { over = true; });
+    // The time limit's wait ends with the race, so no timer outlives the call.
+    const raceOver = new AbortController();
+    const limit = sleep(LOAD_TIMEOUT_MS, signal ? AbortSignal.any([signal, raceOver.signal]) : raceOver.signal, { settle: "resolve" }).then(() => ({ status: "loading" }));
+    const outcome = await Promise.race([loaded, held, limit]).finally(() => { over = true; raceOver.abort(); });
+    signal?.throwIfAborted();
     // ERR_ABORTED: the page redirected itself or the address was a download.
     if (outcome.status === "failed" && outcome.code !== "ERR_ABORTED") {
       return { error: `The page could not be loaded: ${outcome.code || outcome.message}.`, ...location() };
@@ -625,7 +656,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     if (skipped) return { ...result, page_note: `No outline: ${skipped}.` };
     try {
       await nudge();
-      const { items, total_items: totalItems, next_offset: nextOffset, page_truncated: truncated, content } = await evaluate("snapshot", { query: view.query, links: view.links });
+      const { items, total_items: totalItems, next_offset: nextOffset, page_truncated: truncated, content } = await evaluate("snapshot", { query: view.query, links: view.links, outlineChars: OUTLINE_CHARS });
       return { ...result, page: { items, total_items: totalItems, ...(nextOffset !== undefined ? { next_offset: nextOffset } : {}), ...(truncated ? { page_truncated: true } : {}), content } };
     } catch (error) {
       if (tabClosed()) return result;
@@ -644,9 +675,16 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     dispatched = false;
     try { return await work(); }
     catch (error) {
-      if (signal?.aborted || !tabClosed()) throw error;
+      if (signal?.aborted) throw error;
+      if (!tabClosed()) {
+        // A failure once input was on its way (a timeout between a mouse
+        // press and its release): whether the page took it is not known.
+        // A refusal is the page agent's and changed nothing.
+        if (dispatched && error instanceof Error && !(error instanceof PageRefusal)) error.sentToPage = true;
+        throw error;
+      }
       return dispatched
-        ? { error: "This tab closed while the action was being sent, so it is not known whether the page received it. Use operation tabs for the tabs still open.", tab_closed: true }
+        ? { error: "This tab closed while the action was being sent, so it is not known whether the page received it. Use operation tabs for the tabs still open.", tab_closed: true, outcome_unknown: true }
         : { error: "This tab closed before anything was sent to it. Use operation tabs for the tabs still open.", not_executed: true, tab_closed: true };
     }
   }

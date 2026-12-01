@@ -74,12 +74,14 @@ export async function withComputerLease(ctx, signal, run) {
   finally { signal?.removeEventListener("abort", done); done(); }
 }
 
-// Wraps the leased tools of a tool registry for one agent.
+// Wraps the leased tools of a tool registry for one agent. The call names
+// the agent as its computer owner, so Cua keeps that agent's window handles
+// apart from other chats'.
 export function leaseComputerTools(ctx, registry) {
   for (const name of LEASED_TOOLS) {
     const handler = registry[name];
     if (typeof handler !== "function") continue;
-    registry[name] = (args, context) => withComputerLease(ctx, context?.signal, () => handler(args, context));
+    registry[name] = (args, context) => withComputerLease(ctx, context?.signal, () => handler(args, { ...context, computerOwner: ctx }));
   }
   return registry;
 }
