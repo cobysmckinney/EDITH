@@ -40,6 +40,12 @@ The manual is `README.md` and `docs/*.md`. The desktop Help page and the termina
 
 Releases are distributed from https://agent.ascii.computer/content/, one tree for both channels; [site/README.md](../site/README.md) covers the host, the installers and publishing from GitHub Actions.
 
+### Branches
+
+- `next` is the default branch. Pull requests go to it once the suite and the desktop smoke test pass, including changes still waiting to be tried on real hardware. The nightly beta is cut from it.
+- `master` holds only what is released as stable. A stable release merges `next` into `master`, sets the version and is tagged `v<version>` there. The website deploys from `master`.
+- A fix for stable is made on `master`, released, and merged into `next` straight away.
+
 ### Versions
 
 Move `package.json` and `package-lock.json` together: `npm version --no-git-tag-version <x.y.z>`. The updater ignores the lockfile's version field, but the two should not disagree.
