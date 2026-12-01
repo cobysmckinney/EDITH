@@ -191,6 +191,17 @@ export function installSubagents(ctx) {
     return registry;
   }
 
+  // The child's checkpoint (see checkpointTools below): the conversation's
+  // record is saved when the child has begun an action since the last save,
+  // and once more at the next boundary for that action's outcome.
+  function childCheckpoint(child, parent) {
+    const begun = child.ownActions.size;
+    if (begun > (child.savedActions ?? 0)) { child.savedActions = begun; child.owedSaves = 2; }
+    if (!child.owedSaves) return Promise.resolve(true);
+    child.owedSaves--;
+    return ctx.checkpointAsync(parent.tunables);
+  }
+
   // The child's own request inputs. Guidance (AGENTS.md) applies to it; the
   // skill index, plan and conversation-level notes do not.
   function childRequestContext(child) {
@@ -200,7 +211,8 @@ export function installSubagents(ctx) {
         : ctx.confirmTools(tunables) ? "required" : "autonomous (no host confirmation)",
       ...(toolset.definitions.some((definition) => nameOf(definition) === "memory_search")
         ? { Memory: "Saved memories about the user (read one with memory_search):\n" + memoryIndexText() } : {}),
-      ...featureContextCategories(),
+      // Read once per subagent, not every round (#532).
+      ...(child.featureContext ??= featureContextCategories()),
     };
     const turnState = { now: new Date(), plan: [], activeSkills: [], currentImages: [], toolGroups: toolset.activeGroups() };
     // The child's whole history is one task: results outside its working set
@@ -322,8 +334,10 @@ export function installSubagents(ctx) {
       // saved again: there the delegate_task call is already marked in
       // flight (outcome unknown), and the shared task evidence now holds the
       // child's own in-flight actions. A failed save refuses the child's
-      // changes, exactly as it would Wingman's.
-      checkpointTools: () => ctx.checkpointAsync(parent.tunables),
+      // changes, exactly as it would Wingman's. Only a batch that began an
+      // action changes what the record holds: it is saved before the batch
+      // and once after (its outcome); read-only rounds save nothing (#531).
+      checkpointTools: () => childCheckpoint(child, parent),
       ...(model?.selection ? { apiOverrides: { selection: model.selection }, modelName: model.modelName } : {}),
     };
     child.affinity = child;
