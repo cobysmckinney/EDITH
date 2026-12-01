@@ -1056,9 +1056,11 @@ const TEXT_RULES = [
   { category: "credentials", label: "Accesses saved credentials or secrets",
     pattern: /getnetworkcredential\s*\(\s*\)\s*\.password|get-credential[\s\S]*(export-clixml|out-file|set-content|convertfrom-securestring)|ptrtostringauto[\s\S]*securestringtobstr|securestringtobstr/,
     reason: "exports a credential in readable form" },
+  // Every Wingman folder but the ones the model is told to use: tools are
+  // imported and skills read into the prompt on the next round.
   { category: "credentials", label: "Accesses Wingman's private config or secrets",
-    pattern: /\.edith[\\/]+(config|providers\.json|approvals\.json|secrets?|\.env|credentials?|tokens?|graph)\b/,
-    reason: "Wingman's config holds API keys and saved sign-ins, and its approvals file controls what runs without asking" },
+    pattern: /\.edith\b(?![\\/]+(outputs|downloads|attachments|artifacts|scratch)(?![\w.-])(?![^\s'"]*\.\.))/,
+    reason: "Wingman's folder holds API keys and saved sign-ins, the approvals file that controls what runs without asking, and the tools and skills it loads" },
 ];
 
 // ---------------------------------------------------------------------------

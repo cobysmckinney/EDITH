@@ -8,13 +8,16 @@ import { createOutputSpool } from "./output-files.js";
 import { stopChildTree } from "./process-tree.js";
 import { shellEnvironment } from "./shell-environment.js";
 import { psQuote } from "./powershell-quote.js";
+import { windowsPowerShell } from "./windows-system.js";
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
   MAX_SHELL_TIMEOUT_MS,
   shellLabel,
 } from "./constants.js";
 
-export const POWERSHELL_EXECUTABLE = "powershell.exe";
+// By full path: started by bare name, Windows would first look in the child's
+// working folder (the chat folder, or any cwd the model passes) for a planted copy.
+export const POWERSHELL_EXECUTABLE = windowsPowerShell();
 const BASH_EXECUTABLE = "bash";
 
 // PowerShell 7 (pwsh) puts its own module folders on PSModulePath, and
