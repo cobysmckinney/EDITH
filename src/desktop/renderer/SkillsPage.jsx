@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { memo, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { PageHeader, Empty, ExpandableRow, SearchField, useLoader } from './ui.jsx';
@@ -43,8 +43,7 @@ function SkillTextEditor({ initial, label, saveLabel, note, onSave, onCancel }) 
 
 // Opens a personal skill's Markdown and saves the edit as its next version.
 function SkillEditor({ name, onSaved, onCancel }) {
-  const fetchSource = useCallback(() => api.learning.source(name), [name]);
-  const { data, error } = useLoader(fetchSource, name);
+  const { data, error } = useLoader(() => api.learning.source(name), 0, name);
   if (error) return <p className="load-error">{editErrorText(error)}</p>;
   if (!data) return <p className="page-note">Loading…</p>;
   return <SkillTextEditor initial={data.text} label={`Edit the skill ${name}`} saveLabel="Save as new version"
@@ -55,8 +54,7 @@ function SkillEditor({ name, onSaved, onCancel }) {
 // Versions of a learned skill, each with a plain-text diff against the one
 // it replaced, and a button to bring an earlier version back.
 function History({ name, refresh, onChanged, onError }) {
-  const fetchHistory = useCallback(() => api.learning.history(name), [name]);
-  const { data, error } = useLoader(fetchHistory, refresh);
+  const { data, error } = useLoader(() => api.learning.history(name), refresh, name);
   const [shown, setShown] = useState(null);
   if (error) return <p className="load-error">{error}</p>;
   if (!data) return <p className="page-note">Loading history…</p>;
@@ -159,7 +157,7 @@ function Learning({ view, onChanged, onError }) {
   </>;
 }
 
-export function SkillsPage({ refresh, onError, onCompose }) {
+export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose }) {
   const [version, setVersion] = useState(0);
   const { data, error } = useLoader(api.skills, `${refresh}:${version}`);
   const { data: learning } = useLoader(api.learning.view, `${refresh}:${version}`);
@@ -193,4 +191,4 @@ export function SkillsPage({ refresh, onError, onCompose }) {
       <div className="rows">{builtIn.map(skill => <SkillRow key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
     </>}
   </main>;
-}
+});

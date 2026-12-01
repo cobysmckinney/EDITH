@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { memo, useState } from 'react';
 import { PageHeader, Empty, useLoader, formatTokens, SettingsLink } from './ui.jsx';
 import { formatCost } from './activity-view.js';
 
@@ -89,10 +89,9 @@ function ModelTable({ report }) {
 }
 
 // Token usage across every chat and scheduled run, over a chosen period.
-export function UsagePage({ refresh }) {
+export const UsagePage = memo(function UsagePage({ refresh }) {
   const [period, setPeriod] = useState('7d');
-  const fetchReport = useCallback(() => api.usageReport(period), [period]);
-  const { data: report, error } = useLoader(fetchReport, refresh);
+  const { data: report, error } = useLoader(() => api.usageReport(period), refresh, period);
   return <main className="page" aria-label="Usage">
     <PageHeader title="Usage" description="Tokens used by every chat, helper and scheduled run, as reported by your providers." />
     <div className="page-toolbar">
@@ -113,4 +112,4 @@ export function UsagePage({ refresh }) {
         Token counts appear once a provider reports them. If replies finish but nothing shows here, turn on “Ask for token counts” in <SettingsLink tab="models" />.
       </Empty>)}
   </main>;
-}
+});

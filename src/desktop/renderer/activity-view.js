@@ -1,6 +1,7 @@
 // View data for the Activity drawer: pure functions (no DOM, no React), so
 // they are unit-tested in Node.
 import { activityLevel } from '../activity-event.js';
+import { formatDate } from './date-format.js';
 
 // A log line built from an `activity` event: its text, its level and when it
 // happened. `now` stands in for events that carry no time of their own.
@@ -31,9 +32,9 @@ export function entryParts(text) {
 export function clockLabel(at, now = Date.now()) {
   if (!Number.isFinite(at)) return '';
   const time = new Date(at);
-  const clock = time.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const clock = formatDate(time, { hour: 'numeric', minute: '2-digit' });
   if (time.toDateString() === new Date(now).toDateString()) return clock;
-  return `${time.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${clock}`;
+  return `${formatDate(time, { month: 'short', day: 'numeric' })}, ${clock}`;
 }
 
 // The context meter's segments: each part's share of the request budget, so

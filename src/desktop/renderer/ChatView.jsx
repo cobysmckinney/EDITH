@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Composer, FolderBar } from './Composer.jsx';
 import { PromptCard } from './ApprovalCard.jsx';
@@ -243,7 +243,7 @@ function CopyConversation({ text, onError }) {
 }
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
-export function ChatView({ chat, summary, bot = null, providers, overview, setupRequired, activityOpen, browserOpen, artifactOpen, sidebarCollapsed, waitingOnYou = 0, savedDraft, savedScroll,
+export const ChatView = memo(function ChatView({ chat, summary, bot = null, providers, overview, setupRequired, activityOpen, browserOpen, artifactOpen, sidebarCollapsed, waitingOnYou = 0, savedDraft, savedScroll,
   composeRequest, attachRequest, revealRequest = null, actions }) {
   const conversation = useRef(null);
   const input = useRef(null);
@@ -322,6 +322,10 @@ export function ChatView({ chat, summary, bot = null, providers, overview, setup
   // another field the user is in (a chat being renamed, the address bar).
   useChange(chat.focusRequest, () => { if (mayTakeFocus(document.activeElement, { ownField: input.current })) input.current?.focus(); });
   useChange(chat.followRequest, () => { following.current = true; setAtBottom(true); });
+  // Answering a prompt removes its card, which often had the keyboard, and
+  // enables the message box again: the box gets focus back by the same rule,
+  // so a follow-up can be typed without reaching for the mouse.
+  useChange(Boolean(chat.prompt), shown => { if (!shown && mayTakeFocus(document.activeElement, { ownField: input.current })) input.current?.focus(); });
   useSearchReveal(revealRequest, chat.groups, conversation, {
     onReveal: () => { following.current = false; setAtBottom(false); },
     onDone: nonce => actions.consumeReveal(nonce),
@@ -340,7 +344,14 @@ export function ChatView({ chat, summary, bot = null, providers, overview, setup
   const jumpToLatest = () => { following.current = true; setAtBottom(true); pinToBottom(); };
   const submit = (text, attachmentIds) => { following.current = true; setAtBottom(true); return actions.submit(chat.id, text, attachmentIds); };
   const empty = chat.entries.length === 0;
-  const history = useMemo(() => sentMessages(chat.entries), [chat.entries]);
+  // Up-arrow recall reads the sent messages when it is used (lazily, like
+  // conversationText), not on every streamed frame.
+  const entries = useRef(chat.entries);
+  entries.current = chat.entries;
+  const sentHistory = useCallback(() => sentMessages(entries.current), []);
+  // Problems from this chat's controls go to this chat, also when another
+  // chat is shown by the time they arrive.
+  const report = useCallback(error => actions.report(error, chat.id), [chat.id]);
   const phaseText = chat.phase === 'Ready' ? '' : chat.phase;
 
   return <section className="chat" aria-labelledby="chat-title">
@@ -348,7 +359,7 @@ export function ChatView({ chat, summary, bot = null, providers, overview, setup
       activityOpen={activityOpen} browserOpen={browserOpen} artifacts={chat.artifacts.length} artifactOpen={artifactOpen} onToggleArtifacts={() => actions.toggleArtifacts?.(chat.id)}
       sidebarCollapsed={sidebarCollapsed} waitingOnYou={waitingOnYou} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
       onManageModels={() => actions.navigate('settings', 'models')} onKeep={value => actions.keep(chat.id, value)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser}
-      onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={actions.report} />
+      onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={report} />
     {bot && <BotBar bot={bot} onRun={() => actions.runBot(bot.id)} onManage={() => actions.manageBot(bot.id)} onClose={() => actions.closeChat(chat.id)} />}
     <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Conversation">
       <div className="conversation-inner">
@@ -376,18 +387,19 @@ export function ChatView({ chat, summary, bot = null, providers, overview, setup
       <PlanPanel plan={chat.plan} busy={busy} />
       <StuckStop phase={chat.phase} busy={busy} onForceQuit={actions.forceQuit} />
       <div id="status" role="status" aria-live="polite" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'}>{phaseText}</div>
-      {!busy && !waiting && <ContinuingChip continuation={chat.continuation} onNewTask={() => actions.submit(chat.id, '/task new', []).catch(actions.report)} />}
+      {!busy && !waiting && <ContinuingChip continuation={chat.continuation} onNewTask={() => actions.submit(chat.id, '/task new', []).catch(report)} />}
       <FolderBar directory={chat.meta?.directory} ready={Boolean(chat.meta)} disabled={busy || waiting}
         onPick={() => actions.pickDirectory(chat.id)} onClear={() => actions.clearDirectory(chat.id)} onOpen={() => actions.openDirectory(chat.id)} />
       <div className="composer-dock">
         <SidePanel key={sideId ?? 'none'} side={chat.side} closing={closingSide !== null && closingSide === sideId} onClose={closeSide} author={bot?.name} />
-        <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} commands={chat.commands} history={history} saved={savedDraft}
+        <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} commands={chat.commands} sentHistory={sentHistory} saved={savedDraft}
+          onUnsent={(text, attached) => actions.restoreUnsent(chat.id, text, attached)}
           onDraft={value => actions.saveDraft(chat.id, value)} onSubmit={submit} onUpdate={text => actions.updateTask(chat.id, text)}
           onSide={question => actions.sideQuestion(chat.id, question)} sideOpen={sideId !== null} onCloseSide={closeSide}
-          onStop={() => actions.stop(chat.id)} onError={actions.report} draft={draft} attachRequest={attachRequest} inputRef={input}
+          onStop={() => actions.stop(chat.id)} onError={report} draft={draft} attachRequest={attachRequest} inputRef={input}
           mode={chat.meta?.approvalMode} onMode={mode => actions.setMode(chat.id, mode)}
           foreground={chat.meta?.foreground} onForeground={actions.setForeground} recipient={bot?.name} />
       </div>
     </footer>
   </section>;
-}
+});

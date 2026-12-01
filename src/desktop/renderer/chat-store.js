@@ -9,6 +9,7 @@ import { activityEntry } from './activity-view.js';
 import { artifactOf } from './artifact-view.js';
 import { isFailure } from '../../outcomes.js';
 import { outcomeBadgeTone } from './outcome-tags.js';
+import { formatDate } from './date-format.js';
 
 export const ACTIVITY_LIMIT = 200;
 // Live events that arrive for a chat before its snapshot do: kept, bounded.
@@ -445,6 +446,14 @@ export function pendingRestore(chat) {
   return chat?.restoreInput ? { ...chat.restoreInput, ifEmpty: true } : null;
 }
 
+// A message the window could not send, handed back to its chat's message
+// box after that box went away (the user switched chats). Like a released
+// follow-up it only fills an empty box: what was typed there since stays.
+export function unsentInput(store, chatId, text, nonce) {
+  if (!store.chats[chatId] || !text) return store;
+  return updateChat(store, chatId, (chat) => ({ ...chat, restoreInput: { text: String(text), nonce, ifEmpty: true } }));
+}
+
 // The message box was offered this hint: it is not offered again.
 export function inputRestored(store, chatId, nonce) {
   if (!store.chats[chatId]) return store;
@@ -495,7 +504,7 @@ export function relativeTime(time, now = Date.now()) {
   const day = new Date(time), today = new Date(now);
   const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
   if (day.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return day.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return formatDate(day, { month: 'short', day: 'numeric' });
 }
 
 // How long a finished turn took. A turn rebuilt from a snapshot has no real

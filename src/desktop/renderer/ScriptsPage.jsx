@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
-import { PageHeader, Empty, ConfirmButton, ExpandableRow, Field, SearchField, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
+import { PageHeader, Empty, ConfirmButton, ExpandableRow, Field, SearchField, useLatest, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
   filterScripts, allTags, scriptBadges, runRequestText, runStatsText, diffLineKind, importFileLine, importedNotice, restoredNotice,
   SCRIPT_NAME_INPUT_PATTERN,
@@ -94,11 +94,12 @@ function ScriptDetail({ name, onCompose, onDeleted, onChanged, onError }) {
   const [detail, setDetail] = useState(null);
   const [showDiff, setShowDiff] = useState(false);
   const [notice, setNotice] = useState('');
+  const reportError = useLatest(onError);
   useEffect(() => {
     let live = true;
-    api.script(name, version ?? undefined).then(value => { if (live) setDetail(value); }, onError);
+    api.script(name, version ?? undefined).then(value => { if (live) setDetail(value); }, error => reportError.current(error));
     return () => { live = false; };
-  }, [name, version, onError]);
+  }, [name, version]);
   if (!detail) return <p className="page-note">Loading…</p>;
   const exportScript = () => api.exportScript(name).then(result => { if (result) setNotice(`Exported to ${result.path}`); }, onError);
   const remove = () => api.deleteScript(name).then(onDeleted, onError);
@@ -150,7 +151,7 @@ function ScriptRow({ script, onCompose, onDeleted, onChanged, onError }) {
   </ExpandableRow>;
 }
 
-export function ScriptsPage({ refresh, onError, onCompose }) {
+export const ScriptsPage = memo(function ScriptsPage({ refresh, onError, onCompose }) {
   const { data, error, reload } = useLoader(api.scripts, refresh);
   const [query, setQuery] = useState('');
   const [preview, setPreview] = useState(null);
@@ -184,4 +185,4 @@ export function ScriptsPage({ refresh, onError, onCompose }) {
       </>
       : <Empty title="No saved scripts yet">When a script Wingman wrote works for you, ask it to save the script, or import a .ps1 file you already have. Saved scripts keep every version and can be run again with new parameters.</Empty>)}
   </main>;
-}
+});

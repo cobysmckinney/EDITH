@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { PageHeader, Field, Toggle, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
@@ -194,7 +194,7 @@ function BotRow({ bot, limits, focused, onAction, onNotebookAction, onEdit, onCh
   </ExpandableRow>;
 }
 
-export function BotsPage({ refresh, focus, onChanged, onError, onChat, onTeach, onOpenSession }) {
+export const BotsPage = memo(function BotsPage({ refresh, focus, onChanged, onError, onChat, onTeach, onOpenSession }) {
   const { data, error, setData } = useLoader(api.bots.view, refresh);
   const [editing, setEditing] = useState(null); // null | 'new' | bot
   const [query, setQuery] = useState('');
@@ -226,4 +226,4 @@ export function BotsPage({ refresh, focus, onChanged, onError, onChat, onTeach, 
     {data && <SchedulerLine scheduler={data.scheduler} background={data.background} count={bots.length}
       rename={text => text.replace(/Scheduled tasks/g, 'Bots and scheduled tasks')} />}
   </main>;
-}
+});

@@ -486,7 +486,8 @@ test("a loader shows only the newest request's reply", async () => {
 
 test("starting a new task from the continuing chip reports a failure", async () => {
   const chatView = await rendererSource("ChatView.jsx");
-  assert.match(chatView, /actions\.submit\(chat\.id, '\/task new', \[\]\)\.catch\(actions\.report\)/);
+  // report: actions.report for this chat (#504).
+  assert.match(chatView, /actions\.submit\(chat\.id, '\/task new', \[\]\)\.catch\(report\)/);
 });
 
 test("Enter sends a command typed in full that needs no argument", async () => {
@@ -511,9 +512,166 @@ test("Enter sends a command typed in full that needs no argument", async () => {
 test("a chat's context menu closes on any press outside it and on Escape", async () => {
   const sidebar = await rendererSource("Sidebar.jsx");
   const item = sidebar.slice(sidebar.indexOf("const ChatItem = memo("), sidebar.indexOf("// Whether a folding group is open"));
-  assert.match(item, /useDismiss\(menu, menuRef, \(\) => setMenu\(false\), \{ escape: true \}\);/);
+  assert.match(item, /useDismiss\(menu, menuRef, \(\) => setMenu\(false\), \{ escape: true, returnTo: openRef \}\);/);
   assert.match(item, /<div ref=\{menuRef\} className="chat-menu"/);
   assert.doesNotMatch(item, /addEventListener\('click'/, "a left click only, which left other menus open");
   const ui = await rendererSource("ui.jsx");
   assert.match(ui, /document\.addEventListener\('contextmenu', outside, true\);/);
+});
+
+// --- Renderer audit of 2026-11-30: focus, failed sends, re-renders ----------
+
+// The body of a top-level function or component in a renderer file.
+const componentBody = (source, name) => {
+  const start = source.search(new RegExp(`(?:function|const) ${name}\\b`));
+  assert.ok(start >= 0, `${name} is defined`);
+  return source.slice(start).split(/\n(?=(?:export )?(?:function|const) [A-Z])/)[0];
+};
+
+test("the browser panel does not take the keyboard from someone typing, nor answer a page or send a certificate by a stray key (#463)", async () => {
+  const policy = await import("../src/desktop/renderer/focus-policy.js");
+  assert.equal(typeof policy.usePromptFocus, "function", "one prompt-focus hook, shared by the chat's cards and the browser's prompts");
+  const cards = await rendererSource("ApprovalCard.jsx");
+  assert.match(cards, /import \{ usePromptFocus \} from '\.\/focus-policy\.js';/);
+  assert.doesNotMatch(cards, /function usePromptFocus/);
+
+  const panel = await rendererSource("BrowserPanel.jsx");
+  // A new blank tab (one Wingman opens while the user types a follow-up)
+  // takes focus only by the typing rule.
+  const address = componentBody(panel, "AddressBar");
+  assert.match(address, /!tab\.loading && mayTakeFocus\(document\.activeElement, \{ ownField: field\.current \}\)\) field\.current\?\.focus\(\);/);
+  for (const [name, key] of [["PageDialog", "dialog.message"], ["CertificatePrompt", "certificate.id"]]) {
+    const body = componentBody(panel, name);
+    assert.doesNotMatch(body, /primary\.current\?\.focus\(\)|field\)\.current\?\.focus\(\)/, `${name} does not focus its button by itself`);
+    assert.match(body, new RegExp(`const armed = usePromptFocus\\(\`\\$\\{tab\\.id\\}:\\$\\{${key.replace(".", "\\.")}\\}\`, card, `), name);
+    assert.match(body, /<form ref=\{card\} tabIndex=\{-1\}/, `${name}: the card can hold focus`);
+    assert.match(body, /event\.preventDefault\(\); if \(armed\) answer\(/, `${name}: Enter answers nothing until armed`);
+    assert.match(body, /type="submit" className="primary-button small-button" aria-disabled=\{!armed\}/, name);
+  }
+  // Escape and "Continue without one" are the safe answers and stay immediate.
+  assert.match(componentBody(panel, "CertificatePrompt"), /onClick=\{\(\) => answer\(null\)\}>Continue without one/);
+});
+
+test("focus comes back after a prompt is answered, a rename ends, Escape closes a menu and Activity closes (#503)", async () => {
+  const chatView = await rendererSource("ChatView.jsx");
+  assert.match(chatView, /useChange\(Boolean\(chat\.prompt\), shown => \{ if \(!shown && mayTakeFocus\(document\.activeElement, \{ ownField: input\.current \}\)\) input\.current\?\.focus\(\); \}\);/);
+
+  const ui = await rendererSource("ui.jsx");
+  const dismiss = componentBody(ui, "useDismiss");
+  assert.match(dismiss, /returnTo = null/);
+  assert.match(dismiss, /const lost = !focused \|\| focused === document\.body \|\| ref\.current\?\.contains\(focused\);\n\s+close\.current\(\);\n\s+if \(lost\) returnTo\?\.current\?\.focus\(\);/,
+    "Escape returns focus only when it was in the menu (a press outside leaves it where it landed)");
+  const picker = await rendererSource("ModelPicker.jsx");
+  assert.match(picker, /useDismiss\(open, root, \(\) => setOpen\(false\), \{ escape: true, returnTo: trigger \}\);/);
+  assert.match(picker, /<button ref=\{trigger\} type="button" className="model-trigger"/);
+
+  // A rename ended by Enter or Escape gives focus back to the row; one ended
+  // by a click elsewhere leaves it there. It ends once (the blur that follows
+  // removing the field does not rename again).
+  for (const [file, row] of [["Sidebar.jsx", "ChatItem"], ["HistoryPage.jsx", "SessionRow"]]) {
+    const source = await rendererSource(file);
+    const field = componentBody(source, "RenameField");
+    assert.match(field, /onBlur=\{\(\) => finish\(true, false\)\}/, file);
+    assert.match(field, /finish\(true, true\)/, file);
+    assert.match(field, /finish\(false, true\)/, file);
+    assert.match(field, /if \(done\.current\) return;/, file);
+    const body = componentBody(source, row);
+    assert.match(body, /const focusOpen = useFocusAfterRender\(openRef\);/, row);
+    assert.match(body, /onDone=\{\(value, byKey\) => \{ setRenaming\(false\); if \(byKey\) focusOpen\(\);/, row);
+    assert.match(body, /<button ref=\{openRef\} type="button"/, row);
+  }
+
+  const app = await rendererSource("App.jsx");
+  assert.match(app, /dispatch\(\{ type: 'drawer', open: false \}\);\n\s+document\.getElementById\('activity-toggle'\)\?\.focus\(\);/);
+  assert.match(app, /<ActivityDrawer open=\{store\.drawerOpen\} chatId=\{selectedId\} onClose=\{closeActivity\}/);
+});
+
+test("a failed send keeps newer typing and goes back to its own chat, and its error is reported there (#504)", async () => {
+  const { createStore, receiveEvent, unsentInput, pendingRestore, localError } = await import("../src/desktop/renderer/chat-store.js");
+  let store = createStore();
+  store = receiveEvent(store, { type: "chats:status", activeChatId: "chat-a", chats: [{ id: "chat-a", title: "A" }, { id: "chat-b", title: "B" }] }, 1);
+  assert.ok(store.chats["chat-a"] && store.chats["chat-b"]);
+  // The message box of chat A went away (B is shown): the message waits for
+  // A's box, and fills it only if nothing was typed there since.
+  const handedBack = unsentInput(store, "chat-a", "book the flight", 42);
+  assert.deepEqual(handedBack.chats["chat-a"].restoreInput, { text: "book the flight", nonce: 42, ifEmpty: true });
+  assert.deepEqual(pendingRestore(handedBack.chats["chat-a"]), { text: "book the flight", nonce: 42, ifEmpty: true });
+  assert.equal(handedBack.chats["chat-b"], store.chats["chat-b"], "the shown chat is untouched");
+  assert.equal(unsentInput(store, "chat-gone", "x", 1), store);
+  assert.equal(unsentInput(store, "chat-a", "", 1), store);
+  // An error names its chat.
+  const reported = localError(store, "chat-a", "Could not send", 5);
+  assert.equal(reported.chats["chat-a"].entries.at(-1).text, "Could not send");
+  assert.equal(reported.chats["chat-b"].entries.length, 0);
+
+  const composer = await rendererSource("Composer.jsx");
+  assert.match(composer, /if \(!mounted\.current\) \{ onUnsent\?\.\(value, attached\); return; \}\n\s+setText\(current => \(current\.trim\(\) \? current : value\)\);/);
+  assert.doesNotMatch(composer, /onError\(error\); setText\(value\);/, "the failed text no longer replaces what was typed since");
+  const app = await rendererSource("App.jsx");
+  assert.match(app, /const report = useCallback\(\(error, chatId\) => \{\n.*\n.*\n\s+const target = chatId && chats\[chatId\] \? chatId : selectedChatId;\n\s+dispatch\(\{ type: 'error', chatId: target, text, now: Date\.now\(\) \}\);/);
+  // Per-chat actions name their chat.
+  for (const call of ["cancel(chatId)", "setMode(chatId, mode)", "answer(chatId, requestId, value)", "answerCredential(chatId, requestId, value)", "settle(chatId, settled)"]) {
+    assert.ok(app.includes(`api.chats.${call}.catch(error => report(error, chatId))`), call);
+  }
+  assert.match(app, /restoreUnsent = useCallback\(\(chatId, text, attachments = \[\]\) => \{/);
+  const chatView = await rendererSource("ChatView.jsx");
+  assert.match(chatView, /const report = useCallback\(error => actions\.report\(error, chat\.id\), \[chat\.id\]\);/);
+  assert.match(chatView, /onUnsent=\{\(text, attached\) => actions\.restoreUnsent\(chat\.id, text, attached\)\}/);
+  assert.doesNotMatch(chatView, /onError=\{actions\.report\}/);
+});
+
+test("useLoader reloads on its refresh and key only, never on the fetcher's identity (#521, #576)", async () => {
+  const ui = await rendererSource("ui.jsx");
+  const loader = componentBody(ui, "useLoader");
+  assert.match(ui, /export function useLoader\(fetcher, refresh, key\)/);
+  assert.match(loader, /const latest = useLatest\(fetcher\);/);
+  assert.match(loader, /\}, \[\]\);\n\s+useEffect\(\(\) => \{ reload\(\); \}, \[refresh, key\]\);/);
+  // What a fetcher used to vary on is now the key.
+  const keyed = [
+    ["ActivityDrawer.jsx", /useLoader\(\(\) => \(chatId \? api\.chats\.context\(chatId\) : Promise\.resolve\(null\)\), refresh, chatId\)/],
+    ["ActivityDrawer.jsx", /useLoader\(\(\) => \(chatId \? api\.chats\.usage\(chatId\) : Promise\.resolve\(null\)\), refresh, chatId\)/],
+    ["UsagePage.jsx", /useLoader\(\(\) => api\.usageReport\(period\), refresh, period\)/],
+    ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.source\(name\), 0, name\)/],
+    ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.history\(name\), refresh, name\)/],
+    ["App.jsx", /useLoader\(\(\) => api\.overview\(overviewSince\), refresh, overviewSince\)/],
+  ];
+  for (const [file, pattern] of keyed) assert.match(await rendererSource(file), pattern, file);
+  // Effects that only report errors do not run again when onError changes.
+  for (const file of ["ScriptsPage.jsx", "ChangesPage.jsx", "ConnectionsSettings.jsx", "Dictation.jsx"]) {
+    const source = await rendererSource(file);
+    assert.match(source, /const reportError = useLatest\(onError\);/, file);
+    assert.doesNotMatch(source, /\[[^\]\n]*onError\]\)/, `${file}: no effect or callback keyed on onError`);
+  }
+});
+
+test("a streamed frame re-renders only what shows it (#528)", async () => {
+  // Formatters are built once per set of options, with the same text as before.
+  const { formatDate } = await import("../src/desktop/renderer/date-format.js");
+  const when = new Date(2026, 10, 24, 14, 31);
+  for (const [method, options] of [["toLocaleTimeString", { hour: "numeric", minute: "2-digit" }], ["toLocaleDateString", { month: "short", day: "numeric" }],
+    ["toLocaleDateString", { month: "long", year: "numeric" }], ["toLocaleDateString", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }]]) {
+    assert.equal(formatDate(when, options), when[method](undefined, options), JSON.stringify(options));
+  }
+  const { clockLabel } = await import("../src/desktop/renderer/activity-view.js");
+  const { rowDate } = await import("../src/desktop/renderer/history-view.js");
+  const now = new Date(2026, 10, 30, 9, 0).getTime();
+  assert.equal(clockLabel(when.getTime(), now), `${when.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${when.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`);
+  assert.equal(rowDate(when.toISOString(), new Date(now)), when.toLocaleDateString(undefined, { month: "short", day: "numeric" }));
+  for (const file of ["activity-view.js", "history-view.js", "chat-store.js", "schedule-view.js"]) {
+    assert.doesNotMatch(await rendererSource(file), /toLocale(?:Time|Date)?String\(undefined, \{/, `${file} uses the cached formatters`);
+  }
+
+  // What App re-renders on every frame is memoized, with props that keep their identity.
+  const memoized = [["ChatView.jsx", "ChatView"], ["ActivityDrawer.jsx", "ActivityDrawer"], ["ActivityDrawer.jsx", "LogLine"], ["BrowserPanel.jsx", "BrowserPanel"],
+    ["ArtifactPanel.jsx", "ArtifactPanel"], ["MemoryPage.jsx", "MemoryPage"], ["BotsPage.jsx", "BotsPage"], ["SchedulePage.jsx", "SchedulePage"], ["SkillsPage.jsx", "SkillsPage"],
+    ["ScriptsPage.jsx", "ScriptsPage"], ["ChangesPage.jsx", "ChangesPage"], ["UsagePage.jsx", "UsagePage"], ["HistoryPage.jsx", "HistoryPage"], ["HelpPage.jsx", "HelpPage"],
+    ["SettingsPanel.jsx", "SettingsPanel"]];
+  for (const [file, name] of memoized) assert.match(await rendererSource(file), new RegExp(`const ${name} = memo\\(function ${name}\\(`), name);
+  const app = await rendererSource("App.jsx");
+  const markup = app.slice(app.indexOf("{page === 'memory' && <MemoryPage"), app.indexOf("<Splash "));
+  assert.doesNotMatch(markup, /=\{\(?[\w, ]*\)? =>/, "no handler re-created on each render goes to a memoized page or panel");
+  // The recall list is read when an arrow is pressed, not built per frame.
+  const chatView = await rendererSource("ChatView.jsx");
+  assert.match(chatView, /const sentHistory = useCallback\(\(\) => sentMessages\(entries\.current\), \[\]\);/);
+  assert.doesNotMatch(chatView, /useMemo\(\(\) => sentMessages/);
 });

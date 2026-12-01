@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
-import { PageHeader, Empty, ExpandableRow, SearchField, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
+import { PageHeader, Empty, ExpandableRow, SearchField, useLatest, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
   filterChanges, hostsOf, statusesOf, statusLabel, statusTone, rollbackRequestText, verifyRequestText,
   diffLines, historyLines, outcomeLines, STATUS_LABELS,
@@ -34,11 +34,12 @@ function ChangeDiff({ diff }) {
 
 function ChangeDetail({ id, onCompose, onError }) {
   const [detail, setDetail] = useState(null);
+  const reportError = useLatest(onError);
   useEffect(() => {
     let live = true;
-    api.change(id).then(value => { if (live) setDetail(value); }, onError);
+    api.change(id).then(value => { if (live) setDetail(value); }, error => reportError.current(error));
     return () => { live = false; };
-  }, [id, onError]);
+  }, [id]);
   if (!detail) return <p className="page-note">Loading…</p>;
   const outcome = outcomeLines(detail);
   return <>
@@ -75,7 +76,7 @@ function ChangeRow({ change, onCompose, onError }) {
   </ExpandableRow>;
 }
 
-export function ChangesPage({ refresh, onError, onCompose }) {
+export const ChangesPage = memo(function ChangesPage({ refresh, onError, onCompose }) {
   const { data, error } = useLoader(api.changes, refresh);
   const [query, setQuery] = useState('');
   const changes = data?.changes ?? [];
@@ -111,4 +112,4 @@ export function ChangesPage({ refresh, onError, onCompose }) {
       </>
       : <Empty title="No recorded changes yet">When Wingman changes system configuration (the registry, services, policies, scheduled tasks, firewall rules), it records the change here with a snapshot before and after, so it can be checked and rolled back.</Empty>)}
   </main>;
-}
+});

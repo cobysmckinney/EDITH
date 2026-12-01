@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { PageHeader, Toggle, ConfirmButton, useLoader, SettingsGroup, SettingRow } from './ui.jsx';
 import { ProvidersSettings } from './ProvidersSettings.jsx';
@@ -307,7 +307,7 @@ function SaveStatus({ saving, error, saved }) {
   </p>;
 }
 
-export function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, saving, error, onError }) {
+export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, saving, error, onError }) {
   const [values, setValues] = useState(null);
   const [saved, setSaved] = useState(false);
   const initialRef = useRef(initial);
@@ -350,4 +350,4 @@ export function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, pro
       </div>
     </div>
   </main>;
-}
+});

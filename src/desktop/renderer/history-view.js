@@ -3,6 +3,8 @@
 // (title matches at once, words inside conversations from the main process).
 // No React here, so it can be tested on its own.
 
+import { formatDate } from './date-format.js';
+
 export const KEPT_GROUP = 'Kept';
 
 const startOfDay = date => new Date(date.getFullYear(), date.getMonth(), date.getDate());
@@ -19,7 +21,7 @@ export function periodOf(savedAt, now = new Date()) {
   if (value >= yesterday) return 'Yesterday';
   if (value >= startOfWeek(now)) return 'This week';
   if (value.getFullYear() === now.getFullYear() && value.getMonth() === now.getMonth()) return 'This month';
-  return value.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  return formatDate(value, { month: 'long', year: 'numeric' });
 }
 
 // [{ name, items }]: kept conversations first, then each period in the
@@ -37,7 +39,7 @@ export function groupHistory(items, now = new Date()) {
 export function rowDate(savedAt, now = new Date()) {
   const value = new Date(savedAt);
   if (Number.isNaN(value.getTime())) return '';
-  return value.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(value.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+  return formatDate(value, { month: 'short', day: 'numeric', ...(value.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
 }
 
 const lastPart = path => String(path ?? '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';

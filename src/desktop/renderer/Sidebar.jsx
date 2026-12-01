@@ -4,7 +4,7 @@ import { BRAND } from './brand.js';
 import { LogoMark } from './Logo.jsx';
 import { chatStatusView, chatTitle, relativeTime, canSettle, sidebarSections } from './chat-store.js';
 import { botSidebarView, botChatOf, botChatsWaiting, chatsWithoutBots } from './bots-view.js';
-import { whenLabel, useStoredFlag, useDismiss } from './ui.jsx';
+import { whenLabel, useStoredFlag, useDismiss, useFocusAfterRender } from './ui.jsx';
 import { navLayout, menuIndexAfterKey } from './nav-view.js';
 import { withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
@@ -37,16 +37,23 @@ function useMinuteClock() {
   return now;
 }
 
+// onDone(name or null, byKey): byKey when Enter or Escape ended it, so focus
+// goes back to the row (a click elsewhere keeps the focus it moved).
 function RenameField({ title, onDone }) {
   const [value, setValue] = useState(title);
   const field = useRef(null);
+  const done = useRef(false);
   useEffect(() => { field.current?.focus(); field.current?.select(); }, []);
-  const finish = save => onDone(save && value.trim() && value.trim() !== title ? value.trim() : null);
+  const finish = (save, byKey) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(save && value.trim() && value.trim() !== title ? value.trim() : null, byKey);
+  };
   return <input ref={field} className="chat-rename" value={value} maxLength={80} aria-label="Chat name"
-    onChange={event => setValue(event.target.value)} onBlur={() => finish(true)}
+    onChange={event => setValue(event.target.value)} onBlur={() => finish(true, false)}
     onKeyDown={event => {
-      if (event.key === 'Enter') { event.preventDefault(); finish(true); }
-      if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+      if (event.key === 'Enter') { event.preventDefault(); finish(true, true); }
+      if (event.key === 'Escape') { event.preventDefault(); finish(false, true); }
     }} />;
 }
 
@@ -62,12 +69,14 @@ const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRe
   // One menu at a time: any press outside it closes it (a right-click on
   // another chat too), and so does Escape wherever focus is.
   const menuRef = useRef(null);
-  useDismiss(menu, menuRef, () => setMenu(false), { escape: true });
+  const openRef = useRef(null);
+  const focusOpen = useFocusAfterRender(openRef);
+  useDismiss(menu, menuRef, () => setMenu(false), { escape: true, returnTo: openRef });
   return <li className={`chat-item status-${view.status}${summary.settled ? ' settled' : ''}${selected ? ' selected' : ''}`} data-chat-id={summary.id}
     onContextMenu={event => { event.preventDefault(); setMenu(true); }}>
     {renaming
-      ? <RenameField title={title} onDone={value => { setRenaming(false); if (value) onRename(summary.id, value); }} />
-      : <button type="button" className="chat-open" aria-current={selected ? 'page' : undefined} onClick={() => onSelect(summary.id)}
+      ? <RenameField title={title} onDone={(value, byKey) => { setRenaming(false); if (byKey) focusOpen(); if (value) onRename(summary.id, value); }} />
+      : <button ref={openRef} type="button" className="chat-open" aria-current={selected ? 'page' : undefined} onClick={() => onSelect(summary.id)}
         title={view.label ? `${title} — ${view.label}` : title}>
         <StatusIcon view={view} />
         <span className="chat-text">
