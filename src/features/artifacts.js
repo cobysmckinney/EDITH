@@ -20,8 +20,8 @@ import {
 } from "../artifacts/store.js";
 import { recordDiagnostic } from "../diagnostics.js";
 
-export const CREATE_ARTIFACT_TOOL = "create_artifact";
-export const SHOW_ARTIFACT_TOOL = "show_artifact";
+const CREATE_ARTIFACT_TOOL = "create_artifact";
+const SHOW_ARTIFACT_TOOL = "show_artifact";
 
 const createDefinition = {
   type: "function",

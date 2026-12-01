@@ -185,6 +185,24 @@ test("extract_document reads the decks Wingman writes, with charts, tables, pict
   assert.ok(result.warnings.some((warning) => /Images omitted/.test(warning)));
 });
 
+// Every layout and chart type create_artifact offers reads back, so a deck it
+// writes is never one extract_document refuses.
+test("extract_document reads every layout and chart type create_artifact writes", async () => {
+  const { validateDeckSpec, writeDeck, CHART_TYPES } = await import("../src/artifacts/pptx-writer.js");
+  const deck = validateDeckSpec({ theme: { dark: true }, slides: [
+    { layout: "title", title: "Opening", subtitle: "Plan" },
+    { layout: "section", title: "Part one" },
+    { title: "Prose", text: "A paragraph of text." },
+    { title: "Side by side", columns: [{ heading: "Left", bullets: ["One"] }, { heading: "Right", text: "Two" }] },
+    ...CHART_TYPES.map((type) => ({ title: `Chart ${type}`, chart: { type, categories: ["A", "B"], series: [{ name: "S", values: [1, 2] }] } })),
+  ] });
+  const { bytes } = await writeDeck(deck, { title: "Every layout" });
+  const result = TOOL_REGISTRY.extract_document({ path: file("every-layout.pptx", bytes) });
+  assert.equal(result.error, undefined, JSON.stringify(result));
+  const texts = result.items.map((item) => item.text);
+  for (const expected of ["Opening", "Part one", "A paragraph of text.", "Left", "Two", ...CHART_TYPES.map((type) => `Chart ${type}`)]) assert.ok(texts.includes(expected), expected);
+});
+
 // Each slide is inflated and charged against the package limit once, so a
 // deck may hold as much XML as a document.
 test("a slide's XML counts once against the extraction limit", () => {

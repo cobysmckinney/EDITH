@@ -5,25 +5,20 @@
 // package reader's size limits. Formulas are not calculated; a formula cell
 // shows the result stored in the file.
 import { zipParts, parseXml } from "../ooxml-package.js";
-import { xmlTree, child, children, path, textOf, relationshipsOf } from "./xml-tree.js";
+import { xmlTree, child, children, path, textOf, relationshipsOf, integer } from "./xml-tree.js";
+import { OFFICE_THEME_COLORS } from "./office-colors.js";
+import { columnNumber } from "../cell-reference.js";
 import { BUILTIN_FORMATS, formatNumber, formatGeneral } from "./number-formats.js";
 
-export const MAX_PREVIEW_ROWS = 2_000;
-export const MAX_PREVIEW_COLUMNS = 100;
+const MAX_PREVIEW_ROWS = 2_000;
+const MAX_PREVIEW_COLUMNS = 100;
 const MAX_PREVIEW_SHEETS = 50;
 const MAX_CELL_CHARS = 2_000;
 const MAX_SHARED_STRINGS = 400_000;
 const THEME_ORDER = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"];
-const THEME_DEFAULT = ["FFFFFF", "000000", "E7E6E6", "44546A", "4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47", "0563C1", "954F72"];
+const THEME_DEFAULT = THEME_ORDER.map((name) => OFFICE_THEME_COLORS[name]);
 
 class Stop extends Error {}
-// "AB" is column 28.
-function columnNumber(letters) {
-  let column = 0;
-  for (const letter of letters.toUpperCase()) column = column * 26 + letter.charCodeAt(0) - 64;
-  return column;
-}
-const integer = (value, fallback = 0) => { const number = Number(value); return Number.isFinite(number) ? number : fallback; };
 
 function themeColors(zip, check) {
   const part = zip.names.find((name) => /^xl\/theme\/theme\d+\.xml$/.test(name));

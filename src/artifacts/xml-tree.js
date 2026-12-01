@@ -1,7 +1,7 @@
 // A small element tree over the bounded XML reader, for the artifact
 // previews. Elements are named by their local name; attributes without a
 // namespace by their name, and relationship attributes as "r:id", "r:embed".
-import { parseXml } from "../ooxml-package.js";
+import { parseXml, relationshipsPartOf, resolveRelationshipTarget } from "../ooxml-package.js";
 
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const MAX_NODES = 1_500_000;
@@ -28,6 +28,9 @@ export function xmlTree(xml, check = () => {}, format = "OOXML") {
   }, check, format);
   return root.children[0] ?? root;
 }
+
+// A number attribute's value, or `fallback` when it is missing or not a number.
+export const integer = (value, fallback = 0) => { const number = Number(value); return Number.isFinite(number) ? number : fallback; };
 
 export const child = (node, name) => node?.children.find((item) => item.name === name) ?? null;
 export const children = (node, name) => node?.children.filter((item) => item.name === name) ?? [];
@@ -57,26 +60,14 @@ export function textOf(node) {
 // A package part's relationships: Map(id -> { type, target, external }),
 // with `target` as a part name inside the package.
 export function relationshipsOf(zip, part, check, format = "OOXML") {
-  const at = part.lastIndexOf("/");
-  const name = `${part.slice(0, at + 1)}_rels/${part.slice(at + 1)}.rels`;
+  const name = relationshipsPartOf(part);
   const found = new Map();
   if (!zip.names.includes(name)) return found;
   for (const item of children(xmlTree(zip.read(name), check, format), "Relationship")) {
     const { Id: id, Type: type = "", Target: target = "", TargetMode: mode } = item.attrs;
     if (!id) continue;
     const external = mode === "External";
-    found.set(id, { type: type.slice(type.lastIndexOf("/") + 1), external, target: external ? "" : resolvePart(part, target) });
+    found.set(id, { type: type.slice(type.lastIndexOf("/") + 1), external, target: external ? "" : resolveRelationshipTarget(part, target) });
   }
   return found;
-}
-
-// "../media/image1.png" from "ppt/slides/slide1.xml" is "ppt/media/image1.png".
-export function resolvePart(source, target) {
-  if (target.startsWith("/")) return target.slice(1);
-  const segments = source.split("/").slice(0, -1);
-  for (const segment of target.split("/")) {
-    if (segment === "..") segments.pop();
-    else if (segment && segment !== ".") segments.push(segment);
-  }
-  return segments.join("/");
 }

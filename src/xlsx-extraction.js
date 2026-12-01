@@ -2,6 +2,7 @@
 // package (ZIP, XML, relationships, content types) is read by src/ooxml-package.js.
 import { zipParts, parseXml, readRelationships, readContentTypes, unreadParts, createWarnings, ExtractionLimit, grouped, firstFive,
   PACKAGE_RELATIONSHIPS_NS, RELATIONSHIPS_NS as R, MAX_ITEMS, MAX_ITEM_CHARS } from './ooxml-package.js';
+import { columnNumber, MAX_COLUMNS } from './cell-reference.js';
 const S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const M = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml';
 const W = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
@@ -95,8 +96,7 @@ function parseSheet(xml, name, index, shared, items, warnings, check) {
       if (!inData || parent !== 'row' || cell) fail();
       const address = attr(tag, 'r'), match = /^([A-Z]{1,3})([1-9][0-9]*)$/.exec(address ?? '');
       if (!match || Number(match[2]) !== row || seen.has(address)) fail();
-      let col = 0; for (const ch of match[1]) col = col * 26 + ch.charCodeAt(0) - 64;
-      if (col > 16384) fail(); seen.add(address);
+      if (columnNumber(match[1]) > MAX_COLUMNS) fail(); seen.add(address);
       cell = { sheet: name, sheet_index: index, address, row, column: match[1], type: attr(tag, 't') ?? 'n', value: null, formula: null, hasValue: false };
     }
     if (cell && (n === 'v' || n === 'f' || n === 't')) {
