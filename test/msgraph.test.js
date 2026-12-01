@@ -631,6 +631,29 @@ test("a saved USGov sign-in whose tenant is DoD moves before its next renewal, o
   assert.equal(identity.state.discovered.length, looked, "checked once per process");
 });
 
+test("moving a saved sign-in to its tenant's cloud never brings back one another process signed out", async () => {
+  const { session: first, identity, store } = sessionWith();
+  await first.signIn({ cloud: "USGov" });
+  identity.state.graphHost = "dod-graph.microsoft.us";
+  // Discovery waits until the user has signed out in another Wingman process.
+  let discovered;
+  const discovering = new Promise((resolve) => { discovered = resolve; });
+  let signedOut;
+  const fetch = async (url, init) => {
+    if (String(url).endsWith("/v2.0/.well-known/openid-configuration")) { discovered(); await new Promise((resolve) => { signedOut = resolve; }); }
+    return identity.fetch(url, init);
+  };
+  const { session } = sessionWith({ identity, store, fetch });
+  const pending = session.accessToken().catch(() => {});
+  await discovering;
+  store.replace(null);
+  signedOut();
+  await pending;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(store.saved, null, "the sign-in the user removed stays removed");
+  await assert.rejects(session.accessToken(), SignInRequired);
+});
+
 test("tenant discovery: only clouds that share a sign-in host, and never a shared endpoint", async () => {
   const { session, identity } = sessionWith();
   identity.state.graphHost = "graph.microsoft.com";
@@ -1198,6 +1221,26 @@ test("a rejected token is renewed once and the request resent; a second 401 is f
   assert.equal(stubborn.requests.length, 2);
   assert.equal(failed.status, 401);
   assert.equal(failed.not_executed, true);
+});
+
+test("a sign-in that changed while a request waited on a 401 is not sent the request", async () => {
+  // The renewal after the 401 found another account or cloud (signed in from
+  // Settings or another Wingman process meanwhile): its token never goes to
+  // the old cloud's host, and the request is not made as another account.
+  const ada = { username: "ada@contoso.example", objectId: "object-guid" };
+  const switching = (second) => ({ accessToken: async ({ force = false } = {}) =>
+    force ? second : { token: "token-1", cloud: clouds.cloudNamed("USGov"), permissions: [...clouds.DEFAULT_PERMISSIONS], account: ada } });
+  const otherCloud = { token: "token-2", cloud: clouds.cloudNamed("Global"), permissions: [...clouds.DEFAULT_PERMISSIONS], account: ada };
+  const otherAccount = { token: "token-2", cloud: clouds.cloudNamed("USGov"), permissions: [...clouds.DEFAULT_PERMISSIONS],
+    account: { username: "grace@contoso.example", objectId: "other-guid" } };
+  for (const second of [otherCloud, otherAccount]) {
+    const graph = fakeGraph(json({ error: { code: "InvalidAuthenticationToken", message: "expired" } }, 401), json({ id: "sent" }, 202));
+    const result = await sendGraphRequest({ method: "POST", path: "/me/sendMail", body: { message: {} } }, { session: switching(second), fetch: graph.fetch });
+    assert.equal(graph.requests.length, 1, "nothing is sent with the new sign-in's token");
+    assert.ok(graph.requests.every((request) => request.url.startsWith("https://graph.microsoft.us/")));
+    assert.equal(result.not_executed, true);
+    assert.match(result.error, /sign-in changed/);
+  }
 });
 
 test("no sign-in, or an expired one, says to sign in and sends nothing", async () => {

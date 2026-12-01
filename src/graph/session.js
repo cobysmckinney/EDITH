@@ -113,7 +113,9 @@ export function createGraphSession({
     checkedTenants.add(`${next.cloud}|${next.tenant}`);
     record = next;
     access = null;
-    save(next).catch(() => { /* corrected again by the next process that renews */ });
+    // Only over the store this process loaded: discovery took a network
+    // round trip, during which another process may have signed out.
+    save(next, { renewal: true }).catch(() => { /* corrected again by the next process that renews */ });
     return next;
   }
 
