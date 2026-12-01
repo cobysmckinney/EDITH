@@ -180,7 +180,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // Not a page of this browser: Electron's own handling stands.
     if (!tab || disposed) return;
     event.preventDefault();
-    recordDiagnostic("browser_certificate_request", { offered: list.length });
+    recordDiagnostic("browser_certificate_request", { count: list.length });
     if (tab.certificateRequests.length >= MAX_CERTIFICATE_REQUESTS) { callback(); return; }
     const offered = list.slice(0, MAX_CERTIFICATE_CHOICES);
     tab.certificateRequests.push({ id: `c${nextCertificateRequest++}`, site: certificateSite(url), list: offered, choices: certificateChoices(offered), callback });

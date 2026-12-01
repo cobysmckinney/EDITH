@@ -18,6 +18,7 @@ const {
   outputPreview, approvalView, liveLabel, RISK_CATEGORIES,
 } = await import("../src/desktop/renderer/chat-store.js");
 const { createDesktopUI } = await import("../src/desktop/ui.js");
+const { RISK_CATEGORIES: CLASSIFIER_RISK_CATEGORIES } = await import("../src/command-safety.js");
 const A = "chat-aaaaaaaaaaaa";
 const B = "chat-bbbbbbbbbbbb";
 const status = (chats, activeChatId = chats[0]?.id, extra = {}) => ({ type: "chats:status", chats, activeChatId, maxWorking: 4, working: 0, awaitingApproval: 0, ...extra });
@@ -216,7 +217,8 @@ test("risky approvals list each finding, hide the duplicated warning lines and d
   assert.match(view.title, /Risky/);
   const plain = approvalView({ id: 2, kind: "confirm", label: "read_file: a.md", title: "Allow this action?" });
   assert.deepEqual([plain.risky, plain.defaultAction, plain.details], [false, "approve", "read_file: a.md"]);
-  assert.equal(Object.keys(RISK_CATEGORIES).length, 10);
+  // The renderer names each of the classifier's categories in its own short words.
+  assert.deepEqual(Object.keys(RISK_CATEGORIES).sort(), Object.keys(CLASSIFIER_RISK_CATEGORIES).sort());
 });
 
 test("sidebar status, titles and relative times", () => {

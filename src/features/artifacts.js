@@ -138,7 +138,7 @@ export async function createArtifactTool(args = {}, context = {}) {
   catch (error) {
     if (context.signal?.aborted) throw error;
     if (error instanceof ArtifactRefusal) return refusal(error);
-    recordDiagnostic("artifact_create_failed", { kind: request.type, status: String(error.cause?.code ?? error.code ?? "error") });
+    recordDiagnostic("artifact_create_failed", { kind: request.type, outcome: String(error.cause?.code ?? error.code ?? "error") });
     return { error: error.message };
   }
   const record = registerArtifact(context.state, { kind: request.type, title: request.title, path: written.path, bytes: written.bytes });

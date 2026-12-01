@@ -2,8 +2,8 @@
 // diagnostics), kept apart from Electron so it can be tested directly. Every
 // write validates its input here; the renderer is never trusted.
 import { isRecord as record } from '../is-record.js';
-import { readdirSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { replaceStoreFile } from '../store-file.js';
 import { join } from 'node:path';
 import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
 import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, updateJob } from '../schedule.js';
@@ -119,10 +119,7 @@ function markResultsSeen(id) {
   const newest = runStarts(id).at(-1);
   if (!newest) return;
   const path = seenPath(id);
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  mkdirSync(join(SCHEDULE_RUNS_DIR, id), { recursive: true, mode: 0o700 });
-  try { writeFileSync(temporary, `${newest}\n`, { mode: 0o600, flag: 'wx' }); renameSync(temporary, path); }
-  finally { rmSync(temporary, { force: true }); }
+  replaceStoreFile(path, `${newest}\n`);
 }
 
 function taskRuns(id) {

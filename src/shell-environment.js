@@ -2,7 +2,11 @@
 // Wingman keeps its configuration in process.env (src/config.js), and that
 // includes the provider's API key. A command must not be able to print it,
 // so every process that runs model-written commands starts without it.
-const CREDENTIAL_NAMES = new Set(["API_KEY", "SEARCH_API_KEY"]);
+import { SETTINGS } from "./settings-registry.js";
+
+// Every setting that holds a secret (src/settings-registry.js), under each
+// name it can have in the environment.
+const CREDENTIAL_NAMES = new Set(SETTINGS.filter((entry) => entry.type === "secret").flatMap((entry) => [entry.key, entry.env].filter(Boolean)));
 
 // Windows environment names are case-insensitive, so `Api_Key` is removed too.
 export function shellEnvironment(extra = {}, env = process.env) {

@@ -1,10 +1,11 @@
 import {
   readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync,
-  lstatSync, chmodSync, openSync, closeSync, fsyncSync, renameSync,
+  lstatSync, chmodSync, openSync, closeSync, fsyncSync,
 } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { renameWithRetry } from "./store-file.js";
 import { Worker } from "node:worker_threads";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -282,7 +283,7 @@ function writtenMetadata(id, payload) {
 // Puts a completely written temporary file in place as the file of session id.
 function placeSession(id, temporary, payload, serial, metadata = writtenMetadata(id, payload)) {
   const file = sessionPath(id);
-  renameSync(temporary, file);
+  renameWithRetry(temporary, file);
   markPlaced(id, serial);
   // Persist the directory entry on POSIX. Windows directory fsync is not
   // supported by Node; power-loss durability there requires platform testing.

@@ -17,6 +17,14 @@ export function expandHome(value) {
   return value;
 }
 
+// The folder run_shell runs in for a cwd value: ~ expanded, a relative folder
+// taken from base. Not checked: resolveShellCwd (src/shell.js) refuses one
+// that is missing, and the approval check (src/approvals.js) only compares it.
+export function shellFolder(value, base = workspaceDirectory()) {
+  const target = expandHome(value);
+  return isAbsolute(target) ? target : _resolve(base, target);
+}
+
 export function resolveAbsPath(pathStr) {
   const expanded = expandHome(String(pathStr));
   return isAbsolute(expanded) ? expanded : _resolve(workspaceDirectory(), expanded);

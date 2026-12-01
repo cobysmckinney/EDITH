@@ -159,6 +159,31 @@ test("replaceStoreFile writes private files and replaces the old content whole",
   assert.deepEqual(leftovers(), []);
 });
 
+test("replaceStoreFile flushes the new content to disk before it renames it into place (#506)", () => {
+  const target = join(CONFIG_DIR, "flushed.json");
+  const steps = [];
+  const realFsync = fs.fsyncSync;
+  const fsynced = mock.method(fs, "fsyncSync", (fd) => { steps.push("fsync"); return realFsync(fd); });
+  syncBuiltinESMExports();
+  try {
+    withRename((real, ...args) => { steps.push("rename"); return real(...args); }, () => replaceStoreFile(target, "flushed\n"));
+  } finally { fsynced.mock.restore(); syncBuiltinESMExports(); }
+  assert.deepEqual(steps, ["fsync", "rename"]);
+  assert.equal(readFileSync(target, "utf8"), "flushed\n");
+});
+
+test("replaceStoreFile retries a rename Windows briefly refuses and takes the file's mode", () => {
+  const target = join(CONFIG_DIR, "shared", "entry.desktop");
+  let refusals = 0;
+  withRename((real, ...args) => {
+    if (refusals++ < 2) throw busy("EBUSY");
+    return real(...args);
+  }, () => replaceStoreFile(target, "[Desktop Entry]\n", { mode: 0o644 }));
+  assert.equal(readFileSync(target, "utf8"), "[Desktop Entry]\n");
+  if (process.platform !== "win32") assert.equal(fs.statSync(target).mode & 0o777, 0o644 & ~process.umask());
+  assert.deepEqual(leftovers(), []);
+});
+
 test("replaceJsonStoreFile (hosts, health, change records, approvals) leaves nothing behind when the rename fails", async () => {
   const { replaceJsonStoreFile } = await import("../src/store-file.js");
   const target = join(CONFIG_DIR, "state.json");
