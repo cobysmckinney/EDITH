@@ -1,13 +1,20 @@
 name: Publish
 
+# The fallback for the release server (scripts/release-server/wingman-release),
+# which normally publishes releases, runs the nightly beta and creates the
+# tags. This workflow runs only by hand, so it never publishes a release the
+# server already published (tags the server creates do not start it).
 # Publishes signed releases to https://agent.ascii.computer/content/
 # (scripts/release-ftp.js) and records each one as a GitHub release.
-#   stable: push a tag v<version> (it must match package.json's version and
-#           be on master; it is published from the desktop with --sign and
-#           the tag then only records it).
-#   beta:   cut nightly from next at midnight Pacific, when next has
-#           changed since the last release. A pushed nightly-* tag, or running
-#           this workflow by hand, publishes beta too.
+#   gh workflow run publish.yml                 beta: cut nightly-YYYYMMDD from
+#                                               next, unless either channel
+#                                               already serves that commit
+#   gh workflow run publish.yml -f tag=v6.2.0   stable: an existing tag v<version>
+#                                               on master, matching package.json.
+#                                               It is published with --sign where
+#                                               the signing tools are, and the run
+#                                               then only records it.
+#   gh workflow run publish.yml -f tag=nightly-20261201   beta: an existing tag
 # Secrets live in the "release" environment: EDITH_RELEASE_KEY_PEM (the
 # Ed25519 private key), EDITH_FTP_PASSWORD; variable EDITH_FTP_USER.
 # Releases are built on Windows, so the dependencies archive in the manifest
@@ -19,12 +26,12 @@ name: Publish
 # GitHub release is recorded only when both succeed. A failed check does not
 # take the uploaded manifest back: it is live, and the fix is a new release.
 on:
-  push:
-    tags: ['v*', 'nightly-*']
-  schedule:
-    - cron: '0 0 * * *'
-      timezone: America/Los_Angeles
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'An existing v<version> (stable) or nightly-* (beta) tag; empty cuts a nightly from next'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -49,7 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'push' && github.sha || 'next' }}
+          ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || 'next' }}
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
@@ -57,8 +64,9 @@ jobs:
       - id: plan
         name: Pick the commit, tag and channel
         env:
-          EVENT: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
+          # A tag given by hand is planned as release-plan.js plans a pushed tag.
+          EVENT: ${{ inputs.tag != '' && 'push' || 'workflow_dispatch' }}
+          REF_NAME: ${{ inputs.tag }}
           CONTENT_URL: https://agent.ascii.computer/content/
         run: SHA=$(git rev-parse HEAD) node scripts/release-plan.js
 

@@ -133,6 +133,14 @@ the release file names. Everything people read says Wingman.
   src/update/release-key.js and every downloaded
   file's SHA-256 from that signed manifest. The private release key never
   enters the repository.
+  Releases are published by the release server's `wingman-release`
+  (scripts/release-server/): one command tests, signs, uploads, checks the
+  live release, deploys the site and records the GitHub release, plus a
+  nightly beta timer (from `next`). Stable's PowerShell scripts must be
+  signed (`--sign`), which the release server cannot do: stable is uploaded
+  from the Windows computer with the signing tools, and `wingman-release
+  stable` then deploys the site and records it. The Publish workflow is a
+  manual fallback only.
 - Updates install side by side under <install>/versions (src/update/versions.js);
   never modify files a running Wingman uses. Chats still working when the window
   closes finish in that process (src/desktop/background.js) and reopen in the

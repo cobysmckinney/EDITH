@@ -1,0 +1,18 @@
+#!/bin/sh
+# The only command the release server's SSH key may run on the web host
+# (its authorized_keys entry: command="/usr/local/sbin/wingman-site-deploy-command").
+# It deploys the website from one commit of master, or reports what is deployed.
+#   ssh <web host> <40-hex commit>   sudo edith-site-update <commit>
+#   ssh <web host> check             print the deployed commit
+set -eu
+request=${SSH_ORIGINAL_COMMAND:-}
+case $request in
+  check)
+    printf '  site deployed from %s\n' "$(cat /var/lib/edith-site/deployed-commit 2>/dev/null || echo nothing)"
+    sudo -n -l /usr/local/sbin/edith-site-update >/dev/null || { echo "  this account cannot run edith-site-update" >&2; exit 1; } ;;
+  *)
+    # Exactly 40 lowercase hex digits: anything else (a newline included) is refused.
+    case $request in *[!0-9a-f]*) request= ;; esac
+    [ ${#request} -eq 40 ] || { echo "refused: expected a full commit id or check" >&2; exit 1; }
+    exec sudo -n /usr/local/sbin/edith-site-update "$request" ;;
+esac

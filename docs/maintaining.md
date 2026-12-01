@@ -38,7 +38,7 @@ The manual is `README.md` and `docs/*.md`. The desktop Help page and the termina
 
 ## Releases
 
-Releases are distributed from https://agent.ascii.computer/content/, one tree for both channels; [site/README.md](../site/README.md) covers the host, the installers and publishing from GitHub Actions.
+Releases are distributed from https://agent.ascii.computer/content/, one tree for both channels. This section covers how a release is built. Releases are published by the release server's `wingman-release` command (`scripts/release-server/`). For the step-by-step deploy (the host, the release server, the GitHub Actions and by-hand fallbacks, checking a release, and deploying the site), see [site/README.md](../site/README.md#publishing-a-release).
 
 ### Branches
 
@@ -57,10 +57,10 @@ Move `package.json` and `package-lock.json` together: `npm version --no-git-tag-
 ### Publishing
 
 ```
-npm run release:ftp [-- --channel stable|beta] [-- --upload ftp://agent.ascii.computer:2121/content/]
+npm run release:ftp [-- --channel stable|beta] [-- --platform win32-x64] [-- --upload ftp://agent.ascii.computer:2121/content/]
 ```
 
-builds `release/ftp/edith/` from the last commit (see [Code signing](#code-signing) for `--sign` and `--no-sign`). `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD` set) sends, over FTPS only (`curl --ssl-reqd`), only the files the published manifests do not already list, manifests last. It refuses to sign with a key the app does not trust. Publish at least every 180 days: installed copies refuse an expired manifest.
+builds `release/ftp/edith/` from the last commit (see [Code signing](#code-signing) for `--sign` and `--no-sign`). `--platform win32-x64[,linux-x64,...]` chooses the prebuilt dependency sets the manifest carries (default: this computer's); another platform's is installed with `npm ci --os --cpu`, which works because every native dependency is a prebuilt package for each platform. The release server passes `win32-x64`. `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD` set) sends, over FTPS only (`curl --ssl-reqd`), only the files the published manifests do not already list, manifests last. It refuses to sign with a key the app does not trust. Publish at least every 180 days: installed copies refuse an expired manifest.
 
 The release tree (`/content/`) is content-addressed and shared by both channels:
 
@@ -88,7 +88,7 @@ A release is every tracked file except those `.gitattributes` marks `export-igno
 
 The release's PowerShell scripts (`.ps1`, `.psm1`, `.psd1`) are Authenticode-signed with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/quickstart) before the release names its files by content, so the manifest's SHA-256 covers the signed bytes and the scripts run where policy allows only signed scripts. Git keeps them unsigned. `scripts/code-signing.js` runs SignTool with Microsoft's signing dlib, which signs in as the Azure CLI's `az login` (or a service principal through `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET`). Each signature is checked with `signtool verify /pa` and must only append to the script. Signed copies are cached in `release/cache/signed` by the unsigned content's SHA-256, so an unchanged script keeps its object name across releases.
 
-`--sign` makes signing required, `--no-sign` skips it; with neither, the scripts are signed when the tools are present and the run prints a warning when they are not (as on CI, which has no signing identity yet). The tools live outside the repository in `EDITH_SIGNING_DIR` (default `%LOCALAPPDATA%\ArtifactSigning`), with no administrator rights needed:
+`--sign` makes signing required, `--no-sign` skips it; with neither, the scripts are signed when the tools are present and the run prints a warning when they are not (as on CI and the release server, which have no signing identity yet: both pass `--sign` for stable, so neither builds one, and beta ships unsigned). The tools live outside the repository in `EDITH_SIGNING_DIR` (default `%LOCALAPPDATA%\ArtifactSigning`), with no administrator rights needed:
 
 ```
 metadata.json                                 {"Endpoint": "https://<region>.codesigning.azure.net",

@@ -11,21 +11,23 @@ host:
 | `/install.mjs` | the bootstrap that verifies a release and runs its own installer | `site/public/` |
 | `/content/` | the release tree the installers and the app update from | `npm run release:ftp` |
 
+Deploying the site and publishing a release are separate steps: see
+[Deploying the site](#deploying-the-site) and
+[Publishing a release](#publishing-a-release).
+
 `/content/` is one content-addressed tree for both channels; its layout, the
 release key and the release script are in
 [docs/maintaining.md](../docs/maintaining.md#releases). The app's default
 update address is `https://agent.ascii.computer/content/`
 (`src/update/updater.js`); `EDITH_UPDATE_URL` still overrides it.
 
-## Deploying
+## The page
 
-Copy `site/public/` to the web root and keep `content/` beside it (it is not
-in the repository; the release script fills it). The site is static: no
-server code, no third-party requests. The page itself is about 10 KB
-compressed (HTML, CSS, script and the logo); the demo frame loads lazily and
-is about 170 KB compressed, most of it the app's own renderer. A changed
-`install.mjs` has its own rule for when it may go live: see
-[The installers](#the-installers).
+The site is static: no server code, no third-party requests. The page itself
+is about 10 KB compressed (HTML, CSS, script and the logo); the demo frame
+loads lazily and is about 170 KB compressed, most of it the app's own
+renderer. A changed `install.mjs` has its own rule for when it may go live:
+see [The installers](#the-installers).
 
 The page uses the Wingman brand: solid white (black on a dark system), near-
 black (near-white) text, hairline rules and the system UI typeface, with no
@@ -34,13 +36,33 @@ the install command; buttons are solid ink. The colours are the custom
 properties at the top of `styles.css`. The logo is `favicon.svg`, the
 small-size variant of `src/desktop/icons/wingman.svg`.
 
-A Caddy configuration with the headers the pages expect:
+## The host
+
+One Linux host serves the site and the release tree and takes release
+uploads. Its configuration lives on the host, not in this repository. This
+section describes what the repository depends on.
+
+| Part | On the host | Written by |
+| --- | --- | --- |
+| Web server | Caddy, `/etc/caddy/Caddyfile`; HTTPS with a Let's Encrypt certificate Caddy renews | (host setup) |
+| `/` and everything but `/content/` | `/srv/agent`, a copy of `site/public/` | `sudo edith-site-update` only |
+| `/content/` | `/srv/release/content` | the release script over FTPS only (plus the one-time files below) |
+| Upload server | vsftpd on port 2121, passive ports 21000-21010; explicit FTPS only | (host setup) |
+| Upload account | `edith-release`: no shell, chrooted to `/srv/release`, can write only in `content/` | (host setup) |
+
+The public name accepts HTTP(S) and FTPS only (ports 80, 443, 2121 and
+21000-21010) over IPv4. SSH to the host works only from the owner's own
+network or VPN. vsftpd uses Caddy's certificate: a timer
+(`vsftpd-cert-sync`, every 15 minutes) copies it over and restarts vsftpd
+when the certificate or the public address changes, since passive replies
+name the public address.
+
+The web site and the release tree are separate folders, so a site deploy can
+never touch a release and an upload can never touch the site. The Caddyfile:
 
 ```caddyfile
 agent.ascii.computer {
-	root * /srv/agent
 	encode zstd gzip
-	file_server
 
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -59,47 +81,192 @@ agent.ascii.computer {
 	# Show the scripts as text when opened in a browser.
 	@scripts path /install.sh /install.ps1
 	header @scripts Content-Type "text/plain; charset=utf-8"
+
+	handle /content/* {
+		root * /srv/release
+		file_server
+	}
+	handle {
+		root * /srv/agent
+		file_server
+	}
 }
 ```
 
+If you change the headers here, change them on the host too, and the other
+way round.
+
+## Deploying the site
+
+The site follows `master`: a release the release server publishes from
+master's own commit deploys the site from it too (below). To deploy the site
+without a release, for example after a change to the landing page, run this
+on the release server:
+
+```
+sudo wingman-release site            # master
+sudo wingman-release site <commit>   # a commit of master instead
+```
+
+Either way the web host runs `edith-site-update`. It fetches the commit from
+GitHub with a read-only deploy key and copies `site/public/` to `/srv/agent`
+byte for byte. Files the site no longer has are deleted. It never touches
+`/content/`. The deployed commit is in `/var/lib/edith-site/deployed-commit`.
+From a shell on the web host, `sudo edith-site-update [ref]` does the same.
+
+The release server's SSH key on the web host (the `edith` account) is
+limited to `/usr/local/sbin/wingman-site-deploy-command`
+(`scripts/release-server/site-deploy-command`). That command accepts only a
+full commit id, or `check`, which prints the deployed commit.
+
 ## Setting up /content/
 
-`/content/` is a new, separate release tree; the old ftp.ascii.computer/pub/edith
-address is not used or redirected (copies installed from it are reinstalled
-once with the one-line command).
+The host already has these. You need these steps only for a new or rebuilt
+host. The release script never uploads these files. Put them in place over FTPS
+as `edith-release`, or on the host owned by `edith-release`.
 
-1. Put the pinned desktop runtime where `src/desktop/electron-runtime.json`'s `url`
+1. The pinned desktop runtime, where `src/desktop/electron-runtime.json`'s `url`
    says (`content/electron/signed-<sha256, 12>/electron-v44.4.5-win32-x64.zip`): Electron's
    official archive (the manifest's `source`) with its unsigned programs and libraries
    signed. `node scripts/sign-electron.js --upload <upload address of content/>` builds
-   and uploads it (see docs/maintaining.md, "Signed desktop runtime"). The release
-   script does not upload it.
-2. Publish a release into it: `npm run release:ftp -- --upload <upload address of content/>`
-   (`--upload ftp://agent.ascii.computer:2121/content/`, account
-   `edith-release`; curl uploads over explicit FTPS only, `--ssl-reqd`). It writes `channels/stable.json`,
-   which the installers need: until a channel manifest is published,
-   `install.ps1` and `install.sh` stop with "No Wingman release has been published".
+   and uploads it (see docs/maintaining.md, "Signed desktop runtime"). When that
+   file pins a new Electron, upload the new archive before you publish the
+   release that needs it: the release script checks it is there.
+2. The dictation model, at `content/models/parakeet-unified-en-0.6b-int8/`: the four
+   files named in `src/dictation/parakeet-model.json`, taken from its `source`
+   archive. Check each file's size and SHA-256 against that manifest.
+3. A first stable release (next section). Until `channels/stable.json` exists,
+   `install.ps1` and `install.sh` stop with "No Wingman release has been
+   published".
 
-## Publishing from GitHub Actions
+## Publishing a release
 
-`.github/workflows/publish.yml` runs the release script on a Windows runner,
-after `npm test`, and records each release as a GitHub release:
+A release is the signed upload of one commit to one channel (the branches
+are in [docs/maintaining.md](../docs/maintaining.md#branches)):
 
-- **stable**: push a tag `v<version>` matching package.json's version, on
-  master (`git tag v5.3.0 && git push origin v5.3.0`). The runner cannot
-  sign the PowerShell scripts, so stable is published from the desktop with
-  `--sign` first; the tag then only records the release, because the run
-  sees `channels/stable.json` already names its commit.
-- **beta (nightly)**: every night at 00:00 Pacific it cuts `nightly-YYYYMMDD`
-  from `next`, unless either channel already serves that commit. Running the
-  workflow by hand (`gh workflow run publish.yml`) cuts one now; pushing a
-  `nightly-*` tag (on `next` or `master`) publishes that commit to beta.
+- **stable**: what installers and the app get by default, from `master`.
+  Merge `next` into `master` and set the version first
+  (`npm version --no-git-tag-version <x.y.z>`, committed and merged). Its
+  PowerShell scripts are Authenticode-signed (`--sign`), which only a
+  Windows computer with the signing tools can do (see
+  [Code signing](../docs/maintaining.md#code-signing)).
+- **beta**: nightly builds of `next`, for copies set to the beta channel
+  (`EDITH_CHANNEL=beta`, or Settings, Updates). A fix made on `master` can be
+  published to beta too.
+
+The upload always goes to `ftp://agent.ascii.computer:2121/content/` as
+`edith-release`, and it always comes from `npm run release:ftp`. Never copy files
+into `/srv/release/content` by hand, and never edit a manifest there. The
+script sends only files the server does not have yet, and it sends the
+manifests last, so a client never sees a manifest whose files are missing. A
+manifest that is live stays live: a bad release is fixed with a new one.
+
+The release server publishes the nightly beta, deploys the site and records
+every release. It has no signing tools, so the stable upload itself is made
+on the Windows computer that has them ([Publishing by hand](#publishing-by-hand));
+the release server does the rest. GitHub Actions is a fallback.
+
+### The release server
+
+A small Debian container on the home network, `release.home.arpa`. It cannot
+be reached from the internet, and it is the only computer besides GitHub
+that holds the release key. Its command is `wingman-release`
+(`scripts/release-server/`). Run it with sudo in a shell on that server:
+
+| Command | What it does |
+| --- | --- |
+| `sudo wingman-release stable` | Releases master as stable. When stable already serves master's commit (uploaded with `--sign` from the desktop), it deploys the website, checks the install and records the release. Otherwise it builds with `--sign`, which this server refuses before the tests because it cannot sign. It refuses if package.json's version is already released from another commit. |
+| `sudo wingman-release beta [commit]` | Publishes next, or another commit of next or master, to beta |
+| `sudo wingman-release site [commit]` | Deploys the website only |
+| `sudo wingman-release status` | Shows what each channel serves, the last runs and the next nightly |
+| `sudo wingman-release check` | Tests the key, the upload account, GitHub and the web host; publishes nothing |
+
+The **nightly beta** is a systemd timer (`wingman-release-nightly.timer`,
+00:00 Pacific). It runs `wingman-release nightly`, which publishes `next` to
+beta unless its commit already has a `v*` or `nightly-*` tag or either
+channel already serves it.
+
+A stable release, start to finish:
+
+1. Merge `next` into `master` with the version set
+   (`npm version --no-git-tag-version 6.2.0`).
+2. On the Windows computer with the signing tools, upload it with `--sign`
+   ([Publishing by hand](#publishing-by-hand)).
+3. On the release server: `sudo wingman-release stable`. It sees that stable
+   serves master's commit, so it builds nothing: it deploys the website,
+   installs the release from the live server and records `v<version>`.
+
+For each release it builds, the command:
+
+1. fetches master and next, and for stable checks that `v<version>` is not taken;
+2. runs `npm ci` (without install scripts) and `npm test`;
+3. builds, signs and uploads with `scripts/release-ftp.js --platform win32-x64`
+   (and `--sign` for stable; beta ships its PowerShell scripts unsigned here).
+   The Windows dependencies are installed with `npm ci --os=win32 --cpu=x64`:
+   every native dependency is a prebuilt package for each platform, so the
+   set matches a Windows build file for file. The `.bin` command shims are
+   left out; Wingman runs none of them;
+4. checks that `channels/<channel>.json` on the live server names the commit;
+5. deploys the website when the commit is master's own (a beta of `next`
+   leaves the site alone);
+6. installs the release from the live server with `install.mjs` and starts it
+   with `scripts/verify-install.js`. This checks Linux and the `npm ci` path;
+   it does not start the Windows desktop runtime;
+7. creates the tag (`v<version>`, or `nightly-YYYYMMDD`) and the GitHub
+   release with generated notes.
+
+Only one run happens at a time. A step that fails stops the run, and the
+command exits with an error. Each run is logged to
+`/var/lib/wingman-release/logs/` (kept 60 days), and `status` lists the
+recent ones. If the run stops after the upload, the release is already live:
+fix the problem and publish again. The command publishes each version to
+stable only once, but if it stopped before recording the release, running
+`stable` again picks up where it left off.
+
+**Settings and secrets** are in `/etc/wingman-release/`, readable by root and
+the `wingman` service account only:
+
+| File | What | When it changes |
+| --- | --- | --- |
+| `config` | `SITE_HOST`, `PLATFORMS` (default `win32-x64`; add `linux-x64`, `darwin-arm64` to prebuild those too) | rarely |
+| `release-key.pem` | the release key (`EDITH_RELEASE_KEY_PEM` in GitHub) | only with a new key in `src/update/release-key.js` |
+| `ftp-password` | the `edith-release` upload password | whenever it changes on the web host (update GitHub's `EDITH_FTP_PASSWORD` too) |
+| `github-token` | fine-grained token: this repository only, Contents read/write | before it expires (`check` reports a token that no longer works) |
+| `site-key` | SSH key for the web host's deploy command | never |
+
+To set up a new server, copy `scripts/release-server/` onto a Debian 13
+container and run `sudo ./setup.sh`. It installs Node.js 22 and the GitHub
+CLI, creates the `wingman` service account, installs the command and enables
+the timer. Then add the files above, add `site-key.pub` to the web host (the
+`authorized_keys` line is in `site-deploy-command`), and run
+`sudo wingman-release check`. Run `setup.sh` again after changing anything in
+`scripts/release-server/`; it updates the command and the timer and leaves
+the secrets alone.
+
+### Publishing from GitHub Actions
+
+`.github/workflows/publish.yml` is the fallback for when the release server is
+down. It runs only by hand, so it never publishes again what the release
+server already published; tags the server creates do not start it. It runs
+the release script on a Windows runner after `npm test`, and records the
+release on GitHub:
+
+- **beta**: `gh workflow run publish.yml` cuts `nightly-YYYYMMDD` from
+  `next`, unless either channel already serves that commit.
+  `-f tag=nightly-YYYYMMDD` publishes an existing tag on `next` or `master`.
+- **stable**: tag the version bump on master and push the tag
+  (`git tag v6.2.0 && git push origin v6.2.0`). Then run
+  `gh workflow run publish.yml -f tag=v6.2.0`. A tag that is not on master,
+  or that does not match the version, fails the run. The runner cannot sign
+  the PowerShell scripts, so stable is uploaded from the desktop with
+  `--sign` first; the run then only records the release, because it sees
+  `channels/stable.json` already names the commit.
 
 The Plan job (`scripts/release-plan.js`) makes these decisions from the
 live manifests, not from git tags alone, and warns when a channel's
 manifest expires within 30 days.
 
-The tag and GitHub release are created only after the upload succeeds,
+The GitHub release is created only after the upload succeeds,
 `channels/<channel>.json` names the new commit, and the release has been
 installed from the live server and started:
 
@@ -110,17 +277,61 @@ installed from the live server and started:
 - on a Linux runner the same way without the desktop runtime, which exercises
   the `npm ci` path that macOS and Linux installs take.
 
-The run log shows the installed version and commit on both. A failed check
-fails the run and records no GitHub release, but it does not take the
-uploaded manifest back: that release is live, and the fix is a new one. The
-Windows check also compares `/install.mjs`, `/install.ps1` and `/install.sh`
-on the site with the released commit and warns when the site, which is
-deployed by hand, is behind.
+A failed check fails the run and records no GitHub release, but it does not
+take the uploaded manifest back. The workflow does not deploy the site: run
+`sudo wingman-release site` afterwards if the installers changed (the
+Windows check warns when they differ).
 
-Secrets are in the repository's
-`release` environment (deployable from master, next and `v*`/`nightly-*` tags only):
-`EDITH_RELEASE_KEY_PEM`, `EDITH_FTP_PASSWORD`, and the variable
-`EDITH_FTP_USER`.
+Secrets are in the repository's `release` environment (deployable from
+master, next and `v*`/`nightly-*` tags only): `EDITH_RELEASE_KEY_PEM`,
+`EDITH_FTP_PASSWORD`, and the variable `EDITH_FTP_USER` (`edith-release`).
+A run that fails within seconds with no steps run usually means GitHub would
+not start a job (for example, an account billing problem).
+
+### Publishing by hand
+
+A stable release is uploaded this way, from the Windows computer that has
+the signing tools; publish a beta from your own computer only when neither
+of the others can. You need:
+
+- Node.js 22.13+, git and curl. On Windows the dependencies are built for
+  Windows by default. Elsewhere, pass `--platform win32-x64` so Windows
+  installs get prebuilt dependencies;
+- for stable, the signing tools (see
+  [Code signing](../docs/maintaining.md#code-signing)): `--sign` stops the
+  run when the PowerShell scripts cannot be signed;
+- the release key at `~/.edith-release/edith-release-key.pem`, or its path in
+  `EDITH_RELEASE_KEY` (see [the release key](../docs/maintaining.md#the-release-key)).
+  The script refuses a key that `src/update/release-key.js` does not list;
+- the upload password (`/etc/wingman-release/ftp-password` on the release
+  server).
+
+Then, in a clean checkout of the commit to release:
+
+```powershell
+git checkout master; git pull; git status        # nothing uncommitted
+npm ci; npm test
+$env:EDITH_FTP_USER = "edith-release"
+$env:EDITH_FTP_PASSWORD = "<upload password>"
+npm run release:ftp -- --channel stable --sign --platform win32-x64 --upload ftp://agent.ascii.computer:2121/content/
+Remove-Item Env:EDITH_FTP_PASSWORD
+```
+
+Use `--channel beta` (from `next`, without `--sign`) for a beta. Without `--upload` it only builds and signs
+into `release/ftp/edith/` and lists what it would send, which is a safe
+rehearsal. Then check the release:
+
+```powershell
+curl.exe -fsS https://agent.ascii.computer/content/channels/stable.json | node -p "JSON.parse(require('fs').readFileSync(0)).commit"
+git rev-parse --short=12 HEAD                    # must match
+node site/public/install.mjs --dir $env:TEMP\edith-verify --channel stable --base https://agent.ascii.computer/content/
+node scripts/verify-install.js --dir $env:TEMP\edith-verify --commit (git rev-parse --short=12 HEAD) --desktop --site https://agent.ascii.computer/
+```
+
+Last, on the release server, `sudo wingman-release stable` deploys the site
+and records the release with its tag. Without the release server: `git tag
+v<version>`, `git push origin v<version>`, and deploy the site if the
+installers changed.
 
 ## The installers
 
