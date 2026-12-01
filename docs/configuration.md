@@ -18,7 +18,7 @@ These are read from the environment only:
 | `EDITH_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
 | `EDITH_CUA_FOREGROUND` | `1` turns foreground control of the computer tool on at startup. |
 | `EDITH_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
-| `EDITH_UPDATE_URL` | Another update server (https://, http:// or ftp://). |
+| `EDITH_UPDATE_URL` | Another update server (https:// or http://). |
 | `EDITH_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
 | `EDITH_INSTALL_DIR`, `EDITH_BIN_DIR` | Where the website installer puts Wingman, and (macOS, Linux) the `edith` command. |
 | `NO_COLOR` | No colors in the terminal and the installers. |

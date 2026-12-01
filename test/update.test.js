@@ -1,79 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import net from "node:net";
 import http from "node:http";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { ftpDownloadBuffer, passivePort } from "../src/update/ftp.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { generateReleaseKeyPair, signRelease, verifyRelease } from "../src/update/signing.js";
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
-import { currentRelease, isNewer, parseChannelManifest, parseManifest, safeReleasePath, sameCommit } from "../src/update/release.js";
+import { currentRelease, isNewer, parseChannelManifest, safeReleasePath, sameCommit } from "../src/update/release.js";
 import { activateVersion, channelManifest, checkChannel, downloadRelease, installBlocker, lockFingerprint, pruneVersions, removeTree, selectChannel, stageVersion } from "../src/update/updater.js";
 import { activeVersionEntry, channelCommit, installRoot, lockStaging, readActive, registerRunningVersion, registerThisRelease, releaseCommitOf, runningCommits, versionPath, writeActive } from "../src/update/versions.js";
 import { createUpdateController } from "../src/desktop/updates.js";
-
-// A small anonymous FTP server: files maps paths to Buffers.
-async function fakeFtp(files, { epsv = true } = {}) {
-  const commands = [];
-  const server = net.createServer((control) => {
-    let dataServer = null, dataSocket = null;
-    const reply = (text) => control.write(`${text}\r\n`);
-    const openData = () => new Promise((resolve) => {
-      // The client resets the data connection when it stops a download early.
-      dataServer = net.createServer((socket) => { socket.on("error", () => {}); dataSocket = socket; });
-      dataServer.listen(0, "127.0.0.1", () => resolve(dataServer.address().port));
-    });
-    control.write("220-Welcome to the fixture\r\n220 ready\r\n");
-    let buffer = "";
-    control.on("data", async (chunk) => {
-      buffer += chunk;
-      for (let end = buffer.indexOf("\r\n"); end >= 0; end = buffer.indexOf("\r\n")) {
-        const line = buffer.slice(0, end); buffer = buffer.slice(end + 2);
-        const [verb, ...rest] = line.split(" ");
-        commands.push(verb);
-        if (verb === "USER") reply("331 Password please");
-        else if (verb === "PASS") reply("230 Logged in");
-        else if (verb === "TYPE") reply("200 Binary");
-        else if (verb === "EPSV") epsv ? reply(`229 Entering Extended Passive Mode (|||${await openData()}|)`) : reply("500 Unknown");
-        else if (verb === "PASV") { const port = await openData(); reply(`227 Entering Passive Mode (10,0,0,9,${port >> 8},${port & 255})`); }
-        else if (verb === "RETR") {
-          const content = files[rest.join(" ")];
-          if (!content) { reply("550 Failed to open file."); dataServer?.close(); continue; }
-          reply("150 Here it comes");
-          while (!dataSocket) await new Promise((resolve) => setTimeout(resolve, 5));
-          dataSocket.end(content, () => { reply("226 Done"); dataServer.close(); dataSocket = null; });
-        } else if (verb === "QUIT") { reply("221 Bye"); control.end(); }
-      }
-    });
-    control.on("error", () => {});
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { url: `ftp://127.0.0.1:${server.address().port}`, commands, close: () => server.close() };
-}
-
-test("the FTP client downloads in binary, falls back to PASV on the control host, and enforces limits", async () => {
-  const payload = Buffer.from(Array.from({ length: 70_000 }, (_, index) => index % 256));
-  const server = await fakeFtp({ "/pub/file.bin": payload, "/pub/small.txt": Buffer.from("hello") }, { epsv: false });
-  try {
-    assert.deepEqual(await ftpDownloadBuffer(`${server.url}/pub/file.bin`), payload);
-    assert.ok(server.commands.includes("PASV"), "EPSV refused, so PASV was used (its 10.0.0.9 address is ignored)");
-    await assert.rejects(ftpDownloadBuffer(`${server.url}/pub/file.bin`, { maxBytes: 1000 }), /larger than expected/);
-    await assert.rejects(ftpDownloadBuffer(`${server.url}/pub/missing.txt`), /550 Failed to open file/);
-    await assert.rejects(ftpDownloadBuffer("http://example.invalid/x"), /ftp:\/\//);
-  } finally { server.close(); }
-  // A closed port reads as an unreachable server, not a raw socket error.
-  const closed = net.createServer();
-  await new Promise((resolve) => closed.listen(0, "127.0.0.1", resolve));
-  const port = closed.address().port;
-  await new Promise((resolve) => closed.close(resolve));
-  await assert.rejects(ftpDownloadBuffer(`ftp://127.0.0.1:${port}/x`), /Could not reach the update server 127\.0\.0\.1: it refused the connection/);
-  assert.equal(passivePort({ code: 229, text: "Entering Extended Passive Mode (|||21001|)" }), 21001);
-  assert.equal(passivePort({ code: 227, text: "Entering Passive Mode (1,2,3,4,82,9)" }), 82 * 256 + 9);
-});
 
 test("HTTP downloads stream with limits, report missing files, and never downgrade HTTPS", async (t) => {
   const payload = Buffer.alloc(200_000, 7);
@@ -91,7 +30,8 @@ test("HTTP downloads stream with limits, report missing files, and never downgra
   await assert.rejects(downloadBuffer(`${base}/missing`), (error) => error.notFound === true);
   const downgrade = async () => new Response(null, { status: 302, headers: { location: "http://evil.invalid/latest.json" } });
   await assert.rejects(downloadBuffer("https://ftp.example/latest.json", { fetchImpl: downgrade }), /insecure address/);
-  await assert.rejects(downloadBuffer("file:///etc/passwd"), /https:\/\/, http:\/\/ or ftp:\/\//);
+  await assert.rejects(downloadBuffer("file:///etc/passwd"), /https:\/\/ or http:\/\//);
+  await assert.rejects(downloadBuffer("ftp://127.0.0.1/channels/stable.json"), /https:\/\/ or http:\/\//, "FTP is not an update transport");
   // A stale kept-alive connection is retried once on a fresh one.
   let attempts = 0;
   const stale = async () => {
@@ -104,8 +44,9 @@ test("HTTP downloads stream with limits, report missing files, and never downgra
 
 const keys = generateReleaseKeyPair();
 const stamp = { version: "4.3.0", commit: "abcdef123456", releasedAt: "2026-11-25T10:00:00Z" };
+// A signed blob and what a manifest says about it.
 function release(zip, overrides = {}) {
-  const manifest = { format: 1, name: "EDITH", ...stamp, file: `Wingman-4.3.0-${stamp.commit}.zip`, size: zip.length,
+  const manifest = { ...stamp, file: `modules/${stamp.commit}.zip`, size: zip.length,
     sha256: createHash("sha256").update(zip).digest("hex"), notes: "Faster replies", ...overrides };
   const bytes = Buffer.from(JSON.stringify(manifest));
   return { manifest, bytes, signature: signRelease(bytes, keys.privateKey) };
@@ -118,9 +59,6 @@ test("only releases signed by a trusted key verify, and manifests are validated"
   assert.equal(verifyRelease(bytes, signature, RELEASE_PUBLIC_KEYS), false, "a different key is not trusted");
   assert.equal(verifyRelease(bytes, "not base64!", [keys.publicKey]), false);
   assert.equal(RELEASE_PUBLIC_KEYS.length >= 1, true, "the app ships a release key");
-  assert.equal(parseManifest(bytes).version, "4.3.0");
-  assert.throws(() => parseManifest(Buffer.from(JSON.stringify({ ...JSON.parse(bytes), file: "../evil.zip" }))), /invalid values/);
-  assert.throws(() => parseManifest(Buffer.from("{")), /not valid JSON/);
   assert.equal(sameCommit("abcdef1", "abcdef123456"), true);
   assert.equal(isNewer({ commit: "bbbbbbb", releasedAt: "2026-11-25T00:00:00Z" }, { commit: "aaaaaaa", releasedAt: "2026-11-24T00:00:00Z" }), true);
   assert.equal(isNewer({ commit: "bbbbbbb", releasedAt: "2026-11-23T00:00:00Z" }, { commit: "aaaaaaa", releasedAt: "2026-11-24T00:00:00Z" }), false, "never a downgrade");
@@ -185,7 +123,7 @@ test("channel manifests list every file safely and expire", () => {
   assert.throws(() => parseChannelManifest(badModules.bytes, "stable"), /invalid values/);
 });
 
-test("checking a channel verifies its manifest, picks the newer of beta and stable, and never reads latest.json", async (t) => {
+test("checking a channel verifies its manifest and picks the newer of beta and stable", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith-update-check-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   installedCopy(root);
@@ -203,14 +141,11 @@ test("checking a channel verifies its manifest, picks the newer of beta and stab
   assert.equal((await checkChannel(root, "beta", options)).latest.commit, "abcdef123456", "a newer stable reaches beta users too");
   await assert.rejects(checkChannel(root, "stable", { ...options, publicKeys: RELEASE_PUBLIC_KEYS }), /not signed by the Wingman release key/);
   await assert.rejects(channelManifest("stable", { ...options, now: Date.parse("2027-06-01T00:00:00Z") }), /expired on 2027-05-01/);
-  // A server with only the format-1 files has no release for this updater:
-  // latest.json has no expiry (test/update-channels.test.js).
-  const zip = Buffer.from("zip bytes");
-  const { bytes, signature } = release(zip);
-  const legacy = await releaseServer(t, { "latest.json": bytes, "latest.json.sig": Buffer.from(signature) });
-  assert.equal(await channelManifest("stable", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] }), null);
-  assert.equal(await channelManifest("beta", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] }), null);
-  await assert.rejects(checkChannel(root, "stable", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] }), /No Wingman release has been published/);
+  // A server with no channel manifest has no release.
+  const empty = await releaseServer(t, {});
+  assert.equal(await channelManifest("stable", { baseUrl: empty.baseUrl, publicKeys: [keys.publicKey] }), null);
+  assert.equal(await channelManifest("beta", { baseUrl: empty.baseUrl, publicKeys: [keys.publicKey] }), null);
+  await assert.rejects(checkChannel(root, "stable", { baseUrl: empty.baseUrl, publicKeys: [keys.publicKey] }), /No Wingman release has been published/);
   assert.match(installBlocker({ checkout: true }, { EDITH_NODE: "node" }), /git checkout/);
   assert.match(installBlocker({ checkout: false }, {}), /shortcut/);
 });
@@ -220,7 +155,7 @@ test("a download that does not match the signed checksum is discarded", async (t
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const { manifest } = release(Buffer.from("expected bytes"));
   const retrieve = async (_url, onChunk) => { onChunk(Buffer.from("tampered bytes")); };
-  await assert.rejects(downloadRelease(manifest, join(directory, "r.zip"), { baseUrl: "ftp://x/", retrieve }), /did not match its signed checksum/);
+  await assert.rejects(downloadRelease(manifest, join(directory, "r.zip"), { baseUrl: "https://x/", retrieve }), /did not match its signed checksum/);
   assert.equal(existsSync(join(directory, "r.zip")) || existsSync(join(directory, "r.zip.part")), false);
 });
 
@@ -311,24 +246,6 @@ test("one failed download stops the others, and staging fails with its error onc
   });
   await assert.rejects(stageVersion(parseChannelManifest(staged.bytes, "stable"), { ...options, downloadFile: hanging, signal: cancel.signal }), /closed/);
   assert.equal(running.size, 0);
-});
-
-test("a format-1 release stages from its zip", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "edith-update-legacy-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  installedCopy(root);
-  const zip = Buffer.from("zip bytes");
-  const { manifest } = release(zip);
-  const extract = (_archive, destination) => {
-    const copy = join(destination, "EDITH");
-    mkdirSync(join(copy, "src"), { recursive: true });
-    writeFileSync(join(copy, "src", "main.js"), "// from zip");
-    writeFileSync(join(copy, "package-lock.json"), lockText());
-    writeFileSync(join(copy, "release.json"), JSON.stringify(stamp));
-  };
-  const result = await stageVersion({ ...manifest, channel: "stable" }, { root, baseUrl: "ftp://x/", retrieve: async (_url, onChunk) => { onChunk(zip); }, extract, record: () => {} });
-  assert.equal(readFileSync(join(result.directory, "src", "main.js"), "utf8"), "// from zip");
-  assert.ok(existsSync(join(result.directory, ".complete")));
 });
 
 test("channels keep their own release, the launcher picks the active one, and unused releases are pruned", (t) => {
@@ -437,16 +354,11 @@ test("the launcher starts the active release, and the install folder's copy when
   cpSync(new URL("../src/main.js", import.meta.url), join(root, "src", "main.js"));
   cpSync(new URL("../src/entry-point.js", import.meta.url), join(root, "src", "entry-point.js"));
   cpSync(new URL("../src/update/versions.js", import.meta.url), join(root, "src", "update", "versions.js"));
-  cpSync(new URL("../src/update/cleanup.js", import.meta.url), join(root, "src", "update", "cleanup.js"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module" }));
   writeFileSync(join(root, "src", "cli.js"), "export function runCli(argv) { console.log(`install folder ${argv[2]}`); }\n");
   const run = () => spawnSync(process.execPath, [join(root, "src", "main.js"), "desktop"], { encoding: "utf8" });
-  // An install a copy-over update left files in: the launcher removes them.
   writeFileSync(join(root, "release.json"), JSON.stringify({ version: "5.2.0", commit: "abcdef123456", releasedAt: "2026-11-25T00:00:00Z" }));
-  mkdirSync(join(root, "vendor", "electron", "win32-x64"), { recursive: true });
-  writeFileSync(join(root, "vendor", "electron", "win32-x64", "part-00"), "old");
   assert.equal(run().stdout.trim(), "install folder desktop");
-  assert.equal(existsSync(join(root, "vendor")), false, "the launcher removed what an old update left behind");
   const releaseDir = join(root, "versions", "abcdef123456");
   mkdirSync(join(releaseDir, "src"), { recursive: true });
   writeFileSync(join(releaseDir, "package.json"), JSON.stringify({ type: "module" }));

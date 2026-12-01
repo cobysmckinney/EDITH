@@ -72,12 +72,11 @@ modules/<fp>-<os>-<arch>-<sha>.zip   prebuilt node_modules for a lockfile
                              (npm ci --omit=dev on the publishing computer;
                              cached in release/cache/modules)
 electron/<archive>           the pinned desktop runtime (not uploaded by the script)
-latest.json(.sig), EDITH-*.zip   the format-1 release that copies older than 5.1 read
 ```
 
-A channel manifest holds the version, commit, release notes (every commit since the channel's previous release), each file's path, size and SHA-256, the dependencies archive, and an expiry 180 days out. Promoting a beta to stable uploads one manifest, and switching channel in the app downloads only what differs. A stable release also writes `EDITH-<version>-<commit>.zip` and `latest.json(.sig)`. A server with only `latest.json` still updates stable (the whole zip).
+A channel manifest holds the version, commit, release notes (every commit since the channel's previous release), each file's path, size and SHA-256, the dependencies archive, and an expiry 180 days out. Promoting a beta to stable uploads one manifest, and switching channel in the app downloads only what differs.
 
-A release is every tracked file except those `.gitattributes` marks `export-ignore` (`test/`). Copies up to 5.1.0 update by copying files over the old ones, which deletes nothing, so a file an earlier release shipped that the tree no longer has must be listed in `OBSOLETE_FILES` (`src/update/cleanup.js`); the release script refuses to publish while that list misses such a file or names one still shipped.
+A release is every tracked file except those `.gitattributes` marks `export-ignore` (`test/`). Installed copies read only the channel manifests, and download over HTTPS (or HTTP when `EDITH_UPDATE_URL` names an http:// server); FTPS is only how the release script uploads.
 
 ### Code signing
 

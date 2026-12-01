@@ -58,15 +58,13 @@ The shortcuts carry Wingman's icon (`src/desktop/icons`). On Windows the desktop
 
 Settings, Storage and updates (desktop): Wingman checks the chosen channel (stable or beta) 20 seconds after start and every 4 hours; Check now checks at once. Beta runs whichever of beta and stable is newer. A newer release downloads in the background: files unchanged since a release already on disk are copied, the rest are downloaded, each checked against the SHA-256 in the signed manifest; dependencies come from a prebuilt archive (`npm ci` only when none fits this platform); a new desktop runtime is downloaded and unpacked before it is needed. The finished release becomes the channel's, so the next launch runs it; "Restart to update" starts it now. Chats still working when you restart finish first (see [Desktop app](desktop.md#closing-the-window-while-chats-work)).
 
-On Windows downloads use curl.exe from System32 (Windows' TLS and certificate store, so networks that inspect HTTPS with a company certificate work); without it, Electron's network stack. Wingman also trusts the Windows certificate store for its own HTTPS (model APIs). Chats, settings and memory live in `~/.edith` and are untouched by updates. A git checkout is updated with git, not here. `EDITH_UPDATE_URL` overrides the server (https://, http:// or ftp://); HTTPS is never redirected to plain HTTP.
+On Windows downloads use curl.exe from System32 (Windows' TLS and certificate store, so networks that inspect HTTPS with a company certificate work); without it, Electron's network stack. Wingman also trusts the Windows certificate store for its own HTTPS (model APIs). Chats, settings and memory live in `~/.edith` and are untouched by updates. A git checkout is updated with git, not here. `EDITH_UPDATE_URL` overrides the server (https:// or http://); HTTPS is never redirected to plain HTTP.
 
-Installed copies accept only releases signed with Wingman's release key, and refuse an expired manifest, so a server cannot hide newer releases by serving an old one. Releases are signed even though HTTPS already authenticates the server: the signature also covers anything that could change the files on the server, and the FTP route has no transport security at all.
+Installed copies accept only releases signed with Wingman's release key, and refuse an expired manifest, so a server cannot hide newer releases by serving an old one. Releases are signed even though HTTPS already authenticates the server: the signature also covers anything that could change the files on the server, and a plain HTTP server has no transport security at all.
 
 ### Install layout
 
 The folder the shortcut runs is the launcher. Updates are not copied over it: each release lives in `versions/<commit>`, with `versions/active.json` naming the chosen channel and the stable and beta releases. `src/main.js` starts the active release (and this folder's own copy if that release cannot load). One stable and one beta release are kept, so switching channel needs no download; node_modules sets are shared by lockfile in `versions/modules`. A release that a running Wingman still uses is kept until it exits; others, and desktop runtimes no kept release needs, are removed.
-
-Copies up to 5.1.0 update by copying the new release over this folder, which deletes nothing. On each start the launcher removes the files those releases shipped and this one no longer has (`OBSOLETE_FILES` in `src/update/cleanup.js`; only in an installed copy, never a git checkout).
 
 ## Uninstalling
 

@@ -4,8 +4,6 @@
 //   modules/<fingerprint>-<os-arch>-<sha256, 16 chars>.zip  node_modules for the lockfile, built
 //                                    here with npm ci (installs then need no npm)
 //   channels/<channel>.json(.sig)    the signed channel manifest (format 2)
-// A stable release also writes the format-1 files that copies before the
-// channel updater read: EDITH-<version>-<commit>.zip and latest.json(.sig).
 //
 // Usage: node scripts/release-ftp.js [--channel stable|beta] [--upload ftp://agent.ascii.computer:2121/content/] [--sign | --no-sign]
 //   --sign / --no-sign    require / skip Authenticode signatures on the shipped
@@ -25,13 +23,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertCommittedTree, committedElectronManifest, git, releaseStamp, sha256File, writeArchive } from "./bundle.js";
+import { assertCommittedTree, committedElectronManifest, git, releaseStamp, sha256File } from "./bundle.js";
 import { signRelease, verifyRelease } from "../src/update/signing.js";
-import { CHANNEL_FORMAT, MANIFEST_FORMAT, MAX_NOTES_CHARS, parseChannelManifest, parseManifest } from "../src/update/release.js";
+import { CHANNEL_FORMAT, MAX_NOTES_CHARS, parseChannelManifest } from "../src/update/release.js";
 import { lockFingerprint, updateBaseUrl } from "../src/update/updater.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
-import { OBSOLETE_FILES } from "../src/update/cleanup.js";
 import { needsSignature, signingSetup, signScripts } from "./code-signing.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -41,7 +38,6 @@ const signedScriptsCache = join(root, "release", "cache", "signed");
 const keyPath = process.env.EDITH_RELEASE_KEY || join(homedir(), ".edith-release", "edith-release-key.pem");
 // A manifest older than this is refused by clients; publishing renews it.
 const MANIFEST_LIFETIME_MS = 180 * 24 * 60 * 60 * 1000;
-const LEGACY_NOTES_CHARS = 2000;
 
 function argument(name) {
   const index = process.argv.indexOf(name);
@@ -54,7 +50,7 @@ function readPrivateKey() {
 }
 
 // [{ path, content }] for every file of the release: the regular files git
-// archive exports from HEAD, as the format-1 zip holds them. That is every
+// archive exports from HEAD. That is every
 // tracked file except those .gitattributes marks export-ignore (test/), with
 // its line-ending filters applied (.cmd files keep their CRLF endings).
 export function releaseFiles() {
@@ -199,21 +195,6 @@ function writeSigned(path, value, privateKey) {
   return bytes;
 }
 
-// Releases installed by copying files over the previous ones (up to 5.1.0).
-// Copies of them still update that way, so whatever they shipped and HEAD
-// lacks must be in OBSOLETE_FILES for the launcher to remove.
-const COPY_OVER_RELEASES = ["816ebd03c455", "6bd8fdfe3479", "c477b51d5bfb", "06a631f87b4a", "a30ede784024", "63218406652a"];
-
-export function assertObsoleteFilesListed(listed = OBSOLETE_FILES, releases = COPY_OVER_RELEASES) {
-  const files = (revision) => git("ls-tree", "-r", "--name-only", revision).split("\n").filter(Boolean);
-  const head = new Set(files("HEAD"));
-  const known = new Set(listed);
-  const missing = [...new Set(releases.flatMap(files))].filter((path) => !head.has(path) && !known.has(path));
-  if (missing.length) throw new Error(`Add these files to OBSOLETE_FILES in src/update/cleanup.js; older installs would keep them: ${missing.join(", ")}`);
-  const shipped = listed.filter((path) => head.has(path));
-  if (shipped.length) throw new Error(`Remove these files from OBSOLETE_FILES in src/update/cleanup.js; this release ships them: ${shipped.join(", ")}`);
-}
-
 const headRequest = (url) => fetch(url, { method: "HEAD", redirect: "follow", signal: AbortSignal.timeout(30_000) });
 
 // Release files carry no Electron; installs and updates download the archive
@@ -235,7 +216,6 @@ export async function assertRuntimePublished(runtime, { head = headRequest } = {
 
 async function buildRelease(channel, signing, { head } = {}) {
   assertCommittedTree();
-  assertObsoleteFilesListed();
   await assertRuntimePublished(committedElectronManifest(), { head });
   const privateKey = readPrivateKey();
   const stamp = releaseStamp();
@@ -253,7 +233,7 @@ async function buildRelease(channel, signing, { head } = {}) {
   const previous = Object.fromEntries(await Promise.all(CHANNELS.map(async (name) => [name, await publishedManifest(name)])));
   const releasedAt = stamp.releasedAt;
   const manifest = {
-    // name "EDITH" and the EDITH-*.zip file names: what every installed copy checks for and expects (Wingman was called EDITH before 5.5).
+    // name "EDITH": what every installed copy checks for (Wingman was called EDITH before 5.5).
     format: CHANNEL_FORMAT, name: "EDITH", channel, ...stamp,
     expires: new Date(Math.max(Date.now(), Date.parse(releasedAt)) + MANIFEST_LIFETIME_MS).toISOString(),
     notes: releaseNotes(previous[channel]?.commit),
@@ -268,15 +248,6 @@ async function buildRelease(channel, signing, { head } = {}) {
     ...item.files.map((file) => `objects/${file.sha256}`), ...Object.values(item.modules?.builds ?? {}).map((build) => build.file)]));
   const uploads = [...new Set([...files.map((file) => `objects/${sha256(file.content)}`), modulesFile])].filter((path) => !published.has(path));
   const manifests = [`channels/${channel}.json.sig`, `channels/${channel}.json`];
-  if (channel === "stable") {
-    const file = `EDITH-${stamp.version}-${stamp.commit}.zip`;
-    writeArchive(join(outputDirectory, file), stamp);
-    const legacy = { format: MANIFEST_FORMAT, name: "EDITH", ...stamp, file, size: statSync(join(outputDirectory, file)).size,
-      sha256: await sha256File(join(outputDirectory, file)), notes: releaseNotes(previous.stable?.commit, LEGACY_NOTES_CHARS) };
-    parseManifest(writeSigned(join(outputDirectory, "latest.json"), legacy, privateKey));
-    uploads.push(file);
-    manifests.push("latest.json.sig", "latest.json");
-  }
   return { manifest, uploads: [...uploads, ...manifests] };
 }
 

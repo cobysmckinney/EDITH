@@ -1,8 +1,6 @@
-// Downloads release files over HTTPS/HTTP (fetch) or FTP (ftp.js), chosen by
-// the address. Every caller still verifies what it receives (signing.js);
-// the transport only enforces limits, timeouts and cancellation.
-import { ftpRetrieve } from "./ftp.js";
-
+// Downloads release files over HTTPS (or HTTP) with fetch. Every caller
+// still verifies what it receives (signing.js); the transport only enforces
+// limits, timeouts and cancellation.
 export const DOWNLOAD_IDLE_MS = 30_000;
 const MAX_REDIRECTS = 5;
 
@@ -101,11 +99,7 @@ async function httpRetrieve(url, onChunk, { maxBytes = Infinity, timeoutMs = DOW
 export async function retrieve(url, onChunk, options = {}) {
   const { protocol } = new URL(url);
   if (protocol === "https:" || protocol === "http:") return httpRetrieve(url, onChunk, options);
-  if (protocol === "ftp:") {
-    try { return await ftpRetrieve(url, onChunk, options); }
-    catch (error) { throw error.ftpCode === 550 ? notFound(url) : error; }
-  }
-  throw new Error("Update addresses must start with https://, http:// or ftp://.");
+  throw new Error("Update addresses must start with https:// or http://.");
 }
 
 export async function downloadBuffer(url, options = {}) {
