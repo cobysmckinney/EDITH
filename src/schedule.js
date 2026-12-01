@@ -13,6 +13,7 @@ import { replaceStoreFile, withStoreLock } from "./store-file.js";
 
 const MAX_JOBS = 100;
 const MIN_INTERVAL_MINUTES = 5;
+const MAX_INTERVAL_DAYS = 366;
 const MAX_PROMPT_CHARS = 8_000;
 const FIELD_RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
 const DAY_NAMES = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
@@ -52,6 +53,7 @@ export function parseSchedule(text) {
     const unit = every[2][0].toLowerCase();
     const minutes = Number(every[1]) * (unit === "m" ? 1 : unit === "h" ? 60 : 1440);
     if (minutes < MIN_INTERVAL_MINUTES) throw new Error(`Intervals must be at least ${MIN_INTERVAL_MINUTES} minutes.`);
+    if (minutes > MAX_INTERVAL_DAYS * 1440) throw new Error(`Intervals must be at most ${MAX_INTERVAL_DAYS} days.`);
     return { kind: "interval", minutes, spec };
   }
   const once = /^(?:at|once) (\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/i.exec(spec);
@@ -118,7 +120,8 @@ export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
     if (!cronDayMatches(schedule, date)) {
       date.setDate(date.getDate() + 1); date.setHours(0, 0, 0, 0); continue;
     }
-    if (skippedSlotBefore(schedule, date)) return laterThan(date.getTime());
+    // A wildcard hour counts real minutes, so a gap holds no slot of its own.
+    if (!everyHour && skippedSlotBefore(schedule, date)) return laterThan(date.getTime());
     if (!schedule.hour.values.has(date.getHours())) {
       date.setHours(date.getHours() + 1, 0, 0, 0); continue;
     }
@@ -157,13 +160,17 @@ export function writeJobs(jobs, path = SCHEDULE_PATH) {
 // scheduler, the desktop and terminal sessions all change the store, so the
 // step holds the store's lock: a change made meanwhile by another process is
 // never written over. `change` must be synchronous and not update jobs itself.
+// A change that keeps every job as it was writes nothing.
 export function updateJobs(change, path = SCHEDULE_PATH) {
   return withStoreLock(path, () => {
-    const jobs = change(readJobs(path));
-    writeJobs(jobs, path);
+    const current = readJobs(path);
+    const jobs = change(current);
+    if (!sameJobs(current, jobs)) writeJobs(jobs, path);
     return jobs;
   });
 }
+
+const sameJobs = (before, after) => before.length === after.length && before.every((job, index) => job === after[index]);
 
 // kind "bot" jobs are persistent task bots (src/bots.js): `prompt` is the
 // bot's mission, and their schedule is optional (null: runs on demand).

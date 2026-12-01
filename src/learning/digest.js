@@ -49,21 +49,50 @@ const flat = (text, limit) => {
   return value.length > limit ? `${value.slice(0, limit)}…` : value;
 };
 
+// A URL as its origin and path: the query and fragment carry codes, user
+// names and tokens.
+function urlWithoutQuery(value) {
+  try { const url = new URL(value); return `${url.origin}${url.pathname}`; } catch { return "url"; }
+}
+
+// The browser tool's arguments are flat and carry what was typed into pages
+// (fill fields, type text, select options, dialog text, upload paths): keep
+// only which operation ran on which tab and element.
+function summarizeBrowserArgs(args) {
+  const parts = [args.operation, args.tab, args.ref].filter((part) => typeof part === "string");
+  if (Array.isArray(args.fields)) parts.push(`fields ${args.fields.map((field) => field?.ref).filter((ref) => typeof ref === "string").join(",")}`);
+  if (typeof args.submit_ref === "string") parts.push(`submit ${args.submit_ref}`);
+  if (typeof args.key === "string") parts.push(`key ${args.key}`);
+  if (typeof args.url === "string") parts.push(urlWithoutQuery(args.url));
+  return flat(parts.join(" "), 200);
+}
+
+// Argument names that hold page, file or typed content.
+const CONTENT_KEY = /content|text|body|old_str|new_str|data|fields|options|files|value/i;
+
+// A copy of a JSON-like value without content keys at any depth.
+function withoutContentKeys(value, depth = 0) {
+  if (value === null || typeof value !== "object") return value;
+  if (depth > 4) return "[…]";
+  if (Array.isArray(value)) return value.slice(0, 20).map((item) => withoutContentKeys(item, depth + 1));
+  const kept = Object.entries(value).filter(([key]) => !CONTENT_KEY.test(key));
+  return Object.fromEntries(kept.map(([key, item]) => [key, withoutContentKeys(item, depth + 1)]));
+}
+
 // A short, redacted description of what a call did, without page or file
 // contents: the command, the path, the URL without its query, the operation.
 export function summarizeArgs(name, args = {}) {
   args = args && typeof args === "object" ? args : {};
+  if (name === "browser") return summarizeBrowserArgs(args);
   if (typeof args.command === "string") return flat(args.command, 300);
-  if (name === "web_fetch" && typeof args.url === "string") {
-    try { const url = new URL(args.url); return flat(`${url.origin}${url.pathname}`, 200); } catch { return "url"; }
-  }
+  if (name === "web_fetch" && typeof args.url === "string") return flat(urlWithoutQuery(args.url), 200);
   if (typeof args.query === "string") return flat(`query: ${args.query}`, 160);
   if (name === "computer") return flat(`${args.operation ?? ""} ${Object.keys(args.arguments ?? {}).join(",")}`, 120);
   const path = args.path ?? args.filename ?? args.file_path;
   if (typeof path === "string") return flat(path, 200);
   if (name === "edit_file" || name === "write_file") return "file";
-  const keys = Object.keys(args).filter((key) => !/content|text|body|old_str|new_str|data/i.test(key)).slice(0, 6);
-  return flat(JSON.stringify(redactValue(Object.fromEntries(keys.map((key) => [key, args[key]])), 60)), 160);
+  const kept = Object.entries(withoutContentKeys(args)).slice(0, 6);
+  return flat(JSON.stringify(redactValue(Object.fromEntries(kept), 60)), 160);
 }
 
 const MAX_STEPS = 60;

@@ -10,7 +10,7 @@
 // never overwrites a notebook that changed while it ran, and is skipped when
 // learning is off (LEARNING=off). Whatever stays queued is shown to the bot's
 // next unattended run instead (botRunPrompt).
-import { findBot, readNotebook, writeNotebook, notebookVersion, pendingChat, clearPendingChat, chatExchangeLines, MAX_NOTEBOOK_CHARS } from "./bots.js";
+import { findBot, readNotebook, writeNotebook, notebookVersion, pendingChat, clearPendingChat, markChatReviewed, chatExchangeLines, MAX_NOTEBOOK_CHARS } from "./bots.js";
 import { readLearningConfig } from "./learning/state.js";
 import { recordDiagnostic } from "./diagnostics.js";
 
@@ -81,12 +81,13 @@ export function parseReview(text) {
 //               notebookVersion it now has }); queue cleared
 //   unreadable  the reply was not in the asked form; the queue stays
 //   conflict    the notebook changed while the model worked; the queue stays
-//   rejected    the proposed notebook is not valid ({ reason }); the queue is
-//               cleared rather than proposed again on every review
+//   rejected    the proposed notebook is not valid ({ reason }); the queue
+//               stays for the next run, marked reviewed so it is not
+//               proposed again until something new is said
 export async function reviewBotChat(id, { callModel, signal }) {
   const bot = findBot(id);
   const exchanges = bot ? pendingChat(id) : [];
-  if (!exchanges.length) return { status: "none" };
+  if (!exchanges.some((entry) => !entry.reviewed)) return { status: "none" };
   const through = exchanges.at(-1).at;
   const notebook = readNotebook(id);
   const reply = await callModel(reviewPrompt(bot, notebook, exchanges), signal, { maxTokens: REVIEW_MAX_TOKENS });
@@ -98,7 +99,7 @@ export async function reviewBotChat(id, { callModel, signal }) {
   if (readNotebook(id) !== notebook) return { status: "conflict" };
   let written;
   try { written = writeNotebook(id, proposal.notebook, { by: "review" }); }
-  catch (error) { clearPendingChat(id, through); return { status: "rejected", reason: error.message }; }
+  catch (error) { markChatReviewed(id, through); return { status: "rejected", reason: error.message }; }
   clearPendingChat(id, through);
   return written.changed ? { status: "updated", summary: proposal.summary, name: bot.name, version: notebookVersion(id) } : { status: "unchanged" };
 }

@@ -553,6 +553,15 @@ export function clearPendingChat(id, through) {
   changePendingChat(id, (exchanges) => exchanges.filter((entry) => Date.parse(entry.at) > limit));
 }
 
+// Marks the exchanges up to and including `through` as reviewed without
+// dropping them: a review whose notebook was refused is not proposed again
+// for them, but the next unattended run is still shown them.
+export function markChatReviewed(id, through) {
+  const limit = Date.parse(through);
+  if (Number.isNaN(limit)) return;
+  changePendingChat(id, (exchanges) => exchanges.map((entry) => (Date.parse(entry.at) <= limit ? { ...entry, reviewed: true } : entry)));
+}
+
 export function chatExchangeLines(exchanges) {
   return exchanges.map((entry) => `[${new Date(entry.at).toLocaleString()}] USER: ${entry.user}` +
     (entry.reply ? `\n  BOT: ${oneLine(entry.reply, EXCHANGE_CHARS)}` : "")).join("\n");

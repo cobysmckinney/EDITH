@@ -462,3 +462,10 @@ test("the demo answers requests it has no recording for, and refuses what it can
   assert.equal(typeof readOnlyFallback({}).then, "undefined", "the API is not mistaken for a promise");
   assert.equal(shiftDates({ at: "2026-01-01T00:00:00.000Z", name: "x" }, DAY).at, "2026-01-02T00:00:00.000Z");
 });
+
+// The home page's demo buttons name the recorded scenarios by id (#577).
+test("every demo button on the home page names a scenario, and every scenario has a button", () => {
+  const page = readFileSync(new URL("../site/public/index.html", import.meta.url), "utf8");
+  const buttons = [...page.matchAll(/data-scenario="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual([...buttons].sort(), SCENARIOS.map((scenario) => scenario.id).sort());
+});
