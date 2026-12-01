@@ -406,13 +406,20 @@ export function withFeatureParameters(definitions) {
 
 // A call's arguments as the tool's own code sees them: without the
 // parameters features added to its definition (see `parameters` above), which
-// belong to those features' dispatch hooks. The same object when it has none.
+// belong to those features' dispatch hooks. The same object when it has none,
+// and the same copy every time for one call's args: preflight, assess and
+// handler must see one object, because what a call was approved against
+// (script_run's script hash, change_*'s elevation) is keyed by it.
+const ownArgsCopies = new WeakMap();
 export function ownToolArgs(name, args) {
   if (!args || typeof args !== "object") return args;
   const added = FEATURES.flatMap((feature) => Object.keys(feature.parameters?.[name] ?? {})).filter((key) => Object.hasOwn(args, key));
   if (!added.length) return args;
+  const cached = ownArgsCopies.get(args);
+  if (cached?.name === name) return cached.own;
   const own = { ...args };
   for (const key of added) delete own[key];
+  ownArgsCopies.set(args, { name, own });
   return own;
 }
 
