@@ -329,6 +329,12 @@ export function App() {
   }, [toast]);
   useEffect(() => { writeFlag(SIDEBAR_KEY, collapsed); }, [collapsed]);
 
+  // "Show reasoning in replies": shown at once; main owns the setting (#502)
+  // and its reasoning-visible event confirms it, or the box goes back.
+  const setReasoningVisible = useCallback((chatId, visible) => {
+    dispatch({ type: 'reasoning', chatId, visible });
+    api.chats.setReasoning(chatId, visible).catch(error => { dispatch({ type: 'reasoning', chatId, visible: !visible }); report(error); });
+  }, []);
   const closeSidebarIfNarrow = () => { if (window.matchMedia?.(NARROW).matches) setCollapsed(true); };
   const select = useCallback(chatId => {
     openPage('chat', chatId);
@@ -646,7 +652,7 @@ export function App() {
       onWide={browser.toggleWide} onPick={id => artifacts.openArtifact(chat.id, id)} onClose={() => artifacts.closeArtifact(chat.id)}
       onOpenLink={url => { api.browser.open(url).then(browser.show, report); }} waiting={hiddenRequest} onShowChat={select} onError={report} />}
     <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={() => dispatch({ type: 'drawer', open: false })} onOpenUsage={() => navigate('usage')} entries={activity}
-      reasoning={Boolean(chat?.reasoning)} onReasoningChange={visible => dispatch({ type: 'reasoning', chatId: selectedId, visible })} refresh={refresh} onError={report} />
+      reasoning={Boolean(chat?.reasoning)} onReasoningChange={visible => setReasoningVisible(selectedId, visible)} refresh={refresh} onError={report} />
     <Splash ready={launched} version={store.updateStatus?.current?.version} onGone={() => setSplashGone(true)} />
     {workspacePrompt && <WorkspacePrompt onCancel={() => setWorkspacePrompt(null)} onResumeHere={() => resume(workspacePrompt.sessionId, true, workspacePrompt.query)} />}
     {tour && page === 'chat' && <Tour tour={tour} onStep={tourStep} onClose={closeTour} />}

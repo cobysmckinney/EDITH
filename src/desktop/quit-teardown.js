@@ -1,0 +1,17 @@
+// What the main process tears down when Wingman quits: the scheduler, the
+// browser, the artifact view, the power blocker, feature background work.
+//
+// app.quit() from outside the close path (the macOS Dock's Quit, logging out)
+// raises before-quit before the window's close handler asks what to do with
+// working chats. The user may still cancel, or keep the chats working without
+// the window, so nothing is torn down while that window is open and no quit
+// has been decided (#499). The close path ends with app.quit() once the window
+// is gone, and that quit runs the teardown.
+//
+// decided(): true once the window is gone, closing, or a quit must stop
+// everything.
+export function createQuitTeardown({ app, decided }) {
+  return (teardown) => {
+    app.on("before-quit", () => { if (decided()) teardown(); });
+  };
+}

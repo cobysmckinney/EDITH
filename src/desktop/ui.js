@@ -175,6 +175,9 @@ export function createDesktopUI(send, onClose = () => {}) {
     hideActivity() { emit('activity-visible', { visible: false }); },
     toggleActivity() { emit('activity-visible'); },
     toggleCollapsed() { collapsed = !collapsed; emit('reasoning-visible', { visible: !collapsed }); },
+    // "Show reasoning in replies" (the Activity drawer): this flag is the one
+    // owner, so /thinking and a reload agree with the box (#502).
+    setReasoningVisible(visible) { collapsed = !visible; emit('reasoning-visible', { visible }); return visible; },
     enterConversation() { viewMode = 'conversation'; },
     showSplash() { viewMode = 'splash'; },
     showStatus() { ui.message('STATUS', `${phase}\n${meta?.model || process.env.MODEL || 'No model configured'}`); },

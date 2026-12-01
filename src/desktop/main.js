@@ -15,7 +15,7 @@ import * as learning from './learning-data.js';
 import * as bots from './bots-data.js';
 import * as subagents from './subagents-data.js';
 import { createSignInStart } from './autostart.js';
-import { stageAttachmentsFromPaths, stageAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
+import { stageAttachmentsFromPaths, stageAttachmentFromBytes, unstageAttachment, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
 import { listSessions, groupSessionsByConversation } from '../sessions.js';
 import { installHistoryHandlers } from './history.js';
 import { createLaunchTimings } from './launch-timings.js';
@@ -59,6 +59,8 @@ import { closePromptOptions, closePromptAnswer, onCloseSetting } from './close-p
 import { createWindowStateStore } from './window-state.js';
 import { APP_USER_MODEL_ID, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, relaunchCommandLine } from './app-identity.js';
 import { notifyExecute } from '../notify.js';
+import { createQuitTeardown } from './quit-teardown.js';
+import { coalesced } from './coalesce.js';
 
 // Company root certificates from the Windows store, for HTTPS on work networks
 // (model APIs and updates), as a browser would trust them.
@@ -75,6 +77,8 @@ const appIcon = fileURLToPath(new URL(`./icons/edith.${process.platform === 'win
 // here, then Wingman exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
 let window, chats, updates, browser, artifacts, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
+// Teardown on quit, held back while the open window may still cancel it (#499).
+const onQuit = createQuitTeardown({ app, decided: () => !window || window.isDestroyed() || closing || stopEverything });
 function handle(name, handler) {
   ipcMain.handle(`edith:${name}`, (event, ...args) => {
     if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== page) {
@@ -283,7 +287,8 @@ const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({
 // reached from the bot.
 const sessionList = () => groupedSessions(bots.withoutBotSessions(listSessions()));
 const everySession = () => groupedSessions(listSessions());
-const sendSessions = () => sendEvent({ type: 'sessions', sessions: sessionList() });
+// Once per turn of the event loop, however many changes asked for it (#527).
+const sendSessions = coalesced(() => sendEvent({ type: 'sessions', sessions: sessionList() }));
 const checkSessionId = id => {
   if (typeof id !== 'string' || !SESSION_ID_PATTERN.test(id)) throw new Error('Invalid session ID.');
 };
@@ -313,12 +318,13 @@ function installChatHandlers() {
         (options.activate !== undefined && typeof options.activate !== 'boolean')) throw new Error('Invalid chat options.');
     return chats.create(options);
   });
-  handle('chats:close', async chatId => { const result = await chats.close(chatId); sendSessions(); return result; });
+  // The manager reports its own History changes (onSessionsChanged).
+  handle('chats:close', chatId => chats.close(chatId));
   handle('chats:rename', (chatId, title) => chats.rename(chatId, title));
   // Which providers this chat's requests use (balancing, usage limits). No keys.
   handle('chats:routing', chatId => routingView(chats.get(chatId).agent.selection));
-  handle('chats:settle', (chatId, settled = true) => { const result = chats.settle(chatId, settled); sendSessions(); return result; });
-  handle('chats:clear-settled', async () => { const closed = await chats.clearSettled(); sendSessions(); return closed; });
+  handle('chats:settle', (chatId, settled = true) => chats.settle(chatId, settled));
+  handle('chats:clear-settled', () => chats.clearSettled());
   handle('chats:activate', chatId => chats.activate(chatId));
   handle('chats:snapshot', chatId => chats.snapshot(chatId));
   handle('chats:open-session', async (id, here = false) => { checkSessionId(id); const chat = await chats.openSession(id, { here }); sendSessions(); return chat; });
@@ -338,6 +344,10 @@ function installChatHandlers() {
   handle('chats:answer', (chatId, id, value) => chats.answer(chatId, id, value));
   handle('chats:close-admin', chatId => chats.closeAdmin(chatId));
   handle('chats:set-mode', (chatId, mode) => chats.setMode(chatId, mode));
+  handle('chats:set-reasoning', (chatId, visible) => {
+    if (typeof visible !== 'boolean') throw new Error('Invalid reasoning setting.');
+    return chats.get(chatId).ui.setReasoningVisible(visible);
+  });
   handle('foreground:set', allowed => chats.setForeground(allowed));
   // The folder a chat works in. The path comes from a folder dialog shown
   // here, never from the renderer. Resolves the folder now in use (null: the
@@ -436,7 +446,8 @@ function installAttachmentHandlers() {
     }
     return stagedView(stageAttachmentFromBytes(chat.staged, name, bytes));
   });
-  handle('chats:remove-attachment', (chatId, id) => chats.get(chatId).staged.delete(id));
+  // The removed file's copy goes with it (#501).
+  handle('chats:remove-attachment', (chatId, id) => unstageAttachment(chats.get(chatId).staged, id));
 }
 
 // Saved sessions. Saving, resuming and deleting run as commands in a chat,
@@ -576,7 +587,7 @@ function installArtifactHandlers() {
   artifacts = createArtifactManager({ send: sendEvent, lookup: record });
   artifacts.attachWindow(window);
   setArtifactHost({ printPdf: artifacts.printPdf });
-  app.on('before-quit', () => { setArtifactHost(null); artifacts.dispose(); });
+  onQuit(() => { setArtifactHost(null); artifacts.dispose(); });
   handle('artifacts:list', chatId => chats.get(chatId).agent?.featureAction('artifacts') ?? []);
   handle('artifacts:show', (chatId, id) => { chats.get(chatId); return artifacts.user.show(chatId, id); });
   handle('artifacts:reload', () => artifacts.user.reload());
@@ -636,7 +647,7 @@ function installBrowserHandlers() {
     onHandoff: () => { if (window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true); } });
   browser.attachWindow(window);
   setBrowserHost({ run: browser.run, describe: browser.describe, endRun: browser.endRun });
-  app.on('before-quit', () => { setBrowserHost(null); browser.dispose(); });
+  onQuit(() => { setBrowserHost(null); browser.dispose(); });
   const tab = id => {
     if (typeof id !== 'string' || !/^t[1-9][0-9]{0,5}$/.test(id)) throw new Error('Invalid tab.');
     return id;
@@ -912,6 +923,13 @@ async function closeChoice() {
   return choice;
 }
 
+// The page that placed the Browser and Artifacts panels is gone, and its
+// replacement starts with them closed: take their native views out (#500).
+function hideNativePanels() {
+  try { browser?.user.setBounds(null); } catch { /* not created yet */ }
+  try { artifacts?.user.setBounds(null); artifacts?.user.clear(); } catch { /* not created yet */ }
+}
+
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
   Menu.setApplicationMenu(null);
@@ -937,6 +955,7 @@ app.whenReady().then(async () => {
     while (recentCrashes.length && now - recentCrashes[0] > 60_000) recentCrashes.shift();
     if (recentCrashes.length >= 3) return;
     recentCrashes.push(now);
+    hideNativePanels();
     window.loadURL(page).then(() => setCuaExcludedPids([window.webContents.getOSProcessId()]))
       .catch(error => reportIncident('renderer_reload_failed', { error, phase: 'desktop' }));
   });
@@ -950,7 +969,11 @@ app.whenReady().then(async () => {
   window.on('close', () => windowState.saveNow(window));
   // Windows is ending the session: nothing can finish in the background.
   window.on('session-end', () => { stopEverything = true; });
-  installAppIdentity();
+  // The page starts loading now (#537). Everything it can ask for is
+  // registered below in this same tick, before any request of it arrives;
+  // the load is awaited at the end.
+  const loaded = window.loadURL(page);
+  loaded.catch(() => {}); // Reported where it is awaited, or by the start's own failure.
   chats = createChats();
   // A run this app starts may use its browser (src/browser/run-channel.js).
   const runJob = (job, options) => spawnJobProcess(job, { ...options, serve: browserRunServer(browserHost) });
@@ -965,7 +988,7 @@ app.whenReady().then(async () => {
       chats.botRunFinished(job.id, { outcome: result.outcome, report: result.reply || result.error, recorded: Boolean(result.runRecord) });
     }
   } });
-  app.on('before-quit', () => scheduler.stop());
+  onQuit(() => scheduler.stop());
   // With "Run when Wingman is closed" on, the background scheduler takes over
   // when this window goes; an entry left pointing elsewhere is fixed now.
   const handOverScheduler = () => { try { signInStart.startNow(); } catch (error) { recordDiagnostic('background_scheduler_start_failed', { phase: 'desktop', error }); } };
@@ -976,7 +999,7 @@ app.whenReady().then(async () => {
     onLockChange: (locked) => globalActivity(locked
       ? 'Screen locked: Wingman keeps working on non-screen steps; desktop actions wait until you unlock.'
       : 'Screen unlocked.') });
-  app.on('before-quit', () => power.dispose());
+  onQuit(() => power.dispose());
   // The shared PowerShell parse worker (check_script, run_shell syntax checks).
   app.on('will-quit', () => disposeScriptCheck());
   installChatHandlers();
@@ -1049,14 +1072,16 @@ app.whenReady().then(async () => {
   };
   app.on('window-all-closed', () => { if (!inBackground) app.quit(); });
   window.once('ready-to-show', () => { if (maximized) window.maximize(); window.show(); markLaunch('window_shown'); });
-  await window.loadURL(page);
+  await loaded;
   setCuaExcludedPids([window.webContents.getOSProcessId()]);
+  // Shortcuts and taskbar identity: file reads that need not hold up the page.
+  installAppIdentity();
   // The model SDK loads now that the window is up, ahead of the first
   // request; a failure is reported by the request that needs it.
   loadModelSdk().catch(() => {});
   updates.start();
   // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
-  app.on('before-quit', startFeatureBackground());
+  onQuit(startFeatureBackground());
 
 }).catch(error => {
   dialog.showErrorBox('Wingman could not start', error.message);
