@@ -301,3 +301,31 @@ test("the read-only gate for PowerShell catches state-changing verbs, natives an
     assert.equal(native(...allowed), null, allowed.join(" "));
   }
 });
+
+test("the read-only gate reads sed scripts, awk's @ calls and ip, systemctl and rpm options as the tools do (#458)", () => {
+  for (const refused of [
+    // sed: y/// and \cREc pair delimiters differently from a /…/ search.
+    "sed 'y/a/b/;e echo SED-RAN #/' f", "sed 'y/a/b/;w /tmp/x/' f", "sed '\\,x,e id' f", "sed '1!e id' f", "sed '/x/{e id\n}' f",
+    "sed 's/a/b/;r /etc/shadow' f", "sed '1a text' f", "sed ':a;ba' f", "sed 's/a/b/ ; W out' f", "sed '$!N;s/a/b/w x' f", "sed 's/a' f",
+    "sed -e 's/a/b/' --expression='1e id' f",
+    // gawk's indirect call names the function in a variable.
+    "awk 'BEGIN{f=\"system\"; @f(\"id\")}'",
+    // iproute2 prefixes and actions that are not show, list or get.
+    "ip a f dev eth0", "ip l s eth0 down", "ip r d default", "ip xfrm state deleteall", "ip -force addr flush", "ip -b cmds", "ip -f addr flush",
+    "ip netns exec ns1 id", "ip ro save",
+    // An option that takes the next word hides the real verb.
+    "systemctl --property status isolate rescue.target", "systemctl -p status start nginx", "systemctl --property status daemon-reload", "systemctl -lp status stop x",
+    "systemctl", "systemctl start nginx",
+    // rpm's verify mode can reset permissions and ownership.
+    "rpm -q --setperms pkg", "rpm -q --setugids pkg", "rpm -V --restore pkg", "rpm -q --setcaps pkg",
+  ]) assert.match(bashReadOnlyProblem(refused) ?? "accepted", /^Refused/, refused);
+  for (const allowed of [
+    "sed -n '$p' f", "sed '1d;$d' f", "sed -n '/start/,/end/p' f", "sed -n '\\,/usr,p' f", "sed -n '2~3p' f", "sed '/x/,+2d' f", "sed -n '/x/{p;q}' f",
+    "sed 'y/abc/xyz/' f", "sed 's|/usr|/opt|g' f", "sed -n 's/a/b/2p' f", "sed 's/a\\/b/c/I' f", "sed -n '1!G;h;$p' f", "sed '5q 3' f", "sed -n 'l' f", "sed = f",
+    "awk '{print $1}' f",
+    "ip -br a", "ip -j -p route show table main", "ip -6 neigh", "ip -n ns1 link", "ip route get 1.1.1.1", "ip xfrm state list", "ip -c=auto addr sh",
+    "systemctl status nginx", "systemctl --no-pager status nginx", "systemctl --property=ActiveState show nginx", "systemctl -pActiveState show nginx",
+    "systemctl -l status nginx", "systemctl status -p x nginx",
+    "rpm -qa", "rpm -V nginx",
+  ]) assert.equal(bashReadOnlyProblem(allowed), null, allowed);
+});

@@ -54,6 +54,16 @@ export function editorSpawn(command, args, platform = process.platform, env = pr
   return { file: env.ComSpec || env.COMSPEC || "cmd.exe", args: ["/d", "/v:off", "/s", "/c", `"${line}"`], options: { windowsVerbatimArguments: true } };
 }
 
+// Runs the editor `editorCommand` names on `path` and waits for it to close.
+// Throws when it cannot start or exits with an error. Both terminal
+// interfaces start the editor through this.
+export function runEditor(path, { command, args } = editorCommand()) {
+  const launch = editorSpawn(command, [...args, path]);
+  const result = spawnSync(launch.file, launch.args, { stdio: "inherit", ...launch.options });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`Editor exited with status ${result.status}.`);
+}
+
 // The .cmd or .bat file that `command` names, looked up the way Windows
 // does (PATH and PATHEXT), or null when it is not one.
 function windowsBatchFile(command, env) {
@@ -697,14 +707,11 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
   // Runs $EDITOR/$VISUAL (or the platform fallback) on the staged temp file,
   // blocking until it closes. Returns whether the editor launched successfully.
   function launchExternalEditor(tmpPath) {
-    const { command, args } = editorCommand();
-    out(`Opening ${workspaceAgentsPath()} in ${command}. Save and close the editor, or close without saving to discard.`);
+    const editor = editorCommand();
+    out(`Opening ${workspaceAgentsPath()} in ${editor.command}. Save and close the editor, or close without saving to discard.`);
     screen?.suspend();
     try {
-      const launch = editorSpawn(command, [...args, tmpPath]);
-      const result = spawnSync(launch.file, launch.args, { stdio: "inherit", ...launch.options });
-      if (result.error) throw result.error;
-      if (result.status !== 0) throw new Error(`Editor exited with status ${result.status}.`);
+      runEditor(tmpPath, editor);
       return true;
     } catch (err) {
       out(`Could not launch editor: ${err.message}`);

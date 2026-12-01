@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createTuiController, APPROVAL_ARM_DELAY_MS } from "../src/tui/controller.js";
 import { createTuiUI, tuiSupported } from "../src/tui/index.js";
 import * as editor from "../src/tui/editor.js";
@@ -310,5 +313,25 @@ test("the Ink view draws the transcript, a prompt and the status bar", async () 
   } finally {
     ui.close();
     await wait(30);
+  }
+});
+
+test("/guidance in the full-screen terminal starts an editor that is a .cmd file (#508)", { skip: process.platform !== "win32" && "cmd.exe is Windows only" }, async () => {
+  const bin = mkdtempSync(join(tmpdir(), "wingman editor "));
+  const before = { EDITOR: process.env.EDITOR, VISUAL: process.env.VISUAL, PATH: process.env.PATH };
+  try {
+    // Like VS Code's code.cmd: the path arrives quoted as its second word.
+    writeFileSync(join(bin, "fakeedit.cmd"), "@echo edited> %2\r\n");
+    process.env.EDITOR = "fakeedit --wait";
+    delete process.env.VISUAL;
+    process.env.PATH = `${bin};${before.PATH}`;
+    const t = harness();
+    let saved = null;
+    const result = await t.ui.editGuidance("original", (text) => { saved = text; return "saved"; });
+    assert.equal(result, "saved", t.texts().join("\n"));
+    assert.equal(saved.trim(), "edited");
+  } finally {
+    for (const [name, value] of Object.entries(before)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+    rmSync(bin, { recursive: true, force: true });
   }
 });

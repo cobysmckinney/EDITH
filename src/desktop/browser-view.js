@@ -24,7 +24,7 @@ import { browserUserAgent, addressToUrl, safeFileName, uniquePath, downloadPathT
 import { certificateChoices, certificateSite, certificateWaitNote, CERTIFICATE_REQUEST_ID, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { shortcutFor } from "./shortcuts.js";
-import { fillApprovalText } from "../browser/fill-form.js";
+import { fillApprovalText, typedText } from "../browser/fill-form.js";
 import { writeOutputFile } from "../output-files.js";
 
 export const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
@@ -301,9 +301,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       // The new tab belongs to whoever made the page open it: Wingman when its
       // action here did, the user when their own click did. The opener's
       // owner says nothing about that (Wingman also works in the user's tabs).
-      const owner = agentCaused(tab) ? "agent" : "user";
-      // What a run's action opens is the run's too (a sign-in popup).
-      const run = owner === "agent" ? tab.run : null;
+      // A run's tab is the exception: whatever its page opens, however long
+      // after the run's last action (a slow sign-in popup), is the run's too,
+      // out of the panel and closed when the run ends (#515).
+      const run = tab.run ?? null;
+      const owner = run || agentCaused(tab) ? "agent" : "user";
       // A link or popup the page opens becomes a tab, still tied to its opener
       // (sign-in popups report back to the page that opened them). Electron
       // hands a page's new window only the opener's security preferences:
@@ -404,8 +406,18 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     finally { choosingFiles = false; }
   }
 
+  // Takes a tab's view out of the window that holds it.
+  function detachView(tab) {
+    const host = tab.host;
+    tab.host = null;
+    if (!host || host.isDestroyed()) return;
+    try { host.contentView.removeChildView(tab.view); } catch { /* the window is going */ }
+  }
+
+  // A tab is gone: closed here, or by its own page (a sign-in popup).
   function forget(tab) {
     if (!tabs.delete(tab.id)) return;
+    detachView(tab);
     tab.handoff?.answer?.("closed");
     tab.driver.dispose();
     // The panel falls back to the newest tab that is not a run's.
@@ -421,7 +433,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   function closeTab(id) {
     const tab = requireTab(id);
-    if (tab.host && !tab.host.isDestroyed()) tab.host.contentView.removeChildView(tab.view);
+    detachView(tab);
     tab.view.webContents.close({ waitForBeforeUnload: false });
     forget(tab);
     return true;
@@ -633,9 +645,12 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // The downloads that began while an operation in `tab` ran; they count as
   // that tab's for wait_for download, also those a window it opened started.
   // Only the tab's own caller's (the same run, or the chats): another run's
-  // downloads are not this one's to see.
-  function downloadsSince(known, tab) {
-    const started = downloads.filter((entry) => !known.has(entry.id) && (entry.run ?? null) === (tab.run ?? null));
+  // downloads are not this one's to see. Only from this tab, a tab that
+  // opened during the operation (knownTabs: those open before it), or no
+  // tab: the user's own download in another tab is not the operation's (#516).
+  function downloadsSince(known, tab, knownTabs) {
+    const fromHere = (entry) => entry.tab === null || entry.tab === tab.id || !knownTabs.has(entry.tab);
+    const started = downloads.filter((entry) => !known.has(entry.id) && (entry.run ?? null) === (tab.run ?? null) && fromHere(entry));
     for (const entry of started) entry.via = tab.id;
     if (!started.length) return {};
     const note = downloadNote(started);
@@ -681,13 +696,20 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     }
     const knownDownloads = new Set(downloads.map((entry) => entry.id));
     if (operation === "open") {
+      const known = new Set(tabs.keys());
       // A run's tab opens out of the way: nobody asked to watch it.
       const tab = createTab({ owner: "agent", run, activate: !run });
       markAgent(tab);
       // The user sees what Wingman opened (unless they closed the panel).
       if (!run) send({ type: "browser-show", tab: tab.id, requested: false });
-      const result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal, viewOf(args)), { acts: true });
-      return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}), ...downloadsSince(knownDownloads, tab), ...certificateWait(tab, unattended) };
+      let result;
+      try { result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal, viewOf(args)), { acts: true }); }
+      catch (error) {
+        // Cancelled or failed while loading: no result names the tab, so it does not stay (#578).
+        if (tabs.has(tab.id) && !tab.view.webContents.isDestroyed()) closeTab(tab.id);
+        throw error;
+      }
+      return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}), ...downloadsSince(knownDownloads, tab, known), ...certificateWait(tab, unattended) };
     }
     const tab = agentTab(args.tab, run);
     // Handed to the user: nobody else types there until they hand it back.
@@ -722,7 +744,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       ...(tabOperations[operation] && tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}),
       ...(opened.length ? { opened_tabs: opened } : {}),
       // (wait_for download reports its own.)
-      ...(waitsForDownload ? {} : downloadsSince(knownDownloads, tab)),
+      ...(waitsForDownload ? {} : downloadsSince(knownDownloads, tab, known)),
       // The operation's own tab closed under it: the tabs that are left.
       ...(result.tab_closed ? { tabs: agentTabs(run).map(describeTab) } : {}),
       ...certificateWait(tab, unattended),
@@ -745,7 +767,12 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       case "reload": return `Reload the page${page}`;
       case "close_tab": return `Close the tab${page}`;
       case "click": return `${args.double ? "Double-click" : args.button === "right" ? "Right-click" : "Click"} ${target || `the point (${args.x}, ${args.y})`}${page}`;
-      case "type": return `Type ${quoted(args.text)} into ${target}${args.replace ? ", replacing what it holds" : ""}${args.submit ? ", then press Enter" : ""}${page}`;
+      case "type": {
+        // As fill does: the page says whether the field holds a secret, whose text is never shown.
+        const seen = live ? (await live.driver.describeFill([{ ref: args.ref, text: args.text }]))?.fields?.[0] ?? null : null;
+        const text = args.text ? typedText(args.text, seen) : quoted(args.text);
+        return `Type ${text} into ${target}${args.replace ? ", replacing what it holds" : ""}${args.submit ? ", then press Enter" : ""}${page}`;
+      }
       case "press": return `Press ${args.key}${target ? ` on ${target}` : ""}${page}`;
       case "select": return `Choose ${args.options.map(quoted).join(", ")} in ${target}${page}`;
       // Every field and its value, since one approval covers them all.
@@ -766,6 +793,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (context.signal?.aborted) throw error;
       // A refusal happened before anything was sent to the page.
       if (error instanceof PageRefusal) return { error: error.message, not_executed: true };
+      // It failed once input was on its way to the page (#482).
+      if (error?.sentToPage && browserOperationEffect(operation) === "mutating") {
+        return { error: `${error.message} The action was being sent, so it is not known whether the page received it; check the page before repeating it.`, outcome_unknown: true };
+      }
       return { error: error.message };
     }
   }

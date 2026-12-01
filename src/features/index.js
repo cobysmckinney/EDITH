@@ -42,13 +42,15 @@
 //                notebook), so they never leave a task with an unverified action.
 //   readOnly:   names of its tools that never change anything (may run in parallel)
 //   handlers:    { toolName: (args, context) => result } where context has
-//                { signal, state, featureStates, agentId, ui, headless, prompt };
+//                { signal, state, featureStates, agentId, ui, headless, prompt, holdDeadline };
 //                state is this chat's feature state, featureStates every
 //                feature's state, ui the chat's UI (for secure prompts),
 //                headless() is true in scheduled runs, and
 //                prompt(show, { signal }) shows a ui prompt through the chat's
 //                prompt queue with the request's deadline held (never call a
-//                ui prompt method directly)
+//                ui prompt method directly); holdDeadline() holds the
+//                deadline while a call waits on the user outside a ui
+//                prompt (a browser hand-off) and returns its release
 //   preflight:   { toolName: async (args, { signal }) => null | { findings, details? }
 //                  | { blocked: true, message, errors } }, optional. Runs before
 //                the approval decision, like the run_shell parse preflight:
@@ -64,8 +66,8 @@
 //                undefined: the workspace, as for every other tool. null: the
 //                tool has a current directory but it is not known; relative
 //                paths then count as outside the workspace.
-//   context():   optional { title, text } block for the model context, rebuilt
-//                every request (empty text is left out)
+//   context():   optional { title, text } block for the model context, read
+//                once per turn (empty text is left out)
 //   guidance:    one line for the model's WORKFLOW FOCUS list, optional
 //   group:       { id, title, summary }, optional. Puts the feature's tools in an
 //                on-demand tool group (src/toolsets.js): requests leave them
@@ -380,13 +382,13 @@ export function featureRequiredGroups(states = {}, turn = {}, features = FEATURE
 }
 
 // Handlers bound to one agent's feature state. extras: { ui, headless, taskId,
-// prompt } where taskId() returns the active task's id (or null) at call time
+// prompt, holdDeadline } where taskId() returns the active task's id (or null) at call time
 // and prompt is the agent's promptSerially (src/agent/agent-state.js).
-export function bindFeatureHandlers(states, agentId, { ui = null, headless = () => false, taskId = () => null, prompt = (show) => show() } = {}) {
+export function bindFeatureHandlers(states, agentId, { ui = null, headless = () => false, taskId = () => null, prompt = (show) => show(), holdDeadline = () => () => {} } = {}) {
   const bound = {};
   for (const feature of FEATURES) {
     for (const [name, handler] of Object.entries(feature.handlers ?? {})) {
-      bound[name] = (args, context = {}) => handler(args, { ...context, state: states[feature.name], featureStates: states, agentId, ui, headless, prompt, taskId: taskId() });
+      bound[name] = (args, context = {}) => handler(args, { ...context, state: states[feature.name], featureStates: states, agentId, ui, headless, prompt, holdDeadline, taskId: taskId() });
     }
   }
   return bound;
@@ -489,6 +491,11 @@ export function pickFeatureSessionFields(saved = {}) {
   const fields = {};
   for (const { session } of sessionFeatures()) fields[session.field] = saved[session.field];
   return fields;
+}
+
+// The session fields featureSessionKeepKey reads: a listing carries them.
+export function featureSessionKeepFields() {
+  return sessionFeatures().filter(({ session }) => typeof session.keepNewest === "function").map(({ session }) => session.field);
 }
 
 // A key for a saved session whose newest recovery record must be kept (see

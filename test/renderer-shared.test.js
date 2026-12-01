@@ -179,3 +179,26 @@ test("list rows, search boxes and delete confirmations each have one implementat
     assert.match(readFileSync(join(folder, page), "utf8"), /<SearchField /, page);
   }
 });
+
+// Lists the sandboxed preload and the renderer pages keep as their own copies
+// (they cannot import the main process's modules); a change to one must reach
+// the others (#577).
+test("the renderer's memory types and id patterns match the ones main and the preload use", async () => {
+  const { MEMORY_TYPES } = await import("../src/memory.js");
+  const read = (path) => readFileSync(join(root, path), "utf8");
+  const memoryPage = read("src/desktop/renderer/MemoryPage.jsx");
+  const pageTypes = memoryPage.match(/export const MEMORY_TYPES = \[([\s\S]*?)\];/)?.[1] ?? "";
+  assert.deepEqual([...pageTypes.matchAll(/\['([a-z]+)', '/g)].map((match) => match[1]), MEMORY_TYPES);
+
+  const preload = read("src/desktop/preload.cjs");
+  const preloadPattern = (name) => preload.match(new RegExp(`^const ${name} = /(.+)/;\\r?$`, "m"))?.[1];
+  const { ARTIFACT_ID } = await import("../src/desktop/renderer/artifact-view.js");
+  assert.equal(ARTIFACT_ID.source, preloadPattern("ARTIFACT_ID"));
+  const changesView = read("src/desktop/renderer/changes-view.js");
+  assert.equal(changesView.match(/^const CHANGE_ID = \/(.+)\/;\r?$/m)?.[1], preloadPattern("CHANGE_ID"));
+  const learningView = read("src/desktop/renderer/learning-view.js");
+  assert.equal(learningView.match(/^const EDITABLE_NAME = \/(.+)\/;\r?$/m)?.[1], preloadPattern("SCRIPT_NAME"));
+  // An input's pattern attribute is anchored by the browser and escapes "-".
+  const { SCRIPT_NAME_INPUT_PATTERN } = await import("../src/desktop/renderer/scripts-view.js");
+  assert.equal(`^${SCRIPT_NAME_INPUT_PATTERN.replaceAll("\\-", "-")}$`, preloadPattern("SCRIPT_NAME"));
+});

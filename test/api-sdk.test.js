@@ -234,3 +234,46 @@ test("stream deadline restarts on each chunk and still has an overall cap", asyn
   assert.equal(cancelled.signal.reason.message, "user stop");
   cancelled.dispose();
 });
+
+// Sends the events, then drops the connection the way fetch reports it.
+function resetSse(events) {
+  const bytes = new TextEncoder().encode(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''));
+  return new Response(new ReadableStream({ start(controller) {
+    controller.enqueue(bytes);
+    setTimeout(() => controller.error(new TypeError('terminated')), 5);
+  } }), { headers: { 'content-type': 'text/event-stream' } });
+}
+const partialCall = chunk({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'computer', arguments: '{"act' } }] });
+
+test('a connection reset after the response opened, before anything was shown, is retried', async () => {
+  let calls = 0; const retries = [];
+  globalThis.fetch = async () => (++calls === 1 ? resetSse([partialCall]) : sse([chunk({ content: 'ok' }, 'stop')]));
+  const reply = await executeLlmCall([], () => {}, undefined, { ...options, retries: 1, onRetry: retry => retries.push(retry) });
+  assert.equal(reply.text, 'ok'); assert.equal(calls, 2);
+  assert.equal(retries[0].reason, 'Connection error');
+  // Within the budget only; once it is spent the failure is a failed connection, not the bare word "terminated".
+  calls = 0;
+  globalThis.fetch = async () => { calls++; return resetSse([partialCall]); };
+  await assert.rejects(executeLlmCall([], () => {}, undefined, { ...options, retries: 1 }), error => error.message !== 'terminated' && error.cause?.cause?.message === 'terminated');
+  assert.equal(calls, 2);
+  // After visible text it is never replayed.
+  calls = 0;
+  globalThis.fetch = async () => { calls++; return resetSse([chunk({ content: 'Partial' })]); };
+  await assert.rejects(executeLlmCall([], () => {}, undefined, { ...options, retries: 3 }));
+  assert.equal(calls, 1);
+});
+
+test('a provider that drops its stream is rested and the next provider answers', async () => {
+  const routes = [
+    { id: 'a', name: 'A', apiUrl: 'https://a.invalid/v1', apiKey: 'a-key', model: 'm1' },
+    { id: 'b', name: 'B', apiUrl: 'https://b.invalid/v1', apiKey: 'b-key', model: 'm1' },
+  ];
+  const balancer = createBalancer();
+  balancer.responded(routes[0], 1); // A looks fast, so it is asked first
+  const hosts = [];
+  globalThis.fetch = async (url) => { hosts.push(new URL(url).host); return hosts.length === 1 ? resetSse([partialCall]) : sse([chunk({ content: 'From B' }, 'stop')]); };
+  const reply = await executeLlmCall([], () => {}, undefined, { ...options, mode: 'bridge', retries: 1, routes, balancer });
+  assert.equal(reply.text, 'From B'); assert.deepEqual(hosts, ['a.invalid', 'b.invalid']);
+  assert.equal(balancer.snapshot().a.strikes, 1);
+  assert.equal(balancer.isAvailable(routes[0]), false, 'A rests after the reset');
+});

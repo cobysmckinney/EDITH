@@ -23,25 +23,41 @@ export function linkDestination(href) {
 }
 
 // A name without a scheme or "www." that still reads as a website: a host
-// under one of these endings. Endings shared with file names and product
-// names ("notes.md", "Node.js") are left out, so those stay ordinary text.
-const BARE_SITE = /^(?:[a-z0-9-]+\.)+(?:com|org|net|gov|edu|io|co|ai|app|dev|uk|us|ca|de|fr|au)(?::\d+)?(?:[/?#]|$)/i;
+// whose last label is two or more letters (any country or new ending). Names
+// that end like a file ("notes.md", "Node.js") stay ordinary text.
+const BARE_SITE = /^(?:[\p{L}\p{N}-]+\.)+(\p{L}{2,})(?::\d+)?(?:[/?#]|$)/u;
+const FILE_ENDINGS = new Set(['md', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'json', 'txt', 'html', 'htm', 'css', 'csv',
+  'xml', 'yml', 'yaml', 'toml', 'ini', 'cfg', 'conf', 'log', 'sh', 'bat', 'cmd', 'exe', 'dll', 'msi', 'pdf', 'doc', 'docx',
+  'xls', 'xlsx', 'ppt', 'pptx', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'zip', 'tar', 'gz', 'rs', 'go', 'java', 'rb', 'cs',
+  'cpp', 'php', 'sql', 'lock', 'env', 'bak', 'tmp', 'mp3', 'mp4', 'wav', 'mov', 'jsonl', 'ipynb', 'vue']);
+
+function isBareSite(text) {
+  const match = BARE_SITE.exec(text);
+  return Boolean(match) && !FILE_ENDINGS.has(match[1].toLowerCase());
+}
+
+// Text as it is seen: compatibility forms folded ("paypal\uff0ecom"), invisible
+// characters removed ("pay\u00adpal", "paypal\u200b.com") and ideographic full
+// stops read as dots ("paypal\u3002com").
+function visibleText(label) {
+  return String(label).normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '').replace(/[\u3002\uff61]/g, '.');
+}
 
 // The site one word of a link's text names, or '' when the word is not an
 // address. Punctuation and emphasis around it ("paypal.com.", "**paypal.com**",
 // "(www.paypal.com)") do not hide the address.
 function siteOfWord(word) {
   let end = word.length;
-  while (end > 0 && !/[a-z0-9/]/i.test(word[end - 1])) end--;
-  const text = word.slice(0, end).replace(/^[^a-z0-9]+/i, '');
+  while (end > 0 && !/[\p{L}\p{N}/]/u.test(word[end - 1])) end--;
+  const text = word.slice(0, end).replace(/^[^\p{L}\p{N}]+/u, '');
   if (/^https?:\/\//i.test(text)) return siteOf(text);
-  return /^www\./i.test(text) || BARE_SITE.test(text) ? siteOf(`https://${text}`) : '';
+  return /^www\./i.test(text) || isBareSite(text) ? siteOf(`https://${text}`) : '';
 }
 
 // Every site a link's text names, in order, anywhere in the text
 // ("Log in at paypal.com" names paypal.com).
 export function sitesNamedBy(label) {
-  return String(label).split(/\s+/).map(siteOfWord).filter(Boolean);
+  return visibleText(label).split(/\s+/).map(siteOfWord).filter(Boolean);
 }
 
 // The first site a link's text names ("accounts.example.com" for the text

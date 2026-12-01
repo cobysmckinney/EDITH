@@ -238,6 +238,33 @@ test("while a worker's change runs, recovery already records it and the delegati
   agent.quit();
 });
 
+test("a worker's read-only rounds save nothing; a round with a change saves before it and once after (#531)", async () => {
+  for (const name of ["n0.txt", "n1.txt", "n2.txt"]) writeFileSync(join(workspace, name), "notes");
+  const saves = [];
+  const atRound = [];
+  const write = { name: "fixture_write", execute: async () => ({ ok: true }),
+    definition: { type: "function", function: { name: "fixture_write", description: "Fixture write", parameters: { type: "object", properties: {}, additionalProperties: false } } } };
+  const { api } = router({
+    root: delegating(["delegate_task", { agent: "worker", task: "Look, then write" }]),
+    child: (sub) => {
+      atRound.push(saves.length);
+      if (sub.rounds < 3) return callsWith(["read_file", { path: `n${sub.rounds}.txt` }]);
+      return sub.rounds === 3 ? callsWith(["fixture_write", {}]) : report({ summary: "Written." });
+    },
+  });
+  const agent = createAgent(mockUi(), { executeLlmCall: api, loadCustomTools: async () => [write],
+    saveRecovery: (state) => saves.push(JSON.parse(JSON.stringify(state))) });
+  await agent.start();
+  await agent.submit("Go");
+  assert.equal(reports(agent)[0].tool_calls, 4, "the reads ran");
+  assert.equal(atRound.length, 5);
+  assert.equal(atRound[3] - atRound[0], 0, "three read-only rounds saved nothing");
+  assert.equal(atRound[4] - atRound[3], 2, "the change is saved before it runs and after");
+  const outcome = saves[atRound[4] - 1].taskEvidence.actions.find((action) => action.name === "fixture_write");
+  assert.notEqual(outcome?.state, "outcome_unknown", "the save after the change holds its outcome");
+  agent.quit();
+});
+
 test("a denied change stops that line of work and the report is not complete", async () => {
   writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
   const { api, sent } = router({

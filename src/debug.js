@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { diagnosticEvents, failureKind, errorFingerprint, recordDiagnostic, RUN_ID } from "./diagnostics.js";
+import { diagnosticEvents, failureKind, errorFingerprint, recordDiagnostic, RUN_ID, NAME_FIELDS, NUMBER_FIELDS, ERROR_FIELDS } from "./diagnostics.js";
 import { readRecentEvents, eventLogSummary, eventLogWriting } from "./event-log.js";
 import { CONFIG_DIR, DEBUG_DIR } from "./constants.js";
 import { isEntryPoint } from "./entry-point.js";
@@ -272,9 +272,9 @@ const MAX_READ_FRAMES = 25;
 const MAX_READ_TOOLS = 40;
 const SETTING_KEYS = [...NUMERIC_KEYS, ...DECIMAL_KEYS, ...Object.keys(ENUM_KEYS)];
 const STORED_KEYS = ["sessions", "recovery_records", "skills", "tools", "memories", "attachments", "schedule_jobs", "approval_rules", "debug_packs"];
-const EVENT_FIELDS = ["tool", "action", "source", "phase", "mode", "kind", "outcome", "job", "provider", "decision", "origin", "ok", "request",
-  "round", "rounds", "tool_calls", "duration_ms", "status", "exit_code", "attempt", "count", "chars", "messages", "bytes", "prompt_tokens",
-  "completion_tokens", "failure", "error_code", "error_fingerprint"];
+// Every field an event is recorded with (src/diagnostics.js), so none is
+// left out when a pack is read.
+const EVENT_FIELDS = [...NAME_FIELDS, ...NUMBER_FIELDS, ...ERROR_FIELDS];
 
 function plain(value, max = 80) {
   return String(value ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, max);
@@ -341,8 +341,8 @@ function agentLines(agent) {
 }
 
 function eventLine(event) {
-  const fields = EVENT_FIELDS.filter((key) => known(event[key])).map((key) => `${key}=${plain(event[key], 40)}`);
-  return `  ${clock(event.at)}  ${plain(event.event, 40) || "?"}${fields.length ? `  ${fields.join(" ")}` : ""}`;
+  const fields = EVENT_FIELDS.filter((key) => known(event[key])).map((key) => `${key}=${plain(event[key], 40)}`).join(" ").slice(0, 1000);
+  return `  ${clock(event.at)}  ${plain(event.event, 40) || "?"}${fields ? `  ${fields}` : ""}`;
 }
 
 // events: how many of the newest events to list (0 to 400).

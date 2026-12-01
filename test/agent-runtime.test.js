@@ -221,11 +221,12 @@ for (const mode of ['native', 'bridge']) test(`${mode} links only exact CSV outp
   const state = agent.sessionSnapshot();
   const revision = state.taskBatch.inputRevision;
   assert.equal(existsSync(join(workspace, `wrong-${mode}.txt`)), false);
-  assert.deepEqual(state.taskBatch.rows.map(row => row.effect?.state), ['verified', 'unknown'], JSON.stringify(agent.conversation));
+  // b is a folder: edit_file refuses before writing, so its row stays open for a retry.
+  assert.deepEqual(state.taskBatch.rows.map(row => row.effect?.state), ['verified', 'not_executed'], JSON.stringify(agent.conversation));
   assert.deepEqual(state.taskBatch.rows.map(row => row.effect?.actionId), state.taskEvidence.actions.filter(x => x.name === 'edit_file').map(x => x.id));
   assert.deepEqual(state.taskBatch.rows.map(row => row.decision), ['propose', 'propose']);
   assert.deepEqual(state.taskBatch.rows.map(row => row.effect?.state === 'verified'), [true, false]);
-  assert.equal(state.taskEvidence.actions.find(x => x.target === canonicalPath(b)).state, 'failed');
+  assert.equal(state.taskEvidence.actions.find(x => x.target === canonicalPath(b)).state, 'not_executed');
   const { accountBatch } = await import('../src/features/batch-accounting.js');
   assert.deepEqual(accountBatch(state.taskBatch), { collected: 2, interpreted: 2, proposed: 2,
     applied: 1, verified: 1, deferred: 0, untouched: 0 });
@@ -237,24 +238,27 @@ for (const mode of ['native', 'bridge']) test(`${mode} links only exact CSV outp
   await resumed.submit(`/resume ${saved.id}`);
   assert(resumed.sessionSnapshot().taskBatch, 'batch must survive session load');
   await resumed.submit(`/continue ${state.taskEvidence.taskId} report`);
-  assert.deepEqual(resumed.sessionSnapshot().taskBatch.rows.map(row => row.effect?.state), ['verified', 'unknown']);
+  assert.deepEqual(resumed.sessionSnapshot().taskBatch.rows.map(row => row.effect?.state), ['verified', 'not_executed']);
   assert.match(JSON.stringify(resumed.conversation), /batch_reported/);
   assert.deepEqual(accountBatch(resumed.sessionSnapshot().taskBatch), accountBatch(state.taskBatch));
+  // Once the folder is out of the way, the row's retry writes it.
+  rmSync(b, { recursive: true });
   let retryCalls = 0;
   const { agent: retry } = await agentWith(async () => retryCalls++ ? final() : call('edit_file', {
     path: b, old_str: '', new_str: 'retry', batch_link: JSON.stringify({ ...base, revision, row_id: 'b' }),
   }));
   await retry.submit(`/resume ${saved.id}`);
   await retry.submit(`/continue ${state.taskEvidence.taskId} retry`);
-  assert.deepEqual(retry.sessionSnapshot().taskEvidence.actions.map(x => x.id), state.taskEvidence.actions.map(x => x.id));
-  assert.equal(retry.sessionSnapshot().taskBatch.rows[1].effect.state, 'unknown');
+  assert.equal(retry.sessionSnapshot().taskEvidence.actions.length, state.taskEvidence.actions.length + 1);
+  assert.equal(retry.sessionSnapshot().taskBatch.rows[1].effect.state, 'applied');
+  assert.equal(readFileSync(b, 'utf8'), 'retry');
   writeFileSync(source, `id,destination\na,${a}\nb,${a}\n`);
   let editedCalls = 0;
   const { agent: edited } = await agentWith(async () => editedCalls++ ? final() : call('batch_report', { ...base, revision }));
   await edited.submit(`/resume ${saved.id}`);
   await edited.submit(`/continue ${state.taskEvidence.taskId} report`);
   assert.match(JSON.stringify(edited.conversation), /mismatch/);
-  assert.deepEqual(edited.sessionSnapshot().taskBatch.rows.map(row => row.effect?.state), ['verified', 'unknown']);
+  assert.deepEqual(edited.sessionSnapshot().taskBatch.rows.map(row => row.effect?.state), ['verified', 'not_executed']);
 });
 
 for (const mode of ['native', 'bridge']) test(`${mode} CSV batch persists exact interpretations across resume and refuses edited source and forged effects`, async () => {
@@ -789,9 +793,11 @@ test("mock PowerShell cancellation requests tree kill before direct root termina
   child.kill = () => { rootKills++; };
   const killer = new EventEmitter(); const spawns = [];
   const controller = new AbortController();
-  const resultPromise = runShellTool({ command: "Write-Output fixture", cwd: workspace }, { signal: controller.signal }, { platform: "win32", spawn: (exe, args) => { spawns.push([exe, args]); return exe === "taskkill" ? killer : child; } });
+  const resultPromise = runShellTool({ command: "Write-Output fixture", cwd: workspace }, { signal: controller.signal }, { platform: "win32", spawn: (exe, args) => { spawns.push([exe, args]); return /\\taskkill\.exe$/i.test(exe) ? killer : child; } });
   controller.abort(); assert.equal(rootKills, 0);
-  assert.equal(spawns[0][0], "powershell.exe"); assert.deepEqual(spawns[1], ["taskkill", ["/PID", "123", "/T", "/F"]]);
+  // Both by full path, never a bare name a planted file in the working folder could answer.
+  assert.match(spawns[0][0], /^[A-Z]:\\.*\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i);
+  assert.match(spawns[1][0], /^[A-Z]:\\.*\\System32\\taskkill\.exe$/i); assert.deepEqual(spawns[1][1], ["/PID", "123", "/T", "/F"]);
   killer.emit("close", 0); child.emit("close", null, "SIGKILL");
   const result = await resultPromise; assert(result.cancelled); assert.match(result.error, /termination was requested/);
   assert.equal(controller.signal.onabort, null);
@@ -1497,6 +1503,10 @@ test("an oversized Cua screenshot is dropped to stay within MAX_CONTEXT_CHARS an
       if (count === 1) return screenshotCall();
       assert(!messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "image_url")),
         "the oversized screenshot must be dropped once it cannot fit the budget");
+      // The model was told the image is attached; the request says it is not (#517).
+      const last = messages.at(-1);
+      assert.equal(last.role, "user");
+      assert.match(JSON.stringify(last.content), /could not be attached: the request is at its size limit/);
       return final("described without the screenshot");
     });
     await agent.submit("Take a screenshot");
@@ -1527,6 +1537,28 @@ test("newConversation revokes previously issued Cua window handles", async () =>
     const stale = await runCuaOperation("click", { window: handle, x: 1, y: 1 });
     assert.match(stale.error, /expired window handle/);
     assert.equal(stale.not_executed, true);
+  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
+});
+
+test("each chat's Cua window handles are its own: another chat's list_windows does not expire them (#514)", async () => {
+  process.env.EDITH_TEST_CUA = "1";
+  installCuaTestDriver(fakeCuaDriver());
+  const { leaseComputerTools } = await import("../src/agent/computer-lease.js");
+  const { computerExecute } = await import("../src/computer.js");
+  const chatA = { closed: false, ui: {} }, chatB = { closed: false, ui: {} };
+  const toolsA = leaseComputerTools(chatA, { computer: computerExecute });
+  const toolsB = leaseComputerTools(chatB, { computer: computerExecute });
+  const call = (tools, operation, args) => tools.computer({ operation, arguments: args }, {});
+  try {
+    const handleA = (await call(toolsA, "list_windows", {})).data.windows[0].handle;
+    const handleB = (await call(toolsB, "list_windows", {})).data.windows[0].handle;
+    assert.equal((await call(toolsA, "click", { window: handleA, x: 1, y: 1 })).ok, true, "B's listing left A's handle valid");
+    assert.match((await call(toolsB, "click", { window: handleA, x: 1, y: 1 })).error, /expired window handle/, "a handle is only good in its own chat");
+    assert.match((await runCuaOperation("click", { window: handleB, x: 1, y: 1 })).error, /expired window handle/);
+    // Within one chat a new listing still replaces the old handles.
+    await call(toolsA, "list_windows", {});
+    assert.match((await call(toolsA, "click", { window: handleA, x: 1, y: 1 })).error, /expired window handle/);
+    assert.equal((await call(toolsB, "click", { window: handleB, x: 1, y: 1 })).ok, true);
   } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
 });
 
@@ -2551,4 +2583,116 @@ test("a custom tool that returns null does not end the turn or drop its neighbou
   const actions = agent.sessionSnapshot().taskEvidence.actions;
   assert.equal(actions.length, 2);
   assert(!actions.some((action) => action.state === "outcome_unknown"), "no call is left with an unknown outcome");
+});
+
+// #477: the later write carries the read-back; the earlier one cannot ever be
+// verified and must not keep the task Partial.
+test("a file edited twice and read back once ends Verified without a warning", async () => {
+  const target = join(workspace, `twice-${Date.now()}.txt`);
+  let turn = 0;
+  const ui = mockUi();
+  ui.endRun = (outcome) => ui.events.push(["endRun", outcome]);
+  const { agent } = await agentWith(async () => {
+    turn++;
+    if (turn === 1) return callWith("edit_file", { path: target, old_str: "", new_str: "one" }, "e1");
+    if (turn === 2) return callWith("edit_file", { path: target, old_str: "one", new_str: "two" }, "e2");
+    if (turn === 3) return callWith("read_file", { filename: target }, "r1");
+    return final("Done");
+  }, [], ui);
+  await agent.submit("edit the file twice");
+  assert.equal(readFileSync(target, "utf8"), "two");
+  assert(!ui.events.some((event) => event[0] === "message" && event[1] === "SYSTEM" && /Not checked yet/.test(String(event[2]))));
+  assert.deepEqual(ui.events.filter((event) => event[0] === "endRun").at(-1), ["endRun", "Verified"]);
+  assert.equal(agent.sessionSnapshot().openTask, null, "the next message starts a new task");
+});
+
+// #479: whatever a tool throws, its result is a failure.
+for (const [label, thrown] of [["a string", "boom"], ["a plain object", { code: 7 }], ["an empty Error", new Error()], ["null", null]]) {
+  test(`a tool that throws ${label} is recorded as failed, not as a success`, async () => {
+    let turn = 0;
+    const ui = mockUi();
+    ui.endRun = (outcome) => ui.events.push(["endRun", outcome]);
+    const { agent } = await agentWith(async () => (++turn === 1 ? calls("explode") : final("Done")), [
+      custom("explode", () => { throw thrown; }, "mutating"),
+    ], ui);
+    await agent.submit("run it");
+    const result = JSON.parse(agent.sessionSnapshot().messages.find((message) => message.role === "tool").content);
+    assert.equal(typeof result.error, "string");
+    assert(result.error.length > 0);
+    if (typeof thrown === "string") assert.equal(result.error, "boom");
+    assert.deepEqual(agent.sessionSnapshot().taskEvidence.actions.map((action) => action.state), ["failed"]);
+    assert.deepEqual(ui.events.filter((event) => event[0] === "endRun").at(-1), ["endRun", "Blocked"]);
+  });
+}
+
+// #480: marking the plan after an edit is not a read-back.
+test("an update_plan call after an edit still gets the read-back follow-up", async () => {
+  const target = join(workspace, `plan-follow-up-${Date.now()}.txt`);
+  let requests = 0;
+  let offered = false;
+  const { agent } = await agentWith(async (messages) => {
+    const text = JSON.stringify(messages);
+    // The learning loop's own review after the task is not part of it.
+    if (text.includes("WINGMAN LEARNING REVIEW")) return final("{}");
+    requests++;
+    if (text.includes("one bounded follow-up")) offered = true;
+    if (requests === 1) return callWith("edit_file", { path: target, old_str: "", new_str: "x" }, "e1");
+    if (requests === 2) return callWith("update_plan", { items: [{ text: "Write the file", status: "done" }] }, "p1");
+    return final("Done");
+  });
+  await agent.submit("write the file and mark the plan");
+  assert(offered, "the read-back follow-up round was offered");
+  assert.equal(requests, 4);
+});
+
+// #478: a full task record cannot take a plain message forever.
+test("after a task's record fills up, the next plain message starts a new task", async () => {
+  const { createTaskEvidence } = await import("../src/task-evidence.js");
+  const { saveSession } = await import("../src/sessions.js");
+  const ledger = createTaskEvidence("capacity-next", null, "bounded task");
+  for (let i = 0; i < 100; i++) ledger.record("filled", { i }, { ok: true }, "mutating");
+  const saved = saveSession({ messages: [{ role: "user", content: "bounded task" }], toolMode: "native", taskEvidence: ledger.snapshot() });
+  let dispatched = 0, round = 0;
+  // The /continue round is refused before dispatch; the new task calls once.
+  const api = async () => (++round <= 2 ? calls("next_action") : final());
+  const ui = mockUi(); ui.endRun = (outcome) => ui.events.push(["endRun", outcome]);
+  const { agent } = await agentWith(api, [custom("next_action", () => { dispatched++; return { ok: true }; }, "mutating")], ui);
+  await agent.submit(`/resume ${saved.id}`);
+  await agent.submit("/continue capacity-next keep going");
+  assert.equal(dispatched, 0);
+  assert.deepEqual(ui.events.filter((event) => event[0] === "endRun").at(-1), ["endRun", "Partial"]);
+  assert.equal(agent.sessionSnapshot().openTask, null);
+  await agent.submit("ok try a completely different job");
+  assert.equal(dispatched, 1);
+  assert.notEqual(agent.sessionSnapshot().taskEvidence.taskId, "capacity-next");
+  assert.deepEqual(ui.events.filter((event) => event[0] === "endRun").at(-1), ["endRun", "Finished"]);
+  await agent.quit();
+});
+
+// #476: a task of many rounds whose call arguments alone outgrow the budget
+// keeps going: its oldest rounds are summarized.
+test("a long task whose call arguments outgrow the budget summarizes its oldest rounds and continues", async () => {
+  config("MAX_CONTEXT_CHARS=60000\nMAX_TOOL_ROUNDS=60\n");
+  let requests = 0;
+  const ui = mockUi();
+  const { agent } = await agentWith(async () => {
+    requests++;
+    if (requests <= 40) return callWith("write_note", { text: `${requests}:${"n".repeat(3_000)}` }, `w${requests}`);
+    return final("All notes written");
+  }, [{ ...custom("write_note", () => ({ ok: true }), "mutating"),
+    definition: { type: "function", effect: "mutating", function: { name: "write_note", description: "Fixture operation",
+      parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false } } } }], ui);
+  await agent.submit("write forty long notes");
+  // (A long task may be followed by the learning review's own request.)
+  assert(requests >= 41);
+  assert(!ui.events.some((event) => (event[0] === "notice" && event[1] === "Request error") || (event[0] === "message" && event[1] === "ERROR")));
+  assert(ui.events.some((event) => event[0] === "activity" && /^Summarized \d+ earlier messages of the current task/.test(String(event[1]))));
+  const history = agent.sessionSnapshot().messages;
+  assert.equal(history[0].content, "write forty long notes");
+  assert.match(String(history[1].content), /^WINGMAN CONVERSATION SUMMARY[^\n]*\nEarlier rounds of the current task/);
+  // Every call still has its result.
+  const callIds = history.filter((message) => message.role === "assistant").flatMap((message) => (message.tool_calls ?? []).map((call) => call.id));
+  const resultIds = history.filter((message) => message.role === "tool").map((message) => message.tool_call_id);
+  assert.deepEqual(resultIds, callIds);
+  assert.equal(history.at(-1).content, "All notes written");
 });

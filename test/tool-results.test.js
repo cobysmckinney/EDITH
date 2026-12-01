@@ -59,3 +59,14 @@ test("boundToolResult keeps null and plain values under result, so callers alway
   assert.deepEqual(boundToolResult({ ok: true }), { ok: true });
   assert.match(boundToolResult(undefined).error, /no JSON result/);
 });
+
+test("a character page that counts by offset goes on from what was kept, under its own next_offset", () => {
+  // The browser's read: many short lines, so the JSON text is far longer than max_chars.
+  const text = "a\n".repeat(20_000);
+  const bounded = boundToolResult({ ok: true, url: "https://example.test/", total_chars: 200_000, offset: 40_000, next_offset: 40_000 + text.length, text });
+  assert.equal(bounded.truncated, true);
+  assert.equal(bounded.next_start, undefined, "no start of another tool's vocabulary");
+  assert.equal(bounded.next_offset, 40_000 + bounded.text.length);
+  assert.ok(bounded.text.length < text.length);
+  assert.match(bounded.note, new RegExp(`characters 40000-${40_000 + bounded.text.length} of 200000.*offset ${40_000 + bounded.text.length}`));
+});

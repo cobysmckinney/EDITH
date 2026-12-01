@@ -147,6 +147,8 @@ const chats = Object.freeze({
   setForeground: allowed => (typeof allowed === 'boolean' ? invoke('foreground:set', allowed) : Promise.reject(new Error('Invalid foreground setting.'))),
   // The chat's approval mode: 'ask', 'auto' or 'plan'.
   setMode: (chatId, mode) => (['ask', 'auto', 'plan'].includes(mode) ? callChat('chats:set-mode', chatId, mode) : Promise.reject(new Error('Invalid mode.'))),
+  // "Show reasoning in replies": true or false; the chat's `reasoning-visible` event follows.
+  setReasoning: (chatId, visible) => (typeof visible === 'boolean' ? callChat('chats:set-reasoning', chatId, visible) : Promise.reject(new Error('Invalid reasoning setting.'))),
   // The folder the chat works in. The main process shows the folder dialog;
   // no path is ever sent from here. Both resolve the folder now in use
   // (null: the default workspace).
@@ -315,7 +317,9 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   openChangeFolder: id => (typeof id === 'string' && CHANGE_ID.test(id) ? invoke('change-folder', id) : Promise.reject(new Error('Invalid change.'))),
   permissions: () => invoke('permissions'),
   addPermission: rule => invoke('permission-add', rule),
-  removePermission: index => invoke('permission-remove', index),
+  // Removes a rule; id is the rule's id as listed. Main re-validates.
+  removePermission: (index, id) => (Number.isSafeInteger(index) && typeof id === 'string' && /^[0-9a-f]{16}$/.test(id)
+    ? invoke('permission-remove', index, id) : Promise.reject(new Error('Invalid rule removal.'))),
   // Moves an allow or ask rule up or down; id is the rule's id as listed. Main re-validates.
   movePermission: (index, direction, id) => (Number.isSafeInteger(index) && ['up', 'down'].includes(direction)
     && typeof id === 'string' && /^[0-9a-f]{16}$/.test(id) ? invoke('permission-move', index, direction, id) : Promise.reject(new Error('Invalid rule move.'))),

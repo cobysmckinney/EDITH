@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { ensureElectronArchive } from '../scripts/bundle.js';
-import { modulesFileName, readTar, releaseFiles, releaseNotes, uploadArgs } from '../scripts/release-ftp.js';
+import { assertRuntimePublished, modulesFileName, readTar, releaseFiles, releaseNotes, uploadArgs } from '../scripts/release-ftp.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -106,6 +106,34 @@ test('the channel release reads every file from git archive, long paths and CRLF
   assert.equal(files.get('run.cmd').toString(), '@echo off\r\necho hi\r\n');
   assert.deepEqual([...files.keys()].sort(), ['.gitattributes', long, 'run.cmd'].sort());
   assert.equal(typeof releaseNotes, 'function');
+});
+
+// #547: a release never names a desktop runtime the server does not have.
+test('a release checks the desktop runtime it names is on the server, whole, before uploading', async () => {
+  const runtime = JSON.parse(readFileSync(new URL('../src/desktop/electron-runtime.json', import.meta.url), 'utf8'));
+  const asked = [];
+  const answer = (status, length) => async (url) => { asked.push(url); return new Response(null, { status, headers: length === undefined ? {} : { 'content-length': String(length) } }); };
+  await assertRuntimePublished(runtime, { head: answer(200, runtime.size) });
+  assert.deepEqual(asked, [runtime.url]);
+  await assert.rejects(assertRuntimePublished(runtime, { head: answer(404, 0) }), /not on the server: .*electron-v.*\.zip answered HTTP 404\. Upload it/);
+  await assert.rejects(assertRuntimePublished(runtime, { head: answer(200, runtime.size - 1) }), new RegExp(`is ${runtime.size - 1} bytes, not the ${runtime.size}`));
+  await assert.rejects(assertRuntimePublished(runtime, { head: answer(200) }), /did not say its size/);
+  await assert.rejects(assertRuntimePublished(runtime, { head: async () => { throw new Error('getaddrinfo ENOTFOUND'); } }), /Could not check .*ENOTFOUND.*Nothing was uploaded/);
+});
+
+// #539: the same commit gives the same release bytes and renderer build from
+// any clone: LF everywhere (even with core.autocrlf=true), CRLF only where a
+// Windows script needs it.
+test("a release does not depend on the clone's line endings", () => {
+  const archived = (autocrlf) => readTar(execFileSync('git', ['-c', `core.autocrlf=${autocrlf}`, 'archive', '--format=tar', 'HEAD',
+    'src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js', 'scripts/install-edith.ps1'], { maxBuffer: 100_000_000 }));
+  const crlf = archived('true'), lf = archived('false');
+  for (const path of ['src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js']) {
+    assert.ok(!crlf.get(path).includes(13), `${path} is LF in a CRLF clone's archive`);
+    assert.ok(crlf.get(path).equals(lf.get(path)), path);
+  }
+  assert.match(crlf.get('scripts/install-edith.ps1').toString(), /^<#\r\n/);
+  assert.match(readFileSync(new URL('../.gitattributes', import.meta.url), 'utf8'), /^\* text=auto eol=lf\r?$/m);
 });
 
 // Installed copies never run the tests, and network filters refuse to deliver

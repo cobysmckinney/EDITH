@@ -77,6 +77,8 @@ export const MAX_TOOL_RESULT_CHARS = 60_000;
 // Request tuning defaults. Values are optional: Wingman only sends the fields the
 // user configures, so gateways that reject unknown keys keep working.
 export const REASONING_EFFORTS = ["minimal", "low", "medium", "high"];
+// The effort Claude Code is asked for at each setting: it has no "minimal".
+export const CLAUDE_REASONING_EFFORTS = { minimal: "low", low: "low", medium: "medium", high: "high" };
 export const MIN_TEMPERATURE = 0;
 export const MAX_TEMPERATURE = 2;
 export const MIN_TOP_P = 0;

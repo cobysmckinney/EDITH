@@ -88,10 +88,11 @@ test("a run's stop cancels its call at the desktop; a lost desktop leaves the ou
   channel.emit("disconnect");
   const result = await lost;
   assert.equal(result.uncertain, true);
+  assert.equal(result.outcome_unknown, true, "the task record holds it as unknown, not failed (#482)");
   assert.match(result.error, /desktop app closed.*unknown/);
 
   const slow = createRunBrowserHost({ channel: runProcess(), env: offered, limitMs: 20 });
-  assert.equal((await slow.run("tabs", {})).uncertain, true, "a desktop that never answers does not hold the run forever");
+  assert.equal((await slow.run("tabs", {})).outcome_unknown, true, "a desktop that never answers does not hold the run forever");
 });
 
 test("the desktop checks a run's calls again and runs them as that run, unattended", async () => {

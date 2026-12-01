@@ -129,6 +129,19 @@ test("an address in link text is found through punctuation, emphasis and other w
     '<div><p>Log in at paypal.com. (<a href="https://evil.example/" rel="noopener noreferrer" title="Opens evil.example">https://evil.example/</a>)</p></div>');
 });
 
+test("invisible characters, look-alike dots and any country ending do not hide a site in link text (#469)", () => {
+  for (const label of [
+    "paypal\u200b.com", "pay\u00adpal.com", "paypal\u2060.com", "paypal\uff0ecom", "paypal\u3002com", "paypal\uff61com",
+    "amazon.co.jp", "paypal.me", "login.microsoftonline.cn", "mybank.ch", "accounts.google.es", "Log\u00a0in\u00a0at\u00a0mybank.ch",
+  ]) assert.equal(namesAnotherSite(label, "https://evil.example/login"), true, JSON.stringify(label));
+  assert.equal(siteNamedBy("paypal\u200b.com"), "paypal.com");
+  assert.equal(namesAnotherSite("mybank.ch", "https://www.mybank.ch/login"), false, "the site the link opens");
+  for (const label of ["notes.md", "Node.js", "v1.2", "e.g. the docs", "report.pdf", "setup.py", "i.e. this"]) {
+    assert.equal(namesAnotherSite(label, "https://evil.example/"), false, label);
+  }
+  assert.match(fullRender("[paypal\u200b.com](https://evil.example/login)"), /\(<a href="https:\/\/evil\.example\/login"/);
+});
+
 test("a long line that is almost a table separator is checked in linear time (#401)", () => {
   const started = performance.now();
   const html = fullRender(`| a |\n${" ".repeat(40_000)}x`);

@@ -102,15 +102,32 @@ export function parseGraphPath(value, { origin, version, relativeOnly = false } 
   return { version: chosen, pathname, search, segments };
 }
 
-// "microsoft.graph.sendMail" and "send()" name the same things as "sendMail"
-// and "send". A key in parentheses is the item below the collection:
-// "events('AAMk…')" is the same place as "events/AAMk…".
+// "microsoft.graph.sendMail", "graph.sendMail" (the namespace alias) and
+// "send()" name the same things as "sendMail" and "send": a qualified name is
+// matched on its part after the last dot. A key in parentheses is the item
+// below the collection: "events('AAMk…')" is the same place as "events/AAMk…".
 function segmentNames(segment) {
-  const lowered = segment.toLowerCase().replace(/^microsoft\.graph\./, "");
+  const lowered = segment.toLowerCase();
   const open = lowered.indexOf("(");
-  if (open < 0) return [lowered];
+  const name = unqualified(open < 0 ? lowered : lowered.slice(0, open));
+  if (open < 0) return [name];
   const hasKey = lowered.slice(open + 1).replace(/\)$/, "").trim() !== "";
-  return hasKey ? [lowered.slice(0, open), ITEM_KEY] : [lowered.slice(0, open)];
+  return hasKey ? [name, ITEM_KEY] : [name];
+}
+
+function unqualified(name) {
+  const dot = name.lastIndexOf(".");
+  return dot < 0 ? name : name.slice(dot + 1);
+}
+
+// A qualified name is an action only as the last segment below an area
+// (/me/messages/ID/microsoft.graph.createReply). Anywhere else it is a type
+// cast (/me/messages/ID/microsoft.graph.eventMessage/event), which reaches a
+// part of the account the rules here do not describe.
+const TYPE_CAST = "writes through a type cast to a part of your account that Wingman does not treat as routine";
+function castsToAnotherType(segments) {
+  const last = segments.length - 1;
+  return segments.some((segment, index) => (index < 2 || index < last) && segment.split("(")[0].includes("."));
 }
 
 const read = () => ({ effect: "read", reasons: [] });
@@ -159,7 +176,9 @@ export function repeatsPropertyNames(text) {
 // Content-Type, so judging only `body` would let it past the rules.
 const UNREADABLE = Symbol("unreadable body");
 function sentBody({ body, body_text: text, body_file: file, attachment_file: attachment }) {
-  if (body !== undefined && body !== null) return body;
+  // A string body (a $batch request may carry base64 or JSON text) is read by
+  // Graph, so it is as unreadable as any other text.
+  if (body !== undefined && body !== null) return typeof body === "object" ? body : UNREADABLE;
   if (typeof text === "string") {
     let parsed;
     try { parsed = JSON.parse(text); } catch { return UNREADABLE; }
@@ -249,7 +268,9 @@ function classifyCalendarWrite(verb, names, body) {
 // parentReference path outside the user's own drive.
 const FOREIGN_PLACE_KEYS = new Set(["driveid", "groupid", "siteid", "sitecollectionid"]);
 const OWN_DRIVE_PATH = /^\/(?:me\/)?drive\/root(?::|$)/i;
-const COPY_ACTIONS = new Set(["copy", "move", "copynotebook", "copytonotebook", "copytosection"]);
+// copyNotebook, copyToNotebook, copyToSection, copyToSectionGroup and any
+// copy or move action Graph adds later.
+const isCopyAction = (name) => /^(?:copy|move)/.test(name);
 const FOREIGN_PLACE = "copies or moves an item into a drive, group or site that may belong to other people";
 const UNREAD_PLACE = "copies or moves an item to a place Wingman cannot read, which may belong to other people";
 
@@ -268,7 +289,7 @@ function namesForeignPlace(value) {
 // /me/onenote is read for one.
 function sharedPlaceRisk(verb, names, body) {
   if ((names[1] !== "drive" && names[1] !== "onenote") || names.at(-1) === "content") return undefined;
-  if (body === UNREADABLE) return COPY_ACTIONS.has(names.at(-1)) || (verb === "PATCH" && names[1] === "drive") ? UNREAD_PLACE : undefined;
+  if (body === UNREADABLE) return isCopyAction(names.at(-1)) || (verb === "PATCH" && names[1] === "drive") ? UNREAD_PLACE : undefined;
   return namesForeignPlace(body) ? FOREIGN_PLACE : undefined;
 }
 
@@ -293,7 +314,8 @@ function classifyBatch(body) {
 export function classifyGraphRequest(args = {}, { nested = false } = {}) {
   const { method, path } = args;
   const verb = normalizeMethod(method);
-  const names = withoutDriveFilePath(parseGraphPath(path, { relativeOnly: nested }).segments).flatMap(segmentNames);
+  const segments = withoutDriveFilePath(parseGraphPath(path, { relativeOnly: nested }).segments);
+  const names = segments.flatMap(segmentNames);
   const joined = `/${names.join("/")}`;
   if (joined === "/$batch") {
     if (nested || verb !== "POST") throw new Error("$batch is a top-level POST.");
@@ -310,7 +332,10 @@ export function classifyGraphRequest(args = {}, { nested = false } = {}) {
     if (sensitive) return outward(sensitive);
   }
   if (names[0] !== "me") return outward("changes something outside your own mailbox, calendar, contacts, tasks and OneDrive");
+  if (castsToAnotherType(segments)) return outward(TYPE_CAST);
   if (CALENDAR_AREAS.has(names[1])) return classifyCalendarWrite(verb, names, body);
+  // A meeting message leads to its event (/me/messages/ID/event).
+  if (names.slice(2).some((name) => name === "event" || CALENDAR_AREAS.has(name))) return outward(EXISTING_EVENT);
   const moveRisk = moveDestinationRisk(names, body);
   if (moveRisk) return outward(moveRisk);
   const placeRisk = sharedPlaceRisk(verb, names, body);

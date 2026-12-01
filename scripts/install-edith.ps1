@@ -305,11 +305,19 @@ function Assert-NodeVersion([string]$NodePath) {
 
 # Files copied from another computer (a zip from a share, OneDrive or email)
 # carry a mark that makes PowerShell refuse Wingman's own .ps1 helpers under
-# the RemoteSigned policy. These are files you chose to install.
+# the RemoteSigned policy. These are files you chose to install. Run by the
+# website's install.ps1 (nested), the files were written by install.mjs and
+# carry no mark. node_modules, versions and .git are never walked: the mark
+# matters only for Wingman's own scripts, and a release's node_modules can be
+# a junction.
 function Clear-CopiedFileMark([string]$Repo) {
+  if ($Nested) { return }
   Write-RunningLine 'Preparing the files' ''
-  Get-ChildItem -LiteralPath $Repo -Recurse -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -notlike '*\node_modules\*' -and $_.FullName -notlike '*\.git\*' } |
+  $skipped = @('node_modules', 'versions', '.git')
+  Get-ChildItem -LiteralPath $Repo -ErrorAction SilentlyContinue |
+    Where-Object { $skipped -notcontains $_.Name } |
+    ForEach-Object { if ($_.PSIsContainer) { Get-ChildItem -LiteralPath $_.FullName -Recurse -File -ErrorAction SilentlyContinue } else { $_ } } |
+    Where-Object { $_.FullName -notlike '*\node_modules\*' } |
     Unblock-File -ErrorAction SilentlyContinue
   Clear-RunningLine
 }
@@ -330,8 +338,10 @@ function Install-Dependencies([string]$Repo, [string]$NodePath) {
 
 # Downloads (first run), verifies, unpacks and test-starts the runtime.
 # Returns $true when it starts; otherwise prints the reason and returns $false.
+# Through the launcher's check mode: in an updated install it checks the
+# runtime the active release pins, not the one this folder's copy pins.
 function Test-DesktopRuntime([string]$Repo, [string]$NodePath) {
-  $arguments = @((Join-Path $Repo 'src\desktop\launch.js'), '--check', '--every-percent')
+  $arguments = @((Join-Path $Repo 'src\main.js'), 'check', '--every-percent')
   if ($AllUsers) { $arguments += @('--runtime-dir', (Join-Path $env:ProgramFiles 'EDITH\electron')) }
   $result = Invoke-Node 'Desktop runtime' 'checking (the first run downloads and unpacks about 160 MB)' $NodePath $arguments $Repo -Follow -Omit ' the desktop runtime'
   if ($result.ExitCode -eq 0) {

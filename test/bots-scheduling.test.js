@@ -4,7 +4,7 @@
 // brief leads (#230), and a bot's notebook history (#232).
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -485,6 +485,17 @@ test("only one background scheduler runs at a time", () => {
   assert.equal(daemon.runningDaemon().pid, process.pid);
   daemon.releaseDaemon();
   assert.equal(existsSync(daemon.DAEMON_LOCK_PATH), false);
+  // A claim whose holder stopped beating is a dead one's, even when its PID now belongs to a live program.
+  writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid, beat_ms: daemon.DAEMON_BEAT_MS }));
+  assert.equal(daemon.runningDaemon()?.pid, process.ppid, "a fresh claim holds");
+  const old = new Date(Date.now() - 48 * 3_600_000);
+  utimesSync(daemon.DAEMON_LOCK_PATH, old, old);
+  assert.equal(daemon.runningDaemon(), null);
+  assert.equal(daemon.claimDaemon(), true);
+  utimesSync(daemon.DAEMON_LOCK_PATH, old, old);
+  assert.equal(daemon.beatDaemon(), true);
+  assert.ok(Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs < 60_000);
+  daemon.releaseDaemon();
 });
 
 const MAIN = fileURLToPath(new URL("../src/main.js", import.meta.url));

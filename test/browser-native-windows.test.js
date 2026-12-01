@@ -10,7 +10,7 @@ import { basename, dirname, join } from "node:path";
 import { createScreenshotStore, pruneStaleScreenshots } from "../src/browser/screenshots.js";
 import { pageRequestNotes, PAGE_REQUEST_KINDS } from "../src/browser/page-requests.js";
 import { pageDialogScript, frameWindowScript, parseDialogRequest, DIALOG_PATH, PRINT_REQUEST, COLOR_REQUEST } from "../src/browser/page-dialogs.js";
-import { createPageDriver } from "../src/desktop/browser-driver.js";
+import { createPageDriver, MAX_HELD_DIALOGS } from "../src/desktop/browser-driver.js";
 import { refuseBluetoothChoice, refuseDevicePermissions } from "../src/browser/devices.js";
 
 const TOKEN = "ab12cd34ef56ab12cd34ef56";
@@ -219,6 +219,24 @@ test("a frame that goes away while it is set up is still let go", async () => {
   tab.emit("Target.attachedToTarget", { sessionId: "frame-2", targetInfo: { type: "iframe" } });
   await settle();
   assert.ok(tab.sent.some((command) => command.method === "Runtime.runIfWaitingForDebugger" && command.sessionId === "frame-2"));
+});
+
+test("a page cannot pile up held dialogs: past the cap each is declined at once (#474)", async () => {
+  const tab = standInTab();
+  let changes = 0;
+  const driver = createPageDriver(tab.webContents, { onDialogChange: () => { changes++; } });
+  await driver.prepare();
+  const token = /"([a-f0-9]{24})"/.exec(tab.sent.find((command) => command.method === "Page.addScriptToEvaluateOnNewDocument").params.source)[1];
+  const asked = (n) => ({ url: `https://shop.example${DIALOG_PATH}${token}?d=${encodeURIComponent(JSON.stringify({ type: "alert", message: `m${n}` }))}` });
+  tab.sent.length = 0;
+  for (let n = 0; n < MAX_HELD_DIALOGS + 30; n++) tab.emit("Fetch.requestPaused", { requestId: `r${n}`, request: asked(n) });
+  await settle();
+  assert.equal(changes, MAX_HELD_DIALOGS, "the panel hears of the held ones only");
+  const declined = tab.sent.filter((command) => command.method === "Fetch.fulfillRequest");
+  assert.equal(declined.length, 30);
+  assert.equal(declined[0].params.requestId, `r${MAX_HELD_DIALOGS}`);
+  assert.deepEqual(JSON.parse(Buffer.from(declined[0].params.body, "base64").toString("utf8")), { accept: false });
+  assert.equal(driver.pendingDialog().message, "m0", "the oldest still waits for its answer");
 });
 
 test("a print request is answered at once and is never a dialog to answer", async () => {
