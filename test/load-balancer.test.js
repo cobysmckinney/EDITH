@@ -285,3 +285,17 @@ test("each chat's own provider is used for its requests, with that provider's ke
   await balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, selection: { providerId: "gone", model: "x" } }, { env, read: () => state });
   assert.equal(seen[0][0], "a.invalid");
 });
+
+test("a chat that chose its own provider is not sent to the default endpoint when providers.json cannot be read", async () => {
+  const env = { MODEL: "cloud-model", TOOL_MODE: "bridge", MODEL_RUNTIME: "api", API_URL: "https://cloud.invalid/v1", API_KEY: "cloud-key" };
+  const read = () => { throw new Error("The saved providers file providers.json is not valid JSON; fix or remove it. It was left unchanged."); };
+  const hosts = [];
+  globalThis.fetch = async (url) => { hosts.push(new URL(url).host); return sse("ok"); };
+  await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, selection: { providerId: "local", model: "llama" } }, { env, read }),
+    /not valid JSON.*This chat uses its own provider, so the request was not sent to the default one/s);
+  assert.deepEqual(hosts, []);
+  // Without a selection the default endpoint is still used.
+  process.env.API_URL = env.API_URL; process.env.API_KEY = env.API_KEY; process.env.MODEL = env.MODEL; process.env.MODEL_RUNTIME = "api";
+  assert.equal((await balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000 }, { env, read })).text, "ok");
+  assert.deepEqual(hosts, ["cloud.invalid"]);
+});

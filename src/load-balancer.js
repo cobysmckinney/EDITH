@@ -12,7 +12,7 @@
 //     slow to start, and keeps whichever starts first.
 // The single retry loop in api.js walks this order; there is no second budget.
 import { executeLlmCall } from "./api.js";
-import { readProviders, balanceRoutes, disableProvider, isProviderDisabled, providerToolMode } from "./providers.js";
+import { readProviders, balanceRoutes, disableProvider, isProviderDisabled, providerToolMode, endpointProvider } from "./providers.js";
 import { normalizeToolMode } from "./config.js";
 import { nextDayStart, unstatedLimitEnd, untilLabel, usageLimitResetAt } from "./usage-limits.js";
 import { recordDiagnostic } from "./diagnostics.js";
@@ -178,9 +178,21 @@ export function createBalancer({ now = Date.now } = {}) {
 
 export const providerBalancer = createBalancer();
 
-// A broken providers.json never blocks a request.
+// A broken providers.json never blocks a request that uses the default
+// endpoint; its error is kept for a chat that chose its own provider.
 function safeRead(read) {
-  try { return read(); } catch { return null; }
+  try { return { state: read(), error: null }; } catch (error) { return { state: null, error }; }
+}
+
+// The saved provider the process-wide default endpoint belongs to: the one
+// at API_URL for the API runtime, else the active provider when it is of
+// the runtime's kind. null when no saved provider is that endpoint (an
+// API_URL set in the environment, or a session started before a switch).
+function defaultProvider(state, env) {
+  const kind = env.MODEL_RUNTIME || "api";
+  if (kind === "api") return endpointProvider(state, { apiUrl: env.API_URL });
+  const active = state?.providers.find((provider) => provider.id === state.active);
+  return active && (active.kind ?? "api") === kind ? active : null;
 }
 
 // A chat's own provider as the request's endpoint, or null to use the
@@ -196,18 +208,20 @@ function selectedEndpoint(state, selection) {
 //   endpoint: the chat's own provider (null: the process-wide default);
 //   routes:   balanced or fallback providers (see balanceRoutes);
 //   blocked:  the provider, when it is switched off by a usage limit and no
-//             other provider serves the model (the request fails at once).
+//             other provider serves the model (the request fails at once);
+//   readError: why providers.json could not be read, if it could not.
 export function requestPlan(env = process.env, read = readProviders, selection = null) {
-  const state = safeRead(read);
-  if (!state) return { state: null, activeId: null, endpoint: null, model: env.MODEL, routes: [], blocked: null };
+  const { state, error: readError } = safeRead(read);
+  if (!state) return { state: null, activeId: null, endpoint: null, model: env.MODEL, routes: [], blocked: null, readError };
   const endpoint = selectedEndpoint(state, selection);
   const view = endpoint ? { ...state, active: endpoint.id } : state;
   const model = endpoint?.model ?? env.MODEL;
   const routes = balanceRoutes(view, endpoint
     ? { model, toolMode: endpoint.toolMode, kind: endpoint.kind }
     : { model, toolMode: normalizeToolMode(env.TOOL_MODE || "bridge"), kind: env.MODEL_RUNTIME || "api" });
-  const active = view.providers.find((provider) => provider.id === view.active);
-  return { state, activeId: view.active, endpoint, model, routes, blocked: isProviderDisabled(active) && !routes.length ? active : null };
+  // Without routes the request goes to its own endpoint: the chat's provider or the default one.
+  const target = endpoint ? view.providers.find((provider) => provider.id === endpoint.id) : defaultProvider(state, env);
+  return { state, activeId: view.active, endpoint, model, routes, blocked: isProviderDisabled(target) && !routes.length ? target : null, readError: null };
 }
 
 export function currentRoutes(env = process.env, read = readProviders, selection = null) {
@@ -242,6 +256,18 @@ function blockedError(provider, model) {
     `${provider.name} in Settings, Models.`), { usageLimit: true, resumeAt: new Date(provider.disabledUntil) });
 }
 
+function unreadableProvidersError(cause) {
+  const reason = cause?.message ? `${cause.message} ` : "The saved providers could not be read. ";
+  return new Error(`${reason}This chat uses its own provider, so the request was not sent to the default one.`, { cause });
+}
+
+// The saved provider whose usage limit an endpoint reported: a route or a
+// chat's provider by id, the default endpoint by its address (or runtime).
+function limitedProvider(state, target, env) {
+  if (target?.id) return state?.providers.find((provider) => provider.id === target.id) ?? target;
+  return target ? endpointProvider(state, target) : defaultProvider(state, env);
+}
+
 // Providers this process switched off after a usage limit (see balancedLlmCall).
 const switchedOff = new Set();
 
@@ -253,6 +279,10 @@ export async function balancedLlmCall(messages, onText, signal, options = {}, { 
   const plan = rest.routes
     ? { ...requestPlan(env, read, selection), routes: rest.routes, blocked: null }
     : requestPlan(env, read, selection);
+  // A chat that chose its own provider is never sent to the default one
+  // (perhaps a cloud service instead of a local model) because the saved
+  // providers could not be read.
+  if (selection && plan.readError) throw unreadableProvidersError(plan.readError);
   if (plan.blocked) throw blockedError(plan.blocked, plan.model);
   const balancer = rest.balancer ?? providerBalancer;
   // A provider this process switched off is among the routes again: its limit
@@ -260,10 +290,13 @@ export async function balancedLlmCall(messages, onText, signal, options = {}, { 
   for (const route of plan.routes) if (switchedOff.delete(route.id)) balancer.clear?.(route.id);
   const limited = [];
   const onUsageLimit = (target, error) => {
-    const id = target?.id ?? plan.activeId;
-    const name = target?.name ?? plan.state?.providers.find((provider) => provider.id === id)?.name ?? "The provider";
+    // The saved provider at the endpoint that answered; none is switched off
+    // when no saved provider is at that address.
+    const owner = limitedProvider(plan.state, target, env);
+    const id = owner?.id ?? null;
+    const name = owner?.name ?? target?.name ?? "The provider";
     const stated = usageLimitResetAt(error);
-    const saved = record(id, { resetAt: stated ?? unstatedLimitEnd(error) });
+    const saved = id ? record(id, { resetAt: stated ?? unstatedLimitEnd(error) }) : null;
     if (saved && id) switchedOff.add(id);
     limited.push({ name, until: saved ?? stated });
   };
