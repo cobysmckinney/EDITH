@@ -170,7 +170,7 @@ function Stop-EdithChildren([datetime]$Since) {
     if ($child.Name -eq 'conhost.exe') { continue }
     if ($null -ne $child.CreationDate -and $child.CreationDate -lt $Since) { continue }
     try {
-      $info = New-Object System.Diagnostics.ProcessStartInfo 'taskkill.exe', ('/PID ' + $child.ProcessId + ' /T /F')
+      $info = New-Object System.Diagnostics.ProcessStartInfo ([IO.Path]::Combine([Environment]::SystemDirectory, 'taskkill.exe')), ('/PID ' + $child.ProcessId + ' /T /F')
       $info.UseShellExecute = $false
       $info.CreateNoWindow = $true
       $info.RedirectStandardOutput = $true
