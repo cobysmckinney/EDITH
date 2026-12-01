@@ -134,7 +134,7 @@ export function installRecovery(ctx) {
   // then: an unchanged conversation is not saved a second time, and a host
   // knows which session reopens it (reopenSessionId).
   let kept = null;
-  const detailsKey = () => JSON.stringify(conversationDetails());
+  const detailsKey = () => JSON.stringify(conversationDetails(ctx.conversationTitle, ctx.conversationKept));
   function noteConversationSaved(id) {
     kept = id ? { id, conversationId: ctx.conversationId, count: ctx.conversation.length, last: ctx.conversation.at(-1), details: detailsKey() } : null;
   }
