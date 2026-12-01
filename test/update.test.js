@@ -582,3 +582,45 @@ test("a version bump alone does not count as changed dependencies", (t) => {
   assert.equal(lockFingerprint(join(root, "missing.json")), null);
 });
 
+
+// #538: per-chunk progress is throttled and does not rebuild the whole view.
+test("download progress reaches the window a few times a second, as the last view with new progress", async (t) => {
+  let clock = 1_000;
+  const views = [];
+  let finish;
+  const { controller, settle } = controllerFor(t, {
+    now: () => clock, progressIntervalMs: 250,
+    onChange: (view) => views.push(view),
+    stage: (manifest, { onProgress }) => new Promise((resolve, reject) => {
+      for (let received = 1; received <= 100; received++) onProgress({ phase: "downloading", received, total: 100 });
+      finish = { resolve, reject, onProgress };
+    }),
+  });
+  await controller.checkNow();
+  await settle();
+  const downloading = views.filter((view) => view.phase === "downloading");
+  // The start of the download, then the first tick at once; the other 99 wait for the interval.
+  assert.equal(downloading.length, 2, JSON.stringify(downloading.map((view) => view.progress)));
+  assert.deepEqual(downloading[1].progress, { phase: "downloading", received: 1, total: 100 });
+  assert.equal(downloading[1].channel, "stable", "a progress view still has every field the renderer reads");
+  assert.equal(downloading[1].current.version, downloading[0].current.version);
+  clock += 250;
+  await new Promise((done) => setTimeout(done, 300));
+  const latest = views.at(-1);
+  assert.equal(views.filter((view) => view.phase === "downloading").length, 3);
+  assert.deepEqual(latest.progress, { phase: "downloading", received: 100, total: 100 }, "the last tick is sent when its turn comes");
+  // A new step is sent at once.
+  finish.onProgress({ phase: "unpacking" });
+  assert.deepEqual(views.at(-1).progress, { phase: "unpacking" });
+  finish.onProgress({ phase: "downloading runtime", received: 5, total: 10 });
+  assert.deepEqual(views.at(-1).progress, { phase: "downloading runtime", received: 5, total: 10 });
+  const count = views.length;
+  finish.onProgress({ phase: "downloading runtime", received: 6, total: 10 });
+  finish.reject(new Error("stopped"));
+  await settle();
+  assert.equal(views.at(-1).phase, "error");
+  assert.equal(views.length, count + 1, "a tick waiting for its turn is dropped when the step ends");
+  await new Promise((done) => setTimeout(done, 300));
+  assert.equal(views.length, count + 1);
+  controller.dispose();
+});
