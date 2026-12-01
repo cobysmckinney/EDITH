@@ -102,15 +102,15 @@
     "src/search-terms.js": "eb1caaa0b6a66d75261386ca4058d5bf90ca075dc80e2b4b6435a2fd0cd15675"
   },
   "packages": {
-    "react": "19.2.4",
-    "react-dom": "19.2.4",
-    "rolldown": "1.2.11",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "rolldown": "1.3.4",
     "scheduler": "0.27.0",
-    "vite": "8.3.1"
+    "vite": "8.4.0"
   },
   "outputs": {
     "assets/index-Bfn1QGwj.css": "ef40d10955f418684344938feacbb77d253ae21eff7795934ae03b1697319d1c",
-    "assets/index-DlOklPYt.js": "99d1821d8b1e0715217571c3194f1e07722023eccf2dc94cb08887482ff17496",
-    "index.html": "92779140ace75271ad881132b43eef6a08e00b2efa792ce7f6c2684485026563"
+    "assets/index-Dvs4_tSL.js": "188725a0f99c4525ca69a9f779829c60af2f6c3235410947784e0363ee361bbd",
+    "index.html": "b13384a4a53289c708edabf62ef2b3cba759ef14e454ff7c6662b8d22db3d2ed"
   }
 }
