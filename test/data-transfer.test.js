@@ -212,3 +212,50 @@ test("the import command quotes the folder for the user's shell, so a folder nam
   assert.deepEqual(out.trim().split("\n").slice(1), ["import", folder]);
   assert.ok(!existsSync(join(parent, "PWNED")) && !existsSync(join(parent, "PWNED2")));
 });
+
+// #511: only the data folder itself and what is inside it are refused.
+test("an export may go to a folder whose name merely starts with .edith", () => {
+  const home = machineA();
+  for (const name of [".edith-export", join(".edith2", "out")]) {
+    const { folder } = exportData(join(home, name), { home, version: "5.4.0" });
+    assert.ok(existsSync(join(folder, MANIFEST_NAME)), name);
+  }
+  assert.throws(() => exportData(join(home, ".edith"), { home, version: "5.4.0" }), /outside your Wingman data/);
+  if (process.platform === "win32") assert.throws(() => exportData(join(home, ".EDITH", "out"), { home, version: "5.4.0" }), /outside your Wingman data/);
+});
+
+// #572: a copy that fails partway is undone, or the error says where the backup is.
+test("an import that fails partway puts the data back as it was", () => {
+  const { folder } = exportData(join(base, "export-fail"), { home: machineA(), version: "5.4.0" });
+  const home = fresh("fail");
+  write(join(home, ".edith", "memory", "local.md"), "mine\n");
+  let caught;
+  const original = { copyFileSync: fs.copyFileSync };
+  fs.copyFileSync = (from, ...rest) => { if (/notebook\.md$/.test(from)) throw new Error("disk full"); return original.copyFileSync(from, ...rest); };
+  syncBuiltinESMExports();
+  try { importData(folder, { home, replace: true }); } catch (error) { caught = error; }
+  finally { Object.assign(fs, original); syncBuiltinESMExports(); }
+  assert.match(caught?.message ?? "", /The import failed \(disk full\)\. Nothing was imported; your data here is as it was\./);
+  assert.deepEqual(readdirSync(join(home, ".edith")), ["memory"]);
+  assert.deepEqual(readdirSync(join(home, ".edith", "memory")), ["local.md"]);
+});
+
+test("when a failed import cannot be undone, the message names the backup folder", () => {
+  const { folder } = exportData(join(base, "export-fail-backup"), { home: machineA(), version: "5.4.0" });
+  const home = fresh("fail-backup");
+  write(join(home, ".edith", "memory", "local.md"), "mine\n");
+  const messages = [];
+  const original = { copyFileSync: fs.copyFileSync, renameSync: fs.renameSync };
+  let failed = false;
+  fs.copyFileSync = (from, ...rest) => { if (/notebook\.md$/.test(from)) { failed = true; throw new Error("disk full"); } return original.copyFileSync(from, ...rest); };
+  fs.renameSync = (...args) => { if (failed) throw new Error("busy"); return original.renameSync(...args); };
+  syncBuiltinESMExports();
+  let code;
+  try { code = runTransfer("import", [folder, "--replace"], { home, running: [], write: (text) => messages.push(text) }); }
+  finally { Object.assign(fs, original); syncBuiltinESMExports(); }
+  assert.equal(code, 1);
+  const backup = readdirSync(join(home, ".edith")).find((name) => name.startsWith("import-backup-"));
+  assert.ok(backup);
+  assert.equal(readFileSync(join(home, ".edith", backup, "memory", "local.md"), "utf8"), "mine\n");
+  assert.ok(messages.join("\n").includes(`What it replaced is in ${join(home, ".edith", backup)}`), messages.join("\n"));
+});

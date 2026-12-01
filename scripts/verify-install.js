@@ -7,7 +7,7 @@
 //   --commit   the commit that was published; the installed release.json
 //              must name it.
 //   --desktop  also unpack and test-start the pinned desktop runtime
-//              (src/desktop/launch.js --check; Windows x64 only).
+//              (src/main.js check; Windows x64 only).
 //   --site     also compare the installers the website serves
 //              (install.mjs, install.ps1, install.sh) with this checkout and
 //              warn when the site is behind. A warning never fails the run.
@@ -69,9 +69,10 @@ export function loadInstalledCopy(directory, { run = spawnSync, node = process.e
   } finally { rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
 }
 
-// Unpacks and test-starts the desktop runtime the installed copy pins.
+// Unpacks and test-starts the desktop runtime the installed copy pins,
+// through the launcher's check mode, which speaks for the active release.
 export function checkDesktopRuntime(directory, { run = spawnSync, node = process.execPath } = {}) {
-  const result = run(node, [join(directory, "src", "desktop", "launch.js"), "--check", "--every-percent"], {
+  const result = run(node, [join(directory, "src", "main.js"), "check", "--every-percent"], {
     cwd: directory, encoding: "utf8", timeout: 900_000, windowsHide: true, stdio: ["ignore", "pipe", "inherit"],
   });
   if (result.error) throw new Error(`The desktop runtime check could not run (${result.error.code ?? result.error.message}).`);

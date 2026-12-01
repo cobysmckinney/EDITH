@@ -70,8 +70,9 @@ test("the desktop check runs the installed copy's launcher and reports a runtime
   let seen;
   const line = checkDesktopRuntime(directory, { run: (node, args) => { seen = args; return { status: 0, stdout: "Desktop runtime v44.4.5 starts: C:\\x\\electron.exe\n" }; } });
   assert.match(line, /^Desktop runtime v44\.4\.5 starts/);
-  assert.equal(seen[0], join(directory, "src", "desktop", "launch.js"));
-  assert.equal(seen[1], "--check");
+  // The launcher's check mode, so an updated install checks its active release's runtime (#523).
+  assert.equal(seen[0], join(directory, "src", "main.js"));
+  assert.deepEqual(seen.slice(1), ["check", "--every-percent"]);
   assert.throws(() => checkDesktopRuntime(directory, { run: () => ({ status: 1, stdout: "" }) }), /desktop runtime does not start \(exit code 1\)/);
 });
 
