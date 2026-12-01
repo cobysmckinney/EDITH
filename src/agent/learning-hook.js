@@ -78,5 +78,5 @@ export function installLearningHook(ctx) {
     notifyRequestFinished(ctx.featureStates, ctx.agentId, { ...baseEvent(), kind: request.kind, outcome, info });
   }
 
-  Object.assign(ctx, { requestFinished, recordToolCall, learningCallModel: callModel, learningEvent: baseEvent });
+  return { requestFinished, recordToolCall, learningEvent: baseEvent };
 }

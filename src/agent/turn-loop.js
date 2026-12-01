@@ -11,7 +11,7 @@
 //   requestContext() / compact()        how its requests are built and fit
 //   storage                             the limits of a saved history (root only)
 //   policy                              what happens at the run's decision points
-//   checkpointTools(), taskEvidence     recovery and effects (shared with the root);
+//   checkpointTools(), taskEvidence     recovery and effects (a subagent's own record, kept with the root's);
 //                                       checkpointTools resolves whether the save worked
 // The user's turn is the root frame (src/agent/root-frame.js). A subagent is
 // a child frame running this same loop inside a delegate_task call
@@ -271,5 +271,5 @@ export function installTurnLoop(ctx) {
     return true;
   }
 
-  Object.assign(ctx, { apiOptions, runRounds, answerInvalidNativeCalls, requestReply, retryAfterProtocolError });
+  return { apiOptions, runRounds };
 }

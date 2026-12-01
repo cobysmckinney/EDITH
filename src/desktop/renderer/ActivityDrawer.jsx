@@ -1,16 +1,15 @@
-import React, { useCallback, useState } from 'react';
+import React, { memo, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { useLoader, formatTokens, whenLabel, CopyButton, SettingsLink } from './ui.jsx';
 import { cachedPercent, clockLabel, contextSegments, entryParts, formatCost, logView } from './activity-view.js';
+import { plural } from './text-format.js';
 
 const api = window.edith;
-const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
 // How full the next request is against the model's context window, and
 // what fills it. Numbers only; the main process never sends content here.
 function ContextSection({ chatId, refresh }) {
-  const fetchContext = useCallback(() => (chatId ? api.chats.context(chatId) : Promise.resolve(null)), [chatId]);
-  const { data } = useLoader(fetchContext, refresh);
+  const { data } = useLoader(() => (chatId ? api.chats.context(chatId) : Promise.resolve(null)), refresh, chatId);
   if (!data) return null;
   const { request } = data;
   const segments = contextSegments(request);
@@ -42,8 +41,7 @@ function StatTile({ value, label }) {
 
 // This conversation at a glance, then the totals of every period.
 function UsageSection({ chatId, refresh, onOpenUsage }) {
-  const fetchUsage = useCallback(() => (chatId ? api.chats.usage(chatId) : Promise.resolve(null)), [chatId]);
-  const { data } = useLoader(fetchUsage, refresh);
+  const { data } = useLoader(() => (chatId ? api.chats.usage(chatId) : Promise.resolve(null)), refresh, chatId);
   if (!data) return null;
   const { session } = data;
   const cached = cachedPercent(session);
@@ -66,7 +64,7 @@ function UsageSection({ chatId, refresh, onOpenUsage }) {
   </section>;
 }
 
-function LogLine({ entry }) {
+const LogLine = memo(function LogLine({ entry }) {
   const { title, detail } = entryParts(entry.text);
   return <li className={`log-line log-${entry.level ?? 'info'}`}>
     <time dateTime={new Date(entry.at).toISOString()}>{clockLabel(entry.at)}</time>
@@ -79,7 +77,7 @@ function LogLine({ entry }) {
       {detail && <small>{detail}</small>}
     </span>
   </li>;
-}
+});
 
 // What happened, newest first. Warnings and errors can be shown on their
 // own; low-level lines (startup paths, tool calls, raw usage) fold away.
@@ -142,7 +140,7 @@ function DiagnosticsBar({ refresh, onError }) {
   </section>;
 }
 
-export function ActivityDrawer({ open, chatId, onClose, onOpenUsage, entries, reasoning, onReasoningChange, refresh, onError }) {
+export const ActivityDrawer = memo(function ActivityDrawer({ open, chatId, onClose, onOpenUsage, entries, reasoning, onReasoningChange, refresh, onError }) {
   return <aside id="activity" className="drawer" hidden={!open} aria-label="Activity">
     <div className="drawer-head">
       <h2>Activity</h2>
@@ -157,4 +155,4 @@ export function ActivityDrawer({ open, chatId, onClose, onOpenUsage, entries, re
       <DiagnosticsBar refresh={refresh} onError={onError} />
     </>}
   </aside>;
-}
+});

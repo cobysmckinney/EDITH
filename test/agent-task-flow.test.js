@@ -186,6 +186,22 @@ test("changes nothing can verify finish the task; failed, unknown and unread edi
   assert.equal(taskOutcome(evidenceWith(["computer", { operation: "click", arguments: { window: "w1" } }, { ok: true }])), "Partial");
 });
 
+test("a failed step that a later call of the same tool carried out no longer blocks the task", () => {
+  const fixed = evidenceWith(["run_shell", { command: "broken" }, { exit_code: 1 }], ["run_shell", { command: "fixed" }, { exit_code: 0 }]);
+  assert.equal(taskOutcome(fixed), "Finished");
+  assert.equal(openActions(fixed).length, 0);
+  assert.equal(fixed.unresolved().filter((action) => action.state === "failed").length, 1, "the failure stays on record");
+
+  // Order matters, and so do the tool and the target.
+  assert.equal(taskOutcome(evidenceWith(["run_shell", { command: "a" }, { exit_code: 0 }], ["run_shell", { command: "b" }, { exit_code: 1 }])), "Blocked");
+  assert.equal(taskOutcome(evidenceWith(["run_shell", { command: "a" }, { exit_code: 1 }], ["memory_save", { name: "x" }, { action: "memory_saved" }])), "Blocked");
+  assert.equal(taskOutcome(evidenceWith(["run_shell", { command: "a" }, { exit_code: 1 }], ["run_shell", { command: "b" }, { exit_code: 1 }])), "Blocked");
+  const first = join(workspace, "first.txt");
+  const second = join(workspace, "second.txt");
+  assert.equal(taskOutcome(evidenceWith(["delete_path", { path: first }, { error: "busy" }], ["delete_path", { path: second }, { ok: true }])), "Blocked");
+  assert.equal(taskOutcome(evidenceWith(["delete_path", { path: first }, { error: "busy" }], ["delete_path", { path: first }, { ok: true }])), "Finished");
+});
+
 test("/task lists open actions by number, and /scope-drop takes a number or all", async () => {
   let round = 0;
   const ui = mockUi();

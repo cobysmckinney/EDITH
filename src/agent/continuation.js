@@ -61,5 +61,5 @@ export function installContinuation(ctx) {
     publishContinuation();
   }
 
-  Object.assign(ctx, { continuableTaskId, noteTaskOutcome, closeOpenTask, restoreOpenTask, publishContinuation });
+  return { continuableTaskId, noteTaskOutcome, closeOpenTask, restoreOpenTask, publishContinuation };
 }

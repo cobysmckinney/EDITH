@@ -10,7 +10,8 @@
 //          folder, too many or too large files, an unreadable file)
 // The caller treats null as "no rule covers this call".
 //
-// This is not a shell parser. A file counts as run by the command when it is
+// The command is split into simple commands by the classifier's scanner
+// (scanCommands, src/command-safety.js). A file counts as run by it when it is
 //   - the command word and written as a path (./deploy, .\build.ps1,
 //     C:\tools\x.exe), also after a launcher word (". ", source, sudo, start);
 //   - named anywhere with an extension that exists to be run or loaded
@@ -21,9 +22,9 @@
 // (npm run, make), are not seen.
 import { createHash } from "node:crypto";
 import { closeSync, openSync, readSync, statSync } from "node:fs";
-import { extname, isAbsolute, join, resolve } from "node:path";
-import { homedir } from "node:os";
-import { canonicalPath } from "./paths.js";
+import { extname, isAbsolute, resolve } from "node:path";
+import { canonicalPath, expandHome } from "./paths.js";
+import { defaultShell, scanCommands } from "./command-safety.js";
 
 export const MISSING_SCRIPT = "missing";
 export const MAX_PINNED_SCRIPTS = 8;
@@ -46,49 +47,21 @@ const EXPANSION = /[$`%*?[\]]/;
 const toSlashes = (path) => path.replace(/\\/g, "/");
 const isPathLike = (text) => /[\\/]/.test(text) || text.startsWith("~");
 
-function closingQuote(command, start) {
-  const quote = command[start];
-  for (let index = start + 1; index < command.length; index++) {
-    if (command[index] === quote && (quote === "'" || !"\\`".includes(command[index - 1]))) return index;
-  }
-  return command.length;
-}
-
-// Splits a command into simple commands and their words. Quotes group a
-// word; ; | & ( ) { } and line breaks start a new simple command; the word
-// after ">" is an output file and the word after "<" an input file.
-function simpleCommands(command) {
-  const commands = [];
-  let words = [];
-  let word = null;
-  let redirect = "";
-  let separator = "";
-  const endWord = () => {
-    if (word !== null) { words.push({ text: word, redirect }); redirect = ""; }
-    word = null;
-  };
-  // "&" before a command is PowerShell's call operator; "&&" only joins.
-  const endCommand = (next) => {
-    endWord();
-    const joins = next === "&" && separator === "&" && !words.length;
-    if (words.length) commands.push({ words, called: separator === "&" });
-    words = [];
-    redirect = "";
-    separator = joins ? "&&" : next;
-  };
-  for (let index = 0; index < command.length; index++) {
-    const character = command[index];
-    if (character === "'" || character === '"') {
-      const end = closingQuote(command, index);
-      word = (word ?? "") + command.slice(index + 1, end);
-      index = end;
-    } else if (";|&(){}\n\r".includes(character)) endCommand(character);
-    else if (/\s/.test(character)) endWord();
-    else if (character === ">" || character === "<") { endWord(); redirect = character; }
-    else word = (word ?? "") + character;
-  }
-  endCommand("");
-  return commands;
+// The simple commands of a command line and their words, as the shell
+// run_shell uses reads them (scanCommands, the one shell tokenizer): each is
+// { words: [{ text, redirect }], called }, where redirect is "<" for a file
+// the command reads and called marks PowerShell's "&" call operator. Output
+// redirect targets and stream numbers (2>&1) are left out. Null when the
+// text cannot be read to its end (a quote that never closes).
+function simpleCommands(command, shell) {
+  const scanned = scanCommands(command, shell);
+  if (scanned.incomplete) return null;
+  return scanned
+    .map((simple) => ({
+      words: simple.tokens.filter((token) => !token.descriptor).map((token) => ({ text: token.value, redirect: token.source ? "<" : "" })),
+      called: simple.called === true,
+    }))
+    .filter((simple) => simple.words.length);
 }
 
 // "C:\Python311\python3.11.exe" and "python3" are both "python".
@@ -128,10 +101,6 @@ function fileWords({ words, called }) {
   return candidates;
 }
 
-function expandHome(text) {
-  return text === "~" || text.startsWith("~/") || text.startsWith("~\\") ? join(homedir(), text.slice(1)) : text;
-}
-
 function regularFile(path) {
   try {
     const stats = statSync(path);
@@ -164,12 +133,14 @@ function sha256OfFile(path) {
   return hash.digest("hex");
 }
 
-export function commandScripts(command, folder) {
+export function commandScripts(command, folder, shell = defaultShell()) {
   if (typeof command !== "string" || typeof folder !== "string" || !folder) return null;
+  const simples = simpleCommands(command, shell);
+  if (!simples) return null;
   const scripts = {};
   let budget = MAX_PINNED_BYTES;
   let moved = false;
-  for (const simple of simpleCommands(command)) {
+  for (const simple of simples) {
     for (const candidate of fileWords(simple)) {
       const files = candidateFiles(candidate, folder, moved);
       if (!files) return null;

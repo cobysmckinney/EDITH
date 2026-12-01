@@ -9,9 +9,11 @@ import { MAX_SIDE_QUESTION_CHARS } from '../agent/side-question.js';
 import { MAX_QUESTION_CHARS, MAX_ASK_OPTIONS } from '../agent/ask-user.js';
 import { activityFields } from './activity-event.js';
 import { createFileRecord } from './turn-files.js';
+import { isArtifactType } from '../artifacts/kinds.js';
+import { ARTIFACT_ID } from '../artifacts/store.js';
 
 // A subagent's report counts as a failed step when it failed or was stopped.
-export function stepFailed(result) {
+function stepFailed(result) {
   return isToolFailure(result) || (result?.action === 'agent_report' && ['failed', 'stopped'].includes(result.status));
 }
 
@@ -27,7 +29,7 @@ export function riskFindings(risk) {
 
 // run_remote targets as plain, bounded data: { count, hosts, reasons }.
 const MAX_TARGET_HOSTS = 100;
-export function approvalTargets(targets) {
+function approvalTargets(targets) {
   if (!targets || typeof targets !== 'object' || !Array.isArray(targets.hosts)) return null;
   const hosts = targets.hosts.slice(0, MAX_TARGET_HOSTS).filter((host) => host && typeof host.name === 'string')
     .map((host) => ({ name: riskText(host.name, 80), production: host.production === true, read_only: host.read_only === true }));
@@ -65,9 +67,8 @@ export function learnedNotice(notice, id) {
 
 // An artifact as the renderer is told about it: plain, bounded fields. The
 // file's path is not among them.
-const ARTIFACT_KINDS = new Set(['html', 'pdf', 'pptx', 'xlsx']);
 export function artifactNotice(view) {
-  if (!view || typeof view.id !== 'string' || !/^a[1-9][0-9]{0,5}$/.test(view.id) || !ARTIFACT_KINDS.has(view.kind)) return null;
+  if (!view || typeof view.id !== 'string' || !ARTIFACT_ID.test(view.id) || !isArtifactType(view.kind)) return null;
   const text = (value, limit) => (typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, limit) : '');
   const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : 0);
   return { id: view.id, kind: view.kind, title: text(view.title, 120), name: text(view.name, 200), bytes: count(view.bytes),
@@ -82,18 +83,14 @@ const SIDE_PHASES = new Set(['start', 'delta', 'done', 'error']);
 // behavior can be exercised without a window or a live model.
 export function createDesktopUI(send, onClose = () => {}) {
   let closed = false, viewMode = 'splash', serial = 0, pending = null, meta = null;
-  let phase = 'Starting', busy = false, collapsed = true;
+  let phase = 'Starting', collapsed = true;
   // Streamed tokens are batched into at most one IPC message per entry every
   // APPEND_FLUSH_MS. Any other event flushes them first, so order is kept.
   let appendBuffer = new Map(), appendTimer = null;
   // The streamed text of a side answer (/btw), batched the same way.
   let sideBuffer = null;
-  // The follow-up waiting for the running task to read it, or null.
-  let queuedFollowUp = null;
   // Files the replies of this chat wrote (src/desktop/turn-files.js).
   const files = createFileRecord();
-  // The unfinished task the next message continues, or null (setContinuation).
-  let continuation = null;
   const flushAppends = () => {
     clearTimeout(appendTimer); appendTimer = null;
     const batch = appendBuffer, side = sideBuffer;
@@ -145,13 +142,11 @@ export function createDesktopUI(send, onClose = () => {}) {
     setupInSettings: true,
     // meta.model is this chat's own model when it has one.
     setMeta(value) { meta = value; emit('meta', { meta, model: value?.model || process.env.MODEL || '' }); },
-    setState(value, running = false) { phase = value; busy = running; emit('state', { phase, busy }); },
+    setState(value, running = false) { phase = value; emit('state', { phase, busy: running }); },
     beginRun() { files.startRun(); emit('run-start'); },
     setUsage(usage) { emit('usage', { text: usage.text || '', sessionText: usage.sessionText || '' }); },
     setPlan(plan) { emit('plan', { plan: plan.map(({ text, status }) => ({ text, status })) }); },
-    // A paused task (usage limit) still reads its queued follow-up when it continues.
     endRun(outcome) {
-      if (outcome !== 'Paused') queuedFollowUp = null;
       // The files this reply wrote, shown under it with "Show in folder".
       const written = files.finishRun();
       if (written.files.length) emit('turn-files', written);
@@ -175,6 +170,9 @@ export function createDesktopUI(send, onClose = () => {}) {
     hideActivity() { emit('activity-visible', { visible: false }); },
     toggleActivity() { emit('activity-visible'); },
     toggleCollapsed() { collapsed = !collapsed; emit('reasoning-visible', { visible: !collapsed }); },
+    // "Show reasoning in replies" (the Activity drawer): this flag is the one
+    // owner, so /thinking and a reload agree with the box (#502).
+    setReasoningVisible(visible) { collapsed = !visible; emit('reasoning-visible', { visible }); return visible; },
     enterConversation() { viewMode = 'conversation'; },
     showSplash() { viewMode = 'splash'; },
     showStatus() { ui.message('STATUS', `${phase}\n${meta?.model || process.env.MODEL || 'No model configured'}`); },
@@ -185,7 +183,6 @@ export function createDesktopUI(send, onClose = () => {}) {
     // ('applied'), or 'cancelled' when the task stops first.
     followUp({ status, text } = {}) {
       if (!FOLLOW_UP_STATES.has(status)) return;
-      queuedFollowUp = status === 'queued' ? String(text ?? '') : null;
       emit('follow-up', { status, text: String(text ?? '') });
     },
     // The answer to a side question (/btw), shown beside the conversation:
@@ -202,7 +199,7 @@ export function createDesktopUI(send, onClose = () => {}) {
       emit('side', { id, phase: type, ...(type === 'start' ? { question: String(question ?? '').slice(0, MAX_SIDE_QUESTION_CHARS) } : {}),
         ...(type === 'error' ? { text: String(text ?? '').slice(0, 1000) } : {}) });
     },
-    reset() { ui.cancelModal(); viewMode = 'splash'; collapsed = true; queuedFollowUp = null; continuation = null; files.clear(); emit('reset'); },
+    reset() { ui.cancelModal(); viewMode = 'splash'; collapsed = true; files.clear(); emit('reset'); },
     notice(title, text) { ui.message(title, text); return Promise.resolve(false); },
     // /help and /docs [topic]: the desktop shows its Help page instead of
     // posting the manual into the conversation. topic: a name from the
@@ -269,7 +266,7 @@ export function createDesktopUI(send, onClose = () => {}) {
     // The unfinished task the next plain message continues ({ objective,
     // outcome }), or null: the chip over the message box.
     setContinuation(value) {
-      continuation = value && typeof value.objective === 'string'
+      const continuation = value && typeof value.objective === 'string'
         ? { objective: value.objective.slice(0, 200), outcome: String(value.outcome ?? '').slice(0, 40) } : null;
       emit('continuation', { continuation });
     },
@@ -343,19 +340,6 @@ export function createDesktopUI(send, onClose = () => {}) {
     // A notice from the background learning loop: plain, bounded fields only.
     learned(notice = {}) { emit('learned', { notice: learnedNotice(notice, ++serial) }); },
     initialize() { emit('initialize', { commands: DESKTOP_COMMAND_DETAILS }); },
-    // A reloaded renderer starts empty: send it what it needs to carry on.
-    replay() {
-      ui.initialize();
-      if (meta) emit('meta', { meta, model: meta.model || process.env.MODEL || '' });
-      emit('reasoning-visible', { visible: !collapsed });
-      emit('state', { phase, busy });
-      ui.message('SYSTEM', 'The window reloaded after a display problem. Earlier messages in this view are not shown; the conversation itself is intact.');
-      // Steps and text of a run in progress belong to a turn in the new page.
-      if (busy) emit('run-start');
-      if (busy && queuedFollowUp !== null) emit('follow-up', { status: 'queued', text: queuedFollowUp });
-      if (continuation) emit('continuation', { continuation });
-      if (pending) emit('prompt', pending.event);
-    },
     close() { if (closed) return; ui.cancelModal(); flushAppends(); progress.clear(); closed = true; onClose(); },
   };
   return ui;

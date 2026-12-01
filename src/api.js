@@ -9,9 +9,8 @@ import { TOOL_DEFINITIONS, providerToolDefinitions } from "./tool-definitions.js
 import { normalizeToolMode, normalizeConfigValue, saveConfig, isOpenAiEndpoint } from "./config.js";
 import { isUsageLimitError } from "./usage-limits.js";
 import { requestSignal } from "./request-signal.js";
+import { abortableSleep } from "./abortable-sleep.js";
 import { classifyRequestFailure, describeRequestFailure, redactKey } from "./request-failure.js";
-
-export { requestSignal };
 
 // The official SDK is loaded on first use. Its several hundred modules take a
 // few hundred milliseconds to load, which the desktop app would otherwise
@@ -52,11 +51,27 @@ export function streamDeadline(signal, idleMs, totalMs = idleMs * OVERALL_TIMEOU
   };
 }
 
+// A transport failure while the stream is read (a connection reset after
+// the headers) surfaces as the fetch error itself. It is reported as the
+// SDK's connection error, so it is retried like one that came before the
+// headers, while nothing has been shown yet. Cancellation, timeouts and the
+// provider's own error events pass through unchanged.
 async function* touchEach(chunks, touch) {
-  for await (const chunk of chunks) {
-    touch();
-    yield chunk;
+  try {
+    for await (const chunk of chunks) {
+      touch();
+      yield chunk;
+    }
+  } catch (error) {
+    throw isStreamTransportError(error) ? new OpenAI.APIConnectionError({ cause: error }) : error;
   }
+}
+
+// fetch reports a dropped body as a TypeError ("terminated"); a socket error
+// carries a code (ECONNRESET, UND_ERR_SOCKET).
+function isStreamTransportError(error) {
+  if (OpenAI === null || error instanceof OpenAI.APIError || ["AbortError", "TimeoutError"].includes(error?.name)) return false;
+  return error instanceof TypeError || typeof error?.code === "string";
 }
 
 // Only genuinely transient failures are retried: rate limits, lock timeouts,
@@ -92,21 +107,6 @@ export function retryDelay(attempt, retryAfterMs = null) {
   return Math.round(base * (0.5 + Math.random() * 0.5));
 }
 
-function abortableDelay(ms, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(signal.reason);
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    function onAbort() {
-      clearTimeout(timer);
-      reject(signal.reason);
-    }
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 export function detectResponseFormat(header) {
   const types = header.split(",")
     .map((value) => value.split(";")[0].trim().toLowerCase())
@@ -123,8 +123,6 @@ export function getApiErrorMessage(data, fallback) {
   if (typeof data?.message === "string") return data.message;
   return fallback;
 }
-
-export { isRecord };
 
 export function mergeMetadata(previous, update) {
   if (!isRecord(update)) return structuredClone(update);
@@ -325,8 +323,9 @@ function requestTargets(options) {
 
 // A usage limit is reported (options.onUsageLimit switches the provider off)
 // and marked, so the caller can explain it.
+// target: the endpoint that answered (null: the process-wide local runtime).
 function usageLimitReached(error, target, options) {
-  options.onUsageLimit?.(target?.id ? target : null, error);
+  options.onUsageLimit?.(target ?? null, error);
   return Object.assign(error, { usageLimit: true });
 }
 
@@ -483,7 +482,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       if (result.usage) onUsage(result.usage);
       return { ...reply, usage: result.usage };
     } catch (error) {
-      throw !deadline.signal.aborted && isUsageLimitError(error) ? usageLimitReached(error, null, options) : error;
+      throw !deadline.signal.aborted && isUsageLimitError(error) ? usageLimitReached(error, endpoint, options) : error;
     } finally { deadline.dispose(); }
   }
   await loadModelSdk();
@@ -564,7 +563,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   let { target, waitMs, cause } = pickTarget(targets, tried, balancer);
   if (waitMs > 0) {
     onRetry({ attempt: 0, maxRetries, delay: waitMs, reason: `Every provider for this model is resting; waiting for ${target.name} (${REST_CAUSES[cause] ?? "recent error"})` });
-    await abortableDelay(waitMs, signal);
+    await abortableSleep(waitMs, signal);
   }
   // Retries spent. Moving off a provider whose usage limit is used up is not
   // a retry: each provider is tried at most once that way, so it is bounded
@@ -595,6 +594,9 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       if (handle?.deadline.signal.aborted && !handle.deadline.cancelled) throw handle.deadline.signal.reason;
       if (error.name === "TimeoutError") throw error;
       const failed = error.target ?? handle?.target ?? target;
+      // A failure after the response opened was not recorded by open().
+      const lateKind = handle ? failureKind(error) : null;
+      if (lateKind) balancer?.failed(failed, { kind: lateKind });
       // A usage limit will not clear soon: never retried on the same provider.
       const limited = !emitted && error.usageLimit === true;
       const retryable = !limited && (isRetryableStatus(error.status) || isRetryableNetworkError(error));
@@ -611,7 +613,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       // the same provider again waits a backoff (or its retry-after).
       const delay = next.waitMs || (next.target !== failed && balanced ? 0 : retryDelay(attempt - 1, parseRetryAfter(error.headers?.get?.("retry-after"))));
       onRetry({ attempt: Math.max(attempt, 1), maxRetries, delay, reason });
-      await abortableDelay(delay, signal);
+      await abortableSleep(delay, signal);
       target = next.target;
       continue;
     } finally {

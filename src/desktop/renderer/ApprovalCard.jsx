@@ -1,27 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { approvalView } from './chat-store.js';
 import { Markdown } from './Markdown.jsx';
 import { SettingsLink } from './ui.jsx';
-import { ARM_DELAY_MS, lastTypedAt, promptFocus } from './focus-policy.js';
+import { usePromptFocus } from './focus-policy.js';
 
 // A question from the agent, shown inline in the chat that asked it: an
 // approval for a tool call, a choice, a line of text (masked for secrets) or
 // a multi-line editor. Other chats keep working while it waits.
-
-// Puts focus where a new prompt may have it (focus-policy.js) and reports
-// when its affirmative buttons start accepting input.
-function usePromptFocus(promptId, cardRef, buttonRef, affirmative = true) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    const target = promptFocus({ active: document.activeElement, lastKeyAt: lastTypedAt(), affirmative });
-    if (target === 'card') cardRef.current?.focus();
-    else if (target === 'button') buttonRef.current?.focus();
-    setArmed(false);
-    const timer = setTimeout(() => setArmed(true), ARM_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [promptId]);
-  return armed;
-}
 
 function useEscape(onAnswer) {
   return event => {

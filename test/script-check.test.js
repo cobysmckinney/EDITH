@@ -3,7 +3,7 @@
 // Windows PowerShell 5.1 and skip elsewhere.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -225,6 +225,91 @@ test("a request that overruns its timeout falls back and the worker recovers", w
   assert.equal(slow.timeout, true);
   assert.equal((await parsePowerShell("Get-Date")).available, true);
   assert.notEqual(parseWorkerInfo().pid, pid, "the busy worker was replaced");
+});
+
+// A stand-in worker run by Node: ready at once, never answers a request whose
+// text contains HANG, and records the environment it was given.
+const FAKE_WORKER = join(fixture, "fake-worker.mjs");
+const FAKE_WORKER_ENV = join(fixture, "fake-worker-env.json");
+writeFileSync(FAKE_WORKER, `import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+writeFileSync(${JSON.stringify(FAKE_WORKER_ENV)}, JSON.stringify(Object.keys(process.env)));
+const send = (reply) => process.stdout.write("\\u0001EDITH " + JSON.stringify(reply) + "\\n");
+send({ id: 0, ok: true });
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const request = JSON.parse(line);
+  if (Buffer.from(request.textB64, "base64").toString("utf8").includes("HANG")) return;
+  send({ id: request.id, ok: true, result: {} });
+});
+`);
+
+async function withFakeWorker(run) {
+  configureScriptCheck({ executable: process.execPath, workerArguments: [FAKE_WORKER], platform: "win32" });
+  try { return await run(); }
+  finally { configureScriptCheck({ executable: defaults.executable, workerArguments: undefined, platform: defaults.platform }); }
+}
+
+test("cancelling a parse the worker is busy with keeps its deadline, so a hung worker is replaced", async () => {
+  await withFakeWorker(async () => {
+    assert.equal((await parsePowerShell("Get-Date", { timeoutMs: 10_000 })).available, true);
+    const { pid } = parseWorkerInfo();
+    const controller = new AbortController();
+    const hung = parsePowerShell("HANG", { timeoutMs: 1_500, signal: controller.signal });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    controller.abort();
+    await assert.rejects(hung, { name: "AbortError" });
+    const started = Date.now();
+    const next = await parsePowerShell("Get-Date", { timeoutMs: 8_000 });
+    assert.equal(next.available, true, "the next request is answered by a new worker, not left to time out");
+    assert.ok(Date.now() - started < 6_000);
+    assert.notEqual(parseWorkerInfo().pid, pid, "the hung worker was killed at the cancelled request's deadline");
+  });
+});
+
+test("the parse worker is started without the provider's API keys", async () => {
+  process.env.SEARCH_API_KEY = "fixture-search-key";
+  rmSync(FAKE_WORKER_ENV, { force: true });
+  try {
+    await withFakeWorker(async () => {
+      assert.equal((await parsePowerShell("Get-Date", { timeoutMs: 10_000 })).available, true);
+      const names = JSON.parse(readFileSync(FAKE_WORKER_ENV, "utf8")).map((name) => name.toUpperCase());
+      assert.ok(names.includes("PATH"));
+      assert.ok(!names.includes("API_KEY") && !names.includes("SEARCH_API_KEY"), names.join(","));
+    });
+  } finally { delete process.env.SEARCH_API_KEY; }
+});
+
+test("the worker describes a module's command without importing (running) the module", windowsOnly, async () => {
+  const modules = join(fixture, "modules");
+  const marker = join(fixture, "module-ran.txt");
+  mkdirSync(join(modules, "WingmanProbe"), { recursive: true });
+  writeFileSync(join(modules, "WingmanProbe", "WingmanProbe.psm1"), [
+    `Set-Content -LiteralPath '${marker}' -Value ran`,
+    "function Invoke-WingmanProbe { [CmdletBinding(SupportsShouldProcess)] param([string]$X) }",
+    "function Get-WingmanProbe { [CmdletBinding()] param() }",
+    "Set-Alias -Name iwp -Value Invoke-WingmanProbe",
+    "Export-ModuleMember -Function Invoke-WingmanProbe, Get-WingmanProbe -Alias iwp",
+  ].join("\r\n"));
+  const savedModulePath = process.env.PSModulePath;
+  process.env.PSModulePath = `${modules};${savedModulePath}`;
+  try {
+    const parsed = await parsePowerShell("Invoke-WingmanProbe -X 1; iwp; Get-WingmanProbe; Get-ChildItem; Set-Content x y; whoami", { resolveTypes: true, readOnly: true, timeoutMs: 60_000 });
+    assert.equal(parsed.ok, true);
+    const byName = Object.fromEntries(parsed.commands.map((command) => [command.name, command]));
+    assert.equal(byName["Invoke-WingmanProbe"].kind, "function");
+    assert.equal(byName["Invoke-WingmanProbe"].whatif, true, "-WhatIf is read by parsing the module, not importing it");
+    // An alias a module exports names no target until the module is imported:
+    // it is described as a command but conservatively has no -WhatIf.
+    assert.equal(byName.iwp.kind, "cmdlet");
+    assert.equal(byName.iwp.whatif, false);
+    assert.equal(byName["Get-WingmanProbe"].whatif, false);
+    assert.equal(byName["Get-ChildItem"].kind, "cmdlet");
+    assert.equal(byName["Set-Content"].whatif, true, "built-in modules still answer -WhatIf");
+    assert.equal(byName.whoami.kind, "application");
+    assert.equal(existsSync(marker), false, "the module's code never ran");
+  } finally {
+    process.env.PSModulePath = savedModulePath;
+  }
 });
 
 test("input over the size limit is not sent to the worker", async () => {

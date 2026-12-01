@@ -4,7 +4,8 @@
 // looked up, so the user approves real recipients and a real subject instead
 // of an opaque id.
 import { htmlToText } from "../web.js";
-import { classifyGraphRequest, normalizeMethod, parseGraphPath, repeatsPropertyNames } from "./policy.js";
+import { isRecord as isObject } from "../is-record.js";
+import { classifyGraphRequest, normalizeMethod, parseGraphPath, propertyValues as fields, repeatsPropertyNames, segmentName } from "./policy.js";
 
 const MAX_BODY_PREVIEW = 1_200;
 const MAX_JSON_PREVIEW = 1_500;
@@ -37,8 +38,6 @@ function textLine(label, value, limit) {
 // reads them: "ToRecipients" is the same property as "toRecipients". `field`
 // is the first value under a name; `fields` every one, for a body that names
 // a property twice in different case.
-const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const fields = (object, name) => (isObject(object) ? Object.keys(object).filter((key) => key.toLowerCase() === name).map((key) => object[key]) : []);
 const field = (object, name) => fields(object, name)[0];
 
 // Who a message or meeting reaches, as written in a request or read from
@@ -189,7 +188,7 @@ function describeBody(args, limits = FULL_PREVIEW) {
 // messages/AAMk… and messages('AAMk…') are the same message.
 function actedOnItem(segments) {
   for (const kind of Object.keys(LOOKUPS)) {
-    const at = segments.findLastIndex((segment) => segment.toLowerCase().replace(/\(.*$/, "") === kind);
+    const at = segments.findLastIndex((segment) => segmentName(segment) === kind);
     if (at < 0) continue;
     const keyed = /\([^)]+\)$/.test(segments[at]);
     if (!keyed && segments.length <= at + 1) continue;

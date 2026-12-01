@@ -2,7 +2,9 @@
 // microphone to use, whether to take out filler words, and how long a
 // pause ends dictation. They are kept in this window's storage: a
 // microphone's id only means something to the page that listed it.
-export const DICTATION_PREFS_KEY = 'edith.dictation';
+import { readStoredText, writeStoredText } from './stored-flag.js';
+
+const DICTATION_PREFS_KEY = 'edith.dictation';
 export const PAUSE_CHOICES = [0, 2, 3, 5, 10];
 export const DEFAULT_DICTATION_PREFS = Object.freeze({ microphone: null, removeFillers: true, autoStopSeconds: 3 });
 
@@ -22,13 +24,14 @@ export function normalizeDictationPrefs(value) {
 const defaultStorage = () => globalThis.localStorage;
 
 export function readDictationPrefs(storage = defaultStorage()) {
-  try { return normalizeDictationPrefs(JSON.parse(storage.getItem(DICTATION_PREFS_KEY) ?? '{}')); }
+  try { return normalizeDictationPrefs(JSON.parse(readStoredText(DICTATION_PREFS_KEY, '{}', storage))); }
   catch { return normalizeDictationPrefs({}); }
 }
 
+// Storage unavailable: the choice is kept for this showing only.
 export function writeDictationPrefs(changes, storage = defaultStorage()) {
   const prefs = normalizeDictationPrefs({ ...readDictationPrefs(storage), ...changes });
-  try { storage.setItem(DICTATION_PREFS_KEY, JSON.stringify(prefs)); } catch { /* storage unavailable: kept for this showing only */ }
+  writeStoredText(DICTATION_PREFS_KEY, JSON.stringify(prefs), storage);
   return prefs;
 }
 

@@ -4,7 +4,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { ensureElectronArchive } from '../scripts/bundle.js';
-import { modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, uploadArgs } from '../scripts/release-ftp.js';
+import { assertRuntimePublished, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, sourceArchive, uploadArgs } from '../scripts/release-ftp.js';
+import { checkReleaseTree, extractZip } from '../src/update/updater.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -108,6 +109,34 @@ test('the channel release reads every file from git archive, long paths and CRLF
   assert.equal(typeof releaseNotes, 'function');
 });
 
+// #547: a release never names a desktop runtime the server does not have.
+test('a release checks the desktop runtime it names is on the server, whole, before uploading', async () => {
+  const runtime = JSON.parse(readFileSync(new URL('../src/desktop/electron-runtime.json', import.meta.url), 'utf8'));
+  const asked = [];
+  const answer = (status, length) => async (url) => { asked.push(url); return new Response(null, { status, headers: length === undefined ? {} : { 'content-length': String(length) } }); };
+  await assertRuntimePublished(runtime, { head: answer(200, runtime.size) });
+  assert.deepEqual(asked, [runtime.url]);
+  await assert.rejects(assertRuntimePublished(runtime, { head: answer(404, 0) }), /not on the server: .*electron-v.*\.zip answered HTTP 404\. Upload it/);
+  await assert.rejects(assertRuntimePublished(runtime, { head: answer(200, runtime.size - 1) }), new RegExp(`is ${runtime.size - 1} bytes, not the ${runtime.size}`));
+  await assert.rejects(assertRuntimePublished(runtime, { head: answer(200) }), /did not say its size/);
+  await assert.rejects(assertRuntimePublished(runtime, { head: async () => { throw new Error('getaddrinfo ENOTFOUND'); } }), /Could not check .*ENOTFOUND.*Nothing was uploaded/);
+});
+
+// #539: the same commit gives the same release bytes and renderer build from
+// any clone: LF everywhere (even with core.autocrlf=true), CRLF only where a
+// Windows script needs it.
+test("a release does not depend on the clone's line endings", () => {
+  const archived = (autocrlf) => readTar(execFileSync('git', ['-c', `core.autocrlf=${autocrlf}`, 'archive', '--format=tar', 'HEAD',
+    'src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js', 'scripts/install-edith.ps1'], { maxBuffer: 100_000_000 }));
+  const crlf = archived('true'), lf = archived('false');
+  for (const path of ['src/main.js', 'src/desktop/renderer/pcm-capture-worklet.js']) {
+    assert.ok(!crlf.get(path).includes(13), `${path} is LF in a CRLF clone's archive`);
+    assert.ok(crlf.get(path).equals(lf.get(path)), path);
+  }
+  assert.match(crlf.get('scripts/install-edith.ps1').toString(), /^<#\r\n/);
+  assert.match(readFileSync(new URL('../.gitattributes', import.meta.url), 'utf8'), /^\* text=auto eol=lf\r?$/m);
+});
+
 // Installed copies never run the tests, and network filters refuse to deliver
 // the ones that quote malicious commands (test/command-safety.test.js).
 test('a release holds every tracked file except the tests', () => {
@@ -139,9 +168,28 @@ test('dependencies are built for the platforms asked for', () => {
   assert.deepEqual(npmCiArgs('win32-x64', 'linux-x64'), ['ci', '--omit=dev', '--no-audit', '--no-fund', '--os=win32', '--cpu=x64']);
 });
 
+// What the release script publishes as source/<sha256>.zip unpacks, with the
+// installs' own tool, to exactly the files the manifest lists.
+test('the source archive holds every release file, byte for byte, and the same files give the same archive', async t => {
+  const files = releaseFiles();
+  const releasedAt = '2026-11-30T12:00:00-08:00';
+  const archive = sourceArchive(files, releasedAt);
+  assert.equal(archive.file, `source/${archive.sha256}.zip`);
+  assert.equal(archive.size, archive.bytes.length);
+  assert.ok(archive.size < files.reduce((sum, file) => sum + file.content.length, 0), 'compressed');
+  assert.deepEqual(sourceArchive(files, releasedAt).bytes, archive.bytes, 'rebuilding the commit names the same archive');
+  const directory = mkdtempSync(join(tmpdir(), 'edith-source-archive-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(join(directory, 'source.zip'), archive.bytes);
+  extractZip(join(directory, 'source.zip'), join(directory, 'release'));
+  const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  await checkReleaseTree(join(directory, 'release'), files.map(file => ({ path: file.path, size: file.content.length, sha256: sha(file.content) })));
+});
+
 test('release uploads require TLS and never put the password on the command line', () => {
   const args = uploadArgs('release/ftp/edith/channels/stable.json', 'ftp://agent.ascii.computer:2121/content/channels/stable.json');
   assert.ok(args.includes('--ssl-reqd'));
+  assert.deepEqual(args.slice(args.indexOf('--tls-max'), args.indexOf('--tls-max') + 2), ['--tls-max', '1.2'], 'the server drops TLS 1.3 uploads');
   assert.deepEqual(args.slice(args.indexOf('-K'), args.indexOf('-K') + 2), ['-K', '-'], 'the account comes from stdin');
   assert.ok(!args.some(arg => /^(-u|--user)$/.test(arg)));
 });

@@ -1,5 +1,15 @@
 import { MAX_TOOL_RESULT_CHARS } from "./constants.js";
 
+// What a failed call did, in the words dispatch, recovery, the context
+// summary and the task record read (src/task-evidence.js). Build such a
+// result with one of these, so the words never drift:
+//   notExecuted     nothing was done: refused, or stopped before anything was
+//                   sent. Safe to correct and try again.
+//   outcomeUnknown  it may have taken effect: check before repeating it.
+// details: more fields of the result (a diagnostic, the tab, ...).
+export const notExecuted = (error, details = {}) => ({ error, ...details, not_executed: true });
+export const outcomeUnknown = (error, details = {}) => ({ error, ...details, outcome_unknown: true });
+
 // A tool result counts as failed when it carries an error or a non-zero exit code.
 export function isToolFailure(result) {
   return Boolean(result?.error || (typeof result?.exit_code === "number" && result.exit_code !== 0));
@@ -12,7 +22,8 @@ export function isToolFailure(result) {
 // next one does: the value to pass back as the tool's start parameter. So the
 // shortener needs to know the unit of a page, not the tool it came from:
 //   lines       text with start_line (read_file)
-//   characters  text with total_chars (web_fetch)
+//   characters  text with total_chars (web_fetch); with offset, the next
+//               page is next_offset (the browser's read)
 //   items       a list with start (extract_document, list_files)
 // A tool that returns pages in one of these forms needs no code here.
 function shortenLinePage(result, field, length) {
@@ -34,6 +45,15 @@ function shortenLinePage(result, field, length) {
 // next_start must follow the characters actually returned, or the omitted
 // ones would be skipped silently.
 function shortenCharacterPage(result, field, length) {
+  // A page that says where it began as offset (the browser's read) goes on
+  // from offset + what is kept, under its own next_offset.
+  if (Number.isInteger(result.offset) && !Number.isInteger(result.next_start)) {
+    const end = result.offset + length;
+    result[field] = result[field].slice(0, length);
+    result.next_offset = end;
+    result.note = `Returned characters ${result.offset}-${end} of ${result.total_chars}. Call again with offset ${end} for more.`;
+    return;
+  }
   const removed = result[field].length - length;
   const end = (Number.isInteger(result.next_start) ? result.next_start : result.total_chars) - removed;
   const start = end - length;
@@ -128,10 +148,15 @@ export function boundToolResult(result, limit = MAX_TOOL_RESULT_CHARS) {
   };
 }
 
+// JSON with every object's keys sorted, so equal values give equal text.
+export function canonicalJson(value) {
+  const canonical = (item) => Array.isArray(item) ? item.map(canonical)
+    : item && typeof item === "object" ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, canonical(item[key])])) : item;
+  return JSON.stringify(canonical(value));
+}
+
 export function toolOperationKey(tool) {
-  const canonical = (value) => Array.isArray(value) ? value.map(canonical)
-    : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])) : value;
-  return `${tool.name}:${JSON.stringify(canonical(tool.args))}`;
+  return `${tool.name}:${canonicalJson(tool.args)}`;
 }
 
 export function toolResultFingerprint(result) {

@@ -22,6 +22,8 @@ for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../src/constants.js");
 const changes = await import("../src/changes.js");
+const records = await import("../src/change-records.js");
+const runners = await import("../src/change-runners.js");
 const { decideApproval } = await import("../src/approvals.js");
 const { formatToolApproval } = await import("../src/ui-helpers.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
@@ -104,19 +106,19 @@ test("diff reports registry values, created keys and file hash changes", () => {
     { key: "", values: [{ name: "Mode", kind: "DWord", data: 3 }, { name: "", kind: "String", data: "default" }] },
     { key: "Sub", values: [] },
   ] };
-  const fields = Object.fromEntries(changes.diffStates("registry", beforeState, afterState).changes.map((change) => [change.field, [change.before, change.after]]));
+  const fields = Object.fromEntries(records.diffStates("registry", beforeState, afterState).changes.map((change) => [change.field, [change.before, change.after]]));
   assert.deepEqual(fields["[(key)] Mode"], ["DWord: 1", "DWord: 3"]);
   assert.deepEqual(fields["[(key)] Gone"], ["String: x", null]);
   assert.deepEqual(fields["[(key)] (default)"], [null, "String: default"]);
   assert.deepEqual(fields["[Sub]"], [null, "present"]);
-  assert.deepEqual(changes.diffStates("registry", { exists: false }, { exists: false }).changes, []);
+  assert.deepEqual(records.diffStates("registry", { exists: false }, { exists: false }).changes, []);
 
-  const file = changes.diffStates("file", { exists: true, sha256: "A", size: 1, sddl: "O:BA", copied: true }, { exists: true, sha256: "B", size: 1, sddl: "O:BA", copied: true });
+  const file = records.diffStates("file", { exists: true, sha256: "A", size: 1, sddl: "O:BA", copied: true }, { exists: true, sha256: "B", size: 1, sddl: "O:BA", copied: true });
   assert.deepEqual(file.changes, [{ field: "sha256", before: "A", after: "B" }]);
-  const task = changes.diffStates("scheduled_task", { exists: true, enabled: true, state: "Ready", xml: "<a>\n<b>1</b>" }, { exists: true, enabled: true, state: "Running", xml: "<a>\n<b>2</b>" });
+  const task = records.diffStates("scheduled_task", { exists: true, enabled: true, state: "Ready", xml: "<a>\n<b>1</b>" }, { exists: true, enabled: true, state: "Running", xml: "<a>\n<b>2</b>" });
   assert.equal(task.changes.length, 1);
   assert.deepEqual([task.changes[0].removed, task.changes[0].added], [["<b>1</b>"], ["<b>2</b>"]]);
-  assert.equal(changes.diffStates("file", null, { exists: false }).comparable, false);
+  assert.equal(records.diffStates("file", null, { exists: false }).comparable, false);
 });
 
 // An argument as PowerShell's parser reports it (src/script-check.js), from
@@ -380,7 +382,7 @@ test("change_verify keeps the status when the verify script never ran", { skip: 
     apply_script: `New-Item -Path '${key}' -Force | Out-Null; Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 2 -Type DWord`,
     verify_script: verifyValue(key, "Mode", 2) });
   assert.equal((await changes.applyChange({ id })).status, "applied");
-  const verifiedAt = changes.loadRecord(id).verify.at;
+  const verifiedAt = records.loadRecord(id).verify.at;
 
   // Cancelled before the script started: nothing was checked.
   const cancelled = new AbortController();
@@ -389,7 +391,7 @@ test("change_verify keeps the status when the verify script never ran", { skip: 
   assert.equal(notRun.status, "applied", JSON.stringify(notRun));
   assert.equal(notRun.passed, null);
   assert.match(notRun.error, /did not run to its end .* stays applied/);
-  const record = changes.loadRecord(id);
+  const record = records.loadRecord(id);
   assert.equal(record.status, "applied");
   assert.deepEqual([record.verify.passed, record.verify.at], [true, verifiedAt], "the last real verification is kept");
   assert.equal(record.history.at(-1).event, "verify_not_finished");
@@ -420,14 +422,21 @@ test("apply refuses a before snapshot that a cancel cut short", { skip: skipWind
     record.snapshots.before = { at: new Date().toISOString(), elevated: true, complete: false,
       targets: [{ index: 0, label: record.targets[0].label, ok: true, summary: { exists: false } }] };
   };
+  // Once a change has run, the before snapshot is locked: an incomplete one is refused.
   const id = await planned(plan);
-  editRecord(id, cutShort);
+  editRecord(id, (record) => { cutShort(record); record.status = "failed"; });
   const refused = await changes.applyChange({ id });
   assert.equal(refused.not_executed, true, JSON.stringify(refused));
   assert.match(refused.error, /before snapshot is incomplete \(registry [^)]*: not captured\)/);
-  assert.match(refused.error, /change_snapshot/);
   assert.equal(keyExists(first), false, "nothing was applied");
-  assert.equal(changes.loadRecord(id).status, "planned");
+  assert.equal(records.loadRecord(id).status, "failed");
+
+  // While nothing has run, apply takes an incomplete snapshot again.
+  const retaken = await planned(plan);
+  editRecord(retaken, cutShort);
+  const applied = await changes.applyChange({ id: retaken });
+  assert.equal(applied.status, "applied", JSON.stringify(applied).slice(0, 2000));
+  assert.equal(records.loadRecord(retaken).snapshots.before.complete, true);
 
   // A planned rollback_script does not depend on the snapshot.
   const scripted = await planned({ ...plan, rollback_script: `Remove-Item -LiteralPath '${first}' -Recurse -Force` });
@@ -467,13 +476,13 @@ test("change_plan says whether a dry run can exist; the apply approval shows the
   assert.match(native.next, /^change_apply \{"id":"CHG-\d{8}-\d{3}"\}/);
   assert.match(native.next, /Skip change_preview/);
   assert.doesNotMatch(native.next, /change_snapshot/);
-  assert.deepEqual(changes.loadRecord(native.id).analysis, { previewable: false, blocking_total: 1, blocking: native.preview_blockers });
+  assert.deepEqual(records.loadRecord(native.id).analysis, { previewable: false, blocking_total: 1, blocking: native.preview_blockers });
   const nativeDetail = (await changes.applyApprovalDetail({ id: native.id })).approval_text;
   assert.match(nativeDetail, /Preview: cannot be previewed: 1 part of the apply script would really run under -WhatIf\n    line 1: reg\.exe add [^\n]*\(reg\.exe is a native command/);
   assert.match(nativeDetail, /Before snapshot: will be taken first/);
   assert.doesNotMatch(nativeDetail, /Current state/);
   assert.equal((await changes.applyChange({ id: native.id })).status, "applied", "the second call applies it");
-  assert.equal((await changes.changeLog({ id: native.id })).change.previewable, false);
+  assert.equal((await records.changeLog({ id: native.id })).change.previewable, false);
 
   // A cmdlet that honors -WhatIf: the approval then shows what the dry run said and the values it would replace.
   const key = withMode();
@@ -537,7 +546,7 @@ test("a user-scope scheduled task is removed again on rollback", { skip: skipWin
 });
 
 test("a date without a time is that whole local day in change_log's range", () => {
-  const when = changes.parseWhen;
+  const when = records.parseWhen;
   assert.equal(when("2026-11-17", "since"), new Date(2026, 10, 17).getTime());
   assert.equal(when("2026-11-17", "until", { endOfDay: true }), new Date(2026, 10, 18).getTime() - 1);
   // "What changed on Nov 17": a change at any local time that day is inside the range.
@@ -556,18 +565,18 @@ test("change_log lists and filters records", { skip: skipWindows }, async () => 
   const key = newKey();
   const id = await planned({ title: "Log me", reason: "audit trail", targets: [{ type: "registry", path: key }],
     apply_script: `New-Item -Path '${key}' -Force | Out-Null`, verify_script: "exit 0" });
-  const all = await changes.changeLog({});
+  const all = await records.changeLog({});
   assert.ok(all.changes.some((entry) => entry.id === id));
-  const byTarget = await changes.changeLog({ target: key.replace("HKCU:", "HKCU").slice(-20) });
+  const byTarget = await records.changeLog({ target: key.replace("HKCU:", "HKCU").slice(-20) });
   assert.deepEqual(byTarget.changes.map((entry) => entry.id), [id]);
-  assert.ok((await changes.changeLog({ status: "planned" })).changes.every((entry) => entry.status === "planned"));
-  assert.equal((await changes.changeLog({ since: "2999-01-01" })).total, 0);
-  assert.ok((await changes.changeLog({ since: new Date(Date.now() - 60_000).toISOString() })).changes.some((entry) => entry.id === id));
-  assert.match((await changes.changeLog({ since: "last tuesday" })).error, /ISO date/);
-  const shown = await changes.changeLog({ id });
+  assert.ok((await records.changeLog({ status: "planned" })).changes.every((entry) => entry.status === "planned"));
+  assert.equal((await records.changeLog({ since: "2999-01-01" })).total, 0);
+  assert.ok((await records.changeLog({ since: new Date(Date.now() - 60_000).toISOString() })).changes.some((entry) => entry.id === id));
+  assert.match((await records.changeLog({ since: "last tuesday" })).error, /ISO date/);
+  const shown = await records.changeLog({ id });
   assert.equal(shown.change.reason, "audit trail");
   assert.match(shown.change.scripts.apply, /New-Item/);
-  assert.match((await changes.changeLog({ id: "../../etc" })).error, /change id/);
+  assert.match((await records.changeLog({ id: "../../etc" })).error, /change id/);
 });
 
 // ---------------------------------------------------------------------------
@@ -601,14 +610,14 @@ test("the agent always asks before change_apply; denial executes nothing", { ski
     assert.ok(approvals[0].tool.risk.findings.some((finding) => /recorded system change/.test(finding.label)));
     assert.match(formatToolApproval(approvals[0].tool), /Risk: Applies a recorded system change/);
     assert.equal(keyExists(key), false, "denied: nothing executed");
-    assert.equal(changes.loadRecord(id).status, "planned");
-    assert.equal(changes.loadRecord(id).snapshots.before, undefined, "denied: not even a snapshot");
+    assert.equal(records.loadRecord(id).status, "planned");
+    assert.equal(records.loadRecord(id).snapshots.before, undefined, "denied: not even a snapshot");
 
     answer = true;
     await agent.submit("Apply the change now");
     assert.equal(approvals.length, 2);
     assert.equal(keyExists(key), true);
-    assert.equal(changes.loadRecord(id).status, "applied");
+    assert.equal(records.loadRecord(id).status, "applied");
   } finally { await agent.quit?.(); }
 });
 
@@ -686,7 +695,7 @@ test("through the agent, a risky verify_script asks with CONFIRM_TOOLS off, show
     assert.ok(approvals[0].tool.risk.findings.some((finding) => finding.label === "Deletes files recursively"));
     assert.match(formatToolApproval(approvals[0].tool), /Risk: Deletes files recursively/);
     assert.equal(keyExists(key), false, "denied: the verify script did not run");
-    assert.equal(changes.loadRecord(id).verify, undefined);
+    assert.equal(records.loadRecord(id).verify, undefined);
   } finally { await agent.quit?.(); }
 });
 
@@ -704,7 +713,7 @@ async function withElevationHarness(work) {
   let launches = 0;
   elevation.configureElevationForTests({ launch: async (request) => { launches++; return elevation.startHelperWithoutElevation(request); } });
   setScreenLocked(false, "test");
-  changes.setElevationProbe(() => false);
+  runners.setElevationProbe(() => false);
   const agentId = `agent-changes-${randomBytes(3).toString("hex")}`;
   const state = elevation.createElevationState({ agentId, ui: {} });
   const context = { agentId, headless: () => false, featureStates: { elevation: state } };
@@ -712,7 +721,7 @@ async function withElevationHarness(work) {
   finally {
     await elevation.disposeElevationState(state);
     elevation.resetElevationForTests();
-    changes.setElevationProbe(null);
+    runners.setElevationProbe(null);
   }
 }
 
@@ -728,7 +737,7 @@ test("admin changes run in the chat's elevated session only after approval; head
   await withElevationHarness(async ({ elevation, context, agentId, launches }) => {
     const key = newKey();
     const id = await planned(adminPlan(key));
-    assert.equal(changes.loadRecord(id).requires_admin, true);
+    assert.equal(records.loadRecord(id).requires_admin, true);
 
     // Without an approved elevated call nothing runs and no helper starts.
     const refused = await changes.applyChange({ id }, context);
@@ -846,7 +855,7 @@ test("an elevated preview is a dry run for module functions too, and elevated sc
       assert.equal(preview.executed, true, JSON.stringify(preview));
       assert.equal(existsSync(probe), false, "the dry run must not write the file");
       assert.match(preview.output, /What if:.*Write the probe file/);
-      assert.equal(changes.loadRecord(id).preview.via, "elevated");
+      assert.equal(records.loadRecord(id).preview.via, "elevated");
 
       // Nothing of the script's preferences stays in the session run_shell_elevated shares.
       const leak = await elevation.runElevated(agentId, "Write-Output \"whatif=$WhatIfPreference confirm=$ConfirmPreference\"");
@@ -875,7 +884,7 @@ test("a declined UAC prompt changes nothing and says so", { skip: skipWindows, t
   const { setScreenLocked } = await import("../src/screen-lock.js");
   elevation.configureElevationForTests({ launch: async () => { const error = new Error("The operation was canceled by the user."); error.nativeCode = 1223; throw error; } });
   setScreenLocked(false, "test");
-  changes.setElevationProbe(() => false);
+  runners.setElevationProbe(() => false);
   const agentId = `agent-changes-declined-${randomBytes(3).toString("hex")}`;
   const state = elevation.createElevationState({ agentId, ui: {} });
   try {
@@ -886,13 +895,13 @@ test("a declined UAC prompt changes nothing and says so", { skip: skipWindows, t
     const result = await changes.applyChange(args, { agentId, headless: () => false });
     assert.equal(result.not_executed, true, JSON.stringify(result));
     assert.match(result.error, /declined/);
-    assert.equal(changes.loadRecord(id).status, "planned");
-    assert.equal(changes.loadRecord(id).snapshots.before, undefined);
+    assert.equal(records.loadRecord(id).status, "planned");
+    assert.equal(records.loadRecord(id).snapshots.before, undefined);
     assert.equal(keyExists(key), false);
   } finally {
     await elevation.disposeElevationState(state);
     elevation.resetElevationForTests();
-    changes.setElevationProbe(null);
+    runners.setElevationProbe(null);
   }
 });
 
@@ -904,7 +913,7 @@ test("through the agent, an admin change_apply shows the Administrator badge and
   mkdirSync(join(home, "AppData", "Local"), { recursive: true });
   elevation.configureElevationForTests({ launch: (request) => elevation.startHelperWithoutElevation(request) });
   setScreenLocked(false, "test");
-  changes.setElevationProbe(() => false);
+  runners.setElevationProbe(() => false);
   const key = newKey();
   const id = await planned(adminPlan(key));
   const approvals = [];
@@ -925,12 +934,12 @@ test("through the agent, an admin change_apply shows the Administrator badge and
     assert.equal(approvals[0].options.allowAlways, false);
     assert.match(approvals[0].tool.approval_text, /Runs as Administrator/);
     assert.match(formatToolApproval(approvals[0].tool), /Always asks: runs as Administrator/);
-    assert.equal(changes.loadRecord(id).status, "applied");
+    assert.equal(records.loadRecord(id).status, "applied");
     assert.equal(regValue(key, "Mode"), "7");
   } finally {
     await agent.quit?.();
     elevation.resetElevationForTests();
-    changes.setElevationProbe(null);
+    runners.setElevationProbe(null);
   }
 });
 
@@ -974,7 +983,7 @@ test("a change on an inventory host snapshots there, copies artifacts back, appl
       targets: [{ type: "registry", path: key }, { type: "file", path: file }],
       apply_script: `Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 9 -Type DWord; Set-Content -LiteralPath '${file}' -Value 'remote changed'; Write-Output 'applied on remote'`,
       verify_script: verifyValue(key, "Mode", 9) });
-    assert.equal(changes.loadRecord(id).host, "web-chg");
+    assert.equal(records.loadRecord(id).host, "web-chg");
 
     const snapshot = await changes.snapshotChange({ id, phase: "before" }, context);
     assert.equal(snapshot.complete, true, JSON.stringify(snapshot));
@@ -1007,11 +1016,97 @@ test("a change on an inventory host snapshots there, copies artifacts back, appl
     assert.equal(strictApplied.apply.exit_code, 0, JSON.stringify(strictApplied).slice(0, 3000));
     assert.deepEqual([strictApplied.status, strictApplied.verify.passed, strictApplied.verify.exit_code], ["verify_failed", false, 1]);
 
-    const onHost = await changes.changeLog({ host: "web-chg" });
+    const onHost = await records.changeLog({ host: "web-chg" });
     assert.ok(onHost.changes.some((entry) => entry.id === id));
     assert.ok(onHost.changes.every((entry) => entry.host === "web-chg"));
-    assert.ok(!(await changes.changeLog({ host: "localhost" })).changes.some((entry) => entry.id === id));
+    assert.ok(!(await records.changeLog({ host: "localhost" })).changes.some((entry) => entry.id === id));
   } finally { await session.dispose(); }
+});
+
+// A WinRM transport whose host cannot be reached; it records each call.
+function unreachableTransport(calls) {
+  return async ({ hosts, timeoutMs }) => {
+    calls.push({ timeoutMs });
+    return hosts.map((host) => ({ host: host.name, error: "Could not connect: WinRM cannot complete the operation.", connect_failed: true }));
+  };
+}
+
+test("an apply that never started on an unreachable host leaves the change planned, and keeps its timeout", { skip: skipWindows, timeout: 120_000 }, async () => {
+  const hostsModule = await import("../src/hosts.js");
+  if (!hostsModule.getHost("down-chg")) hostsModule.addHost({ name: "down-chg", address: "down-chg.corp.example" });
+  const calls = [];
+  const context = { winrm: unreachableTransport(calls), shellState: {}, headless: () => false };
+  const id = await planned({ title: "Unreachable", reason: "remote test", host: "down-chg", timeout_seconds: 1200,
+    targets: [{ type: "registry", path: newKey() }, { type: "registry", path: newKey() }, { type: "registry", path: newKey() }],
+    apply_script: "Write-Output 'apply'", verify_script: "exit 0", rollback_script: "Write-Output 'undo'" });
+
+  const result = await changes.applyChange({ id }, context);
+  assert.equal(result.not_executed, true, JSON.stringify(result).slice(0, 2000));
+  assert.equal(result.status, "planned");
+  assert.match(result.error, /did not start/);
+  // One snapshot attempt (the other targets are not tried) and one apply attempt.
+  assert.equal(calls.length, 2, JSON.stringify(calls));
+  assert.equal(calls[1].timeoutMs, 1_200_000, "the apply script keeps timeout_seconds on a remote host");
+  const record = records.loadRecord(id);
+  assert.equal(record.status, "planned");
+  assert.equal(record.history.at(-1).event, "apply_not_started");
+  assert.equal(record.snapshots.before.complete, false);
+  assert.match(record.snapshots.before.targets[2].error, /not attempted: down-chg: Could not connect/);
+  assert.equal(record.snapshots.after, undefined, "no after snapshot of a change that never ran");
+
+  // The before snapshot is not locked: it can be taken again.
+  const again = await changes.snapshotChange({ id, phase: "before" }, context);
+  assert.equal(again.error, undefined, JSON.stringify(again));
+  assert.equal(again.complete, false);
+});
+
+test("a change refuses scripts edited after planning and a host that now points elsewhere", { skip: skipWindows, timeout: 120_000 }, async () => {
+  const key = newKey();
+  const id = await planned({ title: "Edited", reason: "test", targets: [{ type: "registry", path: key }],
+    apply_script: `New-Item -Path '${key}' -Force | Out-Null`, verify_script: "exit 0" });
+  assert.match(records.loadRecord(id).script_sha256.apply, /^[0-9a-f]{64}$/);
+  const scriptPath = join(home, ".edith", "changes", id, "scripts", "apply.ps1");
+  writeFileSync(scriptPath, `New-Item -Path '${key}-other' -Force | Out-Null`);
+  for (const call of [() => changes.applyChange({ id }), () => changes.previewChange({ id })]) {
+    const refused = await call();
+    assert.equal(refused.not_executed, true, JSON.stringify(refused));
+    assert.match(refused.error, /scripts\/apply\.ps1 of CHG-[\d-]+ changed after the change was planned/);
+  }
+  assert.equal(keyExists(key), false);
+
+  // A remote record whose host was re-pointed is not rolled back onto the new machine.
+  const hostsModule = await import("../src/hosts.js");
+  if (!hostsModule.getHost("moved-chg")) hostsModule.addHost({ name: "moved-chg", address: "moved-new.corp.example" });
+  const calls = [];
+  const remoteId = await planned({ title: "Moved", reason: "test", host: "moved-chg", targets: [{ type: "registry", path: key }],
+    apply_script: "Write-Output 1", verify_script: "exit 0" });
+  editRecord(remoteId, (record) => {
+    record.status = "applied";
+    record.snapshots.before = { at: new Date().toISOString(), elevated: null, host: "moved-chg", address: "moved-old.corp.example", complete: true,
+      targets: [{ index: 0, label: record.targets[0].label, ok: true, summary: { exists: false } }] };
+  });
+  const moved = await changes.rollbackChange({ id: remoteId }, { winrm: unreachableTransport(calls), shellState: {}, headless: () => false });
+  assert.equal(moved.not_executed, true, JSON.stringify(moved));
+  assert.match(moved.error, /moved-chg now points to moved-new\.corp\.example, but the before snapshot .* was taken on moved-old\.corp\.example/);
+  assert.equal(calls.length, 0, "nothing ran");
+  assert.equal(records.loadRecord(remoteId).status, "applied");
+});
+
+test("a program too long for the Windows command line runs from a file", { skip: skipWindows, timeout: 60_000 }, async () => {
+  const { restoreProgram } = await import("../src/changes-powershell.js");
+  const { fitsWindowsCommandLine, powerShellArguments, POWERSHELL_EXECUTABLE } = await import("../src/shell.js");
+  const before = "C:\\Users\\Administrator\\.edith\\changes\\CHG-20261130-001\\before";
+  const program = restoreProgram("service", { name: "Spooler", before_path: `${before}\\t0-service.json`, before_artifact: `${before}\\t0-service-qc.txt`, before_elevated: true });
+  assert.equal(fitsWindowsCommandLine(POWERSHELL_EXECUTABLE, powerShellArguments(program)), false, "the service restore is the long one");
+  const sent = [];
+  await runners.runLocalProgram(program, 5_000, undefined, async (script) => { sent.push(script); return { stdout: "" }; });
+  assert.equal(sent.length, 1);
+  assert.ok(fitsWindowsCommandLine(POWERSHELL_EXECUTABLE, powerShellArguments(sent[0])), "only a short loader is on the command line");
+  assert.match(sent[0], /ReadAllText/);
+  // A real long program runs and replies.
+  const padded = `# ${"x".repeat(20_000)}\r\n[Console]::Out.Write([Environment]::NewLine + 'EDITH-REPLY:{"ok":true,"result":7}' + [Environment]::NewLine)`;
+  const reply = await runners.runLocalProgram(padded, 30_000);
+  assert.match(reply.stdout ?? "", /EDITH-REPLY:\{"ok":true,"result":7\}/, JSON.stringify(reply).slice(0, 500));
 });
 
 test("remote changes: read_only hosts refuse apply and rollback, production is shown and asks, unattended verify must be read-only", { skip: skipWindows, timeout: 240_000 }, async () => {
@@ -1047,4 +1142,97 @@ test("remote changes: read_only hosts refuse apply and rollback, production is s
     const roVerify = await planned({ ...base, host: "ro-chg", verify_script: `Remove-Item -LiteralPath '${key}' -Recurse; exit 0` });
     assert.match((await changes.assessChangeTool("change_verify", { id: roVerify }, { headless: false })).blocked.error, /read-only/);
   } finally { await session.dispose(); }
+});
+
+// ---------------------------------------------------------------------------
+// One program per phase (#529): every target of a snapshot or a restore runs
+// in one program, each with its own reply line.
+
+test("every target type has its snapshot program, and a restore program exactly when it is restorable", async () => {
+  const { PROGRAMS } = await import("../src/changes-powershell.js");
+  const targets = await import("../src/change-targets.js");
+  assert.deepEqual(Object.keys(PROGRAMS).sort(), [...targets.TARGET_TYPES].sort());
+  for (const type of targets.TARGET_TYPES) {
+    assert.ok(PROGRAMS[type].snapshot, type);
+    assert.equal(Boolean(PROGRAMS[type].restore), targets.targetType(type).restorable !== false, type);
+  }
+});
+
+// A runner that records each program and answers with the replies `answer`
+// gives for the program's arguments.
+function fakeRunner(kind, answer) {
+  const programs = [];
+  const decode = (script) => JSON.parse(Buffer.from(script.match(/FromBase64String\('([^']+)'\)/)[1], "base64").toString("utf8"));
+  return {
+    programs, kind, ...(kind === "remote" ? { host: { name: "fake", address: "fake.example" } } : {}),
+    async runProgram(script, options) {
+      programs.push({ args: decode(script), options });
+      return answer(decode(script), programs.length);
+    },
+  };
+}
+const replyLine = (value) => `\nEDITH-REPLY:${JSON.stringify(value)}\n`;
+
+test("a snapshot runs one program for all targets; a target without a reply gets the run's error", { skip: skipWindows }, async () => {
+  const id = await planned({ title: "Batch", reason: "test", targets: [{ type: "registry", path: newKey() }, { type: "registry", path: newKey() }, { type: "registry", path: newKey() }],
+    apply_script: "Write-Output 1", verify_script: "exit 0", rollback_script: "Write-Output 0" });
+  runners.setElevationProbe(() => false);
+  try {
+    const runner = fakeRunner("local", () => ({ stdout: replyLine({ index: 0, ok: true, result: { exists: false } }) + replyLine({ index: 1, ok: false, error: "boom" }),
+      error: "PowerShell operation timed out.", outcome_unknown: true }));
+    const summary = await changes.takeSnapshot(records.loadRecord(id), "before", { runner });
+    assert.equal(runner.programs.length, 1, "one program for three targets");
+    assert.deepEqual(runner.programs[0].args.items.map((item) => [item.index, item.type]), [[0, "registry"], [1, "registry"], [2, "registry"]]);
+    assert.equal(runner.programs[0].options.timeoutMs, 3 * 180_000, "the program has each target's time");
+    assert.deepEqual(summary.targets.map((target) => [target.ok, target.error ?? null]), [[true, null], [false, "boom"], [false, "PowerShell operation timed out."]]);
+    assert.equal(summary.complete, false);
+  } finally { runners.setElevationProbe(null); }
+});
+
+test("a real snapshot program keeps going after a target fails, and rollback restores every target in one program", { skip: skipWindows, timeout: 120_000 }, async () => {
+  const [first, second] = [newKey(), newKey()];
+  for (const key of [first, second]) run(`New-Item -Path '${key}' -Force | Out-Null; Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 1 -Type DWord`);
+  const folder = join(fixture, `folder-${randomBytes(3).toString("hex")}`);
+  mkdirSync(folder);
+  const id = await planned({ title: "Batch real", reason: "test", targets: [{ type: "registry", path: first }, { type: "file", path: folder }, { type: "registry", path: second }],
+    apply_script: `Set-ItemProperty -LiteralPath '${first}' -Name Mode -Value 2 -Type DWord; Set-ItemProperty -LiteralPath '${second}' -Name Mode -Value 2 -Type DWord`,
+    verify_script: "exit 0", rollback_script: "Write-Output 0" });
+  const snapshot = await changes.snapshotChange({ id, phase: "before" });
+  assert.deepEqual(snapshot.targets.map((target) => target.ok), [true, false, true], JSON.stringify(snapshot));
+  assert.match(snapshot.targets[1].error, /directory/);
+
+  // A change without the failing target, rolled back from its snapshots.
+  const restorable = await planned({ title: "Batch rollback", reason: "test", targets: [{ type: "registry", path: first }, { type: "registry", path: second }],
+    apply_script: `Set-ItemProperty -LiteralPath '${first}' -Name Mode -Value 3 -Type DWord; Set-ItemProperty -LiteralPath '${second}' -Name Mode -Value 3 -Type DWord`,
+    verify_script: "exit 0" });
+  assert.equal((await changes.applyChange({ id: restorable })).status, "applied");
+  const rolled = await changes.rollbackChange({ id: restorable });
+  assert.equal(rolled.status, "rolled_back", JSON.stringify(rolled).slice(0, 2000));
+  assert.deepEqual(rolled.steps.map((step) => step.label), [`registry ${second.replace("HKCU:\\", "HKCU\\")}`, `registry ${first.replace("HKCU:\\", "HKCU\\")}`], "last target first");
+  assert.deepEqual([regValue(first, "Mode"), regValue(second, "Mode")], ["1", "1"]);
+  const restore = readFileSync(join(home, ".edith", "changes", restorable, "scripts", "restore.ps1"), "utf8");
+  assert.equal((restore.match(/function Invoke-EdithTarget_registry/g) ?? []).length, 1, "one function for both registry targets");
+});
+
+test("a remote snapshot takes a target again on its own when its files did not fit beside the others", { skip: skipWindows }, async () => {
+  const id = await planned({ title: "Batch remote", reason: "test", targets: [{ type: "file", path: "C:\\data\\a.txt" }, { type: "file", path: "C:\\data\\b.txt" }],
+    apply_script: "Write-Output 1", verify_script: "exit 0" });
+  const state = (copied) => Buffer.from(JSON.stringify({ type: "file", exists: true, sha256: "AB", size: 3, copied }));
+  const runner = fakeRunner("remote", (args, call) => {
+    const indexes = args.items.map((item) => item.index);
+    const stdout = indexes.map((index) => replyLine({ index, ok: true, result: { exists: true, copied: true } })).join("");
+    if (call === 1) {
+      return { stdout, files: { "out-0-state-t0-file.json": state(true), "out-0-state-t1-file.json": state(true), "out-artifact-t0-file.bin": Buffer.from("aaa") },
+        skipped: ["out-artifact-t1-file.bin"] };
+    }
+    return { stdout, files: { "out-0-state-t1-file.json": state(true), "out-artifact-t1-file.bin": Buffer.from("bbb") }, skipped: [] };
+  });
+  const summary = await changes.takeSnapshot(records.loadRecord(id), "before", { runner });
+  assert.equal(summary.complete, true, JSON.stringify(summary));
+  assert.deepEqual(runner.programs.map((program) => program.args.items.map((item) => item.index)), [[0, 1], [1]], "the whole change, then the target that did not fit");
+  assert.equal(runner.programs[0].options.collect, "out-");
+  const before = join(home, ".edith", "changes", id, "before");
+  assert.equal(readFileSync(join(before, "t0-file.bin"), "utf8"), "aaa");
+  assert.equal(readFileSync(join(before, "t1-file.bin"), "utf8"), "bbb");
+  assert.equal(JSON.parse(readFileSync(join(before, "t1-file.json"), "utf8")).copied, true);
 });

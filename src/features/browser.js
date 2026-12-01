@@ -9,8 +9,9 @@
 // scheduled runs have no embedded browser, so the feature is left out there.
 import { browserHost } from "../browser/host.js";
 import { mentionsWebWork } from "../web-routing.js";
+import { notExecuted } from "../tool-results.js";
 import {
-  BROWSER_OPERATIONS, browserOperationEffect, browserOperationGuide, validateBrowserCall, KEY_NAMES,
+  BROWSER_OPERATIONS, BROWSER_FIELDS, browserOperationEffect, browserOperationGuide, validateBrowserCall, KEY_NAMES,
   MAX_READ_CHARS, MAX_SNAPSHOT_ITEMS, MAX_WAIT_MS, MAX_FILL_FIELDS,
 } from "../browser/operations.js";
 
@@ -99,10 +100,15 @@ const definition = {
 export async function browserTool(args = {}, context = {}) {
   let call;
   try { call = validateBrowserCall(args); }
-  catch (error) { return { error: error.message, not_executed: true }; }
+  catch (error) { return notExecuted(error.message); }
   const host = browserHost();
-  if (!host) return { error: UNAVAILABLE, not_executed: true };
-  return host.run(call.operation, call.args, { signal: context.signal, agentId: context.agentId, unattended: context.headless?.() === true });
+  if (!host) return notExecuted(UNAVAILABLE);
+  // A hand-off waits on the user: like a prompt, it does not use up the
+  // request's time budget (src/agent/request.js).
+  const handoff = call.operation === "show" && call.args.wait === true;
+  const release = handoff ? context.holdDeadline?.() : null;
+  try { return await host.run(call.operation, call.args, { signal: context.signal, agentId: context.agentId, unattended: context.headless?.() === true }); }
+  finally { release?.(); }
 }
 
 // What an approval prompt shows: the control and page behind the ids.
@@ -121,6 +127,16 @@ const BROWSER_LABELS = {
   press: "Pressing key", select: "Choosing option", scroll: "Scrolling page", upload: "Attaching files",
   wait_for: "Waiting for page", dialog: "Answering page dialog", downloads: "Checking downloads",
 };
+
+// The schema and the labels follow the operations' table: under
+// additionalProperties: false a field the schema leaves out never reaches
+// the model, so a table changed without them stops here.
+function sameNames(what, names, expected) {
+  const missing = expected.filter((name) => !names.includes(name)), extra = names.filter((name) => !expected.includes(name));
+  if (missing.length || extra.length) throw new Error(`The browser tool's ${what} do not match its operations: missing ${missing.join(", ") || "none"}, extra ${extra.join(", ") || "none"}.`);
+}
+sameNames("schema properties", Object.keys(definition.function.parameters.properties).filter((name) => name !== "operation"), BROWSER_FIELDS);
+sameNames("step labels", Object.keys(BROWSER_LABELS), BROWSER_OPERATIONS);
 
 export default {
   name: "browser",

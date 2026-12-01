@@ -39,7 +39,7 @@ function logFiles() {
 
 // Oldest files go first: anything past the retention window, then more until
 // the directory is back under its size cap.
-export function pruneEventLogs(now = Date.now()) {
+function pruneEventLogs(now = Date.now()) {
   const files = logFiles().map((name) => {
     const path = join(LOG_DIR, name);
     let size = 0;

@@ -260,7 +260,7 @@ test("bridge mode runs a sequence of state-changing operations in one round and 
 });
 
 test("usage is normalized across providers, priced, and kept in a daily ledger", async () => {
-  const { normalizeUsage, estimateCost, createUsageTracker, ledgerTotals, formatUsage, flushLedger } = await import("../src/usage.js");
+  const { normalizeUsage, estimateCost, createUsageTracker, usageReport, formatUsage, flushLedger } = await import("../src/usage.js");
   const { USAGE_PATH } = await import("../src/constants.js");
   assert.deepEqual(normalizeUsage({ prompt_tokens: 1000, completion_tokens: 200, prompt_tokens_details: { cached_tokens: 800 } }),
     { input: 1000, output: 200, cached: 800, reasoning: 0 });
@@ -275,7 +275,7 @@ test("usage is normalized across providers, priced, and kept in a daily ledger",
   tracker.record({ prompt_tokens: 3000, completion_tokens: 1000 }, { prices: { input: 1, output: 2 }, requestChars: 12_000 });
   assert.equal(tracker.session.input, 3000);
   assert.equal(tracker.charsPerToken, 4);
-  assert.equal(ledgerTotals(1).output, 1000);
+  assert.equal(usageReport("7d").totals.output, 1000);
   assert.equal(formatUsage(tracker.session), "4.0k tokens · $0.0050");
 });
 
@@ -552,13 +552,16 @@ test("schedule tools create, list and cancel jobs in ~/.edith/schedule.json", as
 });
 
 test("the scheduler runs due jobs once, advances their next run, and disables one-shot jobs", async () => {
-  const { writeJobs, readJobs, createJob } = await import("../src/schedule.js");
+  const { addJob, updateJobs, readJobs } = await import("../src/schedule.js");
   const { startScheduler, schedulerStatus } = await import("../src/scheduler.js");
   const past = Date.now() - 3_600_000;
-  const recurring = { ...createJob({ name: "Hourly", schedule: "every 1h", prompt: "check" }, past), next_run_at: new Date(past).toISOString() };
-  const once = { ...createJob({ name: "Once", schedule: `at 2099-01-01 09:00`, prompt: "remind" }), next_run_at: new Date(past).toISOString() };
-  const future = createJob({ name: "Later", schedule: "every 1d", prompt: "later" });
-  writeJobs([recurring, once, future]);
+  updateJobs(() => []);
+  const due = new Set([
+    addJob({ name: "Hourly", schedule: "every 1h", prompt: "check" }).id,
+    addJob({ name: "Once", schedule: `at 2099-01-01 09:00`, prompt: "remind" }).id,
+  ]);
+  addJob({ name: "Later", schedule: "every 1d", prompt: "later" });
+  updateJobs((jobs) => jobs.map((job) => (due.has(job.id) ? { ...job, next_run_at: new Date(past).toISOString() } : job)));
   const ran = [];
   const events = [];
   const scheduler = startScheduler({ intervalMs: 60_000, runJob: async (job) => { ran.push(job.name); return { outcome: "Finished", sessionId: "s1" }; },
@@ -652,11 +655,11 @@ test('a scheduled run with a failed change is Blocked and its notification leads
 });
 
 test('stopping an active scheduler retains ownership until the partial job settles', async () => {
-  const { writeJobs, readJobs, createJob } = await import('../src/schedule.js');
+  const { addJob, updateJobs, readJobs } = await import('../src/schedule.js');
   const { startScheduler, schedulerStatus } = await import('../src/scheduler.js');
   const past = Date.now() - 10000;
-  const job = { ...createJob({ name: 'Interrupted', schedule: 'every 1h', prompt: 'read' }, past), next_run_at: new Date(past).toISOString() };
-  writeJobs([job]);
+  const job = addJob({ name: 'Interrupted', schedule: 'every 1h', prompt: 'read' });
+  updateJobs(() => [{ ...job, next_run_at: new Date(past).toISOString() }]);
   let release, entered;
   const started = new Promise(resolve => { entered = resolve; });
   const first = startScheduler({ intervalMs: 60000, runJob: () => new Promise(resolve => { release = resolve; entered(); }) });
@@ -743,7 +746,7 @@ test("desktop data layer validates writes from the renderer for memory, schedule
   assert.ok(permissions.tools.includes("run_shell") && permissions.tools.includes("edit_file"));
   assert.throws(() => data.addPermissionFromDesktop({ tool: "run_shell", decision: "sometimes" }), /decision/);
   assert.throws(() => data.addPermissionFromDesktop({ tool: "x", decision: "allow", evil: "1" }), /Invalid approval rule/);
-  assert.equal(data.removePermissionFromDesktop(0).rules.length, 0);
+  assert.equal(data.removePermissionFromDesktop(0, permissions.details[0].id).rules.length, 0);
 
   assert.ok(data.skillsView().some((skill) => skill.name === "browser-research" && skill.builtIn));
   assert.equal(typeof data.overviewView().memories, "number");
@@ -850,4 +853,28 @@ test("task_notes are repeated in the turn context, survive later turns, save wit
   await agent.submit("Fresh");
   assert.doesNotMatch(sent.at(-1), /Fare is \$212/);
   agent.quit();
+});
+
+test("a usage ledger that cannot be read is never replaced by one holding only the newest reply", async () => {
+  const { recordLedger, flushLedger, usageReport } = await import("../src/usage.js");
+  const directory = mkdtempSync(join(tmpdir(), "edith-usage-damaged-"));
+  const path = join(directory, "usage.json");
+  const usage = { input: 10, output: 1, cached: 0, reasoning: 0 };
+  try {
+    // Cut short (a crash mid-write): moved aside, and a new ledger starts.
+    const days = Object.fromEntries(Array.from({ length: 30 }, (_, index) => [`2026-10-${String(index + 1).padStart(2, "0")}`, { requests: 1, input: 5, output: 5 }]));
+    const whole = JSON.stringify({ days, hours: {} });
+    writeFileSync(path, whole.slice(0, Math.floor(whole.length / 2)));
+    recordLedger(usage, null, { path });
+    flushLedger(path);
+    assert.equal(readFileSync(`${path}.damaged`, "utf8"), whole.slice(0, Math.floor(whole.length / 2)), "the damaged ledger is kept");
+    assert.equal(usageReport("7d", { path }).totals.requests, 1);
+    // Any other read failure (here: a folder in its place) leaves it alone.
+    rmSync(path); rmSync(`${path}.damaged`);
+    mkdirSync(path);
+    recordLedger(usage, null, { path });
+    flushLedger(path);
+    assert.equal(existsSync(`${path}.damaged`), false);
+    assert.equal(usageReport("7d", { path }).totals.requests, 0, "an unreadable ledger shows as empty");
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });

@@ -23,6 +23,8 @@ process.env.HOME = home;
 process.env.USERPROFILE = home;
 process.chdir(workspace);
 const constants = await import("../src/constants.js");
+// The guidance file of the directory the tests run in.
+const AGENTS_PATH = join(process.cwd(), constants.AGENTS_FILENAME);
 const toolDefinitions = await import("../src/tool-definitions.js");
 const { TOOL_DEFINITIONS, getToolEffect } = toolDefinitions;
 const { validateSchemaValue } = await import("../src/tool-schema.js");
@@ -42,7 +44,7 @@ assert.equal(constants.CONFIG_DIR, join(home, ".edith"));
 mkdirSync(constants.CONFIG_DIR);
 writeFileSync(constants.CONFIG_PATH, "fixture-secret-only");
 writeFileSync(constants.LEGACY_NOTES_PATH, "fixture-secret-only");
-writeFileSync(constants.AGENTS_PATH, "fixture guidance");
+writeFileSync(AGENTS_PATH, "fixture guidance");
 for (const directory of [constants.TOOLS_DIR, constants.SKILLS_DIR, constants.SESSION_DIR, constants.SCRATCH_DIR]) mkdirSync(directory);
 
 after(() => {
@@ -110,7 +112,7 @@ test("protected descendants and dangerous parent deletes/moves are refused", () 
     assert.ok(movePathTool({ source: path, destination: `${path}-moved` }).error);
     assert.ok(existsSync(path));
   }
-  assert.ok(editFileTool({ path: constants.AGENTS_PATH, old_str: "fixture", new_str: "oops" }).error);
+  assert.ok(editFileTool({ path: AGENTS_PATH, old_str: "fixture", new_str: "oops" }).error);
   const ordinary = join(workspace, "ordinary-dir");
   assert.equal(makeDirectoryTool({ path: ordinary }).action, "directory_created");
   assert.equal(makeDirectoryTool({ path: ordinary }).action, "directory_ready");
@@ -701,7 +703,7 @@ test("readAgentsContext caches AGENTS.md content by mtime and picks up edits", (
   const second = readAgentsContext();
   assert.equal(second.text, first.text);
 
-  writeFileSync(constants.AGENTS_PATH, "fixture guidance, revised");
+  writeFileSync(AGENTS_PATH, "fixture guidance, revised");
   const third = readAgentsContext();
   assert.match(third.text, /fixture guidance, revised/);
 });

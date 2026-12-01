@@ -2,6 +2,7 @@
 import { outcomeTone } from '../../outcomes.js';
 import { outcomeTagClass, toneTagClass, RUNNING_TAG, PAUSED_TAG } from './outcome-tags.js';
 import { filterByWords } from './search-view.js';
+import { diffCounts } from './learning-view.js';
 
 // The tone of a run outcome: good, warn, bad or stopped (src/outcomes.js).
 export const runTone = outcome => outcomeTone(outcome);
@@ -135,8 +136,6 @@ export function notebookAuthorText(entry, when = iso => iso) {
 // "+3 −1" for a version's diff, or '' without one.
 export function diffCountText(diff) {
   if (typeof diff !== 'string' || !diff) return '';
-  const lines = diff.split('\n');
-  const added = lines.filter(line => line.startsWith('+ ') || line === '+').length;
-  const removed = lines.filter(line => line.startsWith('- ') || line === '-').length;
+  const { added, removed } = diffCounts(diff);
   return `+${added} −${removed}`;
 }

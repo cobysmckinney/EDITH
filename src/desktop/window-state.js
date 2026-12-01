@@ -8,7 +8,7 @@
 import { readJsonFile, writeJsonAtomic } from "./json-file.js";
 
 export const DEFAULT_SIZE = Object.freeze({ width: 1100, height: 800 });
-export const MIN_SIZE = Object.freeze({ width: 480, height: 480 });
+const MIN_SIZE = Object.freeze({ width: 480, height: 480 });
 // How much of the title bar must be on a display to reach it with the mouse.
 const REACHABLE = Object.freeze({ width: 120, height: 32 });
 const SAVE_DELAY_MS = 500;

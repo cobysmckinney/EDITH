@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { PageHeader, SearchField } from './ui.jsx';
 import { IS_MAC } from './app-shortcuts.js';
@@ -12,7 +12,7 @@ const SEARCH_DELAY_MS = 150;
 // HTML). Typing narrows the topics, and the headings that mention the words.
 // request: { topic, query, nonce } from /help, /docs or Ctrl+/; each new
 // nonce shows that topic or search.
-export function HelpPage({ request, onError }) {
+export const HelpPage = memo(function HelpPage({ request, onError }) {
   const [query, setQuery] = useState(request?.query ?? '');
   const [topics, setTopics] = useState(null);
   const [selected, setSelected] = useState(request?.topic ?? 'commands');
@@ -75,4 +75,4 @@ export function HelpPage({ request, onError }) {
       </article>
     </div>
   </main>;
-}
+});

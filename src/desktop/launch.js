@@ -11,6 +11,7 @@ import { LAUNCHED_AT_ENV } from './launch-timings.js';
 import { isEntryPoint } from '../entry-point.js';
 import { downloadRelease } from '../update/updater.js';
 import { windowsPowerShell, windowsSystemTool } from '../windows-system.js';
+import { asNodeEnvironment } from '../launcher-executable.js';
 import { updateDownloads } from './updates.js';
 
 const require = createRequire(import.meta.url);
@@ -359,6 +360,27 @@ export function pruneElectronRuntimes(manifestPaths, { env = process.env, platfo
   return removed;
 }
 
+// The executable this copy's desktop runs on, when it is ready to start
+// now: EDITH_ELECTRON_PATH, or on Windows x64 the pinned runtime already
+// unpacked and verified (nothing is downloaded or unpacked). null: it must
+// be prepared first (resolveElectronExecutable); undefined: no pinned
+// runtime on this platform.
+export function preparedDesktopRuntime({ env = process.env, platform = process.platform, arch = process.arch,
+  manifestPath = defaultManifestPath, cacheDirectory } = {}) {
+  const explicit = env.EDITH_ELECTRON_PATH?.trim();
+  if (explicit) return isFile(resolve(explicit)) ? resolve(explicit) : null;
+  if (platform !== 'win32' || arch !== 'x64') return undefined;
+  let manifest;
+  try { manifest = readRuntimeManifest(manifestPath); } catch { return null; }
+  if (!manifest) return undefined;
+  const directories = cacheDirectory ? [cacheDirectory] : [machineRuntimeDirectory(env), resolveDefaultCacheDirectory(env, platform)];
+  for (const directory of directories) {
+    const ready = directory && preparedExecutable(directory, manifest);
+    if (ready) return ready;
+  }
+  return null;
+}
+
 // Importing the electron npm entrypoint downloads the binary when it is absent.
 // Resolve its installed files directly instead. On Windows x64 the pinned
 // runtime from electron-runtime.json is used, downloaded once from Wingman's
@@ -412,10 +434,10 @@ export async function resolveElectronExecutable({
 // Win32 errors behind it, with what to do about each.
 const LAUNCH_BLOCKS = {
   1260: 'Your organization\'s AppLocker or Software Restriction policy does not allow programs to run from this folder. ' +
-    'Ask IT to allow this file. It is not digitally signed, so the rule must allow its path or file hash rather than a publisher. ' +
+    'Ask IT to allow this file by its publisher (Properties, Digital Signatures), path or file hash. ' +
     'Or, as an administrator, run scripts\\install-edith.ps1 -AllUsers to install the runtime under Program Files.',
-  4551: 'Windows Defender Application Control or Smart App Control blocks this unsigned program. ' +
-    'Ask IT to allow it by file hash. Smart App Control cannot allow single programs; it can only be turned off in Windows Security.',
+  4551: 'Windows Defender Application Control or Smart App Control blocks this program. ' +
+    'Ask IT to allow it by its publisher or file hash. Smart App Control cannot allow single programs; it can only be turned off in Windows Security.',
   225: 'Antivirus software blocked this program. Ask IT to review the detection or exclude the folder.',
   5: 'Windows denied access to this program. Check the folder\'s permissions, or ask IT whether a security tool blocks it.',
 };
@@ -480,7 +502,8 @@ export function describeLaunchFailure(executable, error, { platform = process.pl
     lines.push('Windows can start this file directly, so the failure may be intermittent (for example an antivirus scan of a new file). Try again.');
   }
   if (found?.signature === 'NotSigned' && !LAUNCH_BLOCKS[code]) lines.push('The runtime is not digitally signed; policies that allow only signed programs will block it.');
-  lines.push('The terminal interface still works without it: npm start');
+  // On Windows the terminal interface runs on this same runtime.
+  if (platform !== 'win32') lines.push('The terminal interface still works without it: npm start');
   const result = new Error(lines.join('\n'), { cause: error });
   result.code = error.code;
   result.windowsCode = code;
@@ -492,13 +515,16 @@ export function describeLaunchFailure(executable, error, { platform = process.pl
 export async function checkDesktopRuntime(options = {}, { run = spawnSync, describe = describeLaunchFailure } = {}) {
   const executable = await resolveElectronExecutable(options);
   options.report?.status('starting the desktop runtime...');
-  const result = run(executable, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+  // As Electron: run as Node (the Windows setup runs this check that way) it would answer with Node's version.
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const result = run(executable, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 60_000, env });
   if (result.error) throw describe(executable, result.error);
   if (result.status !== 0) throw new Error(`The desktop runtime started but exited with code ${result.status}.\nRuntime: ${executable}`);
   return { executable, version: String(result.stdout ?? '').trim() };
 }
 
-export const FORCE_QUIT_GRACE_MS = 20_000;
+const FORCE_QUIT_GRACE_MS = 20_000;
 
 // Ctrl+C or SIGTERM asks Electron to quit through its normal path (before-quit
 // stops the scheduler, the window close handler runs agent.quit). A hard kill
@@ -542,20 +568,21 @@ export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.j
   catch (error) { showFailure(error); throw error; }
 }
 
-// The environment the desktop runs with.
-function desktopEnvironment(launchedAt = Date.now()) {
-  const env = { ...process.env, [LAUNCHED_AT_ENV]: String(launchedAt) };
+// The environment the desktop runs with. EDITH_NODE names the program that
+// runs the launcher (src/launcher-executable.js): on Windows the desktop
+// runtime itself, so the desktop moves shortcuts that still start node.exe
+// over to it (src/desktop/app-identity.js); elsewhere this Node.js.
+export function desktopEnvironment(executable, { launchedAt = Date.now(), env: base = process.env, platform = process.platform, execPath = process.execPath } = {}) {
+  const env = { ...base, [LAUNCHED_AT_ENV]: String(launchedAt) };
   delete env.ELECTRON_RUN_AS_NODE;
-  // The updater (src/update) runs with this Node.js; inside Electron,
-  // process.execPath is the Electron runtime.
-  env.EDITH_NODE = process.execPath;
+  env.EDITH_NODE = platform === 'win32' ? executable : execPath;
   return env;
 }
 
 function launchFailure(executable) {
   return error => {
     const described = describeLaunchFailure(executable, error);
-    recordDiagnostic('desktop_launch_failed', { status: String(error.code ?? 'error'), exit_code: described.windowsCode });
+    recordDiagnostic('desktop_launch_failed', { kind: String(error.code ?? 'error'), exit_code: described.windowsCode });
     return described;
   };
 }
@@ -566,7 +593,7 @@ async function launchDetached(electronArgs, { spawnChild = spawn, launchedAt } =
   const executable = await resolveElectronExecutable({ report: createProgressReporter() });
   const failed = launchFailure(executable);
   let child;
-  try { child = spawnChild(executable, electronArgs, { detached: true, stdio: 'ignore', env: desktopEnvironment(launchedAt) }); }
+  try { child = spawnChild(executable, electronArgs, { detached: true, stdio: 'ignore', env: desktopEnvironment(executable, { launchedAt }) }); }
   catch (error) { throw failed(error); }
   await new Promise((resolveSpawn, reject) => {
     child.once('spawn', resolveSpawn);
@@ -576,7 +603,7 @@ async function launchDetached(electronArgs, { spawnChild = spawn, launchedAt } =
 }
 
 // Where a detached launch leaves its failure for the user.
-export const LAUNCH_FAILURE_PATH = join(LOG_DIR, 'desktop-launch-failed.txt');
+const LAUNCH_FAILURE_PATH = join(LOG_DIR, 'desktop-launch-failed.txt');
 
 // Writes the explanation to a text file and opens it (Notepad on Windows),
 // so it stays on screen until the user closes it. Best effort: the console
@@ -602,7 +629,7 @@ async function launchAttached(electronArgs, { launchedAt } = {}) {
   // Windows refusing the file throws here, synchronously, rather than
   // emitting 'error' on the child.
   let child;
-  try { child = spawn(executable, electronArgs, { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env: desktopEnvironment(launchedAt) }); }
+  try { child = spawn(executable, electronArgs, { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env: desktopEnvironment(executable, { launchedAt }) }); }
   catch (error) { throw failed(error); }
   const graceful = createGracefulStop(child);
   const onSigint = () => graceful.stop('SIGINT');
@@ -630,10 +657,12 @@ function existingDirectory(read) {
 // folder this Wingman was started in. That folder is the workspace, and saved
 // chats only restore into the workspace they were saved in. The home folder
 // stands in when it is gone. Detached: the launcher exits once the window
-// starts.
-export function relaunchCommand({ node, root, cwd = () => process.cwd() }) {
+// starts. The desktop runtime (Windows) runs the launcher as Node, which
+// starts the active release's runtime, whichever release that is.
+export function relaunchCommand({ node, root, cwd = () => process.cwd(), env = process.env }) {
+  const options = { detached: true, stdio: 'ignore', windowsHide: true, cwd: existingDirectory(cwd) ?? homedir() };
   return [node, [join(root, 'src', 'main.js'), 'desktop', DETACH_FLAG],
-    { detached: true, stdio: 'ignore', windowsHide: true, cwd: existingDirectory(cwd) ?? homedir() }];
+    node && asNodeEnvironment(node, env).ELECTRON_RUN_AS_NODE ? { ...options, env: asNodeEnvironment(node, env) } : options];
 }
 
 // node src/desktop/launch.js --check [--runtime-dir <folder>] [--every-percent]

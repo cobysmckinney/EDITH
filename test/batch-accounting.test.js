@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBatch, interpretBatch, accountBatch, recordBatchEffect, validateBatch, resumeBatch } from '../src/features/batch-accounting.js';
+import { createBatch, interpretBatch, accountBatch, validateBatch, resumeBatch } from '../src/features/batch-accounting.js';
 
 const source = [{ id: 'a', content: 'one' }, { id: 'b', content: 'two' }, { id: 'c', content: 'three' }];
 const start = () => createBatch({ taskId: 'task-1', methodVersion: 'triage-v1', parameters: { scope: 'inbox' }, source });
@@ -48,27 +48,6 @@ test('source edits, parameters and method changes prevent resume without erasing
     { parameters: { scope: 'other' } }, { methodVersion: 'triage-v2' }, { taskId: 'task-2' },
   ]) assert.throws(() => resumeBatch(prior, { taskId: 'task-1', methodVersion: 'triage-v1', parameters: { scope: 'inbox' }, source, ...change }), /mismatch/i);
   assert.equal(resumeBatch(prior, { taskId: 'task-1', methodVersion: 'triage-v1', parameters: { scope: 'inbox' }, source }).rows[0].decision, 'defer');
-});
-
-test('host receipts distinguish proposed, applied, verified and uncertain effects without replay', () => {
-  const proposed = interpretBatch(start(), ['a'], { results: [{ id: 'a', decision: 'propose', label: 'archive' }] });
-  const unknown = recordBatchEffect(proposed, 'a', { actionId: 'task-1:7', state: 'unknown' });
-  assert.deepEqual(accountBatch(unknown), { collected: 3, interpreted: 1, proposed: 1, applied: 0, verified: 0, deferred: 0, untouched: 2 });
-  assert.throws(() => recordBatchEffect(unknown, 'a', { actionId: 'task-1:8', state: 'applied' }), /unknown|replay/i);
-  const applied = recordBatchEffect(proposed, 'a', { actionId: 'task-1:7', state: 'applied' });
-  const verified = recordBatchEffect(applied, 'a', { actionId: 'task-1:7', state: 'verified' });
-  assert.equal(accountBatch(verified).verified, 1);
-  assert.equal(accountBatch(verified).applied, 1);
-  assert.throws(() => recordBatchEffect(proposed, 'b', { actionId: 'task-1:8', state: 'applied' }), /proposed/i);
-});
-
-test('verification cannot skip an applied receipt or reuse an action ID', () => {
-  const proposed = interpretBatch(start(), ['a', 'b'], { results: [
-    { id: 'a', decision: 'propose', label: 'archive' }, { id: 'b', decision: 'propose', label: 'reply' },
-  ] });
-  assert.throws(() => recordBatchEffect(proposed, 'a', { actionId: 'task-1:7', state: 'verified' }), /applied/i);
-  const applied = recordBatchEffect(proposed, 'a', { actionId: 'task-1:7', state: 'applied' });
-  assert.throws(() => recordBatchEffect(applied, 'b', { actionId: 'task-1:7', state: 'applied' }), /duplicate/i);
 });
 
 test('restored ledger rejects cursor/output disagreement and forged revision', () => {

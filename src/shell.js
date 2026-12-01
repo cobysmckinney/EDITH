@@ -1,20 +1,22 @@
 import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { workspaceDirectory } from "./workspace.js";
+import { shellFolder } from "./paths.js";
 import { createOutputSpool } from "./output-files.js";
 import { stopChildTree } from "./process-tree.js";
 import { shellEnvironment } from "./shell-environment.js";
 import { psQuote } from "./powershell-quote.js";
+import { windowsPowerShell } from "./windows-system.js";
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
   MAX_SHELL_TIMEOUT_MS,
   shellLabel,
 } from "./constants.js";
 
-export const POWERSHELL_EXECUTABLE = "powershell.exe";
+// By full path: started by bare name, Windows would first look in the child's
+// working folder (the chat folder, or any cwd the model passes) for a planted copy.
+export const POWERSHELL_EXECUTABLE = windowsPowerShell();
 const BASH_EXECUTABLE = "bash";
 
 // PowerShell 7 (pwsh) puts its own module folders on PSModulePath, and
@@ -84,7 +86,8 @@ function commandTooLongError(command) {
     "or split it into smaller commands.";
 }
 
-export function normalizeShellTimeout(value) {
+// maxMs: a higher limit an internal caller set (never a tool argument).
+export function normalizeShellTimeout(value, maxMs = MAX_SHELL_TIMEOUT_MS) {
   if (value === undefined || value === null || value === "") {
     return DEFAULT_SHELL_TIMEOUT_MS;
   }
@@ -96,7 +99,7 @@ export function normalizeShellTimeout(value) {
     );
   }
 
-  return Math.min(Math.round(numeric), MAX_SHELL_TIMEOUT_MS);
+  return Math.min(Math.round(numeric), maxMs);
 }
 
 export function validateShellCommand(value) {
@@ -119,13 +122,7 @@ export function resolveShellCwd(value) {
     throw new Error("run_shell cwd must not contain null characters.");
   }
 
-  let target = value.trim();
-  if (target === "~") target = homedir();
-  else if (target.startsWith("~/") || target.startsWith("~\\")) {
-    target = join(homedir(), target.slice(2));
-  }
-
-  const resolved = isAbsolute(target) ? target : resolvePath(fallback, target);
+  const resolved = shellFolder(value.trim(), fallback);
 
   if (!existsSync(resolved)) {
     throw new Error(`run_shell cwd does not exist: ${resolved}`);

@@ -27,6 +27,25 @@ test("a release is tested, uploaded and checked live before the site and GitHub 
   assert.match(body(script, "logged"), /flock -n 9/, "one release at a time: both channels write one tree");
 });
 
+// docs/maintaining.md, "Branches": the nightly is cut from next and stable
+// comes from master with its PowerShell scripts signed.
+test("beta is cut from next, and stable is never rebuilt unsigned", () => {
+  const script = read("wingman-release");
+  assert.match(script, /nightly\) [^\n]*publish_beta origin\/next nightly/);
+  assert.match(script, /beta\) [^\n]*publish_beta "\$\{1:-origin\/next\}"/);
+  assert.match(body(script, "fetch"), /refs\/heads\/master:[^\n]*refs\/heads\/next:/);
+  assert.match(body(script, "publish_beta"), /on_branch "\$sha" next \|\| on_branch "\$sha" master \|\| fail/);
+  const stable = body(script, "publish_stable");
+  assert.match(stable, /rev-parse origin\/master/);
+  assert.match(stable, /upload stable --sign/);
+  assert.ok(stable.indexOf("require_signing") > 0 && stable.indexOf("require_signing") < stable.indexOf("run_tests"), "a stable this computer cannot sign stops before the tests");
+  // Published with --sign from another computer: nothing is built again.
+  const served = stable.indexOf('if [ "$(live_field stable commit)" = "$(short HEAD)" ]; then');
+  const otherwise = stable.indexOf("\n  else\n", served);
+  assert.ok(served > 0 && otherwise > served && otherwise < stable.indexOf("run_tests"), "tests and upload run only when stable does not serve the commit yet");
+  assert.ok(stable.indexOf("\n  fi\n", otherwise) < stable.indexOf("deploy_site"), "the website and the GitHub release follow either way");
+});
+
 test("the nightly beta runs at midnight Pacific as the service account", () => {
   assert.match(read("wingman-release-nightly.timer"), /OnCalendar=\*-\*-\* 00:00:00 America\/Los_Angeles/);
   const service = read("wingman-release-nightly.service");

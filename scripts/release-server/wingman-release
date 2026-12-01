@@ -5,20 +5,26 @@
 #
 #   wingman-release stable          publish master to stable (package.json's
 #                                   version must not be released yet)
-#   wingman-release beta [ref]      publish master (or a ref of it) to beta
-#   wingman-release nightly         beta from master, unless master is already
+#   wingman-release beta [ref]      publish next (or a ref of next or master) to beta
+#   wingman-release nightly         beta from next, unless next is already
 #                                   released (the nightly timer runs this)
 #   wingman-release site [ref]      deploy the website only (default master)
 #   wingman-release status          what is live, and the last runs
 #   wingman-release check           test the secrets and connections, publish nothing
 #
-# A release: fetch master, npm ci and npm test, build and sign with
+# A release: fetch master and next, npm ci and npm test, build and sign with
 # scripts/release-ftp.js and upload over FTPS (manifests last), check the
 # live manifest names the commit, install it from the live server and start
-# it (install.mjs, scripts/verify-install.js), deploy the website from the
-# same commit, then create the tag and GitHub release. A step that fails stops
-# the run; once the manifest is uploaded the release is live, and the fix is
-# a new release.
+# it (install.mjs, scripts/verify-install.js), deploy the website when the
+# commit is master's, then create the tag and GitHub release. A step that
+# fails stops the run; once the manifest is uploaded the release is live, and
+# the fix is a new release.
+#
+# Stable ships Authenticode-signed PowerShell scripts (--sign,
+# scripts/code-signing.js). A computer without the signing tools publishes
+# stable with `npm run release:ftp -- --channel stable --sign --upload ...`
+# where they are, and `wingman-release stable` then finds stable already
+# serves master: it deploys the website and records the release only.
 #
 # Settings: /etc/wingman-release/config (shell variables, below). Secrets in
 # /etc/wingman-release/, readable only by the service account:
@@ -83,7 +89,8 @@ fetch() {
     git clone --quiet "https://github.com/$REPO.git" "$CHECKOUT"
   fi
   # Release notes read the commits since a channel's last release: full history.
-  git -C "$CHECKOUT" fetch --quiet --force --tags origin "+refs/heads/master:refs/remotes/origin/master"
+  # master holds stable; next is where pull requests go and the nightly is cut.
+  git -C "$CHECKOUT" fetch --quiet --force --tags origin "+refs/heads/master:refs/remotes/origin/master" "+refs/heads/next:refs/remotes/origin/next"
 }
 
 checkout() {
@@ -96,6 +103,7 @@ short() { git -C "$CHECKOUT" rev-parse --short=12 "$1"; }
 version_at() { git -C "$CHECKOUT" show "$1:package.json" | node -p "JSON.parse(require('fs').readFileSync(0)).version"; }
 remote_tag() { git -C "$CHECKOUT" rev-parse -q --verify "refs/tags/$1^{commit}" 2>/dev/null || true; }
 released_tags() { git -C "$CHECKOUT" tag --points-at "$1" --list 'v*' 'nightly-*'; }
+on_branch() { git -C "$CHECKOUT" merge-base --is-ancestor "$1" "origin/$2"; }
 
 live_field() {
   curl -fsS "${CONTENT_URL}channels/$1.json" 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s)['$2']??'')}catch{console.log('')}})" || true
@@ -106,15 +114,32 @@ run_tests() {
   (cd "$CHECKOUT" && npm ci --no-audit --no-fund --ignore-scripts && npm test)
 }
 
+# The channels whose live manifest names the commit (a release published
+# from another computer has no tag yet).
+serving() {
+  local channel
+  for channel in stable beta; do
+    if [ "$(live_field "$channel" commit)" = "$(short "$1")" ]; then printf '%s ' "$channel"; fi
+  done
+}
+
+# Before the tests, so a stable this computer cannot sign stops at once.
+require_signing() {
+  local missing
+  missing=$(cd "$CHECKOUT" && node --input-type=module -e 'import { signingSetup } from "./scripts/code-signing.js"; console.log(signingSetup().missing ?? "");')
+  [ -z "$missing" ] || fail "stable ships signed PowerShell scripts, and this computer cannot sign them ($missing). Publish it where the signing tools are (npm run release:ftp -- --channel stable --sign --upload $UPLOAD_URL), then run wingman-release stable again: it deploys the website and records the release."
+}
+
+# upload <channel> [--sign]
 upload() {
-  local channel=$1
+  local channel=$1; shift
   step "Build, sign and upload to $channel"
   # An older release script ignores --platform and would build this computer's
   # (Linux) dependencies only, leaving Windows installs without prebuilt ones.
   grep -q -- '"--platform"' "$CHECKOUT/scripts/release-ftp.js" || fail "this commit's scripts/release-ftp.js has no --platform; publish a commit that has it."
   (cd "$CHECKOUT" && EDITH_RELEASE_KEY=$(secret release-key.pem) EDITH_FTP_USER=$FTP_USER \
     EDITH_FTP_PASSWORD=$(cat "$(secret ftp-password)") EDITH_UPDATE_URL=$CONTENT_URL \
-    node scripts/release-ftp.js --channel "$channel" --platform "$PLATFORMS" --upload "$UPLOAD_URL")
+    node scripts/release-ftp.js --channel "$channel" --platform "$PLATFORMS" --upload "$UPLOAD_URL" "$@")
   local published
   published=$(live_field "$channel" commit)
   [ "$published" = "$(short HEAD)" ] || fail "channels/$channel.json names '$published', expected $(short HEAD)."
@@ -176,23 +201,31 @@ publish_stable() {
     fail "stable already has version $version from another commit. Bump the version on master first."
   fi
   checkout "$sha"
-  say "Publishing $tag ($(short HEAD)) to stable"
-  run_tests
-  upload stable
+  if [ "$(live_field stable commit)" = "$(short HEAD)" ]; then
+    # Rebuilding it here would replace its signed scripts with unsigned ones.
+    say "stable already serves $tag ($(short HEAD)): only the website and the GitHub release are left"
+  else
+    say "Publishing $tag ($(short HEAD)) to stable"
+    require_signing
+    run_tests
+    upload stable --sign
+  fi
   deploy_site "$sha"
   verify_install stable site
   record "$tag" stable
 }
 
 publish_beta() {
-  local ref=${1:-origin/master} nightly=${2:-}
+  local ref=${1:-origin/next} nightly=${2:-}
   require_secrets release-key.pem ftp-password github-token site-key
   fetch
-  local sha tag
+  local sha tag released
   sha=$(git -C "$CHECKOUT" rev-parse --verify -q "$ref^{commit}") || fail "unknown ref: $ref"
-  git -C "$CHECKOUT" merge-base --is-ancestor "$sha" origin/master || fail "$ref ($(git -C "$CHECKOUT" rev-parse --short "$sha")) is not on master."
-  if [ -n "$nightly" ] && [ -n "$(released_tags "$sha")" ]; then
-    say "master ($(git -C "$CHECKOUT" rev-parse --short "$sha")) is already released as: $(released_tags "$sha" | tr '\n' ' ')"
+  # Beta comes from next, or from master for a fix made there.
+  on_branch "$sha" next || on_branch "$sha" master || fail "$ref ($(git -C "$CHECKOUT" rev-parse --short "$sha")) is on neither next nor master."
+  released="$(released_tags "$sha" | tr '\n' ' ')$(serving "$sha")"
+  if [ -n "$nightly" ] && [ -n "$released" ]; then
+    say "next ($(git -C "$CHECKOUT" rev-parse --short "$sha")) is already released: $released"
     return 0
   fi
   tag=$(nightly_tag "$sha")
@@ -262,8 +295,8 @@ main() {
   local command=$1; shift
   case $command in
     stable) [ $# -eq 0 ] || usage; logged stable publish_stable ;;
-    beta) [ $# -le 1 ] || usage; logged beta publish_beta "${1:-origin/master}" ;;
-    nightly) [ $# -eq 0 ] || usage; logged nightly publish_beta origin/master nightly ;;
+    beta) [ $# -le 1 ] || usage; logged beta publish_beta "${1:-origin/next}" ;;
+    nightly) [ $# -eq 0 ] || usage; logged nightly publish_beta origin/next nightly ;;
     site) [ $# -le 1 ] || usage; logged site deploy_site_ref "${1:-master}" ;;
     check) [ $# -eq 0 ] || usage; logged check check ;;
     status) [ $# -eq 0 ] || usage; status ;;

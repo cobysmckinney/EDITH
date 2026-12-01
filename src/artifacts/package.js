@@ -1,23 +1,29 @@
 // For the presentation writer: the ZIP package without folder entries, and
 // an image's type and size from its first bytes.
-import JSZip from "jszip";
+// jszip is loaded on first use, so processes that never write a deck do not pay for it.
+const loadJSZip = async () => (await import("jszip")).default;
 
 const ZIP_OPTIONS = Object.freeze({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 }, platform: "DOS" });
+// Pictures are already compressed; deflating them again costs time and saves nothing.
+const STORED = /\.(?:png|jpe?g|gif)$/i;
 
 // A ZIP package of the given [name, content] parts, without folder entries
 // (Office writes none, and Wingman's own reader refuses them).
-async function packParts(parts) {
+async function packParts(JSZip, parts) {
   const zip = new JSZip();
-  for (const [name, content] of parts) zip.file(name, content, { createFolders: false });
+  for (const [name, content] of parts) {
+    zip.file(name, content, { createFolders: false, ...(STORED.test(name) ? { compression: "STORE" } : {}) });
+  }
   return zip.generateAsync(ZIP_OPTIONS);
 }
 
 // The same package with its folder entries removed.
 export async function repackWithoutFolders(bytes) {
+  const JSZip = await loadJSZip();
   const source = await JSZip.loadAsync(bytes);
   const parts = [];
   for (const [name, entry] of Object.entries(source.files)) if (!entry.dir) parts.push([name, await entry.async("nodebuffer")]);
-  return packParts(parts);
+  return packParts(JSZip, parts);
 }
 
 function jpegSize(bytes) {

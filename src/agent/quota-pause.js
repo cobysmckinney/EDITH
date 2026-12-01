@@ -24,7 +24,6 @@ export const RESUME_TEXT = "The model's usage limit has reset, so Wingman contin
 export function installQuotaPause(ctx) {
   const { ui } = ctx;
   let pending = null;
-  let resuming = false;
   const resumes = new Map();
   const headless = () => ctx.isHeadless();
 
@@ -51,15 +50,13 @@ export function installQuotaPause(ctx) {
     if (ctx.closed || ctx.generation !== job.generation || ctx.activeTaskEvidence?.taskId !== job.taskId || ctx.operation) return;
     resumes.set(job.taskId, (resumes.get(job.taskId) ?? 0) + 1);
     ui.message("SYSTEM", "The usage limit has reset. Continuing the paused task.");
-    resuming = true;
-    try { ctx.submit(`/continue ${job.taskId} ${RESUME_TEXT}`); }
-    finally { resuming = false; }
+    ctx.submit(`/continue ${job.taskId} ${RESUME_TEXT}`);
   }
 
   // Anything the user does replaces the automatic continuation. Returns
   // true when one was pending.
   function cancelPendingResume() {
-    if (!pending || resuming) return false;
+    if (!pending) return false;
     clearTimeout(pending.timer);
     pending = null;
     return true;
@@ -71,8 +68,8 @@ export function installQuotaPause(ctx) {
       "when the usage limit resets. A message from you continues it now instead; /stop cancels the automatic continuation.";
   }
 
-  Object.assign(ctx, { pauseForQuota, cancelPendingResume, pauseNotice });
   Object.defineProperty(ctx, "pendingResume", {
     get: () => (pending ? { taskId: pending.taskId, at: pending.at } : null), configurable: true,
   });
+  return { pauseForQuota, cancelPendingResume, pauseNotice };
 }

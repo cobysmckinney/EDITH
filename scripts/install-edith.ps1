@@ -1,17 +1,25 @@
 <#
 .SYNOPSIS
-Sets Wingman up on this Windows computer to run from this folder with Node.js.
+Sets Wingman up on this Windows computer to run from this folder on its
+desktop runtime. Node.js is not needed.
 
 .DESCRIPTION
-Nothing is compiled and no .exe is produced: the shortcuts run
-node src\main.js desktop from this folder. The script
+Nothing is compiled and no .exe is produced. The desktop runtime (the pinned,
+signed Electron that src\desktop\electron-runtime.json names) contains
+Node.js, so the shortcuts start electron.exe with this folder's
+src\main.js desktop (#565). The script
   1. removes the "downloaded from another computer" mark from the copied
      files, so PowerShell and Windows treat them like local files;
-  2. installs JavaScript dependencies (npm ci) when node_modules is missing;
-  3. downloads the desktop runtime (first run only, unless the vendored bundle
-     brought it), verifies it, unpacks it and test-starts it, so a
-     security policy that blocks it is reported now, with the reason;
-  4. creates Wingman shortcuts on the Desktop and in the Start Menu.
+  2. finds the desktop runtime, or downloads it (first run only, unless the
+     vendored bundle brought it), checks it against the size and SHA-256
+     that src\desktop\electron-runtime.json pins and checks its digital
+     signature, and unpacks it;
+  3. test-starts the runtime the active release pins (src\main.js check, run
+     by the runtime as Node), so a security policy that blocks it is
+     reported now, with the reason;
+  4. creates Wingman shortcuts on the Desktop and in the Start Menu, and the
+     edith command (the terminal interface, a maintenance tool) in
+     %LOCALAPPDATA%\Microsoft\WindowsApps, which is on PATH.
 
 Run it from PowerShell:
   powershell -ExecutionPolicy Bypass -File scripts\install-edith.ps1
@@ -27,22 +35,28 @@ Run as administrator. Unpacks the desktop runtime under
 from Program Files can run it) and creates shortcuts for every user.
 
 .PARAMETER Remove
-Deletes the shortcuts this script created. In an installed copy (one the
-website installed: it has release.json and no .git), runs
-node src\main.js uninstall instead: it lists and asks, then also removes the
+Deletes the shortcuts and the edith command this script created. In an
+installed copy (one the website installed: it has release.json and no .git),
+runs src\main.js uninstall instead: it lists and asks, then also removes the
 desktop runtime it unpacked and the install folder. Your data is kept.
 
 .PARAMETER Data
 With -Remove in an installed copy: also deletes your data (~\.edith).
 
 .PARAMETER NoDeps
-Skips npm ci when node_modules is missing.
+No longer does anything: an installed copy brings its dependencies, and a git
+checkout needs "npm ci" (Node.js and npm, for developers) before it starts.
 
 .PARAMETER SkipRuntimeCheck
-Skips downloading, unpacking and test-starting the desktop runtime.
+Skips test-starting the desktop runtime.
+
+.PARAMETER Runtime
+A desktop runtime (electron.exe) that is already checked, used instead of
+finding or downloading one; the website's install.ps1 passes the one it
+downloaded and verified.
 
 .PARAMETER Node
-Path to node.exe (default: node on PATH, then the standard install folders).
+No longer used; copies of the website's install.ps1 from before pass it.
 
 .PARAMETER ShortcutDirectories
 Folders for the shortcuts, separated by ";" (default: Desktop and Start Menu).
@@ -54,6 +68,7 @@ param(
   [switch]$Data,
   [switch]$NoDeps,
   [switch]$SkipRuntimeCheck,
+  [string]$Runtime,
   [string]$Node,
   [string]$ShortcutDirectories
 )
@@ -62,7 +77,8 @@ $ErrorActionPreference = 'Stop'
 # EDITH.lnk and EDITH.cmd: what versions before the rename to Wingman created.
 $ShortcutNames = @('Wingman.lnk', 'Wingman.cmd', 'EDITH.lnk', 'EDITH.cmd')
 # The website's install.ps1 sets this: it prints the heading and the closing
-# lines itself and has already shown Node.js, so this script adds only steps.
+# lines itself and has already shown the desktop runtime, so this script adds
+# only steps.
 $Nested = [bool]$env:EDITH_SETUP_NESTED
 $BarCells = 20
 $script:SpinnerFrame = 0
@@ -157,15 +173,22 @@ function Stop-Setup([string]$Message, [string[]]$Reason = @()) {
   exit 1
 }
 
-# Runs Node.js with its output captured, redrawing the step's line while it
-# works. Returns ExitCode and what it wrote (Output, Errors). -Follow shows the
-# last line Node wrote to stderr as the step's status, without the words in
-# -Omit; a percentage in that line becomes a progress bar.
-function Invoke-Node([string]$Label, [string]$Waiting, [string]$NodePath, [string[]]$Arguments, [string]$Directory, [switch]$Follow, [string]$Omit) {
+# Runs a script with the desktop runtime as Node.js (ELECTRON_RUN_AS_NODE),
+# with its output captured, redrawing the step's line while it works. Returns
+# ExitCode and what it wrote (Output, Errors). -Follow shows the last line it
+# wrote to stderr as the step's status, without the words in -Omit; a
+# percentage in that line becomes a progress bar. Throws when Windows will not
+# start the runtime.
+function Invoke-Node([string]$Label, [string]$Waiting, [string]$Program, [string[]]$Arguments, [string]$Directory, [switch]$Follow, [string]$Omit) {
   $log = Join-Path $env:TEMP "edith-setup-$PID"
   $quoted = ($Arguments | ForEach-Object { "`"$_`"" }) -join ' '
-  $process = Start-Process -FilePath $NodePath -ArgumentList $quoted -WorkingDirectory $Directory -NoNewWindow -PassThru `
-    -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
+  # Start-Process passes this process's environment on; it is put back at once.
+  $previous = $env:ELECTRON_RUN_AS_NODE
+  $env:ELECTRON_RUN_AS_NODE = '1'
+  try {
+    $process = Start-Process -FilePath $Program -ArgumentList $quoted -WorkingDirectory $Directory -NoNewWindow -PassThru `
+      -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
+  } finally { if ($null -eq $previous) { Remove-Item -LiteralPath Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue } else { $env:ELECTRON_RUN_AS_NODE = $previous } }
   # Reading the handle now keeps the exit code readable after the process ends.
   $null = $process.Handle
   $started = Get-Date
@@ -200,14 +223,26 @@ function Get-RepoFolder {
   return $repo
 }
 
+# The install folder, whose src\main.js (the launcher) the shortcuts run. The
+# website's install.ps1 runs setup from the active release, which lives in
+# <install>\versions\<commit>.
+function Get-InstallRoot([string]$Repo) {
+  $parent = Split-Path -Parent $Repo
+  if ((Split-Path -Leaf $parent) -eq 'versions' -and (Split-Path -Leaf $Repo) -match '^[0-9a-f]{7,40}$') {
+    $root = Split-Path -Parent $parent
+    if (Test-Path -LiteralPath (Join-Path $root 'src\main.js')) { return $root }
+  }
+  return $Repo
+}
+
 # whoami works in every PowerShell language mode; S-1-16-12288 is the
 # High Mandatory Level an elevated (administrator) process runs at.
 function Test-Elevated {
   return [bool]((whoami /groups) -match 'S-1-16-12288')
 }
 
-# -AllUsers: every user's shortcut runs node.exe and this folder's code as
-# whoever opens it, so nobody but administrators may be able to change them
+# -AllUsers: every user's shortcut runs the desktop runtime and this folder's
+# code as whoever opens it, so nobody but administrators may be able to change them
 # (#382). The folders' security descriptors (SDDL) name principals by SID,
 # in any language and in Constrained Language Mode. Administrators, SYSTEM,
 # TrustedInstaller and the administrator running setup may write; CREATOR
@@ -264,7 +299,7 @@ function Assert-AdminOnlyFolders([string[]]$Folders) {
     catch { Stop-Setup "-AllUsers could not read who may change $folder." @("$($_.Exception.Message)") }
     if ($others.Count) {
       Stop-Setup "-AllUsers needs a folder only administrators can change, but $folder can be changed by $($others -join ', ')." @(
-        "Every user's shortcut would run what is there. Put Wingman (and Node.js) in a folder only administrators can change,",
+        "Every user's shortcut would run what is there. Put Wingman in a folder only administrators can change,",
         "such as one under $env:ProgramFiles, and run -AllUsers from there.")
     }
   }
@@ -283,73 +318,234 @@ function Get-ShortcutFolders {
   }
 }
 
-function Find-Node {
-  if ($Node) { return $Node }
-  $onPath = Get-Command node.exe -ErrorAction SilentlyContinue
-  if ($onPath) { return $onPath.Source }
-  foreach ($candidate in @("$env:ProgramFiles\nodejs\node.exe", "$env:LOCALAPPDATA\Programs\nodejs\node.exe")) {
-    if ($candidate -and (Test-Path -LiteralPath $candidate)) { return $candidate }
-  }
-  Stop-Setup 'Node.js 22.13+ was not found. Install it, or pass -Node with the path to node.exe.'
+# --- The desktop runtime -------------------------------------------------------
+# The pinned Electron contains Node.js: with ELECTRON_RUN_AS_NODE=1 it runs a
+# script as Node (Invoke-Node), without it it is the desktop app. It is
+# unpacked where src\desktop\launch.js looks for it, in the same layout, so
+# the desktop finds it ready.
+
+$MachineRuntimeDirectory = Join-Path $env:ProgramFiles 'EDITH\electron'
+$RuntimeBlockedAdvice = 'If your organization limits which programs run, ask IT to allow this file by its publisher (Properties, Digital Signatures) or its hash; or, as an administrator, run this script with -AllUsers to put the runtime under Program Files.'
+
+# The runtime this copy pins: src\desktop\electron-runtime.json.
+function Read-RuntimeManifest([string]$Repo) {
+  $path = Join-Path $Repo 'src\desktop\electron-runtime.json'
+  $manifest = $null
+  try { $manifest = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json } catch { }
+  $valid = $manifest -and "$($manifest.version)" -match '^\d+\.\d+\.\d+$' -and "$($manifest.sha256)" -match '^[a-f0-9]{64}$' -and
+    "$($manifest.size)" -match '^\d+$' -and "$($manifest.archive)" -eq "electron-v$($manifest.version)-win32-x64.zip" -and
+    "$($manifest.url)" -like 'https://*' -and "$($manifest.url)".EndsWith("/$($manifest.archive)")
+  if (-not $valid) { Stop-Setup "$path is missing or does not describe a desktop runtime." }
+  return $manifest
 }
 
-function Assert-NodeVersion([string]$NodePath) {
-  if (-not (Test-Path -LiteralPath $NodePath)) { Stop-Setup "Node.js was not found at $NodePath." }
-  $version = (& $NodePath -p 'process.versions.node')
-  if ($LASTEXITCODE -ne 0 -or -not $version) { Stop-Setup "Could not run $NodePath." }
-  $parts = "$version".Trim().Split('.')
-  $major = [int]$parts[0]; $minor = [int]$parts[1]
-  if ($major -lt 22 -or ($major -eq 22 -and $minor -lt 13)) { Stop-Setup "Wingman needs Node.js 22.13 or newer; found $version." }
-  return "$version".Trim()
+function Get-RuntimeFolder([string]$Directory, $Manifest) {
+  return Join-Path $Directory "win32-x64-v$($Manifest.version)-$("$($Manifest.sha256)".Substring(0, 12))"
+}
+
+# electron.exe of the runtime unpacked earlier in one of $Directories, or
+# $null: its version file matches and electron.exe still has the SHA-256
+# recorded when it was unpacked.
+function Find-PreparedRuntime([string[]]$Directories, $Manifest) {
+  foreach ($directory in $Directories) {
+    if (-not $directory) { continue }
+    $folder = Get-RuntimeFolder $directory $Manifest
+    $exe = Join-Path $folder 'electron.exe'
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
+    try {
+      $version = "$(Get-Content -LiteralPath (Join-Path $folder 'version') -TotalCount 1 -ErrorAction Stop)".Trim() -replace '^v', ''
+      $recorded = "$(Get-Content -LiteralPath (Join-Path $folder 'electron.exe.sha256') -TotalCount 1 -ErrorAction Stop)".Trim()
+    } catch { continue }
+    if ($version -ne "$($Manifest.version)" -or $recorded -notmatch '^[a-f0-9]{64}$') { continue }
+    Write-RunningLine 'Desktop runtime' 'checking the unpacked runtime'
+    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower() -eq $recorded) { return $exe }
+  }
+  return $null
+}
+
+# Downloads $Url to $Path with curl.exe from System32 (Windows' TLS and
+# certificate store), redrawing the step's line with the share received;
+# PowerShell's web client where curl.exe is missing or fails. Returns
+# nothing, or why it could not.
+function Save-RuntimeArchive([string]$Url, [string]$Path, [long]$Size) {
+  $failures = @()
+  $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+  if (Test-Path -LiteralPath $curl) {
+    $protocols = if ($Url -like 'https:*') { '=https' } else { '=https,http' }
+    $arguments = @('--silent', '--show-error', '--fail', '--location', '--max-redirs', '5', '--proto', $protocols, '--proto-redir', $protocols,
+      '--connect-timeout', '30', '--retry', '2', '--ssl-revoke-best-effort', '--output', "`"$Path`"", "`"$Url`"")
+    $process = Start-Process -FilePath $curl -ArgumentList ($arguments -join ' ') -NoNewWindow -PassThru -RedirectStandardError "$Path.log"
+    $null = $process.Handle
+    $started = Get-Date
+    while (-not $process.HasExited) {
+      $received = 0
+      try { $received = (Get-Item -LiteralPath $Path -ErrorAction Stop).Length } catch { }
+      $percent = if ($Size -gt 0) { [int][Math]::Min(100, $received * 100 / $Size) } else { -1 }
+      Write-RunningLine 'Desktop runtime' "downloading $([int]($received / 1000000)) of $([int]($Size / 1000000)) MB  $([int]((Get-Date) - $started).TotalSeconds)s" $percent
+      Start-Sleep -Milliseconds 200
+    }
+    $said = "$(Get-Content -LiteralPath "$Path.log" -TotalCount 1 -ErrorAction SilentlyContinue)".Trim()
+    Remove-Item -LiteralPath "$Path.log" -Force -ErrorAction SilentlyContinue
+    if ($process.ExitCode -eq 0) { return $null }
+    $failures += "curl.exe: $(if ($said) { $said } else { "exit code $($process.ExitCode)" })"
+  } else { $failures += 'curl.exe is not in System32' }
+  Write-RunningLine 'Desktop runtime' 'downloading with PowerShell'
+  $progress = $ProgressPreference
+  try { $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path; return $null }
+  catch {
+    # Never the error's details: they are the whole page the network sent.
+    $response = $_.Exception.Response
+    $failures += "PowerShell: $(if ($response) { "HTTP $([int]$response.StatusCode)" } else { 'could not connect' })"
+  } finally { $ProgressPreference = $progress }
+  return ($failures -join '; ')
+}
+
+# Unpacks with Windows' own tar.exe (much faster), else Expand-Archive.
+function Expand-RuntimeArchive([string]$Archive, [string]$Destination) {
+  New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+  $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+  if (Test-Path -LiteralPath $tar) {
+    & $tar -xf $Archive -C $Destination
+    if ($LASTEXITCODE -eq 0) { return }
+    Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+  }
+  try { Expand-Archive -LiteralPath $Archive -DestinationPath $Destination -Force }
+  catch { Stop-Setup 'Could not unpack the desktop runtime.' @("$($_.Exception.Message)") }
+}
+
+# Unpacks the runtime $Manifest pins into $Directory, from $LocalArchive when
+# that file exists (the vendored bundle), else downloaded. Nothing is used
+# unless the archive's size and SHA-256 match the pin. Returns electron.exe.
+function Install-DesktopRuntime($Manifest, [string]$Directory, [string]$LocalArchive) {
+  try { New-Item -ItemType Directory -Force -Path $Directory | Out-Null }
+  catch { Stop-Setup "Could not create $Directory." @("$($_.Exception.Message)") }
+  $staging = Join-Path $Directory ".extract-$(Get-Random)"
+  New-Item -ItemType Directory -Force -Path $staging | Out-Null
+  try {
+    $archive = Join-Path $staging "$($Manifest.archive)"
+    if ($LocalArchive -and (Test-Path -LiteralPath $LocalArchive -PathType Leaf)) { $archive = $LocalArchive }
+    else {
+      $reason = Save-RuntimeArchive "$($Manifest.url)" $archive ([long]$Manifest.size)
+      if ($reason) { Stop-Setup "Could not download the desktop runtime from $(([uri]"$($Manifest.url)").Host)." @($reason, 'This network may be filtering the web: ask IT to allow it, or try another network.') }
+    }
+    Write-RunningLine 'Desktop runtime' 'checking its SHA-256'
+    $size = (Get-Item -LiteralPath $archive).Length
+    $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLower()
+    if ($size -ne [long]$Manifest.size -or $hash -ne "$($Manifest.sha256)") {
+      Stop-Setup 'The desktop runtime archive does not match the size and SHA-256 that src\desktop\electron-runtime.json pins, so it was not used.' @($(if ($archive -eq $LocalArchive) { "Delete $archive to download it instead." } else { 'Try again.' }))
+    }
+    Write-RunningLine 'Desktop runtime' 'unpacking'
+    $contents = Join-Path $staging 'contents'
+    Expand-RuntimeArchive $archive $contents
+    $exe = Join-Path $contents 'electron.exe'
+    $version = ''
+    try { $version = "$(Get-Content -LiteralPath (Join-Path $contents 'version') -TotalCount 1 -ErrorAction Stop)".Trim() -replace '^v', '' } catch { }
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or $version -ne "$($Manifest.version)") {
+      Stop-Setup 'The desktop runtime archive did not contain the expected executable and version.'
+    }
+    # Before it is put in place, so a runtime Windows would not trust is never left for the next run.
+    $null = Assert-RuntimeSignature $exe
+    Set-Content -LiteralPath (Join-Path $contents 'electron.exe.sha256') -Value (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower() -Encoding ASCII
+    $folder = Get-RuntimeFolder $Directory $Manifest
+    if (Test-Path -LiteralPath $folder) {
+      try { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop }
+      catch { Stop-Setup "Could not replace $folder. A running Wingman may be using it: close every Wingman window and run this again." }
+    }
+    Move-Item -LiteralPath $contents -Destination $folder
+    return (Join-Path $folder 'electron.exe')
+  } finally { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# Who signed the runtime, after Windows has found its signature valid.
+function Assert-RuntimeSignature([string]$Exe) {
+  $status = ''; $signer = ''
+  try {
+    $signature = Get-AuthenticodeSignature -LiteralPath $Exe
+    $status = "$($signature.Status)"; $signer = "$($signature.SignerCertificate.Subject)"
+  } catch { $status = "$($_.Exception.Message)" }
+  if ($status -ne 'Valid') { Stop-Setup "The desktop runtime's digital signature is not valid ($status), so it was not used." @($Exe) }
+  if ($signer -match 'CN=("[^"]+"|[^,]+)') { return $Matches[1].Trim('"') }
+  return 'its publisher'
+}
+
+# The runtime that runs setup: -Runtime, else EDITH_ELECTRON_PATH (both taken
+# as they are), else the pinned one, found unpacked or unpacked now and
+# checked. { Path, Detail }.
+function Get-DesktopRuntime([string]$Repo) {
+  foreach ($given in @(@('-Runtime', $Runtime), @('EDITH_ELECTRON_PATH', $env:EDITH_ELECTRON_PATH))) {
+    if (-not $given[1]) { continue }
+    if (-not (Test-Path -LiteralPath $given[1] -PathType Leaf)) { Stop-Setup "$($given[0]) does not name a file: $($given[1])" }
+    return @{ Path = (Resolve-Path -LiteralPath $given[1]).Path; Detail = "from $($given[0])" }
+  }
+  $manifest = Read-RuntimeManifest $Repo
+  $directory = if ($AllUsers) { $MachineRuntimeDirectory } else { Join-Path $env:LOCALAPPDATA 'edith-electron' }
+  $exe = Find-PreparedRuntime @($MachineRuntimeDirectory, $directory | Select-Object -Unique) $manifest
+  if (-not $exe) { $exe = Install-DesktopRuntime $manifest $directory (Join-Path $Repo "vendor\electron\$($manifest.archive)") }
+  $signer = Assert-RuntimeSignature $exe
+  return @{ Path = $exe; Detail = "Electron $($manifest.version), signed by $signer" }
 }
 
 # Files copied from another computer (a zip from a share, OneDrive or email)
 # carry a mark that makes PowerShell refuse Wingman's own .ps1 helpers under
-# the RemoteSigned policy. These are files you chose to install.
+# the RemoteSigned policy. These are files you chose to install. Run by the
+# website's install.ps1 (nested), the files were written by install.mjs and
+# carry no mark. node_modules, versions and .git are never walked: the mark
+# matters only for Wingman's own scripts, and a release's node_modules can be
+# a junction.
 function Clear-CopiedFileMark([string]$Repo) {
+  if ($Nested) { return }
   Write-RunningLine 'Preparing the files' ''
-  Get-ChildItem -LiteralPath $Repo -Recurse -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -notlike '*\node_modules\*' -and $_.FullName -notlike '*\.git\*' } |
+  $skipped = @('node_modules', 'versions', '.git')
+  Get-ChildItem -LiteralPath $Repo -ErrorAction SilentlyContinue |
+    Where-Object { $skipped -notcontains $_.Name } |
+    ForEach-Object { if ($_.PSIsContainer) { Get-ChildItem -LiteralPath $_.FullName -Recurse -File -ErrorAction SilentlyContinue } else { $_ } } |
+    Where-Object { $_.FullName -notlike '*\node_modules\*' } |
     Unblock-File -ErrorAction SilentlyContinue
   Clear-RunningLine
 }
 
-function Install-Dependencies([string]$Repo, [string]$NodePath) {
-  if (Test-Path -LiteralPath (Join-Path $Repo 'node_modules')) { return }
-  if ($NoDeps) { Write-Caution 'Dependencies' 'node_modules is missing and -NoDeps was given; Wingman will not start until they are installed'; return }
-  $npm = Join-Path (Split-Path -Parent $NodePath) 'node_modules\npm\bin\npm-cli.js'
-  if (-not (Test-Path -LiteralPath $npm)) { Stop-Setup 'npm was not found next to node. Run "npm ci" in the Wingman folder, then rerun this script.' }
-  $result = Invoke-Node 'Dependencies' 'installing with npm ci --omit=dev (this can take a few minutes)' $NodePath @($npm, 'ci', '--omit=dev', '--no-audit', '--no-fund') $Repo
-  if ($result.ExitCode -ne 0) {
-    # npm's own last lines say why (no registry access, a proxy, a full disk).
-    Stop-Setup 'npm ci failed. This computer needs access to the npm registry (or your proxy/mirror), or copy a node_modules folder from a computer where npm ci succeeded for the same Wingman version.' `
-      (@($result.Output) + @($result.Errors) | Select-Object -Last 12)
-  }
-  Write-Done 'Dependencies' 'installed with npm ci'
+# An installed copy brings its node_modules; a git checkout needs npm ci,
+# which needs Node.js and npm (a developer's tools; setup never installs them).
+function Test-Dependencies([string]$Root) {
+  if (Test-Path -LiteralPath (Join-Path $Root 'node_modules')) { return $true }
+  Write-Caution 'Dependencies' 'node_modules is missing: run "npm ci" in this folder (needs Node.js and npm); Wingman will not start until then'
+  return $false
 }
 
-# Downloads (first run), verifies, unpacks and test-starts the runtime.
-# Returns $true when it starts; otherwise prints the reason and returns $false.
-function Test-DesktopRuntime([string]$Repo, [string]$NodePath) {
-  $arguments = @((Join-Path $Repo 'src\desktop\launch.js'), '--check', '--every-percent')
-  if ($AllUsers) { $arguments += @('--runtime-dir', (Join-Path $env:ProgramFiles 'EDITH\electron')) }
-  $result = Invoke-Node 'Desktop runtime' 'checking (the first run downloads and unpacks about 160 MB)' $NodePath $arguments $Repo -Follow -Omit ' the desktop runtime'
+# Test-starts the runtime through the launcher's check mode (run by the
+# runtime as Node), which in an updated install checks, and unpacks, the
+# runtime the active release pins. Returns { Ok, Executable }: whether it
+# starts, and the electron.exe it checked; otherwise prints the reason.
+function Test-DesktopRuntime([string]$Root, [string]$Program) {
+  $arguments = @((Join-Path $Root 'src\main.js'), 'check', '--every-percent')
+  if ($AllUsers) { $arguments += @('--runtime-dir', $MachineRuntimeDirectory) }
+  try { $result = Invoke-Node 'Desktop runtime' 'checking (an update may download and unpack about 160 MB)' $Program $arguments $Root -Follow -Omit ' the desktop runtime' }
+  catch {
+    Clear-RunningLine
+    Write-Failed 'Desktop runtime' 'Windows would not start it'
+    Write-Reason @("$($_.Exception.Message)", "Runtime: $Program", $RuntimeBlockedAdvice)
+    return @{ Ok = $false; Executable = $null }
+  }
   if ($result.ExitCode -eq 0) {
-    $started = if ("$($result.Output)" -match 'Desktop runtime v?(\S+) starts') { "Electron $($Matches[1]) starts" } else { 'starts' }
+    $started = 'starts'; $executable = $null
+    foreach ($line in $result.Output) {
+      if ("$line" -match 'Desktop runtime v?(\S+) starts: (.+)$') { $started = "Electron $($Matches[1]) starts"; $executable = $Matches[2].Trim() }
+    }
     Write-Done 'Desktop runtime' $started
-    return $true
+    if ($executable -and -not (Test-Path -LiteralPath $executable -PathType Leaf)) { $executable = $null }
+    return @{ Ok = $true; Executable = $executable }
   }
   Write-Failed 'Desktop runtime' 'could not start'
   # What is left once the progress lines are gone is the reason Windows gave.
   Write-Reason ($result.Errors | Where-Object { $_ -notmatch '^(EDITH|Wingman): (downloading|unpacking|starting) the desktop runtime' } | ForEach-Object { $_ -replace '^(EDITH|Wingman): ', '' })
-  return $false
+  return @{ Ok = $false; Executable = $null }
 }
 
 # A .lnk needs the WScript.Shell COM object, which Constrained Language Mode
-# refuses; a minimized .cmd launcher is the fallback.
-# --detach: the Node console (minimized) closes once the desktop has started;
-# a failure to start is shown in a text file that opens for the user.
-function New-EdithShortcut([string]$Folder, [string]$NodePath, [string]$MainJs, [string]$IconPath) {
+# refuses; a .cmd launcher is the fallback. The desktop runtime is a windowed
+# program: it starts the desktop in its own process (no console).
+function New-EdithShortcut([string]$Folder, [string]$Executable, [string]$MainJs, [string]$IconPath) {
   New-Item -ItemType Directory -Force -Path $Folder | Out-Null
   # Replaces a shortcut from before the rename to Wingman, as setup always
   # replaced its own shortcut, instead of leaving two.
@@ -358,31 +554,64 @@ function New-EdithShortcut([string]$Folder, [string]$NodePath, [string]$MainJs, 
   try {
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut((Join-Path $Folder 'Wingman.lnk'))
-    $link.TargetPath = $NodePath
-    $link.Arguments = "`"$MainJs`" desktop --detach"
+    $link.TargetPath = $Executable
+    $link.Arguments = "`"$MainJs`" desktop"
     $link.WorkingDirectory = $workingDirectory
-    # Minimized: the Node console shows only while the desktop starts.
-    $link.WindowStyle = 7
-    # Wingman's own icon, not node.exe's.
+    $link.WindowStyle = 1
+    # Wingman's own icon, not Electron's.
     $link.IconLocation = "$IconPath,0"
-    $link.Description = 'Wingman desktop (runs from source with Node.js)'
+    $link.Description = 'Wingman desktop'
     $link.Save()
     return (Join-Path $Folder 'Wingman.lnk')
   } catch {
     $path = Join-Path $Folder 'Wingman.cmd'
-    $lines = @('@echo off', 'cd /d "%USERPROFILE%"', "start `"Wingman`" /min `"$NodePath`" `"$MainJs`" desktop --detach")
+    $lines = @('@echo off', 'set ELECTRON_RUN_AS_NODE=', 'cd /d "%USERPROFILE%"', "start `"Wingman`" `"$Executable`" `"$MainJs`" desktop")
     Set-Content -LiteralPath $path -Value $lines -Encoding ASCII
     return $path
   }
 }
 
-function Remove-EdithShortcuts {
+# The edith command: EDITH_BIN_DIR, else the per-user WindowsApps folder,
+# which Windows puts on every user's PATH. src\desktop\app-identity.js
+# writes the same text when an update moves Wingman to another runtime.
+$TerminalCommandMark = "rem Wingman's terminal interface, on the desktop runtime's own Node.js (scripts\install-edith.ps1)."
+function Get-TerminalCommandPath {
+  if ($env:EDITH_BIN_DIR) { return Join-Path $env:EDITH_BIN_DIR 'edith.cmd' }
+  if ($env:LOCALAPPDATA) { return Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\edith.cmd' }
+  return $null
+}
+
+# Writes the edith command: the runtime runs the launcher as Node, and the
+# console waits for it. Returns its path, or $null when there is none.
+function New-TerminalCommand([string]$Executable, [string]$MainJs) {
+  $path = Get-TerminalCommandPath
+  if (-not $path) { return $null }
+  $folder = Split-Path -Parent $path
+  if (-not $env:EDITH_BIN_DIR -and -not (Test-Path -LiteralPath $folder)) { return $null }
+  if ("$Executable$MainJs" -match '[^\x20-\x7E]') { Write-Caution 'edith command' 'not created: a .cmd file cannot hold the characters in these folder names'; return $null }
+  if ((Test-Path -LiteralPath $path) -and "$(Get-Content -LiteralPath $path -Raw -ErrorAction SilentlyContinue)" -notlike "*$TerminalCommandMark*") {
+    Write-Caution 'edith command' "not created: $path is another program's"
+    return $null
+  }
+  New-Item -ItemType Directory -Force -Path $folder | Out-Null
+  Set-Content -LiteralPath $path -Encoding ASCII -Value @('@echo off', $TerminalCommandMark, 'setlocal', 'set ELECTRON_RUN_AS_NODE=1',
+    "`"$Executable`" `"$MainJs`" %*", 'exit /b %ERRORLEVEL%')
+  return $path
+}
+
+function Remove-EdithShortcuts([string]$Root) {
   $removed = 0
   foreach ($folder in Get-ShortcutFolders) {
     foreach ($name in $ShortcutNames) {
       $path = Join-Path $folder $name
       if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force; Write-Done 'Removed' $path; $removed++ }
     }
+  }
+  # A test run with its own shortcut folders leaves the real command alone.
+  $command = if ($ShortcutDirectories -and -not $env:EDITH_BIN_DIR) { $null } else { Get-TerminalCommandPath }
+  $mainJs = Join-Path $Root 'src\main.js'
+  if ($command -and (Test-Path -LiteralPath $command) -and "$(Get-Content -LiteralPath $command -Raw -ErrorAction SilentlyContinue)".ToLower().Contains("`"$mainJs`"".ToLower())) {
+    Remove-Item -LiteralPath $command -Force; Write-Done 'Removed' $command; $removed++
   }
   if (-not $removed) { Write-Host '  No Wingman shortcuts were found.' -ForegroundColor DarkGray }
 }
@@ -392,55 +621,72 @@ function Test-InstalledCopy([string]$Repo) {
   return (Test-Path -LiteralPath (Join-Path $Repo 'release.json')) -and -not (Test-Path -LiteralPath (Join-Path $Repo '.git'))
 }
 
-# node src\main.js uninstall, in this console so it can ask. It runs from the
-# home folder: Windows cannot delete a folder a console is still in.
-function Invoke-Uninstall([string]$Repo) {
-  $nodePath = (Resolve-Path -LiteralPath (Find-Node)).Path
-  $arguments = @((Join-Path $Repo 'src\main.js'), 'uninstall')
+# src\main.js uninstall, run by the desktop runtime as Node in this console
+# so it can ask. It runs from the home folder: Windows cannot delete a folder
+# a console is still in.
+function Invoke-Uninstall([string]$Repo, [string]$Root) {
+  $program = (Get-DesktopRuntime $Repo).Path
+  $arguments = @("`"$(Join-Path $Root 'src\main.js')`"", 'uninstall')
   if ($Data) { $arguments += '--data' }
   Set-Location -LiteralPath $HOME
-  & $nodePath @arguments
-  exit $LASTEXITCODE
+  $env:ELECTRON_RUN_AS_NODE = '1'
+  try { $process = Start-Process -FilePath $program -ArgumentList ($arguments -join ' ') -NoNewWindow -PassThru }
+  finally { Remove-Item -LiteralPath Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue }
+  $null = $process.Handle
+  # Not -Wait: that also waits for the folder removal it leaves for after it exits.
+  while (-not $process.HasExited) { Start-Sleep -Milliseconds 100 }
+  exit $process.ExitCode
 }
 
 $Style = Get-ConsoleStyle
 $repo = Get-RepoFolder
+$root = Get-InstallRoot $repo
 if ($AllUsers -and -not (Test-Elevated)) { Stop-Setup '-AllUsers needs an administrator PowerShell (Run as administrator).' }
 if ($Remove) {
-  if ((Test-InstalledCopy $repo) -and -not $ShortcutDirectories) { Invoke-Uninstall $repo }
-  Remove-EdithShortcuts; exit 0
+  if ((Test-InstalledCopy $root) -and -not $ShortcutDirectories) { Invoke-Uninstall $repo $root }
+  Remove-EdithShortcuts $root; exit 0
 }
 
-if (-not $Nested) { Write-Heading 'Setting up Wingman to run from this folder with Node.js' $repo }
-$nodePath = (Resolve-Path -LiteralPath (Find-Node)).Path
-$nodeVersion = Assert-NodeVersion $nodePath
-if (-not $Nested) { Write-Done "Node.js $nodeVersion" $nodePath }
-if ($AllUsers) { Assert-AdminOnlyFolders @($repo, (Split-Path -Parent $nodePath)) }
-Clear-CopiedFileMark $repo
-Install-Dependencies $repo $nodePath
+if (-not $Nested) { Write-Heading 'Setting up Wingman to run from this folder' $root }
+if ($AllUsers) { Assert-AdminOnlyFolders @($root) }
+Clear-CopiedFileMark $root
+# The runtime of the copy this script belongs to: the active release when
+# the website's install.ps1 runs it.
+$setupRuntime = Get-DesktopRuntime $repo
+if (-not $Nested -or -not $Runtime) { Write-Done 'Desktop runtime' $setupRuntime.Detail }
+$dependencies = Test-Dependencies $root
 
+$launcher = $setupRuntime.Path
 $runtimeReady = $true
-if (-not $SkipRuntimeCheck) { $runtimeReady = Test-DesktopRuntime $repo $nodePath }
+if (-not $SkipRuntimeCheck) {
+  $check = Test-DesktopRuntime $root $setupRuntime.Path
+  $runtimeReady = $check.Ok
+  if ($check.Executable) { $launcher = $check.Executable }
+}
+if ($AllUsers) { Assert-AdminOnlyFolders @((Split-Path -Parent $setupRuntime.Path), (Split-Path -Parent $launcher) | Select-Object -Unique) }
 
-$mainJs = Join-Path $repo 'src\main.js'
-$iconPath = Join-Path $repo 'src\desktop\icons\edith.ico'
-foreach ($folder in Get-ShortcutFolders) { Write-Done 'Shortcut' (New-EdithShortcut $folder $nodePath $mainJs $iconPath) }
+$mainJs = Join-Path $root 'src\main.js'
+$iconPath = Join-Path $root 'src\desktop\icons\edith.ico'
+foreach ($folder in Get-ShortcutFolders) { Write-Done 'Shortcut' (New-EdithShortcut $folder $launcher $mainJs $iconPath) }
+$command = $null
+if (-not $ShortcutDirectories -or $env:EDITH_BIN_DIR) { $command = New-TerminalCommand $launcher $mainJs }
+if ($command) { Write-Done 'edith command' $command }
 
 if (-not $runtimeReady) {
   if (-not $Nested) {
     Write-Closing 'Yellow' 'The desktop runtime could not start on this computer (the reason is above).' @(
-      'The shortcuts are in place and will work once that is resolved.',
-      'The terminal interface works now: npm start')
+      'The shortcuts are in place and will work once that is resolved.')
   }
   exit 2
 }
-if (-not (Test-Path -LiteralPath (Join-Path $repo 'node_modules'))) {
-  if (-not $Nested) { Write-Closing 'Yellow' 'The shortcuts are in place, but Wingman will not start until its dependencies are installed.' @('Run "npm ci" in the Wingman folder.') }
+if (-not $dependencies) {
+  if (-not $Nested) { Write-Closing 'Yellow' 'The shortcuts are in place, but Wingman will not start until its dependencies are installed.' @('Run "npm ci" in the Wingman folder (needs Node.js and npm).') }
   exit 0
 }
 if (-not $Nested) {
   Write-Closing 'Green' 'Wingman is ready.' @(
     'Open it with the Wingman shortcut on the Desktop or in the Start Menu.',
-    "The shortcut runs: $nodePath `"$mainJs`" desktop --detach",
+    "The shortcut runs: $launcher `"$mainJs`" desktop",
+    $(if ($command) { 'The terminal interface (a maintenance tool): edith' } else { "The terminal interface: set ELECTRON_RUN_AS_NODE=1, then run $launcher `"$mainJs`"" }),
     'Remove it later with: powershell -ExecutionPolicy Bypass -File scripts\install-edith.ps1 -Remove')
 }

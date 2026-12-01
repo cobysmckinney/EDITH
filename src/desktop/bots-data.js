@@ -8,11 +8,10 @@ import {
   MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS,
 } from '../bots.js';
 import { listSessions } from '../sessions.js';
-import { scheduleView } from './data.js';
+import { schedulerView, shortText } from './data.js';
+import { BOT_ID_PATTERN } from './ids.js';
 
-const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
-const BOT_ID = /^[a-f0-9]{8}$/;
-export const validBotId = id => typeof id === 'string' && BOT_ID.test(id);
+export const validBotId = id => typeof id === 'string' && BOT_ID_PATTERN.test(id);
 
 // The saved conversation a bot's chat reopens: the newest session recorded
 // from that chat (features/bots.js saves the bot's id with it), or null.
@@ -67,7 +66,7 @@ function botView(bot) {
 
 // A corrupt or locked schedule file yields an empty list plus an `error`.
 export function botsView() {
-  const { scheduler } = scheduleView();
+  const scheduler = schedulerView();
   try { return { scheduler, bots: listBots().map(botView), limits: { notebook: MAX_NOTEBOOK_CHARS, mission: MAX_MISSION_CHARS } }; }
   catch (error) { return { scheduler, bots: [], error: error.message, limits: { notebook: MAX_NOTEBOOK_CHARS, mission: MAX_MISSION_CHARS } }; }
 }

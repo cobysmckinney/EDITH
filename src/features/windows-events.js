@@ -2,7 +2,8 @@
 // Wingman's own event log is the unrelated ../event-log.js).
 import { queryEventLog, listEventLogs, DEFAULT_MAX_EVENTS, MAX_EVENTS_CAP } from "../windows-events.js";
 import { writeOutputFile } from "../output-files.js";
-import { remoteTargets, mapLimit } from "../remote.js";
+import { remoteTargets } from "../remote.js";
+import { mapLimit } from "../map-limit.js";
 
 const definitions = [
   {

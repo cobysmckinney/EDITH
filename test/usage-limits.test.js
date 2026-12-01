@@ -55,7 +55,7 @@ let previousFetch, previousEnv;
 beforeEach(() => {
   previousFetch = globalThis.fetch;
   previousEnv = { ...process.env };
-  Object.assign(process.env, { API_URL: "https://active.invalid/v1", API_KEY: "active-key", MODEL: "m1", TOOL_MODE: "bridge", MODEL_RUNTIME: "api" });
+  Object.assign(process.env, { API_URL: "https://a.invalid/v1", API_KEY: "a-key", MODEL: "m1", TOOL_MODE: "bridge", MODEL_RUNTIME: "api" });
 });
 afterEach(() => {
   globalThis.fetch = previousFetch;
@@ -89,7 +89,7 @@ test("a usage limit on the only provider is not retried; a per-minute limit stil
   await assert.rejects(executeLlmCall([], () => {}, undefined, { mode: "bridge", retries: 3, timeoutMs: 1000, onUsageLimit: (target) => limited.push(target) }),
     (error) => error.usageLimit === true && /quota/.test(error.message));
   assert.equal(calls, 1);
-  assert.deepEqual(limited, [null], "the active provider (no route) hit the limit");
+  assert.deepEqual(limited.map((target) => [target.id, target.apiUrl]), [[undefined, "https://a.invalid/v1"]], "the default endpoint (no route) hit the limit");
   calls = 0;
   globalThis.fetch = async () => (++calls === 1
     ? Response.json({ error: { message: "Rate limit reached for requests per minute" } }, { status: 429, headers: { "retry-after": "0" } })
@@ -222,4 +222,33 @@ test("a provider's compact reset time counts every part (1h38m is not 38 minutes
   assert.equal(minutes("Quota resets in 1h 38m"), 98);
   assert.equal(minutes("try again in 2h0m0s"), 120);
   assert.equal(Math.round(minutes("try again in 12m3.5s") * 60), 724);
+});
+
+test("a usage limit from the default endpoint switches off the provider at that address, not the active one", async () => {
+  // A terminal session still on A while the desktop made B the active provider.
+  const state = { ...stateWith({ otherServes: false }), active: "b" };
+  globalThis.fetch = async () => quota();
+  const recorded = [];
+  const record = (id, { resetAt }) => { recorded.push(id); return resetAt; };
+  await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000 }, { read: () => state, record }),
+    (error) => /^A reached its usage limit/.test(error.message));
+  assert.deepEqual(recorded, ["a"]);
+  // API_URL from the environment, at no saved provider: nothing is switched off.
+  process.env.API_URL = "https://elsewhere.invalid/v1";
+  await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000 }, { read: () => state, record }),
+    (error) => error.usageLimit === true && /^The provider reached its usage limit\./.test(error.message));
+  assert.deepEqual(recorded, ["a"]);
+});
+
+test("a switched-off active provider does not block requests that go to another default endpoint", async () => {
+  const state = stateWith({ activeOff: true, otherServes: false });
+  process.env.API_URL = "https://b.invalid/v1";
+  const hosts = [];
+  globalThis.fetch = async (url) => { hosts.push(new URL(url).host); return reply("From B"); };
+  assert.equal((await balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000 }, { read: () => state, record: () => null })).text, "From B");
+  assert.deepEqual(hosts, ["b.invalid"]);
+  // The provider at the default endpoint is switched off: the request fails at once.
+  process.env.API_URL = "https://a.invalid/v1";
+  await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge" }, { read: () => state }), (error) => error.usageLimit === true && /^A reached/.test(error.message));
+  assert.deepEqual(hosts, ["b.invalid"]);
 });

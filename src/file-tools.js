@@ -545,9 +545,12 @@ function isCaseOnlyRename(source, destination) {
 
 // rename cannot cross drives or volumes (EXDEV). Copy without overwriting,
 // then delete the source; a failed copy removes only what it created.
+// Links keep their targets as written (verbatimSymlinks): fs.cp would
+// otherwise point a relative link into the source, which is then deleted.
+const COPY_LINK_OPTIONS = Object.freeze({ verbatimSymlinks: true });
 function copyThenRemove(source, destination) {
   try {
-    cpSync(source, destination, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
+    cpSync(source, destination, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true, ...COPY_LINK_OPTIONS });
   } catch (err) {
     try { rmSync(destination, { recursive: true, force: true }); } catch {}
     throw new Error(`Cross-volume move failed while copying; the source was not changed: ${err.message}`);
@@ -567,7 +570,8 @@ async function copyTree(source, destination, { isPrivate, signal }) {
   // afterwards is this copy's own and can be removed if the copy fails.
   await mkdir(destination);
   const options = {
-    recursive: true, force: false, errorOnExist: true,
+    // A relative link in the copy stays relative, not pointing back into the source tree.
+    recursive: true, force: false, errorOnExist: true, ...COPY_LINK_OPTIONS,
     filter: (entry) => {
       if (signal?.aborted) throw new Error("Copy cancelled.");
       if (isPrivate(entry)) throw new Error(`${PRIVATE_SOURCE} The folder contains ${entry}.`);

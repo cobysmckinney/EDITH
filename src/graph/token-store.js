@@ -12,9 +12,9 @@
 //
 // Other platforms have no store yet: the sign-in lives in memory and ends
 // when Wingman closes. Access tokens are never written anywhere.
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { replaceStoreFile } from "../store-file.js";
 import { CONFIG_DIR } from "../constants.js";
 import { ACL_FUNCTION, asciiJson, runWithStdin } from "../protected-store.js";
 import { CLOUD_NAMES } from "./clouds.js";
@@ -108,9 +108,7 @@ export function createTokenStore({ directory = GRAPH_DIR, platform = process.pla
   const accountPath = join(directory, ACCOUNT_FILE);
 
   function writeAccount(record) {
-    const temporary = `${accountPath}.${randomUUID()}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify(accountSummary(record), null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameSync(temporary, accountPath);
+    replaceStoreFile(accountPath, `${JSON.stringify(accountSummary(record), null, 2)}\n`);
   }
 
   return {

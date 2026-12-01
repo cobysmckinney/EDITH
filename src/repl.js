@@ -1,21 +1,16 @@
 import { recordDiagnostic } from "./diagnostics.js";
 import { createInterface } from "node:readline";
-import { spawnSync } from "node:child_process";
-import { existsSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { extname, join } from "node:path";
-import { tmpdir } from "node:os";
-import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
-import { workspaceAgentsPath } from "./paths.js";
-import { APPROVALS_PATH } from "./constants.js";
 import { terminalText, formatToolApproval, createColorizer } from "./ui-helpers.js";
 import { createTerminalScreen, restoreOnExit } from "./terminal-screen.js";
 import { createMarkdownRenderer } from "./terminal-markdown.js";
 import { createCommandPicker } from "./command-picker.js";
 import { completeCommand, compactLine, describeTool, elapsedLabel, welcomeLines } from "./repl-style.js";
-import { toolStepSummary } from "./tool-presentation.js";
-import { isToolFailure } from "./tool-results.js";
 import { outcomeTone } from "./outcomes.js";
+import {
+  APPROVAL_ARM_DELAY_MS, TOO_SOON_TEXT, isWarningActivity, busyCommand, runViewCommand, runDetails, statusText,
+  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally,
+} from "./terminal-ui-shared.js";
 
 const ROLE_COLORS = {
   YOU: "bold",
@@ -28,52 +23,6 @@ const ROLE_COLORS = {
   "TOOL HISTORY": "dim",
   THINKING: "dim",
 };
-
-// Resolves $EDITOR (then $VISUAL) into a program and its arguments, so values
-// such as "code --wait" work. Words split on whitespace; double quotes keep a
-// path with spaces together. No shell is involved.
-export function editorCommand(env = process.env, platform = process.platform) {
-  const value = (env.EDITOR || env.VISUAL || "").trim();
-  const words = [...value.matchAll(/"([^"]*)"|(\S+)/g)].map((match) => match[1] ?? match[2]);
-  if (!words.length) return { command: platform === "win32" ? "notepad" : "vi", args: [] };
-  return { command: words[0], args: words.slice(1) };
-}
-
-// The program and arguments that start an editor. Windows cannot start a
-// .cmd or .bat file (VS Code's `code` is code.cmd) without cmd.exe, so one is
-// run through cmd.exe with every word quoted. Inside quotes cmd.exe treats
-// & | < > ^ as text; only " and % stay special, so a word holding either is
-// refused rather than escaped.
-export function editorSpawn(command, args, platform = process.platform, env = process.env) {
-  const script = platform === "win32" ? windowsBatchFile(command, env) : null;
-  if (!script) return { file: command, args, options: {} };
-  const words = [script, ...args];
-  const unsafe = words.find((word) => /["%\r\n\0]/.test(word));
-  if (unsafe !== undefined) throw new Error(`Cannot pass ${JSON.stringify(unsafe)} to a .cmd or .bat editor safely. Set EDITOR to an .exe instead.`);
-  const line = words.map((word) => `"${word}"`).join(" ");
-  return { file: env.ComSpec || env.COMSPEC || "cmd.exe", args: ["/d", "/v:off", "/s", "/c", `"${line}"`], options: { windowsVerbatimArguments: true } };
-}
-
-// The .cmd or .bat file that `command` names, looked up the way Windows
-// does (PATH and PATHEXT), or null when it is not one.
-function windowsBatchFile(command, env) {
-  const named = extname(command);
-  const extensions = named ? [""] : (env.PATHEXT || env.Pathext || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
-  const folders = /[\\/]/.test(command) ? [""] : [process.cwd(), ...(env.PATH || env.Path || "").split(";").filter(Boolean)];
-  for (const folder of folders) {
-    for (const extension of extensions) {
-      const candidate = folder ? join(folder, command + extension) : command + extension;
-      if (!existsSync(candidate)) continue;
-      return /^\.(?:cmd|bat)$/i.test(extname(candidate)) ? candidate : null;
-    }
-  }
-  return null;
-}
-
-// How long a new approval prompt refuses y and a, so a key already on its way
-// down cannot approve what has not been read. The desktop app waits as long
-// (ARM_DELAY_MS in src/desktop/renderer/focus-policy.js).
-const APPROVAL_ARM_DELAY_MS = 600;
 
 // Outcomes that ended with something left or wrong stand out (src/outcomes.js).
 const OUTCOME_TINTS = { warn: "yellow", bad: "red" };
@@ -274,20 +223,19 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
   });
 
   function handleLine(line) {
-    if (busy && !secretInput && line.trim() === "/stop") {
+    const command = busy && !secretInput ? busyCommand(line) : null;
+    if (command === "stop") {
       ui.onCancel(false, "/stop");
       return;
     }
-    if (busy && !secretInput && /^\/(?:update|task|btw)(?:\s|$)/i.test(line.trim())) {
+    if (command === "steer") {
       // Do not feed steering (or a side question) into an approval prompt or the next task's input.
       ui.onSubmit(line);
       if (waiters.length && interactive) rl.prompt();
       return;
     }
-    if (busy && !secretInput && ["/activity", "/thinking", "/status"].includes(line.trim())) {
-      if (line.trim() === "/activity") ui.toggleActivity();
-      else if (line.trim() === "/thinking") ui.toggleCollapsed();
-      else ui.showStatus();
+    if (command) {
+      runViewCommand(ui, command);
       if (waiters.length && interactive) rl.prompt();
       return;
     }
@@ -414,7 +362,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       if (!run) return;
       // The outcome word is coloured by its tone, as the desktop colours its badge.
       const tint = OUTCOME_TINTS[outcomeTone(outcome)];
-      const details = ` · ${elapsedLabel(Date.now() - run.started)} · ${run.steps} actions${run.errors ? ` · ${run.errors} tool errors` : ""}${usageText ? ` · ${usageText}` : ""}`;
+      const details = ` · ${runDetails(run, Date.now() - run.started, usageText)}`;
       out(`  ${tint ? color[tint](outcome) : color.dim(outcome)}${color.dim(details)}`);
       run = null;
     },
@@ -429,20 +377,16 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
 
     toolFinished(tool, result, nested) {
       if (run) run.steps++;
-      const failed = isToolFailure(result);
-      const label = nested ? `${nested.agent} › ${describeTool(tool)}` : describeTool(tool);
-      const indent = nested ? "      " : "  ";
-      if (failed) {
+      const { error, lines } = toolFinishedOutput(tool, result, nested, { activityVisible });
+      if (error) {
         if (run) run.errors++;
-        ui.message("ERROR", `${label}\n${result.error || `Exit ${result.exit_code}: ${result.stderr || "command failed"}`}`);
-      } else if (result?.action === "agent_report") {
-        out(color.dim(`${indent}${result.status === "complete" ? "✓" : "•"} ${label} · ${result.status}`));
-      } else if (activityVisible) out(color.dim(`${indent}✓ ${label} · ${compactLine(toolStepSummary(tool, result), 80)}`));
-      for (const warning of result?.warnings || []) out(color.yellow(`  ${compactLine(warning, 200)}`));
+        ui.message("ERROR", error);
+      }
+      for (const line of lines) out(color[line.tone](line.text));
     },
 
     showStatus() {
-      out(`  ${phase}${run ? ` · ${elapsedLabel(Date.now() - run.started)} · ${run.steps} actions` : ""}\n  ${process.env.MODEL || "No model"} · ${toolMode} tools · guidance ${guidanceEnabled ? "on" : "off"}`);
+      out(statusText({ phase, run, elapsedMs: run ? Date.now() - run.started : 0, toolMode, guidanceEnabled }));
     },
 
     enterConversation() {
@@ -493,7 +437,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       activityEntries.push(`${new Date().toLocaleTimeString()}  ${text}`);
       if (activityEntries.length > 100) activityEntries.shift();
       if (activityVisible) out(`${color.dim(`[${new Date().toLocaleTimeString()}]`)} ${text}`);
-      else if (/^(?:Configuration warning|Guidance warning|Recovery .*failed|Retry |Bridge protocol error|MAX_TOOL_ROUNDS ignored)/i.test(text)) out(color.yellow(`  ${compactLine(text, 160)}`));
+      else if (isWarningActivity(text)) out(color.yellow(`  ${compactLine(text, 160)}`));
     },
 
     clearActivity() { activityEntries.length = 0; },
@@ -544,8 +488,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
 
     // One line from the background learning loop.
     learned(notice = {}) {
-      const undo = notice.kind === "skill" && notice.status === "applied" && notice.name ? ` (undo: /skills undo ${notice.name})` : "";
-      out(color.dim(`  ${compactLine(terminalText(notice.text ?? ""), 200)}${undo}`));
+      out(color.dim(`  ${learnedText(notice)}`));
     },
 
     // This chat's elevated (Administrator) session started or ended.
@@ -561,19 +504,12 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       // what is typed after the request is shown can answer it.
       if (signal?.aborted) return false;
       // Risky shell commands lead with their ⚠ findings (see formatToolApproval).
-      const risky = tool?.risk?.findings?.length;
-      let heading = risky ? color.yellow(color.bold("Approve RISKY local operation?")) : "Approve local operation?";
-      // Elevated commands (run_shell_elevated) are marked [ADMIN].
-      if (tool?.elevated === true) heading = color.yellow(color.bold(`[ADMIN] Approve ${risky ? "RISKY " : ""}command as Administrator?`));
-      const privileges = tool?.elevated === true
-        ? "Runs as Administrator (elevated, UAC); not a sandbox."
-        : "Runs with your privileges; not a sandbox.";
-      out(`\n${heading}\n${formatToolApproval(tool, { color })}\n\n${privileges}`);
-      if (allowAlways && typeof alwaysScope === "string" && alwaysScope) {
-        out(color.dim(`  a = always: skips this prompt from now on for ${alwaysScope}. Remove it in ${APPROVALS_PATH}.`));
-      } else if (typeof alwaysUnavailable === "string" && alwaysUnavailable) {
-        out(color.dim(`  Always allow is not offered: ${alwaysUnavailable}`));
-      }
+      // Risky and elevated ([ADMIN], run_shell_elevated) requests stand out.
+      const approval = approvalText(tool, { allowAlways, alwaysScope, alwaysUnavailable });
+      const heading = approval.risky || approval.elevated ? color.yellow(color.bold(approval.heading)) : approval.heading;
+      out(`\n${heading}\n${formatToolApproval(tool, { color })}\n\n${approval.privileges}`);
+      if (approval.always) out(color.dim(`  a = always: ${approval.alwaysText}`));
+      else if (approval.unavailableText) out(color.dim(`  ${approval.unavailableText}`));
       if (hasDraft() && !await settleDraft(signal)) return false;
       for (;;) {
         const shownAt = now();
@@ -581,7 +517,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
         const choice = answer?.trim().toLowerCase();
         const approves = choice === "y" || (allowAlways && choice === "a");
         if (approves && typed && now() - shownAt < APPROVAL_ARM_DELAY_MS) {
-          out(color.yellow("  That came too soon after the request appeared to count. Answer again."));
+          out(color.yellow(`  ${TOO_SOON_TEXT}`));
           continue;
         }
         if (!approves) return false;
@@ -609,15 +545,13 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       if (hasDraft() && !await settleDraft(signal)) return null;
       const answer = await readLine(options.length ? "  Answer (a number or your own words; Enter skips) › " : "  Answer (Enter skips) › ",
         { signal, fresh: true, commands: false });
-      const text = answer?.trim();
-      if (!text) return null;
-      const index = /^\d+$/.test(text) ? Number(text) - 1 : -1;
-      return options[index] ?? text;
+      return optionAnswer(answer, options);
     },
 
     // The unfinished task the next message continues: one line once the run ends.
     setContinuation(value) {
-      if (value?.objective) out(color.dim(`  Your next message continues "${compactLine(terminalText(value.objective), 60)}" (${terminalText(value.outcome)}). /task new starts a new task instead.`));
+      const text = continuationText(value);
+      if (text) out(color.dim(`  ${text}`));
     },
 
     // Secure credential prompt for a remote host: the password is read with
@@ -625,8 +559,8 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     // { username, password } or null (cancelled).
     async requestCredential({ host, address, signal } = {}) {
       if (signal?.aborted) return null;
-      out(`\n${color.bold(`Credential for ${terminalText(host ?? "")}${address ? ` (${terminalText(address)})` : ""}`)}\n` +
-        "Stored encrypted for your Windows account (DPAPI); the model only sees the credential name. Enter cancels.");
+      const prompt = credentialPrompt({ host, address });
+      out(`\n${color.bold(prompt.title)}\n${prompt.note}`);
       const username = await readFresh("  User name (DOMAIN\\user): ", { signal, commands: false });
       if (username === null || !username.trim()) return null;
       const password = await readFresh("  Password: ", { signal, secret: true });
@@ -658,73 +592,18 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       return items[index]?.key ?? null;
     },
 
-    async editGuidance(text, save) {
-      // No in-terminal editor: hand a temp file to $EDITOR (notepad on
-      // Windows) and save whatever comes back.
-      const tmp = stageGuidanceTempFile(text);
-      if (!tmp) return null;
-      const launched = launchExternalEditor(tmp);
-      if (!launched) return null;
-      const edited = readEditedGuidance(tmp, text);
-      if (edited === null) return null;
-      try {
-        return save(edited);
-      } catch (err) {
-        out(`Save failed: ${err.message}`);
-        return null;
-      }
+    // AGENTS.md is edited in $EDITOR while the screen is released.
+    editGuidance(text, save) {
+      return editGuidanceExternally(text, save, {
+        out,
+        suspend: async (callback) => { screen?.suspend(); try { return callback(); } finally { screen?.resume(); } },
+      });
     },
 
     close() {
       if (teardown()) try { rl.close(); } catch {}
     },
   };
-
-  // Writes `text` to a throwaway temp file for editGuidance to hand to an
-  // external editor. Returns the path, or null (and reports the error) on
-  // failure.
-  function stageGuidanceTempFile(text) {
-    const tmp = join(tmpdir(), `edith-agents-${process.pid}-${randomUUID()}.md`);
-    try {
-      writeFileSync(tmp, text, "utf8");
-      return tmp;
-    } catch (err) {
-      out(`Could not stage AGENTS.md for editing: ${err.message}\nEdit ${workspaceAgentsPath()} directly instead.`);
-      return null;
-    }
-  }
-
-  // Runs $EDITOR/$VISUAL (or the platform fallback) on the staged temp file,
-  // blocking until it closes. Returns whether the editor launched successfully.
-  function launchExternalEditor(tmpPath) {
-    const { command, args } = editorCommand();
-    out(`Opening ${workspaceAgentsPath()} in ${command}. Save and close the editor, or close without saving to discard.`);
-    screen?.suspend();
-    try {
-      const launch = editorSpawn(command, [...args, tmpPath]);
-      const result = spawnSync(launch.file, launch.args, { stdio: "inherit", ...launch.options });
-      if (result.error) throw result.error;
-      if (result.status !== 0) throw new Error(`Editor exited with status ${result.status}.`);
-      return true;
-    } catch (err) {
-      out(`Could not launch editor: ${err.message}`);
-      rmSync(tmpPath, { force: true });
-      return false;
-    } finally { screen?.resume(); }
-  }
-
-  // Reads back the edited temp file and cleans it up. Returns null if it's
-  // unreadable or unchanged from `original`, else the new text.
-  function readEditedGuidance(tmpPath, original) {
-    try {
-      const edited = readFileSync(tmpPath, "utf8");
-      return edited === original ? null : edited;
-    } catch {
-      return null;
-    } finally {
-      rmSync(tmpPath, { force: true });
-    }
-  }
 
   return ui;
 }

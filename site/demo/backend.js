@@ -364,6 +364,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
         }
         return foreground;
       }),
+      setReasoning: guarded((chatId, visible) => { emit(find(chatId), { type: 'reasoning-visible', visible }); return visible; }),
       setMode: guarded((chatId, mode) => {
         const chat = find(chatId);
         const meta = chat.events.findLast(event => event.type === 'meta')?.meta ?? {};
@@ -381,7 +382,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       // The demo has no folders to pick: its chats work in the recorded workspace.
       pickDirectory: refuse, clearDirectory: refuse,
       removeAttachment: value(() => true),
-      save: refuse, resume: refuse, deleteSession: refuse,
+      resume: refuse, deleteSession: refuse,
       usage: value(() => data.chatUsage),
       context: value(() => data.context),
       routing: value(() => ({ ...data.routing, model })),
@@ -413,7 +414,8 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       error: '', refreshedAt: null, refreshHours: 4, refreshError: '', clouds: ['Global', 'USGov', 'USGovDoD'], cloud: 'Global' } })) },
     getSettings: value(() => data.settings),
     permissions: value(() => data.permissions),
-    // The demo saves no debug packs, so there is none to read or copy.
+    // The demo saves no debug packs or event log, so there is none to read or copy.
+    diagnostics: value(() => ({ packs: [], logs: { bytes: 0, files: 0 } })),
     debugPack: refuse,
     // No custom tools in the demo's recorded runs.
     customTools: value(() => ({ tools: [], folder: '~/.edith/tools' })),
@@ -421,9 +423,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     dataExport: refuse, dataImportPreview: refuse,
     subagents: { view: value(() => data.subagents) },
     // Wingman's browser is part of the desktop app: the demo's panel stays empty.
-    browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), setBounds: value(() => true), focus: value(() => true) },
+    browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), setBounds: value(() => true) },
     // Artifacts are shown in a page of the desktop app: the demo has none.
-    artifacts: { list: value(() => []), setBounds: value(() => true), clear: value(() => true), focus: value(() => true) },
+    artifacts: { setBounds: value(() => true), clear: value(() => true) },
     openExternal: guarded(url => { openLink?.(url); return true; }),
     help: { topics: guarded(query => demoHelpTopics(query)), topic: guarded(demoHelpTopic) },
     // Text size works in the demo's page only by the browser's own zoom.
@@ -437,14 +439,22 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
 
 // Methods the demo does not implement reject with READ_ONLY instead of
 // being undefined, so a newer renderer still runs against this backend.
+// Every read gives the same value, as the real bridge's functions do: the
+// renderer may key effects on a method (useLoader once did), and a new
+// function on each read re-rendered the page endlessly.
+const refuseReadOnly = () => Promise.reject(new Error(READ_ONLY));
+const fallbacks = new WeakMap();
 export function readOnlyFallback(target) {
-  return new Proxy(target, {
+  if (fallbacks.has(target)) return fallbacks.get(target);
+  const proxy = new Proxy(target, {
     get(object, key) {
       if (typeof key === 'symbol' || key === 'then' || key === 'toJSON') return object[key];
       const found = object[key];
       if (found && typeof found === 'object' && !Array.isArray(found)) return readOnlyFallback(found);
       if (found !== undefined) return found;
-      return () => Promise.reject(new Error(READ_ONLY));
+      return refuseReadOnly;
     },
   });
+  fallbacks.set(target, proxy);
+  return proxy;
 }

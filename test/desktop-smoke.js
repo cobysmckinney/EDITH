@@ -574,8 +574,11 @@ try {
     await until("document.querySelector('.browser-dialog .browser-dialog-message')?.textContent === 'Delete order 1042?'");
     assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-alert')?.textContent"), '!');
     assert.equal((await browserState()).tabs[0].dialog.type, 'confirm');
-    await until("document.activeElement?.closest('.browser-dialog') !== null && document.activeElement?.textContent === 'OK'");
+    // The message box had focus, so it keeps it: no key meant for it answers the page (#463).
+    assert.equal(await js("document.activeElement?.id"), 'input', 'a page dialog does not take focus from a field');
     await shot('browser-dialog');
+    // OK accepts nothing for a moment after the question appears.
+    await until("document.querySelector('.browser-dialog button[type=submit]')?.getAttribute('aria-disabled') === 'false'");
     await js("document.querySelector('.browser-dialog button[type=submit]').click()");
     await until("!document.querySelector('.browser-dialog')");
     for (let i = 0; i < 80 && await page.executeJavaScript("document.getElementById('out').textContent") !== 'Deleted'; i++) await new Promise(resolve => setTimeout(resolve, 25));
@@ -608,6 +611,7 @@ try {
     assert.equal(fromSite.answers.length, 0, 'a refused choice answers nothing');
     await shot('browser-certificate');
     await js("document.querySelectorAll('.browser-certificate input[type=radio]')[1].click()");
+    await until("document.querySelector('.browser-certificate button[type=submit]')?.getAttribute('aria-disabled') === 'false'");
     await js("document.querySelector('.browser-certificate button[type=submit]').click()");
     await until("!document.querySelector('.browser-certificate')");
     assert.deepEqual(fromSite.answers, [[cardCertificates[1]]], 'the site gets the certificate the user chose');
@@ -981,7 +985,6 @@ try {
     assert.match(await js(`window.edith.artifacts.show(${JSON.stringify(chat)}, '../x').then(() => 'accepted', error => error.message)`), /Invalid artifact/);
     assert.match(await js(`window.edith.artifacts.show(${JSON.stringify(chat)}, 'a99').then(() => 'accepted', error => error.message)`), /no longer listed/);
     assert.match(await js("window.edith.artifacts.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid artifact bounds/);
-    assert.equal(JSON.stringify(await js(`window.edith.artifacts.list(${JSON.stringify(chat)})`)).includes('artifacts'), false, 'no path reaches the renderer');
 
     // The page: its own script runs; it has no bridge and no network, and it
     // cannot leave. A link it follows is offered to the user instead.
@@ -1085,7 +1088,6 @@ try {
     // A new conversation in the chat starts without the old one's artifacts.
     await fill('#input', '/new'); await js("document.getElementById('composer').requestSubmit()");
     await until("!document.getElementById('artifact-toggle')");
-    assert.deepEqual(await js(`window.edith.artifacts.list(${JSON.stringify(chat)})`), []);
   }
   assert.ok(sawBots, 'the tour points at Bots');
   await until("window.edith.tour.status().then(view => view.seenVersion === view.version)");

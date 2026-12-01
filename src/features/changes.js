@@ -6,10 +6,13 @@
 // change_snapshot, change_preview and change_verify ask when the script they
 // run is risky (assess) and show that script whenever they ask.
 import {
-  TARGET_TYPES, planChange, snapshotChange, previewChange, applyChange, verifyChange, rollbackChange, changeLog,
+  planChange, snapshotChange, previewChange, applyChange, verifyChange, rollbackChange,
   applyApprovalDetail, rollbackApprovalDetail, scriptApprovalDetail, assessChangeTool,
 } from "../changes.js";
+import { STATUSES, changeLog } from "../change-records.js";
+import { TARGET_TYPES } from "../change-targets.js";
 import { commonTarget } from "../tool-presentation.js";
+import { toolDefinition } from "./tool-definition.js";
 
 // Approval-time checks: the risk of the model-written PowerShell that
 // snapshot, preview and verify run, running as Administrator through the
@@ -23,7 +26,6 @@ const assess = Object.fromEntries(["change_snapshot", "change_preview", "change_
 const showsScripts = (name) => ({ approvalDetail: (args) => scriptApprovalDetail(name, args) });
 
 const ID = { type: "string", description: "Change id, like CHG-20261124-001." };
-const STATUSES = ["planned", "applying", "applied", "verify_failed", "failed", "rolling_back", "rolled_back", "rollback_failed"];
 
 const TARGET = {
   type: "object",
@@ -38,12 +40,7 @@ const TARGET = {
   additionalProperties: false,
 };
 
-function tool(name, description, properties, required = [], extra = {}) {
-  return {
-    type: "function", ...extra,
-    function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } },
-  };
-}
+const tool = toolDefinition;
 
 const definitions = [
   tool("change_plan",

@@ -1,5 +1,6 @@
 // What the conversation and the Artifacts panel show for an artifact, apart
 // from React: its plain fields from a protocol event, and its labels.
+import { byteLabel, boundedText } from './text-format.js';
 
 // open: the label of "open in its own app"; none for a page, which is shown
 // only in the Artifacts panel (src/artifacts/kinds.js, opensInOwnApp).
@@ -10,7 +11,7 @@ const KINDS = {
   xlsx: { label: 'Spreadsheet', icon: 'table', open: 'Open in Excel' },
 };
 export const ARTIFACT_ID = /^a[1-9][0-9]{0,5}$/;
-const text = (value, limit) => (typeof value === 'string' ? value.slice(0, limit) : '');
+const text = boundedText;
 const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : 0);
 
 // An event's artifact as plain, bounded fields, or null when it is not one.
@@ -25,13 +26,8 @@ export const kindIcon = kind => KINDS[kind]?.icon ?? 'doc';
 export const openLabel = kind => KINDS[kind]?.open ?? 'Open in its own app';
 export const opensInOwnApp = kind => Boolean(KINDS[kind]?.open);
 
-// "43 KB", "1.2 MB".
-export function sizeLabel(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
+// "43 KB", "1.2 MB"; '' when the size is not known.
+export const sizeLabel = bytes => (bytes > 0 ? byteLabel(bytes) : '');
 
 // The line under an artifact's title: "Presentation · 43 KB".
 export function artifactDetail(artifact) {

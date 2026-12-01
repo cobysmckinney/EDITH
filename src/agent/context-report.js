@@ -3,13 +3,11 @@
 // Shown on demand (/context, the desktop Activity drawer). Numbers only:
 // never message content, tool arguments or credentials.
 import { readTunables } from "../config.js";
-import { HOST_RESULT_PREFIX, startsWithMarker, measureRequest, WORKING_SET_ROUNDS } from "../context.js";
+import { isToolResultMessage, measureRequest, WORKING_SET_ROUNDS } from "../context.js";
 import { describeContextBudget, charsPerTokenEstimate } from "../context-window.js";
 import { formatTokens } from "../usage.js";
 import { endpointProvider, providerWindow, setProviderWindow, validWindowTokens, MIN_WINDOW_TOKENS, MAX_WINDOW_TOKENS } from "../providers.js";
 
-const isResult = (message) => message?.role === "tool" ||
-  (message?.role === "user" && typeof message.content === "string" && startsWithMarker(message.content, HOST_RESULT_PREFIX));
 
 export function installContextReport(ctx) {
   const { usage } = ctx;
@@ -49,7 +47,7 @@ export function installContextReport(ctx) {
       const { build, measuredTools } = current.request;
       const size = (items) => measureRequest(build(items), measuredTools).chars;
       const fixed = size([]);
-      const withoutResults = size(ctx.conversation.filter((message) => !isResult(message)));
+      const withoutResults = size(ctx.conversation.filter((message) => !isToolResultMessage(message)));
       const total = size(ctx.conversation);
       const parts = [
         { id: "instructions", label: "Instructions and tools", chars: fixed },
@@ -96,7 +94,7 @@ export function installContextReport(ctx) {
     return `${clear ? "Cleared the saved window" : "Saved"} for ${endpoint.model} on ${provider.name}. ${describeContextBudget(budget, endpoint.model)}`;
   }
 
-  Object.assign(ctx, { recordContextRequest, recordPromptTokens, noteCompaction, contextReport, contextCommand });
+  return { recordContextRequest, recordPromptTokens, noteCompaction, contextReport, contextCommand };
 }
 
 const number = (value) => value.toLocaleString("en-US");

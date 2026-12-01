@@ -33,7 +33,7 @@ async function run(output, ...args) {
 test("runPowerShellScript returns stdout, reports stderr on failure, and stops on oversized output", async () => {
   const ok = await run({ stdout: "ok\n" });
   assert.deepEqual(ok.result, { stdout: "ok\n" });
-  assert.equal(ok.spawn.mock.calls[0].arguments[0], "powershell.exe");
+  assert.match(ok.spawn.mock.calls[0].arguments[0], /^[A-Z]:\\.*\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i);
   assert.deepEqual(ok.spawn.mock.calls[0].arguments[1].slice(0, 6),
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"]);
 

@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sameFile, workspaceAgentsPath } from "../paths.js";
 import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable } from "../sessions.js";
-import { pickFeatureSessionFields, notifyConversationRestored } from "../features/index.js";
+import { notifyConversationRestored } from "../features/index.js";
 import {
   CONFIG_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
   SHELL_TOOL_NAME, SHELL_DESCRIPTION, DEFAULT_SHELL_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS, LOG_DIR, DEBUG_DIR,
@@ -71,11 +71,7 @@ export function installCommandHandlers(ctx) {
         ? [{ role: "user", content: `${SUMMARY_PREFIX}\n${saved.summary}` }, ...saved.messages] : saved.messages;
       const nextRecoveryId = `recovery-${makeSessionId()}`;
       if (readTunables().tunables.recoveryEnabled) {
-        (dependencies.saveRecovery ?? saveRecovery)({ messages: restored, model: ctx.currentModel(), toolMode: saved.toolMode,
-          conversationId: saved.conversationId, plan: saved.plan, activeSkills: saved.activeSkills,
-          taskEvidence: saved.taskEvidence, taskUpdate: saved.taskUpdate, taskWorkspace: saved.taskWorkspace, openTask: saved.openTask, ...pickFeatureSessionFields(saved),
-          toolGroups: saved.toolGroups, approvalMode: saved.approvalMode, taskNotes: saved.taskNotes, directory: saved.directory,
-          ...(saved.customTitle === true ? { title: saved.title, customTitle: true } : {}), kept: saved.kept === true }, nextRecoveryId, recoveryOwner);
+        (dependencies.saveRecovery ?? saveRecovery)(ctx.savedSessionState(saved, restored), nextRecoveryId, recoveryOwner);
       }
       await ctx.computerSession.reset();
       // A request that started while the desktop session was resetting would
@@ -490,5 +486,5 @@ export function installCommandHandlers(ctx) {
     } catch (err) { return display("Attach", err.message); }
   }
 
-  Object.assign(ctx, { sessionCommand, schedulerRunnerText, scheduleListText, scheduleCommand, usageCommand, configCommand, debugCommand, agentsCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, learningSource, learnCommand, attachCommand });
+  return { sessionCommand, scheduleCommand, usageCommand, configCommand, debugCommand, agentsCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, learningSource, learnCommand, attachCommand };
 }

@@ -16,6 +16,8 @@ import { join } from "node:path";
 import { hostname } from "node:os";
 import { CONFIG_DIR } from "./constants.js";
 import { replaceJsonStoreFile } from "./store-file.js";
+import { HOST_NAME_PATTERN } from "./hosts.js";
+import { mapLimit } from "./map-limit.js";
 import { runPowerShellJson } from "./powershell-json.js";
 import { fetchEvents, groupEvents } from "./windows-events.js";
 import { readOnlyCommandProblem, powerShellReadOnlyProblem } from "./read-only-commands.js";
@@ -23,14 +25,13 @@ import { PS_IS_ADMIN, pendingRebootReasons, LOCAL_ADMIN_MEMBERS } from "./window
 
 export const HEALTH_DIR = join(CONFIG_DIR, "health");
 export const BASELINE_PATH = join(HEALTH_DIR, "baseline.json");
-export const CUSTOM_CHECKS_PATH = join(HEALTH_DIR, "checks.json");
+const CUSTOM_CHECKS_PATH = join(HEALTH_DIR, "checks.json");
 export const HISTORY_DIR = join(HEALTH_DIR, "history");
 // Baselines of inventory hosts, one file per host (this machine keeps BASELINE_PATH).
 export const HOST_BASELINES_DIR = join(HEALTH_DIR, "baselines");
-export const HISTORY_RETENTION_DAYS = 90;
+const HISTORY_RETENTION_DAYS = 90;
 export const LOCAL_HOST = "localhost";
 // Inventory host names (src/hosts.js HOST_NAME_PATTERN).
-const HOST_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 // A job lists at most this many entries (names or tag:<tag>)...
 export const MAX_JOB_HOST_ENTRIES = 50;
 // ...and checks at most this many hosts, a few at a time, so a run with
@@ -44,6 +45,8 @@ const MAX_CUSTOM_CHECKS = 50;
 const MAX_COMMAND_CHARS = 4_000;
 const BATCH_TIMEOUT_MS = 180_000;
 const CUSTOM_TIMEOUT_MS = 30_000;
+// Starting the custom checks' process (and connecting, on a host).
+const CUSTOM_BATCH_BASE_MS = 30_000;
 const CUSTOM_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 export const NOTIFY_POLICIES = ["changes", "always", "failures"];
 export const STATUSES = ["ok", "warn", "fail", "error", "skipped"];
@@ -59,7 +62,7 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
 
 // Services set to Automatic that are routinely stopped (updaters and
 // on-demand services). Delayed and trigger-start services are excluded too.
-export const SERVICE_NOISE = ["gupdate", "gupdatem", "GoogleUpdaterService*", "GoogleUpdaterInternalService*", "edgeupdate", "edgeupdatem",
+const SERVICE_NOISE = ["gupdate", "gupdatem", "GoogleUpdaterService*", "GoogleUpdaterInternalService*", "edgeupdate", "edgeupdatem",
   "MicrosoftEdgeElevationService", "sppsvc", "RemoteRegistry", "MapsBroker", "TrustedInstaller", "clr_optimization_*", "WbioSrvc",
   "tiledatamodelsvc", "CDPSvc", "BITS", "wuauserv", "UsoSvc", "WaaSMedicSvc", "dbupdate", "dbupdatem", "AdobeARMservice", "DoSvc", "SysMain", "ShellHWDetection"];
 
@@ -177,7 +180,7 @@ export function evaluateCertificates(data, t, now = Date.now()) {
     metrics: { checked: certs.length, expiring: expiring.length, expired: expired.length, expiring_certs: expiring.slice(0, 20).map(label) }, items: expiring.map(label) };
 }
 
-export function evaluateEventErrors(data, t) {
+function evaluateEventErrors(data, t) {
   const groups = asArray(data?.groups);
   const critical = Number(data?.by_level?.critical ?? 0);
   const errors = Number(data?.by_level?.error ?? 0);
@@ -195,6 +198,11 @@ export function evaluateTimeSync(data, t, now = Date.now()) {
     if (/0x80070426|not been started/i.test(text)) return { status: "warn", message: "Windows Time service is not running", metrics: { service_running: false } };
     return { status: "fail", message: `w32tm failed: ${text.trim().slice(0, 200)}`, metrics: {} };
   }
+  // w32tm prints its labels in the display language. Without the English
+  // ones nothing here can be read, which is not a sign of a sync problem.
+  if (!/Source:|Last Successful Sync Time:/i.test(text)) {
+    return { status: "ok", message: "Windows Time answered, but its status could not be read (w32tm output is not in English)", metrics: { readable: false } };
+  }
   const source = /Source:\s*(.+)/i.exec(text)?.[1]?.trim() ?? "unknown";
   const stratum = Number(/Stratum:\s*(\d+)/i.exec(text)?.[1] ?? NaN);
   const hours = data.last_sync ? (now - Date.parse(data.last_sync)) / 3_600_000 : null;
@@ -204,7 +212,7 @@ export function evaluateTimeSync(data, t, now = Date.now()) {
   return { status, message: `time source ${source}; ${synced}`, metrics: { source, stratum: Number.isFinite(stratum) ? stratum : null, last_sync: data.last_sync ?? null, hours_since_sync: hours === null ? null : round(hours) } };
 }
 
-export function evaluateLocalAdmins(data) {
+function evaluateLocalAdmins(data) {
   const members = asArray(data?.members).map(String).sort((a, b) => a.localeCompare(b));
   return { status: "ok", message: `${members.length} member(s) in local Administrators: ${members.slice(0, 10).join(", ")}`, metrics: { count: members.length }, items: members };
 }
@@ -430,7 +438,7 @@ export function normalizeExpect(expect) {
   return result;
 }
 
-export function jsonPathValue(value, path) {
+function jsonPathValue(value, path) {
   let current = value;
   for (const part of path.replace(/\[(\d+)\]/g, ".$1").split(".").filter(Boolean)) {
     if (current === null || typeof current !== "object" || !Object.hasOwn(current, Array.isArray(current) ? Number(part) : part)) return undefined;
@@ -504,27 +512,71 @@ export async function defineCustomCheck({ name, command, expect, description } =
   return { check, replaced: Boolean(existing) };
 }
 
-const CUSTOM_SCRIPT = String.raw`
-$command = [scriptblock]::Create([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($params.command)))
-$ErrorActionPreference = 'Continue'
-$global:LASTEXITCODE = 0
-$failed = $false
-try { $text = (& $command 2>&1 | Out-String -Width 4096) } catch { $failed = $true; $text = [string]$_.Exception.Message }
-$code = if ($failed) { 1 } else { [int]$global:LASTEXITCODE }
-if ($null -eq $text) { $text = '' }
-Write-EdithResult @{ exit_code = $code; output = $text.Substring(0, [Math]::Min($text.Length, 100000)) }
+// Every custom check of a run in one PowerShell process (and, on a host, one
+// connection). Each command runs in its own runspace, so one check's
+// variables, `exit` or hang cannot reach the next: it is stopped after
+// $params.timeout_ms. Output is the command's output followed by its errors.
+const CUSTOM_BATCH_SCRIPT = String.raw`
+$results = @{}
+foreach ($check in @($params.checks)) {
+  $text = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$check.command))
+  $ps = [powershell]::Create()
+  $entry = @{}
+  try {
+    [void]$ps.AddScript('$global:LASTEXITCODE = 0' + [Environment]::NewLine + $text + [Environment]::NewLine + '$global:EdithCheckEnd = [int]$LASTEXITCODE')
+    $async = $ps.BeginInvoke()
+    if (-not $async.AsyncWaitHandle.WaitOne([int]$params.timeout_ms)) {
+      [void]$ps.BeginStop($null, $null)
+      $entry = @{ error = 'Timed out after ' + [int]([int]$params.timeout_ms / 1000) + ' s; the check was stopped.' }
+      $ps = $null
+    } else {
+      $failed = $false
+      try { $out = @($ps.EndInvoke($async)) } catch { $failed = $true; $out = @([string]$_.Exception.InnerException.Message) }
+      $output = (($out | Out-String -Width 4096) + ((@($ps.Streams.Error) | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine))
+      $end = $ps.Runspace.SessionStateProxy.GetVariable('EdithCheckEnd')
+      if (-not $failed -and $null -eq $end) { $entry = @{ error = 'The command ended with exit before it finished; custom checks report through their output or the exit code of their last native command.' } }
+      else {
+        $code = if ($failed) { 1 } else { [int]$end }
+        $entry = @{ exit_code = $code; output = $output.Substring(0, [Math]::Min($output.Length, 100000)) }
+      }
+    }
+  } catch { $entry = @{ error = $_.Exception.Message } } finally { if ($ps) { $ps.Dispose() } }
+  $results[[string]$check.name] = $entry
+}
+Write-EdithResult @{ checks = $results }
 `;
 
-async function runCustomCheck(check, { signal, run, remote, parse }) {
-  // checks.json can be edited by hand, so the command is tested again here.
-  const problem = await customCheckProblem(check.command, { parse, signal });
-  if (problem) return { name: check.name, custom: true, status: "error", message: problem, metrics: {} };
-  let expect;
-  try { expect = normalizeExpect(check.expect); } catch (error) { return { name: check.name, custom: true, status: "error", message: error.message, metrics: {} }; }
-  const result = await runPowerShellJson(CUSTOM_SCRIPT, { params: { command: Buffer.from(check.command, "utf8").toString("base64") }, timeoutMs: CUSTOM_TIMEOUT_MS, signal, ...(run ? { run } : {}), ...(remote ? { remote } : {}) });
-  if (result.error) return { name: check.name, custom: true, status: "error", message: result.error, metrics: {} };
-  if (result.value?.__error) return { name: check.name, custom: true, status: "error", message: result.value.__error, metrics: {} };
-  return { name: check.name, custom: true, ...evaluateExpectation(expect, { exit_code: Number(result.value?.exit_code), output: String(result.value?.output ?? "") }) };
+// The custom checks that may run and the results of those that may not.
+// checks.json can be edited by hand, so each command is tested again here.
+async function prepareCustomChecks(checks, { signal, parse }) {
+  const runnable = [];
+  const refused = new Map();
+  for (const check of checks) {
+    const problem = await customCheckProblem(check.command, { parse, signal });
+    if (problem) { refused.set(check.name, problem); continue; }
+    try { runnable.push({ check, expect: normalizeExpect(check.expect) }); } catch (error) { refused.set(check.name, error.message); }
+  }
+  return { runnable, refused };
+}
+
+async function runCustomChecks(checks, { signal, run, remote, parse }) {
+  const { runnable, refused } = await prepareCustomChecks(checks, { signal, parse });
+  const error = (check, message) => ({ name: check.name, custom: true, status: "error", message, metrics: {} });
+  let batch = { value: { checks: {} } };
+  if (runnable.length) {
+    const params = { timeout_ms: CUSTOM_TIMEOUT_MS, checks: runnable.map(({ check }) => ({ name: check.name, command: Buffer.from(check.command, "utf8").toString("base64") })) };
+    batch = await runPowerShellJson(CUSTOM_BATCH_SCRIPT, { params, timeoutMs: CUSTOM_BATCH_BASE_MS + runnable.length * (CUSTOM_TIMEOUT_MS + 5_000), signal, ...(run ? { run } : {}), ...(remote ? { remote } : {}) });
+  }
+  const batchError = batch.error ?? batch.value?.__error;
+  const byName = new Map(runnable.map((entry) => [entry.check.name, entry]));
+  return checks.map((check) => {
+    if (refused.has(check.name)) return error(check, refused.get(check.name));
+    if (batchError) return error(check, batchError);
+    const raw = batch.value?.checks?.[check.name];
+    if (!raw) return error(check, "The check produced no result.");
+    if (raw.error) return error(check, String(raw.error));
+    return { name: check.name, custom: true, ...evaluateExpectation(byName.get(check.name).expect, { exit_code: Number(raw.exit_code), output: String(raw.output ?? "") }) };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -594,8 +646,8 @@ export function summarize(results) {
   return summary;
 }
 
-// Runs checks: built-ins share one PowerShell process; the event check and
-// custom checks run in their own. `run` replaces runPowerShellScript and
+// Runs checks: built-ins share one PowerShell process, custom checks share
+// another (at the same time), and the event check runs in its own. `run` replaces runPowerShellScript and
 // `parse` parsePowerShell (tests).
 export async function runHealthChecks({ checks, thresholds: overrides, signal, run, customChecks, platform = process.platform, remote, parse } = {}) {
   const thresholds = resolveThresholds(overrides);
@@ -613,9 +665,8 @@ export async function runHealthChecks({ checks, thresholds: overrides, signal, r
     ? runPowerShellJson(batchScript(scripted), { params: { thresholds }, timeoutMs: BATCH_TIMEOUT_MS, signal, ...options })
     : Promise.resolve({ value: { checks: {} } });
   const ran = Promise.all(runners.map((check) => check.run({ thresholds, signal, run, remote }).catch((error) => ({ error: error.message }))));
-  const [batchResult, runResults] = await Promise.all([batch, ran]);
-  const custom = [];
-  for (const check of selected.custom) custom.push(await runCustomCheck(check, { signal, run, remote, parse }));
+  const customRun = selected.custom.length ? runCustomChecks(selected.custom, { signal, run, remote, parse }) : Promise.resolve([]);
+  const [batchResult, runResults, custom] = await Promise.all([batch, ran, customRun]);
   const isAdmin = typeof batchResult.value?.is_admin === "boolean" ? batchResult.value.is_admin : null;
   const batchError = batchResult.error ?? batchResult.value?.__error;
   const now = Date.now();
@@ -635,7 +686,7 @@ export async function runHealthChecks({ checks, thresholds: overrides, signal, r
 
 const SEVERITY = { ok: 0, warn: 1, fail: 2 };
 
-export function compactResult(result) {
+function compactResult(result) {
   const compact = { status: result.status, message: String(result.message ?? "").slice(0, 300) };
   if (result.items) compact.items = result.items.slice(0, MAX_ITEMS);
   if (result.metrics && Object.keys(result.metrics).length) compact.metrics = result.metrics;
@@ -643,7 +694,7 @@ export function compactResult(result) {
   return compact;
 }
 
-export function compactResults(results) {
+function compactResults(results) {
   return Object.fromEntries(results.map((result) => [result.name, compactResult(result)]));
 }
 
@@ -692,7 +743,7 @@ export function readBaseline(path = BASELINE_PATH) {
 export function baselinePathFor(host = LOCAL_HOST, { directory = HOST_BASELINES_DIR, localPath = BASELINE_PATH } = {}) {
   const key = String(host ?? LOCAL_HOST).trim().toLowerCase();
   if (key === LOCAL_HOST) return localPath;
-  if (!HOST_KEY_PATTERN.test(key)) throw new Error(`Invalid host name ${String(host).slice(0, 80)}.`);
+  if (!HOST_NAME_PATTERN.test(key)) throw new Error(`Invalid host name ${String(host).slice(0, 80)}.`);
   return join(directory, `${key}.json`);
 }
 
@@ -700,7 +751,7 @@ export function baselinePathFor(host = LOCAL_HOST, { directory = HOST_BASELINES_
 export function hostBaselineNames(directory = HOST_BASELINES_DIR) {
   try {
     return readdirSync(directory).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5))
-      .filter((name) => HOST_KEY_PATTERN.test(name) && name !== LOCAL_HOST).sort();
+      .filter((name) => HOST_NAME_PATTERN.test(name) && name !== LOCAL_HOST).sort();
   } catch { return []; }
 }
 
@@ -793,7 +844,7 @@ export function shouldNotify(policy, { summary, changes }) {
   return changes.length > 0;
 }
 
-export function summaryLine(summary) {
+function summaryLine(summary) {
   return STATUSES.filter((status) => summary[status]).map((status) => `${summary[status]} ${status}`).join(", ") || "no checks";
 }
 
@@ -819,13 +870,13 @@ function runReportLines({ run, changes, baselineChanges, reference }, level = "#
   return lines;
 }
 
-export function reportMarkdown({ job, run, changes, baselineChanges, reference }) {
+function reportMarkdown({ job, run, changes, baselineChanges, reference }) {
   const lines = [`# Health check${job ? `: ${job.name}` : ""}`, "", ...runReportLines({ run, changes, baselineChanges, reference })];
   return `${lines.join("\n")}\n`;
 }
 
 // A report of a job with hosts: a section per host, in the job's order.
-export function hostsReportMarkdown({ job, at, summary, sections }) {
+function hostsReportMarkdown({ job, at, summary, sections }) {
   const unreachable = sections.filter((section) => section.error).length;
   const lines = [`# Health check${job ? `: ${job.name}` : ""}`, "", `- Time: ${at}`,
     `- Hosts: ${sections.length}${unreachable ? ` (${unreachable} could not be checked)` : ""}`, `- Summary: ${summaryLine(summary)}`];
@@ -872,15 +923,6 @@ export async function runScheduledHealth(job, { runChecks = runHealthChecks, wri
 // Scheduled health jobs on inventory hosts
 // ---------------------------------------------------------------------------
 
-// Runs `task` for each item with at most `limit` at once, results in order.
-async function eachLimited(items, limit, task) {
-  const results = new Array(items.length);
-  let next = 0;
-  const worker = async () => { while (next < items.length) { const index = next++; results[index] = await task(items[index]); } };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
-}
-
 // A host's history of a job with hosts: a folder of its own under
 // history/hosts, so a job with many hosts never crowds the runs of other
 // jobs out of the bounded day files. An entry that names no host (an empty
@@ -888,7 +930,7 @@ async function eachLimited(items, limit, task) {
 // no host name can.
 export function hostHistoryDir(host, historyDir = HISTORY_DIR) {
   const key = String(host ?? "").trim().toLowerCase();
-  const folder = HOST_KEY_PATTERN.test(key) ? key : `_${key.replace(/[^a-z0-9_-]+/g, "-").slice(0, 60)}`;
+  const folder = HOST_NAME_PATTERN.test(key) ? key : `_${key.replace(/[^a-z0-9_-]+/g, "-").slice(0, 60)}`;
   return join(historyDir, "hosts", folder);
 }
 
@@ -934,7 +976,7 @@ function compareHost(checked, { job, historyDir, baselineDir, localBaselinePath 
 // is one failed row and the others are still reported.
 // resolveHosts(entries) returns [{ name, remote?, error? }] (the health
 // feature resolves the inventory; tests pass their own).
-export async function runScheduledHealthOnHosts(job, {
+async function runScheduledHealthOnHosts(job, {
   resolveHosts, runChecks = runHealthChecks, writeOutput, historyDir = HISTORY_DIR, baselineDir = HOST_BASELINES_DIR,
   localBaselinePath = BASELINE_PATH, now = () => new Date(),
 } = {}) {
@@ -942,7 +984,7 @@ export async function runScheduledHealthOnHosts(job, {
   if (typeof resolveHosts !== "function") throw new Error("Health checks on inventory hosts are not available here.");
   const targets = (await resolveHosts(options.hosts)).map((target, index) => (index < MAX_JOB_HOSTS || target.error ? target
     : { name: target.name, error: `not checked: one health job checks at most ${MAX_JOB_HOSTS} hosts; split the hosts between jobs` }));
-  const checked = await eachLimited(targets, HOST_CONCURRENCY, (target) => checkHost(target, { options, runChecks }));
+  const checked = await mapLimit(targets, HOST_CONCURRENCY, (target) => checkHost(target, { options, runChecks }));
   const sections = checked.map((section) => compareHost(section, { job, historyDir, baselineDir, localBaselinePath }));
   const at = now().toISOString();
   const summary = Object.fromEntries(STATUSES.map((status) => [status, 0]));

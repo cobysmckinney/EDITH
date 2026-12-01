@@ -18,10 +18,12 @@ function httpsAddress(value) {
 
 // Why a sign-in did not finish, with the way forward when an organization
 // requires its administrator to approve permissions.
-function failureText(problem) {
+function failureText(problem, { grantedOnly = false } = {}) {
   const message = problem?.message || 'The sign-in did not finish.';
-  const needsAdmin = isAdminConsentError({ code: problem?.code, message });
-  return needsAdmin ? `${message} If your organization requires an administrator's approval, try again with "Only permissions already approved" under More options.` : message;
+  if (!isAdminConsentError({ code: problem?.code, message })) return message;
+  return grantedOnly
+    ? `${message} Your organization's administrator needs to approve Wingman before it can sign in.`
+    : `${message} If your organization requires an administrator's approval, try again with "Only permissions already approved" under More options.`;
 }
 
 // What the page needs to know about the account, as plain data. `abilities`
@@ -91,7 +93,7 @@ export function createConnectionsController({ connection = sharedGraphConnection
     connection.signIn({ ...checked, signal: current.controller.signal, announce }, 'settings').then(outcome => {
       if (outcome.saveError) error = `You are signed in, but the sign-in could not be saved and ends when Wingman closes: ${outcome.saveError}`;
     }, problem => {
-      if (!current.controller.signal.aborted) error = failureText(problem);
+      if (!current.controller.signal.aborted) error = failureText(problem, checked);
     }).finally(() => { if (attempt === current) attempt = null; });
     return view();
   }

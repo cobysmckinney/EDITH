@@ -13,7 +13,7 @@
 import { X509Certificate } from "node:crypto";
 
 export const MAX_CERTIFICATE_CHOICES = 50;
-export const CERTIFICATE_REQUEST_ID = /^c[1-9][0-9]{0,8}$/;
+const CERTIFICATE_REQUEST_ID = /^c[1-9][0-9]{0,8}$/;
 const MAX_NAME = 200;
 const MAX_SITE = 255;
 // What a certificate may be used for (its extended key usage), in the
@@ -24,6 +24,13 @@ const USES = [
   ["1.3.6.1.4.1.311.20.2.2", "Smart card logon"],
   ["1.3.6.1.5.5.7.3.4", "Email"],
 ];
+
+// The Browser panel's answer to a certificate request: the request's id and
+// a place among its choices, or null for none. Throws for anything else.
+export function checkCertificateAnswer(requestId, index) {
+  if (typeof requestId !== "string" || !CERTIFICATE_REQUEST_ID.test(requestId)) throw new Error("Invalid certificate request.");
+  if (index !== null && !(Number.isSafeInteger(index) && index >= 0 && index < MAX_CERTIFICATE_CHOICES)) throw new Error("Invalid certificate choice.");
+}
 
 const text = (value) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, MAX_NAME) : "");
 

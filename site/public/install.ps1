@@ -8,27 +8,36 @@
 #                                               Programs\EDITH where a copy installed before
 #                                               the rename to Wingman is
 #
-# What it does:
-#   1. finds Node.js 22.13 or newer (it never installs Node.js: without it,
-#      it stops and says where to get it);
-#   2. downloads install.mjs from this site (with curl.exe, which ships with
-#      Windows; PowerShell's web client where that fails) and runs it: it checks the
-#      release's Ed25519 signature and every file's SHA-256 before anything
-#      is installed (read it at https://agent.ascii.computer/install.mjs);
-#   3. runs the installed copy's scripts\install-edith.ps1, which downloads and
-#      verifies the desktop runtime, test-starts it and creates the Desktop
-#      and Start Menu shortcuts.
+# What it does (Node.js is not needed, and never installed):
+#   1. downloads Wingman's desktop runtime (Electron, about 160 MB, with
+#      curl.exe, which ships with Windows; PowerShell's web client where that
+#      fails), unless it is already unpacked, and uses it only when its size
+#      and SHA-256 match the pin below and Windows finds its digital
+#      signature valid. It contains Node.js, which runs the next step;
+#   2. downloads install.mjs from this site and runs it with that runtime: it
+#      checks the release's Ed25519 signature and every file's SHA-256 before
+#      anything is installed (read it at https://agent.ascii.computer/install.mjs);
+#   3. runs the release's scripts\install-edith.ps1, which test-starts the
+#      runtime and creates the Desktop and Start Menu shortcuts and the edith
+#      command (the terminal interface).
 # Run again where Wingman is installed, it brings that copy up to date the way
 # Settings, Updates does: the newer release is downloaded beside the installed
 # one and starts the next time Wingman does.
 # Everything is per user; no administrator rights are needed. Remove Wingman
 # (it asks first, and keeps your data in ~.edith) with:
-#   node "$env:LOCALAPPDATA\Programs\Wingman\src\main.js" uninstall
+#   edith uninstall
 
 function Install-Edith {
   $ErrorActionPreference = 'Stop'
   $site = 'https://agent.ascii.computer'
-  $minimum = [version]'22.13.0'
+  # The desktop runtime: the same pin as src\desktop\electron-runtime.json
+  # (test/site.test.js fails when they differ).
+  $runtimePin = @{
+    Version = '44.4.5'
+    Url = 'https://agent.ascii.computer/content/electron/signed-8ea7670d94e5/electron-v44.4.5-win32-x64.zip'
+    Size = 158141617
+    Sha256 = '8ea7670d94e57c064a9fca38a83c4c58d4de72003518f8b70fd15d3f7fcc67f5'
+  }
   $channel = if ($env:EDITH_CHANNEL) { $env:EDITH_CHANNEL } else { 'stable' }
   # Wingman was called EDITH before 5.5: a copy installed under that name is
   # brought up to date where it is, not installed a second time.
@@ -57,8 +66,17 @@ function Install-Edith {
     return @{ Ok = [string][char]0x221A; Fail = 'x'; Rule = [string][char]0x2500 }
   }
   $marks = Get-Marks
+  $live = $false
+  try { $live = $Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected } catch { }
+
+  # The step that is running, redrawn in place in a console.
+  function Write-Running([string]$Text) {
+    if ($live) { Write-Host ("`r  $Text" + (' ' * [Math]::Max(0, 70 - $Text.Length))) -NoNewline -ForegroundColor DarkGray }
+  }
+  function Clear-Running { if ($live) { Write-Host ("`r" + (' ' * 76) + "`r") -NoNewline } }
 
   function Write-StepLine([string]$Mark, [string]$Color, [string]$Text, [string]$Detail) {
+    Clear-Running
     Write-Host "  $Mark " -ForegroundColor $Color -NoNewline
     Write-Host $Text -NoNewline
     if ($Detail) { Write-Host "  $Detail" -ForegroundColor DarkGray -NoNewline }
@@ -99,32 +117,150 @@ function Install-Edith {
   # Windows PowerShell 5.1 may default to older TLS versions.
   try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
-  function Get-NodeVersion([string]$Path) {
-    try {
-      $text = (& $Path -p 'process.versions.node' 2>$null)
-      if ($LASTEXITCODE -eq 0 -and $text) { return [version]"$text".Trim() }
-    } catch { }
-    return $null
-  }
+  # --- The desktop runtime -----------------------------------------------------
+  # Unpacked where Wingman looks for it (src\desktop\launch.js), in the same
+  # layout: <folder>\win32-x64-v<version>-<first 12 of its SHA-256>, with the
+  # SHA-256 electron.exe had when it was unpacked beside it.
+  $archiveName = $runtimePin.Url.Substring($runtimePin.Url.LastIndexOf('/') + 1)
+  $runtimeName = "win32-x64-v$($runtimePin.Version)-$($runtimePin.Sha256.Substring(0, 12))"
+  $machineRuntimes = Join-Path $env:ProgramFiles 'EDITH\electron'
+  $userRuntimes = Join-Path $env:LOCALAPPDATA 'edith-electron'
 
-  function Find-Node {
-    $candidates = @()
-    $onPath = Get-Command node.exe -ErrorAction SilentlyContinue
-    if ($onPath) { $candidates += $onPath.Source }
-    $candidates += @("$env:ProgramFiles\nodejs\node.exe", "$env:LOCALAPPDATA\Programs\nodejs\node.exe")
-    foreach ($candidate in $candidates) {
-      if ($candidate -and (Test-Path -LiteralPath $candidate)) {
-        $version = Get-NodeVersion $candidate
-        if ($version -and $version -ge $minimum) { return $candidate }
-      }
+  # electron.exe unpacked earlier (by an administrator under Program Files,
+  # or for this user) that still has the SHA-256 recorded then, or $null.
+  function Find-PreparedRuntime {
+    foreach ($directory in @($machineRuntimes, $userRuntimes)) {
+      $folder = Join-Path $directory $runtimeName
+      $exe = Join-Path $folder 'electron.exe'
+      if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
+      try {
+        $version = "$(Get-Content -LiteralPath (Join-Path $folder 'version') -TotalCount 1 -ErrorAction Stop)".Trim() -replace '^v', ''
+        $recorded = "$(Get-Content -LiteralPath (Join-Path $folder 'electron.exe.sha256') -TotalCount 1 -ErrorAction Stop)".Trim()
+      } catch { continue }
+      if ($version -ne $runtimePin.Version -or $recorded -notmatch '^[a-f0-9]{64}$') { continue }
+      Write-Running 'Desktop runtime: checking the unpacked runtime'
+      if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower() -eq $recorded) { return $exe }
     }
     return $null
   }
 
-  $node = Find-Node
-  # Node.js is never installed for you: install it yourself, then run this again.
-  if (-not $node) { Stop-Install 'Node.js 22.13 or newer is needed.' @('Install the LTS release from https://nodejs.org, open a new PowerShell window and run this again.') }
-  Write-StepLine $marks.Ok 'Green' "Node.js $(Get-NodeVersion $node)" $node
+  # Downloads the runtime archive to $Path: curl.exe from System32 (the share
+  # received is redrawn), PowerShell's web client where that fails. Returns
+  # nothing, or why it could not.
+  function Save-RuntimeArchive([string]$Url, [string]$Path) {
+    $failures = @()
+    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    if (Test-Path -LiteralPath $curl) {
+      $protocols = if ($Url -like 'https:*') { '=https' } else { '=https,http' }
+      $arguments = @('--silent', '--show-error', '--fail', '--location', '--max-redirs', '5', '--proto', $protocols, '--proto-redir', $protocols,
+        '--connect-timeout', '30', '--retry', '2', '--ssl-revoke-best-effort', '--output', "`"$Path`"", "`"$Url`"")
+      $process = Start-Process -FilePath $curl -ArgumentList ($arguments -join ' ') -NoNewWindow -PassThru -RedirectStandardError "$Path.log"
+      $null = $process.Handle
+      while (-not $process.HasExited) {
+        $received = 0
+        try { $received = (Get-Item -LiteralPath $Path -ErrorAction Stop).Length } catch { }
+        Write-Running "Desktop runtime: downloading $([int]($received / 1000000)) of $([int]($runtimePin.Size / 1000000)) MB"
+        Start-Sleep -Milliseconds 250
+      }
+      $said = "$(Get-Content -LiteralPath "$Path.log" -TotalCount 1 -ErrorAction SilentlyContinue)".Trim()
+      Remove-Item -LiteralPath "$Path.log" -Force -ErrorAction SilentlyContinue
+      if ($process.ExitCode -eq 0) { return }
+      $failures += "curl.exe: $(if ($said) { $said } else { "exit code $($process.ExitCode)" })"
+    } else { $failures += 'curl.exe: it is not in System32' }
+    Write-Running 'Desktop runtime: downloading with PowerShell'
+    $progress = $ProgressPreference
+    try { $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path; return }
+    catch {
+      # Never the error's details: they are the whole page the network sent.
+      $response = $_.Exception.Response
+      $failures += "PowerShell: $(if ($response) { "HTTP $([int]$response.StatusCode)" } else { 'could not connect' })"
+    } finally { $ProgressPreference = $progress }
+    return ($failures -join '; ')
+  }
+
+  # Who signed the runtime, once Windows finds its digital signature valid;
+  # otherwise the install stops.
+  function Get-RuntimeSigner([string]$Exe) {
+    $status = ''; $signer = ''
+    try { $signature = Get-AuthenticodeSignature -LiteralPath $Exe; $status = "$($signature.Status)"; $signer = "$($signature.SignerCertificate.Subject)" }
+    catch { $status = "$($_.Exception.Message)" }
+    if ($status -ne 'Valid') { Stop-Install "The desktop runtime's digital signature is not valid ($status), so it was not used." @($Exe) }
+    if ($signer -match 'CN=("[^"]+"|[^,]+)') { return $Matches[1].Trim('"') }
+    return 'its publisher'
+  }
+
+  # Downloads, checks and unpacks the pinned runtime for this user. Nothing
+  # is unpacked unless the archive's size and SHA-256 match the pin.
+  function Install-DesktopRuntime {
+    New-Item -ItemType Directory -Force -Path $userRuntimes | Out-Null
+    $staging = Join-Path $userRuntimes ".extract-$(Get-Random)"
+    New-Item -ItemType Directory -Force -Path $staging | Out-Null
+    try {
+      $archive = Join-Path $staging $archiveName
+      $reason = Save-RuntimeArchive $runtimePin.Url $archive
+      if ($reason) { Stop-Install "Could not download the desktop runtime from $(([uri]$runtimePin.Url).Host)." @($reason, "This network may be filtering the web: ask IT to allow $(([uri]$runtimePin.Url).Host), or try another network.") }
+      Write-Running 'Desktop runtime: checking its SHA-256'
+      $size = (Get-Item -LiteralPath $archive).Length
+      if ($size -ne $runtimePin.Size -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLower() -ne $runtimePin.Sha256) {
+        Stop-Install 'The desktop runtime that arrived does not match its pinned size and SHA-256, so it was not used.' @("$size of $($runtimePin.Size) bytes arrived. Try again, or from another network.")
+      }
+      Write-Running 'Desktop runtime: unpacking'
+      $contents = Join-Path $staging 'contents'
+      New-Item -ItemType Directory -Force -Path $contents | Out-Null
+      $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+      $unpacked = $false
+      if (Test-Path -LiteralPath $tar) { & $tar -xf $archive -C $contents; $unpacked = $LASTEXITCODE -eq 0 }
+      if (-not $unpacked) {
+        Remove-Item -LiteralPath $contents -Recurse -Force -ErrorAction SilentlyContinue
+        try { Expand-Archive -LiteralPath $archive -DestinationPath $contents -Force }
+        catch { Stop-Install 'Could not unpack the desktop runtime.' @("$($_.Exception.Message)") }
+      }
+      $exe = Join-Path $contents 'electron.exe'
+      $version = ''
+      try { $version = "$(Get-Content -LiteralPath (Join-Path $contents 'version') -TotalCount 1 -ErrorAction Stop)".Trim() -replace '^v', '' } catch { }
+      if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or $version -ne $runtimePin.Version) { Stop-Install 'The desktop runtime archive did not contain the expected program and version.' }
+      # Before it is put in place, so a runtime Windows would not trust is never left for the next run.
+      $null = Get-RuntimeSigner $exe
+      Set-Content -LiteralPath (Join-Path $contents 'electron.exe.sha256') -Value (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower() -Encoding ASCII
+      $folder = Join-Path $userRuntimes $runtimeName
+      if (Test-Path -LiteralPath $folder) {
+        try { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop }
+        catch { Stop-Install "Could not replace $folder. A running Wingman may be using it: close every Wingman window and run this again." }
+      }
+      Move-Item -LiteralPath $contents -Destination $folder
+      return (Join-Path $folder 'electron.exe')
+    } finally { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+
+  # The runtime that runs the installer: EDITH_ELECTRON_PATH as it is, else
+  # the pinned one with a valid signature. { Path, Detail }.
+  function Get-DesktopRuntime {
+    if ($env:EDITH_ELECTRON_PATH) {
+      if (-not (Test-Path -LiteralPath $env:EDITH_ELECTRON_PATH -PathType Leaf)) { Stop-Install "EDITH_ELECTRON_PATH does not name a file: $env:EDITH_ELECTRON_PATH" }
+      return @{ Path = (Resolve-Path -LiteralPath $env:EDITH_ELECTRON_PATH).Path; Detail = 'from EDITH_ELECTRON_PATH' }
+    }
+    $exe = Find-PreparedRuntime
+    if (-not $exe) { $exe = Install-DesktopRuntime }
+    return @{ Path = $exe; Detail = "Electron $($runtimePin.Version), signed by $(Get-RuntimeSigner $exe)" }
+  }
+
+  # Runs a script with the runtime as Node.js in this console, and returns its
+  # exit code. Throws when Windows will not start it.
+  function Invoke-AsNode([string]$Program, [string[]]$Arguments) {
+    # A trailing backslash would escape the closing quote.
+    $quoted = ($Arguments | ForEach-Object { "`"$($_ -replace '(\\+)$', '$1$1')`"" }) -join ' '
+    # Start-Process passes this process's environment on; it is put back at once.
+    $previous = $env:ELECTRON_RUN_AS_NODE
+    $env:ELECTRON_RUN_AS_NODE = '1'
+    try { $process = Start-Process -FilePath $Program -ArgumentList $quoted -NoNewWindow -PassThru }
+    finally { if ($null -eq $previous) { Remove-Item -LiteralPath Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue } else { $env:ELECTRON_RUN_AS_NODE = $previous } }
+    $null = $process.Handle
+    while (-not $process.HasExited) { Start-Sleep -Milliseconds 100 }
+    return $process.ExitCode
+  }
+
+  $runtime = Get-DesktopRuntime
+  Write-StepLine $marks.Ok 'Green' 'Desktop runtime' $runtime.Detail
 
   # install.mjs starts with this line; a web filter's block page does not.
   $installerMark = '// EDITH installer'
@@ -188,10 +324,13 @@ function Install-Edith {
     Save-Installer "$site/install.mjs" $installer
     # The channel is passed only when it was asked for: an installed copy
     # otherwise keeps the one it follows.
-    $arguments = @('--dir', $directory)
+    $arguments = @($installer, '--dir', $directory)
     if ($env:EDITH_CHANNEL) { $arguments += @('--channel', $channel) }
-    & $node $installer @arguments
-    $code = $LASTEXITCODE
+    try { $code = Invoke-AsNode $runtime.Path $arguments }
+    catch {
+      Stop-Install 'Windows would not start the desktop runtime.' @("$($_.Exception.Message)", "Runtime: $($runtime.Path)",
+        'If your organization limits which programs run, ask IT to allow it by its publisher (Properties, Digital Signatures) or its hash.')
+    }
   } finally {
     Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
   }
@@ -200,22 +339,65 @@ function Install-Edith {
   if ($code -ne 0 -and $code -ne 3) { Stop-Install '' }
   $outcome = if ($existing -and $code -eq 0) { 'Wingman is updated' } else { 'Wingman is installed' }
 
-  # The installed copy's setup: desktop runtime and shortcuts. It prints its
-  # steps under the ones above (EDITH_SETUP_NESTED: no heading of its own).
-  $setup = Join-Path $directory 'scripts\install-edith.ps1'
+  # The release that now runs: versions\<commit> as versions\active.json
+  # names it (src\update\versions.js), else the folder's own copy.
+  function Get-ActiveCopy([string]$Root) {
+    $commit = $null
+    try {
+      $active = Get-Content -LiteralPath (Join-Path $Root 'versions\active.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+      $commit = if ("$($active.channel)" -eq 'beta' -and $active.beta) { $active.beta } else { $active.stable }
+    } catch { }
+    if ("$commit" -match '^[0-9a-f]{7,40}$') {
+      $release = Join-Path $Root "versions\$commit"
+      if ((Test-Path -LiteralPath (Join-Path $release '.complete')) -and (Test-Path -LiteralPath (Join-Path $release 'src\main.js'))) { return $release }
+    }
+    return $Root
+  }
+
+  # Node.js 22.13+, only for the setup of a release from before #565, which
+  # still runs Node.js. Never installed for you.
+  function Find-Node {
+    $candidates = @()
+    $onPath = Get-Command node.exe -ErrorAction SilentlyContinue
+    if ($onPath) { $candidates += $onPath.Source }
+    $candidates += @("$env:ProgramFiles\nodejs\node.exe", "$env:LOCALAPPDATA\Programs\nodejs\node.exe")
+    foreach ($candidate in $candidates) {
+      if (-not $candidate -or -not (Test-Path -LiteralPath $candidate)) { continue }
+      $text = $null
+      try { $text = (& $candidate -p 'process.versions.node' 2>$null) } catch { }
+      if ($LASTEXITCODE -eq 0 -and "$text" -match '^\s*(\d+)\.(\d+)\.' -and ([int]$Matches[1] -gt 22 -or ([int]$Matches[1] -eq 22 -and [int]$Matches[2] -ge 13))) { return $candidate }
+    }
+    return $null
+  }
+
+  # The release's setup: shortcuts and the edith command, on the runtime
+  # checked above. It prints its steps under the ones above
+  # (EDITH_SETUP_NESTED: no heading of its own). It shortcuts to the install
+  # folder's launcher, which starts whichever release is active.
+  $setup = Join-Path (Get-ActiveCopy $directory) 'scripts\install-edith.ps1'
   $setupCode = 1
   if (Test-Path -LiteralPath $setup) {
-    $env:EDITH_SETUP_NESTED = '1'
-    # A child PowerShell: the execution policy may not allow running a .ps1 directly.
-    try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup -Node $node; $setupCode = $LASTEXITCODE }
-    finally { Remove-Item -LiteralPath Env:\EDITH_SETUP_NESTED -ErrorAction SilentlyContinue }
+    $setupArguments = @('-Runtime', $runtime.Path)
+    if ("$(Get-Content -LiteralPath $setup -Raw)" -notmatch '\[string\]\$Runtime') {
+      $node = Find-Node
+      $setupArguments = if ($node) { @('-Node', $node) } else { $null }
+    }
+    if ($setupArguments) {
+      $env:EDITH_SETUP_NESTED = '1'
+      # A child PowerShell: the execution policy may not allow running a .ps1 directly.
+      try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup @setupArguments; $setupCode = $LASTEXITCODE }
+      finally { Remove-Item -LiteralPath Env:\EDITH_SETUP_NESTED -ErrorAction SilentlyContinue }
+    } else {
+      Write-StepLine $marks.Fail 'Red' 'This release still needs Node.js 22.13 or newer to set up.'
+      Write-Host '    Install the LTS release from https://nodejs.org, open a new PowerShell window and run this again.'
+    }
   } else { Write-StepLine $marks.Fail 'Red' "$setup is missing." }
 
   if ($setupCode -eq 0) {
     Write-Closing 'Green' "$outcome." @('Open it from the Start Menu or the Desktop shortcut.')
   } elseif ($setupCode -eq 2) {
     Write-Closing 'Yellow' "$outcome, but Windows would not start its desktop runtime (the reason is above)." @(
-      "The terminal interface works now: & '$node' '$directory\src\main.js'")
+      'The shortcuts are in place and will work once that is resolved.')
   } else {
     Write-Closing 'Yellow' "$outcome, but its setup did not finish (the reason is above)." @(
       "Run it again with: powershell -ExecutionPolicy Bypass -File '$setup'")

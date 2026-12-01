@@ -8,9 +8,9 @@ name: CI
 #     and of the website's live demo (site/public/demo) match the source.
 #
 # Kept lean on Actions minutes (Windows minutes bill at 2x on private repos):
-# - Pushes to master are not re-tested: each merge was tested on its pull
-#   request, and the nightly publish (publish.yml) runs the full suite on
-#   Windows before releasing master.
+# - Pushes to next and master are not re-tested: each merge was tested on its
+#   pull request, and the publish (publish.yml) runs the full suite on
+#   Windows before releasing.
 # - Draft pull requests and changes that only touch Markdown are skipped.
 # - The Windows jobs wait for the Linux tests, so a failing change does not
 #   also spend Windows minutes.
@@ -36,9 +36,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-        with:
-          # test/update-cleanup.test.js reads the trees of past release commits.
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -53,8 +50,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

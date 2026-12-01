@@ -4,6 +4,8 @@
 // Every value from a file is escaped as text, or checked (colors, numbers)
 // before it reaches a style.
 import { formatGeneral } from "./number-formats.js";
+import { luminance } from "./office-colors.js";
+import { columnLetters } from "../cell-reference.js";
 
 export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'";
 
@@ -11,20 +13,8 @@ export function escapeHtml(value) {
   return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&#39;");
 }
 
-// Column 28 is "AB".
-function columnLetters(column) {
-  let letters = "";
-  for (let rest = column; rest > 0; rest = Math.floor((rest - 1) / 26)) letters = String.fromCharCode(65 + ((rest - 1) % 26)) + letters;
-  return letters;
-}
-
 const hex = (value) => (typeof value === "string" && /^[0-9a-fA-F]{6}$/.test(value) ? `#${value}` : null);
 const number = (value, digits = 3) => (Number.isFinite(value) ? Number(value.toFixed(digits)) : 0);
-// Relative luminance of an RRGGBB color: 0 is black, 1 is white.
-function luminance(color) {
-  const channel = (at) => { const value = parseInt(color.slice(at, at + 2), 16) / 255; return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4; };
-  return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
-}
 // A font family from a file, as a safe quoted name (or nothing).
 const fontName = (value) => (typeof value === "string" && /^[A-Za-z0-9 ._-]{1,60}$/.test(value) ? `"${value}",` : "");
 
@@ -152,6 +142,12 @@ export function renderWorkbookHtml(workbook, { title = "Workbook" } = {}) {
 
 const CHART_COLORS = ["4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47", "264478", "9E480E", "636363", "997300", "255E91", "43682B"];
 
+// The extremes of a list of numbers and a starting value. A loop, not
+// Math.min(...values): a chart may hold 240,000 cached points, more
+// arguments than one call takes.
+function smallest(values, start) { let low = start; for (const value of values) if (value < low) low = value; return low; }
+function largest(values, start) { let high = start; for (const value of values) if (value > high) high = value; return high; }
+
 // Axis ticks covering low..high with a round step.
 function ticksFor(low, high) {
   if (low === high) { low = Math.min(0, low); high = Math.max(1, high); }
@@ -231,10 +227,10 @@ export function chartSvg(chart, width = 640, height = 400, { ink = "#374151", gr
   const stacked = chart.stacked && chart.kind !== "line" && chart.kind !== "scatter";
   const totals = chart.categories.map((_label, at) => chart.series.reduce((sum, series) => sum + Math.max(0, series.values[at] ?? 0), 0));
   const all = chart.series.flatMap((series) => series.values.filter((value) => value !== null));
-  const ticks = ticksFor(Math.min(0, ...all), stacked ? Math.max(0, ...totals) : Math.max(0, ...all));
+  const ticks = ticksFor(smallest(all, 0), stacked ? largest(totals, 0) : largest(all, 0));
   const low = ticks[0], high = ticks.at(-1);
   const horizontal = chart.kind === "bar" && chart.horizontal;
-  const labelWidth = horizontal ? Math.min(160, Math.max(...chart.categories.map((label) => label.length), 3) * 6.4 + 12) : Math.max(...ticks.map((tick) => shortNumber(tick).length)) * 6.6 + 14;
+  const labelWidth = horizontal ? Math.min(160, largest(chart.categories.map((label) => label.length), 3) * 6.4 + 12) : Math.max(...ticks.map((tick) => shortNumber(tick).length)) * 6.6 + 14;
   const plot = { left: 12 + labelWidth, right: width - 16, top, bottom: bottom - (horizontal ? 20 : 24) };
   const plotWidth = Math.max(10, plot.right - plot.left), plotHeight = Math.max(10, plot.bottom - plot.top);
   const scale = (value) => (value - low) / (high - low || 1);

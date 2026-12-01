@@ -13,7 +13,7 @@ import { abortableSleep } from "../abortable-sleep.js";
 import { networkReason } from "../http-body.js";
 
 const TOKEN_TIMEOUT_MS = 30_000;
-export const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
+const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 const DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 // Answers that mean "the user has to sign in again", not "try again later".
 const INTERACTION_ERRORS = new Set(["invalid_grant", "interaction_required", "login_required", "consent_required"]);
@@ -187,6 +187,29 @@ export async function refreshTokens({ cloud, tenant, clientId, refreshToken, sco
   const payload = await postForm(endpoint(cloud, tenant, "token"),
     { client_id: clientId, grant_type: "refresh_token", refresh_token: refreshToken, scope }, { fetch, signal });
   return readTokens(payload, now());
+}
+
+// --- Tenant discovery -------------------------------------------------------
+
+const SHARED_TENANTS = new Set(["common", "organizations", "consumers"]);
+
+// Where a tenant's Graph lives, from Microsoft's public OpenID discovery
+// document for it (msgraph_host). A shared endpoint describes no tenant.
+// Returns the bare host, or "" when it cannot be learned; never throws
+// unless the caller cancelled.
+export async function tenantGraphHost(cloud, tenant, { fetch = globalThis.fetch, signal } = {}) {
+  const id = String(tenant ?? "").trim();
+  if (!id || SHARED_TENANTS.has(id.toLowerCase())) return "";
+  try {
+    const response = await fetch(`${cloud.login}/${encodeURIComponent(id)}/v2.0/.well-known/openid-configuration`,
+      { signal: requestSignal(signal, TOKEN_TIMEOUT_MS), headers: { accept: "application/json" } });
+    if (!response.ok) return "";
+    const host = (await response.json())?.msgraph_host;
+    return typeof host === "string" && /^[a-z0-9.-]{1,253}$/i.test(host) ? host.toLowerCase() : "";
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return "";
+  }
 }
 
 // --- Device code ------------------------------------------------------------

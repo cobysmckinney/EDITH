@@ -6,17 +6,13 @@ export const CONFIG_DIR = join(homedir(), ".edith");
 export const CONFIG_PATH = join(CONFIG_DIR, "config");
 export const SESSION_DIR = join(CONFIG_DIR, "sessions");
 export const AGENTS_FILENAME = "AGENTS.md";
-// The guidance file of the directory Wingman was started from. A chat can work
-// in another folder: code that shows, edits or protects guidance asks
-// workspaceAgentsPath() (src/paths.js) at the time it needs the path.
-export const AGENTS_PATH = join(process.cwd(), AGENTS_FILENAME);
 export const LEGACY_NOTES_PATH = join(CONFIG_DIR, "notes.md");
 export const SKILLS_DIR = join(CONFIG_DIR, "skills");
 export const TOOLS_DIR = join(CONFIG_DIR, "tools");
 export const SUBAGENTS_DIR = join(CONFIG_DIR, "subagents");
 // The Windows admin pack's script library (src/scripts.js).
 export const SCRIPTS_DIR = join(CONFIG_DIR, "scripts");
-// The Windows admin pack's recorded changes (src/changes.js changesDir()).
+// The Windows admin pack's recorded changes (src/change-records.js changesDir()).
 export const CHANGES_DIR = join(CONFIG_DIR, "changes");
 export const SCRATCH_DIR = join(CONFIG_DIR, "scratch");
 export const LOG_DIR = join(CONFIG_DIR, "logs");
@@ -50,13 +46,15 @@ export const MAX_SKILLS_CHARS = 40_000;
 export const CHAT_TIMEOUT_MS = 300_000;
 export const DEFAULT_SHELL_TIMEOUT_MS = 60_000;
 export const MAX_SHELL_TIMEOUT_MS = 300_000;
+// Wingman's own long runs (a change's apply or rollback script, a WinRM
+// fan-out) may raise a session's limit up to this; a tool argument never can.
+export const MAX_INTERNAL_TIMEOUT_MS = 4 * 3_600_000;
 export function shellLabel(platform = process.platform) {
   return platform === "win32" ? "Windows PowerShell (powershell.exe)" : "bash";
 }
 export const SHELL_DESCRIPTION = shellLabel();
 
-// Names for personal skills (also their file names) and for custom tools.
-export const SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+// Names for custom tools.
 export const TOOL_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 // Conversation management. MAX_CONTEXT_CHARS is an approximate request budget
@@ -74,6 +72,8 @@ export const MAX_TOOL_RESULT_CHARS = 60_000;
 // Request tuning defaults. Values are optional: Wingman only sends the fields the
 // user configures, so gateways that reject unknown keys keep working.
 export const REASONING_EFFORTS = ["minimal", "low", "medium", "high"];
+// The effort Claude Code is asked for at each setting: it has no "minimal".
+export const CLAUDE_REASONING_EFFORTS = { minimal: "low", low: "low", medium: "medium", high: "high" };
 export const MIN_TEMPERATURE = 0;
 export const MAX_TEMPERATURE = 2;
 export const MIN_TOP_P = 0;
@@ -98,8 +98,9 @@ export const MAX_PARALLEL_TOOLS = 8;
 export const DEFAULT_SEARCH_TIMEOUT_MS = 30_000;
 export const MAX_AGENTS_FILES = 8;
 export const MAX_AGENTS_TOTAL_CHARS = 96_000;
-
-export const SESSION_EXTENSION = ".json";
+// A saved session's id (also its file name without .json). Memories name
+// the conversation they were learned in with it.
+export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
 export const MAX_SESSION_BYTES = 8_000_000;
 export const MAX_SESSION_MESSAGES = 5_000;
 export const SESSION_TITLE_CHARS = 60;
@@ -118,3 +119,8 @@ export const HARD_MAX_TOOL_ROUNDS = 2_000;
 export const MAX_TOOL_CALLS = 16;
 export const SHELL_TOOL_NAME = "run_shell";
 export const MAX_RESPONSE_CHARS = 2_000_000;
+// The largest document extract_document reads, and so the largest one
+// web_fetch saves for it and a Microsoft 365 download or upload carries.
+// Office files with images are often several MB; the ZIP reader's per-part
+// and total decompression limits remain the zip-bomb protection.
+export const MAX_DOCUMENT_BYTES = 25_000_000;

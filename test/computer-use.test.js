@@ -34,6 +34,16 @@ test("Cua inner validation preserves empty replacements and rejects unknown fiel
   assert.equal(computerOperationEffect("click"), "mutating");
 });
 
+test("browser_navigate takes web addresses and about:blank only (#472)", () => {
+  const tab = { target_id: "t", tab_id: "b" };
+  for (const url of ["https://example.com/", "http://intranet.example/a", "about:blank"]) {
+    assert.equal(validateComputerOperation("browser_navigate", { ...tab, url }).url, url);
+  }
+  for (const url of ["about:inducebrowsercrashforrealz", "ABOUT:settings/passwords", "about:blank#x", "chrome://settings", "file:///C:/x", "javascript:alert(1)", "https://"]) {
+    assert.throws(() => validateComputerOperation("browser_navigate", { ...tab, url }), /http or https URL, or about:blank/, url);
+  }
+});
+
 test("an aborted computer request cannot initialize Cua", async () => {
   const controller = new AbortController(); controller.abort();
   const result = await computerExecute({ operation: "list_windows", arguments: {} }, { signal: controller.signal });

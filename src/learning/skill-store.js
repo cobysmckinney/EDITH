@@ -3,9 +3,9 @@
 // ~/.edith/skills/.archive/<name>.md (retired by the curator or the user;
 // <name>.<number>.md when that name was archived before).
 // Nothing here deletes a skill's content: undo and archive move files.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { replaceStoreFile } from "../store-file.js";
 import { SKILLS_DIR, CONFIG_DIR } from "../constants.js";
 import { parseLearnedSkill, formatLearnedSkill, renderSkillBody, lineDiff } from "./skill-file.js";
 
@@ -25,12 +25,7 @@ const historyDir = (name) => join(HISTORY_DIR, checkName(name));
 const historyPath = (name, version) => join(historyDir(name), `${version}.md`);
 
 export function atomicWrite(path, text) {
-  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    renameSync(temporary, path);
-  } finally { rmSync(temporary, { force: true }); }
+  replaceStoreFile(path, text);
 }
 
 // The active file of a personal skill (.md, or .txt for hand-written ones).

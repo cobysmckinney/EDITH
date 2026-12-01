@@ -22,6 +22,7 @@ import { randomUUID } from "node:crypto";
 import { validateBrowserCall } from "./operations.js";
 import { isRecord } from "../is-record.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { notExecuted, outcomeUnknown } from "../tool-results.js";
 
 // Set by the desktop app on the runs it serves (spawnJobProcess strips it
 // from every other run's environment).
@@ -67,19 +68,19 @@ export function createRunBrowserHost({ channel = process, env = process.env, lim
   }
   // Whether a call that was sent ran is not known once the desktop is gone.
   function onDisconnect() {
-    for (const id of [...pending.keys()]) settle(id, { error: `${DESKTOP_GONE}; whether this operation ran is unknown. Check before repeating it.`, uncertain: true });
+    for (const id of [...pending.keys()]) settle(id, outcomeUnknown(`${DESKTOP_GONE}; whether this operation ran is unknown. Check before repeating it.`));
   }
 
   function run(operation, args, { signal } = {}) {
-    if (!offered || !channel.connected) return Promise.resolve({ error: NO_DESKTOP, not_executed: true });
+    if (!offered || !channel.connected) return Promise.resolve(notExecuted(NO_DESKTOP));
     let call;
     try { call = validateBrowserCall({ ...args, operation }); }
-    catch (error) { return Promise.resolve({ error: error.message, not_executed: true }); }
-    if (pending.size >= MAX_PENDING_CALLS) return Promise.resolve({ error: "Too many browser operations at once; wait for one to finish.", not_executed: true });
+    catch (error) { return Promise.resolve(notExecuted(error.message)); }
+    if (pending.size >= MAX_PENDING_CALLS) return Promise.resolve(notExecuted("Too many browser operations at once; wait for one to finish."));
     signal?.throwIfAborted();
     const id = nextId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => settle(id, { error: "The desktop app did not answer in time; whether this operation ran is unknown. Check before repeating it.", uncertain: true }), limitMs);
+      const timer = setTimeout(() => settle(id, outcomeUnknown("The desktop app did not answer in time; whether this operation ran is unknown. Check before repeating it.")), limitMs);
       timer.unref?.();
       const onAbort = () => {
         if (!take(id)) return;
@@ -91,7 +92,7 @@ export function createRunBrowserHost({ channel = process, env = process.env, lim
       pending.set(id, { resolve, finish });
       signal?.addEventListener("abort", onAbort, { once: true });
       try { channel.send({ type: CALL, id, operation: call.operation, args: call.args }); }
-      catch { settle(id, { error: `${DESKTOP_GONE}. Nothing was done.`, not_executed: true }); }
+      catch { settle(id, notExecuted(`${DESKTOP_GONE}. Nothing was done.`)); }
     });
   }
 
@@ -117,12 +118,12 @@ export function serveRunBrowser(child, { browser, runId }) {
   async function onCall(message) {
     const { id, operation, args } = message;
     if (calls.has(id)) { refuse("duplicate"); return; }
-    if (calls.size >= MAX_PENDING_CALLS) { reply(id, { error: "Too many browser operations at once; wait for one to finish.", not_executed: true }); return; }
+    if (calls.size >= MAX_PENDING_CALLS) { reply(id, notExecuted("Too many browser operations at once; wait for one to finish.")); return; }
     let call;
     try {
       if (!isRecord(args) || Array.isArray(args)) throw new Error("Browser arguments must be a JSON object.");
       call = validateBrowserCall({ ...args, operation });
-    } catch (error) { refuse("invalid"); reply(id, { error: error.message, not_executed: true }); return; }
+    } catch (error) { refuse("invalid"); reply(id, notExecuted(error.message)); return; }
     const controller = new AbortController();
     calls.set(id, controller);
     let result;
@@ -136,7 +137,7 @@ export function serveRunBrowser(child, { browser, runId }) {
     if (!isRecord(message) || !validId(message.id)) return;
     if (message.type === CANCEL) { calls.get(message.id)?.abort(); return; }
     if (message.type !== CALL) return;
-    if (!browser()) { reply(message.id, { error: "Wingman's browser is closed. Nothing was done.", not_executed: true }); return; }
+    if (!browser()) { reply(message.id, notExecuted("Wingman's browser is closed. Nothing was done.")); return; }
     onCall(message).catch(() => reply(message.id, { error: "The browser could not run this operation." }));
   }
 

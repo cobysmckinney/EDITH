@@ -11,6 +11,11 @@
 //     not on a button, so no key press answers it;
 //   - a prompt's affirmative buttons accept nothing for a moment after it
 //     appears, which also covers a double-click landing on the next prompt.
+//
+// The same rules hold for the prompts of Wingman's browser (a page's
+// confirm(), a site asking for a client certificate) and its address bar.
+
+import { useEffect, useState } from "react";
 
 // How long after a key press the user still counts as typing.
 export const TYPING_WINDOW_MS = 1_500;
@@ -60,6 +65,24 @@ export function trappedTabTarget(focusable, active, backwards = false) {
 export function promptFocus({ active, lastKeyAt = 0, now = Date.now(), affirmative = true } = {}) {
   if (isTextEntry(active)) return "stay";
   return affirmative && now - lastKeyAt < TYPING_WINDOW_MS ? "card" : "button";
+}
+
+// Puts focus where a new prompt may have it (promptFocus) and reports when
+// its affirmative buttons start accepting input (false for ARM_DELAY_MS).
+// promptId: a new value is a new prompt. cardRef: the prompt's element
+// (tabIndex -1); buttonRef: its default button or field. affirmative: false
+// when that default refuses (Deny), so it may take focus from a typist.
+export function usePromptFocus(promptId, cardRef, buttonRef, affirmative = true) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    const target = promptFocus({ active: document.activeElement, lastKeyAt: lastTypedAt(), affirmative });
+    if (target === "card") cardRef.current?.focus();
+    else if (target === "button") buttonRef.current?.focus();
+    setArmed(false);
+    const timer = setTimeout(() => setArmed(true), ARM_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [promptId]);
+  return armed;
 }
 
 // The time of the last key that types something. Modifier keys alone, and

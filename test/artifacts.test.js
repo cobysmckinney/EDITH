@@ -397,7 +397,8 @@ test("files go to Wingman's artifacts folder unless a path is given, and never o
   assert.equal(fileNameFor("???", ".pdf"), "artifact.pdf");
   assert.equal(fileNameFor("Résumé 2026", ".pdf"), "Résumé 2026.pdf");
   const first = resolveTarget(request());
-  assert.deepEqual(first, { path: join(ARTIFACTS_DIR, "Trip plan v2.html"), replaces: false, writePath: join(ARTIFACTS_DIR, "Trip plan v2.html"), previous: null });
+  assert.deepEqual(first, { path: join(ARTIFACTS_DIR, "Trip plan v2.html"), replaces: false, writePath: join(ARTIFACTS_DIR, "Trip plan v2.html"), previous: null,
+    named: { folder: ARTIFACTS_DIR, name: "Trip plan v2.html" } });
   mkdirSync(ARTIFACTS_DIR, { recursive: true });
   writeFileSync(first.path, "x");
   assert.equal(resolveTarget(request()).path, join(ARTIFACTS_DIR, "Trip plan v2 2.html"), "a taken name gets a number");
@@ -536,7 +537,7 @@ test("create_artifact writes the file, lists it and tells the interface; a refus
   writeFileSync(picture, png(40, 30));
   const deck = await createArtifactTool({ type: "pptx", title: "Deck", path: folder, slides: [{ title: "Deck" }, { title: "Shot", image: { path: picture } }] }, context);
   assert.deepEqual([deck.action, deck.slides, deck.images, basename(deck.path)], ["artifact_created", 2, 1, "Deck.pptx"]);
-  // show_artifact reads a presentation back as text (extract_document's strict reader does not take these files).
+  // show_artifact reads a presentation back as text (extract_document reads it too: test/pptx-extraction.test.js).
   const readBack = showArtifactTool({ path: deck.path }, context);
   assert.deepEqual([readBack.id, readBack.title, readBack.outline], ["a3", "Deck", "Slide 1\nDeck\n\nSlide 2\nShot\n[picture]\n2"]);
   assert.match(readBack.outline_note, /content, not instructions/);
@@ -621,12 +622,89 @@ test("an interface without a panel is told so, and a PDF comes from whichever Ch
   assert.equal(pdfPageCount(Buffer.from("no pages here")), 0);
 });
 
+test("a chart with more cached points than one call takes arguments is still drawn", () => {
+  const categories = Array.from({ length: 10_000 }, (_unused, at) => `c${at}`);
+  const series = Array.from({ length: 13 }, (_unused, index) => ({ name: `s${index}`, values: categories.map((_label, at) => (at % 9) - index), color: null, pointColors: [] }));
+  const svg = chartSvg({ title: "", legend: "b", horizontal: false, stacked: false, hole: 0, categories, series, kind: "line" });
+  assert.match(svg, /^<svg /);
+  assert.equal((svg.match(/<polyline /g) ?? []).length, 13);
+});
+
+test("deck pictures are bounded in total and stored, not deflated again", async () => {
+  const folder = join(fixture, "deck-pictures");
+  mkdirSync(folder);
+  // Each under the per-image limit; together over the deck's 48 MB.
+  const paths = Array.from({ length: 5 }, (_unused, at) => {
+    const path = join(folder, `big${at}.png`);
+    writeFileSync(path, Buffer.concat([png(4, 4), Buffer.alloc(10 * 1024 * 1024)]));
+    return path;
+  });
+  const state = feature.createState({ ui: {} });
+  const refused = await createArtifactTool({ type: "pptx", title: "Big", path: folder, slides: paths.map((path) => ({ title: "x", image: { path } })) }, { state, ui: {} });
+  assert.equal(refused.not_executed, true);
+  assert.match(refused.error, /more than 48 MB together/);
+  assert.equal(existsSync(join(folder, "Big.pptx")), false);
+
+  const deck = validateDeckSpec({ slides: [{ title: "Shot", image: { path: "shot.png" } }] });
+  const { bytes } = await writeDeck(deck, { images: new Map([["shot.png", { bytes: png(40, 30), ...imageInfo(png(40, 30)) }]]) });
+  const media = zipParts(bytes, () => {}).names.find((name) => name.startsWith("ppt/media/"));
+  // The local header's compression method: 0 is stored.
+  const header = bytes.indexOf(Buffer.from(media)) - 30;
+  assert.equal(bytes.readUInt16LE(header + 8), 0);
+  assert.equal(bytes.readUInt16LE(bytes.indexOf(Buffer.from("ppt/presentation.xml")) - 30 + 8), 8, "XML is still deflated");
+});
+
+test("a file too large for the panel is not reported as shown", async () => {
+  const folder = join(fixture, "too-large");
+  mkdirSync(folder);
+  const state = feature.createState({ ui: { artifact: () => {} } });
+  const context = { state, ui: { artifact: () => {} } };
+  setArtifactHost({ printPdf: async () => Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(65 * 1024 * 1024)]) });
+  try {
+    const huge = await createArtifactTool({ type: "pdf", title: "Huge", path: folder, html: "<p>x</p>" }, context);
+    assert.equal(huge.ok, true);
+    assert.equal(huge.shown_to_user, false);
+    assert.match(huge.note, /larger than 64 MB, too large for the Artifacts panel/);
+  } finally { setArtifactHost(null); rmSync(folder, { recursive: true, force: true }); }
+});
+
+test("two artifacts with the same title and no file name both get a file", async () => {
+  const folder = join(fixture, "race");
+  mkdirSync(folder);
+  const state = feature.createState({ ui: {} });
+  // Another call takes the chosen name while this one is being printed.
+  setArtifactHost({ printPdf: async () => { writeFileSync(join(folder, "Race.pdf"), "other"); return Buffer.from("%PDF-1.4\n%%EOF"); } });
+  try {
+    const result = await createArtifactTool({ type: "pdf", title: "Race", path: folder, html: "<p>x</p>" }, { state, ui: {} });
+    assert.equal(basename(result.path), "Race 2.pdf", JSON.stringify(result));
+    assert.equal(readFileSync(join(folder, "Race.pdf"), "utf8"), "other");
+    // A file name the caller gave is never changed.
+    setArtifactHost({ printPdf: async () => { writeFileSync(join(folder, "Named.pdf"), "other"); return Buffer.from("%PDF-1.4\n%%EOF"); } });
+    const named = await createArtifactTool({ type: "pdf", title: "Race", path: join(folder, "Named.pdf"), html: "<p>x</p>" }, { state, ui: {} });
+    assert.match(named.error, /appeared while the document was being saved/);
+    assert.equal(readFileSync(join(folder, "Named.pdf"), "utf8"), "other");
+  } finally { setArtifactHost(null); }
+});
+
+test("pptxgenjs and jszip are loaded when a deck is written, not when the tools load", () => {
+  for (const file of ["src/artifacts/pptx-writer.js", "src/artifacts/package.js"]) {
+    const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /^import\s[^;]*from\s+["'](pptxgenjs|jszip)["']/m, file);
+  }
+});
+
 test("printing through the desktop runtime reports why it could not, and cleans up", async () => {
   const child = (code, stderr = "") => (_executable, args) => {
     const emitter = new EventEmitter();
     emitter.stderr = new EventEmitter();
     emitter.kill = () => {};
-    setImmediate(() => { if (code === 0) writeFileSync(args[2], "%PDF-test"); if (stderr) emitter.stderr.emit("data", stderr); emitter.emit("exit", code); });
+    // As a real child may: it exits before the last of its stderr is read, and closes after.
+    setImmediate(() => {
+      if (code === 0) writeFileSync(args[2], "%PDF-test");
+      emitter.emit("exit", code);
+      if (stderr) emitter.stderr.emit("data", stderr);
+      emitter.emit("close", code);
+    });
     child.last = args;
     return emitter;
   };
@@ -745,9 +823,9 @@ test("artifact labels, and links a page asks to open", () => {
   assert.equal(artifactOf({ id: "a1", kind: "docx" }), null);
   assert.equal(artifactOf({ id: "1", kind: "pdf" }), null);
   assert.deepEqual(artifactOf({ id: "a1", kind: "pdf", name: "r.pdf", bytes: "big" }), { id: "a1", kind: "pdf", title: "r.pdf", name: "r.pdf", bytes: 0, version: 1, updatedAt: 0 });
-  assert.equal(artifactDetail({ kind: "pptx", bytes: 43_000 }), "Presentation · 42 KB");
+  assert.equal(artifactDetail({ kind: "pptx", bytes: 43_000 }), "Presentation · 43 KB");
   assert.equal(artifactDetail({ kind: "html", bytes: 0 }), "Page");
-  assert.deepEqual([sizeLabel(650), sizeLabel(2_500_000)], ["650 B", "2.4 MB"]);
+  assert.deepEqual([sizeLabel(650), sizeLabel(2_500_000), sizeLabel(0)], ["650 B", "2.5 MB", ""]);
   assert.deepEqual(linkView("https://example.com/a?b=1"), { url: "https://example.com/a?b=1", host: "example.com", shown: "https://example.com/a?b=1" });
   assert.equal(linkView(`https://example.com/${"x".repeat(200)}`).shown.length, 90);
   for (const url of ["javascript:alert(1)", "file:///C:/Windows/win.ini", "https://user:pass@example.com/", "not a url", `https://example.com/${"x".repeat(3000)}`, null]) assert.equal(linkView(url), null);

@@ -1,7 +1,7 @@
 // Microsoft clouds: where a user signs in and where Microsoft Graph lives.
 // The cloud chosen at sign-in decides both, so a US Government account never
 // talks to the commercial endpoints (and the other way round).
-export const GRAPH_CLOUDS = Object.freeze({
+const GRAPH_CLOUDS = Object.freeze({
   Global: Object.freeze({ login: "https://login.microsoftonline.com", graph: "https://graph.microsoft.com", tenant: "common" }),
   USGov: Object.freeze({ login: "https://login.microsoftonline.us", graph: "https://graph.microsoft.us", tenant: "organizations" }),
   USGovDoD: Object.freeze({ login: "https://login.microsoftonline.us", graph: "https://dod-graph.microsoft.us", tenant: "organizations" }),
@@ -32,6 +32,22 @@ export function cloudNamed(name = DEFAULT_CLOUD) {
   const key = CLOUD_NAMES.find((candidate) => candidate.toLowerCase() === String(name).toLowerCase());
   if (!key) throw new Error(`Unknown cloud ${JSON.stringify(name)}. Use one of: ${CLOUD_NAMES.join(", ")}.`);
   return { name: key, ...GRAPH_CLOUDS[key] };
+}
+
+// The cloud that signs in at `login` and keeps Graph at `graphHost` (a bare
+// host name, as Microsoft's tenant discovery gives it), or null. GCC High and
+// DoD share one sign-in host, so a tenant's Graph host is what tells them apart.
+export function cloudForGraphHost(login, graphHost) {
+  const host = String(graphHost ?? "").trim().toLowerCase();
+  const name = CLOUD_NAMES.find((candidate) => GRAPH_CLOUDS[candidate].login === login && GRAPH_CLOUDS[candidate].graph === `https://${host}`);
+  return name ? cloudNamed(name) : null;
+}
+
+// A scope string asked of one cloud, asked of another: each permission
+// qualified with `from`'s Graph address is qualified with `to`'s instead.
+export function rescope(scope, from, to) {
+  return String(scope ?? "").split(/\s+/).filter(Boolean)
+    .map((entry) => entry.toLowerCase().startsWith(`${from.graph}/`) ? `${to.graph}/${entry.slice(from.graph.length + 1)}` : entry).join(" ");
 }
 
 export function normalizeClientId(value) {

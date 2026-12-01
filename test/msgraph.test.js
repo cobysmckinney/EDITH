@@ -370,6 +370,37 @@ test("a new event sent as body_text is judged on its JSON", () => {
   assert.equal(policy.classifyGraphRequest({ method: "POST", path: "/me/events", body_file: "C:/tmp/event.json" }).effect, "outward");
 });
 
+test("unrecognised writes under a routine area are not routine: copies, string bodies, aliases and casts (#464)", () => {
+  // Every OneNote copy or move action reads its destination, copyToSectionGroup included.
+  for (const action of ["copyToSectionGroup", "copyToNotebook", "moveToSection"]) {
+    const verdict = policy.classifyGraphRequest({ method: "POST", path: `/me/onenote/sections/S1/${action}`, body_file: "C:/tmp/copy.json" });
+    assert.equal(verdict.effect, "outward", action);
+  }
+  assert.equal(effect("POST", "/me/onenote/sections/S1/copyToSectionGroup", { id: "SG1", groupId: "G1" }), "outward");
+  assert.equal(effect("POST", "/me/onenote/sections/S1/copyToSectionGroup", { id: "SG1" }), "write");
+  // A string body in a $batch is read by Graph, so it is judged unreadable.
+  const batch = (body) => policy.classifyGraphRequest({ method: "POST", path: "/$batch", body: { requests: [
+    { id: "1", method: "PATCH", url: "/me/drive/items/ID", body }] } }).effect;
+  assert.equal(batch('{"parentReference":{"driveId":"b!colleague"}}'), "outward");
+  assert.equal(batch({ parentReference: { driveId: "b!colleague" } }), "outward");
+  assert.equal(batch({ name: "renamed.docx" }), "write");
+  // The namespace alias and any qualified name are matched on the part after the last dot.
+  for (const path of ["/me/messages/AAMk=/graph.send", "/me/messages/AAMk=/Graph.Reply", "/me/messages/AAMk=/my.alias.forward"]) {
+    assert.equal(effect("POST", path, {}), "outward", path);
+  }
+  // A type cast followed by more of the path, or a qualified area, is not a routine place.
+  for (const [method, path] of [
+    ["PATCH", "/me/messages/AAMk=/microsoft.graph.eventMessage/event"],
+    ["PATCH", "/me/messages/AAMk=/event"],
+    ["POST", "/me/graph.messages"],
+    ["PATCH", "/me/mailFolders/inbox/microsoft.graph.mailSearchFolder/messages/A"],
+  ]) assert.equal(effect(method, path, { subject: "x" }), "outward", `${method} ${path}`);
+  // A qualified action as the last segment is still judged by its name.
+  assert.equal(effect("POST", "/me/messages/AAMk=/microsoft.graph.createReply", {}), "write");
+  assert.equal(effect("PATCH", "/me/messages/AAMk=/extensions/Com.Contoso.Referral", {}), "write");
+  assert.equal(effect("POST", "/me/messages('AAMk.x=')/createForward", {}), "write", "a dot inside a key is not a cast");
+});
+
 test("invalid methods and paths are refused before anything is sent", () => {
   assert.throws(() => policy.classifyGraphRequest({ method: "TRACE", path: "/me" }), /method must be/);
   for (const path of [undefined, "", "   ", "/", "/v1.0", "/me/../users", "/me/%2e%2e/users", "/me/./x", "/me\\messages", "/me/messages#x", "/me/mess\nages", "/me/%zz", `/${"a".repeat(4001)}`]) {
@@ -473,6 +504,11 @@ function fakeIdentity({ scope = "https://graph.microsoft.us/Mail.ReadWrite https
       id_token: idToken({ preferred_username: "ada@contoso.example", name: "Ada Lovelace", tid: "tenant-guid", oid: "object-guid" }) };
   };
   async function fetch(url, init) {
+    // Tenant discovery: answers with state.graphHost, kept apart from the token requests.
+    if (String(url).endsWith("/v2.0/.well-known/openid-configuration")) {
+      (state.discovered ??= []).push(String(url));
+      return json(state.graphHost ? { msgraph_host: state.graphHost } : {});
+    }
     const form = Object.fromEntries(new URLSearchParams(init.body));
     requests.push({ url: String(url), form });
     if (state.delay) await new Promise((resolve) => setTimeout(resolve, state.delay));
@@ -555,6 +591,55 @@ test("renewal: one request serves concurrent callers, and the replaced refresh t
   assert.equal(store.saved.refresh_token, "refresh-2");
   // Forced renewal (after a 401) asks again even with a fresh token.
   assert.equal((await session.accessToken({ force: true })).token, "access-3");
+});
+
+test("a DoD account signed in as USGov is moved to USGovDoD at sign-in", async () => {
+  const { session, identity, store } = sessionWith();
+  identity.state.graphHost = "dod-graph.microsoft.us";
+  const outcome = await session.signIn({ cloud: "USGov" });
+  assert.equal(outcome.account.cloud, "USGovDoD");
+  assert.deepEqual(identity.state.discovered, ["https://login.microsoftonline.us/tenant-guid/v2.0/.well-known/openid-configuration"]);
+  const [, exchange] = identity.requests;
+  assert.equal(exchange.form.grant_type, "refresh_token");
+  assert.equal(exchange.form.refresh_token, "refresh-1");
+  assert.match(exchange.form.scope, /^https:\/\/dod-graph\.microsoft\.us\/User\.Read /);
+  assert.doesNotMatch(exchange.form.scope, /\/\/graph\.microsoft\.us\//);
+  assert.equal(store.saved.cloud, "USGovDoD");
+  assert.equal(store.saved.refresh_token, "refresh-2");
+  assert.equal(store.saved.account.username, "ada@contoso.example");
+  const grant = await session.accessToken();
+  assert.equal(grant.token, "access-2");
+  assert.equal(grant.cloud.graph, "https://dod-graph.microsoft.us");
+});
+
+test("a saved USGov sign-in whose tenant is DoD moves before its next renewal, once", async () => {
+  const { session: first, identity, store } = sessionWith();
+  await first.signIn({ cloud: "USGov" });
+  assert.equal(store.saved.cloud, "USGov", "discovery said nothing: the cloud asked for stays");
+  // A later process, after Microsoft's discovery names the DoD Graph host.
+  identity.state.graphHost = "dod-graph.microsoft.us";
+  const { session } = sessionWith({ identity, store });
+  const grant = await session.accessToken();
+  assert.equal(grant.cloud.name, "USGovDoD");
+  const renewal = identity.requests.at(-1);
+  assert.equal(renewal.form.grant_type, "refresh_token");
+  assert.match(renewal.form.scope, /dod-graph\.microsoft\.us\/Mail\.ReadWrite/);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(store.saved.cloud, "USGovDoD");
+  const looked = identity.state.discovered.length;
+  await session.accessToken({ force: true });
+  assert.equal(identity.state.discovered.length, looked, "checked once per process");
+});
+
+test("tenant discovery: only clouds that share a sign-in host, and never a shared endpoint", async () => {
+  const { session, identity } = sessionWith();
+  identity.state.graphHost = "graph.microsoft.com";
+  await session.signIn({ cloud: "Global" });
+  assert.equal(identity.state.discovered, undefined);
+  assert.equal(await oauth.tenantGraphHost(clouds.cloudNamed("USGov"), "organizations", { fetch: identity.fetch }), "");
+  assert.equal(clouds.cloudForGraphHost("https://login.microsoftonline.us", "graph.microsoft.com"), null);
+  assert.equal(clouds.rescope("https://graph.microsoft.us/Mail.Read openid", clouds.cloudNamed("USGov"), clouds.cloudNamed("USGovDoD")),
+    "https://dod-graph.microsoft.us/Mail.Read openid");
 });
 
 test("this process's own save is not mistaken for another process's change", async () => {
@@ -1785,6 +1870,11 @@ test("the Settings controller signs in, cancels, refreshes and signs out", async
   controller.signIn({ cloud: "Global" });
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(controller.view().microsoft.error, /^AADSTS65004: User declined to consent\. If your organization requires an administrator's approval, try again with "Only permissions already approved"/);
+  // Already asking only for approved permissions: retrying with it cannot help.
+  controller.signIn({ cloud: "Global", grantedOnly: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(controller.view().microsoft.error, /administrator needs to approve Wingman/);
+  assert.doesNotMatch(controller.view().microsoft.error, /try again with/);
   session.state.failure = new oauth.GraphAuthError("Sign-in was not finished in time. Nothing changed; start it again when ready.", { code: "timeout" });
   controller.signIn({ cloud: "Global" });
   await new Promise((resolve) => setImmediate(resolve));

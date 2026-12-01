@@ -2,8 +2,8 @@
 // the event log service, not in PowerShell), then grouping and message
 // normalization in Node. Read-only. Used by the event_log_query tool and the
 // event_errors health check.
-import { hostname } from "node:os";
 import { runPowerShellJson } from "./powershell-json.js";
+import { isLocalHostName } from "./hosts.js";
 import { listMemories } from "./memory.js";
 
 export const LEVELS = { critical: 1, error: 2, warning: 3, information: 4 };
@@ -20,7 +20,7 @@ const MAX_FILTER_ITEMS = 20;
 const GROUP_BY = ["provider_id", "provider", "id", "none"];
 const LOG_NAME_PATTERN = /^[\w .\-/%]{1,256}$/;
 
-export function levelName(level) {
+function levelName(level) {
   return LEVEL_NAMES[Number(level)] ?? "information";
 }
 
@@ -123,11 +123,7 @@ function stringList(value, name) {
   return value.map((item) => item.trim());
 }
 
-function isLocalComputer(computer) {
-  if (computer === undefined || computer === null || computer === "") return true;
-  const name = String(computer).trim().toLowerCase();
-  return ["localhost", ".", "127.0.0.1", "::1", hostname().toLowerCase()].includes(name);
-}
+const isLocalComputer = (computer) => computer === undefined || computer === null || computer === "" || isLocalHostName(computer);
 
 function parseTime(value, name) {
   const time = Date.parse(value);
@@ -218,7 +214,7 @@ if ($status -eq 'empty' -or ($status -eq 'ok' -and $count -eq 0)) {
 Write-EdithResult @{ status = $status; detail = $detail; count = $count }
 `;
 
-export function parseEventLines(text) {
+function parseEventLines(text) {
   const events = [];
   for (const line of String(text ?? "").split(/\r?\n/)) {
     if (!line.trim()) continue;

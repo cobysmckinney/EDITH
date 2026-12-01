@@ -11,27 +11,35 @@
 // Import copies those entries into ~/.edith. It refuses while Wingman runs and,
 // unless --replace is given, when any of them already holds data here; with
 // --replace the data it replaces is moved aside, not deleted.
-import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { currentRelease } from "./update/release.js";
 import { installRoot } from "./update/versions.js";
 import { psQuote } from "./powershell-quote.js";
+import { canonicalPath } from "./paths.js";
+import { settingDefinition } from "./settings-registry.js";
 import { listProcesses, recordedEdithProcesses, scannedEdithProcesses, runtimeCacheDirectory } from "./update/uninstall.js";
 
 export const MANIFEST_NAME = "edith-export.json";
 export const DATA_FOLDER = "edith-data";
 const FORMAT = "edith-export";
 
-// A setting whose name says it holds a secret (API_KEY, SEARCH_API_KEY, ...).
-const SECRET_SETTING = /(KEY|TOKEN|SECRET|PASSWORD)$/i;
+// A secret setting: one the settings registry marks secret (API_KEY,
+// SEARCH_API_KEY, ...), or a key it does not know whose name says it holds a
+// secret.
+const SECRET_NAME = /(KEY|TOKEN|SECRET|PASSWORD)$/i;
+function isSecretSetting(key) {
+  const definition = settingDefinition(key);
+  return definition ? definition.type === "secret" : SECRET_NAME.test(key);
+}
 
 function stripConfigKeys(text) {
   const removed = [];
   const lines = text.split(/\r?\n/).filter((line) => {
     const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
-    if (match && SECRET_SETTING.test(match[1])) { removed.push(match[1]); return false; }
+    if (match && isSecretSetting(match[1])) { removed.push(match[1]); return false; }
     return true;
   });
   return { text: lines.join("\n"), removed };
@@ -125,6 +133,13 @@ function copyTree(from, to) {
 
 const edithFolder = (home) => join(home, ".edith");
 
+// Whether path is folder or inside it, compared as the file system sees them
+// (case on Windows, links, short names): ~/.edith-export is not inside ~/.edith.
+function isWithin(folder, path) {
+  const rest = relative(canonicalPath(folder), canonicalPath(path));
+  return rest === "" || (rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest));
+}
+
 function folderIsEmpty(folder) {
   try { return readdirSync(folder).length === 0; } catch (error) { return error.code === "ENOENT"; }
 }
@@ -136,7 +151,7 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
   const target = resolve(folder);
   const source = edithFolder(home);
   if (!existsSync(source)) throw new Error(`There is no Wingman data to export (${source} does not exist).`);
-  if (target === source || target.startsWith(join(source, ""))) throw new Error("Export to a folder outside your Wingman data folder.");
+  if (isWithin(source, target)) throw new Error("Export to a folder outside your Wingman data folder.");
   if (!folderIsEmpty(target)) throw new Error(`${target} is not empty. Choose a new or empty folder.`);
   mkdirSync(join(target, DATA_FOLDER), { recursive: true, mode: 0o700 });
   const included = [], removedKeys = [], linked = [];
@@ -207,8 +222,24 @@ function redoList(imported, keysIncluded, home) {
   return redo;
 }
 
+// Puts ~/.edith back as it was after an import failed partway: removes what
+// was copied in and moves what was moved aside back. Returns false when it
+// could not, and the backup folder then still holds the user's data.
+function undoImport(target, backup, copied, movedAside) {
+  try {
+    // A category that was copied into held no files and no link (or it was
+    // moved aside first), so removing it removes only what the import wrote.
+    for (const category of copied) rmSync(join(target, category.path), { recursive: true, force: true });
+    for (const category of [...movedAside].reverse()) renameSync(join(backup, category.path), join(target, category.path));
+    if (backup) rmSync(backup, { recursive: true, force: true });
+    return true;
+  } catch { return false; }
+}
+
 // Imports folder into home's ~/.edith. Throws, changing nothing, when data is
-// already there and replace is not set. Returns { imported, backup, redo }.
+// already there and replace is not set. A failure partway is undone; if that
+// cannot be done either, the error names the backup folder that holds what
+// was replaced. Returns { imported, backup, redo }.
 export function importData(folder, { home = homedir(), replace = false, now = new Date() } = {}) {
   const preview = previewImport(folder, { home });
   if (!preview.categories.length) throw new Error(`${preview.folder} holds nothing to import.`);
@@ -220,11 +251,24 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
   const target = edithFolder(home);
   mkdirSync(target, { recursive: true, mode: 0o700 });
   const backup = conflicts.length ? join(target, `import-backup-${now.toISOString().replace(/[:.]/g, "-")}`) : null;
-  for (const category of conflicts) {
-    mkdirSync(dirname(join(backup, category.path)), { recursive: true, mode: 0o700 });
-    renameSync(join(target, category.path), join(backup, category.path));
+  const movedAside = [], copied = [];
+  try {
+    for (const category of conflicts) {
+      mkdirSync(dirname(join(backup, category.path)), { recursive: true, mode: 0o700 });
+      renameSync(join(target, category.path), join(backup, category.path));
+      movedAside.push(category);
+    }
+    for (const category of preview.categories) {
+      copied.push(category);
+      copyTree(join(preview.folder, DATA_FOLDER, category.path), join(target, category.path));
+    }
+  } catch (error) {
+    const undone = undoImport(target, backup, copied, movedAside);
+    const outcome = undone ? "Nothing was imported; your data here is as it was."
+      : backup ? `The import is incomplete. What it replaced is in ${backup}: move it back into ${target} to restore it.`
+        : `The import is incomplete: remove what it copied into ${target} (${copied.map((category) => category.path).join(", ")}) and import again.`;
+    throw Object.assign(new Error(`The import failed (${error.message}). ${outcome}`), { cause: error, backup: undone ? null : backup });
   }
-  for (const category of preview.categories) copyTree(join(preview.folder, DATA_FOLDER, category.path), join(target, category.path));
   return { imported: preview.categories, backup, redo: redoList(preview.categories, preview.keysIncluded, home) };
 }
 

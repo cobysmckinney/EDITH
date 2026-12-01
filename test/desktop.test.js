@@ -60,9 +60,11 @@ test('desktop launcher uses a local Electron executable without importing the do
 test('the committed Electron manifest names an HTTPS download with its size and SHA-256', () => {
   const manifest = readRuntimeManifest(defaultManifestPath);
   assert.equal(manifest.version, '44.4.5');
-  assert.equal(manifest.url, `https://agent.ascii.computer/content/electron/${manifest.archive}`);
-  assert.equal(manifest.size, 158184819);
+  assert.equal(manifest.url, `https://agent.ascii.computer/content/electron/signed-${manifest.sha256.slice(0, 12)}/${manifest.archive}`);
   assert.match(manifest.sha256, /^[a-f0-9]{64}$/);
+  // Built from Electron's official archive (scripts/sign-electron.js).
+  assert.equal(manifest.source.size, 158184819);
+  assert.equal(manifest.source.sha256, '11c395820a5aaa8ebcc0686b476d0ac98a730274ebfbdc8cf5538a7c2815cb5d');
   assert.equal('parts' in manifest, false);
 });
 
@@ -255,7 +257,9 @@ test('a refused desktop runtime is explained with the reason Windows gave and wh
   assert.match(antivirus.message, /Antivirus/);
   let probed = 0;
   const probe = () => { probed++; return null; };
-  assert.match(describeLaunchFailure(exe, Object.assign(new Error('spawn x ENOENT'), { code: 'ENOENT' }), { platform: 'win32', probe }).message, /npm start/);
+  // On Windows the terminal runs on this same runtime (#565), so it is not offered as the way out.
+  assert.doesNotMatch(describeLaunchFailure(exe, Object.assign(new Error('spawn x ENOENT'), { code: 'ENOENT' }), { platform: 'win32', probe }).message, /npm start/);
+  assert.match(describeLaunchFailure(exe, Object.assign(new Error('spawn x ENOENT'), { code: 'ENOENT' }), { platform: 'linux', probe }).message, /npm start/);
   describeLaunchFailure(exe, unknown, { platform: 'linux', probe });
   assert.equal(probed, 0, 'only Windows refusals are probed');
   const passed = describeLaunchFailure(exe, unknown, { platform: 'win32', probe: () => ({ started: true }) });
@@ -469,21 +473,6 @@ test("streamed tokens are batched per entry and flushed before any other event",
   ui.close();
   assert.equal(events.at(-1).text, "e", "closing flushes pending text");
   assert.equal(entry.text, "abcde");
-});
-
-test("replay re-sends state, an open run and a pending prompt to a reloaded page", async () => {
-  const { ui, events } = desktopHarness();
-  ui.setMeta({ toolMode: "native" });
-  ui.setState("Reading files", true);
-  const approval = ui.confirmTool({ name: "test", args: {} });
-  events.length = 0;
-  ui.replay();
-  const types = events.map((event) => event.type);
-  assert.deepEqual(types, ["initialize", "meta", "reasoning-visible", "state", "message", "run-start", "prompt"]);
-  assert.deepEqual(events[3], { type: "state", phase: "Reading files", busy: true });
-  ui.answer(events.at(-1).id, "approve");
-  assert.equal(await approval, true);
-  assert.equal(types.includes("conversation") || types.includes("splash"), false);
 });
 
 test("the desktop UI forwards the risk findings, tool and description with a confirm prompt", async () => {

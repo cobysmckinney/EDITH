@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { SettingsGroup, SettingRow, ConfirmButton, Toggle, CopyButton, usePoll } from './ui.jsx';
+import { SettingsGroup, SettingRow, ConfirmButton, Toggle, CopyButton, useLatest, usePoll } from './ui.jsx';
 import { CLOUD_LABELS, abilitiesNote, accountLabel, cloudLabel, connectionState, isBusy, refreshNote, storageNote, waitingText } from './connections-view.js';
 
 const api = window.edith;
@@ -10,7 +10,9 @@ const POLL_MS = 700;
 function SignInForm({ view, expired, onSignIn }) {
   const [cloud, setCloud] = useState(view.cloud);
   const [tenant, setTenant] = useState('');
-  const [grantedOnly, setGrantedOnly] = useState(false);
+  // On by default: asking only for what the organization already approved
+  // avoids the "administrator must approve" page most work accounts show.
+  const [grantedOnly, setGrantedOnly] = useState(true);
   useEffect(() => { setCloud(view.cloud); }, [view.cloud]);
   const start = method => onSignIn({ cloud, method, grantedOnly, ...(tenant.trim() ? { tenant: tenant.trim() } : {}) });
   return <>
@@ -24,7 +26,7 @@ function SignInForm({ view, expired, onSignIn }) {
       <SettingRow label="Tenant" description="Only for a guest account in another organization: its tenant ID or domain.">
         <input value={tenant} onChange={event => setTenant(event.target.value)} maxLength={253} placeholder="contoso.onmicrosoft.com" aria-label="Tenant" autoComplete="off" />
       </SettingRow>
-      <Toggle label="Only permissions already approved" description="Use this if the sign-in page says an administrator must approve."
+      <Toggle label="Only permissions already approved" description="Asks only for permissions your organization has already approved, so no administrator approval is needed. Turn it off to ask for everything Wingman can use."
         checked={grantedOnly} onChange={setGrantedOnly} />
     </details>
     <div className="connection-block">
@@ -86,7 +88,8 @@ function Connected({ view, onRefresh, onSignOut }) {
 export function ConnectionsSettings({ onError }) {
   const [view, setView] = useState(null);
   const show = useCallback(next => setView(next.microsoft), []);
-  const load = useCallback(() => api.connections.status().then(show, onError), [show, onError]);
+  const reportError = useLatest(onError);
+  const load = useCallback(() => api.connections.status().then(show, error => reportError.current(error)), [show]);
   useEffect(() => { load(); }, [load]);
   const busy = isBusy(view);
   usePoll(busy, load, POLL_MS);

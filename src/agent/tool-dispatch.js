@@ -15,8 +15,10 @@ import { toolStepSummary } from "../tool-presentation.js";
 import { imageMessageForComputerResult } from "../vision.js";
 import { MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
 import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
+import { BOOKKEEPING_TOOLS } from "../task-evidence.js";
 import { workspaceDirectory } from "../workspace.js";
 import { featurePreflight, featureToolLocation, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage,
   FEATURE_UNRECORDED_TOOLS, ownToolArgs } from "../features/index.js";
@@ -145,16 +147,24 @@ function headlessApprovalDenial(tool, source) {
 
 const updateRejection = () => ({ error: 'Not executed: task update received before dispatch; pending proposal rejected.', not_executed: true, blocked_by_update: true });
 
-// Delegating is a container for the subagent's own calls, which record their
-// own effects. The delegation itself is never an action in the task record.
-// Presenting a plan changes nothing either; once approved the chat leaves
-// plan mode, so its definition (and read-only effect) is gone by the time it
-// is recorded. A built-in or feature tool keeps itself out of the record with
-// `evidence: false` on its definition (ask_user; src/features/index.js).
-const UNRECORDED_TOOLS = new Set([...FEATURE_UNRECORDED_TOOLS,
-  ...TOOL_DEFINITIONS.filter((definition) => definition.evidence === false).map((definition) => definition.function.name)]);
-const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "propose_plan" &&
-  !UNRECORDED_TOOLS.has(tool.name);
+// A built-in or feature tool keeps itself out of the task record with
+// `evidence: false` on its definition (delegate_task, save_skill,
+// propose_plan, ask_user; src/features/index.js). propose_plan is named by
+// its definition here: once approved the chat leaves plan mode, so it is no
+// longer among the chat's definitions by the time it is recorded.
+const UNRECORDED_TOOLS = new Set([...FEATURE_UNRECORDED_TOOLS, ...[...TOOL_DEFINITIONS, PROPOSE_PLAN_DEFINITION]
+  .filter((definition) => definition.evidence === false).map((definition) => definition.function.name)]);
+const recordsEvidence = (tool) => !UNRECORDED_TOOLS.has(tool.name);
+// Whether a read-only call looks at something: a read can stand in for the
+// read-back of a change, notes and questions cannot. A read-only subagent
+// (researcher, verifier) counts as a look.
+const observes = (tool) => tool.name === DELEGATE_TOOL_NAME || (recordsEvidence(tool) && !BOOKKEEPING_TOOLS.has(tool.name));
+// A thrown value as an error message: a string, an object or an empty Error
+// is still a failure.
+function thrownMessage(err) {
+  const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  return message || "The tool failed without an error message.";
+}
 // Non-consecutive loop detection (detectRepetition).
 const CYCLE_WINDOW = 12;
 const CYCLE_REPEATS = 5;
@@ -378,11 +388,15 @@ export function installToolDispatch(ctx) {
       else featureClaims.set(tool, prepared.claims);
       if (!featureRefusals.has(tool) && !turn.verificationFollowUp && recordsEvidence(tool) && !readOnly(turn, tool)) {
         const unknown = turn.taskEvidence.unknownFor(tool.name, tool.args);
-        const action = unknown ? null : turn.taskEvidence.begin(tool.name, tool.args);
-        actionIds.set(tool, unknown ? `blocked:${unknown.id}` : action.id);
+        const running = unknown ? null : turn.taskEvidence.runningFor(tool.name, tool.args);
+        const action = unknown || running ? null : turn.taskEvidence.begin(tool.name, tool.args);
+        actionIds.set(tool, unknown ? `blocked:${unknown.id}` : running ? `running:${running.id}` : action.id);
         if (action) turn.ownActions?.add(action.id);
         const refusal = action ? bindFeatureCall(ctx.featureStates, tool, prepared.claims, action, hookContext({ signal })) : null;
-        if (refusal) featureRefusals.set(tool, refusal);
+        if (refusal) {
+          featureRefusals.set(tool, refusal);
+          turn.taskEvidence.discard(action.id);
+        }
       }
       toolStarts.set(tool, Date.now());
       telemetry.toolStarted(tool);
@@ -408,6 +422,10 @@ export function installToolDispatch(ctx) {
           return { error: 'Not executed: earlier matching action has an unknown effect. Inspect its target before retrying: '
             + 'the retry is allowed once a read of that target has succeeded.', not_executed: true, blocked_by_unknown: true };
         }
+        if (actionIds.get(tool)?.startsWith('running:')) {
+          return { error: 'Not executed: the same change is running now in another subagent. Check its result once it finishes instead of repeating it.',
+            not_executed: true, blocked_by_running: true };
+        }
         if (!persisted && !readOnly(turn, tool)) {
           return { error: "Not executed: pre-dispatch recovery checkpoint failed. Fix session storage or explicitly set RECOVERY_ENABLED=0 before retrying.", not_executed: true };
         }
@@ -422,7 +440,7 @@ export function installToolDispatch(ctx) {
             : { error: "Cancelled before operation dispatch; nothing executed.", not_executed: true };
         }
         reportIncident("tool_exception", { error: err, phase: tool.name });
-        return { error: err.message };
+        return { error: thrownMessage(err) };
       }
     }));
   }
@@ -449,7 +467,9 @@ export function installToolDispatch(ctx) {
     trackVerification(turn, tool, result);
     // A read-only subagent (researcher, verifier) counts as an observation;
     // one that can make changes counts as a mutation, like any other call.
-    if (readOnly(turn, tool)) turn.observedSinceMutation = true;
+    // Keeping notes (update_plan, task_notes, ...) or asking the user looks
+    // at nothing, so it never stands in for reading a change back.
+    if (readOnly(turn, tool)) turn.observedSinceMutation ||= observes(tool);
     else if (!result.blocked_by_verification) turn.observedSinceMutation = false;
   }
 
@@ -526,11 +546,11 @@ export function installToolDispatch(ctx) {
     // A successful custom tool or shell exit only proves dispatch, never a
     // target postcondition. Exclusive skill installation checks itself, and
     // a delegation's effects are its subagent's own recorded calls.
-    if (recordsEvidence(tool) && !result.blocked_by_unknown && !result.blocked_by_verification && !featureRefusals.has(tool)) {
+    if (recordsEvidence(tool) && !result.blocked_by_unknown && !result.blocked_by_running && !result.blocked_by_verification && !featureRefusals.has(tool)) {
       turn.taskEvidence.record(tool.name, tool.args, result, readOnly(turn, tool) ? "read-only" : "mutating", actionIds.get(tool));
       notifyFeatureEvidence(ctx.featureStates, turn.taskEvidence, hookContext({ signal: turn.signal }));
     }
   }
 
-  Object.assign(ctx, { checkTurn, dispatchTool, runToolCalls, dispatchBatch, recordToolOutcome, detectRepetition, withRepeatNote, queueObservationImage, trackVerification });
+  return { checkTurn, dispatchTool, runToolCalls };
 }

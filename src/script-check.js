@@ -41,19 +41,21 @@
 import { spawn } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { workspaceDirectory } from "./workspace.js";
-import { isPrivateConfigFile, resolveAbsPath } from "./paths.js";
-import { classifyCommand, classifyParsedCommands, UNREAD_LABEL } from "./command-safety.js";
+import { expandHome, isPrivateConfigFile, resolveAbsPath } from "./paths.js";
+import { classifyCommand, classifyParsedCommands, mergeFindings, UNREAD_LABEL } from "./command-safety.js";
 import { decodeText, isLosslessText, LEGACY_TEXT_ENCODING } from "./binary.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { psQuote } from "./powershell-quote.js";
+import { shellEnvironment } from "./shell-environment.js";
+import { windowsPowerShell } from "./windows-system.js";
 
 export const MAX_SCRIPT_CHARS = 1_000_000;
 export const MAX_SCRIPT_FILE_BYTES = 1_000_000;
 // Scripts run by a shell command (-File x.ps1, .\x.ps1) are inspected up to this size.
-export const MAX_INVOKED_SCRIPT_BYTES = 256_000;
+const MAX_INVOKED_SCRIPT_BYTES = 256_000;
 const MAX_INVOKED_SCRIPTS = 5;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const CHECK_TIMEOUT_MS = 60_000;
@@ -63,19 +65,17 @@ const MAX_CRASHES = 3;
 const MAX_STDOUT_LINE = 32_000_000;
 const WORKER_SCRIPT = fileURLToPath(new URL("./script-check-worker.ps1", import.meta.url));
 
-const options = { executable: "powershell.exe", gateTimeoutMs: 5_000, platform: process.platform };
+// By full path: a bare name is searched for in the working folder first.
+const options = { executable: windowsPowerShell(), gateTimeoutMs: 5_000, platform: process.platform };
 
-// Test hook: the worker executable, the run_shell gate timeout, the platform.
+// Test hook: the worker executable (and workerArguments, which replace the
+// PowerShell command line), the run_shell gate timeout, the platform.
 export function configureScriptCheck(changes = {}) {
   Object.assign(options, changes);
   if ("executable" in changes) { disposeScriptCheck(); worker.unavailableUntil = 0; worker.crashes = []; }
 }
 
 export function scriptCheckOptions() { return { ...options }; }
-
-class ParseTimeout extends Error {
-  constructor() { super("PowerShell parse timed out."); this.code = "PARSE_TIMEOUT"; }
-}
 
 // ---------------------------------------------------------------------------
 // Worker process
@@ -91,9 +91,10 @@ function loaderCommand() {
 }
 
 // PowerShell keeps its module-analysis cache under LOCALAPPDATA; when that is
-// unset it writes the cache relative to the working directory instead.
+// unset it writes the cache relative to the working directory instead. The
+// worker never needs the provider's API keys.
 function workerEnvironment() {
-  const env = { ...process.env };
+  const env = shellEnvironment();
   if (!env.LOCALAPPDATA) env.LOCALAPPDATA = join(homedir(), "AppData", "Local");
   return env;
 }
@@ -101,7 +102,7 @@ function workerEnvironment() {
 function startWorker() {
   let child;
   try {
-    child = spawn(options.executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+    child = spawn(options.executable, options.workerArguments ?? ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
       // A fixed cwd outside the source tree: PowerShell may write caches relative to it, and the worker must not hold the caller's (often temporary) directory open.
       "-EncodedCommand", loaderCommand()], { cwd: tmpdir(), env: workerEnvironment(), windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
   } catch (error) {
@@ -147,6 +148,7 @@ function onReply(reply) {
   const request = worker.inFlight;
   if (!request || request.id !== reply.id) return;
   worker.inFlight = null;
+  clearTimeout(request.timer); // a cancelled request's deadline outlives its settling
   settle(request, reply.ok ? { result: reply.result } : { error: new Error(reply.error || "PowerShell parse failed.") });
   pump();
 }
@@ -163,6 +165,7 @@ function onWorkerExit(child, error) {
   }
   const request = worker.inFlight;
   worker.inFlight = null;
+  clearTimeout(request?.timer);
   if (request) settle(request, { error: new Error("The PowerShell parse worker exited.") });
   if (worker.crashes.length >= MAX_CRASHES) {
     worker.unavailableUntil = now + CRASH_WINDOW_MS;
@@ -233,10 +236,14 @@ function sendRequest(payload, { timeoutMs, signal }) {
     request.onAbort = () => {
       const index = worker.queue.indexOf(request);
       if (index >= 0) worker.queue.splice(index, 1);
-      if (worker.inFlight === request) request.done = () => {}; // let the worker finish; ignore the reply
+      // The worker cannot be interrupted: let it finish and ignore the reply,
+      // but keep the deadline, which kills a worker still busy at that point
+      // so later requests are not stuck behind it.
+      const inFlight = worker.inFlight === request;
+      if (inFlight) request.done = () => {};
       if (!request.settled) {
         request.settled = true;
-        clearTimeout(request.timer);
+        if (!inFlight) clearTimeout(request.timer);
         reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
       }
     };
@@ -317,10 +324,6 @@ export function formatParseErrors(errors = [], limit = 5) {
 // ---------------------------------------------------------------------------
 // run_shell gate
 
-function expandHome(path) {
-  return path === "~" || path.startsWith("~/") || path.startsWith("~\\") ? join(homedir(), path.slice(1)) : path;
-}
-
 // A script file's text in the encoding PowerShell reads it in. A byte order
 // mark decides (Windows PowerShell 5.1 writes UTF-16 with ">" and Out-File),
 // then UTF-8, then the ANSI code page. Read as UTF-8, a UTF-16 script is
@@ -344,17 +347,6 @@ function readInvokedScript(path, cwd) {
     if (!stats.isFile() || stats.size > MAX_INVOKED_SCRIPT_BYTES) return null;
     return { absolute, ...readScriptText(absolute) };
   } catch { return null; }
-}
-
-function mergeFindings(target, findings, prefix = "") {
-  const seen = new Set(target.map((finding) => `${finding.category}\0${finding.label}`));
-  for (const finding of findings) {
-    const key = `${finding.category}\0${finding.label}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    target.push(prefix ? { ...finding, reason: `${prefix}${finding.reason}` } : finding);
-  }
-  return target;
 }
 
 // Parses a run_shell command before the approval decision. Returns

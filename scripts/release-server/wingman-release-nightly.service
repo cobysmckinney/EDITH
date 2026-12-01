@@ -1,5 +1,5 @@
 [Unit]
-Description=Publish Wingman master to the beta channel when it changed
+Description=Publish Wingman next to the beta channel when it changed
 Wants=network-online.target
 After=network-online.target
 

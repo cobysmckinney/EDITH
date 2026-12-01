@@ -688,8 +688,10 @@ test("an asynchronous checkpoint saves the conversation as it was at the call", 
   await pending;
   assert.deepEqual(sessions.loadSession(id).messages.map((message) => message.content), ["before"]);
   // It is listed from what was written, like any other save.
-  const { messages: stored, summary, ...rest } = sessions.loadSession(id);
-  assert.deepEqual(sessions.listSessions().find((entry) => entry.id === id), { ...rest, messageCount: stored.length });
+  const reread = sessions.loadSession(id);
+  const listed = sessions.listSessions().find((entry) => entry.id === id);
+  assert.deepEqual(listed, { id, file: reread.file, title: reread.title, savedAt: reread.savedAt, model: reread.model, workspace: reread.workspace,
+    toolMode: reread.toolMode, conversationId: reread.conversationId, recovery: true, owner: reread.owner, kept: reread.kept, messageCount: reread.messages.length });
   // The same ownership and validation rules as the synchronous checkpoint.
   await assert.rejects(sessions.saveRecoveryAsync(state(), id, "other-owner"), /another instance/);
   await assert.rejects(sessions.saveRecoveryAsync(state([{ role: "tool", content: "orphan" }]), id, "owner"), /Invalid session message/);

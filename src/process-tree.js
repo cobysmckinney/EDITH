@@ -5,6 +5,7 @@
 // Resolves true when the tree kill reported success; callers that need the
 // parent gone either way fall back to killing it themselves.
 import { spawn } from "node:child_process";
+import { windowsSystemTool } from "./windows-system.js";
 
 export function killProcessTree(pid, { spawnProcess = spawn, platform = process.platform } = {}) {
   if (!Number.isSafeInteger(pid) || pid < 1) return Promise.resolve(false);
@@ -17,7 +18,7 @@ export function killProcessTree(pid, { spawnProcess = spawn, platform = process.
   }
   return new Promise((resolve) => {
     try {
-      const killer = spawnProcess("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      const killer = spawnProcess(windowsSystemTool("taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
       killer.on("error", () => resolve(false));
       killer.on("close", (code) => resolve(code === 0));
     } catch { resolve(false); }

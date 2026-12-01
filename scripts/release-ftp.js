@@ -1,18 +1,23 @@
 // Builds a signed release of the last commit for the update server, in
 // release/ftp/edith/:
-//   objects/<sha256>                 every tracked file but the tests, named by its content
+//   source/<sha256>.zip              every tracked file but the tests, in one archive
+//                                    (scripts/zip.js), named by its content
+//   objects/<sha256>                 the same files one by one, named by content: what
+//                                    copies up to 6.1 download (see "Transition" below)
 //   modules/<fingerprint>-<os-arch>-<sha256, 16 chars>.zip  node_modules for the lockfile, built
 //                                    here with npm ci (installs then need no npm)
 //   channels/<channel>.json(.sig)    the signed channel manifest (format 2)
-// A stable release also writes the format-1 files that copies before the
-// channel updater read: EDITH-<version>-<commit>.zip and latest.json(.sig).
 //
 // Usage: node scripts/release-ftp.js [--channel stable|beta] [--platform win32-x64[,linux-x64...]]
-//                                   [--upload ftp://agent.ascii.computer:2121/content/]
+//                                   [--upload ftp://agent.ascii.computer:2121/content/] [--sign | --no-sign]
 //   --platform  the <os>-<arch> builds of node_modules to include (default: this
 //               computer's). Another platform's is installed with npm ci --os/--cpu:
 //               every native dependency is a prebuilt optional package, so a Linux
 //               computer builds the same win32-x64 set Windows does.
+//   --sign / --no-sign    require / skip Authenticode signatures on the shipped
+//                         PowerShell scripts (scripts/code-signing.js). Without
+//                         either, they are signed when this computer has the
+//                         signing tools, and the run says so when it has not.
 //   EDITH_RELEASE_KEY     private key file (default ~/.edith-release/edith-release-key.pem)
 //   EDITH_FTP_USER / EDITH_FTP_PASSWORD   the upload account (sent to curl on stdin;
 //                         uploads require TLS, explicit FTPS)
@@ -26,21 +31,22 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertCommittedTree, committedElectronManifest, git, releaseStamp, sha256File, writeArchive } from "./bundle.js";
+import { assertCommittedTree, committedElectronManifest, git, releaseStamp, sha256File } from "./bundle.js";
 import { signRelease, verifyRelease } from "../src/update/signing.js";
-import { CHANNEL_FORMAT, MANIFEST_FORMAT, MAX_NOTES_CHARS, parseChannelManifest, parseManifest } from "../src/update/release.js";
+import { CHANNEL_FORMAT, MAX_NOTES_CHARS, parseChannelManifest } from "../src/update/release.js";
 import { lockFingerprint, updateBaseUrl } from "../src/update/updater.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
-import { OBSOLETE_FILES } from "../src/update/cleanup.js";
+import { needsSignature, signingSetup, signScripts } from "./code-signing.js";
+import { zipFiles } from "./zip.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const outputDirectory = join(root, "release", "ftp", "edith");
 const modulesCache = join(root, "release", "cache", "modules");
+const signedScriptsCache = join(root, "release", "cache", "signed");
 const keyPath = process.env.EDITH_RELEASE_KEY || join(homedir(), ".edith-release", "edith-release-key.pem");
 // A manifest older than this is refused by clients; publishing renews it.
 const MANIFEST_LIFETIME_MS = 180 * 24 * 60 * 60 * 1000;
-const LEGACY_NOTES_CHARS = 2000;
 
 function argument(name) {
   const index = process.argv.indexOf(name);
@@ -53,7 +59,7 @@ function readPrivateKey() {
 }
 
 // [{ path, content }] for every file of the release: the regular files git
-// archive exports from HEAD, as the format-1 zip holds them. That is every
+// archive exports from HEAD. That is every
 // tracked file except those .gitattributes marks export-ignore (test/), with
 // its line-ending filters applied (.cmd files keep their CRLF endings).
 export function releaseFiles() {
@@ -87,6 +93,30 @@ export function readTar(tar) {
 }
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+// "required" (--sign), "off" (--no-sign) or "auto".
+export function signingMode(argv = process.argv) {
+  if (argv.includes("--sign") && argv.includes("--no-sign")) throw new Error("Pass --sign or --no-sign, not both.");
+  return argv.includes("--sign") ? "required" : argv.includes("--no-sign") ? "off" : "auto";
+}
+
+// The release's files with its PowerShell scripts signed, as the mode asks.
+export function signReleaseScripts(files, mode, { setup = signingSetup, sign = signScripts, log = console.log } = {}) {
+  const count = files.filter((file) => needsSignature(file.path)).length;
+  if (mode === "off" || !count) {
+    if (count) log(`Not signing ${count} PowerShell scripts (--no-sign).`);
+    return files;
+  }
+  const tools = setup();
+  if (tools.missing) {
+    if (mode === "required") throw new Error(`--sign: cannot sign the PowerShell scripts: ${tools.missing}.`);
+    log(`Warning: ${count} PowerShell scripts ship unsigned: ${tools.missing}. Pass --sign to require signatures.`);
+    return files;
+  }
+  const result = sign(files, tools, { cacheDirectory: signedScriptsCache });
+  log(`Signed ${result.signed} PowerShell scripts with Artifact Signing (${result.reused} signature${result.reused === 1 ? "" : "s"} reused from release/cache/signed).`);
+  return result.files;
+}
 
 // Release notes: every commit subject since the channel's previous release,
 // else the last commit's.
@@ -197,31 +227,45 @@ function writeSigned(path, value, privateKey) {
   return bytes;
 }
 
-// Releases installed by copying files over the previous ones (up to 5.1.0).
-// Copies of them still update that way, so whatever they shipped and HEAD
-// lacks must be in OBSOLETE_FILES for the launcher to remove.
-const COPY_OVER_RELEASES = ["816ebd03c455", "6bd8fdfe3479", "c477b51d5bfb", "06a631f87b4a", "a30ede784024", "63218406652a"];
-
-export function assertObsoleteFilesListed(listed = OBSOLETE_FILES, releases = COPY_OVER_RELEASES) {
-  const files = (revision) => git("ls-tree", "-r", "--name-only", revision).split("\n").filter(Boolean);
-  const head = new Set(files("HEAD"));
-  const known = new Set(listed);
-  const missing = [...new Set(releases.flatMap(files))].filter((path) => !head.has(path) && !known.has(path));
-  if (missing.length) throw new Error(`Add these files to OBSOLETE_FILES in src/update/cleanup.js; older installs would keep them: ${missing.join(", ")}`);
-  const shipped = listed.filter((path) => head.has(path));
-  if (shipped.length) throw new Error(`Remove these files from OBSOLETE_FILES in src/update/cleanup.js; this release ships them: ${shipped.join(", ")}`);
+// The release's files as one archive, "source/<sha256>.zip". Its timestamp is
+// the commit's, so rebuilding a commit (promoting a beta) gives the same name.
+export function sourceArchive(files, releasedAt) {
+  const bytes = zipFiles(files, { modified: releasedAt });
+  const hash = sha256(bytes);
+  return { file: `source/${hash}.zip`, size: bytes.length, sha256: hash, bytes };
 }
 
-async function buildRelease(channel, platforms) {
+// Transition: copies up to 6.1 read only files[] and download objects/<sha256>;
+// they ignore `source`. So each release publishes both until those copies
+// have updated, and files[] stays in the manifest either way: newer copies
+// check the unpacked archive against it.
+
+const headRequest = (url) => fetch(url, { method: "HEAD", redirect: "follow", signal: AbortSignal.timeout(30_000) });
+
+// Release files carry no Electron; installs and updates download the archive
+// the committed electron-runtime.json names (src/desktop/launch.js), so it
+// must be on the server, whole, before anything is uploaded.
+// scripts/sign-electron.js without --upload rewrites that file anyway.
+// head(url) resolves to a fetch Response (tests pass their own).
+export async function assertRuntimePublished(runtime, { head = headRequest } = {}) {
+  const missing = (why) => new Error(`The desktop runtime this release names is not on the server: ${runtime.url} ${why}. ` +
+    "Upload it (node scripts/sign-electron.js --upload) or commit the electron-runtime.json that names the published one, then release again.");
+  let response;
+  try { response = await head(runtime.url); }
+  catch (error) { throw new Error(`Could not check that the desktop runtime ${runtime.url} is on the server (${error.message}). Nothing was uploaded.`, { cause: error }); }
+  if (!response.ok) throw missing(`answered HTTP ${response.status}`);
+  const length = response.headers.get("content-length");
+  if (length === null) throw missing("did not say its size");
+  if (Number(length) !== runtime.size) throw missing(`is ${length} bytes, not the ${runtime.size} the manifest says`);
+}
+
+async function buildRelease(channel, platforms, signing, { head } = {}) {
   assertCommittedTree();
-  assertObsoleteFilesListed();
-  // Release files carry no Electron; installs download the archive this
-  // committed manifest names (src/desktop/launch.js), so it must be there.
-  committedElectronManifest();
+  await assertRuntimePublished(committedElectronManifest(), { head });
   const privateKey = readPrivateKey();
   const stamp = releaseStamp();
   rmSync(outputDirectory, { recursive: true, force: true });
-  const files = releaseFiles();
+  const files = signReleaseScripts(releaseFiles(), signing);
   for (const file of files) {
     const path = join(outputDirectory, "objects", sha256(file.content));
     if (!existsSync(path)) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, file.content); }
@@ -239,30 +283,25 @@ async function buildRelease(channel, platforms) {
   }
   const previous = Object.fromEntries(await Promise.all(CHANNELS.map(async (name) => [name, await publishedManifest(name)])));
   const releasedAt = stamp.releasedAt;
+  const source = sourceArchive(files, releasedAt);
+  mkdirSync(join(outputDirectory, "source"), { recursive: true });
+  writeFileSync(join(outputDirectory, source.file), source.bytes);
   const manifest = {
-    // name "EDITH" and the EDITH-*.zip file names: what every installed copy checks for and expects (Wingman was called EDITH before 5.5).
+    // name "EDITH": what every installed copy checks for (Wingman was called EDITH before 5.5).
     format: CHANNEL_FORMAT, name: "EDITH", channel, ...stamp,
     expires: new Date(Math.max(Date.now(), Date.parse(releasedAt)) + MANIFEST_LIFETIME_MS).toISOString(),
     notes: releaseNotes(previous[channel]?.commit),
     files: files.map((file) => [file.path, sha256(file.content), file.content.length]),
+    source: { file: source.file, size: source.size, sha256: source.sha256 },
     modules: { fingerprint, builds },
   };
   const bytes = writeSigned(join(outputDirectory, "channels", `${channel}.json`), manifest, privateKey);
   parseChannelManifest(bytes, channel);
   // Already on the server: anything a published channel manifest lists.
   const published = new Set(Object.values(previous).filter(Boolean).flatMap((item) => [
-    ...item.files.map((file) => `objects/${file.sha256}`), ...Object.values(item.modules?.builds ?? {}).map((build) => build.file)]));
-  const uploads = [...new Set([...files.map((file) => `objects/${sha256(file.content)}`), ...Object.values(builds).map((build) => build.file)])].filter((path) => !published.has(path));
+    ...item.files.map((file) => `objects/${file.sha256}`), ...(item.source ? [item.source.file] : []), ...Object.values(item.modules?.builds ?? {}).map((build) => build.file)]));
+  const uploads = [...new Set([source.file, ...files.map((file) => `objects/${sha256(file.content)}`), ...Object.values(builds).map((build) => build.file)])].filter((path) => !published.has(path));
   const manifests = [`channels/${channel}.json.sig`, `channels/${channel}.json`];
-  if (channel === "stable") {
-    const file = `EDITH-${stamp.version}-${stamp.commit}.zip`;
-    writeArchive(join(outputDirectory, file), stamp);
-    const legacy = { format: MANIFEST_FORMAT, name: "EDITH", ...stamp, file, size: statSync(join(outputDirectory, file)).size,
-      sha256: await sha256File(join(outputDirectory, file)), notes: releaseNotes(previous.stable?.commit, LEGACY_NOTES_CHARS) };
-    parseManifest(writeSigned(join(outputDirectory, "latest.json"), legacy, privateKey));
-    uploads.push(file);
-    manifests.push("latest.json.sig", "latest.json");
-  }
   return { manifest, uploads: [...uploads, ...manifests] };
 }
 
@@ -272,15 +311,17 @@ const curlQuoted = (value) => value.replaceAll("\\", "\\\\").replaceAll('"', '\\
 
 // curl arguments for one upload. --ssl-reqd: the login and the files go over
 // TLS (explicit FTPS) or not at all; the account and password come on stdin.
+// --tls-max 1.2: over TLS 1.3 the server answers 426 to most uploads above
+// about 16 KB (seen 2026-11-30, every attempt for some files); TLS 1.2 works.
 export function uploadArgs(localPath, remoteUrl) {
-  return ["--fail", "--silent", "--show-error", "--ssl-reqd", "--ftp-create-dirs", "-K", "-", "-T", localPath, remoteUrl];
+  return ["--fail", "--silent", "--show-error", "--ssl-reqd", "--tls-max", "1.2", "--ftp-create-dirs", "-K", "-", "-T", localPath, remoteUrl];
 }
 
 // The server drops about one data transfer in a hundred (curl error 18,
 // reply 426); sending the same file again replaces it whole.
 const UPLOAD_ATTEMPTS = 3;
 
-function uploadFile(localPath, remoteUrl, credentials) {
+export function uploadFile(localPath, remoteUrl, credentials) {
   let failure = "";
   for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt += 1) {
     const result = spawnSync("curl", uploadArgs(localPath, remoteUrl),
@@ -292,11 +333,16 @@ function uploadFile(localPath, remoteUrl, credentials) {
   throw new Error(failure);
 }
 
-function upload(url, files) {
-  const user = process.env.EDITH_FTP_USER, password = process.env.EDITH_FTP_PASSWORD;
+// The upload account as a curl config line, for curl's stdin.
+export function uploadCredentials(env = process.env) {
+  const user = env.EDITH_FTP_USER, password = env.EDITH_FTP_PASSWORD;
   if (!user || !password) throw new Error("Set EDITH_FTP_USER and EDITH_FTP_PASSWORD for the upload account.");
+  return `user = "${curlQuoted(user)}:${curlQuoted(password)}"\n`;
+}
+
+function upload(url, files) {
+  const credentials = uploadCredentials();
   const base = url.endsWith("/") ? url : `${url}/`;
-  const credentials = `user = "${curlQuoted(user)}:${curlQuoted(password)}"\n`;
   for (const [index, file] of files.entries()) {
     console.log(`Uploading ${file} (${index + 1}/${files.length})...`);
     try { uploadFile(join(outputDirectory, ...file.split("/")), `${base}${file}`, credentials); }
@@ -308,9 +354,9 @@ async function main() {
   const channel = argument("--channel") ?? "stable";
   if (!CHANNELS.includes(channel)) throw new Error("--channel must be stable or beta.");
   const platforms = parsePlatforms(argument("--platform") ?? undefined);
-  const { manifest, uploads } = await buildRelease(channel, platforms);
+  const { manifest, uploads } = await buildRelease(channel, platforms, signingMode());
   const size = manifest.files.reduce((sum, [, , bytes]) => sum + bytes, 0);
-  console.log(`Release ${manifest.version} (${manifest.commit}) on ${channel}: ${manifest.files.length} files, ${(size / 1_000_000).toFixed(1)} MB, signed.`);
+  console.log(`Release ${manifest.version} (${manifest.commit}) on ${channel}: ${manifest.files.length} files, ${(size / 1_000_000).toFixed(1)} MB (${manifest.source.file}, ${(manifest.source.size / 1_000_000).toFixed(1)} MB), signed.`);
   console.log(`New on the server: ${uploads.length} files (manifests last). Files in ${outputDirectory}.`);
   const target = argument("--upload");
   if (target !== null) {

@@ -4,7 +4,7 @@
 // own child process (`node src/main.js run-job <id>`) in the job's workspace,
 // so a failing or hung job cannot take the app down with it.
 import { spawn } from "node:child_process";
-import { killProcessTree } from "./process-tree.js";
+import { killProcessTree, stopChildTree } from "./process-tree.js";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, unlinkSync, statSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
@@ -18,13 +18,16 @@ import { readTunables } from "./config.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { reportIncident } from "./incidents.js";
 import { taskReceiptReport } from "./task-evidence.js";
-import { processAlive, PROCESS_STARTED_AT } from "./process-owner.js";
+import { processAlive, PROCESS_STARTED_AT, heartbeatStopped, touchLock } from "./process-owner.js";
 import { BROWSER_CHANNEL_ENV } from "./browser/run-channel.js";
 import { HOST_RESULT_PREFIX, startsWithMarker } from "./context.js";
 
 const LOCK_PATH = join(CONFIG_DIR, "scheduler.lock");
 const MAIN_PATH = fileURLToPath(new URL("./main.js", import.meta.url));
 const JOB_TIMEOUT_MS = 35 * 60 * 1000;
+// How long a timed-out run's process may take to close after it was stopped
+// before the scheduler stops waiting for it.
+const KILL_GRACE_MS = 30 * 1000;
 // How long a finished run waits for work it started after its task (a
 // learning review), and the time kept back to report the run's result.
 const BACKGROUND_SETTLE_MS = 5 * 60 * 1000;
@@ -33,10 +36,10 @@ const RESULT_MARKER = "EDITH_JOB_RESULT ";
 const SESSIONS_KEPT_PER_JOB = 5;
 const DEFAULT_OWNER = randomUUID();
 const RECLAIM_MARKER_MAX_AGE_MS = 86_400_000;
-export const INTERRUPTED_STATUS = "Interrupted";
+const INTERRUPTED_STATUS = "Interrupted";
 // A run whose job was removed while it ran. It is not a status a job can
 // have: the job is gone.
-export const REMOVED_OUTCOME = "Removed";
+const REMOVED_OUTCOME = "Removed";
 const INTERRUPTED_NOTE = "Wingman's scheduler stopped while this task was running. It was not retried; check its effects before running it again.";
 
 function readLock(path) {
@@ -45,7 +48,10 @@ function readLock(path) {
 
 // The lock records its acquisition time; for locks from older versions that
 // time still bounds the owner's start from below, which is all the boot check needs.
-function lockOwnerAlive(lock) {
+// A holder that states beat_ms touches the lock on every tick; one whose
+// touches stopped is gone even when another program now has its PID.
+function lockOwnerAlive(lock, path) {
+  if (heartbeatStopped(path, lock.beat_ms)) return false;
   return processAlive(lock.pid, Number.isFinite(lock.process_started) ? lock.process_started : Date.parse(lock.started));
 }
 
@@ -117,31 +123,39 @@ function reclaimStaleLock(path, stale) {
 // Who may hold the lock, as schedulerStatus reports it.
 const SCHEDULER_ROLES = new Set(["desktop", "terminal", "background"]);
 
-function createLock(path, owner, role = null) {
+function createLock(path, owner, role = null, beatMs = null) {
   try {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     writeFileSync(path, JSON.stringify({ pid: process.pid, owner, started: new Date().toISOString(), process_started: PROCESS_STARTED_AT,
-      ...(SCHEDULER_ROLES.has(role) ? { role } : {}) }),
+      ...(SCHEDULER_ROLES.has(role) ? { role } : {}), ...(Number.isSafeInteger(beatMs) && beatMs > 0 ? { beat_ms: beatMs } : {}) }),
       { mode: 0o600, flag: "wx" });
     return readLock(path).owner === owner;
   } catch { return false; }
 }
 
-// Returns true when this process holds the lock afterwards.
-export function acquireSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER, role = null) {
+// Returns true when this process holds the lock afterwards. beatMs: how
+// often the holder touches the lock (beatSchedulerLock); omitted, the lock
+// is held for as long as its PID lives.
+export function acquireSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER, role = null, beatMs = null) {
   let current = null;
   try { current = readLock(path); }
   catch (error) { if (error.code !== "ENOENT") return false; } // Unreadable or mid-write: not ours to touch.
   if (current) {
     if (current.pid === process.pid && current.owner === owner) return true;
-    if (lockOwnerAlive(current) || !reclaimStaleLock(path, current)) return false;
+    if (lockOwnerAlive(current, path) || !reclaimStaleLock(path, current)) return false;
   }
-  const acquired = createLock(path, owner, role);
+  const acquired = createLock(path, owner, role, beatMs);
   if (acquired) pruneReclaimMarkers(path);
   return acquired;
 }
 
-export function releaseSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER) {
+// The holder's beat: touches the lock when this owner holds it.
+export function beatSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER) {
+  try { if (readLock(path).owner !== owner) return false; } catch { return false; }
+  return touchLock(path);
+}
+
+function releaseSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER) {
   try {
     const current = readLock(path);
     if (current.pid === process.pid && current.owner === owner) unlinkSync(path);
@@ -166,7 +180,7 @@ export function schedulerStatus(path = LOCK_PATH) {
     if (error.code === "ENOENT") return { running: false, blocked: false };
     return { running: false, blocked: true, reason: "The scheduler lock file is unreadable. Check that no Wingman scheduler is running, then delete ~/.edith/scheduler.lock." };
   }
-  if (lockOwnerAlive(lock)) {
+  if (lockOwnerAlive(lock, path)) {
     return { running: true, blocked: false, pid: lock.pid, self: lock.pid === process.pid, since: lock.started,
       ...(SCHEDULER_ROLES.has(lock.role) ? { role: lock.role } : {}) };
   }
@@ -184,10 +198,6 @@ export function installScheduledJobFence() {
   return () => process.removeListener('disconnect', onDisconnect);
 }
 
-// Kills a job process and everything it started (the child leads its own
-// group outside Windows).
-export { killProcessTree };
-
 function parseJobResult(stdout) {
   const line = stdout.split("\n").reverse().find((entry) => entry.startsWith(RESULT_MARKER));
   try { return line ? JSON.parse(line.slice(RESULT_MARKER.length)) : null; } catch { return null; }
@@ -199,8 +209,11 @@ function parseJobResult(stdout) {
 // owner raises the run's notification itself).
 // serve(child): the owner serves the run over its IPC channel (the desktop's
 // browser, src/browser/run-channel.js); only such a run is told it may ask.
-export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = JOB_TIMEOUT_MS, env = {}, serve = null } = {}) {
-  return new Promise((resolve) => {
+export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = JOB_TIMEOUT_MS, killGraceMs = KILL_GRACE_MS, env = {}, serve = null,
+  stop = stopChildTree } = {}) {
+  return new Promise((settle) => {
+    let settled = false;
+    const resolve = (result) => { if (!settled) { settled = true; settle(result); } };
     const cwd = job.workspace && existsSync(job.workspace) ? job.workspace : homedir();
     const { [BROWSER_CHANNEL_ENV]: _inherited, ...runEnv } = { ...process.env, ...env };
     const offers = serve ? { [BROWSER_CHANNEL_ENV]: "1" } : {};
@@ -218,10 +231,23 @@ export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = JOB_TIMEO
     let timedOut = false;
     child.stdout.on("data", (chunk) => { stdout = (stdout + chunk).slice(-200_000); });
     child.stderr.on("data", () => {});
-    const timer = setTimeout(() => { timedOut = true; killProcessTree(child.pid); }, timeoutMs);
-    child.on("error", (error) => { clearTimeout(timer); resolve({ outcome: "Failed to start", error: error.message }); });
+    let grace = null;
+    // A run that outlives its time is stopped: its tree, then the process
+    // itself if the tree kill failed. If it has still not closed after
+    // killGraceMs, the run is reported as timed out anyway so the scheduler
+    // goes on to its next check.
+    const timer = setTimeout(() => {
+      timedOut = true;
+      Promise.resolve().then(() => stop(child)).catch(() => {});
+      grace = setTimeout(() => {
+        recordDiagnostic("scheduled_job_kill_unconfirmed", { job: job.id, phase: "scheduler" });
+        resolve({ outcome: "Timed out", error: `Job process (pid ${child.pid}) did not exit after it was stopped.` });
+      }, killGraceMs);
+    }, timeoutMs);
+    child.on("error", (error) => { clearTimeout(timer); clearTimeout(grace); resolve({ outcome: "Failed to start", error: error.message }); });
     child.on("close", (code) => {
       clearTimeout(timer);
+      clearTimeout(grace);
       const result = timedOut ? null : parseJobResult(stdout);
       resolve(result ?? { outcome: timedOut ? "Timed out" : "Crashed", error: `Job process exited with code ${code}.` });
     });
@@ -265,23 +291,43 @@ function recordChildProcess(job, pid) {
     ? { ...entry, child_pid: pid, child_started: Date.now() } : entry));
 }
 
+// The next slot of a stored schedule as an ISO time, or null when it has
+// none. Throws when the schedule no longer parses (a hand edit, or a spec an
+// older version accepted) or its slot is not a valid time.
+function nextSlotTime(schedule, now) {
+  const next = nextRunAfter(schedule, now, now);
+  return next ? new Date(next).toISOString() : null;
+}
+
+// A job whose schedule cannot be read is paused with the reason, rather than
+// failing on every check while it looks healthy.
+function unreadableSchedule(entry, error) {
+  const { pause_after_run: _queued, ...rest } = entry;
+  return { ...rest, enabled: false, next_run_at: null, last_status: "Failed",
+    last_error: `Its schedule can no longer be read: ${error.message} Change the schedule, then turn it back on.` };
+}
+
 function markStarted(job, now) {
   let claimed = false;
+  let unreadable = false;
   updateJobs((jobs) => jobs.map((entry) => {
     if (entry.id !== job.id) return entry;
     if (!entry.enabled || entry.next_run_at !== job.next_run_at || Date.parse(entry.next_run_at) > now) return entry;
-    claimed = true;
     // A new run starts clean: an earlier run's error note no longer applies.
     // pause_after_run: a paused bot queued with Run now (queueBotRun) runs
     // this once and stays paused.
     const { last_error: _earlierError, pause_after_run: pauseAfterRun, ...rest } = entry;
     // Next run counts from now, so a job missed while Wingman was closed runs
     // once on catch-up rather than once per missed slot.
-    const next = entry.schedule && !pauseAfterRun ? nextRunAfter(entry.schedule, now, now) : null;
+    let next;
+    try { next = entry.schedule && !pauseAfterRun ? nextSlotTime(entry.schedule, now) : null; }
+    catch (error) { unreadable = true; return unreadableSchedule(entry, error); }
+    claimed = true;
     // A bot with no further slot stays active and waits to be run again.
     return { ...rest, last_run_at: new Date(now).toISOString(), last_status: "running",
-      next_run_at: next ? new Date(next).toISOString() : null, enabled: pauseAfterRun ? false : next || isBotJob(entry) ? entry.enabled : false };
+      next_run_at: next, enabled: pauseAfterRun ? false : next || isBotJob(entry) ? entry.enabled : false };
   }));
+  if (unreadable) recordDiagnostic("scheduled_job_schedule_unreadable", { job: job.id, phase: "scheduler" });
   return claimed;
 }
 
@@ -318,7 +364,7 @@ function markFailed(job) {
     ? { ...withoutChild(entry), last_status: "Failed", last_error: "Wingman's scheduler hit an internal error while running this task." } : entry));
 }
 
-export function dueJobs(now = Date.now()) {
+function dueJobs(now = Date.now()) {
   return readJobs().filter((job) => job.enabled && job.next_run_at && Date.parse(job.next_run_at) <= now);
 }
 
@@ -475,8 +521,11 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
   }
 
   async function tick() {
-    if (running || stopped) return;
-    if (!readTunables().tunables.schedulerEnabled || !acquireSchedulerLock(LOCK_PATH, owner, role)) return;
+    if (stopped) return;
+    // Beat before the running check, so the lock stays fresh during a job.
+    beatSchedulerLock(LOCK_PATH, owner);
+    if (running) return;
+    if (!readTunables().tunables.schedulerEnabled || !acquireSchedulerLock(LOCK_PATH, owner, role, intervalMs)) return;
     running = true;
     try {
       await reportInterruptedRuns();

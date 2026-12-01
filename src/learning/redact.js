@@ -11,9 +11,35 @@ export const REDACTED = "<redacted>";
 const STAND_IN = String.raw`(?:your|example|sample|my)[_-]?(?:[a-z]+[_-]?)*?(?:password|passwd|passphrase|pwd|pass|secret|token|key|credential|value)s?(?:[_-]?here)?`;
 const PLACEHOLDER = new RegExp(String.raw`^["']?(?:<[^>]*>|\$[\w:{}.()-]*|%\w+%|\{\{?[\w. -]+\}?\}|\*+|x{3,}|\.{3}|\(.*|get-credential\b.*|read-host\b.*|redacted|null|none|true|false|${STAND_IN}|placeholder[a-z_-]*)["']?$`, "i");
 const keepPlaceholder = (match, prefix, secret) => (PLACEHOLDER.test(secret) ? match : `${prefix}${REDACTED}`);
+// "The password is in 1Password", "the token: they keep it in Bitwarden":
+// prose that says where a secret is kept. A common word is not the value.
+const PROSE_WORD = new Set(("a an the in on at from under inside within with by via through it its they them their "
+  + "this that these those there here which who not never no stored kept saved held located available managed "
+  + "required needed set changed expired reset provided given entered shown listed empty blank missing same "
+  + "manager managers authentication prompt field box policy protection and or of for to is as you your we "
+  + "user users ask see check use default valid invalid correct wrong still now also only used sent returned "
+  + "rotated revoked").split(" "));
+const keepProse = (match, prefix, secret) => (PROSE_WORD.has(secret.toLowerCase()) ? match : keepPlaceholder(match, prefix, secret));
 // "max_tokens = 2000", "tokens: 1500": a count of tokens, not a token.
 const keepTokenCounts = (match, prefix, secret) => (/tokens["']?\s*[:=]\s*$/i.test(prefix) && /^["']?\d+["']?$/.test(secret)
-  ? match : keepPlaceholder(match, prefix, secret));
+  ? match : keepProse(match, prefix, secret));
+
+// The run of non-space characters just before offset, bounded.
+function wordBefore(text, offset) {
+  let start = offset;
+  while (start > 0 && offset - start < 2_000 && !/\s/.test(text[start - 1])) start -= 1;
+  return text.slice(start, offset);
+}
+
+// A long identifier that names something rather than unlocking it: part of a
+// URL's host or path (a Google Docs or Notion page, not its query), or right
+// after "commit", "sha", "id", "hash" or "checksum".
+function isReference(text, offset) {
+  const word = wordBefore(text, offset);
+  const url = word.search(/https?:\/\//i);
+  if (url !== -1 && !/[?#]/.test(word.slice(url))) return true;
+  return /\b(?:commit|sha(?:-?1|-?256)?|id|hash|checksum)\s*[:#=]?\s*$/i.test(text.slice(Math.max(0, offset - 24), offset));
+}
 
 // A secret value: quoted, an <angle placeholder>, or a bare word.
 const VALUE = String.raw`("[^"\n]*"|'[^'\n]*'|<[^>\n]*>|[^\s;|)"',}]+)`;
@@ -52,6 +78,8 @@ const RULES = [
   // An option (/delete, /user:x) in that position is not a password.
   [rule(String.raw`(\bnet(?:\.exe)?[ \t]+use[ \t]+(?:[a-z*]:[ \t]+)?\\\\[^\s]+[ \t]+)(?!\/)`), keepPlaceholder],
   [rule(String.raw`(\bnet(?:\.exe)?[ \t]+user[ \t]+(?!\/)[^\s]+[ \t]+)(?!\/)`), keepPlaceholder],
+  // net use \\server\share /user:DOMAIN\name PASSWORD
+  [rule(String.raw`(\bnet(?:\.exe)?[ \t]+use\b[^\n;|&]{0,200}?[ \t]\/user:[^\s]+[ \t]+)(?!\/)`), keepPlaceholder],
   // Connection-string fields: Password=...; Pwd=...; AccountKey=...; SharedAccessKey=...
   [rule(String.raw`\b((?:password|pwd|passwd|account\s*key|shared\s*access\s*key|sharedaccesskey|accountkey|client\s*secret)\s*=\s*)`), keepPlaceholder],
   // Well-known token formats.
@@ -76,13 +104,22 @@ const RULES = [
   // Assignments: password = "x", $apiKey = 'x', API_KEY=x, "token": "x".
   // The match starts at the keyword; the name before it stays as it is.
   [rule(String.raw`((?:${SECRET_WORD})s?["']?\s*[:=]\s*)`), keepTokenCounts],
-  // "the password is X", "set the password to X" prose.
-  [rule(String.raw`\b(password\s+(?:is|was|to|of)\s+)`), keepPlaceholder],
-  // Long opaque tokens: 32+ hex characters or 40+ base64-like characters.
-  [/\b[a-f0-9]{32,}\b/gi, REDACTED],
+  // "pass: X", "passcode: X", "API key: X".
+  [rule(String.raw`\b((?:pass(?:code)?|api\s+key|access\s+key)\s*[:=]\s*)`), keepProse],
+  // Query parameters: ?key=X&..., &access_token=X
+  [/([?&](?:key|api[_-]?key|apikey|access[_-]?token|auth|code|password|pwd|secret)=)([^\s&#"'<>]+)/gi, keepPlaceholder],
+  // "the password is X", "set the password to X", "the API key is X" prose.
+  [rule(String.raw`\b((?:password|passcode)\s+(?:is|was|to|of)\s+)`), keepProse],
+  [rule(String.raw`\b(api\s+key\s+(?:is|was)\s+)`), keepProse],
+  // "log in with password X", "the password for the NAS is X".
+  [rule(String.raw`\b(with\s+(?:the\s+)?(?:password|passcode)\s+)`), keepProse],
+  [rule(String.raw`\b((?:password|passcode)\s+for\s+[^.\n:]{1,60}?\s+(?:is|was)\s+)`), keepProse],
+  // Long opaque tokens: 32+ hex characters or 40+ base64-like characters,
+  // unless they name a page, a commit or an item.
+  [/\b[a-f0-9]{32,}\b/gi, (match, offset, text) => (isReference(text, offset) ? match : REDACTED)],
   // A URL or file path is short words joined by "/" and "-", not a token.
-  [/\b[A-Za-z0-9+/_-]{40,}={0,2}(?![A-Za-z0-9+/_-])/g, (match) => (/[0-9]/.test(match) && /[A-Za-z]/.test(match) &&
-    match.split(/[/-]/).some((part) => part.length >= 16) ? REDACTED : match)],
+  [/\b[A-Za-z0-9+/_-]{40,}={0,2}(?![A-Za-z0-9+/_-])/g, (match, offset, text) => (/[0-9]/.test(match) && /[A-Za-z]/.test(match) &&
+    match.split(/[/-]/).some((part) => part.length >= 16) && !isReference(text, offset) ? REDACTED : match)],
 ];
 
 export function redactText(value) {

@@ -67,10 +67,14 @@ test('PDF cancellation does not retain a handle or disclose page text', async ()
   assert(!JSON.stringify(result).includes('PRIVATE TEXT'));
 });
 
-test('PDF refuses excessive page count and truncates oversized decoded page text with a warning', async () => {
-  const tooMany = await TOOL_REGISTRY.extract_document({ path: source('pages-limit.pdf', pdfFixture({ pages: Array(101).fill('small') })) });
-  assert.match(tooMany.error, /page limit/i);
-  assert.equal(tooMany.handle, undefined);
+test('PDF reads up to the page limit and truncates oversized decoded page text, with warnings', async () => {
+  const pages = Array.from({ length: 102 }, (_unused, at) => `page${at + 1}`);
+  const tooMany = await TOOL_REGISTRY.extract_document({ path: source('pages-limit.pdf', pdfFixture({ pages })) });
+  assert.equal(tooMany.error, undefined);
+  assert.equal(tooMany.complete, false);
+  assert.equal(tooMany.total_items, 100);
+  assert.equal(tooMany.items[0].text, 'page1');
+  assert.ok(tooMany.warnings.some(w => /page limit reached: the document has 102 pages; pages 101-102 omitted/i.test(w)), JSON.stringify(tooMany.warnings));
   const tooLong = await TOOL_REGISTRY.extract_document({ path: source('text-limit.pdf', pdfFixture({ pages: ['x'.repeat(8_001)], width: 100_000 })) });
   assert.equal(tooLong.error, undefined);
   assert.equal(tooLong.complete, false);
@@ -92,24 +96,24 @@ test('PDF asynchronous parse observes in-flight cancellation', async () => {
 test('PDF noncooperative decode is terminated by hard wall-clock deadline', async () => {
   const worker = new URL('./fixtures/pdf-worker-stall.js', import.meta.url);
   const began = Date.now();
-  await assert.rejects(runPdfWorker(Buffer.from('%PDF-1.4'), undefined, 100, worker, 'stall'), /time limit/i);
+  await assert.rejects(runPdfWorker(Buffer.from('stall'), undefined, 100, { workerUrl: worker }), /time limit/i);
   assert(Date.now() - began < 1500, 'decode must not block the parent event loop');
 });
 
 test('PDF oversized worker output is refused before a handle can be issued', async () => {
   const worker = new URL('./fixtures/pdf-worker-stall.js', import.meta.url);
-  await assert.rejects(runPdfWorker(Buffer.from('%PDF-1.4'), undefined, 1000, worker, 'oversize'), /resource|output limit/i);
+  await assert.rejects(runPdfWorker(Buffer.from('oversize'), undefined, 1000, { workerUrl: worker }), /resource|output limit/i);
 });
 
 test('PDF worker heap exhaustion is contained and returns a resource error', async () => {
   const worker = new URL('./fixtures/pdf-worker-stall.js', import.meta.url);
-  await assert.rejects(runPdfWorker(Buffer.from('%PDF-1.4'), undefined, 1500, worker, 'heap'), /resource limit/i);
+  await assert.rejects(runPdfWorker(Buffer.from('heap'), undefined, 1500, { workerUrl: worker }), /resource limit/i);
 });
 
 test('PDF cancellation terminates worker and discards its late result', async () => {
   const worker = new URL('./fixtures/pdf-worker-stall.js', import.meta.url);
   const controller = new AbortController();
-  const pending = runPdfWorker(Buffer.from('%PDF-1.4'), controller.signal, 1000, worker, 'late');
+  const pending = runPdfWorker(Buffer.from('late'), controller.signal, 1000, { workerUrl: worker });
   controller.abort();
   await assert.rejects(pending, /cancelled/i);
   await new Promise(resolve => setTimeout(resolve, 90));
