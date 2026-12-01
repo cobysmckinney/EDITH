@@ -1,8 +1,8 @@
 import React, { memo, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
-import { PageHeader, Empty, ExpandableRow, SearchField, useLoader } from './ui.jsx';
-import { skillBadge, skillStatsText, skillSourceText, canEditSkill, diffLines, suggestionChanges, editErrorText, filterSkills, LEARNING_MODE_LABELS } from './learning-view.js';
+import { PageHeader, Empty, ExpandableRow, SearchField, useLoader, LineDiff } from './ui.jsx';
+import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, editErrorText, filterSkills, LEARNING_MODE_LABELS } from './learning-view.js';
 
 const api = window.edith;
 
@@ -10,14 +10,6 @@ function summary(skill) {
   if (skill.description) return skill.description;
   const paragraph = skill.content.split(/\n\s*\n/).map(part => part.replace(/^#+\s.*$/m, '').trim()).find(Boolean);
   return paragraph?.replace(/\s+/g, ' ').slice(0, 160) || 'Your workflow.';
-}
-
-// A line diff of skill text. Skill text is written or influenced by the
-// model, so every line is a text node: nothing in it is treated as markup.
-function DiffText({ text, label }) {
-  return <pre className="skill-diff" aria-label={label}>
-    {diffLines(text).map((line, index) => <span key={index} className={`diff-line diff-${line.kind}`}>{line.text}{'\n'}</span>)}
-  </pre>;
 }
 
 // A text editor for skill Markdown with Save and Cancel. onSave resolves when
@@ -68,7 +60,7 @@ function History({ name, refresh, onChanged, onError }) {
         </button>
         {!entry.current && <button type="button" className="outline-button small-button" onClick={() => restore(entry.version)}>Restore</button>}
       </div>
-      {shown === entry.version && <DiffText text={entry.diff} label={`Changes in version ${entry.version}`} />}
+      {shown === entry.version && <LineDiff diff={entry.diff} label={`Changes in version ${entry.version}`} />}
     </div>)}
   </div>;
 }
@@ -127,7 +119,7 @@ function Suggestion({ item, onDecide, onError }) {
     {!editing && changes.text && (changes.isDiff
       ? <>
         <p className="page-note">Against the current skill: {changes.added} added, {changes.removed} removed.</p>
-        <DiffText text={changes.text} label={`Changes suggested for ${item.name}`} />
+        <LineDiff diff={changes.text} label={`Changes suggested for ${item.name}`} />
       </>
       : <pre className="skill-diff">{changes.text}</pre>)}
   </ExpandableRow>;

@@ -39,7 +39,7 @@ import { activityFields } from './activity-event.js';
 import { createUpdateController, updateDownloads } from './updates.js';
 import { createTourStore } from './tour.js';
 import { createConnectionsController } from './connections.js';
-import { createProvidersController } from './providers-controller.js';
+import { createProvidersController, settingsGuards } from './providers-controller.js';
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
 import { createBrowserManager } from './browser-view.js';
@@ -47,6 +47,7 @@ import { setBrowserHost, browserHost } from '../browser/host.js';
 import { createArtifactManager } from './artifact-view.js';
 import { setArtifactHost } from '../artifacts/host.js';
 import { ARTIFACT_KINDS, artifactKindOf, opensInOwnApp } from '../artifacts/kinds.js';
+import { ARTIFACT_ID } from '../artifacts/store.js';
 import { browserRunServer } from '../browser/run-channel.js';
 import { createDictationController, microphonePermissions, workerEnvironment } from './dictation.js';
 import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
@@ -456,8 +457,7 @@ function installSessionHandlers() {
   handle('sessions', sessionList);
   // Search inside conversations, rename, Keep and the budget (./history.js).
   installHistoryHandlers({ handle, chats, sessionList, sendSessions, checkSessionId });
-  // The rules are the chat manager's (resumeInto, saveConversation, deleteConversation).
-  handle('chats:save', chatId => chats.saveConversation(chatId));
+  // The rules are the chat manager's (resumeInto, deleteConversation).
   handle('chats:resume', (chatId, id, here = false) => chats.resumeInto(chatId, id, { here }));
   handle('sessions:delete', (chatId, id) => chats.deleteConversation(chatId, id));
 }
@@ -466,15 +466,7 @@ function installSessionHandlers() {
 // while no chat is working, then apply to every chat. Provider switches and
 // settings are also allowed during first-run setup.
 function installSettingsHandlers() {
-  const assertIdle = ({ requireReady = true } = {}) => {
-    if (requireReady && !chats.configured) throw new Error('Finish setup first.');
-    chats.assertNoneWorking();
-  };
-  const settingsChat = () => {
-    const chat = chats.settingsChat();
-    if (!chat) throw new Error('Wingman is still starting.');
-    return chat;
-  };
+  const { assertIdle, settingsChat } = settingsGuards(chats);
   const settingsSnapshot = () => {
     const saved = readSavedConfig();
     const chat = chats.configured ? chats.settingsChat() : null;
@@ -575,7 +567,7 @@ function panelBounds(input, panel) {
 // path stays here. Printing HTML to PDF for create_artifact runs here too.
 function installArtifactHandlers() {
   const record = (chatId, id) => {
-    const found = typeof id === 'string' && /^a[1-9][0-9]{0,5}$/.test(id) ? chats.get(chatId).agent?.featureAction('artifactRecord', id) : null;
+    const found = typeof id === 'string' && ARTIFACT_ID.test(id) ? chats.get(chatId).agent?.featureAction('artifactRecord', id) : null;
     // A record names a file of its own kind, and nothing else is ever opened.
     return found && artifactKindOf(found.path) === found.kind ? found : null;
   };
@@ -588,12 +580,10 @@ function installArtifactHandlers() {
   artifacts.attachWindow(window);
   setArtifactHost({ printPdf: artifacts.printPdf });
   onQuit(() => { setArtifactHost(null); artifacts.dispose(); });
-  handle('artifacts:list', chatId => chats.get(chatId).agent?.featureAction('artifacts') ?? []);
   handle('artifacts:show', (chatId, id) => { chats.get(chatId); return artifacts.user.show(chatId, id); });
   handle('artifacts:reload', () => artifacts.user.reload());
   handle('artifacts:clear', () => artifacts.user.clear());
   handle('artifacts:bounds', value => artifacts.user.setBounds(panelBounds(value, 'artifact')));
-  handle('artifacts:focus', () => artifacts.user.focus());
   // A copy where the user chooses: the save dialog is shown here.
   handle('artifacts:save-as', async (chatId, id) => {
     const found = required(chatId, id);
@@ -661,7 +651,6 @@ function installBrowserHandlers() {
   handle('browser:navigate', (id, text) => browser.user.navigate(tab(id), address(text)));
   for (const action of ['back', 'forward', 'reload', 'stop', 'close', 'activate']) handle(`browser:${action}`, id => browser.user[action](tab(id)));
   handle('browser:bounds', value => browser.user.setBounds(panelBounds(value, 'browser')));
-  handle('browser:focus', () => browser.user.focus());
   // The user's answer to a page's alert, confirm or prompt.
   handle('browser:dialog', (id, accept, text = null) => {
     if (typeof accept !== 'boolean' || (text !== null && (typeof text !== 'string' || text.length > 2000))) throw new Error('Invalid dialog answer.');

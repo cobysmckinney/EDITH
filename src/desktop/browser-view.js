@@ -27,8 +27,8 @@ import { shortcutFor } from "./shortcuts.js";
 import { fillApprovalText, typedText } from "../browser/fill-form.js";
 import { writeOutputFile } from "../output-files.js";
 
-export const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
-export const MAX_TABS = 12;
+const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
+const MAX_TABS = 12;
 const MAX_DOWNLOADS = 20;
 // Certificate requests one tab may have waiting; a later one is declined.
 const MAX_CERTIFICATE_REQUESTS = 8;
@@ -42,7 +42,7 @@ const TAB_ID = /^t[1-9][0-9]{0,5}$/;
 const hostOf = (url) => { try { return new URL(url).host; } catch { return ""; } };
 const BLANK = "about:blank";
 // The longest show with wait holds a tab for the user (#234).
-export const HANDOFF_LIMIT_MS = 10 * 60 * 1000;
+const HANDOFF_LIMIT_MS = 10 * 60 * 1000;
 const HANDOFF_DEFAULT_REASON = "Take over this tab, then hand it back.";
 // Sites may copy to the clipboard and go fullscreen; nothing else (camera,
 // microphone, location, notifications, ...) without a way to ask the user.
@@ -504,11 +504,6 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (!validBounds(bounds)) throw new Error("Invalid browser bounds.");
       panelBounds = bounds === null ? null : { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
       placeAll();
-      return true;
-    },
-    focus() {
-      const tab = tabs.get(activeTabId);
-      if (tab && displayed(tab)) tab.view.webContents.focus();
       return true;
     },
     // Signs out of every site: cookies, site storage and cache.

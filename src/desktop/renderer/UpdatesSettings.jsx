@@ -1,14 +1,13 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { SettingsGroup, usePoll } from './ui.jsx';
+import { SettingsGroup } from './ui.jsx';
 import { fullTour, latestNews } from './tour-steps.js';
+import { byteLabel } from './text-format.js';
 
 const api = window.edith;
-const POLL_MS = 500;
 
 const day = iso => (iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
 const releaseLabel = release => `${release.version}${release.commit ? ` (${release.commit.slice(0, 7)})` : ''}${release.releasedAt ? `, ${day(release.releasedAt)}` : ''}`;
-const megabytes = bytes => `${(bytes / 1_000_000).toFixed(bytes < 10_000_000 ? 1 : 0)} MB`;
 
 const PHASES = {
   downloading: 'Downloading changed files',
@@ -23,7 +22,7 @@ function progressText(progress) {
   const label = PHASES[progress?.phase] ?? 'Preparing…';
   if (!progress?.total) return label.endsWith('…') ? label : `${label}…`;
   const percent = Math.min(100, Math.floor((progress.received / progress.total) * 100));
-  return `${label}… ${percent}% of ${megabytes(progress.total)}`;
+  return `${label}… ${percent}% of ${byteLabel(progress.total)}`;
 }
 
 function LastUpdate({ last }) {
@@ -57,15 +56,19 @@ function ChannelChoice({ view, disabled, onChoose }) {
 
 // Settings, Updates: the installed release, the channel, and background
 // downloads that are ready after a restart.
-export function UpdatesSettings({ onError, onStartTour }) {
-  const [view, setView] = useState(null);
-  const refresh = useCallback(() => api.updates.status().then(setView, onError), [onError]);
-  useEffect(() => { refresh(); }, [refresh]);
+// status: the app's update view (store.updateStatus, kept current by main's
+// update-status events); onStatus(view) hands it a view a request returned.
+export function UpdatesSettings({ status, onStatus, onError, onStartTour }) {
+  // What a click changed, shown until the next view arrives.
+  const [pending, setPending] = useState(null);
+  useEffect(() => setPending(null), [status]);
+  useEffect(() => { if (!status) api.updates.status().then(onStatus, onError); }, []);
+  const view = status && pending ? { ...status, ...pending } : status;
   const working = view && ['checking', 'downloading'].includes(view.phase);
-  usePoll(working, refresh, POLL_MS);
   if (!view) return null;
-  const check = () => { setView({ ...view, phase: 'checking', error: '' }); api.updates.check().then(setView, onError); };
-  const choose = channel => { setView({ ...view, channel, phase: 'checking', error: '' }); api.updates.setChannel(channel).then(setView, error => { onError(error); refresh(); }); };
+  const failed = error => { setPending(null); onError(error); };
+  const check = () => { setPending({ phase: 'checking', error: '' }); api.updates.check().then(onStatus, failed); };
+  const choose = channel => { setPending({ channel, phase: 'checking', error: '' }); api.updates.setChannel(channel).then(onStatus, failed); };
   const restart = () => api.updates.restart().catch(onError);
   const { current, latest, ready } = view;
 

@@ -3,6 +3,7 @@ import { isFailure } from '../../outcomes.js';
 import { toneTagClass } from './outcome-tags.js';
 import { filterByWords } from './search-view.js';
 import { formatDate } from './date-format.js';
+import { readStoredText, writeStoredText } from './stored-flag.js';
 
 // --- A schedule's text and the When fields (Schedule and Bots editors) ----------
 
@@ -75,10 +76,10 @@ const OFFER_KEY = 'edith.backgroundOffer';
 
 // The offer is made once: dismissing it (or turning it on) keeps it away.
 export function backgroundOfferDismissed(storage = globalThis.localStorage) {
-  try { return storage?.getItem(OFFER_KEY) === 'dismissed'; } catch { return false; }
+  return readStoredText(OFFER_KEY, null, storage) === 'dismissed';
 }
 export function dismissBackgroundOffer(storage = globalThis.localStorage) {
-  try { storage?.setItem(OFFER_KEY, 'dismissed'); } catch { /* storage unavailable */ }
+  writeStoredText(OFFER_KEY, 'dismissed', storage);
 }
 
 function text(value) {

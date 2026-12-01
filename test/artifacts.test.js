@@ -823,9 +823,9 @@ test("artifact labels, and links a page asks to open", () => {
   assert.equal(artifactOf({ id: "a1", kind: "docx" }), null);
   assert.equal(artifactOf({ id: "1", kind: "pdf" }), null);
   assert.deepEqual(artifactOf({ id: "a1", kind: "pdf", name: "r.pdf", bytes: "big" }), { id: "a1", kind: "pdf", title: "r.pdf", name: "r.pdf", bytes: 0, version: 1, updatedAt: 0 });
-  assert.equal(artifactDetail({ kind: "pptx", bytes: 43_000 }), "Presentation · 42 KB");
+  assert.equal(artifactDetail({ kind: "pptx", bytes: 43_000 }), "Presentation · 43 KB");
   assert.equal(artifactDetail({ kind: "html", bytes: 0 }), "Page");
-  assert.deepEqual([sizeLabel(650), sizeLabel(2_500_000)], ["650 B", "2.4 MB"]);
+  assert.deepEqual([sizeLabel(650), sizeLabel(2_500_000), sizeLabel(0)], ["650 B", "2.5 MB", ""]);
   assert.deepEqual(linkView("https://example.com/a?b=1"), { url: "https://example.com/a?b=1", host: "example.com", shown: "https://example.com/a?b=1" });
   assert.equal(linkView(`https://example.com/${"x".repeat(200)}`).shown.length, 90);
   for (const url of ["javascript:alert(1)", "file:///C:/Windows/win.ini", "https://user:pass@example.com/", "not a url", `https://example.com/${"x".repeat(3000)}`, null]) assert.equal(linkView(url), null);

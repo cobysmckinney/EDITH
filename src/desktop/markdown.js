@@ -56,7 +56,7 @@ function siteOfWord(word) {
 
 // Every site a link's text names, in order, anywhere in the text
 // ("Log in at paypal.com" names paypal.com).
-export function sitesNamedBy(label) {
+function sitesNamedBy(label) {
   return visibleText(label).split(/\s+/).map(siteOfWord).filter(Boolean);
 }
 
@@ -214,27 +214,6 @@ function renderFragment(text) {
 
 export function renderMarkdown(target, text) {
   target.replaceChildren(renderFragment(text));
-}
-
-// Finds the index just past the last blank line that is outside a code
-// fence (0 if none). renderFragment resets all paragraph and list state at
-// such a line, so text before it renders identically whatever follows.
-// Scanning resumes where it stopped, so a growing text is read once.
-function createBoundaryScanner() {
-  let lineStart = 0, inCode = false, boundary = 0;
-  return (text) => {
-    for (let newline = text.indexOf('\n', lineStart); newline !== -1; newline = text.indexOf('\n', lineStart)) {
-      const line = text.slice(lineStart, newline);
-      if (FENCE.test(line)) inCode = !inCode;
-      else if (!inCode && !line.trim()) boundary = newline + 1;
-      lineStart = newline + 1;
-    }
-    return boundary;
-  };
-}
-
-export function lastStableBoundary(text) {
-  return createBoundaryScanner()(text);
 }
 
 // A streamed message only grows; any other text is a replacement, even one of

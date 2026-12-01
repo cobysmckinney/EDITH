@@ -74,11 +74,14 @@ the release file names. Everything people read says Wingman.
 - `run_shell` uses Windows PowerShell on Windows and bash on Linux/macOS.
 - Electron is the desktop UI runtime. `npm start desktop` opens the app;
   `npm start` opens the terminal interface. Both share the same agent and tools.
-- The React renderer is built with Vite into `src/desktop/dist`; commit updated
-  build output with renderer changes. Electron loads the built files directly.
-  `npm run build` rebuilds it and the site demo together; CI fails a pull
-  request when either committed build is stale, and runs the desktop smoke
-  test (`npm run test:desktop`) on Windows.
+- The React renderer is built with Vite into `src/desktop/dist` (fixed file
+  names; Electron loads the built files directly); commit updated build output
+  with renderer changes. `npm run build` rebuilds it and the site demo
+  together, and writes what each was built from (src/desktop/dist-inputs.json,
+  site/demo-inputs.json, scripts/build-inputs.js): `npm test`
+  (test/build-inputs.test.js) fails when either committed build is stale,
+  without running Vite. CI also runs the desktop smoke test
+  (`npm run test:desktop`) on Windows.
 - The website (https://agent.ascii.computer) is `site/`; `site/public` is what
   gets deployed (see site/README.md). Its live demo bundles the renderer
   unchanged with a stand-in `window.edith` (site/demo/backend.js) that replays

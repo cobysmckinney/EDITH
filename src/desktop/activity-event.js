@@ -5,7 +5,7 @@
 // How much a line matters: `detail` is folded away (startup paths, tool
 // calls, raw usage), `warning` and `error` are counted as problems, anything
 // else is `info`.
-export const ACTIVITY_LEVELS = Object.freeze(['detail', 'info', 'warning', 'error']);
+const ACTIVITY_LEVELS = Object.freeze(['detail', 'info', 'warning', 'error']);
 
 export const activityLevel = level => (ACTIVITY_LEVELS.includes(level) ? level : 'info');
 

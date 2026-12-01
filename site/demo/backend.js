@@ -382,7 +382,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       // The demo has no folders to pick: its chats work in the recorded workspace.
       pickDirectory: refuse, clearDirectory: refuse,
       removeAttachment: value(() => true),
-      save: refuse, resume: refuse, deleteSession: refuse,
+      resume: refuse, deleteSession: refuse,
       usage: value(() => data.chatUsage),
       context: value(() => data.context),
       routing: value(() => ({ ...data.routing, model })),
@@ -423,9 +423,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     dataExport: refuse, dataImportPreview: refuse,
     subagents: { view: value(() => data.subagents) },
     // Wingman's browser is part of the desktop app: the demo's panel stays empty.
-    browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), setBounds: value(() => true), focus: value(() => true) },
+    browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), setBounds: value(() => true) },
     // Artifacts are shown in a page of the desktop app: the demo has none.
-    artifacts: { list: value(() => []), setBounds: value(() => true), clear: value(() => true), focus: value(() => true) },
+    artifacts: { setBounds: value(() => true), clear: value(() => true) },
     openExternal: guarded(url => { openLink?.(url); return true; }),
     help: { topics: guarded(query => demoHelpTopics(query)), topic: guarded(demoHelpTopic) },
     // Text size works in the demo's page only by the browser's own zoom.

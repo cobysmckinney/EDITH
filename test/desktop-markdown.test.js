@@ -50,7 +50,7 @@ globalThis.document = {
   createTextNode: (text) => new FakeText(text),
 };
 
-const { renderMarkdown, createMarkdownView, lastStableBoundary, safeLinkUrl } = await import("../src/desktop/markdown.js");
+const { renderMarkdown, createMarkdownView, safeLinkUrl } =await import("../src/desktop/markdown.js");
 
 function fullRender(text) {
   const target = new FakeElement("div");
@@ -94,13 +94,6 @@ test("the streaming view recovers when the text is replaced rather than extended
   view.update("first paragraph\n\nsecond");
   view.update("different\n\ncontent");
   assert.equal(target.html, fullRender("different\n\ncontent"));
-});
-
-test("stable boundaries never fall inside a code fence", () => {
-  assert.equal(lastStableBoundary("a\n\nb"), 3);
-  assert.equal(lastStableBoundary("```\ncode\n\nmore"), 0);
-  assert.equal(lastStableBoundary("```\ncode\n```\n\nafter"), 14);
-  assert.equal(lastStableBoundary("no blank line yet\n"), 0);
 });
 
 test("streaming a long code block appends to the open fence instead of re-rendering it", () => {

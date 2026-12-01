@@ -12,8 +12,8 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve } from "../update/transport.js";
 import { curlDownload, curlDownloadBuffer, findCurl } from "../update/curl.js";
 
-export const FIRST_CHECK_MS = 20_000;
-export const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
+const FIRST_CHECK_MS = 20_000;
+const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const BUSY = new Set(["checking", "downloading"]);
 // Download progress reaches the window at most this often.
 export const PROGRESS_INTERVAL_MS = 250;

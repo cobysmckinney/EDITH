@@ -985,7 +985,6 @@ try {
     assert.match(await js(`window.edith.artifacts.show(${JSON.stringify(chat)}, '../x').then(() => 'accepted', error => error.message)`), /Invalid artifact/);
     assert.match(await js(`window.edith.artifacts.show(${JSON.stringify(chat)}, 'a99').then(() => 'accepted', error => error.message)`), /no longer listed/);
     assert.match(await js("window.edith.artifacts.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid artifact bounds/);
-    assert.equal(JSON.stringify(await js(`window.edith.artifacts.list(${JSON.stringify(chat)})`)).includes('artifacts'), false, 'no path reaches the renderer');
 
     // The page: its own script runs; it has no bridge and no network, and it
     // cannot leave. A link it follows is offered to the user instead.
@@ -1089,7 +1088,6 @@ try {
     // A new conversation in the chat starts without the old one's artifacts.
     await fill('#input', '/new'); await js("document.getElementById('composer').requestSubmit()");
     await until("!document.getElementById('artifact-toggle')");
-    assert.deepEqual(await js(`window.edith.artifacts.list(${JSON.stringify(chat)})`), []);
   }
   assert.ok(sawBots, 'the tour points at Bots');
   await until("window.edith.tour.status().then(view => view.seenVersion === view.version)");

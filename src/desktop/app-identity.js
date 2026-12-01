@@ -20,14 +20,14 @@ import { fileURLToPath } from "node:url";
 export const APP_USER_MODEL_ID = "EDITH.Desktop";
 export const ICON_ICO = fileURLToPath(new URL("./icons/edith.ico", import.meta.url));
 export const ICON_PNG = fileURLToPath(new URL("./icons/edith.png", import.meta.url));
-export const SHORTCUT = "Wingman.lnk";
+const SHORTCUT = "Wingman.lnk";
 // The name versions before 5.5 gave their shortcuts.
-export const OLD_SHORTCUT = "EDITH.lnk";
+const OLD_SHORTCUT = "EDITH.lnk";
 export const SHORTCUT_DESCRIPTION = "Wingman desktop (runs from source with Node.js)";
 // The copies in ~/.edith that shortcuts and menu entries point at. A new
 // name, not the one earlier versions used: Windows caches a shortcut's icon
 // by path, so the old path would keep showing the old icon.
-export const STABLE_ICON_NAME = "wingman.ico";
+const STABLE_ICON_NAME = "wingman.ico";
 export const STABLE_PNG_NAME = "wingman.png";
 
 const sameSize = (a, b) => { try { return statSync(a).size === statSync(b).size; } catch { return false; } };
@@ -55,7 +55,7 @@ export function quoteWindowsArgument(value) {
 }
 
 // What a taskbar pin runs: the install folder's launcher, detached.
-export function launcherArguments(root) {
+function launcherArguments(root) {
   return [join(root, "src", "main.js"), "desktop", "--detach"];
 }
 export function relaunchCommandLine({ node, root }) {
