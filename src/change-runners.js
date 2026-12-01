@@ -120,7 +120,9 @@ function elevatedSessionRunner(owner) {
     async runProgram(script, { timeoutMs, signal } = {}) {
       const run = await runElevated(owner, `& {\n${script}\n}`, { signal, timeoutMs: runTimeout(timeoutMs), maxTimeoutMs: runTimeout(timeoutMs) });
       if (run?.not_executed) return { error: run.error, not_executed: true };
-      const stdout = String(run?.stdout ?? "");
+      // Long output is shortened to its head and tail; the replies of the
+      // targets in between are in the saved full output.
+      const stdout = run?.full_output_path ? sessionOutput(run) : String(run?.stdout ?? "");
       if (run?.timed_out || run?.cancelled || run?.error) return { stdout, error: run.error, outcome_unknown: true };
       return { stdout };
     },
