@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { MAX_RESPONSE_CHARS, REASONING_EFFORTS, CLAUDE_REASONING_EFFORTS } from '../constants.js';
-import { runtimeEnvironment } from './common.js';
+import { runtimeEnvironment, orAborted } from './common.js';
 import { warmExecutable } from './executable.js';
 
 const SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';
@@ -14,15 +14,6 @@ export function claudeExecutable(platform = process.platform, arch = process.arc
   catch { return null; }
 }
 
-function untilAborted(promise, signal) {
-  if (!signal) return promise;
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    if (signal.aborted) return abort();
-    signal.addEventListener('abort', abort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-  });
-}
 
 // The SDK spawns Claude Code on the calling thread. Its first launch after an
 // install or a scanner update would freeze the window for seconds (see
@@ -30,7 +21,7 @@ function untilAborted(promise, signal) {
 async function loadSdkQuery(signal) {
   const { query } = await import(SDK_PACKAGE);
   const executable = claudeExecutable();
-  if (executable) await untilAborted(warmExecutable(executable), signal);
+  if (executable) await orAborted(warmExecutable(executable), signal);
   return query;
 }
 

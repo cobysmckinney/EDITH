@@ -11,10 +11,8 @@ import { parsePptx } from './pptx-extraction.js';
 import { parsePdf } from './pdf-extraction.js';
 import { MAX_ITEMS, MAX_ITEM_CHARS } from './ooxml-package.js';
 import { searchQuery, searchItems, searchNote } from './document-search.js';
+import { MAX_DOCUMENT_BYTES as MAX_BYTES } from './constants.js';
 
-// Office files with images are often several MB; the ZIP reader's per-part
-// and total decompression limits remain the zip-bomb protection.
-const MAX_BYTES = 25_000_000;
 const MAX_RECORDS = MAX_ITEMS;
 // A page of items is at most this much JSON, like read_file's and web_fetch's
 // 40,000-character pages; the rest of the 60,000-character tool-result

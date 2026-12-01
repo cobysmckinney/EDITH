@@ -6,7 +6,7 @@
 import { BrowserWindow } from "electron";
 import { HTML_ARTIFACT_CSP, artifactWebPreferences, lockPage } from "./artifact-session.js";
 
-export const PRINT_TIMEOUT_MS = 60_000;
+const PRINT_TIMEOUT_MS = 60_000;
 const SETTLE_SCRIPT = "Promise.race([document.fonts.ready, new Promise(done => setTimeout(done, 3000))]).then(() => new Promise(done => setTimeout(done, 120)))";
 const MM_PER_INCH = 25.4;
 

@@ -25,7 +25,7 @@ import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { startupTour } from './tour-steps.js';
 import { useLoader, useStableCallback, NavigationContext } from './ui.jsx';
-import { readStoredFlag as readFlag, writeStoredFlag as writeFlag } from './stored-flag.js';
+import { readStoredFlag as readFlag, writeStoredFlag as writeFlag, readStoredText, writeStoredText } from './stored-flag.js';
 import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, unsentInput, awaitingUserNotice, sidebarSections, waitingOnUser, runInProgress } from './chat-store.js';
 
 const api = window.edith;
@@ -211,8 +211,8 @@ function UpdateReadyBar({ view, onError }) {
 }
 
 const WELCOME_SINCE_KEY = 'edith.welcomeSince';
-function readWelcomeSince() { try { return localStorage.getItem(WELCOME_SINCE_KEY); } catch { return null; } }
-function writeWelcomeSince(value) { try { localStorage.setItem(WELCOME_SINCE_KEY, value); } catch { /* storage unavailable */ } }
+const readWelcomeSince = () => readStoredText(WELCOME_SINCE_KEY);
+const writeWelcomeSince = value => writeStoredText(WELCOME_SINCE_KEY, value);
 
 export function App() {
   const [store, dispatch] = useReducer(reducer, undefined, createStore);
@@ -303,6 +303,9 @@ export function App() {
     dispatch({ type: 'error', chatId: target, text, now: Date.now() });
     if (pageRef.current !== 'chat' || target !== selectedChatId || runInProgress(chats[target])) setToast(text);
   }, []);
+  // An update view a request returned, held like one main sent (the one
+  // copy: the bar and Settings, Updates both read store.updateStatus).
+  const receiveUpdateStatus = useCallback(view => dispatch({ type: 'events', events: [{ type: 'update-status', view }], now: Date.now() }), []);
   // A message that could not be sent after its chat's message box went
   // away (the user switched chats): its text goes back to that box when it
   // is next shown, and its attachments to the saved draft, unless the user
@@ -329,7 +332,7 @@ export function App() {
     loadProviders();
     start().catch(report).finally(() => setLaunched(true));
     // An update downloaded during an earlier run may already be ready.
-    api.updates.status().then(view => dispatch({ type: 'events', events: [{ type: 'update-status', view }], now: Date.now() })).catch(() => {});
+    api.updates.status().then(receiveUpdateStatus).catch(() => {});
   }, []);
   // The model of the shown chat changed (a /model command): refresh the picker.
   useEffect(() => { if (chat?.model) loadProviders(); }, [chat?.model]);
@@ -679,7 +682,8 @@ export function App() {
       {page === 'help' && <HelpPage request={helpRequest} onError={report} />}
       {page === 'settings' && <SettingsPanel initial={settings} tab={settingsTab} onTab={setSettingsTab} onSave={saveSettingsValues} onError={report}
         onEditGuidance={editGuidance}
-        providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} onStartTour={startTour} saving={savingSettings} error={settingsError} />}
+        providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} onStartTour={startTour}
+        updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} saving={savingSettings} error={settingsError} />}
     </div>
     {browserShown && <BrowserPanel view={browser.view} solo={browserSolo} canSplit={browserFits} wide={browser.wide} focusAddress={browser.focusAddress}
       waiting={hiddenRequest} onShowChat={select} onWide={browser.toggleWide} onClose={browser.close} onError={report} />}

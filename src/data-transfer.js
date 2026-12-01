@@ -19,20 +19,27 @@ import { currentRelease } from "./update/release.js";
 import { installRoot } from "./update/versions.js";
 import { psQuote } from "./powershell-quote.js";
 import { canonicalPath } from "./paths.js";
+import { settingDefinition } from "./settings-registry.js";
 import { listProcesses, recordedEdithProcesses, scannedEdithProcesses, runtimeCacheDirectory } from "./update/uninstall.js";
 
 export const MANIFEST_NAME = "edith-export.json";
 export const DATA_FOLDER = "edith-data";
 const FORMAT = "edith-export";
 
-// A setting whose name says it holds a secret (API_KEY, SEARCH_API_KEY, ...).
-const SECRET_SETTING = /(KEY|TOKEN|SECRET|PASSWORD)$/i;
+// A secret setting: one the settings registry marks secret (API_KEY,
+// SEARCH_API_KEY, ...), or a key it does not know whose name says it holds a
+// secret.
+const SECRET_NAME = /(KEY|TOKEN|SECRET|PASSWORD)$/i;
+function isSecretSetting(key) {
+  const definition = settingDefinition(key);
+  return definition ? definition.type === "secret" : SECRET_NAME.test(key);
+}
 
 function stripConfigKeys(text) {
   const removed = [];
   const lines = text.split(/\r?\n/).filter((line) => {
     const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
-    if (match && SECRET_SETTING.test(match[1])) { removed.push(match[1]); return false; }
+    if (match && isSecretSetting(match[1])) { removed.push(match[1]); return false; }
     return true;
   });
   return { text: lines.join("\n"), removed };

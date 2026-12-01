@@ -1,15 +1,16 @@
 import {
   readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync,
-  lstatSync, chmodSync, openSync, closeSync, fsyncSync, renameSync,
+  lstatSync, chmodSync, openSync, closeSync, fsyncSync,
 } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { renameWithRetry } from "./store-file.js";
 import { Worker } from "node:worker_threads";
 import { isDeepStrictEqual } from "node:util";
 import {
   SESSION_DIR, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES, SESSION_TITLE_CHARS, CUSTOM_TITLE_CHARS, MAX_TOOL_CALLS, OPEN_CHATS_PATH,
-  HISTORY_MAX_CONVERSATIONS, HISTORY_MAX_BYTES,
+  HISTORY_MAX_CONVERSATIONS, HISTORY_MAX_BYTES, SESSION_ID_PATTERN,
 } from "./constants.js";
 import { isInternalUserMessage } from "./context.js";
 import { validTaskEvidence } from './task-evidence.js';
@@ -22,13 +23,13 @@ import { normalizeTaskNotes } from './task-notes.js';
 import { normalizeDirectory } from './workspace.js';
 import { forgetIndexedSessions } from './learning/session-index-store.js';
 import { readStoredListing, writeStoredListing } from './session-listing-store.js';
+import { isRecord as record } from './is-record.js';
 
 // The desktop checks session ids with this too (src/desktop/ids.js).
-export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
+export { SESSION_ID_PATTERN };
 const JOB_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 // The file-name prefix lets a job find its runs from a directory listing.
 const SCHEDULED_PREFIX = "scheduled-";
-const record = (value) => value && typeof value === "object" && !Array.isArray(value);
 
 // Save times only move forward within a process, so two saves in the same
 // millisecond keep their order wherever sessions are sorted by savedAt (#450).
@@ -282,7 +283,7 @@ function writtenMetadata(id, payload) {
 // Puts a completely written temporary file in place as the file of session id.
 function placeSession(id, temporary, payload, serial, metadata = writtenMetadata(id, payload)) {
   const file = sessionPath(id);
-  renameSync(temporary, file);
+  renameWithRetry(temporary, file);
   markPlaced(id, serial);
   // Persist the directory entry on POSIX. Windows directory fsync is not
   // supported by Node; power-loss durability there requires platform testing.

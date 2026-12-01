@@ -23,8 +23,8 @@
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { classifyCommand, describeRisk } from "./command-safety.js";
-import { preflightShellCommand, parsePowerShell, scriptReport, SCRIPT_REPORT_PARSE, mergeFindings } from "./script-check.js";
+import { classifyCommand, describeRisk, mergeFindings } from "./command-safety.js";
+import { preflightShellCommand, parsePowerShell, scriptReport, SCRIPT_REPORT_PARSE } from "./script-check.js";
 import { commandProblem, memberCallProblem, redirectionProblem, readOnlyCommandProblem, typeConversionProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
 import { writeOutputFile, fileStamp } from "./output-files.js";
 import { recordDiagnostic } from "./diagnostics.js";

@@ -69,5 +69,5 @@ export function installDirectory(ctx) {
     return note;
   }
 
-  Object.assign(ctx, { inWorkspace, setDirectory, restoreDirectory, takeDirectoryNote });
+  return { inWorkspace, setDirectory, restoreDirectory, takeDirectoryNote };
 }

@@ -2,14 +2,12 @@ import { canonicalPath, resolveAbsPath } from './paths.js';
 import { createHash } from 'node:crypto';
 import { isAbsolute, normalize } from 'node:path';
 import { CUA_OBSERVING_OPERATIONS } from './computer/operations.js';
-import { toolOperationKey } from './tool-results.js';
+import { canonicalJson, toolOperationKey } from './tool-results.js';
 
 // Canonical digest, not an expected value: session evidence and diagnostics must
 // never serialize the predicate's raw text. Session metadata is still private.
 function predicateHash(expect) {
-  const canonical = value => Array.isArray(value) ? value.map(canonical)
-    : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-  return createHash('sha256').update(JSON.stringify(canonical(expect))).digest('hex');
+  return createHash('sha256').update(canonicalJson(expect)).digest('hex');
 }
 
 const FILE_OBSERVATIONS = new Set(['read_file', 'file_info']);

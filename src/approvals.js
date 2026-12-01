@@ -43,14 +43,14 @@
 // its origin and date; the approval states the rule's scope before the click
 // (alwaysAllowOffer).
 import { readFileSync, statSync } from "node:fs";
-import { join, isAbsolute, parse, resolve } from "node:path";
+import { isAbsolute, parse, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { APPROVALS_PATH } from "./constants.js";
 import { replaceJsonStoreFile } from "./store-file.js";
-import { resolveAbsPath, canonicalPath, wildcardToRegExp } from "./paths.js";
+import { resolveAbsPath, canonicalPath, wildcardToRegExp, expandHome, shellFolder } from "./paths.js";
 import { workspaceDirectory } from "./workspace.js";
-import { classifyCommand, defaultShell } from "./command-safety.js";
+import { classifyCommand, defaultShell, mergeFindings } from "./command-safety.js";
 import { preflightShellCommand } from "./script-check.js";
 import { commandScripts, sameScripts, MISSING_SCRIPT, MAX_PINNED_SCRIPTS } from "./command-scripts.js";
 
@@ -80,10 +80,6 @@ export const MAX_ALLOW_RULES = 500;
 const MAX_RULE_WARNINGS = 20;
 
 let cache = { stamp: "", rules: [], warnings: [] };
-
-function expandHome(pattern) {
-  return pattern === "~" || pattern.startsWith("~/") ? join(homedir(), pattern.slice(1)) : pattern;
-}
 
 const toSlashes = (path) => path.replace(/\\/g, "/");
 
@@ -265,11 +261,7 @@ export function shellCommandRisk(tool, { shell = defaultShell(), workspace = wor
   if (!SHELL_COMMAND_TOOLS.has(tool?.name) || typeof args.command !== "string") return null;
   const cwd = shellCommandCwd(args, workspace, location);
   const { findings } = classifyCommand(args.command, { shell, cwd, workspace });
-  const seen = new Set(findings.map((finding) => `${finding.category}\0${finding.label}`));
-  for (const finding of parsedFindings ?? []) {
-    const key = `${finding.category}\0${finding.label}`;
-    if (!seen.has(key)) { seen.add(key); findings.push(finding); }
-  }
+  mergeFindings(findings, parsedFindings);
   return findings.length ? { findings } : null;
 }
 
@@ -283,10 +275,7 @@ function shellCommandCwd(args, workspace, location) {
   const given = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : "";
   if (!given && location === null) return parse(resolve(workspace)).root;
   if (!given && typeof location === "string" && location) return location;
-  let cwd = given || workspace;
-  if (cwd === "~" || cwd.startsWith("~/") || cwd.startsWith("~\\")) cwd = join(homedir(), cwd.slice(1));
-  else if (!isAbsolute(cwd)) cwd = resolve(workspace, cwd);
-  return cwd;
+  return shellFolder(given || workspace, workspace);
 }
 
 // Parses a PowerShell run_shell command with PowerShell's own parser before

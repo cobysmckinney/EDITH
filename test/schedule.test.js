@@ -32,7 +32,7 @@ test('readJobs: missing file is empty; corrupt file throws and updateJobs leaves
   fs.rmSync(SCHEDULE_PATH, { force: true });
 });
 
-test('writeJobs retries a transient rename failure and removes its temp file when renaming keeps failing', () => {
+test('a schedule write retries a transient rename failure and removes its temp file when renaming keeps failing', () => {
   let failures = 2;
   const realRename = fs.renameSync;
   const flaky = mock.method(fs, 'renameSync', (...args) => {
@@ -40,11 +40,11 @@ test('writeJobs retries a transient rename failure and removes its temp file whe
     return realRename(...args);
   });
   syncBuiltinESMExports();
-  try { schedule.writeJobs([job('retry')]); } finally { flaky.mock.restore(); syncBuiltinESMExports(); }
+  try { schedule.updateJobs(() => [job('retry')]); } finally { flaky.mock.restore(); syncBuiltinESMExports(); }
   assert.equal(schedule.readJobs()[0].id, 'retry');
   const denied = mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('fixture denied'), { code: 'EPERM' }); });
   syncBuiltinESMExports();
-  try { assert.throws(() => schedule.writeJobs([]), /fixture denied/); } finally { denied.mock.restore(); syncBuiltinESMExports(); }
+  try { assert.throws(() => schedule.updateJobs(() => []), /fixture denied/); } finally { denied.mock.restore(); syncBuiltinESMExports(); }
   assert.deepEqual(fs.readdirSync(CONFIG_DIR).filter(name => name.endsWith('.tmp')), []);
   assert.equal(schedule.readJobs()[0].id, 'retry');
   fs.rmSync(SCHEDULE_PATH, { force: true });
@@ -52,7 +52,7 @@ test('writeJobs retries a transient rename failure and removes its temp file whe
 
 test('job changes made by several processes at once are all kept, and no lock file is left (#408)', async () => {
   const path = join(fixture, 'shared-schedule.json');
-  schedule.writeJobs([job('counted', { runs: 0 })], path);
+  schedule.updateJobs(() => [job('counted', { runs: 0 })], path);
   const processes = 3, each = 40;
   const script = join(fixture, 'update-together.mjs');
   fs.writeFileSync(script, `const start = Number(process.argv[2]);

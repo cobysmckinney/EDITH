@@ -9,6 +9,8 @@
 // caller read (never fetched), and nothing in a slide can link outside it.
 import { repackWithoutFolders } from "./package.js";
 import { unsupportedCharacter } from "../documents/xml.js";
+import { isRecord } from "../is-record.js";
+import { luminance } from "./office-colors.js";
 
 export const PPTX_LIMITS = Object.freeze({
   slides: 100, bullets: 40, columns: 3, titleChars: 300, textChars: 6_000, bulletChars: 1_000, notesChars: 8_000,
@@ -21,14 +23,13 @@ const LAYOUTS = ["title", "section", "content"];
 const SLIDE_KEYS = ["layout", "title", "subtitle", "bullets", "text", "columns", "image", "table", "chart", "notes"];
 
 // Slide geometry, in inches (13.333 x 7.5: PowerPoint's widescreen).
-export const SLIDE = Object.freeze({ width: 13.333, height: 7.5 });
+const SLIDE = Object.freeze({ width: 13.333, height: 7.5 });
 const MARGIN_X = 0.75;
 const CONTENT = Object.freeze({ x: MARGIN_X, y: 1.8, w: SLIDE.width - 2 * MARGIN_X, h: 4.85 });
 const GAP = 0.45;
 const FONT_SIZES = [22, 20, 18, 16, 14, 12];
 
 const invalid = (message) => { throw new Error(message); };
-const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const clean = (value) => String(value).replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
 
 function textOf(value, limit, where, { required = false } = {}) {
@@ -49,12 +50,6 @@ function colorOf(value, where) {
   const match = typeof value === "string" ? HEX.exec(value.trim()) : null;
   if (!match) invalid(`${where} must be a color such as "#2563EB".`);
   return match[1].toUpperCase();
-}
-
-// Relative luminance of an RRGGBB color (0 black to 1 white).
-function luminance(hex) {
-  const channel = (at) => { const value = parseInt(hex.slice(at, at + 2), 16) / 255; return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4; };
-  return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
 }
 
 function mix(hex, other, share) {

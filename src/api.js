@@ -9,9 +9,8 @@ import { TOOL_DEFINITIONS, providerToolDefinitions } from "./tool-definitions.js
 import { normalizeToolMode, normalizeConfigValue, saveConfig, isOpenAiEndpoint } from "./config.js";
 import { isUsageLimitError } from "./usage-limits.js";
 import { requestSignal } from "./request-signal.js";
+import { abortableSleep } from "./abortable-sleep.js";
 import { classifyRequestFailure, describeRequestFailure, redactKey } from "./request-failure.js";
-
-export { requestSignal };
 
 // The official SDK is loaded on first use. Its several hundred modules take a
 // few hundred milliseconds to load, which the desktop app would otherwise
@@ -108,21 +107,6 @@ export function retryDelay(attempt, retryAfterMs = null) {
   return Math.round(base * (0.5 + Math.random() * 0.5));
 }
 
-function abortableDelay(ms, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(signal.reason);
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    function onAbort() {
-      clearTimeout(timer);
-      reject(signal.reason);
-    }
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 export function detectResponseFormat(header) {
   const types = header.split(",")
     .map((value) => value.split(";")[0].trim().toLowerCase())
@@ -139,8 +123,6 @@ export function getApiErrorMessage(data, fallback) {
   if (typeof data?.message === "string") return data.message;
   return fallback;
 }
-
-export { isRecord };
 
 export function mergeMetadata(previous, update) {
   if (!isRecord(update)) return structuredClone(update);
@@ -581,7 +563,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   let { target, waitMs, cause } = pickTarget(targets, tried, balancer);
   if (waitMs > 0) {
     onRetry({ attempt: 0, maxRetries, delay: waitMs, reason: `Every provider for this model is resting; waiting for ${target.name} (${REST_CAUSES[cause] ?? "recent error"})` });
-    await abortableDelay(waitMs, signal);
+    await abortableSleep(waitMs, signal);
   }
   // Retries spent. Moving off a provider whose usage limit is used up is not
   // a retry: each provider is tried at most once that way, so it is bounded
@@ -631,7 +613,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       // the same provider again waits a backoff (or its retry-after).
       const delay = next.waitMs || (next.target !== failed && balanced ? 0 : retryDelay(attempt - 1, parseRetryAfter(error.headers?.get?.("retry-after"))));
       onRetry({ attempt: Math.max(attempt, 1), maxRetries, delay, reason });
-      await abortableDelay(delay, signal);
+      await abortableSleep(delay, signal);
       target = next.target;
       continue;
     } finally {

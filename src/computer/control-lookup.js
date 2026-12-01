@@ -1,3 +1,5 @@
+import { isCompleteSnapshot } from './window-snapshot.js';
+
 // Strictly interpret the typed SDK WindowStateOutput. Never infer uniqueness
 // from a partial accessibility snapshot or from markdown/screenshot content.
 export function uniqueWindowControl(state, target, selector) {
@@ -5,11 +7,7 @@ export function uniqueWindowControl(state, target, selector) {
   if (state?.pid !== target.pid || state?.windowId !== target.windowId) {
     return refuse('wrong_target', 'Window snapshot belongs to a different target.');
   }
-  if (typeof state.snapshotId !== 'string' || !state.snapshotId || !Array.isArray(state.elements)
-      || state.elementsComplete !== true || state.truncated !== false || state.degraded !== false
-      || typeof state.totalElementCount !== 'bigint' || typeof state.returnedElementCount !== 'bigint'
-      || state.totalElementCount !== state.returnedElementCount
-      || state.returnedElementCount !== BigInt(state.elements.length)) {
+  if (!isCompleteSnapshot(state)) {
     return refuse('incomplete_observation', 'Window accessibility observation is incomplete or lacks snapshot provenance.');
   }
   const matches = state.elements.filter(element => element?.role === selector.role && element?.label === selector.label);

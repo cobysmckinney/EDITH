@@ -6,6 +6,7 @@ import { existsSync, readFileSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
 import { USAGE_PATH } from "./constants.js";
 import { replaceStoreFile, withStoreLock } from "./store-file.js";
+import { isRecord as isBucketMap } from "./is-record.js";
 
 const LEDGER_DAYS = 400;
 const LEDGER_HOURS = 96;
@@ -67,10 +68,6 @@ export function formatUsage(total) {
   if (total.cached) parts.push(`${Math.round((total.cached / Math.max(1, total.input)) * 100)}% cached`);
   if (total.priced && total.cost > 0) parts.push(`$${total.cost < 0.01 ? total.cost.toFixed(4) : total.cost.toFixed(2)}`);
   return parts.join(" · ");
-}
-
-function isBucketMap(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 const emptyLedger = () => ({ days: {}, hours: {} });
@@ -204,12 +201,6 @@ function sumBuckets(entries) {
     reasoning: total.reasoning + count(entry.reasoning), cost: total.cost + count(entry.cost),
     priced: total.priced && entry.priced !== false,
   }), { ...EMPTY });
-}
-
-export function ledgerTotals(days = 7, { path = USAGE_PATH, now = new Date() } = {}) {
-  const ledger = readUsageLedger(path);
-  const cutoff = dayKey(new Date(now.getTime() - (days - 1) * DAY_MS));
-  return sumBuckets(Object.entries(ledger.days).filter(([day]) => day >= cutoff).map(([, entry]) => entry));
 }
 
 // The bucket keys of a period, oldest first, ending with the current one.

@@ -19,7 +19,7 @@
 //                                    conversion to a type (typeConversionProblem)
 //                                    and each file redirection (redirectionProblem)
 //   powerShellReadOnlyProblem(text)  both, for one command
-import { classifyCommand, classifyParsedCommands, describeRisk } from "./command-safety.js";
+import { classifyCommand, classifyParsedCommands, describeRisk, scanCommands } from "./command-safety.js";
 import { parsePowerShell, formatParseErrors } from "./script-check.js";
 import { ipCommandProblem, systemctlVerb } from "./command-verbs.js";
 
@@ -515,85 +515,68 @@ function readExpansion(text, index, expanded, quoted) {
   return { text: `$${name}`, end: index + 1 + name.length };
 }
 
-// Reads a command line the way bash splits it: simple commands of words
-// with quotes and backslashes removed, so the checks see what each program
-// receives (find -del''ete is find -delete). Redirections and their targets
-// are left out (the caller refuses writing ones). Returns { segments,
-// expanded } (the names of the variables expanded), or { problem } for what
-// the check does not follow.
-function readBashCommands(text) {
-  const segments = [];
-  const expanded = new Set();
-  let words = [];
-  let word = null;
-  let dropNext = false;
-  const endWord = () => {
-    if (word !== null) { if (dropNext) dropNext = false; else words.push(word); }
-    word = null;
-  };
-  const endSegment = () => { endWord(); dropNext = false; if (words.length) segments.push(words); words = []; };
-  const append = (part) => { word = (word ?? "") + part; };
+// What the check does not follow in one word as it is written (its source
+// text): quotes that never close, a subshell or command group, brace
+// expansion, and the expansions readExpansion refuses. The names of plain
+// $NAME expansions go into expanded. Returns the problem or null.
+function wordProblem(source, expanded) {
   let index = 0;
-  while (index < text.length) {
-    const char = text[index];
+  while (index < source.length) {
+    const char = source[index];
     if (char === "'") {
-      const end = text.indexOf("'", index + 1);
-      if (end < 0) return { problem: "an unclosed quote" };
-      append(text.slice(index + 1, end));
+      const end = source.indexOf("'", index + 1);
+      if (end < 0) return "an unclosed quote";
       index = end + 1;
     } else if (char === '"') {
-      let part = "";
-      for (index += 1; text[index] !== '"'; ) {
-        if (index >= text.length) return { problem: "an unclosed quote" };
-        if (text[index] === "\\" && /[$`"\\\n]/.test(text[index + 1] ?? "")) {
-          if (text[index + 1] !== "\n") part += text[index + 1];
-          index += 2;
-        } else if (text[index] === "$") {
-          const expansion = readExpansion(text, index, expanded, true);
-          if (expansion.problem) return expansion;
-          part += expansion.text;
+      for (index += 1; source[index] !== '"'; ) {
+        if (index >= source.length) return "an unclosed quote";
+        if (source[index] === "\\") index += 2;
+        else if (source[index] === "$") {
+          const expansion = readExpansion(source, index, expanded, true);
+          if (expansion.problem) return expansion.problem;
           index = expansion.end;
-        } else part += text[index++];
+        } else index += 1;
       }
-      append(part);
       index += 1;
-    } else if (char === "\\") {
-      if (index + 1 < text.length && text[index + 1] !== "\n") append(text[index + 1]);
-      index += 2;
-    } else if (char === "$") {
-      const expansion = readExpansion(text, index, expanded, false);
-      if (expansion.problem) return expansion;
-      append(expansion.text);
+    } else if (char === "\\") index += 2;
+    else if (char === "$") {
+      const expansion = readExpansion(source, index, expanded, false);
+      if (expansion.problem) return expansion.problem;
       index = expansion.end;
-    } else if (char === " " || char === "\t") {
-      endWord();
-      index += 1;
-    } else if (char === "#" && word === null) {
-      // A comment runs to the end of the line; what it holds never runs.
-      const end = text.indexOf("\n", index);
-      index = end < 0 ? text.length : end;
-    } else if (char === "&" && text[index + 1] === ">") {
-      endWord();
-      index += text[index + 2] === ">" ? 3 : 2;
-      dropNext = true;
-    } else if (";&|\n".includes(char)) {
-      endSegment();
-      index += 1;
-    } else if (char === "<" || char === ">") {
-      if (text.startsWith("<<", index)) return { problem: "a here-document" };
-      // "2>": the digits name the descriptor.
-      if (word !== null && /^\d+$/.test(word)) word = null; else endWord();
-      index += (char === ">" ? /[>&|]/ : /[&>]/).test(text[index + 1] ?? "") ? 2 : 1;
-      dropNext = true;
     } else if (char === "(" || char === ")" || char === "{") {
-      return { problem: char === "{" ? "brace expansion or a command group" : "a subshell" };
-    } else {
-      append(char);
-      index += 1;
-    }
+      return char === "{" ? "brace expansion or a command group" : "a subshell";
+    } else index += 1;
   }
-  endSegment();
-  return { segments, expanded };
+  return null;
+}
+
+// Reads a command line the way bash splits it (scanCommands, the one shell
+// tokenizer): simple commands of words with quotes and backslashes removed,
+// so the checks see what each program receives (find -del''ete is find
+// -delete). Redirections, their targets and descriptor numbers are left out
+// of the words (the caller refuses writing ones). Returns { segments,
+// expanded, redirects } (the names of the variables expanded, the files
+// output goes to), or { problem } for what the check does not follow; the
+// first such problem in the text is the one reported.
+function readBashCommands(text) {
+  const commands = scanCommands(text, "bash");
+  const expanded = new Set();
+  const problems = [];
+  const segments = [];
+  const redirects = [];
+  for (const command of commands) {
+    redirects.push(...command.redirects);
+    if (command.inputs) problems.push({ at: command.tokens[0]?.start ?? 0, problem: "a here-document" });
+    for (const { start, end } of [...command.tokens, ...command.redirectSpans]) {
+      const problem = wordProblem(text.slice(start, end), expanded);
+      if (problem) problems.push({ at: start, problem });
+    }
+    const words = command.tokens.filter((token) => !token.source && !token.descriptor).map((token) => token.value);
+    if (words.length) segments.push(words);
+  }
+  if (problems.length) return { problem: problems.reduce((first, entry) => (entry.at < first.at ? entry : first)).problem };
+  if (commands.incomplete) return { problem: "an unclosed quote" };
+  return { segments, expanded, redirects };
 }
 
 // sed: "-i" edits in place and a script file cannot be seen. The script
@@ -757,6 +740,8 @@ export function bashReadOnlyProblem(command, suffix = "The command must be read-
   if (/(?<![&>])>{1,2}(?!>|\s*(?:\/dev\/null\b|&\d))|&>(?!\s*\/dev\/null\b)/.test(text)) return `Refused: the command redirects output to a file. ${suffix}`;
   const read = readBashCommands(text);
   if (read.problem) return `Refused: ${read.problem} is not allowed here. ${suffix}`;
+  // ">&name" writes the file name: bash reads it as one word, the pattern above as a stream.
+  if (read.redirects.some((target) => target !== "/dev/null")) return `Refused: the command redirects output to a file. ${suffix}`;
   const blocked = [];
   const assigned = new Set();
   for (const words of read.segments) {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyCommand, scanCommands, classifyPath, riskSummary, TAKEOVER_LABEL, RISK_CATEGORIES } from "../src/command-safety.js";
+import { classifyCommand, scanCommands, classifyPath, mergeFindings, TAKEOVER_LABEL, RISK_CATEGORIES } from "../src/command-safety.js";
 
 // Fixed workspaces so results do not depend on where the tests run.
 const WIN = { shell: "powershell", workspace: "C:\\Users\\me\\project", cwd: "C:\\Users\\me\\project" };
@@ -301,12 +301,14 @@ test("desktop takeover uses the user-facing takeover label", () => {
   assert.match(TAKEOVER_LABEL, /Takes control of your screen\/keyboard/);
 });
 
-test("labels are deduplicated and summarized for prompts", () => {
+test("labels are deduplicated, and merged findings keep one of each category and label", () => {
   const { findings } = classifyCommand("Remove-Item -Recurse a; Remove-Item -Recurse b", WIN);
   assert.equal(findings.length, 1);
   assert.equal(findings[0].label, "Deletes files recursively");
-  assert.match(riskSummary(findings), /^⚠ Risky command: Deletes files recursively — /);
-  assert.equal(riskSummary([]), "");
+  const merged = mergeFindings(findings.slice(), [findings[0], { category: "credentials", label: "Reads secrets", reason: "r" }], "in x.ps1: ");
+  assert.deepEqual(merged.map((finding) => finding.label), ["Deletes files recursively", "Reads secrets"]);
+  assert.equal(merged[1].reason, "in x.ps1: r");
+  assert.equal(merged[0], findings[0]);
 });
 
 test("a run_shell cwd outside the workspace makes relative deletes outside it", () => {
@@ -699,6 +701,35 @@ test("a line continuation does not hide a command name (#461)", () => {
   assert.deepEqual(scanCommands("echo \"a\\\nb\"", "bash")[0].tokens.map((token) => token.value), ["echo", "ab"]);
   // In PowerShell a backtick before the line break still separates words.
   assert.deepEqual(scanCommands("Get-ChildItem `\n  -Force", "powershell")[0].tokens.map((token) => token.value), ["Get-ChildItem", "-Force"]);
+});
+
+test("bash reads a longer word after >& as one word, a file, so a # in it starts no comment (#554)", () => {
+  const risky = (command, options) => classifyCommand(command, options).risky;
+  assert.equal(risky("ls 2>&1#;rm -rf /", BASH), true);
+  assert.equal(risky(">&out rm -rf ~/", BASH), true);
+  assert.deepEqual(scanCommands("ls 2>&1#;rm -rf /", "bash")[0].redirects, ["1#"]);
+  // A stream number alone is no file.
+  assert.deepEqual(scanCommands("ls 2>&1 >&2 3>&-", "bash")[0].redirects, []);
+  // PowerShell ends the operator at the digits: what follows # is a comment there.
+  assert.deepEqual(scanCommands("Get-Item x 2>&1#; Remove-Item y", "powershell").map((command) => command.tokens.map((token) => token.value)), [["Get-Item", "x", "2"]]);
+});
+
+test("the scanner keeps a bash backslash inside double quotes unless it escapes $ ` \" \\ (#554)", () => {
+  assert.deepEqual(scanCommands('sed "s/a\\/b/c/; s/x\\ny/z/" f', "bash")[0].tokens.map((token) => token.value), ["sed", "s/a\\/b/c/; s/x\\ny/z/", "f"]);
+  assert.deepEqual(scanCommands('echo "\\$HOME \\" \\\\"', "bash")[0].tokens.map((token) => token.value), ["echo", '$HOME " \\']);
+  // PowerShell's backtick escapes any character.
+  assert.deepEqual(scanCommands('echo "a`nb"', "powershell")[0].tokens.map((token) => token.value), ["echo", "anb"]);
+});
+
+test("scanned tokens say where they are written, which read a file and which name a stream (#554)", () => {
+  const text = "cat <in.txt 2>/dev/null 'a b'";
+  const [command] = scanCommands(text, "bash");
+  assert.deepEqual(command.tokens.map((token) => [token.value, text.slice(token.start, token.end), Boolean(token.source), Boolean(token.descriptor)]),
+    [["cat", "cat", false, false], ["in.txt", "in.txt", true, false], ["2", "2", false, true], ["a b", "'a b'", false, false]]);
+  assert.deepEqual(command.redirectSpans.map(({ start, end }) => text.slice(start, end)), ["/dev/null"]);
+  const called = scanCommands("& .\\build.ps1; && x", "powershell");
+  assert.equal(called[0].called, true);
+  assert.equal(called.at(-1).called, undefined);
 });
 
 test("download-then-run is caught in its common spellings (#462)", () => {

@@ -329,3 +329,16 @@ test("the read-only gate reads sed scripts, awk's @ calls and ip, systemctl and 
     "rpm -qa", "rpm -V nginx",
   ]) assert.equal(bashReadOnlyProblem(allowed), null, allowed);
 });
+
+test("the read-only gate for remote bash reads words with the classifier's scanner (#554)", () => {
+  for (const refused of [
+    "ls 2>&1#;rm -rf /", "cat f >&out.txt", "ls 2>&1x", "ls 2>/dev/null$'x'", "ls >/dev/null{a,b}", "cat <<<x", "cat <<EOF\nx\nEOF", "echo 'open",
+    "ls (x)", "ls ${x@P}", "ls $[1]",
+  ]) assert.match(bashReadOnlyProblem(refused) ?? "accepted", /^Refused/, refused);
+  for (const allowed of ["ls 2>&1", "ls -la 2>/dev/null", "cat < /etc/hosts", "ls >&2", "grep -c x f 2>&1 | sort", "sed -n \"s/a\\/b/c/p\" f"]) {
+    assert.equal(bashReadOnlyProblem(allowed), null, allowed);
+  }
+  assert.match(bashReadOnlyProblem("echo 'open"), /an unclosed quote/);
+  assert.match(bashReadOnlyProblem("cat <<<x"), /a here-document/);
+  assert.match(bashReadOnlyProblem("ls {a,b}"), /brace expansion/);
+});

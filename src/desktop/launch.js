@@ -498,7 +498,7 @@ export async function checkDesktopRuntime(options = {}, { run = spawnSync, descr
   return { executable, version: String(result.stdout ?? '').trim() };
 }
 
-export const FORCE_QUIT_GRACE_MS = 20_000;
+const FORCE_QUIT_GRACE_MS = 20_000;
 
 // Ctrl+C or SIGTERM asks Electron to quit through its normal path (before-quit
 // stops the scheduler, the window close handler runs agent.quit). A hard kill
@@ -555,7 +555,7 @@ function desktopEnvironment(launchedAt = Date.now()) {
 function launchFailure(executable) {
   return error => {
     const described = describeLaunchFailure(executable, error);
-    recordDiagnostic('desktop_launch_failed', { status: String(error.code ?? 'error'), exit_code: described.windowsCode });
+    recordDiagnostic('desktop_launch_failed', { kind: String(error.code ?? 'error'), exit_code: described.windowsCode });
     return described;
   };
 }
@@ -576,7 +576,7 @@ async function launchDetached(electronArgs, { spawnChild = spawn, launchedAt } =
 }
 
 // Where a detached launch leaves its failure for the user.
-export const LAUNCH_FAILURE_PATH = join(LOG_DIR, 'desktop-launch-failed.txt');
+const LAUNCH_FAILURE_PATH = join(LOG_DIR, 'desktop-launch-failed.txt');
 
 // Writes the explanation to a text file and opens it (Notepad on Windows),
 // so it stays on screen until the user closes it. Best effort: the console

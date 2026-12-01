@@ -15,6 +15,7 @@ import { pageDialogScript, frameWindowScript, parseDialogRequest, dialogResponse
 import { parseKey } from "../browser/operations.js";
 import { fillQuestion, fillRefusal, fillStopMessage } from "../browser/fill-form.js";
 import { tableResult } from "../browser/page-table.js";
+import { notExecuted, outcomeUnknown } from "../tool-results.js";
 
 const COMMAND_TIMEOUT_MS = 10_000;
 // The whole setup of a tab's connection (connect).
@@ -534,7 +535,8 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
         filled, ...(stop.uncertain && stop.at < fields.length ? { uncertain: [fields[stop.at].ref] } : {}), ...(left.length ? { not_filled: left } : {}),
       });
       // A field (or the submit click) the page was sent and may not have taken.
-      return { error: fillStopMessage({ fields, ...stop, submitRef }), ...where, ...(stop.uncertain ? { outcome_unknown: true } : {}) };
+      const message = fillStopMessage({ fields, ...stop, submitRef });
+      return stop.uncertain ? outcomeUnknown(message, where) : { error: message, ...where };
     },
 
     async press({ key, ref }, signal) {
@@ -684,8 +686,8 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
         throw error;
       }
       return dispatched
-        ? { error: "This tab closed while the action was being sent, so it is not known whether the page received it. Use operation tabs for the tabs still open.", tab_closed: true, outcome_unknown: true }
-        : { error: "This tab closed before anything was sent to it. Use operation tabs for the tabs still open.", not_executed: true, tab_closed: true };
+        ? outcomeUnknown("This tab closed while the action was being sent, so it is not known whether the page received it. Use operation tabs for the tabs still open.", { tab_closed: true })
+        : notExecuted("This tab closed before anything was sent to it. Use operation tabs for the tabs still open.", { tab_closed: true });
     }
   }
 
@@ -694,7 +696,6 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     // Connects to the page (once it has a document) so its dialogs are held
     // from the start, also in tabs only the user browses.
     prepare: () => attach(),
-    has: (name) => Object.hasOwn(operations, name),
     run(name, args, signal) {
       // Validation lets query and links go with an action only beside snapshot.
       if (args.snapshot === undefined) return carryOut(() => operations[name](args, signal), signal);

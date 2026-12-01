@@ -1,6 +1,7 @@
 // Pure helpers for the Changes page (kept apart from React so they can be
 // tested directly). The page shows Wingman's recorded changes; it never applies,
 // verifies or rolls one back itself.
+import { filterByWords } from './search-view.js';
 
 const text = value => (typeof value === 'string' ? value : '');
 const list = value => (Array.isArray(value) ? value : []);
@@ -42,13 +43,11 @@ export function statusesOf(changes) {
 // status: a status, 'attention' or ''. query: words to find in the id,
 // title or target labels.
 export function filterChanges(changes, { host = '', status = '', query = '' } = {}) {
-  const words = text(query).toLowerCase().split(/\s+/).filter(Boolean);
-  return sortChanges(changes).filter(change => {
+  const shown = sortChanges(changes).filter(change => {
     if (host && (text(change.host) || 'localhost') !== host) return false;
-    if (status === 'attention' ? !needsAttention(change) : status && change.status !== status) return false;
-    const haystack = [change.id, change.title, ...list(change.targets)].map(text).join('\n').toLowerCase();
-    return words.every(word => haystack.includes(word));
+    return status === 'attention' ? needsAttention(change) : !status || change.status === status;
   });
+  return filterByWords(shown, query, change => [change.id, change.title, ...list(change.targets)]);
 }
 
 const CHANGE_ID = /^CHG-\d{8}-\d{3,}$/;

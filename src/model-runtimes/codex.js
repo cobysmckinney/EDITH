@@ -1,7 +1,7 @@
 import { codexCommand } from './executable.js';
 import { spawn } from 'node:child_process';
 import { MAX_RESPONSE_CHARS } from '../constants.js';
-import { runtimeEnvironment } from './common.js';
+import { runtimeEnvironment, orAborted } from './common.js';
 
 // JSON-RPC over the official local app-server protocol, never HTTP with copied
 // OAuth tokens. A fresh ephemeral thread keeps Wingman history authoritative.
@@ -111,17 +111,6 @@ export async function codexModels(signal, dependencies) {
     }
     throw new Error('Codex model listing exceeded the page limit.');
   } finally { client.close(); }
-}
-
-// Settles like `promise`, or rejects with the signal's reason if it aborts first.
-function orAborted(promise, signal) {
-  if (!signal) return promise;
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) { promise.catch(() => {}); return reject(signal.reason); }
-    const abort = () => reject(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-  });
 }
 
 // One app-server process per agent: starting Codex for each model request

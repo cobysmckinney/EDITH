@@ -33,7 +33,10 @@ export function findPreset(id) {
   return PROVIDER_PRESETS.find((preset) => preset.id === id) ?? null;
 }
 
-function sameAddress(a, b) {
+// Whether two endpoint addresses reach the same place: scheme, host, port
+// and path compare equal, whatever the spelling (letter case of the scheme
+// and host, a default port, trailing slashes).
+export function sameAddress(a, b) {
   try {
     const left = new URL(a), right = new URL(b);
     return left.origin === right.origin && left.pathname.replace(/\/+$/, "") === right.pathname.replace(/\/+$/, "");

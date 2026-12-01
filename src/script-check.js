@@ -44,8 +44,8 @@ import { fileURLToPath } from "node:url";
 import { basename, extname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { workspaceDirectory } from "./workspace.js";
-import { isPrivateConfigFile, resolveAbsPath } from "./paths.js";
-import { classifyCommand, classifyParsedCommands, UNREAD_LABEL } from "./command-safety.js";
+import { expandHome, isPrivateConfigFile, resolveAbsPath } from "./paths.js";
+import { classifyCommand, classifyParsedCommands, mergeFindings, UNREAD_LABEL } from "./command-safety.js";
 import { decodeText, isLosslessText, LEGACY_TEXT_ENCODING } from "./binary.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { psQuote } from "./powershell-quote.js";
@@ -324,10 +324,6 @@ export function formatParseErrors(errors = [], limit = 5) {
 // ---------------------------------------------------------------------------
 // run_shell gate
 
-function expandHome(path) {
-  return path === "~" || path.startsWith("~/") || path.startsWith("~\\") ? join(homedir(), path.slice(1)) : path;
-}
-
 // A script file's text in the encoding PowerShell reads it in. A byte order
 // mark decides (Windows PowerShell 5.1 writes UTF-16 with ">" and Out-File),
 // then UTF-8, then the ANSI code page. Read as UTF-8, a UTF-16 script is
@@ -351,19 +347,6 @@ function readInvokedScript(path, cwd) {
     if (!stats.isFile() || stats.size > MAX_INVOKED_SCRIPT_BYTES) return null;
     return { absolute, ...readScriptText(absolute) };
   } catch { return null; }
-}
-
-// Adds the findings target does not have yet (by category and label), with
-// prefix in front of their reason, and returns target.
-export function mergeFindings(target, findings = [], prefix = "") {
-  const seen = new Set(target.map((finding) => `${finding.category}\0${finding.label}`));
-  for (const finding of findings ?? []) {
-    const key = `${finding.category}\0${finding.label}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    target.push(prefix ? { ...finding, reason: `${prefix}${finding.reason}` } : finding);
-  }
-  return target;
 }
 
 // Parses a run_shell command before the approval decision. Returns

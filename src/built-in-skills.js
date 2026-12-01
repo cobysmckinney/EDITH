@@ -114,8 +114,3 @@ export function skillIndex(skills) {
     content: skill.name === COMPUTER_SKILL_NAME ? COMPUTER_SKILL_SUMMARY
       : `${skillSummary(skill)}\nLoad with use_skill({"name":"${skill.name}"}) when the task matches.` }));
 }
-
-// Carries active workflows across a message that plainly continues the task.
-export function isContinuation(request) {
-  return CONTINUATION.test(String(request || "").trim());
-}

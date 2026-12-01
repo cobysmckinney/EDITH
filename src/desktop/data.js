@@ -2,8 +2,8 @@
 // diagnostics), kept apart from Electron so it can be tested directly. Every
 // write validates its input here; the renderer is never trusted.
 import { isRecord as record } from '../is-record.js';
-import { readdirSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { replaceStoreFile } from '../store-file.js';
 import { join } from 'node:path';
 import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
 import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, updateJob } from '../schedule.js';
@@ -27,7 +27,8 @@ import { featureJobKind } from '../features/index.js';
 import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR, TOOLS_DIR, CHANGES_DIR, DOWNLOADS_DIR } from '../constants.js';
 import { OUTPUT_DIR } from '../output-files.js';
 
-const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
+// A string no longer than limit: the check of every text field a page sends.
+export const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
 
 export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, scripts: SCRIPTS_DIR, subagents: SUBAGENTS_DIR, tools: TOOLS_DIR,
   // Documents web_fetch saved, and full outputs of long commands.
@@ -118,10 +119,7 @@ function markResultsSeen(id) {
   const newest = runStarts(id).at(-1);
   if (!newest) return;
   const path = seenPath(id);
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  mkdirSync(join(SCHEDULE_RUNS_DIR, id), { recursive: true, mode: 0o700 });
-  try { writeFileSync(temporary, `${newest}\n`, { mode: 0o600, flag: 'wx' }); renameSync(temporary, path); }
-  finally { rmSync(temporary, { force: true }); }
+  replaceStoreFile(path, `${newest}\n`);
 }
 
 function taskRuns(id) {

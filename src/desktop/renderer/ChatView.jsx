@@ -24,7 +24,7 @@ import { searchWords, bestMatch, revealMatch, highlightFor } from './history-sea
 
 const PLAN_MARKS = { pending: '○', in_progress: '◐', done: '✓', blocked: '!' };
 // After Stop, how long to wait before offering to force quit.
-export const STUCK_STOP_MS = 10_000;
+const STUCK_STOP_MS = 10_000;
 // How close to the bottom counts as "at the bottom" for following output.
 const FOLLOW_SLACK_PX = 80;
 

@@ -74,11 +74,14 @@ the release file names. Everything people read says Wingman.
 - `run_shell` uses Windows PowerShell on Windows and bash on Linux/macOS.
 - Electron is the desktop UI runtime. `npm start desktop` opens the app;
   `npm start` opens the terminal interface. Both share the same agent and tools.
-- The React renderer is built with Vite into `src/desktop/dist`; commit updated
-  build output with renderer changes. Electron loads the built files directly.
-  `npm run build` rebuilds it and the site demo together; CI fails a pull
-  request when either committed build is stale, and runs the desktop smoke
-  test (`npm run test:desktop`) on Windows.
+- The React renderer is built with Vite into `src/desktop/dist` (fixed file
+  names; Electron loads the built files directly); commit updated build output
+  with renderer changes. `npm run build` rebuilds it and the site demo
+  together, and writes what each was built from (src/desktop/dist-inputs.json,
+  site/demo-inputs.json, scripts/build-inputs.js): `npm test`
+  (test/build-inputs.test.js) fails when either committed build is stale,
+  without running Vite. CI also runs the desktop smoke test
+  (`npm run test:desktop`) on Windows.
 - The website (https://agent.ascii.computer) is `site/`; `site/public` is what
   gets deployed (see site/README.md). Its live demo bundles the renderer
   unchanged with a stand-in `window.edith` (site/demo/backend.js) that replays
@@ -105,6 +108,9 @@ the release file names. Everything people read says Wingman.
   only draws its snapshot and forwards keys. Piped input, dumb terminals and
   WINGMAN_CLASSIC_CLI=1 keep the plain readline REPL in src/repl.js; both take
   the same UI contract, so a change to one usually belongs in the other.
+  What both say and decide alike (approval wording and wait, tool and run
+  lines, busy-time commands, ask_user answers, the external editor) lives
+  once in src/terminal-ui-shared.js.
   Wingman runs from
   source with Node.js: no packaged installer or .exe. scripts/install-edith.sh
   and scripts/install-edith.ps1 (Windows; also checks the desktop runtime
@@ -130,9 +136,9 @@ the release file names. Everything people read says Wingman.
   The chat's turn is the root frame (src/agent/root-frame.js); subagents
   (delegate_task, src/agent/subagents.js, profiles in src/subagents/) are
   child frames of the same engine. Add behavior as frame policy; never a
-  second agent loop. Agent modules share functions through `ctx`; list each
-  in src/agent/agent-contract.js (createAgent refuses to start without one)
-  and call them without `?.`.
+  second agent loop. Agent modules share functions through `ctx`: a
+  module's install returns the ones it shares, and only those
+  (src/agent/agent-contract.js puts them on ctx); call them without `?.`.
   `ask_user` (src/agent/ask-user.js) asks within the turn through the chat's
   prompt queue; subagents never get it, and unattended runs get "not
   answered" at once, never a wait. Time waiting on the user does not count

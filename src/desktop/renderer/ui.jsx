@@ -6,6 +6,7 @@ import { readStoredFlag, writeStoredFlag } from './stored-flag.js';
 import { latestOnly } from './latest-only.js';
 import { offeredFilter } from './search-view.js';
 import { formatDate } from './date-format.js';
+import { diffLines } from './learning-view.js';
 
 // Small pieces shared by the pages.
 
@@ -244,6 +245,35 @@ export function SearchField({ value, onChange, label, placeholder, maxLength, in
     <input ref={inputRef} type="search" value={value} onChange={event => onChange(event.target.value)} maxLength={maxLength}
       placeholder={placeholder} aria-label={label} />
   </label>;
+}
+
+// A line diff of text the model wrote or influenced (a skill, a bot's
+// notebook): every line is a text node, nothing in it is treated as markup.
+export function LineDiff({ diff, label }) {
+  return <pre className="skill-diff" aria-label={label}>
+    {diffLines(diff).map((line, index) => <span key={index} className={`diff-line diff-${line.kind}`}>{line.text}{'\n'}</span>)}
+  </pre>;
+}
+
+// Renaming a chat or conversation in place. onDone(name or null, byKey):
+// byKey when Enter or Escape ended it, so focus goes back to the row (a
+// click elsewhere keeps the focus it moved).
+export function RenameField({ title, onDone, className, label }) {
+  const [value, setValue] = useState(title);
+  const field = useRef(null);
+  const done = useRef(false);
+  useEffect(() => { field.current?.focus(); field.current?.select(); }, []);
+  const finish = (save, byKey) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(save && value.trim() && value.trim() !== title ? value.trim() : null, byKey);
+  };
+  return <input ref={field} className={className} value={value} maxLength={80} aria-label={label}
+    onChange={event => setValue(event.target.value)} onBlur={() => finish(true, false)}
+    onKeyDown={event => {
+      if (event.key === 'Enter') { event.preventDefault(); finish(true, true); }
+      if (event.key === 'Escape') { event.preventDefault(); finish(false, true); }
+    }} />;
 }
 
 // A list row whose head opens and closes it. title: the row title's

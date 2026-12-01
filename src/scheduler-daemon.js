@@ -11,23 +11,20 @@
 // - whether the user wants one (~/.edith/scheduler-sign-in.json): a
 //   background scheduler started by the switch (--sign-in) stops by itself,
 //   between runs, once the switch is turned off.
-import { readFileSync, writeFileSync, mkdirSync, rmSync, renameSync } from "node:fs";
-import { join, dirname } from "node:path";
-import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { replaceStoreFile } from "./store-file.js";
 import { CONFIG_DIR } from "./constants.js";
 import { processAlive, PROCESS_STARTED_AT, heartbeatStopped, touchLock } from "./process-owner.js";
 
 export const DAEMON_LOCK_PATH = join(CONFIG_DIR, "scheduler-daemon.lock");
-export const SIGN_IN_STATE_PATH = join(CONFIG_DIR, "scheduler-sign-in.json");
+const SIGN_IN_STATE_PATH = join(CONFIG_DIR, "scheduler-sign-in.json");
 // How often the background scheduler touches its claim (beatDaemon). A claim
 // whose touches stopped is a dead holder's, even if its PID was reused.
 export const DAEMON_BEAT_MS = 30_000;
 
 function writeAtomically(path, text) {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try { writeFileSync(temporary, text, { mode: 0o600, flag: "wx" }); renameSync(temporary, path); }
-  finally { rmSync(temporary, { force: true }); }
+  replaceStoreFile(path, text);
 }
 
 function readJson(path) {

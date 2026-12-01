@@ -5,12 +5,13 @@
 // create_artifact makes pages, PDFs and presentations. Word and Excel files
 // are write_document's (src/features/documents.js); a workbook it saves is
 // shown as an artifact too.
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, relative, isAbsolute } from "node:path";
 import { randomBytes } from "node:crypto";
 import { ARTIFACTS_DIR } from "../constants.js";
 import { canonicalPath, describeProtection, isPrivateConfigFile, resolveAbsPath } from "../paths.js";
-import { atomicWriteFile, fileRevision } from "../file-writes.js";
+import { atomicWriteFile } from "../file-writes.js";
+import { replaceableFile, writeFailureMessage } from "../file-destination.js";
 import { hasChosenDirectory, workspaceDirectory } from "../workspace.js";
 import { ARTIFACT_KINDS, ARTIFACT_TYPES, CREATABLE_TYPES, MAX_VIEW_BYTES, artifactKindOf } from "./kinds.js";
 import { cleanTitle } from "./store.js";
@@ -18,7 +19,7 @@ import { pdfPageOptions, pdfPageCount, printPdf } from "./host.js";
 import { validateDeckSpec, writeDeck, PPTX_LIMITS } from "./pptx-writer.js";
 import { imageInfo } from "./package.js";
 
-export const MAX_HTML_CHARS = 3_000_000;
+const MAX_HTML_CHARS = 3_000_000;
 const FIELDS = { html: ["html"], pdf: ["html", "page"], pptx: ["slides", "theme"] };
 const COMMON_FIELDS = ["type", "title", "path", "overwrite"];
 
@@ -99,14 +100,7 @@ function protectionOf(path) {
 // the file a link leads to is the one replaced, a protected or hard-linked
 // file never is. Returns { writePath, previous }.
 function existingFile(path, type) {
-  const writePath = realpathSync(path);
-  const protection = protectionOf(writePath);
-  if (protection) refuse(protection);
-  if (artifactKindOf(writePath) !== type) refuse(`${path} leads to ${writePath}, which is not a ${ARTIFACT_KINDS[type].extension} file; nothing was replaced.`);
-  const stats = statSync(writePath);
-  if (!stats.isFile()) refuse("The destination is not a regular file.");
-  if (stats.nlink > 1) refuse("Refusing to replace a file with several hard links. Manage its links outside Wingman first.");
-  return { writePath, previous: { mode: stats.mode, uid: stats.uid, gid: stats.gid, ino: stats.ino, dev: stats.dev, revision: fileRevision(readFileSync(writePath)) } };
+  return replaceableFile(path, { protectionOf, isKind: (writePath) => artifactKindOf(writePath) === type, extension: ARTIFACT_KINDS[type].extension, refuse });
 }
 
 // { path, replaces, writePath, previous } for a request, or throws
@@ -141,11 +135,8 @@ export function resolveTarget(request) {
 }
 
 function writeFailure(error, target) {
-  if (error.code === "EEXIST") return `${target.path} appeared while the document was being saved; nothing was written.`;
-  if (target.replaces && ["EBUSY", "EPERM", "EACCES"].includes(error.code)) {
-    return `${target.path} could not be replaced. It may be open in another program; close it there and try again.`;
-  }
-  return error.message;
+  return writeFailureMessage(error, { path: target.path, replacing: target.replaces,
+    busy: `${target.path} could not be replaced. It may be open in another program; close it there and try again.` });
 }
 
 function writeBytes(target, bytes) {

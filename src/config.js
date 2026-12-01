@@ -1,20 +1,17 @@
 import { runtimeKind } from "./model-runtimes/common.js";
 import {
-  readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, unlinkSync, statSync,
-  realpathSync, openSync, closeSync, fsyncSync,
+  readFileSync, existsSync, mkdirSync, statSync, realpathSync,
 } from "node:fs";
-import { join, dirname, basename, relative, resolve as _resolve, isAbsolute } from "node:path";
-import { randomUUID } from "node:crypto";
+import { join, dirname, relative, resolve as _resolve } from "node:path";
 import {
-  CONFIG_DIR, CONFIG_PATH, SESSION_DIR, LEGACY_NOTES_PATH,
-  SKILLS_DIR, TOOLS_DIR, SUBAGENTS_DIR, MAX_GUIDANCE_CHARS, MAX_SKILLS_CHARS,
+  CONFIG_DIR, CONFIG_PATH, SESSION_DIR,
+  SKILLS_DIR, TOOLS_DIR, SUBAGENTS_DIR, MAX_GUIDANCE_CHARS,
   MAX_AGENTS_FILES, MAX_AGENTS_TOTAL_CHARS,
 } from "./constants.js";
-import { readSettings, readSetting, settingDefault, isOpenAiEndpoint, DEFAULT_REQUEST_DEADLINE_MS } from "./settings-registry.js";
+import { readSettings, readSetting, isOpenAiEndpoint } from "./settings-registry.js";
 import { agentsPathChain, workspaceAgentsPath } from "./paths.js";
+import { replaceStoreFile } from "./store-file.js";
 import { workspaceDirectory } from "./workspace.js";
-
-export { agentsPathChain };
 
 export function ensureExtensionDirs() {
   try {
@@ -149,26 +146,10 @@ export function saveConfig(config) {
   replaceFile(target, lines.join("\n") + "\n");
 }
 
-// Same-directory temp file plus rename: readers see the old or the new file,
-// never a partial one. The temp file is created 0600, so the result is too.
+// Same-directory temp file, flushed, then renamed (src/store-file.js): readers
+// see the old or the new file, never a partial one. The result is 0600.
 function replaceFile(filePath, text) {
-  const temporary = join(dirname(filePath), `.${basename(filePath)}-${process.pid}-${randomUUID()}.tmp`);
-  let fd;
-  try {
-    fd = openSync(temporary, "wx", 0o600);
-    writeFileSync(fd, text, "utf8");
-    fsyncSync(fd);
-    closeSync(fd);
-    fd = undefined;
-    renameSync(temporary, filePath);
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-    try {
-      unlinkSync(temporary);
-    } catch (err) {
-      if (err.code !== "ENOENT") throw err;
-    }
-  }
+  replaceStoreFile(filePath, text);
 }
 
 export function normalizeGuidance(text) {
@@ -222,34 +203,7 @@ export function guidanceSharingEnabled(config = readSavedConfig()) {
 // these values are edited by hand in ~/.edith/config.
 // ---------------------------------------------------------------------------
 
-export { DEFAULT_REQUEST_DEADLINE_MS, isOpenAiEndpoint };
-
-const defaultOf = (key) => settingDefault(key, {}, {});
-
-export const DEFAULT_TUNABLES = {
-  maxContextChars: defaultOf("MAX_CONTEXT_CHARS"),
-  maxContextCharsExplicit: false,
-  keepRecentMessages: defaultOf("KEEP_RECENT_MESSAGES"),
-  oldResultChars: defaultOf("OLD_RESULT_CHARS"),
-  requestRetries: defaultOf("REQUEST_RETRIES"),
-  requestTimeoutMs: defaultOf("REQUEST_TIMEOUT_MS"),
-  requestDeadlineMs: defaultOf("REQUEST_DEADLINE_MS"),
-  temperature: defaultOf("TEMPERATURE"),
-  topP: defaultOf("TOP_P"),
-  maxTokens: defaultOf("MAX_TOKENS"),
-  reasoningEffort: defaultOf("REASONING_EFFORT"),
-  confirmTools: defaultOf("CONFIRM_TOOLS"),
-  confirmToolsSkip: new Set(),
-  recoveryEnabled: defaultOf("RECOVERY_ENABLED"),
-  promptCaching: defaultOf("PROMPT_CACHING"),
-  streamUsage: false,
-  streamUsageAuto: true,
-  contextTokens: defaultOf("CONTEXT_TOKENS"),
-  compaction: defaultOf("COMPACTION"),
-  prices: { input: null, cachedInput: null, output: null },
-  schedulerEnabled: defaultOf("SCHEDULER_ENABLED"),
-  keepAwake: defaultOf("KEEP_AWAKE"),
-};
+export { isOpenAiEndpoint };
 
 // Reads and validates every key in one place so the agent loop has a single,
 // already-clamped settings object to use for a request. warnings lists every

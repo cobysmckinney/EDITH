@@ -18,7 +18,7 @@ export const NAV_PAGES = [
 export const MORE_MENU = 'more';
 
 // The section pages this platform offers (featurePacks from the overview).
-export const navPagesFor = featurePacks => NAV_PAGES.filter(item => !item.pack || featurePacks?.[item.pack] === true);
+const navPagesFor = featurePacks => NAV_PAGES.filter(item => !item.pack || featurePacks?.[item.pack] === true);
 
 // The pages with their own icon, and the pages in the More menu.
 export function navLayout(featurePacks) {

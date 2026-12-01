@@ -16,9 +16,9 @@
 // Each bot also has a chat (botChatBrief below): the user talks to the bot
 // about its work, corrects it, or has it do the task while they watch. The
 // report of every unattended run is placed in that chat (unreportedRuns).
-import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, rmSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID, createHash } from "node:crypto";
+import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
 import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, convertJobToBot } from "./schedule.js";
@@ -27,7 +27,7 @@ import { removeScheduledJob } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
 import { lineDiff } from "./learning/skill-file.js";
 import { recordDiagnostic } from "./diagnostics.js";
-import { withStoreLock } from "./store-file.js";
+import { replaceStoreFile, withStoreLock } from "./store-file.js";
 
 export const MAX_NOTEBOOK_CHARS = 8_000;
 export const MAX_MISSION_CHARS = 8_000;
@@ -182,15 +182,10 @@ export function notebookInfo(id) {
 }
 
 function atomicWrite(path, text) {
-  mkdirSync(BOTS_DIR, { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    renameSync(temporary, path);
-  } finally { rmSync(temporary, { force: true }); }
+  replaceStoreFile(path, text);
 }
 
-export function validateNotebook(text) {
+function validateNotebook(text) {
   if (typeof text !== "string") throw new Error("notebook must be text.");
   const trimmed = text.trim();
   if (trimmed.length > MAX_NOTEBOOK_CHARS) throw new Error(`The notebook is limited to ${MAX_NOTEBOOK_CHARS} characters; condense it (merge duplicates, drop stale details).`);
@@ -227,7 +222,7 @@ export const NOTEBOOK_VERSIONS_KEPT = 30;
 // Who wrote a version: an unattended run (with its start time), a turn of
 // the bot's chat, the chat review, the user on the Bots page, Undo last
 // change, Restore of an earlier version (with its number), or "earlier".
-export const NOTEBOOK_AUTHORS = Object.freeze(["run", "chat", "review", "user", "undo", "restore", "earlier"]);
+const NOTEBOOK_AUTHORS = Object.freeze(["run", "chat", "review", "user", "undo", "restore", "earlier"]);
 const VERSION_FILE = /^([1-9][0-9]{0,8})\.md$/;
 const VERSION_HEADER = /^<!-- edith-notebook (\{.*\}) -->\n/;
 
@@ -258,13 +253,8 @@ function readVersion(id, version) {
 }
 
 function writeVersion(id, version, author, text, at) {
-  mkdirSync(historyDirectory(id), { recursive: true, mode: 0o700 });
   const path = join(historyDirectory(id), `${version}.md`);
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, `<!-- edith-notebook ${JSON.stringify({ at, ...author })} -->\n${text}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    renameSync(temporary, path);
-  } finally { rmSync(temporary, { force: true }); }
+  replaceStoreFile(path, `<!-- edith-notebook ${JSON.stringify({ at, ...author })} -->\n${text}\n`);
 }
 
 function pruneVersions(id, numbers) {
@@ -317,7 +307,7 @@ export function notebookHistory(id) {
 
 // Which version each run wrote: { [run start time]: version } (the newest
 // version a run wrote, when it wrote several).
-export function notebookVersionsByRun(id) {
+function notebookVersionsByRun(id) {
   const byRun = {};
   for (const version of versionNumbers(id)) {
     const entry = readVersion(id, version);

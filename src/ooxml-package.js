@@ -221,6 +221,32 @@ function relationshipsOf(xml, check, format, { hyperlinks = false, strictTargets
   return rels;
 }
 
+// The relationships part of a package part: "ppt/slides/_rels/slide1.xml.rels"
+// for "ppt/slides/slide1.xml", and "_rels/.rels" for the package itself ("").
+export function relationshipsPartOf(part) {
+  if (!part) return '_rels/.rels';
+  const at = part.lastIndexOf('/');
+  return `${part.slice(0, at + 1)}_rels/${part.slice(at + 1)}.rels`;
+}
+
+// The part a relationship's target names, from the part that holds the
+// relationship ("../media/image1.png" from "ppt/slides/slide1.xml" is
+// "ppt/media/image1.png"). A target with a leading / is package-absolute
+// (pptxgenjs writes chart targets that way); any other is relative to the
+// source part's folder. `refuse`, when given, is called for a target that
+// climbs out of the package or has an empty, "." or unusual segment (the
+// strict readers); without it those segments are skipped (the previews).
+export function resolveRelationshipTarget(source, target, refuse) {
+  const absolute = target.startsWith('/');
+  const segments = (source && !absolute ? source.slice(0, source.lastIndexOf('/') + 1) : '').split('/').filter(Boolean);
+  for (const segment of (absolute ? target.slice(1) : target).split('/')) {
+    if (segment === '..') { if (!segments.length) refuse?.(); segments.pop(); }
+    else if (segment === '.' || !segment) refuse?.();
+    else { if (!/^[A-Za-z0-9_.-]+$/.test(segment)) refuse?.(); segments.push(segment); }
+  }
+  return segments.join('/');
+}
+
 // --- Content types ----------------------------------------------------------------
 
 // [Content_Types].xml, read strictly: a Types root whose children are only
