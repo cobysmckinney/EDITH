@@ -28,20 +28,28 @@ const textOf = (content) => typeof content === "string" ? content
 // too short for the redaction rules to recognise.
 const toolText = (text) => redactText(text).slice(0, MAX_TOOL_TEXT);
 
-// The searchable text of each message: what the user and Wingman wrote, plus
-// tool results (bounded and redacted). Images and internal notes are skipped.
-export function messageTexts(messages = []) {
+// The text of each searchable message as it was saved, not yet redacted:
+// what the user and Wingman wrote, plus tool results. Images and internal
+// notes are skipped.
+function rawMessageTexts(messages = []) {
   const out = [];
   for (const message of messages) {
     const text = textOf(message?.content);
     if (!text.trim()) continue;
     if (message.role === "user") {
-      if (startsWithMarker(text.trimStart(), HOST_RESULT_PREFIX)) out.push({ role: "tool", text: toolText(text) });
-      else if (!isInternalUserMessage(text)) out.push({ role: "user", text: redactText(text) });
-    } else if (message.role === "assistant") out.push({ role: "assistant", text: redactText(text) });
-    else if (message.role === "tool") out.push({ role: "tool", text: toolText(text) });
+      if (startsWithMarker(text.trimStart(), HOST_RESULT_PREFIX)) out.push({ role: "tool", text });
+      else if (!isInternalUserMessage(text)) out.push({ role: "user", text });
+    } else if (message.role === "assistant" || message.role === "tool") out.push({ role: message.role, text });
   }
   return out;
+}
+
+// Tool results are bounded as well as redacted.
+const redactedText = ({ role, text }) => role === "tool" ? toolText(text) : redactText(text);
+
+// The searchable text of each message, redacted (tool results bounded).
+export function messageTexts(messages = []) {
+  return rawMessageTexts(messages).map((entry) => ({ role: entry.role, text: redactedText(entry) }));
 }
 
 // Actions of the session's saved task that never reached a verified state
@@ -121,15 +129,20 @@ export function rankSessions(index, query, { k1 = 1.2, b = 0.75 } = {}) {
   return scored.sort((x, y) => y.score - x.score || String(y.doc.savedAt).localeCompare(String(x.doc.savedAt)));
 }
 
+// Only a message that holds a term is redacted, and its snippet is cut from
+// the redacted text (#526): a long session is not redacted whole for one line.
 function snippets(id, query, limit = 3) {
   const terms = tokenize(query);
   let texts;
-  try { texts = messageTexts(loadSession(id).messages); } catch { return []; }
+  try { texts = rawMessageTexts(loadSession(id).messages); } catch { return []; }
   const found = [];
+  const mentions = (text) => { const lower = text.toLowerCase(); return terms.some((term) => lower.includes(term)); };
   // What the user and Wingman said first; tool output only if nothing else matches.
   for (const roles of [["user", "assistant"], ["tool"]]) {
-    for (const { role, text } of texts) {
-      if (found.length >= limit || !roles.includes(role)) continue;
+    for (const entry of texts) {
+      if (found.length >= limit || !roles.includes(entry.role) || !mentions(entry.text)) continue;
+      const { role } = entry;
+      const text = redactedText(entry);
       const lower = text.toLowerCase();
       const at = terms.map((term) => lower.indexOf(term)).filter((position) => position >= 0).sort((x, y) => x - y)[0];
       if (at === undefined) continue;
