@@ -681,3 +681,17 @@ test("a link inside Wingman's folder is protected wherever it points, and worksp
   assert.equal(deletePathTool({ path: workspaceFile }).action, "file_deleted", "a workspace file link is deleted like any file");
   assert.ok(existsSync(join(dotfiles, "linked.md")));
 });
+
+test("an edit_file refusal before writing is marked not_executed; a write is not", () => {
+  const target = join(workspace, "refusal.txt");
+  writeFileSync(target, "alpha\n");
+  const missing = editFileTool({ path: target, old_str: "beta", new_str: "gamma" });
+  assert.match(missing.error, /not found/);
+  assert.equal(missing.not_executed, true);
+  const stale = editFileTool({ path: target, old_str: "alpha", new_str: "x", expected_revision: "0".repeat(64) });
+  assert.equal(stale.not_executed, true);
+  const done = editFileTool({ path: target, old_str: "alpha", new_str: "beta" });
+  assert.equal(done.action, "modified");
+  assert.equal(done.not_executed, undefined);
+  rmSync(target);
+});
