@@ -221,11 +221,12 @@ for (const mode of ['native', 'bridge']) test(`${mode} links only exact CSV outp
   const state = agent.sessionSnapshot();
   const revision = state.taskBatch.inputRevision;
   assert.equal(existsSync(join(workspace, `wrong-${mode}.txt`)), false);
-  assert.deepEqual(state.taskBatch.rows.map(row => row.effect?.state), ['verified', 'unknown'], JSON.stringify(agent.conversation));
+  // b is a folder: edit_file refuses before writing, so its row stays open for a retry.
+  assert.deepEqual(state.taskBatch.rows.map(row => row.effect?.state), ['verified', 'not_executed'], JSON.stringify(agent.conversation));
   assert.deepEqual(state.taskBatch.rows.map(row => row.effect?.actionId), state.taskEvidence.actions.filter(x => x.name === 'edit_file').map(x => x.id));
   assert.deepEqual(state.taskBatch.rows.map(row => row.decision), ['propose', 'propose']);
   assert.deepEqual(state.taskBatch.rows.map(row => row.effect?.state === 'verified'), [true, false]);
-  assert.equal(state.taskEvidence.actions.find(x => x.target === canonicalPath(b)).state, 'failed');
+  assert.equal(state.taskEvidence.actions.find(x => x.target === canonicalPath(b)).state, 'not_executed');
   const { accountBatch } = await import('../src/features/batch-accounting.js');
   assert.deepEqual(accountBatch(state.taskBatch), { collected: 2, interpreted: 2, proposed: 2,
     applied: 1, verified: 1, deferred: 0, untouched: 0 });
@@ -237,24 +238,27 @@ for (const mode of ['native', 'bridge']) test(`${mode} links only exact CSV outp
   await resumed.submit(`/resume ${saved.id}`);
   assert(resumed.sessionSnapshot().taskBatch, 'batch must survive session load');
   await resumed.submit(`/continue ${state.taskEvidence.taskId} report`);
-  assert.deepEqual(resumed.sessionSnapshot().taskBatch.rows.map(row => row.effect?.state), ['verified', 'unknown']);
+  assert.deepEqual(resumed.sessionSnapshot().taskBatch.rows.map(row => row.effect?.state), ['verified', 'not_executed']);
   assert.match(JSON.stringify(resumed.conversation), /batch_reported/);
   assert.deepEqual(accountBatch(resumed.sessionSnapshot().taskBatch), accountBatch(state.taskBatch));
+  // Once the folder is out of the way, the row's retry writes it.
+  rmSync(b, { recursive: true });
   let retryCalls = 0;
   const { agent: retry } = await agentWith(async () => retryCalls++ ? final() : call('edit_file', {
     path: b, old_str: '', new_str: 'retry', batch_link: JSON.stringify({ ...base, revision, row_id: 'b' }),
   }));
   await retry.submit(`/resume ${saved.id}`);
   await retry.submit(`/continue ${state.taskEvidence.taskId} retry`);
-  assert.deepEqual(retry.sessionSnapshot().taskEvidence.actions.map(x => x.id), state.taskEvidence.actions.map(x => x.id));
-  assert.equal(retry.sessionSnapshot().taskBatch.rows[1].effect.state, 'unknown');
+  assert.equal(retry.sessionSnapshot().taskEvidence.actions.length, state.taskEvidence.actions.length + 1);
+  assert.equal(retry.sessionSnapshot().taskBatch.rows[1].effect.state, 'applied');
+  assert.equal(readFileSync(b, 'utf8'), 'retry');
   writeFileSync(source, `id,destination\na,${a}\nb,${a}\n`);
   let editedCalls = 0;
   const { agent: edited } = await agentWith(async () => editedCalls++ ? final() : call('batch_report', { ...base, revision }));
   await edited.submit(`/resume ${saved.id}`);
   await edited.submit(`/continue ${state.taskEvidence.taskId} report`);
   assert.match(JSON.stringify(edited.conversation), /mismatch/);
-  assert.deepEqual(edited.sessionSnapshot().taskBatch.rows.map(row => row.effect?.state), ['verified', 'unknown']);
+  assert.deepEqual(edited.sessionSnapshot().taskBatch.rows.map(row => row.effect?.state), ['verified', 'not_executed']);
 });
 
 for (const mode of ['native', 'bridge']) test(`${mode} CSV batch persists exact interpretations across resume and refuses edited source and forged effects`, async () => {
