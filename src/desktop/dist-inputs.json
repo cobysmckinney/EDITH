@@ -95,15 +95,15 @@
     "vite.config.js": "dc42d22c5088568a2f70be71b62ef5e331c8d0056b758d11ed1bc2fb369d64b8"
   },
   "packages": {
-    "react": "19.2.4",
-    "react-dom": "19.2.4",
-    "rolldown": "1.2.11",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "rolldown": "1.3.4",
     "scheduler": "0.27.0",
-    "vite": "8.3.1"
+    "vite": "8.4.0"
   },
   "outputs": {
     "assets/index.css": "dc69fe4dad9cb010225892255e7c54309dbd68749d67fb3a11126150676486e3",
-    "assets/index.js": "be67829126502ef73117feadc74ac1206a83c3ccd9397e07a93c440928180008",
+    "assets/index.js": "9c72a5d9e87bda3078adf28ca558c6c1b2fc949094a0bfaf79ab8635d4e2d910",
     "assets/pcm-capture-worklet.js": "fec2c19b61333cafcb3297a65450395f52d5df556fbf8c80caa905d5296e2d23",
     "index.html": "c4b5f6110df13543a0505718fbd5a745847b1e5b0e527a602cfec1ff168d3270"
   }
