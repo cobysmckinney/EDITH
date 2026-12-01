@@ -152,7 +152,7 @@ export function readJobs(path = SCHEDULE_PATH) {
   return data.jobs.filter((job) => job && typeof job.id === "string");
 }
 
-export function writeJobs(jobs, path = SCHEDULE_PATH) {
+function writeJobs(jobs, path = SCHEDULE_PATH) {
   replaceStoreFile(path, `${JSON.stringify({ jobs }, null, 2)}\n`);
 }
 
@@ -178,7 +178,7 @@ const sameJobs = (before, after) => before.length === after.length && before.eve
 // src/features/index.js): the scheduler runs it with no model. Its options,
 // validated by that feature, are passed and stored under the kind's own name
 // (fields[kind]), and `prompt` describes them.
-export function createJob(fields, now = Date.now()) {
+function createJob(fields, now = Date.now()) {
   const { name, schedule, prompt, allowComputer = false, workspace = workspaceDirectory(), kind } = fields;
   const title = typeof name === "string" ? name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
   if (!title) throw new Error("name is required.");
