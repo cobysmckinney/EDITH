@@ -153,13 +153,15 @@ function readJobViews() {
   catch (error) { return { jobs: [], error: error.message }; }
 }
 
-export function scheduleView() {
+// Whether the scheduler runs, and where. The Bots view needs only this part.
+export function schedulerView() {
   const status = schedulerStatus();
-  return {
-    scheduler: { running: status.running, here: Boolean(status.self), enabled: readTunables().tunables.schedulerEnabled,
-      blocked: Boolean(status.blocked), reason: status.blocked ? status.reason ?? null : null },
-    ...readJobViews(),
-  };
+  return { running: status.running, here: Boolean(status.self), enabled: readTunables().tunables.schedulerEnabled,
+    blocked: Boolean(status.blocked), reason: status.blocked ? status.reason ?? null : null };
+}
+
+export function scheduleView() {
+  return { scheduler: schedulerView(), ...readJobViews() };
 }
 
 export function createJobFromDesktop(fields, workspace) {

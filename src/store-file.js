@@ -18,7 +18,8 @@ function pauseSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function retryWhileBusy(action) {
+// Runs a file operation again, briefly, while Windows refuses it with a busy code.
+export function retryWhileBusy(action) {
   for (let attempt = 1; ; attempt++) {
     try { return action(); }
     catch (error) {

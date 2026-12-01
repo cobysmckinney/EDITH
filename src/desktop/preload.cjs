@@ -147,6 +147,8 @@ const chats = Object.freeze({
   setForeground: allowed => (typeof allowed === 'boolean' ? invoke('foreground:set', allowed) : Promise.reject(new Error('Invalid foreground setting.'))),
   // The chat's approval mode: 'ask', 'auto' or 'plan'.
   setMode: (chatId, mode) => (['ask', 'auto', 'plan'].includes(mode) ? callChat('chats:set-mode', chatId, mode) : Promise.reject(new Error('Invalid mode.'))),
+  // "Show reasoning in replies": true or false; the chat's `reasoning-visible` event follows.
+  setReasoning: (chatId, visible) => (typeof visible === 'boolean' ? callChat('chats:set-reasoning', chatId, visible) : Promise.reject(new Error('Invalid reasoning setting.'))),
   // The folder the chat works in. The main process shows the folder dialog;
   // no path is ever sent from here. Both resolve the folder now in use
   // (null: the default workspace).

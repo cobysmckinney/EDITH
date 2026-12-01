@@ -689,3 +689,57 @@ test("a streamed reply rebuilt from the replay buffer shows once, and the buffer
     + (event.type === "message" ? event.entry.text.length : 0), 0);
   assert.ok(kept <= 1000, `the buffer keeps at most its character limit (kept ${kept})`);
 });
+
+// --- An open-chat list that cannot be read (#497) -------------------------------
+
+const { unreadableListPath } = await import("../src/desktop/chats/chat-list-store.js");
+
+test("an unreadable open-chat list is set aside, not replaced by an empty one (#497)", async () => {
+  for (const broken of ['{"version":1,"chats":[{"id":"chat-0000000000a1","tit', '{"version":7,"chats":"later"}']) {
+    const { listPath } = setup();
+    writeFileSync(listPath, broken);
+    const { manager } = await started(listPath);
+    manager.activate(manager.activeChatId);
+    assert.equal(readFileSync(unreadableListPath(listPath), "utf8"), broken, "the list is kept beside the new one");
+    assert.equal(readList(listPath).chats.length, 1, "a fresh list is written for the new chat");
+    await manager.quitAll({ timeoutMs: 500 });
+  }
+  assert.equal(unreadableListPath(join("x", "desktop-chats.json")), join("x", "desktop-chats.unreadable.json"));
+});
+
+
+test("an open-chat list path that is not a readable file is left alone (#497)", async () => {
+  const { listPath } = setup();
+  // A folder where the list should be: reading fails with EISDIR (not ENOENT),
+  // and it cannot be renamed over by a file either.
+  mkdirSync(listPath);
+  const store = createChatListStore(listPath);
+  assert.equal(store.load(), null);
+  assert.throws(() => store.save({ activeChatId: null, chats: [] }), /could not be read/);
+  rmSync(listPath, { recursive: true, force: true });
+});
+
+// --- Staged attachments that are removed or never sent (#501) ----------------------
+
+const { unstageAttachment } = await import("../src/attachments.js");
+
+test("a removed attachment's copy is deleted, and closing a chat deletes the copies it never sent (#501)", async () => {
+  const staged = new Map();
+  const [first, second] = stageAttachmentsFromPaths(staged, sourceFiles(2, "removed"));
+  assert.equal(unstageAttachment(staged, first.id), true);
+  assert.equal(existsSync(first.path), false);
+  assert.deepEqual([...staged.keys()], [second.id]);
+  assert.equal(unstageAttachment(staged, "not-staged"), false);
+
+  const { listPath } = setup();
+  const { manager, first: chatId } = await started(listPath);
+  const other = manager.create().id;
+  const chat = manager.get(other);
+  const [abandoned] = stageAttachmentsFromPaths(chat.staged, sourceFiles(1, "abandoned"));
+  const sent = stageAttachmentFromBytes(manager.get(chatId).staged, "kept.txt", Buffer.from("kept"));
+  await manager.close(other);
+  assert.equal(existsSync(abandoned.path), false, "the closed chat's unsent file is gone");
+  assert.equal(existsSync(sent.path), true, "another chat's staged file stays");
+  await manager.quitAll({ timeoutMs: 500 });
+  assert.equal(existsSync(sent.path), false, "quitting discards what was never sent");
+});
