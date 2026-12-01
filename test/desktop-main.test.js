@@ -638,11 +638,18 @@ test("deleting a conversation removes its title and words from the session index
   assert.equal(existsSync(indexPath), false);
 });
 
-test("sessions removed by pruning leave the session index too (#190)", () => {
+test("sessions removed by pruning leave the session index too (#190)", (t) => {
   for (const name of sessionFiles()) rmSync(join(SESSION_DIR, name));
   rmSync(indexPath, { force: true });
-  // Scheduled runs: only the newest of a job are kept.
-  const runs = ["first", "second", "third"].map((word) => sessions.saveSession(conversation(`Scheduled digest ${word}unique`), { scheduledJob: "job12345" }).id);
+  // Scheduled runs: only the newest of a job are kept. A run's id carries its
+  // start to the millisecond, and back-to-back saves on a fast disk share one,
+  // which leaves "newest" undecided; real runs of one job are never that close.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const runs = ["first", "second", "third"].map((word) => {
+    t.mock.timers.tick(1000);
+    return sessions.saveSession(conversation(`Scheduled digest ${word}unique`), { scheduledJob: "job12345" }).id;
+  });
+  t.mock.timers.reset();
   // Conversations past History's budget (here 10): the oldest that are not kept go.
   const budget = { conversations: 10, bytes: Number.MAX_SAFE_INTEGER };
   const records = Array.from({ length: budget.conversations + 2 }, (_, index) => {
