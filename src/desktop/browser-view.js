@@ -26,6 +26,7 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { shortcutFor } from "./shortcuts.js";
 import { fillApprovalText, typedText } from "../browser/fill-form.js";
 import { writeOutputFile } from "../output-files.js";
+import { notExecuted, outcomeUnknown } from "../tool-results.js";
 
 export const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
 export const MAX_TABS = 12;
@@ -686,7 +687,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // run: the scheduled or bot run asking (src/browser/run-channel.js), null
   // for a chat. unattended: nobody is watching the caller.
   async function runForAgent(operation, args, { signal, run = null, unattended = false } = {}) {
-    if (disposed) return { error: "Wingman's browser is closed.", not_executed: true };
+    if (disposed) return notExecuted("Wingman's browser is closed.");
     if (operation === "status") return { ok: true, available: true, tabs: agentTabs(run).length, max_tabs: MAX_TABS, panel_open: panelBounds !== null };
     if (operation === "tabs") return { ok: true, tabs: agentTabs(run).map(describeTab) };
     if (operation === "downloads") {
@@ -711,22 +712,22 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     }
     const tab = agentTab(args.tab, run);
     // Handed to the user: nobody else types there until they hand it back.
-    if (tab.handoff?.waiting) return { error: "The user has this tab: it was handed to them and they have not handed it back yet. Nothing was done.", not_executed: true, tab: tab.id };
+    if (tab.handoff?.waiting) return notExecuted("The user has this tab: it was handed to them and they have not handed it back yet. Nothing was done.", { tab: tab.id });
     // A reason shown without waiting stays until Wingman works in the tab again.
     if (tab.handoff) { tab.handoff = null; publish(); }
     if (operation === "close_tab") {
       // A tab the user opened may hold their unsaved work.
-      if (tab.owner !== "agent") return { error: "The user opened this tab, so Wingman does not close it. Ask the user to close it, or leave it open.", not_executed: true };
+      if (tab.owner !== "agent") return notExecuted("The user opened this tab, so Wingman does not close it. Ask the user to close it, or leave it open.");
       closeTab(tab.id);
       return { ok: true, closed: tab.id, tabs: agentTabs(run).map(describeTab) };
     }
     if (operation === "show") {
       // Nobody can take the tab over: not in an unattended run, nor once the window has closed.
-      if (unattended || windowless) return { error: `Not executed: ${nobodyThereNote(hostOf(tab.driver.location().url), "needs the user to take over this tab", unattended)}`, not_executed: true, tab: tab.id };
+      if (unattended || windowless) return notExecuted(`Not executed: ${nobodyThereNote(hostOf(tab.driver.location().url), "needs the user to take over this tab", unattended)}`, { tab: tab.id });
       return showTab(tab, args, signal);
     }
     if (tab.crashed) {
-      if (operation !== "reload" && operation !== "navigate") return { error: "This tab's page crashed. Reload it (operation reload) or navigate somewhere, then continue.", not_executed: true };
+      if (operation !== "reload" && operation !== "navigate") return notExecuted("This tab's page crashed. Reload it (operation reload) or navigate somewhere, then continue.");
     }
     markAgent(tab);
     const known = new Set(tabs.keys());
@@ -790,10 +791,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     catch (error) {
       if (context.signal?.aborted) throw error;
       // A refusal happened before anything was sent to the page.
-      if (error instanceof PageRefusal) return { error: error.message, not_executed: true };
+      if (error instanceof PageRefusal) return notExecuted(error.message);
       // It failed once input was on its way to the page (#482).
       if (error?.sentToPage && browserOperationEffect(operation) === "mutating") {
-        return { error: `${error.message} The action was being sent, so it is not known whether the page received it; check the page before repeating it.`, outcome_unknown: true };
+        return outcomeUnknown(`${error.message} The action was being sent, so it is not known whether the page received it; check the page before repeating it.`);
       }
       return { error: error.message };
     }

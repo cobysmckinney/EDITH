@@ -5,7 +5,7 @@
 // package reader's size limits. Formulas are not calculated; a formula cell
 // shows the result stored in the file.
 import { zipParts, parseXml } from "../ooxml-package.js";
-import { xmlTree, child, children, path, textOf, relationshipsOf, integer } from "./xml-tree.js";
+import { xmlTree, child, children, path, relationshipsOf, integer } from "./xml-tree.js";
 import { OFFICE_THEME_COLORS } from "./office-colors.js";
 import { columnNumber } from "../cell-reference.js";
 import { BUILTIN_FORMATS, formatNumber, formatGeneral } from "./number-formats.js";

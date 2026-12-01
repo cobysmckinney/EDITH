@@ -157,6 +157,8 @@ test("looking is read-only; anything that can change a page or the tabs is not",
   assert.equal(getToolEffect(BROWSER_TOOL_NAME, definitions, { operation: "click", tab: "t1", ref: "e1" }), "mutating");
   assert.equal(isReadOnlyTool(BROWSER_TOOL_NAME, definitions), false, "without arguments it counts as changing");
   assert.deepEqual([...operations.BROWSER_OPERATIONS].sort(), [...definition.function.parameters.properties.operation.enum].sort());
+  // Every field an operation takes is in the schema, and nothing else (#548).
+  assert.deepEqual(Object.keys(definition.function.parameters.properties).filter((name) => name !== "operation").sort(), [...operations.BROWSER_FIELDS].sort());
 });
 
 test("keys and web addresses", () => {

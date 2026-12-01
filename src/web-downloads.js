@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { extname, join } from "node:path";
-import { DOWNLOADS_DIR, MAX_DOCUMENT_BYTES } from "./constants.js";
+import { DOWNLOADS_DIR } from "./constants.js";
 
 const MAX_DOWNLOAD_FILES = 40;
 const MAX_DOWNLOADS_TOTAL_BYTES = 250_000_000;

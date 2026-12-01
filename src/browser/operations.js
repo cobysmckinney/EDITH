@@ -162,6 +162,8 @@ function checkOperationRules(name, args) {
 const catalog = createOperationCatalog({ operations: CATALOG, kinds: KINDS, observing: OBSERVE, rules: checkOperationRules, clipArgumentNames: 40 });
 
 export const BROWSER_OPERATIONS = catalog.names;
+// Every argument some operation takes (the tool's schema lists exactly these).
+export const BROWSER_FIELDS = catalog.fieldNames();
 export const browserOperationEffect = catalog.effect;
 
 // The arguments of one call, checked. `call` is the tool's flat argument

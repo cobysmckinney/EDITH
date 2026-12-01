@@ -1,5 +1,15 @@
 import { MAX_TOOL_RESULT_CHARS } from "./constants.js";
 
+// What a failed call did, in the words dispatch, recovery, the context
+// summary and the task record read (src/task-evidence.js). Build such a
+// result with one of these, so the words never drift:
+//   notExecuted     nothing was done: refused, or stopped before anything was
+//                   sent. Safe to correct and try again.
+//   outcomeUnknown  it may have taken effect: check before repeating it.
+// details: more fields of the result (a diagnostic, the tab, ...).
+export const notExecuted = (error, details = {}) => ({ error, ...details, not_executed: true });
+export const outcomeUnknown = (error, details = {}) => ({ error, ...details, outcome_unknown: true });
+
 // A tool result counts as failed when it carries an error or a non-zero exit code.
 export function isToolFailure(result) {
   return Boolean(result?.error || (typeof result?.exit_code === "number" && result.exit_code !== 0));

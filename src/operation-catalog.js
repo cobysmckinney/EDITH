@@ -9,9 +9,9 @@ import { isAbsolute } from "node:path";
 import { isRecord } from "./is-record.js";
 import { isWingmanPrivateFile } from "./shareable-files.js";
 
-// One entry of a table: its accepted fields (name -> argument kind) and
-// which of them must be present.
-export const operation = (fields, required = []) => ({ fields, required });
+// One entry of a table: its accepted fields (name -> argument kind), which
+// of them must be present, and tags a module reads its own way.
+export const operation = (fields, required = [], tags = {}) => ({ fields, required, tags });
 
 // A JSON object as parsed from a tool call, not an instance of some class.
 export const isPlainRecord = (value) => isRecord(value) && Object.getPrototypeOf(value) === Object.prototype;
@@ -81,6 +81,10 @@ export function createOperationCatalog({ operations, kinds, observing, rules = (
     names,
     has,
     effect: (name) => (observing.has(name) ? "read-only" : "mutating"),
+    // The names of the operations whose tags pass test(tags).
+    select: (test) => Object.freeze(new Set(names.filter((name) => test(operations[name].tags)))),
+    // Every field some operation takes.
+    fieldNames: () => Object.freeze([...new Set(Object.values(operations).flatMap(({ fields }) => Object.keys(fields)))]),
     check,
     guide,
   };
