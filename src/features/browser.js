@@ -102,7 +102,12 @@ export async function browserTool(args = {}, context = {}) {
   catch (error) { return { error: error.message, not_executed: true }; }
   const host = browserHost();
   if (!host) return { error: UNAVAILABLE, not_executed: true };
-  return host.run(call.operation, call.args, { signal: context.signal, agentId: context.agentId, unattended: context.headless?.() === true });
+  // A hand-off waits on the user: like a prompt, it does not use up the
+  // request's time budget (src/agent/request.js).
+  const handoff = call.operation === "show" && call.args.wait === true;
+  const release = handoff ? context.holdDeadline?.() : null;
+  try { return await host.run(call.operation, call.args, { signal: context.signal, agentId: context.agentId, unattended: context.headless?.() === true }); }
+  finally { release?.(); }
 }
 
 // What an approval prompt shows: the control and page behind the ids.
