@@ -84,7 +84,8 @@ function commandTooLongError(command) {
     "or split it into smaller commands.";
 }
 
-export function normalizeShellTimeout(value) {
+// maxMs: a higher limit an internal caller set (never a tool argument).
+export function normalizeShellTimeout(value, maxMs = MAX_SHELL_TIMEOUT_MS) {
   if (value === undefined || value === null || value === "") {
     return DEFAULT_SHELL_TIMEOUT_MS;
   }
@@ -96,7 +97,7 @@ export function normalizeShellTimeout(value) {
     );
   }
 
-  return Math.min(Math.round(numeric), MAX_SHELL_TIMEOUT_MS);
+  return Math.min(Math.round(numeric), maxMs);
 }
 
 export function validateShellCommand(value) {
