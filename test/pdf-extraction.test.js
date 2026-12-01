@@ -67,10 +67,14 @@ test('PDF cancellation does not retain a handle or disclose page text', async ()
   assert(!JSON.stringify(result).includes('PRIVATE TEXT'));
 });
 
-test('PDF refuses excessive page count and truncates oversized decoded page text with a warning', async () => {
-  const tooMany = await TOOL_REGISTRY.extract_document({ path: source('pages-limit.pdf', pdfFixture({ pages: Array(101).fill('small') })) });
-  assert.match(tooMany.error, /page limit/i);
-  assert.equal(tooMany.handle, undefined);
+test('PDF reads up to the page limit and truncates oversized decoded page text, with warnings', async () => {
+  const pages = Array.from({ length: 102 }, (_unused, at) => `page${at + 1}`);
+  const tooMany = await TOOL_REGISTRY.extract_document({ path: source('pages-limit.pdf', pdfFixture({ pages })) });
+  assert.equal(tooMany.error, undefined);
+  assert.equal(tooMany.complete, false);
+  assert.equal(tooMany.total_items, 100);
+  assert.equal(tooMany.items[0].text, 'page1');
+  assert.ok(tooMany.warnings.some(w => /page limit reached: the document has 102 pages; pages 101-102 omitted/i.test(w)), JSON.stringify(tooMany.warnings));
   const tooLong = await TOOL_REGISTRY.extract_document({ path: source('text-limit.pdf', pdfFixture({ pages: ['x'.repeat(8_001)], width: 100_000 })) });
   assert.equal(tooLong.error, undefined);
   assert.equal(tooLong.complete, false);
