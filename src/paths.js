@@ -3,7 +3,7 @@ import { join, isAbsolute, resolve as _resolve, dirname, parse, basename, relati
 import { homedir } from "node:os";
 import { workspaceDirectory } from "./workspace.js";
 import {
-  CONFIG_PATH, CONFIG_DIR, LEGACY_NOTES_PATH, AGENTS_FILENAME, SESSION_DIR, SCRATCH_DIR, PROVIDERS_PATH,
+  CONFIG_PATH, CONFIG_DIR, LEGACY_NOTES_PATH, AGENTS_FILENAME, SESSION_DIR, SCRATCH_DIR, PROVIDERS_PATH, BROWSER_PROFILE_DIR,
 } from "./constants.js";
 
 // Path resolution and safety checks live here so the file tools and the
@@ -155,6 +155,12 @@ export function sameFile(pathA, pathB) {
 const privateFiles = () => [CONFIG_PATH, PROVIDERS_PATH, LEGACY_NOTES_PATH, join(CONFIG_DIR, "connections.json"),
   join(CONFIG_DIR, "graph", "token.bin"), join(CONFIG_DIR, "graph", "account.json")];
 
+// Folders private in full: saved sessions, the Microsoft 365 sign-in folder
+// (its temporaries and anything the store adds later), and the embedded
+// browser's profile (src/desktop/main.js), whose cookies, Local Storage and
+// saved form data are signed-in sessions on the user's sites.
+const privateFolders = () => [SESSION_DIR, join(CONFIG_DIR, "graph"), BROWSER_PROFILE_DIR];
+
 // A private file is written through a temporary file beside it, which holds
 // the same content until it is renamed: "providers.json.<id>.tmp" and
 // ".config-<pid>-<id>.tmp". Returns the file such a temporary belongs to.
@@ -186,7 +192,7 @@ function sessionFileIdentities() {
 // when they are already known to avoid another stat.
 export function createPrivateFileChecker() {
   const privateCanonicals = privateFiles().map(canonicalRoot);
-  const sessionRoot = canonicalRoot(SESSION_DIR);
+  const folderRoots = privateFolders().map(canonicalRoot);
   const privateStats = privateFiles().map(statOrNull).filter(Boolean);
   const privateIdentities = new Set(privateStats.map(fileIdentity).filter(Boolean));
   // Rounded inodes are a cheap prefilter for known (Number) stats; a match
@@ -195,7 +201,7 @@ export function createPrivateFileChecker() {
   let sessionIdentities;
   return function isPrivate(path, knownStats) {
     const target = canonicalPath(resolveAbsPath(path));
-    if (privateCanonicals.includes(target) || privateCanonicals.includes(temporaryOwner(target)) || containsPath(sessionRoot, target)) return true;
+    if (privateCanonicals.includes(target) || privateCanonicals.includes(temporaryOwner(target)) || folderRoots.some((root) => containsPath(root, target))) return true;
     const stats = knownStats ?? statOrNull(path);
     if (!stats) return false;
     const multiplyLinked = stats.isFile() && stats.nlink > 1;

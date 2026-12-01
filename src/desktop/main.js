@@ -20,7 +20,7 @@ import { listSessions, groupSessionsByConversation } from '../sessions.js';
 import { installHistoryHandlers } from './history.js';
 import { createLaunchTimings } from './launch-timings.js';
 import { saveConfig, readSavedConfig, readTunables, guidanceSharingEnabled } from '../config.js';
-import { CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
+import { BROWSER_PROFILE_DIR, CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
@@ -635,7 +635,7 @@ function installDictationHandlers() {
 // tool's host (the agent's side). Its pages never reach these handlers: only
 // the main window's own page passes `handle`.
 function installBrowserHandlers() {
-  browser = createBrowserManager({ profilePath: join(CONFIG_DIR, 'browser'), send: sendEvent,
+  browser = createBrowserManager({ profilePath: BROWSER_PROFILE_DIR, send: sendEvent,
     // Wingman handed a tab to the user and waits: get their attention.
     onHandoff: () => { if (window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true); } });
   browser.attachWindow(window);
