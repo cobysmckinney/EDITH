@@ -105,6 +105,9 @@ the release file names. Everything people read says Wingman.
   only draws its snapshot and forwards keys. Piped input, dumb terminals and
   WINGMAN_CLASSIC_CLI=1 keep the plain readline REPL in src/repl.js; both take
   the same UI contract, so a change to one usually belongs in the other.
+  What both say and decide alike (approval wording and wait, tool and run
+  lines, busy-time commands, ask_user answers, the external editor) lives
+  once in src/terminal-ui-shared.js.
   Wingman runs from
   source with Node.js: no packaged installer or .exe. scripts/install-edith.sh
   and scripts/install-edith.ps1 (Windows; also checks the desktop runtime
