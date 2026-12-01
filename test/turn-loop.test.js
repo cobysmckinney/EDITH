@@ -161,6 +161,27 @@ test("toolFinished is reported for a tool cancelled mid-flight", async () => {
   assert.match(finished[0][1].error, /Cancelled/);
 });
 
+test("/stop ends the request while a call's approval detail never settles, and nothing is asked or run", async () => {
+  writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [{ tool: "stuck_detail", decision: "ask" }] }));
+  let entered;
+  const started = new Promise((resolve) => { entered = resolve; });
+  let runs = 0;
+  const tool = custom("stuck_detail", () => { runs++; return { ok: true }; }, "mutating");
+  // A detail that waits on something that stopped answering (a hung page).
+  tool.definition.approvalDetail = () => { entered(); return new Promise(() => {}); };
+  const ui = mockUi(); let asked = 0;
+  ui.confirmTool = async () => { asked++; return true; };
+  const { agent } = await agentWith(async () => calls("stuck_detail"), [tool], ui);
+  const run = agent.submit("change it");
+  await started;
+  agent.cancel();
+  const ended = await Promise.race([run.then(() => "ended"), new Promise((resolve) => setTimeout(() => resolve("still running"), 5000).unref())]);
+  assert.equal(ended, "ended");
+  assert.equal(asked, 0);
+  assert.equal(runs, 0);
+  assert.match(JSON.parse(toolMessages(agent).at(-1).content).error, /nothing executed/);
+});
+
 // 11 and 19. Recovery saves: /continue turns are saved; one save per batch.
 test("/continue turns are saved to recovery when they finish", async () => {
   const saves = [];

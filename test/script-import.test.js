@@ -23,13 +23,16 @@ const features = await import("../src/features/index.js");
 const { CONFIG_DIR } = await import("../src/constants.js");
 const { disposeScriptCheck, MAX_SCRIPT_FILE_BYTES } = await import("../src/script-check.js");
 const { decideApproval } = await import("../src/approvals.js");
-const { formatToolApproval } = await import("../src/ui-helpers.js");
+const { formatToolApproval, declareApprovalFormats } = await import("../src/ui-helpers.js");
 const { validateToolSchema } = await import("../src/tool-schema.js");
 const data = await import("../src/desktop/scripts-data.js");
 const view = await import("../src/desktop/renderer/scripts-view.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+// The Windows admin pack is loaded only on Windows (src/features/windows-admin.js);
+// elsewhere its approval text is declared here, as src/features/index.js does there.
+declareApprovalFormats(feature.definitions);
 
 const states = features.createFeatureStates("agent-script-import-test");
 const handlers = features.bindFeatureHandlers(states, "agent-script-import-test");

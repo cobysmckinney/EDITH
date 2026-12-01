@@ -124,8 +124,16 @@ test('describeAction never guesses: missing parts are left out and unknown value
 });
 
 // Guards the table against a different enum order in another SDK version.
+// The enums are generated JavaScript, but the package root also opens the
+// native library, which fails on a Linux without libX11 (a headless server).
+// Then they are read from the installed package's generated contract module.
+async function installedSdkEnums() {
+  try { return await import('@trycua/cua-driver'); }
+  catch { return import(new URL('./native/cua_driver_contract.js', import.meta.resolve('@trycua/cua-driver')).href); }
+}
+
 test('the names match the installed SDK\'s enums, value for value', async () => {
-  const sdk = await import('@trycua/cua-driver');
+  const sdk = await installedSdkEnums();
   const wireName = (name) => name.replace(/[A-Z]/g, (letter, index) => `${index ? '_' : ''}${letter.toLowerCase()}`);
   for (const [enumName, names] of Object.entries(CUA_ACTION_ENUM_NAMES)) {
     const members = Object.entries(sdk[enumName]).filter(([, value]) => typeof value === 'number');
