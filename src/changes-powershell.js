@@ -1,9 +1,15 @@
-// PowerShell programs for safe changes (src/changes.js): per-target snapshot
-// and restore, and the elevation probe. Every
-// program receives its inputs as base64 JSON ($A), so paths and names need no
-// quoting, writes bulky state to files under the change record, and prints
-// one reply line (src/powershell-reply.js): {"ok":true,"result":...} or
-// {"ok":false,"error":"..."}.
+// PowerShell programs for safe changes (src/changes.js): snapshot and
+// restore of each target type, and the elevation probe. Every program
+// receives its inputs as base64 JSON ($A), so paths and names need no
+// quoting, and writes bulky state to files under the change record.
+//
+// targetsProgram snapshots or restores all of a change's targets in one
+// program (one powershell.exe, one remote round trip): each target runs in
+// its own function scope and prints its own reply line
+// (src/powershell-reply.js) {"index":N,"ok":true,"result":...} or
+// {"index":N,"ok":false,"error":"..."}, so one target's failure does not
+// stop the others. snapshotProgram and restoreProgram build the same for
+// one target, with one {"ok":...} reply.
 // Paths starting with @@ROOT@@ are relative to the program's own folder: on a
 // remote host the program runs as main.ps1 in a private temp folder that
 // holds its input files and collects its output files (src/changes.js).
@@ -15,9 +21,12 @@ const PRELUDE = String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}
-$A = __ARGS__ | ConvertFrom-Json
-if ($A.args_file) { $A = [IO.File]::ReadAllText([string]$A.args_file, (New-Object Text.UTF8Encoding $false)) | ConvertFrom-Json }
-if ($PSScriptRoot) { foreach ($__p in @($A.PSObject.Properties)) { if ($__p.Value -is [string] -and $__p.Value.StartsWith('@@ROOT@@')) { $__p.Value = Join-Path $PSScriptRoot $__p.Value.Substring(8) } } }
+$EdithRoot = $PSScriptRoot
+function Resolve-EdithRoot($Value) {
+  if ($EdithRoot) { foreach ($__p in @($Value.PSObject.Properties)) { if ($__p.Value -is [string] -and $__p.Value.StartsWith('@@ROOT@@')) { $__p.Value = Join-Path $EdithRoot $__p.Value.Substring(8) } } }
+  $Value
+}
+$A = Resolve-EdithRoot (__ARGS__ | ConvertFrom-Json)
 $Utf8 = New-Object Text.UTF8Encoding $false
 $Elevated = ${PS_IS_ADMIN}
 function Save-Json($Value, [string]$Path) { [IO.File]::WriteAllText($Path, (ConvertTo-Json -InputObject $Value -Depth 12 -Compress), $Utf8) }
@@ -59,7 +68,7 @@ try {
 }
 `;
 
-export function buildProgram(body, args, helpers = "") {
+function buildProgram(body, args, helpers = "") {
   return PRELUDE.replace("__ARGS__", () => psEmbeddedText(JSON.stringify(args ?? {}))) + helpers + EPILOGUE.replace("__BODY__", () => body);
 }
 
@@ -366,9 +375,9 @@ return @{ changed = $changed; notes = $notes }
 // ---------------------------------------------------------------------------
 // Scheduled tasks
 
+// The snapshot and restore bodies set $TaskPath and $TaskName (TASK_NAMES),
+// which these functions read from their caller's scope.
 const TASK_HELPERS = String.raw`
-$TaskPath = $A.path.Substring(0, $A.path.LastIndexOf('\') + 1)
-$TaskName = $A.path.Substring($A.path.LastIndexOf('\') + 1)
 # Get-ScheduledTask matches its path and name as patterns; Export- and
 # Register-ScheduledTask take them literally. Cmdlets that change or remove a
 # task are given the task object, so they cannot match another task.
@@ -402,7 +411,11 @@ function Set-TaskEnabled([bool]$Enabled) {
 }
 `;
 
-const SNAPSHOT_TASK = String.raw`
+const TASK_NAMES = String.raw`
+$TaskPath = $A.path.Substring(0, $A.path.LastIndexOf('\') + 1)
+$TaskName = $A.path.Substring($A.path.LastIndexOf('\') + 1)`;
+
+const SNAPSHOT_TASK = TASK_NAMES + String.raw`
 $t = Get-Task
 if (-not $t) {
   $unreadable = Get-TaskReadError
@@ -420,7 +433,7 @@ Save-Json ([pscustomobject]@{ type = 'scheduled_task'; exists = $true; enabled =
 return @{ exists = $true; state = $t.State.ToString() }
 `;
 
-const RESTORE_TASK = String.raw`
+const RESTORE_TASK = TASK_NAMES + String.raw`
 $S = Read-Json $A.before_path
 $changed = 0
 $t = Get-Task
@@ -642,26 +655,56 @@ Save-Json ([pscustomobject]@{ type = 'custom'; exists = $true; output = $text; t
 return @{ chars = $text.Length }
 `;
 
-const PROGRAMS = {
-  registry: { helpers: REGISTRY_HELPERS, snapshot: SNAPSHOT_REGISTRY, restore: RESTORE_REGISTRY },
-  service: { helpers: REGISTRY_HELPERS + SERVICE_HELPERS, snapshot: SNAPSHOT_SERVICE, restore: RESTORE_SERVICE },
-  file: { helpers: "", snapshot: SNAPSHOT_FILE, restore: RESTORE_FILE },
-  scheduled_task: { helpers: TASK_HELPERS, snapshot: SNAPSHOT_TASK, restore: RESTORE_TASK },
-  firewall_rule: { helpers: FIREWALL_HELPERS, snapshot: SNAPSHOT_FIREWALL, restore: RESTORE_FIREWALL },
-  local_policy: { helpers: "", snapshot: SNAPSHOT_POLICY, restore: RESTORE_POLICY },
-  windows_feature: { helpers: FEATURE_HELPERS, snapshot: SNAPSHOT_FEATURE, restore: RESTORE_FEATURE },
-  custom: { helpers: "", snapshot: SNAPSHOT_CUSTOM, restore: null },
+// Keyed by the target types of src/change-targets.js. helpers: the helper
+// blocks a type's programs use, each defined once per program.
+export const PROGRAMS = {
+  registry: { helpers: [REGISTRY_HELPERS], snapshot: SNAPSHOT_REGISTRY, restore: RESTORE_REGISTRY },
+  service: { helpers: [REGISTRY_HELPERS, SERVICE_HELPERS], snapshot: SNAPSHOT_SERVICE, restore: RESTORE_SERVICE },
+  file: { helpers: [], snapshot: SNAPSHOT_FILE, restore: RESTORE_FILE },
+  scheduled_task: { helpers: [TASK_HELPERS], snapshot: SNAPSHOT_TASK, restore: RESTORE_TASK },
+  firewall_rule: { helpers: [FIREWALL_HELPERS], snapshot: SNAPSHOT_FIREWALL, restore: RESTORE_FIREWALL },
+  local_policy: { helpers: [], snapshot: SNAPSHOT_POLICY, restore: RESTORE_POLICY },
+  windows_feature: { helpers: [FEATURE_HELPERS], snapshot: SNAPSHOT_FEATURE, restore: RESTORE_FEATURE },
+  custom: { helpers: [], snapshot: SNAPSHOT_CUSTOM, restore: null },
 };
 
+// The body of a type's snapshot or restore program, or throws.
+function programBody(kind, type) {
+  const body = Object.hasOwn(PROGRAMS, type) ? PROGRAMS[type][kind] : null;
+  if (!body) throw new Error(`There is no ${kind} program for ${type} targets.`);
+  return body;
+}
+
 export function snapshotProgram(type, args) {
-  const program = PROGRAMS[type];
-  return buildProgram(program.snapshot, args, program.helpers);
+  return buildProgram(programBody("snapshot", type), args, PROGRAMS[type].helpers.join(""));
 }
 
 export function restoreProgram(type, args) {
-  const program = PROGRAMS[type];
-  if (!program?.restore) return null;
-  return buildProgram(program.restore, args, program.helpers);
+  if (!PROGRAMS[type]?.restore) return null;
+  return buildProgram(programBody("restore", type), args, PROGRAMS[type].helpers.join(""));
+}
+
+// Each target in its own function (Invoke-EdithTarget_<type>), its own try,
+// and its own reply line.
+const TARGET_LOOP = String.raw`
+foreach ($__item in @($A.items)) {
+  try {
+    $Result = & ('Invoke-EdithTarget_' + $__item.type) (Resolve-EdithRoot $__item.args)
+    ${psReplyStatement("@{ index = $__item.index; ok = $true; result = $Result }")}
+  } catch {
+    ${psReplyStatement("@{ index = $__item.index; ok = $false; error = $_.Exception.Message }")}
+  }
+}
+`;
+
+// One program that runs `kind` ("snapshot" or "restore") for each of `items`
+// ([{ index, type, args }]) in their order.
+export function targetsProgram(kind, items) {
+  const types = [...new Set(items.map((item) => item.type))];
+  const functions = types.map((type) => `function Invoke-EdithTarget_${type} {\n  param($A)\n${programBody(kind, type)}\n}\n`).join("");
+  const helpers = [...new Set(types.flatMap((type) => PROGRAMS[type].helpers))].join("");
+  const payload = { items: items.map(({ index, type, args }) => ({ index, type, args })) };
+  return PRELUDE.replace("__ARGS__", () => psEmbeddedText(JSON.stringify(payload))) + helpers + functions + TARGET_LOOP;
 }
 
 export const ELEVATION_PROGRAM = buildProgram("return [bool]$Elevated", {});

@@ -41,7 +41,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { workspaceDirectory } from "./workspace.js";
 import { expandHome, isPrivateConfigFile, resolveAbsPath } from "./paths.js";
@@ -55,7 +55,7 @@ import { windowsPowerShell } from "./windows-system.js";
 export const MAX_SCRIPT_CHARS = 1_000_000;
 export const MAX_SCRIPT_FILE_BYTES = 1_000_000;
 // Scripts run by a shell command (-File x.ps1, .\x.ps1) are inspected up to this size.
-export const MAX_INVOKED_SCRIPT_BYTES = 256_000;
+const MAX_INVOKED_SCRIPT_BYTES = 256_000;
 const MAX_INVOKED_SCRIPTS = 5;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const CHECK_TIMEOUT_MS = 60_000;
@@ -76,10 +76,6 @@ export function configureScriptCheck(changes = {}) {
 }
 
 export function scriptCheckOptions() { return { ...options }; }
-
-class ParseTimeout extends Error {
-  constructor() { super("PowerShell parse timed out."); this.code = "PARSE_TIMEOUT"; }
-}
 
 // ---------------------------------------------------------------------------
 // Worker process

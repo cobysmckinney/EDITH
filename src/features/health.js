@@ -5,7 +5,9 @@ import {
   normalizeHostEntries, LOCAL_HOST, MAX_JOB_HOST_ENTRIES,
 } from "../health.js";
 import { addJob } from "../schedule.js";
-import { remoteTargets, mapLimit, assessRemoteCommand, connectScript } from "../remote.js";
+import { remoteTargets, assessRemoteCommand, connectScript } from "../remote.js";
+import { mapLimit } from "../map-limit.js";
+import { toolDefinition } from "./tool-definition.js";
 import { resolveTargets, readHosts, isLocalHostName } from "../hosts.js";
 
 const CHECKS_PARAM = { type: "array", items: { type: "string" }, maxItems: 50, description: "Check names from health_check_list. Default: all built-in and custom checks." };
@@ -15,9 +17,7 @@ const THRESHOLDS_PARAM = {
   properties: Object.fromEntries(Object.keys(DEFAULT_THRESHOLDS).map((key) => [key, { type: "number", minimum: 0 }])),
 };
 
-function definition(name, description, properties = {}, required = []) {
-  return { type: "function", function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } } };
-}
+const definition = toolDefinition;
 
 const definitions = [
   definition("health_check_run",

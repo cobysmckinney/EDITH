@@ -15,6 +15,7 @@ import { collectFacts, VOLATILE_FACTS } from "../host-facts.js";
 import { writeOutputFile } from "../output-files.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { commonTarget } from "../tool-presentation.js";
+import { toolDefinition } from "./tool-definition.js";
 import { formatRiskLines, formatTargetLines } from "../ui-helpers.js";
 
 // The chat's PSSession cache (shared with script_run host and remote changes).
@@ -35,11 +36,7 @@ const HOST_FIELDS = {
   notes: { type: "string", maxLength: 1000 },
 };
 
-function definition(name, description, properties = {}, required = []) {
-  return { type: "function", function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } } };
-}
-
-const HOST_PARAM = { type: "string", description: "Inventory host name, tag:<tag>, or localhost." };
+const definition = toolDefinition;
 
 const definitions = [
   definition("host_list", "List remote hosts in the inventory (~/.edith/hosts.json) with transport, tags, read_only/production flags, whether a stored credential exists, and the age of their facts. Never shows secrets.",
@@ -143,7 +140,7 @@ function updateChanges(args = {}) {
 }
 
 // Why a host_update from `before` to `after` needs the user, or [].
-export function hostUpdateReasons(before, after) {
+function hostUpdateReasons(before, after) {
   const reasons = missingProtections(after, before).map((label) => `removes the ${label} protection of ${before.name}`);
   const changed = CONNECTION_FIELDS.filter((field) => connectionValue(before, field) !== connectionValue(after, field));
   if (changed.length) reasons.push(`changes where Wingman connects for ${before.name}, or as which account (${changed.join(", ")})`);
@@ -154,7 +151,7 @@ export function hostUpdateReasons(before, after) {
 // protected machine would run commands there without its protection; an
 // address written another way (an IP for a DNS name) cannot be recognised,
 // so every less protected entry asks while protected hosts exist.
-export function hostAddReasons(host, inventory, { credentialStored = hasCredential } = {}) {
+function hostAddReasons(host, inventory, { credentialStored = hasCredential } = {}) {
   const reasons = [];
   const weaker = inventory.filter((other) => missingProtections(host, other).length);
   const twins = weaker.filter((other) => addressKey(other.address) === addressKey(host.address));
@@ -181,7 +178,7 @@ function protectionAssessment(tool, host, reasons, headless) {
 
 // Approval-time checks. An invalid call gets no assessment: its handler
 // reports the problem and changes nothing. `hosts` replaces the inventory (tests).
-export function assessHostUpdate(args = {}, { headless = false, hosts } = {}) {
+function assessHostUpdate(args = {}, { headless = false, hosts } = {}) {
   try {
     const before = getHost(args.name, hosts ?? readHosts());
     if (!before) return null;
@@ -189,7 +186,7 @@ export function assessHostUpdate(args = {}, { headless = false, hosts } = {}) {
   } catch { return null; }
 }
 
-export function assessHostAdd(args = {}, { headless = false, hosts, credentialStored } = {}) {
+function assessHostAdd(args = {}, { headless = false, hosts, credentialStored } = {}) {
   try {
     const host = normalizeHost(args);
     return protectionAssessment("host_add", host, hostAddReasons(host, hosts ?? readHosts(), { credentialStored }), headless);
@@ -198,7 +195,7 @@ export function assessHostAdd(args = {}, { headless = false, hosts, credentialSt
 
 // Removing a protected host asks like removing its protection does: a host
 // added again under the same address would otherwise run without it.
-export function assessHostRemove(args = {}, { headless = false, hosts } = {}) {
+function assessHostRemove(args = {}, { headless = false, hosts } = {}) {
   try {
     const host = getHost(args.name, hosts ?? readHosts());
     if (!host) return null;

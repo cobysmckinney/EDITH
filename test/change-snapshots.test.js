@@ -23,6 +23,9 @@ for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../src/constants.js");
 const changes = await import("../src/changes.js");
+const records = await import("../src/change-records.js");
+const targets = await import("../src/change-targets.js");
+const runners = await import("../src/change-runners.js");
 const { readReply, REPLY_MARK } = await import("../src/powershell-reply.js");
 
 const windows = process.platform === "win32";
@@ -161,7 +164,7 @@ function Register-ScheduledTask { Log-Call 'Register-ScheduledTask' @() $args }
 // Registry paths: "/" inside a key name
 
 test("a registry path keeps a / that is part of a key name", () => {
-  const normalize = changes.normalizeRegistryPath;
+  const normalize = targets.normalizeRegistryPath;
   assert.deepEqual(normalize("HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Ciphers\\RC4 128/128"), {
     hive: "HKLM", subkey: "SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Ciphers\\RC4 128/128",
     reg_path: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Ciphers\\RC4 128/128",
@@ -278,7 +281,7 @@ test("a firewall snapshot covers every filter of the rule, and rollback puts bac
     Security: { Authentication: "Required", Encryption: "NotRequired", OverrideBlockRules: true, LocalUser: "Any", RemoteUser: "D:(A;;CC;;;S-1-5-32-544)", RemoteMachine: "Any" },
   });
   const afterState = ruleState(changed);
-  const fields = changes.diffStates("firewall_rule", beforeState, afterState).changes.map((change) => change.field).sort();
+  const fields = records.diffStates("firewall_rule", beforeState, afterState).changes.map((change) => change.field).sort();
   assert.deepEqual(fields, ["authentication", "edge_traversal", "interface_alias", "interface_type", "override_block_rules", "package", "remote_user"]);
 
   const restored = restoreRule(beforeState, [changed]);
@@ -319,13 +322,13 @@ test("a snapshot from before the wider coverage still rolls back and compares cl
   assert.deepEqual(restored.calls[0].args, { Enabled: "True" }, "a setting the snapshot never recorded is not touched");
 
   // The restored snapshot has the newer fields; they are not differences.
-  assert.deepEqual(changes.diffStates("firewall_rule", oldRule, ruleState(fakeRule("Rule", { EdgeTraversalPolicy: "Allow" }))).changes, []);
-  assert.deepEqual(changes.diffStates("firewall_rule", oldRule, ruleState(now)).changes, [{ field: "enabled", before: "True", after: "False" }]);
+  assert.deepEqual(records.diffStates("firewall_rule", oldRule, ruleState(fakeRule("Rule", { EdgeTraversalPolicy: "Allow" }))).changes, []);
+  assert.deepEqual(records.diffStates("firewall_rule", oldRule, ruleState(now)).changes, [{ field: "enabled", before: "True", after: "False" }]);
   const oldService = { type: "service", exists: true, name: "Svc", start_mode: "Auto", state: "Running", sddl: "D:" };
-  assert.deepEqual(changes.diffStates("service", oldService, { ...oldService, start_mode: "Disabled", description: "x", failure_actions: ["restart/1000"] }).changes,
+  assert.deepEqual(records.diffStates("service", oldService, { ...oldService, start_mode: "Disabled", description: "x", failure_actions: ["restart/1000"] }).changes,
     [{ field: "start_mode", before: "Auto", after: "Disabled" }]);
   // A target that came into being is still reported field by field.
-  assert.ok(changes.diffStates("service", { type: "service", exists: false }, { ...oldService, description: "x" }).changes.some((change) => change.field === "description"));
+  assert.ok(records.diffStates("service", { type: "service", exists: false }, { ...oldService, description: "x" }).changes.some((change) => change.field === "description"));
 });
 
 // ---------------------------------------------------------------------------
@@ -460,23 +463,23 @@ test("an elevated rollback does not delete a task on the word of a snapshot take
 test("a target that needs admin to read makes the change one that needs admin", { skip: skipWindows }, async () => {
   const id = await planned({ title: "Disable task", reason: "test", targets: [{ type: "scheduled_task", path: "\\GoogleUpdateTaskMachineCore" }],
     apply_script: "Disable-ScheduledTask -TaskName GoogleUpdateTaskMachineCore | Out-Null", verify_script: "exit 0" });
-  changes.setElevationProbe(() => false);
+  runners.setElevationProbe(() => false);
   try {
-    const record = changes.loadRecord(id);
+    const record = records.loadRecord(id);
     assert.deepEqual([record.requires_admin, record.targets[0].needs_admin], [false, false], "a root-folder task is assumed readable");
     assert.equal(await changes.assessChangeTool("change_snapshot", { id, phase: "before" }, { headless: false }), null, "no elevation is offered yet");
 
-    const hiddenTask = { kind: "local", runProgram: async () => ({ stdout: `${REPLY_MARK}{"ok":true,"result":{"needs_admin":true}}` }) };
+    const hiddenTask = { kind: "local", runProgram: async () => ({ stdout: `${REPLY_MARK}{"index":0,"ok":true,"result":{"needs_admin":true}}` }) };
     const summary = await changes.takeSnapshot(record, "before", { runner: hiddenTask });
     assert.equal(summary.complete, false);
     assert.equal(summary.targets[0].needs_admin, true);
 
-    const saved = changes.loadRecord(id);
+    const saved = records.loadRecord(id);
     assert.deepEqual([saved.requires_admin, saved.targets[0].needs_admin], [true, true]);
     const offered = await changes.assessChangeTool("change_snapshot", { id, phase: "before" }, { headless: false });
     assert.equal(offered.elevated, true, "the next snapshot offers to run as Administrator");
     assert.equal((await changes.applyChange({ id })).needs_admin, true, "and apply is refused without it");
-  } finally { changes.setElevationProbe(null); }
+  } finally { runners.setElevationProbe(null); }
 });
 
 // The arguments a generated program was given (base64 JSON in its first lines).
@@ -492,20 +495,20 @@ test("apply retakes a before snapshot that was taken without the admin rights th
     // Snapshot without admin rights; the system changes; the apply runs with them.
     setMode(1);
     const id = await plan();
-    changes.setElevationProbe(() => false);
+    runners.setElevationProbe(() => false);
     assert.equal((await changes.snapshotChange({ id, phase: "before" })).elevated, false);
     setMode(2);
-    changes.setElevationProbe(() => true);
+    runners.setElevationProbe(() => true);
     assert.equal((await changes.applyChange({ id })).status, "applied");
-    assert.equal(changes.loadRecord(id).snapshots.before.elevated, true, "retaken by the elevated apply");
+    assert.equal(records.loadRecord(id).snapshots.before.elevated, true, "retaken by the elevated apply");
     assert.equal(beforeMode(id), 2, "the before state is what the apply started from");
     assert.equal((await changes.rollbackChange({ id })).status, "rolled_back");
-    assert.equal(programArgs(recordFile(id, "scripts", "restore-t0-registry.ps1")).before_elevated, true, "the restore is told how the snapshot was taken");
+    assert.equal(programArgs(recordFile(id, "scripts", "restore.ps1")).items[0].args.before_elevated, true, "the restore is told how the snapshot was taken");
 
     // Same rights for snapshot and apply: the snapshot the user saw is kept.
     setMode(1);
     const same = await plan();
-    changes.setElevationProbe(() => false);
+    runners.setElevationProbe(() => false);
     await changes.snapshotChange({ id: same, phase: "before" });
     setMode(2);
     assert.equal((await changes.applyChange({ id: same })).status, "applied");
@@ -515,8 +518,8 @@ test("apply retakes a before snapshot that was taken without the admin rights th
     setMode(1);
     const failing = await plan({ apply_script: `Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 5 -Type DWord; throw 'deliberate failure'` });
     assert.equal((await changes.applyChange({ id: failing })).status, "failed");
-    changes.setElevationProbe(() => true);
+    runners.setElevationProbe(() => true);
     assert.equal((await changes.applyChange({ id: failing })).status, "failed");
     assert.equal(beforeMode(failing), 1, "not replaced by the half-applied state");
-  } finally { changes.setElevationProbe(null); }
+  } finally { runners.setElevationProbe(null); }
 });

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import {
-  isScreenLocked, setScreenLocked, screenLockSnapshot, parseTasklistSessions,
+  isScreenLocked, setScreenLocked, parseTasklistSessions,
   configureScreenLockForTests, resetScreenLockState,
 } from "../src/screen-lock.js";
 import { installCuaTestDriver, runCuaOperation, shutdownCua } from "../src/computer/cua.js";
@@ -25,7 +25,6 @@ test("authoritative lock state takes precedence over detection", async () => {
   setScreenLocked(true, "electron");
   assert.equal(await isScreenLocked(), true);
   assert.equal(checks, 1, "detection is not used once Electron reports");
-  assert.deepEqual(screenLockSnapshot(), { locked: true, source: "electron" });
 });
 
 test("detection is cached for two seconds and concurrent callers share one check", async () => {
