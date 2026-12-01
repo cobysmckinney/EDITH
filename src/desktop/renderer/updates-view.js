@@ -1,0 +1,58 @@
+// What Settings, Updates says about the update service's view
+// (src/desktop/updates.js): one state, its headline and the next step.
+// Plain functions so they can be tested without a window.
+import { byteLabel } from './text-format.js';
+
+const PHASES = {
+  downloading: 'Downloading changed files',
+  'downloading dependencies': 'Downloading dependencies',
+  'unpacking dependencies': 'Unpacking dependencies',
+  'installing dependencies': 'Installing dependencies with npm',
+  'downloading runtime': 'Downloading the desktop runtime',
+  unpacking: 'Unpacking',
+};
+
+// 0-100, or null while the size is not known.
+export function progressPercent(progress) {
+  if (!progress?.total) return null;
+  return Math.max(0, Math.min(100, Math.floor((progress.received / progress.total) * 100)));
+}
+
+export function progressText(progress) {
+  const label = PHASES[progress?.phase] ?? 'Preparing';
+  const percent = progressPercent(progress);
+  return percent === null ? `${label}…` : `${label}… ${percent}% of ${byteLabel(progress.total)}`;
+}
+
+const version = release => `Wingman ${release.version}`;
+
+// The release notes worth showing: the newest release's, while it is the
+// one on its way or the one ready to start.
+function notesFor(view, state) {
+  const { latest, ready } = view;
+  if (!latest?.notes) return null;
+  const relevant = state === 'ready' ? latest.commit === ready.commit : ['downloading', 'available', 'blocked'].includes(state);
+  return relevant ? { version: latest.version, text: latest.notes } : null;
+}
+
+function describe(view) {
+  const { phase, latest, ready, blocker, available, current } = view;
+  if (phase === 'checking') return { state: 'checking', tone: 'working', icon: 'reload', title: 'Checking for updates…', detail: '' };
+  if (phase === 'downloading') return { state: 'downloading', tone: 'working', icon: 'download',
+    title: latest ? `Downloading ${version(latest)}` : 'Downloading an update', detail: 'You can keep working; it will be ready after a restart.' };
+  if (ready) return { state: 'ready', tone: 'success', icon: 'download', title: `${version(ready)} is ready`,
+    detail: phase === 'error' && view.error ? `Restart to start using it. The last check did not finish: ${view.error}` : 'Restart to start using it.' };
+  if (phase === 'error') return { state: 'error', tone: 'danger', icon: 'reload', title: 'The update did not finish', detail: view.error };
+  if (available && latest && blocker) return { state: 'blocked', tone: 'attention', icon: 'shield', title: `${version(latest)} is available`, detail: blocker };
+  if (available && latest) return { state: 'available', tone: 'attention', icon: 'download', title: `${version(latest)} is available`,
+    detail: 'It downloads in the background.' };
+  if (latest) return { state: 'current', tone: 'success', icon: 'check', title: 'Wingman is up to date',
+    detail: `${version(current)} is the newest ${view.channel === 'beta' ? 'beta' : 'stable'} release.` };
+  return { state: 'unchecked', tone: 'neutral', icon: 'clock', title: version(current),
+    detail: blocker || 'Wingman checks for updates shortly after it starts.' };
+}
+
+export function updateStatus(view) {
+  const status = describe(view);
+  return { ...status, notes: notesFor(view, status.state) };
+}

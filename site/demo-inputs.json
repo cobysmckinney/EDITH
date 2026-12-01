@@ -28,7 +28,7 @@
     "src/desktop/renderer/Composer.jsx": "23669dd8e96163a52d24f56dfc6e7babb484a508bbf46ef5d357cf0754406c1c",
     "src/desktop/renderer/ConnectionsSettings.jsx": "d8101427c7f915353923520d8f75feae650809b8041c42e0911ac935ecfbd817",
     "src/desktop/renderer/CustomToolsSettings.jsx": "3ab44e73d62b878ad25fa25eb4e2f9169c38cacf1d477dcecb5cb6b5588630d7",
-    "src/desktop/renderer/DataTransferSettings.jsx": "819ba382ff47b4dc96a8bd772aeae3fb84fddb356766add4bd3dccb388612ac6",
+    "src/desktop/renderer/DataTransferSettings.jsx": "9f4fe47dc016b8a18f6db680a238d736da93add99dc079b74e31119745bbbf73",
     "src/desktop/renderer/Dialogs.jsx": "44ab3b5139ae57a36eadd9d2929fdfb3482f0388c0ba75d7b431f2988fe44e03",
     "src/desktop/renderer/Dictation.jsx": "0b54b5e947725757c32ec35f228ee918d3e126a3a053c5a9cedb91bc71e82ebe",
     "src/desktop/renderer/HelpPage.jsx": "1f705422554cbdabdf7aa72df6da2aa1f3af8431d9dd659373d2d71b5e833e06",
@@ -43,7 +43,7 @@
     "src/desktop/renderer/SchedulePage.jsx": "2aefe5fed906a0d56fa095ae4270b3ece6c492ca85573df1b57c8dee229162d2",
     "src/desktop/renderer/ScheduleParts.jsx": "836874899cdef1fce0dca1e2e0c975d270a2e7c9558fd4879f3b55b9eabec7ac",
     "src/desktop/renderer/ScriptsPage.jsx": "6f19b420f2a499e162552d77ebb7960cb27ed2fe0fd6bbdc03a92de14f89d4fe",
-    "src/desktop/renderer/SettingsPanel.jsx": "e665b013e3775693a4793c5cca987f03f6ad2f7d186af67c0823af34152479ba",
+    "src/desktop/renderer/SettingsPanel.jsx": "72d9c338abe6e23da4ac60e7e09f3d481b4597df23cd8417ee81dc194d71f380",
     "src/desktop/renderer/SidePanel.jsx": "1f9862ce912d9c8441b1f9384ff66b4d6c4638be04e8b5dbef122e4d5c2eacaa",
     "src/desktop/renderer/Sidebar.jsx": "4a437868579611eb02d3315973018d723bd0e71f963138831879c8ea7c42b896",
     "src/desktop/renderer/SkillsPage.jsx": "9626b7cdad47a873e7907ee9f10bb1193c2033da498e91a9617a37cd76db1c40",
@@ -51,7 +51,7 @@
     "src/desktop/renderer/SubagentsSettings.jsx": "253de26eaf893228c4f8c2c2337d86b7663e3f9dd1edd1614f8dc4889daa4101",
     "src/desktop/renderer/Tour.jsx": "899a398a8cd19c224b99aa5edd289496a23e32ec56586b939b23c6ce9fc4c33d",
     "src/desktop/renderer/Turn.jsx": "1639f2c606022cf4054bf6db9cd2856ba3b0ce6efc0afd7b05ca55b37934241d",
-    "src/desktop/renderer/UpdatesSettings.jsx": "7a2db054326e2645f0372c6a73bb1b6a8478b7290b51056ea7b62670b0d3a7ed",
+    "src/desktop/renderer/UpdatesSettings.jsx": "62a9b32eeecaa6861134c1b34feeb5aec75067fc569603191bcb84e6e0694365",
     "src/desktop/renderer/UsagePage.jsx": "318ae7c490712791a597bf151a01e98e99ddaa98ccecd3297ba7d75568d4bc3f",
     "src/desktop/renderer/Welcome.jsx": "6ccfb58942297c6c10322adde87917eae8f8ba59c3bc800c5fa1b33d1ca51a0a",
     "src/desktop/renderer/activity-view.js": "e7e9cb12400b7d8ba43c5481ae500654be5cb0306476d195fc32073130c5fea5",
@@ -85,17 +85,18 @@
     "src/desktop/renderer/scripts-view.js": "9d3d361dca82af015d54e11890688fd9a1b0de0b844d1e6379f311c8c606a47e",
     "src/desktop/renderer/scroll-anchor.js": "b7719c9b63ca6cafbd062a9725b31ddd4016da4fe8f5c9dd6e5d1315de5d26e3",
     "src/desktop/renderer/search-view.js": "934ad778f334020c499d44cb6c2508f1e5f92c600f73819e4aa07135817b5145",
-    "src/desktop/renderer/settings-tabs.js": "9baa717bda45cec1828feafa7c9c47f39ad961a788669a07441c5cefd105aff3",
+    "src/desktop/renderer/settings-tabs.js": "49ece3ae4356ecf9796a9ff50aa585c4ead8dcde919107a982bf73a9b3abbe85",
     "src/desktop/renderer/stored-flag.js": "5a375c402bcd1679b4768d818c42a5220f6b488b06066c8eeb0131b0f59e4701",
     "src/desktop/renderer/text-format.js": "298dececf786d2279cee1c0aa4fdabd9e8d124627a8baee361b4ae717af3ffb3",
     "src/desktop/renderer/tour-layout.js": "62bd8bd511cf5fd603036b5144fe3ee27d151f80322abbede46480eff38e96a1",
-    "src/desktop/renderer/tour-steps.js": "842e5330643195162f577abc5abca2080d19ea0805a198196bc1c16002c02e5b",
+    "src/desktop/renderer/tour-steps.js": "ca7f71d4a086bb9dc3776fcbc09f777605ef3f6e6cbf4761ac4059b9066fe928",
     "src/desktop/renderer/turns.js": "a68ad153aa6c1d8a3e606eb1f015d5c3b290c112d1e67b67e33a3e0058a40752",
     "src/desktop/renderer/ui.jsx": "c7ce1427da53dc304d8d7a52bdda3b90426aa862026e25e27473a83ef1c0712d",
+    "src/desktop/renderer/updates-view.js": "7f7b56bd86b170658bcb6d1b67f7a54598111d199ba959b04a3549245349c75e",
     "src/desktop/renderer/use-stage.js": "b8f582dfe82bfc03d22fa0605ed3a6ad6ba2e7978e1d0a9e5187ea639676d929",
     "src/desktop/shortcuts.js": "8dc1e2a4e734ac013a2201a55efb8fb65dcb466f6075df2d4e725479537d247e",
     "src/desktop/step-progress.js": "d640de2dc665c4cd78f529bbe450fb5ed9f3d425fe0a832c5f37f248c86cf67f",
-    "src/desktop/style.css": "163bf5b09ef5246176e7b7077db76cc1b04f98a22a4676bcd257e7e8e2923b7e",
+    "src/desktop/style.css": "71ed735ffca94c3a397a2810592303bce88743ce4e082dae0495ad7302f296d0",
     "src/outcomes.js": "802552fe5c2084915a0858d45f952eb12058e224536b426ea455ef33451329f9",
     "src/provider-presets.js": "a09bff2da7504e21b77a501231bb10e33cda538aceaf1047be2671bc6dbc7576",
     "src/search-terms.js": "eb1caaa0b6a66d75261386ca4058d5bf90ca075dc80e2b4b6435a2fd0cd15675"
@@ -108,8 +109,8 @@
     "vite": "8.3.1"
   },
   "outputs": {
-    "assets/index--xk3-b61.css": "4f82a16371bbd889dea9c57f4ee72cd076c37468cadb57361090acbcefb3801c",
-    "assets/index-CyvsjNol.js": "202ca19a3f3caa52d811f993bf8aecb23fe1312ecc8d93468454988dc9d5b002",
-    "index.html": "3041ff0391cbc6e629dd5164eebd97b8d71b74c801654a9e2a1510d8a3947c96"
+    "assets/index-Bfn1QGwj.css": "ef40d10955f418684344938feacbb77d253ae21eff7795934ae03b1697319d1c",
+    "assets/index-DlOklPYt.js": "99d1821d8b1e0715217571c3194f1e07722023eccf2dc94cb08887482ff17496",
+    "index.html": "92779140ace75271ad881132b43eef6a08e00b2efa792ce7f6c2684485026563"
   }
 }

@@ -466,7 +466,7 @@ The renderer decides what to show (`renderer/tour-steps.js`): the full tour
 when `seenVersion` is null, "What's new" when the installed release added
 steps since `seenVersion`, otherwise nothing. It starts once per launch,
 after setup, when the shown chat is ready and no question is waiting.
-Settings, Storage and updates replays the tour or the newest release's "What's new".
+Settings, Updates replays the tour or the newest release's "What's new".
 To announce a feature, add a step whose `since` is the release version.
 
 ### Connections (`window.edith.connections`)
