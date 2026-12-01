@@ -57,7 +57,9 @@ export function messageTexts(messages = []) {
 export function unresolvedActions(taskEvidence) {
   if (!taskEvidence || !Array.isArray(taskEvidence.actions)) return 0;
   const excluded = new Set(Array.isArray(taskEvidence.excludedActionIds) ? taskEvidence.excludedActionIds : []);
-  return taskEvidence.actions.filter((action) => action?.state !== "verified" && !excluded.has(action?.id)).length;
+  const subrecords = Array.isArray(taskEvidence.subrecords) ? taskEvidence.subrecords : [];
+  return taskEvidence.actions.filter((action) => action?.state !== "verified" && !excluded.has(action?.id)).length +
+    subrecords.reduce((sum, record) => sum + unresolvedActions(record), 0);
 }
 
 function indexDocument(id, stats) {

@@ -68,7 +68,8 @@ export function createRequestDeadline(controller, deadlineMs, { graceMs = Math.m
   };
 }
 
-// A task whose record is full could not take its next step: never Finished.
+// A task whose record is full (every change in it still running) could not
+// take its next step: never Finished.
 function capacityOutcome(evidence) {
   return partialOutcome(taskOutcome(evidence));
 }
@@ -121,7 +122,7 @@ export function installRequests(ctx) {
     const turn = current.turn;
     if (!turn) return false;
     if (turn.ranTools) return true;
-    try { return (turn.taskEvidence?.snapshot?.().actions.length ?? 0) > 0; } catch { return true; }
+    try { return (turn.taskEvidence?.records?.() ?? []).some((record) => record.snapshot().actions.length > 0); } catch { return true; }
   }
 
   // pausedUntil: the task will continue by itself then (quota-pause.js).
@@ -145,9 +146,9 @@ export function installRequests(ctx) {
     catch (err) { ui.activity(`Request ${current.id}: recovery checkpoint not saved: ${err.message}`, "warning"); }
   }
 
-  // A task whose record is full cannot take another step, so the next plain
-  // message starts a new task instead of failing the same way; /continue
-  // still reaches this one.
+  // A task whose record is full (every change in it still running) cannot
+  // take another step, so the next plain message starts a new task instead
+  // of failing the same way; /continue still reaches this one.
   function noteOutcome(outcome, failure) {
     ctx.noteTaskOutcome(outcome);
     if (failure instanceof TaskEvidenceCapacityError) ctx.closeOpenTask();

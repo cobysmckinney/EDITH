@@ -328,7 +328,8 @@ export function installSubagents(ctx) {
       // A subagent on its own model gets that model's budget (runSubagent).
       tunables: model?.selection ? { ...parent.tunables } : parent.tunables,
       sink,
-      taskEvidence: parent.taskEvidence,
+      // Its own record (src/task-evidence.js startChild), kept with the task's.
+      taskEvidence: parent.taskEvidence.startChild(),
       toolLog: parent.toolLog ?? [],
       ownActions: new Set(),
       observed: new Set(),
@@ -339,7 +340,7 @@ export function installSubagents(ctx) {
       maxRounds: () => profile.maxRounds,
       // Before a child dispatches, the conversation's recovery record is
       // saved again: there the delegate_task call is already marked in
-      // flight (outcome unknown), and the shared task evidence now holds the
+      // flight (outcome unknown), and the task's record now holds the
       // child's own in-flight actions. A failed save refuses the child's
       // changes, exactly as it would Wingman's. Only a batch that began an
       // action changes what the record holds: it is saved before the batch
@@ -396,6 +397,7 @@ export function installSubagents(ctx) {
       outcome = error?.subagentStop ? { stopped: error.message } : { failed: error?.message ?? String(error) };
     } finally {
       controller.abort();
+      child.taskEvidence.close();
       if (parent.current.desktopHolder === child) parent.current.desktopHolder = null;
     }
     const stats = { rounds: child.stats.rounds, tool_calls: child.stats.tool_calls, duration_ms: Date.now() - started };
