@@ -196,3 +196,18 @@ test("an action that fails once its input was sent is reported as of unknown eff
     assert.match(result.error, /did not respond in time.*not known whether the page received it/);
   } finally { browser.dispose(); }
 });
+
+test("bookmarking a tab keeps the page's whole address, not the shortened one a result shows", { skip }, async () => {
+  const { createBookmarkStore } = await import("../src/browser/bookmarks.js");
+  const bookmarks = createBookmarkStore({ path: join(fixture, "bookmarks-long.json") });
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-long"), bookmarks });
+  try {
+    const long = `https://reports.example/view?state=${"a".repeat(3_000)}`;
+    const tab = (await browser.run("open", { url: "https://reports.example/" }, {})).tab;
+    contentsOf("https://reports.example/").url = long;
+    const saved = await browser.run("bookmark", { tab }, {});
+    assert.equal(saved.ok, true);
+    assert.equal(saved.bookmark.url, long);
+    assert.equal(bookmarks.list()[0].url, long);
+  } finally { browser.dispose(); }
+});
