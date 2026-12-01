@@ -35,10 +35,12 @@ const gone = (ref) => `${ref} (not on the page now)`;
 
 // The text of a field for the prompt. Not a password's, and not text for a
 // control the page cannot show now: it could be a password field.
-function shownText(field, seen) {
-  if (seen?.target && !seen.password) return shown(field.text);
-  return `${field.text.length} characters, not shown (${seen?.password ? "a password" : "the field cannot be checked"})`;
+// Also type's prompt (src/desktop/browser-view.js describe).
+export function typedText(text, seen) {
+  if (seen?.target && !seen.password) return shown(text);
+  return `${text.length} characters, not shown (${seen?.password ? "a password" : "the field cannot be checked"})`;
 }
+const shownText = (field, seen) => typedText(field.text, seen);
 
 function fieldLine(field, seen) {
   const target = seen?.target ?? gone(field.ref);

@@ -12,7 +12,8 @@ export function isToolFailure(result) {
 // next one does: the value to pass back as the tool's start parameter. So the
 // shortener needs to know the unit of a page, not the tool it came from:
 //   lines       text with start_line (read_file)
-//   characters  text with total_chars (web_fetch)
+//   characters  text with total_chars (web_fetch); with offset, the next
+//               page is next_offset (the browser's read)
 //   items       a list with start (extract_document, list_files)
 // A tool that returns pages in one of these forms needs no code here.
 function shortenLinePage(result, field, length) {
@@ -34,6 +35,15 @@ function shortenLinePage(result, field, length) {
 // next_start must follow the characters actually returned, or the omitted
 // ones would be skipped silently.
 function shortenCharacterPage(result, field, length) {
+  // A page that says where it began as offset (the browser's read) goes on
+  // from offset + what is kept, under its own next_offset.
+  if (Number.isInteger(result.offset) && !Number.isInteger(result.next_start)) {
+    const end = result.offset + length;
+    result[field] = result[field].slice(0, length);
+    result.next_offset = end;
+    result.note = `Returned characters ${result.offset}-${end} of ${result.total_chars}. Call again with offset ${end} for more.`;
+    return;
+  }
   const removed = result[field].length - length;
   const end = (Number.isInteger(result.next_start) ? result.next_start : result.total_chars) - removed;
   const start = end - length;
