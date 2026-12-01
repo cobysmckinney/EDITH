@@ -81,7 +81,8 @@ function* elements(html, names, { boundary = "\\b", tagEnd = true } = {}) {
     const innerStart = tagEnd ? html.indexOf(">", nameEnd) + 1 : nameEnd;
     // No tag ends after this point, so no later opening tag does either.
     if (tagEnd && innerStart === 0) return;
-    if (!closers.has(name)) closers.set(name, new RegExp(`</${name}>`, "gi"));
+    // An end tag may have white space before its ">" (</script >).
+    if (!closers.has(name)) closers.set(name, new RegExp(`</${name}\\s*>`, "gi"));
     const closer = closers.get(name);
     closer.lastIndex = innerStart;
     const close = closer.exec(html);
@@ -152,7 +153,7 @@ function bodyOf(html) {
   const start = open ? html.indexOf(">", open.index + open[0].length) : -1;
   if (start < 0) return html;
   let end = -1;
-  for (const close of html.matchAll(/<\/body>/gi)) end = close.index;
+  for (const close of html.matchAll(/<\/body\s*>/gi)) end = close.index;
   return end > start ? html.slice(start + 1, end) : html;
 }
 
@@ -197,7 +198,7 @@ export function htmlToText(html, baseUrl = "") {
   text = replaceOpeningTags(text, "li", "\n- ");
   text = replaceOpeningTags(text, "td|th", " | ");
   text = text.replace(/<br\s*\/?>/gi, "\n")
-    .replace(new RegExp(`</(${BLOCK_TAGS}|h[1-6])>`, "gi"), "\n");
+    .replace(new RegExp(`</(${BLOCK_TAGS}|h[1-6])\\s*>`, "gi"), "\n");
   text = stripTags(replaceOpeningTags(text, BLOCK_TAGS, "\n"));
   text = decodeEntities(text)
     .replace(/[ \t\f\v ]+/g, " ")
