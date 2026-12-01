@@ -8,7 +8,7 @@ import { createOperationCatalog, operation, isPlainRecord, checkLocalFiles, chec
 // Operations that only look (scrolling moves the view, nothing more; show
 // brings a tab to the user's panel). Everything else can change a page or
 // the tabs.
-const OBSERVE = new Set(["status", "tabs", "snapshot", "read", "screenshot", "scroll", "wait_for", "downloads", "show"]);
+const OBSERVE = new Set(["status", "tabs", "snapshot", "read", "screenshot", "scroll", "wait_for", "downloads", "show", "bookmarks"]);
 
 // An action that can return the page's outline with its result (snapshot:
 // true, optionally only the lines with query, with links' addresses).
@@ -37,8 +37,16 @@ const CATALOG = {
   wait_for: acting({ tab: "tab", text: "query", url_contains: "query", settled: "boolean", download: "boolean", timeout_ms: "uint" }, ["tab"]),
   dialog: acting({ tab: "tab", accept: "boolean", text: "text" }, ["tab", "accept"]),
   downloads: operation({}),
+  // Pages saved for later (src/browser/bookmarks.js): the list, saving a
+  // tab's page or an address, and removing one by its id.
+  bookmarks: operation({ query: "query" }),
+  bookmark: operation({ tab: "tab", url: "url", title: "bookmark_title", note: "bookmark_note" }),
+  remove_bookmark: operation({ bookmark_id: "bookmark_id" }, ["bookmark_id"]),
 };
 
+export const MAX_BOOKMARK_TITLE_CHARS = 200;
+export const MAX_BOOKMARK_NOTE_CHARS = 300;
+export const BOOKMARK_ID = /^b[1-9][0-9]{0,8}$/;
 export const MAX_WAIT_MS = 15_000;
 export const MAX_SNAPSHOT_ITEMS = 400;
 export const MAX_READ_CHARS = 40_000;
@@ -82,8 +90,14 @@ export function isWebUrl(value) {
 // handlers name it.
 export const isTabId = (value) => typeof value === "string" && /^t[1-9][0-9]{0,5}$/.test(value);
 
+// One line of plain text, shown to the user as it is: not blank, no control characters.
+const plainLine = (max) => (value) => typeof value === "string" && value.trim().length > 0 && value.length <= max && !/\p{Cc}/u.test(value);
+
 const KINDS = {
   ...COMMON_KINDS,
+  bookmark_title: plainLine(MAX_BOOKMARK_TITLE_CHARS),
+  bookmark_note: plainLine(MAX_BOOKMARK_NOTE_CHARS),
+  bookmark_id: (value) => typeof value === "string" && BOOKMARK_ID.test(value),
   tab: isTabId,
   // Numbered for the tab's whole life, across every page it loads.
   ref: (value) => typeof value === "string" && /^e[1-9][0-9]{0,8}$/.test(value),
@@ -157,6 +171,10 @@ function checkOperationRules(name, args) {
   if (name === "dialog" && args.text !== undefined && args.text.length > 2_000) throw new Error("dialog text is limited to 2,000 characters.");
   if (name === "upload") checkLocalFiles(args.files, "upload");
   if (name === "fill") checkFillFields(args.fields, args.submit_ref);
+  if (name === "bookmark") {
+    if ((args.tab === undefined) === (args.url === undefined)) throw new Error("bookmark needs either a tab (its page is saved) or a url, not both.");
+    if (args.url === "about:blank") throw new Error("bookmark: invalid url.");
+  }
 }
 
 const catalog = createOperationCatalog({ operations: CATALOG, kinds: KINDS, observing: OBSERVE, rules: checkOperationRules, clipArgumentNames: 40 });

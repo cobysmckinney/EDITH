@@ -102,6 +102,15 @@ function headlessRiskDenial(risk) {
   };
 }
 
+// A definition's approval ("always", "never" or none). A tool with several
+// operations may compute it from the call's arguments; one that cannot be
+// computed is none, so the call follows the approval mode.
+function approvalOf(definition, tool) {
+  const approval = definition?.approval;
+  if (typeof approval !== "function") return approval;
+  try { return approval(ownToolArgs(tool.name, tool.args ?? {})); } catch { return undefined; }
+}
+
 // A definition may describe its own approval: approvalDetail(args, context)
 // returns { approval_text, risk? } (for example the change record behind an
 // id), or nothing to keep the tool's usual approval text. context is the
@@ -247,9 +256,10 @@ export function installToolDispatch(ctx) {
       recordDiagnostic("approval", { tool: tool.name, decision: "refused", source: "policy" });
       return assessment.blocked;
     }
+    const approval = approvalOf(definition, tool);
     const { decision, source, risk, policy, folder, overrides } = decideApproval(tool, {
       readOnly: readOnly(turn, tool), confirmTools: ctx.confirmTools(tunables),
-      confirmToolsSkip: tunables.confirmToolsSkip, approval: definition?.approval, rules: approvalRules.rules,
+      confirmToolsSkip: tunables.confirmToolsSkip, approval, rules: approvalRules.rules,
       parsedFindings: preflight?.findings, toolFindings: assessment?.findings, policy: assessment?.policy,
       alwaysConfirm: definition?.alwaysConfirm === true, location, learning: Boolean(context.learningSource),
     });
@@ -280,7 +290,7 @@ export function installToolDispatch(ctx) {
       const base = await approvalRequest(tool, definition, risk, context);
       const request = { ...base, ...(preflight?.details ? { details: preflight.details } : {}),
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) };
-      const allowAlways = tool.name !== "save_skill" && definition?.approval !== "always" && source !== "always"
+      const allowAlways = tool.name !== "save_skill" && approval !== "always" && source !== "always"
         && !policy && !(targets && risk) && !elevated;
       // What "Always allow" saves is worked out before asking, so the prompt
       // states its scope and the rule saved is the one described. When no

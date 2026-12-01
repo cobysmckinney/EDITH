@@ -132,6 +132,7 @@ function browserScript(messages, response, site) {
     screenshotSeen = hasImage;
     return toolCall(response, 'call_bv_read', 'browser', { operation: 'read', tab });
   }
+  if (!results.has('call_bv_mark')) return toolCall(response, 'call_bv_mark', 'browser', { operation: 'bookmark', url: `${site}/site/orders`, title: 'Open orders', note: 'Check order 1042' });
   const saved = /Saved: Ada Lovelace/.test(results.get('call_bv_read')) ? 'Saved: Ada Lovelace' : 'nothing saved';
   // The image is sent once: it is not in the conversation afterwards.
   return say(response, `Browser result: ${saved}, ${screenshotSeen ? 'with' : 'without'} a screenshot${hasImage ? ' kept in the conversation' : ''}.`);
@@ -568,6 +569,28 @@ try {
     await page.executeJavaScript("document.getElementById('name').value = 'Old name'");
     await shot('browser-panel');
 
+    // Bookmarks: the star saves the page the user is on; the list under the
+    // toolbar says where each one leads, and the page moves down for it.
+    assert.deepEqual(await js('window.edith.browser.bookmarks()'), []);
+    assert.match(await js("window.edith.browser.removeBookmark('1').then(() => 'accepted', error => error.message)"), /Invalid bookmark/);
+    assert.match(await js("window.edith.browser.openBookmark('b7').then(() => 'accepted', error => error.message)"), /no longer saved/);
+    assert.equal(await js("document.getElementById('browser-bookmark').getAttribute('aria-pressed')"), 'false');
+    await js("document.getElementById('browser-bookmark').click()");
+    await until("document.getElementById('browser-bookmark').getAttribute('aria-pressed') === 'true'");
+    assert.equal((await browserState()).tabs[0].bookmark, 'b1');
+    assert.deepEqual(await js('window.edith.browser.bookmarks()'), [{ id: 'b1', url: `${site}/site/form`, title: 'Smoke portal', note: '', by: 'user' }]);
+    assert.equal(JSON.parse(readFileSync(join(fixture, '.edith', 'bookmarks.json'), 'utf8')).bookmarks.length, 1, 'bookmarks are kept in ~/.edith/bookmarks.json');
+    await js("document.getElementById('browser-bookmarks-toggle').click()");
+    await until("document.querySelector('#browser-bookmarks .browser-bookmark-title')?.textContent === 'Smoke portal'");
+    assert.equal(await js("document.querySelector('#browser-bookmarks .browser-bookmark-detail').textContent"), new URL(site).host);
+    const listedStage = () => js("(() => { const rect = document.getElementById('browser-stage').getBoundingClientRect(); return { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.floor(rect.width), height: Math.floor(rect.height) }; })()");
+    for (let i = 0; i < 80 && window.contentView.children[0].getBounds().y !== (await listedStage()).y; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.deepEqual(window.contentView.children[0].getBounds(), await listedStage(), 'the page sits under the bookmarks list');
+    assert.ok((await listedStage()).y > stage.y, 'the list takes its room from the page');
+    await shot('browser-bookmarks');
+    await js("document.getElementById('browser-bookmarks-toggle').click()");
+    await until("!document.getElementById('browser-bookmarks')");
+
     // A page's own dialog is answered in the panel, not in a native window,
     // and the page waits for the answer.
     page.executeJavaScript("document.getElementById('del').click()").catch(() => {});
@@ -654,8 +677,10 @@ try {
     const asked = await approveUntilIdle();
     await until(`(${answerText}).includes('Browser result')`);
     assert.match(await js(answerText), /Browser result: Saved: Ada Lovelace, with a screenshot\./);
-    // Ask mode: three changes (open, type, click); looking never asks.
+    // Ask mode: three changes (open, type, click); looking never asks, and
+    // neither does saving a bookmark.
     assert.equal(asked.length, 3, 'only the changes ask');
+    assert.deepEqual((await js('window.edith.browser.bookmarks()'))[0], { id: 'b2', url: `${site}/site/orders`, title: 'Open orders', note: 'Check order 1042', by: 'agent' });
     assert.equal(asked.some(text => /click needs either a ref/.test(text)), false, 'a malformed call never asks');
     assert.ok(asked[0].includes(`Open ${site}/site/form in a new tab`), 'opening a page says which page');
     assert.ok(/Type "Ada Lovelace" into \[e\d+\] textbox "Full name"/.test(asked[1]) && asked[1].includes('Smoke portal'), 'typing says where');
@@ -671,7 +696,7 @@ try {
     await js("lastTurn().querySelector('.work-summary').click()");
     await until("lastTurn().querySelectorAll('.step-head').length >= 6");
     const steps = await js("[...lastTurn().querySelectorAll('.step')].map(step => step.textContent).join(' | ')");
-    for (const label of ['Opening page', 'Reading page', 'Typing on page', 'Clicking on page', 'Looking at page']) assert.ok(steps.includes(label), `step ${label}`);
+    for (const label of ['Opening page', 'Reading page', 'Typing on page', 'Clicking on page', 'Looking at page', 'Saving bookmark']) assert.ok(steps.includes(label), `step ${label}`);
     await shot('browser-run');
 
     // Closing the panel keeps the tabs; Wingman still works in them, and the
@@ -695,6 +720,26 @@ try {
     await until("document.querySelectorAll('.browser-tab').length === 3");
     for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
     await until("!!document.querySelector('#browser-panel .browser-empty')");
+    assert.equal(window.contentView.children.length, 0);
+
+    // With no tab open the saved pages are on the panel: the user's, and the
+    // one Wingman saved, marked as its own. One opens in a tab; × removes one.
+    await until("document.querySelectorAll('.browser-empty .browser-bookmark').length === 2");
+    assert.deepEqual(await js("[...document.querySelectorAll('.browser-empty .browser-bookmark')].map(row => [row.dataset.bookmarkId, row.querySelector('.browser-bookmark-title').textContent, row.querySelector('.tag')?.textContent ?? ''])"),
+      [['b2', 'Open orders', 'Wingman'], ['b1', 'Smoke portal', '']]);
+    assert.equal(await js("document.querySelector('.browser-empty [data-bookmark-id=b2] .browser-bookmark-detail').textContent"), `${new URL(site).host} · Check order 1042`);
+    await shot('browser-bookmarks-empty');
+    await js("document.querySelector('.browser-empty [data-bookmark-id=b2] .browser-bookmark-open').click()");
+    await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Orders'");
+    await until("document.getElementById('browser-bookmark')?.getAttribute('aria-pressed') === 'true'");
+    // The star on a saved page removes its bookmark.
+    await js("document.getElementById('browser-bookmark').click()");
+    await until("document.getElementById('browser-bookmark').getAttribute('aria-pressed') === 'false'");
+    for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
+    await until("document.querySelectorAll('.browser-empty .browser-bookmark').length === 1");
+    await js("document.querySelector('.browser-empty [data-bookmark-id=b1] .browser-bookmark-remove').click()");
+    await until("!document.querySelector('.browser-empty .browser-bookmark')");
+    assert.deepEqual(await js('window.edith.browser.bookmarks()'), []);
     assert.equal(window.contentView.children.length, 0);
 
     // A page asks for a new tab, a file chooser and printing. No window of

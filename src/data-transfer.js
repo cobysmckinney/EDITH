@@ -70,6 +70,7 @@ export const CATEGORIES = Object.freeze([
   { id: "approvals", path: "approvals.json", label: "Permission rules" },
   { id: "usage", path: "usage.json", label: "Usage totals" },
   { id: "hosts", path: "hosts.json", label: "Remote host inventory (no credentials)" },
+  { id: "bookmarks", path: "bookmarks.json", label: "Browser bookmarks" },
   { id: "notes", path: "notes.md", label: "Notes" },
   { id: "config", path: "config", label: "Settings", keys: stripConfigKeys },
   { id: "providers", path: "providers.json", label: "Model providers", keys: stripProviderKeys },

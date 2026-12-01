@@ -19,7 +19,7 @@ import { ActivityDrawer } from './ActivityDrawer.jsx';
 import { BrowserPanel } from './BrowserPanel.jsx';
 import { ArtifactPanel } from './ArtifactPanel.jsx';
 import { artifactToOpen, shownArtifact } from './artifact-view.js';
-import { EMPTY_BROWSER_VIEW, browserViewOf, fitsBesideChat, isBrowserSolo, panelShowingMain } from './browser-panel-view.js';
+import { EMPTY_BROWSER_VIEW, browserViewOf, bookmarksOf, fitsBesideChat, isBrowserSolo, panelShowingMain } from './browser-panel-view.js';
 import { Splash } from './Splash.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
@@ -114,6 +114,8 @@ function useSnapshots(store, dispatch) {
 // until the user closes it; Wingman asking for the user (show) always opens it.
 function useBrowserPanel() {
   const [view, setView] = useState(EMPTY_BROWSER_VIEW);
+  // The pages saved for later, by the user in the panel or by Wingman.
+  const [bookmarks, setBookmarks] = useState([]);
   const [open, setOpen] = useState(() => readFlag(BROWSER_OPEN_KEY, false));
   const [wide, setWide] = useState(false);
   const [focusAddress, setFocusAddress] = useState(0);
@@ -123,8 +125,10 @@ function useBrowserPanel() {
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
   useEffect(() => {
     api.browser.state().then(state => setView(browserViewOf(state) ?? EMPTY_BROWSER_VIEW)).catch(() => { /* the panel stays empty */ });
+    api.browser.bookmarks().then(list => setBookmarks(bookmarksOf(list))).catch(() => { /* none are listed */ });
     const unsubscribe = api.chats.onEvent(event => {
       if (event?.type === 'browser-state') { const next = browserViewOf(event.view); if (next) setView(next); }
+      else if (event?.type === 'browser-bookmarks') setBookmarks(bookmarksOf(event.bookmarks));
       else if (event?.type === 'browser-show') { if (event.requested === true || readFlag(BROWSER_FOLLOW_KEY, true)) { setOpen(true); setShows(value => value + 1); } }
       else if (event?.type === 'browser-focus-address') setFocusAddress(value => value + 1);
     });
@@ -151,7 +155,7 @@ function useBrowserPanel() {
     setOpen(browserOpen && next.open); setWide(next.wide);
     return next;
   }, []);
-  return { view, open, wide, focusAddress, windowWidth, shows, toggle, close, show, showMain, toggleWide: useCallback(() => setWide(value => !value), []) };
+  return { view, bookmarks, open, wide, focusAddress, windowWidth, shows, toggle, close, show, showMain, toggleWide: useCallback(() => setWide(value => !value), []) };
 }
 
 // Which artifact each chat's panel shows, and whether the artifact or the
@@ -685,7 +689,7 @@ export function App() {
         providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} onStartTour={startTour}
         updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} saving={savingSettings} error={settingsError} />}
     </div>
-    {browserShown && <BrowserPanel view={browser.view} solo={browserSolo} canSplit={browserFits} wide={browser.wide} focusAddress={browser.focusAddress}
+    {browserShown && <BrowserPanel view={browser.view} bookmarks={browser.bookmarks} solo={browserSolo} canSplit={browserFits} wide={browser.wide} focusAddress={browser.focusAddress}
       waiting={hiddenRequest} onShowChat={select} onWide={browser.toggleWide} onClose={browser.close} onError={report} />}
     {artifactShown && <ArtifactPanel key={`${chat.id}:${chat.conversation}`} chatId={chat.id} artifact={artifacts.artifact} artifacts={chat.artifacts} solo={browserSolo} canSplit={browserFits} wide={browser.wide}
       onWide={browser.toggleWide} onPick={pickArtifact} onClose={closeShownArtifact}
