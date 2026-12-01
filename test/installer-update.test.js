@@ -376,7 +376,7 @@ async function runInstallPs1(t, exitCode, env = {}) {
   // Not spawnSync: the stand-in site above answers from this process.
   const { spawn } = await import("node:child_process");
   const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
-    { env: { ...environment, EDITH_INSTALL_DIR: join(directory, "EDITH"), ...env }, windowsHide: true });
+    { env: { ...environment, EDITH_INSTALL_DIR: join(directory, "EDITH"), EDITH_ELECTRON_PATH: process.execPath, ...env }, windowsHide: true });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { output += text; });
   await new Promise((done) => child.once("close", done));

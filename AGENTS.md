@@ -112,12 +112,18 @@ the release file names. Everything people read says Wingman.
   lines, busy-time commands, ask_user answers, the external editor) lives
   once in src/terminal-ui-shared.js.
   Wingman runs from
-  source with Node.js: no packaged installer or .exe. scripts/install-edith.sh
-  and scripts/install-edith.ps1 (Windows; also checks the desktop runtime
-  starts) only create shortcuts that run `node src/main.js desktop`; their
-  remove option runs `node src/main.js uninstall` (src/update/uninstall.js)
-  in an installed copy, which keeps ~/.edith unless asked and never touches
-  Node.js or a git checkout.
+  source: no packaged installer or .exe. On Windows it runs on the Node.js
+  inside the pinned, signed desktop runtime and needs no Node.js (#565):
+  scripts/install-edith.ps1 (also checks the runtime starts) creates
+  shortcuts that run `electron.exe src\main.js desktop` (the launcher then
+  runs in Electron's main process, src/desktop/electron-launcher.js) and the
+  `edith` command, which runs it with ELECTRON_RUN_AS_NODE=1; site/public/
+  install.ps1 verifies that runtime in PowerShell (its pin must match
+  src/desktop/electron-runtime.json; a test checks) before any JavaScript
+  runs. On macOS and Linux scripts/install-edith.sh creates shortcuts that run
+  `node src/main.js desktop`. Their remove option runs `src/main.js
+  uninstall` (src/update/uninstall.js) in an installed copy, which keeps
+  ~/.edith unless asked and never touches Node.js or a git checkout.
 - Branches: pull requests go to `next` (the default branch, cut nightly to
   beta). `master` holds only stable releases: `next` is merged into it, and
   stable released, only when the maintainer says so. See docs/maintaining.md.

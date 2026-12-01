@@ -2,14 +2,17 @@
 // created for an installed copy (release.json, no .git): the shortcuts and
 // applications-menu entry, the `edith` command, the per-user desktop runtime
 // and the install folder. ~/.edith is kept unless --data is given. Node.js
-// is never touched, and a git checkout is never removed.
+// is never touched, and a git checkout is never removed. On Windows it runs
+// on the desktop runtime it removes (#565), often through the edith command:
+// Windows cannot delete a running program, and cmd.exe still reads the
+// command's file, so those go once this exits.
 //
 // It lists what it found, with sizes, and asks once. It refuses while an
 // Wingman process runs (the desktop app, chats finishing in the background,
 // the terminal, the scheduler), since Windows cannot delete files in use and
 // a running Wingman would lose its work.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -17,6 +20,8 @@ import { fileURLToPath } from "node:url";
 import { installRoot, versionsDir } from "./versions.js";
 import { processAlive } from "../process-owner.js";
 import { windowsPowerShell, windowsSystemTool } from "../windows-system.js";
+import { terminalCommandPath } from "../desktop/app-identity.js";
+import { terminalInput, releaseTerminalInput } from "../console-input.js";
 
 export const UNINSTALL_USAGE = [
   "Usage: node src/main.js uninstall [--data] [--yes]   (or: edith uninstall)",
@@ -25,7 +30,7 @@ export const UNINSTALL_USAGE = [
   "command, the desktop runtime it unpacked and its install folder.",
   "  --data   also delete your Wingman data folder (~/.edith: chats, memory, skills, settings)",
   "  --yes    do not ask (for scripts)",
-  "Node.js stays installed. A git checkout is never removed.",
+  "Node.js, where installed, stays. A git checkout is never removed.",
 ].join("\n");
 
 const MAX_SIZE_ENTRIES = 400_000;
@@ -182,8 +187,16 @@ export function canChangeFolder(folder) {
 
 // What uninstalling this copy would remove and keep.
 // { refusal } when it must not run; otherwise { remove: [...], admin: [...], kept: [...] }.
+// Whether path is inside folder, by their real paths where they exist (a
+// short 8.3 name and the long one are the same folder).
+function within(path, folder, platform) {
+  const normal = sameText(platform);
+  const real = (value) => { try { return realpathSync.native(value); } catch { return resolve(value); } };
+  return normal(real(path)).startsWith(normal(join(real(folder), "")));
+}
+
 export function planUninstall({ root, home = homedir(), env = process.env, platform = process.platform, withData = false,
-  folders = shortcutFolders({ env, platform, home }), readLnk, canChange = canChangeFolder } = {}) {
+  folders = shortcutFolders({ env, platform, home }), readLnk, canChange = canChangeFolder, execPath = process.execPath } = {}) {
   if (!isInstalledCopy(root)) {
     return { refusal: `${root} is not an installed copy of Wingman (it has no release.json, or it is a git checkout), so nothing was removed. ` +
       "To remove a checkout's shortcuts, run its scripts/install-edith script with --remove (-Remove on Windows)." };
@@ -192,14 +205,17 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
   for (const shortcut of findShortcuts(root, { folders, env, platform, readLnk })) {
     (shortcut.admin ? admin : remove).push({ label: platform === "linux" ? "Menu entry" : "Shortcut", path: shortcut.path });
   }
-  if (platform !== "win32") {
-    const command = join(env.EDITH_BIN_DIR || join(home, ".local", "bin"), "edith");
+  {
+    const command = platform === "win32" ? terminalCommandPath(env) : join(env.EDITH_BIN_DIR || join(home, ".local", "bin"), "edith");
     let text = "";
     try { text = readFileSync(command, "utf8"); } catch { /* none */ }
-    if (text && runsThisCopy(text, root, platform)) remove.push({ label: "The edith command", path: command });
+    if (command && text && runsThisCopy(text, root, platform)) remove.push({ label: "The edith command", path: command, ...(platform === "win32" ? { afterExit: true } : {}) });
   }
   const runtime = runtimeCacheDirectory({ env, platform });
-  if (runtime && existsSync(runtime)) remove.push({ label: "Desktop runtime (shared by every Wingman on this computer; downloaded again when needed)", path: runtime, bytes: pathSize(runtime) });
+  if (runtime && existsSync(runtime)) {
+    remove.push({ label: "Desktop runtime (shared by every Wingman on this computer; downloaded again when needed)", path: runtime, bytes: pathSize(runtime),
+      ...(platform === "win32" && within(execPath, runtime, platform) ? { afterExit: true } : {}) });
+  }
   // Program Files\EDITH keeps its name: an administrator put it there, and the launcher looks for it.
   const machine = platform === "win32" && env.ProgramFiles ? join(env.ProgramFiles, "EDITH") : null;
   if (machine && existsSync(machine)) admin.push({ label: "Desktop runtime for every user (-AllUsers)", path: machine, bytes: pathSize(machine) });
@@ -208,7 +224,7 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
   else if (existsSync(data)) kept.push(`Your data in ${data} (chats, memory, skills, bots, settings). Delete it too with: uninstall --data`);
   if (canChange(root)) remove.push({ label: "Install folder", path: root, bytes: pathSize(root), last: true });
   else admin.push({ label: "Install folder (installed by an administrator)", path: root, bytes: pathSize(root), installFolder: true });
-  kept.push("Node.js stays installed.");
+  if (platform !== "win32") kept.push("Node.js stays installed.");
   if (platform === "win32" && env.APPDATA && existsSync(join(env.APPDATA, "Electron"))) {
     kept.push(`${join(env.APPDATA, "Electron")}: the desktop runtime's own cache, which other Electron apps run from source may share. Delete it yourself if nothing else uses it.`);
   }
@@ -234,36 +250,45 @@ export function describePlan(plan) {
 }
 
 // Windows refuses to delete a folder a process still has open (a console
-// whose current folder is inside it). What is left goes once this exits.
+// whose current folder is inside it, the runtime this runs on). What is left,
+// a folder or a file, goes a few seconds later, once this has exited.
 function removeAfterExit(path, env) {
-  const command = `ping -n 4 127.0.0.1 >nul & rmdir /s /q "${path}"`;
-  const child = spawn(windowsSystemTool("cmd.exe", env), ["/d", "/c", command], { detached: true, stdio: "ignore", windowsHide: true });
+  const command = `ping -n 5 127.0.0.1 >nul & del /f /q "${path}" 2>nul & rmdir /s /q "${path}" 2>nul`;
+  // Verbatim: Node would otherwise escape the inner quotes as \", which cmd.exe does not read.
+  const child = spawn(windowsSystemTool("cmd.exe", env), ["/d", "/s", "/c", `"${command}"`],
+    { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true });
   child.unref();
 }
 
-// Removes the plan's items, the install folder last. Returns
-// { removed: [paths], failed: [{ path, error }], deferred: path | null }.
+// Removes the plan's items, the install folder last. What this command runs
+// from (afterExit: the runtime, the edith command) is left for after it exits,
+// as is an install folder Windows still has open (deferred). Returns
+// { removed: [paths], failed: [{ path, error }], deferred: [paths], afterExit: [paths] }.
 export function removePlanned(plan, { env = process.env, platform = process.platform, remove = rmSync, later = removeAfterExit } = {}) {
-  const removed = [], failed = [];
-  let deferred = null;
+  const removed = [], failed = [], deferred = [], afterExit = [];
   for (const item of plan.remove) {
+    if (item.afterExit && platform === "win32") { afterExit.push(item.path); continue; }
     try {
       remove(item.path, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
       removed.push(item.path);
     } catch (error) {
-      if (item.last && platform === "win32") { later(item.path, env); deferred = item.path; }
+      if (item.last && platform === "win32") { later(item.path, env); deferred.push(item.path); }
       else failed.push({ path: item.path, error: error.code || error.message });
     }
   }
-  return { removed, failed, deferred };
+  // Only now, so the wait covers no more than this process ending (removing
+  // the install folder can take longer than the wait).
+  for (const path of afterExit) later(path, env);
+  return { removed, failed, deferred, afterExit };
 }
 
-async function askYes(question) {
-  const prompt = createInterface({ input: process.stdin, output: process.stdout });
-  try { return /^y(es)?$/i.test((await prompt.question(question)).trim()); } finally { prompt.close(); }
+// The console's input also under the desktop runtime (src/console-input.js).
+async function askYes(question, input = terminalInput()) {
+  const prompt = createInterface({ input, output: process.stdout });
+  try { return /^y(es)?$/i.test((await prompt.question(question)).trim()); } finally { prompt.close(); releaseTerminalInput(input); }
 }
 
-// options (tests): root, home, env, platform, write, ask, processes, folders, readLnk, canChange, remove, later.
+// options (tests): root, home, env, platform, write, ask, processes, folders, readLnk, canChange, remove, later, execPath.
 export async function runUninstall(args = [], options = {}) {
   const write = options.write ?? ((text) => process.stdout.write(`${text}\n`));
   const unknown = args.find((arg) => !["--data", "--yes", "-y", "--help", "-h"].includes(arg));
@@ -274,7 +299,8 @@ export async function runUninstall(args = [], options = {}) {
   const env = options.env ?? process.env, platform = options.platform ?? process.platform, home = options.home ?? homedir();
   const root = resolve(options.root ?? installRoot(fileURLToPath(new URL("../../", import.meta.url))));
   const withData = args.includes("--data");
-  const plan = planUninstall({ root, home, env, platform, withData, folders: options.folders, readLnk: options.readLnk, canChange: options.canChange });
+  const plan = planUninstall({ root, home, env, platform, withData, folders: options.folders, readLnk: options.readLnk, canChange: options.canChange,
+    ...(options.execPath ? { execPath: options.execPath } : {}) });
   if (plan.refusal) { write(plan.refusal); return 1; }
   const selfPids = new Set([process.pid, process.ppid]);
   const running = [...recordedEdithProcesses({ root, home, selfPids }),
@@ -286,7 +312,7 @@ export async function runUninstall(args = [], options = {}) {
   }
   write(describePlan(plan));
   const yes = args.includes("--yes") || args.includes("-y");
-  if (!yes && !(options.ask ? true : process.stdin.isTTY)) { write("\nNothing was removed. Run it in a terminal to answer, or add --yes."); return 1; }
+  if (!yes && !(options.ask ? true : terminalInput().isTTY)) { write("\nNothing was removed. Run it in a terminal to answer, or add --yes."); return 1; }
   const confirmed = yes || await (options.ask ?? askYes)(`\n${withData ? "Remove Wingman and delete your data?" : "Remove Wingman?"} [y/N] `);
   if (!confirmed) { write("Nothing was removed."); return 1; }
   // Not inside the folder being deleted.
@@ -295,7 +321,8 @@ export async function runUninstall(args = [], options = {}) {
   }
   const outcome = removePlanned(plan, { env, platform, remove: options.remove, later: options.later });
   for (const { path, error } of outcome.failed) write(`Could not remove ${path} (${error}).`);
-  if (outcome.deferred) write(`Windows still had ${outcome.deferred} open; it is removed once this window closes. If it is still there afterwards, delete it.`);
+  for (const path of outcome.deferred) write(`Windows still had ${path} open; it is removed once this window closes. If it is still there afterwards, delete it.`);
+  for (const path of outcome.afterExit) write(`${path} is in use by this command; it is removed a few seconds after it ends.`);
   const leftForAdmin = plan.admin.some((item) => item.installFolder);
   if (outcome.failed.length || leftForAdmin) {
     write(`Wingman was partly removed; ${leftForAdmin ? "its install folder needs an administrator (see above)" : "the lines above say what is left"}.`);

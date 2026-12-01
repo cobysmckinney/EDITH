@@ -257,7 +257,9 @@ test('a refused desktop runtime is explained with the reason Windows gave and wh
   assert.match(antivirus.message, /Antivirus/);
   let probed = 0;
   const probe = () => { probed++; return null; };
-  assert.match(describeLaunchFailure(exe, Object.assign(new Error('spawn x ENOENT'), { code: 'ENOENT' }), { platform: 'win32', probe }).message, /npm start/);
+  // On Windows the terminal runs on this same runtime (#565), so it is not offered as the way out.
+  assert.doesNotMatch(describeLaunchFailure(exe, Object.assign(new Error('spawn x ENOENT'), { code: 'ENOENT' }), { platform: 'win32', probe }).message, /npm start/);
+  assert.match(describeLaunchFailure(exe, Object.assign(new Error('spawn x ENOENT'), { code: 'ENOENT' }), { platform: 'linux', probe }).message, /npm start/);
   describeLaunchFailure(exe, unknown, { platform: 'linux', probe });
   assert.equal(probed, 0, 'only Windows refusals are probed');
   const passed = describeLaunchFailure(exe, unknown, { platform: 'win32', probe: () => ({ started: true }) });
