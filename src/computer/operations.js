@@ -2,6 +2,7 @@
 // to the provider: they contain variants our host validator cannot enforce.
 import { isRecord } from "../is-record.js";
 import { createOperationCatalog, operation, isPlainRecord, checkLocalFiles, checkWaitCondition, checkWaitTimeout } from "../operation-catalog.js";
+import { isWebUrl } from "../browser/operations.js";
 
 const OBSERVE = new Set(["status", "capability_profile", "find_window_control", "prepare_window_fill", "read_window_table", "list_apps", "list_windows", "get_screen_size", "get_window_state",
   "get_desktop_state", "get_browser_state", "browser_wait_for", "clipboard_read", "zoom", "verify_state", "wait"]);
@@ -171,8 +172,10 @@ function checkOperationRules(operation, args) {
   if (operation === "wait" && args.ms > 10_000) {
     throw new Error("wait is limited to 10,000 ms.");
   }
-  if (operation === "browser_navigate" && !/^(https?:\/\/|about:)/i.test(args.url)) {
-    throw new Error("browser_navigate needs an http, https, or about URL.");
+  // The user's own browser: a web address or the blank page, never other
+  // about: pages (settings, saved passwords, crash pages).
+  if (operation === "browser_navigate" && !isWebUrl(args.url)) {
+    throw new Error("browser_navigate needs an http or https URL, or about:blank.");
   }
   if (operation === "browser_scroll") checkBrowserScroll(args);
   // Cua assigns files to an exact <input type=file> ref through CDP and
