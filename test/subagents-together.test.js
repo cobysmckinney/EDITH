@@ -12,6 +12,8 @@ import { join } from "node:path";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-subagents-together-"));
 const originalCwd = process.cwd();
+// Every action of the task: its own and its subagents' records.
+const allActions = (evidence) => [...evidence.actions, ...(evidence.subrecords ?? []).flatMap((record) => record.actions)];
 const originalEnv = { ...process.env };
 const home = join(fixture, "home");
 const workspace = join(fixture, "workspace");
@@ -323,7 +325,7 @@ for (const toolMode of ["native", "bridge"]) {
     }
     // (Evidence keeps a digest of the arguments, never the entry itself.)
     assert.deepEqual(posted, ["alpha"]);
-    assert.deepEqual(checkpoint.taskEvidence.actions.filter((action) => action.name === "post_entry").map((action) => action.state).sort(),
+    assert.deepEqual(allActions(checkpoint.taskEvidence).filter((action) => action.name === "post_entry").map((action) => action.state).sort(),
       ["outcome_unknown", "submitted"]);
 
     // Wingman starts again and the conversation is resumed from that checkpoint.
@@ -379,7 +381,7 @@ for (const toolMode of ["native", "bridge"]) {
     assert.deepEqual(results.map((result) => result.status), ["complete", "complete"]);
     assert.equal(router_.childRequests().filter((entry) => entry.text.includes("running now in another subagent")).length, 1,
       "the other subagent was told the change is running");
-    const actions = agent.sessionSnapshot().taskEvidence.actions.filter((action) => action.name === "slow_change");
+    const actions = allActions(agent.sessionSnapshot().taskEvidence).filter((action) => action.name === "slow_change");
     assert.deepEqual(actions.map((action) => action.state), ["submitted"], "the refused call left no action in the record");
     assert.deepEqual(outcomes(ui), ["Finished"]);
     assert.deepEqual(errorsShown(ui), []);

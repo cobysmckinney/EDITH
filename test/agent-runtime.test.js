@@ -1298,7 +1298,7 @@ for (const mode of ['native', 'bridge']) {
     assert(!JSON.stringify(evidence).includes('private-record'));
   });
 
-  test(`${mode} full unresolved capacity refuses dispatch with a visible partial outcome`, async () => {
+  test(`${mode} a full task record drops its oldest action and the next one is dispatched`, async () => {
     process.env.TOOL_MODE = mode;
     config(`TOOL_MODE=${mode}\nCONFIRM_TOOLS=0\n`);
     const { createTaskEvidence } = await import('../src/task-evidence.js');
@@ -1314,10 +1314,13 @@ for (const mode of ['native', 'bridge']) {
     const { agent } = await agentWith(api, [custom('next_action', () => { dispatched++; return { ok: true }; }, 'mutating')], ui);
     await agent.submit(`/resume ${saved.id}`);
     await agent.submit(`/continue capacity-${mode} inspect capacity`);
-    assert.equal(dispatched, 0);
-    assert.equal(agent.sessionSnapshot().taskEvidence.actions.length, 100);
-    assert(ui.events.some(event => JSON.stringify(event).includes('Task evidence capacity reached')));
-    assert.deepEqual(ui.events.filter(event => event[0] === 'endRun').at(-1), ['endRun', 'Partial']);
+    assert.equal(dispatched, 1);
+    const evidence = agent.sessionSnapshot().taskEvidence;
+    assert.equal(evidence.taskId, `capacity-${mode}`);
+    assert.equal(evidence.actions.length, 100);
+    assert.equal(evidence.droppedUnresolved, 1);
+    assert(!ui.events.some(event => JSON.stringify(event).includes('Task evidence capacity reached')));
+    assert.deepEqual(ui.events.filter(event => event[0] === 'endRun').at(-1), ['endRun', 'Finished']);
     await agent.quit();
   });
 
@@ -2646,27 +2649,26 @@ test("an update_plan call after an edit still gets the read-back follow-up", asy
   assert.equal(requests, 4);
 });
 
-// #478: a full task record cannot take a plain message forever.
-test("after a task's record fills up, the next plain message starts a new task", async () => {
+// #478: a full task record cannot take a plain message forever. The record
+// rolls, so a full one keeps working on the same task.
+test("a task whose record is full keeps going on the same task", async () => {
   const { createTaskEvidence } = await import("../src/task-evidence.js");
   const { saveSession } = await import("../src/sessions.js");
   const ledger = createTaskEvidence("capacity-next", null, "bounded task");
   for (let i = 0; i < 100; i++) ledger.record("filled", { i }, { ok: true }, "mutating");
   const saved = saveSession({ messages: [{ role: "user", content: "bounded task" }], toolMode: "native", taskEvidence: ledger.snapshot() });
   let dispatched = 0, round = 0;
-  // The /continue round is refused before dispatch; the new task calls once.
-  const api = async () => (++round <= 2 ? calls("next_action") : final());
+  const api = async () => (++round % 2 === 1 ? calls("next_action") : final());
   const ui = mockUi(); ui.endRun = (outcome) => ui.events.push(["endRun", outcome]);
   const { agent } = await agentWith(api, [custom("next_action", () => { dispatched++; return { ok: true }; }, "mutating")], ui);
   await agent.submit(`/resume ${saved.id}`);
   await agent.submit("/continue capacity-next keep going");
-  assert.equal(dispatched, 0);
-  assert.deepEqual(ui.events.filter((event) => event[0] === "endRun").at(-1), ["endRun", "Partial"]);
-  assert.equal(agent.sessionSnapshot().openTask, null);
-  await agent.submit("ok try a completely different job");
   assert.equal(dispatched, 1);
-  assert.notEqual(agent.sessionSnapshot().taskEvidence.taskId, "capacity-next");
+  assert.equal(agent.sessionSnapshot().taskEvidence.taskId, "capacity-next");
   assert.deepEqual(ui.events.filter((event) => event[0] === "endRun").at(-1), ["endRun", "Finished"]);
+  await agent.submit("/continue capacity-next and once more");
+  assert.equal(dispatched, 2);
+  assert.equal(agent.sessionSnapshot().taskEvidence.droppedUnresolved, 2);
   await agent.quit();
 });
 

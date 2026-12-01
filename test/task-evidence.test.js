@@ -15,7 +15,7 @@ test('host outcome distinguishes verified effects, partial submissions, blockers
   assert.equal(taskOutcome({ actions: [action('outcome_unknown')], unresolved: () => [action('outcome_unknown')] }), 'Unknown');
 });
 import assert from 'node:assert/strict';
-import { createTaskEvidence, validTaskEvidence } from '../src/task-evidence.js';
+import { createTaskEvidence, validTaskEvidence, taskReceiptReport } from '../src/task-evidence.js';
 import { canonicalPath, resolveAbsPath } from '../src/paths.js';
 const fileTarget = value => typeof value === 'string' && value.length ? canonicalPath(resolveAbsPath(value)) : null;
 
@@ -194,27 +194,129 @@ test('receipt report exposes only host IDs and states, never targets or private 
   assert(!/private-document|credential|\/tmp\/|[a-f0-9]{64}/.test(report));
 });
 
-test('archive exhaustion refuses the next action without dropping unknown receipts', () => {
+test('the verified archive rolls: the oldest receipts go and the count keeps them', () => {
   const ledger = createTaskEvidence('task-exhaust');
   const unknown = ledger.begin('custom', {});
   for (let i = 0; i < 199; i++) {
-    const action = ledger.record('edit_file', { path: `/tmp/exhaust-${i}` }, { revision: revisionA }, 'mutating');
+    ledger.record('edit_file', { path: `/tmp/exhaust-${i}` }, { revision: revisionA }, 'mutating');
     ledger.record('read_file', { filename: `/tmp/exhaust-${i}` }, { revision: revisionA }, 'read-only');
     ledger.snapshot();
   }
-  assert.throws(() => ledger.begin('custom', {}), /capacity/);
+  const next = ledger.begin('custom', { other: true });
+  assert.equal(next.id, 'task-exhaust:201');
   // Begun and never recorded: running in this process, unknown once restored.
   assert.equal(ledger.runningFor('custom', {}).id, unknown.id);
-  assert.equal(createTaskEvidence('task-exhaust', ledger.snapshot()).unknownFor('custom', {}).id, unknown.id);
-  assert.equal(ledger.snapshot().archived.length, 100);
-  assert.equal(ledger.snapshot().verifiedCount + ledger.actions.filter(a => a.state === 'verified').length, 199);
+  const snapshot = ledger.snapshot();
+  assert.notEqual(validTaskEvidence(snapshot), null);
+  assert.equal(createTaskEvidence('task-exhaust', snapshot).unknownFor('custom', {}).id, unknown.id);
+  // The oldest verified receipts left the archive; the newest are kept.
+  assert.equal(snapshot.archived.length, 100);
+  assert(Number(snapshot.archived[0].id.split(':')[1]) > 2);
+  assert.equal(snapshot.verifiedCount + ledger.actions.filter(a => a.state === 'verified').length, 199);
+  assert.equal(taskOutcome(ledger), 'Unknown');
 });
 
-test('unresolved ledger capacity fails explicitly before another dispatch', () => {
+test('a full record drops its oldest action instead of refusing the next one', () => {
   const ledger = createTaskEvidence('task-full');
-  for (let i = 0; i < 100; i++) ledger.begin('custom', {});
-  assert.throws(() => ledger.begin('custom', {}), /capacity/);
+  for (let i = 0; i < 150; i++) ledger.record('custom', { i }, { ok: true }, 'mutating');
+  assert.equal(ledger.actions.length, 100);
+  assert.equal(ledger.actions[0].id, 'task-full:51');
+  assert.equal(ledger.actions.at(-1).id, 'task-full:150');
+  assert.equal(ledger.droppedUnresolved(), 50);
+  const snapshot = ledger.snapshot();
+  assert.equal(snapshot.droppedUnresolved, 50);
+  const resumed = createTaskEvidence('task-full', structuredClone(snapshot));
+  assert.equal(resumed.droppedUnresolved(), 50);
+  assert.equal(resumed.record('custom', { i: 150 }, { ok: true }, 'mutating').id, 'task-full:151');
+  assert.match(taskReceiptReport(resumed.snapshot()), /51 older unresolved receipts dropped/);
+});
+
+test('a dropped unknown action no longer blocks a repeat, and a task that dropped one is never Verified', () => {
+  const ledger = createTaskEvidence('task-forgot');
+  ledger.record('custom', { only: 1 }, { outcome_unknown: true }, 'mutating');
+  assert(ledger.unknownFor('custom', { only: 1 }));
+  for (let i = 0; i < 100; i++) {
+    ledger.record('edit_file', { path: `/tmp/forgot-${i}` }, { revision: revisionA }, 'mutating');
+    ledger.record('read_file', { filename: `/tmp/forgot-${i}` }, { revision: revisionA }, 'read-only');
+  }
+  // Verified actions are archived first; the unknown one is the oldest left.
+  ledger.snapshot();
+  for (let i = 0; i < 100; i++) ledger.record('edit_file', { path: `/tmp/later-${i}` }, { revision: revisionB }, 'mutating');
+  assert.equal(ledger.unknownFor('custom', { only: 1 }), null);
+  assert.equal(ledger.droppedUnresolved(), 1);
+  for (let i = 0; i < 100; i++) ledger.record('read_file', { filename: `/tmp/later-${i}` }, { revision: revisionB }, 'read-only');
+  assert.equal(ledger.unresolved().length, 0);
+  assert.equal(taskOutcome(ledger), 'Finished');
+});
+
+test('only a record of nothing but running calls is full', () => {
+  const ledger = createTaskEvidence('task-running');
+  for (let i = 0; i < 100; i++) ledger.begin('custom', { i });
+  assert.throws(() => ledger.begin('custom', { i: 100 }), /capacity/);
   assert.equal(ledger.unresolved().length, 100);
+});
+
+test('each subagent run keeps its own rolling record, saved with the task', () => {
+  const ledger = createTaskEvidence('task-family');
+  ledger.record('custom', { root: true }, { ok: true }, 'mutating');
+  const child = ledger.startChild();
+  assert.equal(child.taskId, 'task-family-s1');
+  for (let i = 0; i < 130; i++) child.record('custom', { i }, { ok: true }, 'mutating');
+  // The child's actions fill its own record, never the task's.
+  assert.equal(ledger.actions.length, 1);
+  assert.equal(child.actions.length, 100);
+  assert.equal(child.droppedUnresolved(), 30);
+  assert.equal(ledger.unresolved().length, 101);
+  assert.equal(taskOutcome(ledger), 'Finished');
+  child.close();
+  const snapshot = structuredClone(ledger.snapshot());
+  assert.equal(snapshot.subrecords.length, 1);
+  assert.notEqual(validTaskEvidence(snapshot), null);
+  const resumed = createTaskEvidence('task-family', snapshot);
+  assert.deepEqual(resumed.records().map(record => record.taskId), ['task-family', 'task-family-s1']);
+  assert.equal(resumed.unresolved().length, 101);
+  assert.equal(resumed.startChild().taskId, 'task-family-s2');
+  // Nested or duplicated subagent records are refused whole.
+  assert.equal(validTaskEvidence({ ...snapshot, subrecords: [{ ...snapshot.subrecords[0], subrecords: [] }] }), null);
+  assert.equal(validTaskEvidence({ ...snapshot, subrecords: [snapshot.subrecords[0], snapshot.subrecords[0]] }), null);
+  assert.equal(validTaskEvidence({ ...snapshot, nextChild: 0 }), null);
+});
+
+test('an unknown or running change in one record holds back the same change in the others', () => {
+  const ledger = createTaskEvidence('task-shared');
+  const first = ledger.startChild();
+  const second = ledger.startChild();
+  const running = first.begin('edit_file', { path: '/tmp/shared' });
+  assert.equal(second.runningFor('edit_file', { path: '/tmp/shared' }).id, running.id);
+  assert.equal(ledger.runningFor('edit_file', { path: '/tmp/shared' }).id, running.id);
+  first.record('edit_file', { path: '/tmp/shared' }, { timed_out: true }, 'mutating', running.id);
+  assert.equal(second.unknownFor('edit_file', { path: '/tmp/shared' }).id, running.id);
+  assert.equal(taskOutcome(ledger), 'Unknown');
+  // A look from any record releases the gate; a read in the task verifies a
+  // subagent's change.
+  second.record('read_file', { filename: '/tmp/shared' }, { revision: revisionB }, 'read-only');
+  assert.equal(ledger.unknownFor('edit_file', { path: '/tmp/shared' }), null);
+  const edit = second.record('edit_file', { path: '/tmp/other' }, { revision: revisionA }, 'mutating');
+  ledger.record('read_file', { filename: '/tmp/other' }, { revision: revisionA }, 'read-only');
+  assert.equal(edit.state, 'verified');
+  // /scope on the task reaches a subagent's action.
+  assert.equal(ledger.exclude(running.id), true);
+  assert.equal(taskOutcome(ledger), 'Verified');
+});
+
+test('the task keeps its latest subagent records; older finished ones are counted', () => {
+  const ledger = createTaskEvidence('task-many-children');
+  const live = ledger.startChild();
+  for (let i = 0; i < 25; i++) {
+    const child = ledger.startChild();
+    child.record('custom', { i }, { ok: true }, 'mutating');
+    child.close();
+  }
+  const ids = ledger.records().map(record => record.taskId);
+  assert.equal(ids.length, 21);
+  assert(ids.includes(live.taskId));
+  assert.equal(ledger.droppedUnresolved(), 6);
+  assert.notEqual(validTaskEvidence(ledger.snapshot()), null);
 });
 
 test('Cua receipts and target-bound inspections survive resume without value verification', () => {

@@ -11,6 +11,8 @@ import { join } from "node:path";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-subagents-"));
 const originalCwd = process.cwd();
+// Every action of the task: its own and its subagents' records.
+const allActions = (evidence) => [...evidence.actions, ...(evidence.subrecords ?? []).flatMap((record) => record.actions)];
 const originalEnv = { ...process.env };
 const home = join(fixture, "home");
 const workspace = join(fixture, "workspace");
@@ -230,7 +232,7 @@ test("while a worker's change runs, recovery already records it and the delegati
   await agent.start();
   await agent.submit("Write");
   assert.ok(seenAtDispatch, "a checkpoint was saved before the worker's change ran");
-  const inFlight = seenAtDispatch.taskEvidence.actions.find((action) => action.name === "slow_write");
+  const inFlight = allActions(seenAtDispatch.taskEvidence).find((action) => action.name === "slow_write");
   assert.equal(inFlight?.state, "outcome_unknown");
   const delegation = seenAtDispatch.messages.find((message) => message.role === "tool");
   assert.match(delegation.content, /outcome unknown/);
@@ -260,7 +262,7 @@ test("a worker's read-only rounds save nothing; a round with a change saves befo
   assert.equal(atRound.length, 5);
   assert.equal(atRound[3] - atRound[0], 0, "three read-only rounds saved nothing");
   assert.equal(atRound[4] - atRound[3], 2, "the change is saved before it runs and after");
-  const outcome = saves[atRound[4] - 1].taskEvidence.actions.find((action) => action.name === "fixture_write");
+  const outcome = allActions(saves[atRound[4] - 1].taskEvidence).find((action) => action.name === "fixture_write");
   assert.notEqual(outcome?.state, "outcome_unknown", "the save after the change holds its outcome");
   agent.quit();
 });
