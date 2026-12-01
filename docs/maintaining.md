@@ -38,7 +38,7 @@ The manual is `README.md` and `docs/*.md`. The desktop Help page and the termina
 
 ## Releases
 
-Releases are distributed from https://agent.ascii.computer/content/, one tree for both channels; [site/README.md](../site/README.md) covers the host, the installers and publishing from GitHub Actions.
+Releases are distributed from https://agent.ascii.computer/content/, one tree for both channels. This section covers how a release is built. For the step-by-step deploy (the host, publishing from GitHub Actions or by hand, checking a release, and deploying the site), see [site/README.md](../site/README.md#publishing-a-release).
 
 ### Versions
 
@@ -54,7 +54,7 @@ Move `package.json` and `package-lock.json` together: `npm version --no-git-tag-
 npm run release:ftp [-- --channel stable|beta] [-- --upload ftp://agent.ascii.computer:2121/content/]
 ```
 
-builds `release/ftp/edith/` from the last commit. `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD` set) sends, over FTPS only (`curl --ssl-reqd`), only the files the published manifests do not already list, manifests last. It refuses to sign with a key the app does not trust. Publish at least every 180 days: installed copies refuse an expired manifest.
+builds `release/ftp/edith/` from the last commit (run it on Windows: the manifest's prebuilt dependencies are for the publishing computer's platform). `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD` set) sends, over FTPS only (`curl --ssl-reqd`), only the files the published manifests do not already list, manifests last. It refuses to sign with a key the app does not trust. Publish at least every 180 days: installed copies refuse an expired manifest.
 
 The release tree (`/content/`) is content-addressed and shared by both channels:
 

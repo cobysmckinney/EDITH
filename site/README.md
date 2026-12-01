@@ -11,19 +11,22 @@ host:
 | `/install.mjs` | the part of the installer that verifies and installs | `site/public/` |
 | `/content/` | the release tree the installers and the app update from | `npm run release:ftp` |
 
+Deploying the site and publishing a release are separate steps: see
+[Deploying the site](#deploying-the-site) and
+[Publishing a release](#publishing-a-release).
+
 `/content/` is one content-addressed tree for both channels; its layout, the
 release key and the release script are in
 [docs/maintaining.md](../docs/maintaining.md#releases). The app's default
 update address is `https://agent.ascii.computer/content/`
 (`src/update/updater.js`); `EDITH_UPDATE_URL` still overrides it.
 
-## Deploying
+## The page
 
-Copy `site/public/` to the web root and keep `content/` beside it (it is not
-in the repository; the release script fills it). The site is static: no
-server code, no third-party requests. The page itself is about 10 KB
-compressed (HTML, CSS, script and the logo); the demo frame loads lazily and
-is about 170 KB compressed, most of it the app's own renderer.
+The site is static: no server code, no third-party requests. The page itself
+is about 10 KB compressed (HTML, CSS, script and the logo); the demo frame
+loads lazily and is about 170 KB compressed, most of it the app's own
+renderer.
 
 The page uses the Wingman brand: solid white (black on a dark system), near-
 black (near-white) text, hairline rules and the system UI typeface, with no
@@ -32,13 +35,33 @@ the install command; buttons are solid ink. The colours are the custom
 properties at the top of `styles.css`. The logo is `favicon.svg`, the
 small-size variant of `src/desktop/icons/wingman.svg`.
 
-A Caddy configuration with the headers the pages expect:
+## The host
+
+One Linux host serves the site and the release tree and takes release
+uploads. Its configuration lives on the host, not in this repository. This
+section describes what the repository depends on.
+
+| Part | On the host | Written by |
+| --- | --- | --- |
+| Web server | Caddy, `/etc/caddy/Caddyfile`; HTTPS with a Let's Encrypt certificate Caddy renews | (host setup) |
+| `/` and everything but `/content/` | `/srv/agent`, a copy of `site/public/` | `sudo edith-site-update` only |
+| `/content/` | `/srv/release/content` | the release script over FTPS only (plus the one-time files below) |
+| Upload server | vsftpd on port 2121, passive ports 21000-21010; explicit FTPS only | (host setup) |
+| Upload account | `edith-release`: no shell, chrooted to `/srv/release`, can write only in `content/` | (host setup) |
+
+The public name accepts HTTP(S) and FTPS only (ports 80, 443, 2121 and
+21000-21010) over IPv4. SSH to the host works only from the owner's own
+network or VPN. vsftpd uses Caddy's certificate: a timer
+(`vsftpd-cert-sync`, every 15 minutes) copies it over and restarts vsftpd
+when the certificate or the public address changes, since passive replies
+name the public address.
+
+The web site and the release tree are separate folders, so a site deploy can
+never touch a release and an upload can never touch the site. The Caddyfile:
 
 ```caddyfile
 agent.ascii.computer {
-	root * /srv/agent
 	encode zstd gzip
-	file_server
 
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -57,32 +80,88 @@ agent.ascii.computer {
 	# Show the scripts as text when opened in a browser.
 	@scripts path /install.sh /install.ps1
 	header @scripts Content-Type "text/plain; charset=utf-8"
+
+	handle /content/* {
+		root * /srv/release
+		file_server
+	}
+	handle {
+		root * /srv/agent
+		file_server
+	}
 }
 ```
 
+If you change the headers here, change them on the host too, and the other
+way round.
+
+## Deploying the site
+
+No workflow deploys the site. After a change to `site/public/` (including
+the built demo, `npm run build:site`) is merged to master, deploy it from a
+shell on the host:
+
+```
+sudo edith-site-update            # master
+sudo edith-site-update <ref>      # a branch, tag or commit instead
+```
+
+It fetches the ref from GitHub with a read-only deploy key and copies
+`site/public/` to `/srv/agent` byte for byte. Files the site no longer has
+are deleted. It never touches `/content/`. The deployed commit is in
+`/var/lib/edith-site/deployed-commit`.
+
+The site has to be deployed by hand even when only the installers
+(`install.mjs`, `install.ps1`, `install.sh`) changed. After a release built
+from a commit that changed them, deploy the site from master. The Publish
+workflow warns while the site's installers differ from the released commit.
+
 ## Setting up /content/
 
-`/content/` is a new, separate release tree; the old ftp.ascii.computer/pub/edith
-address is not used or redirected (copies installed from it are reinstalled
-once with the one-line command).
+The host already has these. You need these steps only for a new or rebuilt
+host. The release script never uploads these files. Put them in place over FTPS
+as `edith-release`, or on the host owned by `edith-release`.
 
-1. Put the pinned desktop runtime at `content/electron/electron-v44.4.5-win32-x64.zip`:
+1. The pinned desktop runtime, at `content/electron/electron-v44.4.5-win32-x64.zip`:
    Electron's official archive from https://github.com/electron/electron/releases/tag/v44.4.5,
    158,184,819 bytes, SHA-256 `11c395820a5aaa8ebcc0686b476d0ac98a730274ebfbdc8cf5538a7c2815cb5d`
-   (`src/desktop/electron-runtime.json`). The release script does not upload it.
-2. Publish a release into it: `npm run release:ftp -- --upload <upload address of content/>`
-   (`--upload ftp://agent.ascii.computer:2121/content/`, account
-   `edith-release`; curl uploads over explicit FTPS only, `--ssl-reqd`). It writes `channels/stable.json`,
-   which the installers need: until a channel manifest is published,
-   `install.ps1` and `install.sh` stop with "No Wingman release has been published".
+   (`src/desktop/electron-runtime.json`). When that file pins a new Electron,
+   add the new archive before you publish the release that needs it.
+2. The dictation model, at `content/models/parakeet-unified-en-0.6b-int8/`: the four
+   files named in `src/dictation/parakeet-model.json`, taken from its `source`
+   archive. Check each file's size and SHA-256 against that manifest.
+3. A first stable release (next section). Until `channels/stable.json` exists,
+   `install.ps1` and `install.sh` stop with "No Wingman release has been
+   published".
 
-## Publishing from GitHub Actions
+## Publishing a release
+
+A release is the signed upload of one commit of master to one channel:
+
+- **stable**: what installers and the app get by default. Bump the version
+  first (`npm version --no-git-tag-version <x.y.z>`, committed and merged).
+- **beta**: nightly builds, for copies set to the beta channel
+  (`EDITH_CHANNEL=beta`, or Settings, Updates).
+
+The upload always goes to `ftp://agent.ascii.computer:2121/content/` as
+`edith-release`, and it always comes from `npm run release:ftp`. Never copy files
+into `/srv/release/content` by hand, and never edit a manifest there. The
+script sends only files the server does not have yet, and it sends the
+manifests last, so a client never sees a manifest whose files are missing. A
+manifest that is live stays live: a bad release is fixed with a new one.
+
+The normal way is GitHub Actions (next section). Publish by hand only when
+Actions cannot run.
+
+### Publishing from GitHub Actions
 
 `.github/workflows/publish.yml` runs the release script on a Windows runner,
 after `npm test`, and records each release as a GitHub release:
 
-- **stable**: push a tag `v<version>` matching package.json's version, on
-  master (`git tag v5.3.0 && git push origin v5.3.0`).
+- **stable**: merge the version bump to master, then tag that commit with
+  `v<version>` matching package.json's version and push the tag:
+  `git checkout master && git pull && git tag v6.2.0 && git push origin v6.2.0`.
+  A tag that is not on master, or that does not match the version, fails the run.
 - **beta (nightly)**: every night at 00:00 Pacific it cuts `nightly-YYYYMMDD`
   from master, unless master's commit is already released. Running the
   workflow by hand (`gh workflow run publish.yml`) cuts one now; pushing a
@@ -109,7 +188,54 @@ deployed by hand, is behind.
 Secrets are in the repository's
 `release` environment (deployable from master and `v*`/`nightly-*` tags only):
 `EDITH_RELEASE_KEY_PEM`, `EDITH_FTP_PASSWORD`, and the variable
-`EDITH_FTP_USER`.
+`EDITH_FTP_USER` (`edith-release`). If you change the upload password on the
+host, update `EDITH_FTP_PASSWORD` too. Watch a run with `gh run watch`.
+A run that fails within seconds with no steps run usually means GitHub would
+not start a job (for example, an account billing problem). Fix that, or
+publish by hand.
+
+
+### Publishing by hand
+
+You need:
+
+- a Windows computer (the manifest carries prebuilt dependencies only for
+  the platform it was built on; Windows installs need them, while macOS and
+  Linux installs run `npm ci` anyway), with Node.js 22.13+, git and the
+  system `curl.exe`;
+- the release key at `~/.edith-release/edith-release-key.pem`, or its path in
+  `EDITH_RELEASE_KEY` (see [the release key](../docs/maintaining.md#the-release-key)).
+  The script refuses a key that `src/update/release-key.js` does not list;
+- the upload password (the `EDITH_FTP_PASSWORD` secret of the `release`
+  environment).
+
+Then, in a clean checkout of the commit to release:
+
+```powershell
+git checkout master; git pull; git status        # nothing uncommitted
+npm ci; npm test
+$env:EDITH_FTP_USER = "edith-release"
+$env:EDITH_FTP_PASSWORD = "<upload password>"
+npm run release:ftp -- --channel stable --upload ftp://agent.ascii.computer:2121/content/
+Remove-Item Env:EDITH_FTP_PASSWORD
+```
+
+(`--channel beta` for a beta.) Without `--upload` it only builds and signs
+into `release/ftp/edith/` and lists what it would send, which is a safe
+rehearsal. Then check the release the way the workflow does:
+
+```powershell
+curl.exe -fsS https://agent.ascii.computer/content/channels/stable.json | node -p "JSON.parse(require('fs').readFileSync(0)).commit"
+git rev-parse --short=12 HEAD                    # must match
+node site/public/install.mjs --dir $env:TEMP\edith-verify --channel stable --base https://agent.ascii.computer/content/
+node scripts/verify-install.js --dir $env:TEMP\edith-verify --commit (git rev-parse --short=12 HEAD) --desktop --site https://agent.ascii.computer/
+```
+
+Last, record a stable release with its tag: `git tag v<version>` and
+`git push origin v<version>`. Then the nightly job treats the commit as released.
+When Actions can run, pushing the tag also starts Publish, which publishes
+the same commit again. Installed copies see no new release, and the run
+creates the GitHub release. Deploy the site if the installers changed.
 
 ## The installers
 
