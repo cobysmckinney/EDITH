@@ -12,6 +12,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_DIR } from "./constants.js";
+import { isRecord as record } from "./is-record.js";
 import { atomicWrite } from "./learning/skill-store.js";
 
 export const LISTING_PATH = join(CONFIG_DIR, "index", "session-list.json");
@@ -19,8 +20,6 @@ export const LISTING_PATH = join(CONFIG_DIR, "index", "session-list.json");
 // entries written by another version are then read from the files again.
 // 2: entries hold only the listed fields, not the task state (#525).
 export const LISTING_VERSION = 2;
-
-const record = (value) => value && typeof value === "object" && !Array.isArray(value);
 
 // The stored entries as [file name, { key, metadata }] pairs; none when the
 // file is missing, damaged or from another version. An entry without the id

@@ -6,10 +6,6 @@ export const CONFIG_DIR = join(homedir(), ".edith");
 export const CONFIG_PATH = join(CONFIG_DIR, "config");
 export const SESSION_DIR = join(CONFIG_DIR, "sessions");
 export const AGENTS_FILENAME = "AGENTS.md";
-// The guidance file of the directory Wingman was started from. A chat can work
-// in another folder: code that shows, edits or protects guidance asks
-// workspaceAgentsPath() (src/paths.js) at the time it needs the path.
-export const AGENTS_PATH = join(process.cwd(), AGENTS_FILENAME);
 export const LEGACY_NOTES_PATH = join(CONFIG_DIR, "notes.md");
 export const SKILLS_DIR = join(CONFIG_DIR, "skills");
 export const TOOLS_DIR = join(CONFIG_DIR, "tools");
@@ -58,8 +54,7 @@ export function shellLabel(platform = process.platform) {
 }
 export const SHELL_DESCRIPTION = shellLabel();
 
-// Names for personal skills (also their file names) and for custom tools.
-export const SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+// Names for custom tools.
 export const TOOL_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 // Conversation management. MAX_CONTEXT_CHARS is an approximate request budget
@@ -103,8 +98,9 @@ export const MAX_PARALLEL_TOOLS = 8;
 export const DEFAULT_SEARCH_TIMEOUT_MS = 30_000;
 export const MAX_AGENTS_FILES = 8;
 export const MAX_AGENTS_TOTAL_CHARS = 96_000;
-
-export const SESSION_EXTENSION = ".json";
+// A saved session's id (also its file name without .json). Memories name
+// the conversation they were learned in with it.
+export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
 export const MAX_SESSION_BYTES = 8_000_000;
 export const MAX_SESSION_MESSAGES = 5_000;
 export const SESSION_TITLE_CHARS = 60;
