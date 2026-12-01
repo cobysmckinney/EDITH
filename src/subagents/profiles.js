@@ -188,6 +188,11 @@ export function delegateTaskDefinition(profiles = BUILT_IN_SUBAGENTS) {
     // Delegating changes nothing by itself: each call the subagent makes is
     // approved on its own. An explicit deny rule still blocks delegation.
     approval: "never",
+    // No further delegation from a subagent.
+    subagents: false,
+    // A container for the subagent's own calls, which record their own
+    // effects: never an action in the task record itself.
+    evidence: false,
     function: {
       name: "delegate_task",
       description:

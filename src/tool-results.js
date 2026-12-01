@@ -138,10 +138,15 @@ export function boundToolResult(result, limit = MAX_TOOL_RESULT_CHARS) {
   };
 }
 
+// JSON with every object's keys sorted, so equal values give equal text.
+export function canonicalJson(value) {
+  const canonical = (item) => Array.isArray(item) ? item.map(canonical)
+    : item && typeof item === "object" ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, canonical(item[key])])) : item;
+  return JSON.stringify(canonical(value));
+}
+
 export function toolOperationKey(tool) {
-  const canonical = (value) => Array.isArray(value) ? value.map(canonical)
-    : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])) : value;
-  return `${tool.name}:${JSON.stringify(canonical(tool.args))}`;
+  return `${tool.name}:${canonicalJson(tool.args)}`;
 }
 
 export function toolResultFingerprint(result) {

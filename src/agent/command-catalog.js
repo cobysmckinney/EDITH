@@ -192,12 +192,16 @@ export const COMMANDS = [
     "Ctrl+D on an empty prompt quits too." },
 ];
 
-// Picker/menu entries in display order. Commands without a description
-// are documented in /help but not offered in the picker.
-export const COMMAND_DETAILS = COMMANDS.flatMap((entry) => [
+// A command's picker entries: itself (when it has a description) and its
+// subcommands.
+const commandDetails = (entry) => [
   ...(entry.description ? [{ command: entry.name, description: entry.description, usage: entry.usage ?? "" }] : []),
   ...(entry.picker ?? []).map(({ command, description, usage = "" }) => ({ command, description, usage })),
-]);
+];
+
+// Picker/menu entries in display order. Commands without a description
+// are documented in /help but not offered in the picker.
+export const COMMAND_DETAILS = COMMANDS.flatMap(commandDetails);
 
 // The desktop's command menu: every entry, everyday commands first (the rest
 // keep catalog order), each subcommand right after its command. Commands the
@@ -209,10 +213,7 @@ const desktopRank = (entry) => { const rank = DESKTOP_FIRST.indexOf(entry.name);
 export const DESKTOP_COMMAND_DETAILS = COMMANDS
   .map((entry, index) => ({ entry, index }))
   .sort((a, b) => desktopRank(a.entry) - desktopRank(b.entry) || a.index - b.index)
-  .flatMap(({ entry }) => [
-    ...(entry.description ? [{ command: entry.name, description: entry.description, usage: entry.usage ?? "" }] : []),
-    ...(entry.picker ?? []).map(({ command, description, usage = "" }) => ({ command, description, usage })),
-  ].map((detail) => (entry.desktop === false ? { ...detail, desktop: false } : detail)));
+  .flatMap(({ entry }) => commandDetails(entry).map((detail) => (entry.desktop === false ? { ...detail, desktop: false } : detail)));
 
 function helpEntry(entry) {
   const heading = entry.helpUsage ?? (entry.usage ? `${entry.name} ${entry.usage}` : entry.name);

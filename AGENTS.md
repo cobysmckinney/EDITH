@@ -130,9 +130,9 @@ the release file names. Everything people read says Wingman.
   The chat's turn is the root frame (src/agent/root-frame.js); subagents
   (delegate_task, src/agent/subagents.js, profiles in src/subagents/) are
   child frames of the same engine. Add behavior as frame policy; never a
-  second agent loop. Agent modules share functions through `ctx`; list each
-  in src/agent/agent-contract.js (createAgent refuses to start without one)
-  and call them without `?.`.
+  second agent loop. Agent modules share functions through `ctx`: a
+  module's install returns the ones it shares, and only those
+  (src/agent/agent-contract.js puts them on ctx); call them without `?.`.
   `ask_user` (src/agent/ask-user.js) asks within the turn through the chat's
   prompt queue; subagents never get it, and unattended runs get "not
   answered" at once, never a wait. Time waiting on the user does not count

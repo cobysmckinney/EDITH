@@ -157,6 +157,9 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     // A /learn save says whether it adds a skill or replaces one.
     approvalDetail: (args, context) => (context?.learningSource
       ? { approval_text: sourceSkillApprovalText(args, { source: context.learningSource }) } : null),
+    subagents: false,
+    // Exclusive skill installation checks itself: not a task-record action.
+    evidence: false,
     function: {
       name: "save_skill",
       // Sent with every request: keep it no longer than it is.

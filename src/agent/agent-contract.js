@@ -3,19 +3,21 @@
 //
 // ctx starts as createAgentContext (src/agent/agent-state.js): the agent's
 // mutable state, its long-lived services and a few core helpers. Each module
-// in src/agent/ then installs the functions it shares with the others onto
-// it. AGENT_CONTRACT names those functions by the module that provides them.
-// createAgent checks it before the agent is used, so a module that is not
-// installed, or a function renamed on one side only, stops Wingman at startup
-// instead of silently switching off what it does (approval modes, the quota
-// pause, the learning loop, ...). Callers therefore call these functions
-// directly, never with optional chaining; `?.` is kept for optional UI
-// methods and for state that may be absent.
+// in src/agent/ then returns, from its install function, the functions it
+// shares with the others; installAgentModules puts them on ctx and refuses a
+// module that shares nothing or a name ctx already has. A module keeps every
+// other function to itself. test/agent-contract.test.js checks that every
+// ctx.<name>(...) call in the agent modules names a function some module
+// shares, so a function renamed on one side only fails the tests instead of
+// silently switching off what it does (approval modes, the quota pause, the
+// learning loop, ...). Callers therefore call these functions directly,
+// never with optional chaining; `?.` is kept for optional UI methods and
+// for state that may be absent.
 //
 // Install order: a module reads only agent-state's services and helpers
 // while it installs; it reaches the other modules' functions through ctx
 // when it runs. So the order of installation is not significant, and a
-// module may call any function listed here.
+// module may call any function another module shares.
 
 /**
  * The agent context shared by the modules in src/agent/.
@@ -31,57 +33,33 @@
  * @property {object|null} selection  this chat's own { providerId, model }, or null
  * @property {object} featureStates   this chat's feature-module state (src/features/)
  * The rest of the state is listed, with comments, in initialState
- * (src/agent/agent-state.js). Every name in AGENT_CONTRACT is a function on
- * an AgentContext.
+ * (src/agent/agent-state.js); the functions are those the modules share
+ * (installAgentModules).
  */
 
-// Function names by providing module (src/agent/<module>.js; "agent-state"
-// is createAgentContext). createAgent adds unregisterComputerUser itself,
-// after this check.
-export const AGENT_CONTRACT = Object.freeze({
-  "agent-state": ["callApi", "getModels", "publishUsage", "promptSerially", "confirmSerially", "isCurrent", "checkCurrent", "isHeadless", "display", "followUp"],
-  directory: ["inWorkspace", "setDirectory", "restoreDirectory", "takeDirectoryNote"],
-  recovery: ["persistConversation", "updateConversation", "noteConversationSaved", "reopenSessionId", "releaseCheckpoint", "sessionState",
-    "restoreTaskState", "checkpoint", "checkpointAsync", "checkpointTools"],
-  "host-posts": ["postMessage"],
-  settings: ["refreshExtensions", "refreshSubagents", "refreshGuidance", "refreshLimits", "newConfigWarnings", "settingsChanged", "updateConfigValue", "updateEndpoint", "endpointNeedsKey",
-    "editAgents", "setToolMode", "selectModel", "useProvider", "useChatModel", "currentModel", "syncSettings", "selectedProvider"],
-  "tool-groups": ["rootToolset", "getActiveToolGroups", "setToolGroups", "activateToolGroups", "requestTools", "loadToolsHandler", "autoActivateToolGroups"],
-  "tool-dispatch": ["checkTurn", "dispatchTool", "runToolCalls", "dispatchBatch", "recordToolOutcome", "detectRepetition", "withRepeatNote",
-    "queueObservationImage", "trackVerification"],
-  "learning-hook": ["requestFinished", "recordToolCall", "learningCallModel", "learningEvent"],
-  "context-budget": ["readRequestTunables", "contextEndpoints", "applyContextBudget", "refreshContextBudget"],
-  "request-builder": ["buildTurnRequest", "rootRequestContext", "compactRootHistory", "applyCompaction", "summarizeForCompaction"],
-  "turn-loop": ["apiOptions", "runRounds", "answerInvalidNativeCalls", "requestReply", "retryAfterProtocolError"],
-  "root-frame": ["createRootTurn", "runTurn", "refreshTurnContext", "needsVerificationFollowUp", "applyPendingUpdate", "toolRoundLimitError",
-    "reportFinalReply", "clarifyLocalAccess"],
-  "context-report": ["recordContextRequest", "recordPromptTokens", "noteCompaction", "contextReport", "contextCommand"],
-  subagents: ["runSubagent", "createChildTurn"],
-  "quota-pause": ["pauseForQuota", "cancelPendingResume", "pauseNotice"],
-  modes: ["stopForegroundUpdates", "currentMode", "confirmTools", "setApprovalMode", "admitInMode", "proposePlan", "modeDefinitions", "publishMeta", "modeNote"],
-  "ask-user": ["askUser"],
-  continuation: ["continuableTaskId", "noteTaskOutcome", "closeOpenTask", "restoreOpenTask", "publishContinuation"],
-  "command-handlers": ["sessionCommand", "schedulerRunnerText", "scheduleListText", "scheduleCommand", "usageCommand", "configCommand", "debugCommand", "agentsCommand",
-    "settingsCommand", "toolsStatusText", "listModels", "testTools", "authorSkillCommand", "learningSource", "learnCommand", "attachCommand"],
-  request: ["refuseWhenBusy", "startRequest"],
-  "side-question": ["btwCommand", "cancelSideQuestion"],
-  commands: ["submit"],
-  lifecycle: ["quit", "settleBackground", "newConversation", "cancel", "start"],
-});
-
-export const REQUIRED_CTX_FUNCTIONS = Object.freeze(Object.values(AGENT_CONTRACT).flat());
-
-// The contract's functions this context lacks, in contract order.
-export function missingContextFunctions(ctx) {
-  return REQUIRED_CTX_FUNCTIONS.filter((name) => typeof ctx?.[name] !== "function");
+// Installs each module ({ name, install }) in order and puts the functions
+// its install returns onto ctx. Returns the contract that resulted: the
+// function names by providing module, "agent-state" first. Throws, naming
+// the module, when one shares nothing, shares something that is not a
+// function, or shares a name ctx already has (two modules, or a module and
+// agent-state, would otherwise silently replace one another).
+export function installAgentModules(ctx, modules) {
+  const contract = { "agent-state": contextFunctionNames(ctx) };
+  for (const { name, install } of modules) {
+    const shared = install(ctx);
+    const names = Object.keys(shared ?? {});
+    if (!names.length) throw new Error(`The Wingman agent module ${name} shares no functions (src/agent/agent-contract.js).`);
+    const invalid = names.filter((key) => typeof shared[key] !== "function");
+    if (invalid.length) throw new Error(`The Wingman agent module ${name} shares ${invalid.join(", ")}, which are not functions.`);
+    const taken = names.filter((key) => key in ctx);
+    if (taken.length) throw new Error(`The Wingman agent module ${name} shares ${taken.join(", ")}, which ctx already has.`);
+    Object.assign(ctx, shared);
+    contract[name] = Object.freeze(names);
+  }
+  return Object.freeze(contract);
 }
 
-// Throws, naming every missing function, unless ctx is complete.
-export function assertAgentContract(ctx) {
-  const missing = missingContextFunctions(ctx);
-  if (missing.length) {
-    throw new Error(`The Wingman agent is incomplete: ctx is missing ${missing.join(", ")}. ` +
-      "Install the module that provides each (src/agent/agent-contract.js).");
-  }
-  return ctx;
+// The names of the functions ctx holds, sorted.
+export function contextFunctionNames(ctx) {
+  return Object.keys(ctx).filter((key) => typeof ctx[key] === "function").sort();
 }

@@ -132,4 +132,9 @@ export default {
   settle: (state) => state?.idle?.(),
   onRequestFinished: (event, { state }) => state?.onRequestFinished?.(event),
   turnNotes,
+  actions: {
+    // The curator on demand (/skills curate): a function that runs one pass
+    // (event) => Promise<{ text }>, or null when this chat has no learner.
+    skillCurator: (state) => (typeof state?.curateNow === "function" ? (event) => state.curateNow(event) : null),
+  },
 };

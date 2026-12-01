@@ -271,5 +271,5 @@ export function installTurnLoop(ctx) {
     return true;
   }
 
-  Object.assign(ctx, { apiOptions, runRounds, answerInvalidNativeCalls, requestReply, retryAfterProtocolError });
+  return { apiOptions, runRounds };
 }
