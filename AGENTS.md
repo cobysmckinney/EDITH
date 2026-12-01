@@ -38,6 +38,10 @@ the release file names. Everything people read says Wingman.
   src/browser/page-dialogs.js). Input goes through the tab's DevTools
   connection so it never takes the keyboard from the user; every operation is
   validated before dispatch and its result says where the page ended up.
+  Bookmarks (src/browser/bookmarks.js, ~/.edith/bookmarks.json) are one list
+  for the user's star in the panel and the browser tool: addresses without
+  credentials, titles and notes, never page content, kept apart from the
+  profile. Show a bookmark's host beside its title.
   A site that asks for a client certificate (a smart card such as a CAC, or
   one in the operating system's store; src/browser/client-certificates.js)
   waits for the user to choose it in the Browser panel. Never choose one for

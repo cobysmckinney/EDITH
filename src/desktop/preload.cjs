@@ -33,11 +33,12 @@ const TAB_ID = /^t[1-9][0-9]{0,5}$/;
 const callTab = (channel, tabId, ...args) => (typeof tabId === 'string' && TAB_ID.test(tabId)
   ? invoke(channel, tabId, ...args) : Promise.reject(new Error('Invalid tab.')));
 const validAddress = text => typeof text === 'string' && text.length <= 4096;
+const validBookmark = id => typeof id === 'string' && /^b[1-9][0-9]{0,8}$/.test(id);
 const BOUNDS_KEYS = ['x', 'y', 'width', 'height'];
 const validBounds = bounds => bounds === null || (bounds && typeof bounds === 'object'
   && BOUNDS_KEYS.every(key => Number.isSafeInteger(bounds[key]) && bounds[key] >= 0 && bounds[key] <= 20000));
 const browser = Object.freeze({
-  // { tabs: [{ id, title, url, loading, canGoBack, canGoForward, agent, crashed, dialog, certificate, handoff }], activeTabId, downloads }
+  // { tabs: [{ id, title, url, loading, canGoBack, canGoForward, agent, crashed, bookmark, dialog, certificate, handoff }], activeTabId, downloads }
   state: () => invoke('browser:state'),
   // A new tab; an empty address opens a blank one. Resolves the tab id.
   open: (address = '') => (validAddress(address) ? invoke('browser:open', address) : Promise.reject(new Error('Invalid address.'))),
@@ -71,6 +72,15 @@ const browser = Object.freeze({
   // Signs out of every site: clears the browser's cookies, site data and cache.
   clearData: () => invoke('browser:clear-data'),
   showDownload: id => (typeof id === 'string' && /^d[1-9][0-9]{0,8}$/.test(id) ? invoke('browser:show-download', id) : Promise.reject(new Error('Invalid download.'))),
+  // Bookmarks: pages saved for later, by the user or by Wingman, newest first:
+  // [{ id, url, title, note, by: 'user'|'agent' }].
+  bookmarks: () => invoke('browser:bookmarks'),
+  // Saves the page a tab shows. Resolves the bookmark.
+  addBookmark: tabId => callTab('browser:bookmark-add', tabId),
+  // Resolves false when that bookmark is no longer saved.
+  removeBookmark: id => (validBookmark(id) ? invoke('browser:bookmark-remove', id) : Promise.reject(new Error('Invalid bookmark.'))),
+  // Opens a bookmark in the tab on display when that is blank, else in a new tab. Resolves the tab id.
+  openBookmark: id => (validBookmark(id) ? invoke('browser:bookmark-open', id) : Promise.reject(new Error('Invalid bookmark.'))),
 });
 
 // Artifacts: the documents a chat created, for the Artifacts panel. One is

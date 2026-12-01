@@ -113,6 +113,20 @@ test("a deny rule blocks a tool even in autonomous mode, and 'always' saves a na
   second.quit();
 });
 
+test("a tool with several operations can say which of them never ask", async () => {
+  config("CONFIRM_TOOLS=1\n");
+  const ran = [];
+  const shelf = custom("shelf", (args) => { ran.push(args.operation); return { ok: true }; });
+  // Putting something on the shelf is the tool's own note; a faulty rule asks.
+  shelf.definition.approval = (args) => { if (args.operation === "broken") throw new Error("no rule"); return args.operation === "add" ? "never" : undefined; };
+  const flow = scripted(callsWith(["shelf", { operation: "add" }]), callsWith(["shelf", { operation: "clear" }]), callsWith(["shelf", { operation: "broken" }]), final());
+  const { agent, ui } = await agentWith(flow.api, [shelf]);
+  await agent.submit("tidy the shelf");
+  assert.deepEqual(ran, ["add", "clear", "broken"]);
+  assert.equal(ui.events.filter((event) => event[0] === "approval").length, 2, "add ran unasked; the other two asked");
+  agent.quit();
+});
+
 test("update_plan shows a checklist, repeats it in turn context, and persists with saved sessions", async () => {
   const ui = mockUi();
   const plans = [];

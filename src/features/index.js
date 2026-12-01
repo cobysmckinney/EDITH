@@ -16,7 +16,9 @@
 //                elevated: true       the approval prompt says it runs as Administrator.
 //                approval: "always"   every call asks (no Always allow); only a deny
 //                                     rule wins. "never": allowed unless a rule or a
-//                                     risk finding says otherwise.
+//                                     risk finding says otherwise. Or (args) => one
+//                                     of those or nothing, for a tool whose operations
+//                                     differ (the browser's bookmark never asks).
 //                approvalDetail(args, context) → { approval_text, risk? } | null: the
 //                                     text an approval shows for this call (the change
 //                                     record behind an id); null keeps the usual text.

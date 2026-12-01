@@ -40,6 +40,8 @@ const paths = {
   external: <><path d="M14 4h6v6M20 4l-9 9" /><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></>,
   copy: <><rect x="8.5" y="8" width="10.5" height="12" rx="2" /><path d="M5 15.5V6a2 2 0 0 1 2-2h8" /></>,
   help: <><circle cx="12" cy="12" r="8" /><path d="M9.6 9.6a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.4M12 16.6h.01" /></>,
+  star: <path d="m12 4.5 2.3 4.8 5.2.7-3.8 3.7.9 5.3-4.6-2.5L7.4 19l.9-5.3L4.5 10l5.2-.7L12 4.5Z" />,
+  bookmarks: <><path d="M9 7.5h9V20l-4.5-3L9 20V7.5Z" /><path d="M6 16V4h9" /></>,
   pin: <><path d="M9 4h6l-1 6 3 3H7l3-3-1-6Z" /><path d="M12 13v7" /></>,
 };
 

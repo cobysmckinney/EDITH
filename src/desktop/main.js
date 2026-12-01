@@ -673,6 +673,16 @@ function installBrowserHandlers() {
     if (typeof id !== 'string' || !/^d[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid download.');
     return browser.user.showDownload(id);
   });
+  // Bookmarks: pages saved for later, by the user here or by Wingman. One is
+  // named by its id; the address to open comes from the saved list.
+  const bookmark = id => {
+    if (typeof id !== 'string' || !/^b[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid bookmark.');
+    return id;
+  };
+  handle('browser:bookmarks', () => browser.user.bookmarks());
+  handle('browser:bookmark-add', id => browser.user.addBookmark(tab(id)));
+  handle('browser:bookmark-remove', id => browser.user.removeBookmark(bookmark(id)));
+  handle('browser:bookmark-open', id => browser.user.openBookmark(bookmark(id)));
 }
 
 // Memory, schedule, skills, permissions, folders and diagnostics: shared

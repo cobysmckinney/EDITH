@@ -269,12 +269,17 @@ and cannot call any of this.
 | `handoff(tabId, done)` | boolean | Hands back a tab Wingman handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
 | `clearData()` | `true` | Clears the browser's cookies, site data and cache, then reloads the tabs. |
 | `showDownload(downloadId)` | `true` | Shows a finished download in its folder. The renderer never sees or sends a path. |
+| `bookmarks()` | `Bookmark[]` | The pages saved for later (`src/browser/bookmarks.js`, `~/.edith/bookmarks.json`), newest first, at most 500. Same payload as the `browser-bookmarks` event. |
+| `addBookmark(tabId)` | `Bookmark` | Saves the page the tab shows (its address without any user name or password, and its title). Rejects for a blank tab. Saving a saved page again keeps its bookmark. |
+| `removeBookmark(bookmarkId)` | boolean | `false` when that bookmark is no longer saved. |
+| `openBookmark(bookmarkId)` | tab id | Opens the bookmark's address, in the shown tab while that is a blank tab of the user's, else in a new tab. The address comes from the saved list, not from the renderer. |
 
 ```
 BrowserView = { tabs: Tab[], activeTabId, downloads: [{ id, name, state, received, total }] }
 Tab = { id, title, url, loading, canGoBack, canGoForward,
         agent,      // Wingman acted in this tab moments ago
         crashed,
+        bookmark,   // the id of this page's bookmark, or null when it is not saved
         dialog,     // { type: 'alert'|'confirm'|'prompt', message, default_text? } waiting for an answer, or null
         certificate, // a site waiting for the user's client certificate, or null:
                     // { id, site, choices: [{ name, issuer, serial, expires, expired, uses: string[] }] }
@@ -282,6 +287,8 @@ Tab = { id, title, url, loading, canGoBack, canGoForward,
                     // reason is model text (at most 200 characters): render it as text.
                     // waiting: Wingman holds its work (show with wait) until handoff() or
                     // 10 minutes; otherwise it is a notice that goes when Wingman acts there.
+Bookmark = { id, url, title, note,   // note: one line on why it was saved, or ''
+             by }                    // who saved it: 'user' (the panel) or 'agent' (the browser tool)
 ```
 
 Tabs a scheduled or bot run opened (`src/browser/run-channel.js`) are listed
@@ -289,9 +296,17 @@ here like any other, opened without raising the panel and closed when the run
 ends. The chats' browser tool does not see them, and the run sees only them.
 
 Tab ids match `/^t[1-9][0-9]{0,5}$/`, download ids `/^d[1-9][0-9]{0,8}$/`,
-certificate request ids `/^c[1-9][0-9]{0,8}$/`; all are checked in the preload
+certificate request ids `/^c[1-9][0-9]{0,8}$/`, bookmark ids
+`/^b[1-9][0-9]{0,8}$/`; all are checked in the preload
 and again in main. Titles, addresses, dialog messages and certificate names
-come from web pages or certificates: render them as plain text.
+come from web pages or certificates, and a bookmark's title and note from a
+page or the model: render them as plain text, and show a bookmark's host
+beside its title (the title alone does not say where it leads).
+
+Bookmarks are one list for the user and Wingman: the browser tool's
+`bookmark`, `bookmarks` and `remove_bookmark` operations read and write the
+same file. They are apart from the browser's profile, so `clearData()` leaves
+them.
 
 A site that asks for a client certificate (`src/browser/client-certificates.js`)
 waits until the user picks one of `choices` (at most 50, from the operating
@@ -302,7 +317,9 @@ that site until Wingman restarts. The request disappears when the tab loads
 something else, stops or closes.
 
 Global events: `browser-state` `{ view }` whenever tabs, loading, titles,
-dialogs, certificate requests or downloads change; `browser-show` `{ tab, requested }` when Wingman
+dialogs, certificate requests or downloads change; `browser-bookmarks`
+`{ bookmarks }` (a `Bookmark[]`) when the user or Wingman saved or removed
+one; `browser-show` `{ tab, requested }` when Wingman
 opened a page (`requested: false`; open the panel unless the user closed it)
 or asks the user to look at a tab (`requested: true`; always open it);
 `browser-focus-address` when Ctrl+L was pressed in a page; `app-shortcut`

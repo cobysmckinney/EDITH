@@ -421,7 +421,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     dataExport: refuse, dataImportPreview: refuse,
     subagents: { view: value(() => data.subagents) },
     // Wingman's browser is part of the desktop app: the demo's panel stays empty.
-    browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), setBounds: value(() => true), focus: value(() => true) },
+    browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), bookmarks: value(() => []), setBounds: value(() => true), focus: value(() => true) },
     // Artifacts are shown in a page of the desktop app: the demo has none.
     artifacts: { list: value(() => []), setBounds: value(() => true), clear: value(() => true), focus: value(() => true) },
     openExternal: guarded(url => { openLink?.(url); return true; }),

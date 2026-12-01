@@ -83,7 +83,7 @@ node src/main.js export <folder> [--with-keys]
 node src/main.js import <folder> [--replace]
 ```
 
-(also Settings, Storage and updates, Move to another computer). `export` writes a new or empty folder: `edith-export.json` (Wingman version, date, what it holds) and `edith-data/` with your memories, skills with their history and versions, custom tools, subagents, scripts, saved and recovered conversations, `schedule.json` and bot notebooks with their run reports, permission rules, usage totals, the host inventory, and config and `providers.json` with every API key removed. `--with-keys` keeps the keys, in plain text: keep the folder private.
+(also Settings, Storage and updates, Move to another computer). `export` writes a new or empty folder: `edith-export.json` (Wingman version, date, what it holds) and `edith-data/` with your memories, skills with their history and versions, custom tools, subagents, scripts, saved and recovered conversations, `schedule.json` and bot notebooks with their run reports, permission rules, usage totals, the host inventory, browser bookmarks, and config and `providers.json` with every API key removed. `--with-keys` keeps the keys, in plain text: keep the folder private.
 
 It never copies the Microsoft 365 sign-in (`graph/`, encrypted for one Windows account), the browser profile with its cookies and site data, host credentials, `connections.json` (never read), logs, debug packs, the search index, downloads, attachments, the dictation model, health baselines, change records, locks or background records. There is no archive format: copy the folder however you like.
 
