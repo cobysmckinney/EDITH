@@ -109,6 +109,9 @@ run_tests() {
 upload() {
   local channel=$1
   step "Build, sign and upload to $channel"
+  # An older release script ignores --platform and would build this computer's
+  # (Linux) dependencies only, leaving Windows installs without prebuilt ones.
+  grep -q -- '"--platform"' "$CHECKOUT/scripts/release-ftp.js" || fail "this commit's scripts/release-ftp.js has no --platform; publish a commit that has it."
   (cd "$CHECKOUT" && EDITH_RELEASE_KEY=$(secret release-key.pem) EDITH_FTP_USER=$FTP_USER \
     EDITH_FTP_PASSWORD=$(cat "$(secret ftp-password)") EDITH_UPDATE_URL=$CONTENT_URL \
     node scripts/release-ftp.js --channel "$channel" --platform "$PLATFORMS" --upload "$UPLOAD_URL")
@@ -226,8 +229,11 @@ check() {
 }
 
 status() {
+  local channel version
   for channel in stable beta; do
-    printf '%-7s %s %s (released %s)\n' "$channel" "$(live_field "$channel" version)" "$(live_field "$channel" commit)" "$(live_field "$channel" releasedAt)"
+    version=$(live_field "$channel" version)
+    if [ -n "$version" ]; then printf '%-7s %s %s (released %s)\n' "$channel" "$version" "$(live_field "$channel" commit)" "$(live_field "$channel" releasedAt)"
+    else printf '%-7s not published\n' "$channel"; fi
   done
   if [ -s "$HISTORY" ]; then printf '\nLast runs:\n'; tail -n 10 "$HISTORY"; fi
   printf '\nNightly timer: '; systemctl list-timers wingman-release-nightly.timer --no-pager --no-legend 2>/dev/null | awk '{print $1, $2, $3}' || true
