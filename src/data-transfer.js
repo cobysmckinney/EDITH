@@ -1,5 +1,5 @@
 // Moving Wingman's data to another computer: node src/main.js export <folder>
-// and import <folder> (also Settings, Storage and updates).
+// and import <folder> (also Settings, System).
 //
 // The export is a plain folder (no archive format): edith-export.json, which
 // says what it holds, and edith-data/ with a fixed allowlist of ~/.edith
@@ -283,7 +283,7 @@ export function runTransfer(mode, args = [], options = {}) {
   }
 }
 
-// Settings, Storage and updates. The folders come from dialogs in the main
+// Settings, System. The folders come from dialogs in the main
 // process; these return plain views.
 
 // Exports into a new folder inside parent ("Wingman export 2026-11-27").

@@ -18,9 +18,10 @@ import { filterBots, botStatus } from "../src/desktop/renderer/bots-view.js";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 test("a Settings pointer names a tab by its id", () => {
-  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "models", "subagents", "connections", "web", "permissions", "system"]);
+  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "models", "subagents", "connections", "web", "permissions", "system", "updates"]);
   assert.equal(settingsPointer("models"), "Settings, Models");
-  assert.equal(settingsPointer("system"), "Settings, Storage and updates");
+  assert.equal(settingsPointer("system"), "Settings, System");
+  assert.equal(settingsPointer("updates"), "Settings, Updates");
   assert.throws(() => settingsPointer("providers"), /Unknown Settings tab/);
   // The panel shows the same list.
   const panel = readFileSync(join(root, "src/desktop/renderer/SettingsPanel.jsx"), "utf8");
@@ -53,7 +54,7 @@ function sources(folder) {
 
 test("no user-facing text names a Settings tab that does not exist", () => {
   const labels = SETTINGS_TABS.map(([, label]) => label);
-  const stale = /Settings, (Providers|Model providers|Context and cost|Scheduling|Scheduled tasks|Dictation|Updates)\b/;
+  const stale = /Settings, (Providers|Model providers|Context and cost|Scheduling|Scheduled tasks|Dictation|Storage and updates)\b/;
   const found = [];
   for (const file of sources(join(root, "src"))) {
     readFileSync(file, "utf8").split(/\r?\n/).forEach((line, index) => {

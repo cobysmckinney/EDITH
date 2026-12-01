@@ -1379,25 +1379,27 @@ try {
   assert.equal(await js("window.edith.connections.refresh().then(view => view.microsoft.signedIn)"), false);
   assert.equal(await js("window.edith.connections.signOut().then(view => view.microsoft.phase)"), 'idle');
   await shot('settings-connections');
-  // Updates: the installed release shows; this source checkout updates with git.
+  // System: storage, moving data and custom tools; updates are no longer here.
   await js("document.getElementById('settings-tab-system').click()");
-  await until("!!document.querySelector('#settings-updates') && document.querySelector('#settings-updates p')?.textContent.includes('Running: Wingman')");
-  await js("document.getElementById('settings-updates').scrollIntoView()");
+  await until("!!document.querySelector('#settings-storage') && !document.querySelector('#settings-updates')");
+  // Updates: its own tab; the installed release shows; this source checkout updates with git.
+  await js("document.getElementById('settings-tab-updates').click()");
+  await until("!!document.querySelector('#settings-updates') && document.querySelector('#settings-updates .update-hero-running')?.textContent.includes('Running: Wingman')");
   assert.equal(await js("window.edith.updates.status().then(view => JSON.stringify(view).includes('sha256'))"), false);
   // Checking ends in an offer, "Up to date" or an error (offline, or no
   // release published yet); this checkout never offers to install.
   await js("[...document.querySelectorAll('#settings-updates button')].find(button => button.textContent.includes('Check now')).click()");
-  await until("!!document.querySelector('#settings-updates .update-available, #settings-updates .update-blocked, #settings-updates .tag-sage, #settings-updates .form-error')", 1600);
+  await until("['ready', 'blocked', 'current', 'error'].includes(document.querySelector('#settings-updates')?.dataset.state)", 1600);
   assert.equal(await js("!!document.querySelector('#settings-updates .primary-button')"), false);
   await shot('settings-updates');
   // The tour can be taken again from Settings; Escape skips it.
-  await js("document.querySelector('#settings-updates .tour-replay').click()");
+  await js("document.querySelector('#settings-tour .tour-replay').click()");
   await until("document.querySelector('.tour-card')?.dataset.step === 'welcome' && !!document.getElementById('conversation')");
   await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
   await until("!document.querySelector('.tour-layer')");
   await js("document.getElementById('settings').click()");
-  await until("!!document.querySelector('#settings-updates .tour-news')");
-  await js("document.querySelector('#settings-updates .tour-news').click()");
+  await until("!!document.querySelector('#settings-tour .tour-news')");
+  await js("document.querySelector('#settings-tour .tour-news').click()");
   await until("document.querySelector('.tour-card')?.dataset.step === 'news' && document.querySelectorAll('.tour-list li').length > 0");
   await shot('tour-news');
   await js("document.querySelector('.tour-skip').click()");

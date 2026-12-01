@@ -8,7 +8,8 @@ export const SETTINGS_TABS = [
   ['connections', 'Connections', 'link'],
   ['web', 'Web search', 'globe'],
   ['permissions', 'Permissions', 'shield'],
-  ['system', 'Storage and updates', 'folder'],
+  ['system', 'System', 'folder'],
+  ['updates', 'Updates', 'download'],
 ];
 
 // "Settings, Models" for 'models'. An unknown id is a mistake in the caller.

@@ -75,11 +75,11 @@ export const TOUR_STEPS = [
   { id: 'signed', since: '6.1.0', newsOnly: true, title: 'Signed for Windows',
     body: 'Wingman\'s desktop runtime and its PowerShell scripts are now signed, so Windows protections such as Smart App Control are less likely to block them. This release also fixes many smaller problems and asks before more kinds of Microsoft 365 changes that reach other people.' },
   { id: 'updates', since: '5.2.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Smoother updates',
-    body: 'Updates now download in the background, and only the files that changed. Restart to update opens the new version right away, while chats that are still working finish in the old one. Choose Stable or Beta in Settings, Storage and updates. Files that older updates left behind are removed.' },
+    body: 'Updates now download in the background, and only the files that changed. Restart to update opens the new version right away, while chats that are still working finish in the old one. Choose Stable or Beta in Settings, Updates. Files that older updates left behind are removed.' },
   { id: 'settings', since: BASELINE, area: 'sidebar', target: '#settings', title: 'Settings',
-    body: 'Providers and models, what Wingman may do without asking, and updates. You can take this tour again from Settings, Storage and updates.' },
+    body: 'Providers and models, what Wingman may do without asking, and updates. You can take this tour again from Settings, Updates.' },
   { id: 'tour', since: '5.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'A tour of Wingman',
-    body: 'New users get a short tour on first launch, and updates show what changed, like this. Take the full tour any time from Settings, Storage and updates.' },
+    body: 'New users get a short tour on first launch, and updates show what changed, like this. Take the full tour any time from Settings, Updates.' },
 ];
 
 // Compares release versions numerically ("5.10.0" is after "5.9.2"). A
