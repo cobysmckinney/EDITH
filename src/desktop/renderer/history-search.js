@@ -90,7 +90,7 @@ export function revealMatch(scroller, list, index, words, gap = 120) {
 // Highlights the ranges (::highlight(search-hit) in style.css) for ms,
 // without changing the elements React renders. Does nothing where the
 // highlight API is missing.
-export const SEARCH_HIGHLIGHT = 'search-hit';
+const SEARCH_HIGHLIGHT = 'search-hit';
 export function highlightFor(ranges, ms) {
   const registry = globalThis.CSS?.highlights;
   if (!ranges.length || !registry || typeof globalThis.Highlight !== 'function') return;

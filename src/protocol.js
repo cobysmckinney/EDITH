@@ -5,7 +5,7 @@ import { formatTaskNotes } from "./task-notes.js";
 import { TOOL_DEFINITIONS, isReadOnlyTool } from "./tool-definitions.js";
 import { buildSkillsPromptContext } from "./extensions.js";
 import { skillsForConversation, skillIndex } from "./built-in-skills.js";
-import { isRealUserMessage, SUMMARY_PREFIX, HOST_RESULT_PREFIX, startsWithMarker } from "./context.js";
+import { isRealUserMessage, isHostResultMessage, SUMMARY_PREFIX, HOST_RESULT_PREFIX, startsWithMarker } from "./context.js";
 import { boundToolResult } from "./tool-results.js";
 import { visibleToolDefinitions, toolGroupCatalog, toolGuidanceLines } from "./toolsets.js";
 import { isHostRequestStart, unwrapInlineCode, FENCE_LINE } from "./host-requests.js";
@@ -449,11 +449,6 @@ const HOST_RESULT_FOOTER =
   "your machine-readable request. Continue the user's task. If more local " +
   "operations are needed, reply with edith: NAME({JSON}) lines only.";
 
-function isHostResult(message) {
-  return message?.role === "user" && typeof message.content === "string" &&
-    startsWithMarker(message.content.trimStart(), HOST_RESULT_PREFIX);
-}
-
 function joinContent(first, second) {
   if (typeof first === "string" && typeof second === "string") return `${first}\n\n${second}`;
   const parts = (content) => Array.isArray(content) ? content : [{ type: "text", text: String(content ?? "") }];
@@ -481,7 +476,7 @@ export function mergeConsecutiveUserMessages(messages) {
 // runs of user messages merged.
 export function bridgeRequestHistory(messages) {
   const withFooters = messages.map((message, index) =>
-    isHostResult(message) && !isHostResult(messages[index + 1])
+    isHostResultMessage(message) && !isHostResultMessage(messages[index + 1])
       ? { ...message, content: `${message.content}\n\n${HOST_RESULT_FOOTER}` }
       : message);
   return mergeConsecutiveUserMessages(withFooters);

@@ -1,17 +1,14 @@
 // What release this copy of Wingman is, and the release manifest format.
-// A copy installed from a release zip has release.json at its root (added by
+// An installed copy has release.json at its root (added by
 // scripts/release-ftp.js); a git checkout reports its commit instead and is
 // updated with git, never by overwriting its files.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const MANIFEST_FORMAT = 1;
-export const MAX_MANIFEST_BYTES = 16_000;
 export const MAX_RELEASE_BYTES = 1_000_000_000;
 const COMMIT = /^[0-9a-f]{7,40}$/;
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]{1,40})?$/;
-const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.zip$/;
 
 function readJson(path) {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
@@ -37,24 +34,12 @@ export function currentRelease(root) {
   };
 }
 
-// The release manifest after its signature was checked. Throws on anything
-// unexpected, so a malformed manifest never reaches the download step.
-export function parseManifest(bytes) {
-  if (bytes.length > MAX_MANIFEST_BYTES) throw new Error("The release manifest is too large.");
-  let manifest;
-  try { manifest = JSON.parse(bytes.toString("utf8")); } catch { throw new Error("The release manifest is not valid JSON."); }
-  const valid = manifest && manifest.format === MANIFEST_FORMAT && manifest.name === "EDITH" &&
-    VERSION.test(manifest.version ?? "") && COMMIT.test(manifest.commit ?? "") && !Number.isNaN(Date.parse(manifest.releasedAt)) &&
-    FILE.test(manifest.file ?? "") && Number.isSafeInteger(manifest.size) && manifest.size > 0 && manifest.size <= MAX_RELEASE_BYTES &&
-    /^[0-9a-f]{64}$/.test(manifest.sha256 ?? "") && (manifest.notes === undefined || (typeof manifest.notes === "string" && manifest.notes.length <= 2000));
-  if (!valid) throw new Error("The release manifest is missing fields or has invalid values.");
-  return manifest;
-}
-
 // Channel manifests (channels/<channel>.json, format 2) list every file of a
-// release by SHA-256; the files themselves are at objects/<sha256>, so an
-// update downloads only the files that changed. node_modules comes as one
-// prebuilt archive per platform, named by the lockfile's fingerprint.
+// release by SHA-256. The files come as one archive, `source`
+// (source/<sha256>.zip, checked whole and then file by file against that
+// list); releases published before it existed have only objects/<sha256>,
+// one per file, which copies up to 6.1 still read. node_modules comes as
+// one prebuilt archive per platform, named by the lockfile's fingerprint.
 export const CHANNEL_FORMAT = 2;
 export const MAX_CHANNEL_MANIFEST_BYTES = 4_000_000;
 export const MAX_FILES = 20_000;
@@ -82,6 +67,12 @@ function validModules(modules) {
   if (!modules || typeof modules !== "object" || !SHA256.test(modules.fingerprint ?? "") || !modules.builds || typeof modules.builds !== "object") return false;
   return Object.entries(modules.builds).every(([platform, build]) => PLATFORM.test(platform) && build && MODULES_FILE.test(build.file ?? "") &&
     Number.isSafeInteger(build.size) && build.size > 0 && build.size <= MAX_RELEASE_BYTES && SHA256.test(build.sha256 ?? ""));
+}
+
+// The source archive: named by its own SHA-256.
+function validSource(source) {
+  return Boolean(source) && typeof source === "object" && SHA256.test(source.sha256 ?? "") && source.file === `source/${source.sha256}.zip` &&
+    Number.isSafeInteger(source.size) && source.size > 0 && source.size <= MAX_RELEASE_BYTES;
 }
 
 // Files as [{ path, sha256, size }]. Throws on unsafe or duplicate paths
@@ -116,11 +107,12 @@ export function parseChannelManifest(bytes, channel) {
     VERSION.test(manifest.version ?? "") && COMMIT.test(manifest.commit ?? "") && !Number.isNaN(Date.parse(manifest.releasedAt)) &&
     !Number.isNaN(Date.parse(manifest.expires)) && Date.parse(manifest.expires) > Date.parse(manifest.releasedAt) &&
     (manifest.notes === undefined || (typeof manifest.notes === "string" && manifest.notes.length <= MAX_NOTES_CHARS)) &&
-    validModules(manifest.modules);
+    validModules(manifest.modules) && (manifest.source === undefined || validSource(manifest.source));
   if (!valid) throw new Error("The release manifest is missing fields or has invalid values.");
   const files = parseFiles(manifest.files);
+  const source = manifest.source ? { file: manifest.source.file, size: manifest.source.size, sha256: manifest.source.sha256 } : null;
   return { format: CHANNEL_FORMAT, name: "EDITH", channel, version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt,
-    expires: manifest.expires, notes: manifest.notes ?? "", files, modules: manifest.modules ?? null,
+    expires: manifest.expires, notes: manifest.notes ?? "", files, source, modules: manifest.modules ?? null,
     size: files.reduce((sum, file) => sum + file.size, 0) };
 }
 

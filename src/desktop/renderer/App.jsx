@@ -24,9 +24,9 @@ import { Splash } from './Splash.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { startupTour } from './tour-steps.js';
-import { useLoader, NavigationContext } from './ui.jsx';
-import { readStoredFlag as readFlag, writeStoredFlag as writeFlag } from './stored-flag.js';
-import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, awaitingUserNotice, sidebarSections, waitingOnUser, runInProgress } from './chat-store.js';
+import { useLoader, useStableCallback, NavigationContext } from './ui.jsx';
+import { readStoredFlag as readFlag, writeStoredFlag as writeFlag, readStoredText, writeStoredText } from './stored-flag.js';
+import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, unsentInput, awaitingUserNotice, sidebarSections, waitingOnUser, runInProgress } from './chat-store.js';
 
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
@@ -35,6 +35,8 @@ const BROWSER_OPEN_KEY = 'edith.browserOpen';
 // '0' once the user closes the panel: Wingman opening a page then no longer opens it.
 const BROWSER_FOLLOW_KEY = 'edith.browserFollow';
 const TOAST_MS = 6000;
+// A handler that does nothing, with one identity (a memoized page keeps its props).
+const NOTHING = () => {};
 
 function reducer(store, action) {
   switch (action.type) {
@@ -48,6 +50,7 @@ function reducer(store, action) {
     case 'learned-undone': return markLearnedUndone(store, action.chatId, action.entryId);
     case 'side-dismiss': return dismissSide(store, action.chatId, action.id);
     case 'input-restored': return inputRestored(store, action.chatId, action.nonce);
+    case 'restore-unsent': return unsentInput(store, action.chatId, action.text, action.nonce);
     default: return store;
   }
 }
@@ -212,8 +215,8 @@ function UpdateReadyBar({ view, onError }) {
 }
 
 const WELCOME_SINCE_KEY = 'edith.welcomeSince';
-function readWelcomeSince() { try { return localStorage.getItem(WELCOME_SINCE_KEY); } catch { return null; } }
-function writeWelcomeSince(value) { try { localStorage.setItem(WELCOME_SINCE_KEY, value); } catch { /* storage unavailable */ } }
+const readWelcomeSince = () => readStoredText(WELCOME_SINCE_KEY);
+const writeWelcomeSince = value => writeStoredText(WELCOME_SINCE_KEY, value);
 
 export function App() {
   const [store, dispatch] = useReducer(reducer, undefined, createStore);
@@ -290,18 +293,31 @@ export function App() {
     window.addEventListener('focus', back);
     return () => { window.removeEventListener('blur', leave); window.removeEventListener('beforeunload', leave); window.removeEventListener('focus', back); };
   }, []);
-  const loadOverview = useCallback(() => api.overview(overviewSince), [overviewSince]);
-  const { data: overview } = useLoader(loadOverview, refresh);
+  const { data: overview } = useLoader(() => api.overview(overviewSince), refresh, overviewSince);
   const { data: botsData, reload: reloadBots } = useLoader(api.bots.view, refresh);
 
-  // A problem the window ran into: in the shown chat's conversation, or as a
-  // toast when the conversation is not on screen or a run is writing its
-  // reply there (the chat's Activity log keeps it; localError).
-  const report = useCallback(error => {
+  // A problem the window ran into: in the conversation of the chat it is
+  // about (chatId; the shown chat by default), and also as a toast when that
+  // conversation is not on screen or a run is writing its reply there (the
+  // chat's Activity log keeps it; localError).
+  const report = useCallback((error, chatId) => {
     const text = error?.message || String(error);
     const { selectedChatId, chats } = storeRef.current;
-    dispatch({ type: 'error', chatId: selectedChatId, text, now: Date.now() });
-    if (pageRef.current !== 'chat' || runInProgress(chats[selectedChatId])) setToast(text);
+    const target = chatId && chats[chatId] ? chatId : selectedChatId;
+    dispatch({ type: 'error', chatId: target, text, now: Date.now() });
+    if (pageRef.current !== 'chat' || target !== selectedChatId || runInProgress(chats[target])) setToast(text);
+  }, []);
+  // An update view a request returned, held like one main sent (the one
+  // copy: the bar and Settings, Updates both read store.updateStatus).
+  const receiveUpdateStatus = useCallback(view => dispatch({ type: 'events', events: [{ type: 'update-status', view }], now: Date.now() }), []);
+  // A message that could not be sent after its chat's message box went
+  // away (the user switched chats): its text goes back to that box when it
+  // is next shown, and its attachments to the saved draft, unless the user
+  // has typed or attached something there since.
+  const restoreUnsent = useCallback((chatId, text, attachments = []) => {
+    if (text) dispatch({ type: 'restore-unsent', chatId, text, nonce: Date.now() });
+    const saved = drafts.current.get(chatId);
+    if (attachments.length && !saved?.attachments?.length) drafts.current.set(chatId, { text: saved?.text ?? '', attachments });
   }, []);
   const loadProviders = useCallback(() => api.providers().then(setProviders).catch(report), []);
 
@@ -320,7 +336,7 @@ export function App() {
     loadProviders();
     start().catch(report).finally(() => setLaunched(true));
     // An update downloaded during an earlier run may already be ready.
-    api.updates.status().then(view => dispatch({ type: 'events', events: [{ type: 'update-status', view }], now: Date.now() })).catch(() => {});
+    api.updates.status().then(receiveUpdateStatus).catch(() => {});
   }, []);
   // The model of the shown chat changed (a /model command): refresh the picker.
   useEffect(() => { if (chat?.model) loadProviders(); }, [chat?.model]);
@@ -333,6 +349,12 @@ export function App() {
   }, [toast]);
   useEffect(() => { writeFlag(SIDEBAR_KEY, collapsed); }, [collapsed]);
 
+  // "Show reasoning in replies": shown at once; main owns the setting (#502)
+  // and its reasoning-visible event confirms it, or the box goes back.
+  const setReasoningVisible = useCallback((chatId, visible) => {
+    dispatch({ type: 'reasoning', chatId, visible });
+    api.chats.setReasoning(chatId, visible).catch(error => { dispatch({ type: 'reasoning', chatId, visible: !visible }); report(error); });
+  }, []);
   const closeSidebarIfNarrow = () => { if (window.matchMedia?.(NARROW).matches) setCollapsed(true); };
   const select = useCallback(chatId => {
     openPage('chat', chatId);
@@ -453,23 +475,23 @@ export function App() {
       dispatch({ type: 'side-dismiss', chatId, id });
       api.chats.dismissSide(chatId, id).catch(() => { /* already answered or closed */ });
     },
-    stop: chatId => { api.chats.cancel(chatId).catch(report); },
-    closeAdmin: chatId => { api.chats.closeAdmin(chatId).catch(report); },
-    setMode: (chatId, mode) => { api.chats.setMode(chatId, mode).catch(report); },
+    stop: chatId => { api.chats.cancel(chatId).catch(error => report(error, chatId)); },
+    closeAdmin: chatId => { api.chats.closeAdmin(chatId).catch(error => report(error, chatId)); },
+    setMode: (chatId, mode) => { api.chats.setMode(chatId, mode).catch(error => report(error, chatId)); },
     setForeground: allowed => { api.chats.setForeground(allowed).catch(report); },
     // The folder the chat works in; the main process shows the folder dialog.
-    pickDirectory: chatId => { api.chats.pickDirectory(chatId).catch(report); },
-    openDirectory: chatId => { api.chats.openDirectory(chatId).catch(report); },
+    pickDirectory: chatId => { api.chats.pickDirectory(chatId).catch(error => report(error, chatId)); },
+    openDirectory: chatId => { api.chats.openDirectory(chatId).catch(error => report(error, chatId)); },
     // "Show in folder" for a file a reply wrote (an id from its 'turn-files' event).
-    revealFile: (chatId, fileId) => { api.chats.revealFile(chatId, fileId).catch(report); },
-    clearDirectory: chatId => { api.chats.clearDirectory(chatId).catch(report); },
-    settle: (chatId, settled) => { api.chats.settle(chatId, settled).catch(report); },
-    answer: (chatId, requestId, value) => { api.chats.answer(chatId, requestId, value).catch(report); },
-    answerCredential: (chatId, requestId, value) => { api.chats.answerCredential(chatId, requestId, value).catch(report); },
-    keep: (chatId, kept) => api.chats.keep(chatId, kept).then(refreshSessions).catch(report),
+    revealFile: (chatId, fileId) => { api.chats.revealFile(chatId, fileId).catch(error => report(error, chatId)); },
+    clearDirectory: chatId => { api.chats.clearDirectory(chatId).catch(error => report(error, chatId)); },
+    settle: (chatId, settled) => { api.chats.settle(chatId, settled).catch(error => report(error, chatId)); },
+    answer: (chatId, requestId, value) => { api.chats.answer(chatId, requestId, value).catch(error => report(error, chatId)); },
+    answerCredential: (chatId, requestId, value) => { api.chats.answerCredential(chatId, requestId, value).catch(error => report(error, chatId)); },
+    keep: (chatId, kept) => api.chats.keep(chatId, kept).then(refreshSessions).catch(error => report(error, chatId)),
     forceQuit: () => api.forceQuit().catch(report),
     attach: chatId => setAttachRequest({ chatId, nonce: Date.now() }),
-    navigate, report, useModel: switchModel,
+    navigate, report, restoreUnsent, useModel: switchModel,
     // A run on the welcome brief: the bot's chat, or the task's run.
     openRun: run => (run.bot ? openBot(run.jobId) : run.session ? resume(run.session) : navigate('schedule')),
     // The chat with a bot: run the bot unattended, open its page, close the
@@ -509,7 +531,7 @@ export function App() {
         else if (memory) await api.undoMemory(entry.learned.name, entry.learned.version);
         else await api.learning.undo(entry.learned.name, entry.learned.version);
         dispatch({ type: 'learned-undone', chatId, entryId: entry.id });
-      } catch (error) { report(error); }
+      } catch (error) { report(error, chatId); }
     },
   }), []);
   // The tour runs over the chat page; finishing or skipping it records the
@@ -604,6 +626,28 @@ export function App() {
     return [...store.globalActivity, ...own].sort((a, b) => a.at - b.at);
   }, [chat?.activity, chat?.reasoning, store.globalActivity]);
 
+  // The pages, the side panels and the drawer are memoized: their handlers
+  // keep one identity, so a streamed frame (a new store) does not re-render them.
+  const openSession = useStableCallback(id => resume(id));
+  const resumeFromHistory = useStableCallback((id, query) => resume(id, false, query));
+  const deleteSession = useStableCallback(deleteSaved);
+  const renameSession = useStableCallback(renameSaved);
+  const keepSession = useStableCallback(keepSaved);
+  const composeMessage = useStableCallback(compose);
+  const saveSettingsValues = useStableCallback(saveSettings);
+  const editGuidance = useStableCallback(() => { if (selectedId) { openPage('chat'); actions.submit(selectedId, '/agents edit').catch(error => report(error, selectedId)); } });
+  const pickArtifact = useStableCallback(id => artifacts.openArtifact(selectedId, id));
+  const closeShownArtifact = useStableCallback(() => artifacts.closeArtifact(selectedId));
+  const openArtifactLink = useStableCallback(url => { api.browser.open(url).then(browser.show, report); });
+  // Closing the drawer with its own button gives the keyboard back to the
+  // header button that opens it (on the chat page), not to the page body.
+  const closeActivity = useCallback(() => {
+    dispatch({ type: 'drawer', open: false });
+    document.getElementById('activity-toggle')?.focus();
+  }, []);
+  const openUsage = useCallback(() => navigate('usage'), []);
+  const changeReasoning = useStableCallback(visible => setReasoningVisible(selectedId, visible));
+
   artifactsRef.current = { ...artifacts, shown: artifactShown };
   // Beside the chat when there is room; otherwise the side pane has the place.
   const browserFits = fitsBesideChat(browser.windowWidth, collapsed);
@@ -630,27 +674,28 @@ export function App() {
           revealRequest={revealRequest?.chatId === chat.id ? revealRequest : null} actions={actions} />
         : <main className="chat chat-loading" aria-busy="true"><p className="page-note">Starting Wingman…</p></main>)}
       {page !== 'chat' && collapsed && <ShowSidebarButton className="icon-button show-sidebar" waiting={waitingOnUser(store.list)} onClick={() => setCollapsed(false)}>☰</ShowSidebarButton>}
-      {page === 'memory' && <MemoryPage refresh={refresh} focus={memoryFocus} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
-      {page === 'bots' && <BotsPage refresh={refresh} focus={botFocus} onChanged={reloadBots} onError={report} onChat={openBot} onTeach={teachBot} onOpenSession={id => resume(id)} />}
-      {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={reloadBots} onOpenSession={id => resume(id)} onOpenBot={openBot} />}
-      {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={compose} />}
-      {page === 'scripts' && overview?.featurePacks?.windowsAdmin === true && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
-      {page === 'changes' && overview?.featurePacks?.windowsAdmin === true && <ChangesPage refresh={refresh} onError={report} onCompose={compose} />}
+      {page === 'memory' && <MemoryPage refresh={refresh} focus={memoryFocus} onError={report} onChanged={NOTHING} onOpenSession={openSession} />}
+      {page === 'bots' && <BotsPage refresh={refresh} focus={botFocus} onChanged={reloadBots} onError={report} onChat={openBot} onTeach={teachBot} onOpenSession={openSession} />}
+      {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={reloadBots} onOpenSession={openSession} onOpenBot={openBot} />}
+      {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={composeMessage} />}
+      {page === 'scripts' && overview?.featurePacks?.windowsAdmin === true && <ScriptsPage refresh={refresh} onError={report} onCompose={composeMessage} />}
+      {page === 'changes' && overview?.featurePacks?.windowsAdmin === true && <ChangesPage refresh={refresh} onError={report} onCompose={composeMessage} />}
       {page === 'usage' && <UsagePage refresh={refresh} />}
-      {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={(id, query) => resume(id, false, query)} onDelete={deleteSaved}
-        onRename={renameSaved} onKeep={keepSaved} onSearch={searchSaved} focusSearch={historySearch} />}
+      {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={resumeFromHistory} onDelete={deleteSession}
+        onRename={renameSession} onKeep={keepSession} onSearch={searchSaved} focusSearch={historySearch} />}
       {page === 'help' && <HelpPage request={helpRequest} onError={report} />}
-      {page === 'settings' && <SettingsPanel initial={settings} tab={settingsTab} onTab={setSettingsTab} onSave={saveSettings} onError={report}
-        onEditGuidance={() => { if (selectedId) { openPage('chat'); actions.submit(selectedId, '/agents edit').catch(report); } }}
-        providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} onStartTour={startTour} saving={savingSettings} error={settingsError} />}
+      {page === 'settings' && <SettingsPanel initial={settings} tab={settingsTab} onTab={setSettingsTab} onSave={saveSettingsValues} onError={report}
+        onEditGuidance={editGuidance}
+        providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} onStartTour={startTour}
+        updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} saving={savingSettings} error={settingsError} />}
     </div>
     {browserShown && <BrowserPanel view={browser.view} bookmarks={browser.bookmarks} solo={browserSolo} canSplit={browserFits} wide={browser.wide} focusAddress={browser.focusAddress}
       waiting={hiddenRequest} onShowChat={select} onWide={browser.toggleWide} onClose={browser.close} onError={report} />}
     {artifactShown && <ArtifactPanel key={`${chat.id}:${chat.conversation}`} chatId={chat.id} artifact={artifacts.artifact} artifacts={chat.artifacts} solo={browserSolo} canSplit={browserFits} wide={browser.wide}
-      onWide={browser.toggleWide} onPick={id => artifacts.openArtifact(chat.id, id)} onClose={() => artifacts.closeArtifact(chat.id)}
-      onOpenLink={url => { api.browser.open(url).then(browser.show, report); }} waiting={hiddenRequest} onShowChat={select} onError={report} />}
-    <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={() => dispatch({ type: 'drawer', open: false })} onOpenUsage={() => navigate('usage')} entries={activity}
-      reasoning={Boolean(chat?.reasoning)} onReasoningChange={visible => dispatch({ type: 'reasoning', chatId: selectedId, visible })} refresh={refresh} onError={report} />
+      onWide={browser.toggleWide} onPick={pickArtifact} onClose={closeShownArtifact}
+      onOpenLink={openArtifactLink} waiting={hiddenRequest} onShowChat={select} onError={report} />}
+    <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={closeActivity} onOpenUsage={openUsage} entries={activity}
+      reasoning={Boolean(chat?.reasoning)} onReasoningChange={changeReasoning} refresh={refresh} onError={report} />
     <Splash ready={launched} version={store.updateStatus?.current?.version} onGone={() => setSplashGone(true)} />
     {workspacePrompt && <WorkspacePrompt onCancel={() => setWorkspacePrompt(null)} onResumeHere={() => resume(workspacePrompt.sessionId, true, workspacePrompt.query)} />}
     {tour && page === 'chat' && <Tour tour={tour} onStep={tourStep} onClose={closeTour} />}

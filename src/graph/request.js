@@ -9,7 +9,8 @@ import { readLimited, networkReason } from "../http-body.js";
 import { resolveAbsPath } from "../paths.js";
 import { isWingmanPrivateFile } from "../shareable-files.js";
 import { writeOutputFile } from "../output-files.js";
-import { MAX_DOCUMENT_BYTES, dispositionFilename, documentExtension, saveDocument } from "../web-downloads.js";
+import { dispositionFilename, documentExtension, saveDocument } from "../web-downloads.js";
+import { MAX_DOCUMENT_BYTES } from "../constants.js";
 import { classifyGraphRequest, normalizeMethod, parseGraphPath } from "./policy.js";
 import { SignInRequired } from "./session.js";
 import { lacksPermission, permissionDescription, requiredPermission } from "./permissions.js";
@@ -328,7 +329,7 @@ function unreachable(error, effect, timeoutMs) {
   return { error: `${base} The request may still have been applied. Check the target before retrying.`, outcome_unknown: true };
 }
 
-export function signInRequiredResult(error) {
+function signInRequiredResult(error) {
   return {
     error: `${error.message} Call graph_sign_in (it opens the Microsoft sign-in in the user's browser), then retry.`,
     sign_in_required: true, not_executed: true, ...(error.expired ? { sign_in_expired: true } : {}),

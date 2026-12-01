@@ -1,56 +1,70 @@
 // Wingman's reviewed Cua surface. Vendor schemas are intentionally not forwarded
 // to the provider: they contain variants our host validator cannot enforce.
 import { isRecord } from "../is-record.js";
-import { createOperationCatalog, operation, isPlainRecord, checkLocalFiles, checkWaitCondition, checkWaitTimeout } from "../operation-catalog.js";
+import { createOperationCatalog, operation, isPlainRecord, checkLocalFiles, checkWaitCondition, checkWaitTimeout, COMMON_KINDS, MAX_SCROLL_DELTA,
+  scrollsSomewhere } from "../operation-catalog.js";
+import { isWebUrl } from "../browser/operations.js";
 
 const OBSERVE = new Set(["status", "capability_profile", "find_window_control", "prepare_window_fill", "read_window_table", "list_apps", "list_windows", "get_screen_size", "get_window_state",
   "get_desktop_state", "get_browser_state", "browser_wait_for", "clipboard_read", "zoom", "verify_state", "wait"]);
 
+// What each operation works on, which decides how it is carried out:
+//   screen   native windows or the screen. Refused while the screen is
+//            locked: Windows then shows the secure desktop, screenshots come
+//            back blank and input does not reach apps.
+//   browser  a browser tab, through the browser's DevTools connection.
+//   host     neither: status, lists of apps and windows, clipboard, wait.
+// Tags: target (the SDK takes the window as an action target, not as
+// top-level ids) and sessionless (the SDK tool takes no session).
+const screen = (fields, required, tags) => operation(fields, required, { area: "screen", ...tags });
+const browser = (fields, required, tags) => operation(fields, required, { area: "browser", ...tags });
+const host = (fields, required, tags) => operation(fields, required, { area: "host", ...tags });
+
 // Each operation lists its accepted fields (name -> argument kind) and which
 // of them must be present.
 const CATALOG = {
-  status: operation({}),
-  capability_profile: operation({ window: "handle", target_id: "string", tab_id: "string" }, ["window"]),
-  find_window_control: operation({ window: "handle", role: "nonempty", label: "nonempty", max_elements: "uint" }, ["window", "role", "label"]),
-  prepare_window_fill: operation({ window: "handle", role: "nonempty", label: "nonempty", max_elements: "uint", snapshot_id: "nonempty" }, ["window", "role", "label"]),
-  read_window_table: operation({ window: "handle", label: "nonempty", page_size: "uint", offset: "uint", snapshot_id: "nonempty" }, ["window", "label"]),
-  list_apps: operation({}),
-  list_windows: operation({ pid: "uint", on_screen_only: "boolean" }),
-  get_screen_size: operation({}),
-  get_window_state: operation({ window: "handle", include_accessibility_tree: "boolean", include_screenshot: "boolean",
+  status: host({}),
+  capability_profile: host({ window: "handle", target_id: "string", tab_id: "string" }, ["window"]),
+  find_window_control: screen({ window: "handle", role: "nonempty", label: "nonempty", max_elements: "uint" }, ["window", "role", "label"]),
+  prepare_window_fill: screen({ window: "handle", role: "nonempty", label: "nonempty", max_elements: "uint", snapshot_id: "nonempty" }, ["window", "role", "label"]),
+  read_window_table: screen({ window: "handle", label: "nonempty", page_size: "uint", offset: "uint", snapshot_id: "nonempty" }, ["window", "label"]),
+  list_apps: host({}),
+  list_windows: host({ pid: "uint", on_screen_only: "boolean" }),
+  get_screen_size: host({}),
+  get_window_state: screen({ window: "handle", include_accessibility_tree: "boolean", include_screenshot: "boolean",
     max_depth: "uint", max_elements: "uint", max_dimension: "uint", query: "string" }, ["window"]),
-  get_desktop_state: operation({}),
-  wait: operation({ ms: "uint" }, ["ms"]),
-  click: operation({ window: "handle", x: "number", y: "number", element_token: "string", button: "button", count: "uint",
-    delivery_mode: "delivery" }, ["window"]),
-  drag: operation({ window: "handle", from_x: "number", from_y: "number", to_x: "number", to_y: "number", duration_ms: "uint",
-    steps: "uint", button: "button", delivery_mode: "delivery" }, ["window", "from_x", "from_y", "to_x", "to_y"]),
-  type_text: operation({ window: "handle", text: "string", element_token: "string", x: "number", y: "number",
-    delivery_mode: "delivery" }, ["window", "text"]),
-  set_value: operation({ window: "handle", element_token: "string", value: "string" }, ["window", "element_token", "value"]),
-  press_key: operation({ window: "handle", key: "string", delivery_mode: "delivery" }, ["window", "key"]),
-  hotkey: operation({ window: "handle", keys: "keys", delivery_mode: "delivery" }, ["window", "keys"]),
-  scroll: operation({ window: "handle", x: "number", y: "number", direction: "direction", amount: "uint", by: "scroll_by",
-    delivery_mode: "delivery" }, ["window"]),
-  clipboard_read: operation({}),
-  clipboard_write: operation({ text: "string" }, ["text"]),
-  verify_state: operation({ window: "handle", expect: "predicates", timeout_ms: "uint", stable_samples: "uint",
+  get_desktop_state: screen({}),
+  wait: host({ ms: "uint" }, ["ms"]),
+  click: screen({ window: "handle", x: "number", y: "number", element_token: "string", button: "button", count: "uint",
+    delivery_mode: "delivery" }, ["window"], { target: true }),
+  drag: screen({ window: "handle", from_x: "number", from_y: "number", to_x: "number", to_y: "number", duration_ms: "uint",
+    steps: "uint", button: "button", delivery_mode: "delivery" }, ["window", "from_x", "from_y", "to_x", "to_y"], { target: true }),
+  type_text: screen({ window: "handle", text: "string", element_token: "string", x: "number", y: "number",
+    delivery_mode: "delivery" }, ["window", "text"], { target: true }),
+  set_value: screen({ window: "handle", element_token: "string", value: "string" }, ["window", "element_token", "value"]),
+  press_key: screen({ window: "handle", key: "string", delivery_mode: "delivery" }, ["window", "key"], { target: true }),
+  hotkey: screen({ window: "handle", keys: "keys", delivery_mode: "delivery" }, ["window", "keys"], { target: true }),
+  scroll: screen({ window: "handle", x: "number", y: "number", direction: "direction", amount: "uint", by: "scroll_by",
+    delivery_mode: "delivery" }, ["window"], { target: true }),
+  clipboard_read: host({}),
+  clipboard_write: host({ text: "string" }, ["text"]),
+  verify_state: screen({ window: "handle", expect: "predicates", timeout_ms: "uint", stable_samples: "uint",
     include_screenshot: "boolean" }, ["window", "expect"]),
-  zoom: operation({ window: "handle", x1: "number", y1: "number", x2: "number", y2: "number" }, ["window", "x1", "y1", "x2", "y2"]),
-  bring_to_front: operation({ window: "handle" }, ["window"]),
-  launch_app: operation({ name: "string" }, ["name"]),
-  browser_prepare: operation({ window: "handle" }, ["window"]),
-  get_browser_state: operation({ window: "handle", target_id: "string", tab_id: "string", query: "string",
+  zoom: screen({ window: "handle", x1: "number", y1: "number", x2: "number", y2: "number" }, ["window", "x1", "y1", "x2", "y2"], { sessionless: true }),
+  bring_to_front: screen({ window: "handle" }, ["window"], { sessionless: true }),
+  launch_app: screen({ name: "string" }, ["name"], { sessionless: true }),
+  browser_prepare: browser({ window: "handle" }, ["window"]),
+  get_browser_state: browser({ window: "handle", target_id: "string", tab_id: "string", query: "string",
     include_screenshot: "boolean", continuation: "string" }),
-  browser_navigate: operation({ target_id: "string", tab_id: "string", url: "string" }, ["target_id", "tab_id", "url"]),
-  browser_click: operation({ target_id: "string", tab_id: "string", ref: "string" }, ["target_id", "tab_id", "ref"]),
-  browser_type: operation({ target_id: "string", tab_id: "string", ref: "string", text: "string", replace: "boolean" },
+  browser_navigate: browser({ target_id: "string", tab_id: "string", url: "string" }, ["target_id", "tab_id", "url"]),
+  browser_click: browser({ target_id: "string", tab_id: "string", ref: "string" }, ["target_id", "tab_id", "ref"]),
+  browser_type: browser({ target_id: "string", tab_id: "string", ref: "string", text: "string", replace: "boolean" },
     ["target_id", "tab_id", "ref", "text"]),
-  browser_scroll: operation({ target_id: "string", tab_id: "string", ref: "string", x: "number", y: "number",
+  browser_scroll: browser({ target_id: "string", tab_id: "string", ref: "string", x: "number", y: "number",
     delta_x: "number", delta_y: "number" }, ["target_id", "tab_id"]),
-  browser_upload: operation({ target_id: "string", tab_id: "string", ref: "string", files: "files" },
+  browser_upload: browser({ target_id: "string", tab_id: "string", ref: "string", files: "files" },
     ["target_id", "tab_id", "ref", "files"]),
-  browser_wait_for: operation({ target_id: "string", tab_id: "string", text: "nonempty", url_contains: "nonempty",
+  browser_wait_for: browser({ target_id: "string", tab_id: "string", text: "nonempty", url_contains: "nonempty",
     settled: "boolean", timeout_ms: "uint" }, ["target_id", "tab_id"]),
 };
 
@@ -86,26 +100,29 @@ function isValidPredicate(predicate) {
 
 // Argument kinds used in CATALOG. Each returns true for an acceptable value.
 const KINDS = {
+  ...COMMON_KINDS,
   string: (value) => typeof value === "string" && value.length <= 16_000,
   nonempty: (value) => typeof value === "string" && value.length > 0 && value.length <= 200,
   handle: (value) => typeof value === "string" && /^w_[A-Za-z0-9_-]{8,80}$/.test(value),
   number: (value) => typeof value === "number" && Number.isFinite(value),
-  uint: (value) => Number.isSafeInteger(value) && value >= 0,
-  boolean: (value) => typeof value === "boolean",
-  button: oneOf("left", "right", "middle"),
   direction: oneOf("up", "down", "left", "right"),
   scroll_by: oneOf("line", "page"),
   delivery: oneOf("background", "foreground"),
   keys: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 6 && value.every(isKeyName),
   predicates: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 8 && value.every(isValidPredicate),
-  files: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 32
-    && value.every((path) => typeof path === "string" && path.length > 0 && path.length <= 4_096),
 };
 
+for (const [name, entry] of Object.entries(CATALOG)) {
+  if (!["screen", "browser", "host"].includes(entry.tags.area)) throw new Error(`${name}: say what it works on (screen, browser or host).`);
+}
 const catalog = createOperationCatalog({ operations: CATALOG, kinds: KINDS, observing: OBSERVE, rules: checkOperationRules });
 
 export const CUA_OPERATIONS = catalog.names;
 export const CUA_OBSERVING_OPERATIONS = OBSERVE;
+export const SCREEN_OPERATIONS = catalog.select((tags) => tags.area === "screen");
+export const CUA_BROWSER_OPERATIONS = catalog.select((tags) => tags.area === "browser");
+export const ACTION_TARGET_OPERATIONS = catalog.select((tags) => tags.target === true);
+export const SESSIONLESS_OPERATIONS = catalog.select((tags) => tags.sessionless === true);
 
 // For the tool description. A field's kind is shown unless it is string.
 export function computerOperationGuide() {
@@ -128,14 +145,12 @@ export function validateComputerExpectation(operation, args, expect) {
 
 // Cua's browser_pointer scrolls at an exact page ref or viewport point; it
 // refuses a scroll with neither, so Wingman rejects that before dispatch.
-const MAX_SCROLL_DELTA = 20_000;
 function checkBrowserScroll(args) {
   const hasPoint = args.x !== undefined || args.y !== undefined;
   if (args.ref !== undefined ? hasPoint || !args.ref : args.x === undefined || args.y === undefined) {
     throw new Error("browser_scroll needs either a ref or both x and y, not both.");
   }
-  const deltas = [args.delta_x ?? 0, args.delta_y ?? 0];
-  if (deltas.every((delta) => delta === 0) || deltas.some((delta) => Math.abs(delta) > MAX_SCROLL_DELTA)) {
+  if (!scrollsSomewhere(args) || [args.delta_x ?? 0, args.delta_y ?? 0].some((delta) => Math.abs(delta) > MAX_SCROLL_DELTA)) {
     throw new Error("browser_scroll needs a nonzero delta_x or delta_y of at most 20000 CSS pixels.");
   }
 }
@@ -171,8 +186,10 @@ function checkOperationRules(operation, args) {
   if (operation === "wait" && args.ms > 10_000) {
     throw new Error("wait is limited to 10,000 ms.");
   }
-  if (operation === "browser_navigate" && !/^(https?:\/\/|about:)/i.test(args.url)) {
-    throw new Error("browser_navigate needs an http, https, or about URL.");
+  // The user's own browser: a web address or the blank page, never other
+  // about: pages (settings, saved passwords, crash pages).
+  if (operation === "browser_navigate" && !isWebUrl(args.url)) {
+    throw new Error("browser_navigate needs an http or https URL, or about:blank.");
   }
   if (operation === "browser_scroll") checkBrowserScroll(args);
   // Cua assigns files to an exact <input type=file> ref through CDP and

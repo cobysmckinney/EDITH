@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { PageHeader, Field, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
 import { provenanceTag, scopeTags, splitMemories, memoryFacts, matchesMemory } from './memory-view.js';
@@ -91,7 +91,7 @@ function SuggestedMemory({ item, onDecide }) {
 }
 
 // focus: { name, nonce } opens the page on one memory. onOpenSession(id) resumes a saved conversation.
-export function MemoryPage({ refresh, focus, onError, onChanged, onOpenSession }) {
+export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, onChanged, onOpenSession }) {
   const { data, error, setData, reload } = useLoader(api.memories, refresh);
   const { data: learning, reload: reloadLearning } = useLoader(api.learning.view, refresh);
   const [query, setQuery] = useState('');
@@ -138,4 +138,4 @@ export function MemoryPage({ refresh, focus, onError, onChanged, onOpenSession }
     </details>}
     <p className="page-note">Memories are Markdown files you own. <button type="button" onClick={() => api.openFolder('memory').catch(onError)}>Open the memory folder</button></p>
   </main>;
-}
+});

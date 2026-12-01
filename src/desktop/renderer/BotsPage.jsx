@@ -1,23 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { PageHeader, Field, Toggle, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
-import { WhenFields, SchedulerLine } from './SchedulePage.jsx';
+import { RunItem, WhenFields, SchedulerLine, NotebookDiff } from './ScheduleParts.jsx';
 import { scheduleLoadError, DEFAULT_WHEN, scheduleFrom, whenFromSchedule, describeSchedule } from './schedule-view.js';
 import { botStatus, botScheduleText, filterBots, waitingReportsText, notebookAuthorText, diffCountText } from './bots-view.js';
-import { outcomeTagClass } from './outcome-tags.js';
-import { diffLines } from './learning-view.js';
 
 const api = window.edith;
-
-// A line diff of notebook text. The notebook is written by the model, so every
-// line is a text node: nothing in it is treated as markup.
-function NotebookDiff({ diff, label }) {
-  if (!diff) return <p className="page-note">No earlier version to compare with.</p>;
-  return <pre className="skill-diff" aria-label={label}>
-    {diffLines(diff).map((line, index) => <span key={index} className={`diff-line diff-${line.kind}`}>{line.text}{'\n'}</span>)}
-  </pre>;
-}
 
 // The notebook's kept versions, newest first, each with what changed and Restore.
 function NotebookHistory({ bot, onAction, onClose }) {
@@ -44,17 +33,6 @@ function NotebookHistory({ bot, onAction, onClose }) {
       </div>}
     </li>)}</ul>}
   </div>;
-}
-
-// What one run changed in the notebook: the diff of the version it wrote.
-function RunNotebookChange({ bot, version }) {
-  const [entry, setEntry] = useState(undefined);
-  useEffect(() => {
-    api.bots.notebookHistory(bot.id).then(versions => setEntry(versions.find(item => item.version === version) ?? null), () => setEntry(null));
-  }, [bot.id, version]);
-  if (entry === undefined) return <p className="page-note">Loading…</p>;
-  if (entry === null) return <p className="page-note">That version of the notebook is no longer kept.</p>;
-  return <NotebookDiff diff={entry.diff} label={`What this run changed in the notebook (version ${version})`} />;
 }
 
 function BotEditor({ bot, limits, onSave, onCancel }) {
@@ -129,31 +107,6 @@ function Notebook({ bot, limits, onAction }) {
   </section>;
 }
 
-// bot: the bot whose run this is, for the notebook change it made (a
-// scheduled task's runs have none).
-export function RunItem({ run, bot = null, onOpenSession }) {
-  const [open, setOpen] = useState(false);
-  const [changes, setChanges] = useState(false);
-  const changed = Boolean(bot) && Number.isSafeInteger(run.notebookVersion);
-  const errors = Array.isArray(run.errors) ? run.errors.filter(error => typeof error === 'string' && error) : [];
-  return <li className="bot-run">
-    <button type="button" className="bot-run-head" aria-expanded={open} onClick={() => setOpen(value => !value)} disabled={!run.report && !run.session && !changed && !errors.length}>
-      <span className={outcomeTagClass(run.outcome)}>{run.outcome}</span>
-      <span>{run.started ? whenLabel(run.started) : 'Unknown time'}</span>
-      {changed && <span className="tag tag-sage">Notebook changed</span>}
-    </button>
-    {open && <div className="bot-run-body">
-      {run.report && <div className="report"><Markdown text={run.report} /></div>}
-      {errors.length > 0 && <div className="bot-run-errors"><h4>Errors</h4><ul>{errors.map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
-      {changed && (changes
-        ? <RunNotebookChange bot={bot} version={run.notebookVersion} />
-        : <button type="button" className="outline-button small-button" onClick={() => setChanges(true)}>View notebook changes</button>)}
-      {run.session && <button type="button" className="outline-button small-button" onClick={() => onOpenSession(run.session)}
-        title="Opens everything this run did, step by step, as a chat of its own">Open the run's conversation</button>}
-    </div>}
-  </li>;
-}
-
 function BotRow({ bot, limits, focused, onAction, onNotebookAction, onEdit, onChat, onTeach, onOpenSession }) {
   const status = botStatus(bot);
   // focused: opened from the sidebar, so the row expands and comes into view.
@@ -194,7 +147,7 @@ function BotRow({ bot, limits, focused, onAction, onNotebookAction, onEdit, onCh
   </ExpandableRow>;
 }
 
-export function BotsPage({ refresh, focus, onChanged, onError, onChat, onTeach, onOpenSession }) {
+export const BotsPage = memo(function BotsPage({ refresh, focus, onChanged, onError, onChat, onTeach, onOpenSession }) {
   const { data, error, setData } = useLoader(api.bots.view, refresh);
   const [editing, setEditing] = useState(null); // null | 'new' | bot
   const [query, setQuery] = useState('');
@@ -226,4 +179,4 @@ export function BotsPage({ refresh, focus, onChanged, onError, onChat, onTeach, 
     {data && <SchedulerLine scheduler={data.scheduler} background={data.background} count={bots.length}
       rename={text => text.replace(/Scheduled tasks/g, 'Bots and scheduled tasks')} />}
   </main>;
-}
+});

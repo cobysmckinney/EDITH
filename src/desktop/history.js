@@ -11,7 +11,7 @@
 import { savedSessionInfo, updateSavedConversation, historyStorage, cleanConversationTitle } from '../sessions.js';
 import { searchConversations } from '../learning/session-index.js';
 
-export const MAX_SEARCH_CHARS = 500;
+const MAX_SEARCH_CHARS = 500;
 const HELD_ELSEWHERE = 'This conversation is open in another Wingman window or terminal. Change it there, or close it first.';
 
 export function validSearchQuery(query) {

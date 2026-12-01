@@ -17,7 +17,7 @@ import { createTokenStore } from "./token-store.js";
 import { createGraphSession } from "./session.js";
 import { openInBrowser } from "./open-browser.js";
 
-export const REFRESH_INTERVAL_MS = 4 * 60 * 60_000;
+const REFRESH_INTERVAL_MS = 4 * 60 * 60_000;
 // The first check waits until startup is out of the way.
 const FIRST_REFRESH_DELAY_MS = 60_000;
 const EXPIRED_NOTICE = "Your Microsoft 365 sign-in has expired. Open Wingman Settings, Connections, to sign in again.";

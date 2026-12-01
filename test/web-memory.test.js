@@ -38,6 +38,15 @@ test("htmlToText keeps headings, lists and absolute links and drops scripts and 
   assert.doesNotMatch(page.text, /steal|Copyright|Home|\.x\{\}/);
 });
 
+test("an end tag with white space before its \">\" still ends the element", () => {
+  const between = htmlToText("<script>var a = 1;</script ><p>Important content.</p><script>var b = 2;</script><p>After.</p>");
+  assert.equal(between.text, "Important content.\n\nAfter.");
+  const last = htmlToText("<p>Before.</p><style>p { color: red }</style\n><p>Important content.</p>");
+  assert.equal(last.text, "Before.\n\nImportant content.");
+  const body = htmlToText("<html><body><h2>Title</h2><p>Text.</p></body >Trailing</html>");
+  assert.doesNotMatch(body.text, /Trailing/);
+});
+
 test("a page with several articles is read whole; a single article is the page's content", () => {
   const post = (number) => `<article><h2>Post ${number}</h2><p>${`Reply ${number} text. `.repeat(40)}</p></article>`;
   const thread = htmlToText(`<html><body><h1>Thread title</h1>${post(1)}${post(2)}${post(3)}<p>Page 1 of 4</p></body></html>`);

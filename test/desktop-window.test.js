@@ -12,7 +12,7 @@ import { windowPlacement, createWindowStateStore, DEFAULT_SIZE } from "../src/de
 import { writeJsonAtomic, readJsonFile } from "../src/desktop/json-file.js";
 import {
   APP_USER_MODEL_ID, ICON_ICO, startsThisInstall, shortcutUpdate, refreshShortcuts, refreshMenuEntry, quoteWindowsArgument, relaunchCommandLine, stableIconPath,
-  SHORTCUT_DESCRIPTION,
+  SHORTCUT_DESCRIPTION, refreshTerminalCommand, terminalCommandPath, terminalCommandText,
 } from "../src/desktop/app-identity.js";
 import { showDetachedFailure, DETACH_FLAG } from "../src/desktop/launch.js";
 import { desktopSettingsChanges, desktopSettingsSnapshot, changesNeedIdleChats } from "../src/desktop/settings.js";
@@ -247,9 +247,10 @@ test("a shortcut gets the ID, the icon, --detach and the Wingman description, an
 function fileShell(writes = []) {
   return {
     readShortcutLink: (path) => JSON.parse(readFileSync(path, "utf8")),
+    // "replace" writes a new shortcut from the options alone, as Windows does.
     writeShortcutLink: (path, operation, options) => {
       writes.push([path, operation, options]);
-      writeFileSync(path, JSON.stringify({ ...(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}), ...options }));
+      writeFileSync(path, JSON.stringify({ ...(operation !== "replace" && existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}), ...options }));
       return true;
     },
   };
@@ -331,7 +332,73 @@ test("a Linux menu entry for this install is renamed to Wingman with the new ico
   assert.match(readFileSync(foreign, "utf8"), /^Name=EDITH$/m);
 });
 
-test("a taskbar pin relaunches node with this install's launcher, detached", () => {
+// #565: on Windows the desktop runtime runs the launcher. A shortcut that
+// still starts node.exe, or a runtime an update replaced, is pointed at the
+// runtime this desktop runs on, and written anew: node's shortcut started
+// minimized, which would start the window minimized too.
+const electron = join("C:", "Users", "me", "AppData", "Local", "edith-electron", "win32-x64-v44.4.5-8ea7670d94e5", "electron.exe");
+
+test("a shortcut that runs the desktop runtime with this install's launcher is Wingman's too", () => {
+  assert.equal(startsThisInstall({ target: electron, args: `"${mainJs}" desktop` }, root), true);
+  assert.equal(startsThisInstall({ target: electron, args: `"${mainJs}" scheduler` }, root), false);
+  assert.equal(startsThisInstall({ target: join("C:", "electronic.exe"), args: `"${mainJs}" desktop` }, root), false);
+});
+
+test("node shortcuts, pins and old runtimes are moved to the runtime this desktop runs on", (t) => {
+  const base = folder(t);
+  const desktop = join(base, "Desktop"), menu = join(base, "Programs"), pins = join(base, "TaskBar");
+  for (const directory of [desktop, menu, pins]) mkdirSync(directory);
+  const icon = join(base, "wingman.ico");
+  writeLink(join(desktop, "Wingman.lnk"), { target: node, args: `"${mainJs}" desktop --detach`, cwd: "C:\\Users\\me", windowStyle: 7, description: "Wingman desktop (runs from source with Node.js)", icon, iconIndex: 0, appUserModelId: APP_USER_MODEL_ID });
+  writeLink(join(menu, "Wingman.lnk"), { target: join("C:", "old", "electron.exe"), args: `"${mainJs}" desktop`, cwd: "C:\\Users\\me", icon, iconIndex: 0, appUserModelId: APP_USER_MODEL_ID });
+  writeLink(join(pins, "EDITH.lnk"), { target: node, args: `"${mainJs}" desktop --detach`, appUserModelId: APP_USER_MODEL_ID, icon, iconIndex: 0, windowStyle: 1 });
+  const writes = [];
+  const result = refreshShortcuts({ shell: fileShell(writes), folders: [desktop, menu], startMenuFolders: [menu], pinFolders: [pins], launcherRoot: root, icon, launcher: electron });
+  assert.deepEqual(result, { registered: true, updated: 3 });
+  for (const directory of [desktop, menu]) {
+    const link = readLink(join(directory, "Wingman.lnk"));
+    assert.equal(link.target, electron);
+    assert.equal(link.args, `${quoteWindowsArgument(mainJs)} desktop`, "no --detach: the runtime has no console");
+    assert.equal(link.cwd, "C:\\Users\\me");
+    assert.equal(link.windowStyle, undefined, "written anew: no minimized window");
+    assert.equal(link.description, SHORTCUT_DESCRIPTION);
+    assert.equal(link.appUserModelId, APP_USER_MODEL_ID);
+    assert.equal(link.icon, icon);
+  }
+  assert.deepEqual(writes.slice(0, 2).map(([, operation]) => operation), ["replace", "replace"]);
+  // A pin keeps its file (and its place on the taskbar); only its target changes.
+  const pin = readLink(join(pins, "EDITH.lnk"));
+  assert.equal(pin.target, electron);
+  assert.equal(writes[2][1], "update");
+  assert.equal(pin.windowStyle, 1);
+  assert.deepEqual(refreshShortcuts({ shell: fileShell(), folders: [desktop, menu], startMenuFolders: [menu], pinFolders: [pins], launcherRoot: root, icon, launcher: electron }),
+    { registered: true, updated: 0 }, "nothing left to change");
+  // Without a runtime to point at (macOS, Linux, a node launcher), the target is never changed.
+  writeLink(join(desktop, "Wingman.lnk"), { target: node, args: `"${mainJs}" desktop --detach`, icon, appUserModelId: APP_USER_MODEL_ID, description: SHORTCUT_DESCRIPTION });
+  refreshShortcuts({ shell: fileShell(), folders: [desktop], startMenuFolders: [], launcherRoot: root, icon });
+  assert.equal(readLink(join(desktop, "Wingman.lnk")).target, node);
+});
+
+test("the edith command is pointed at the runtime this desktop runs on; another install's is left alone", (t) => {
+  const base = folder(t);
+  const path = join(base, "edith.cmd"), other = join(base, "other.cmd");
+  const old = terminalCommandText({ executable: join("C:", "old", "electron.exe"), launcherRoot: root });
+  assert.match(old, /^@echo off\r\n/);
+  assert.match(old, /\r\nset ELECTRON_RUN_AS_NODE=1\r\n/);
+  assert.ok(old.includes(`"${join("C:", "old", "electron.exe")}" "${mainJs}" %*\r\n`));
+  writeFileSync(path, old);
+  writeFileSync(other, terminalCommandText({ executable: join("C:", "old", "electron.exe"), launcherRoot: join("C:", "Elsewhere") }));
+  assert.equal(refreshTerminalCommand({ path, launcherRoot: root, executable: electron }), true);
+  assert.equal(readFileSync(path, "utf8"), terminalCommandText({ executable: electron, launcherRoot: root }));
+  assert.equal(refreshTerminalCommand({ path, launcherRoot: root, executable: electron }), false, "already current");
+  assert.equal(refreshTerminalCommand({ path: other, launcherRoot: root, executable: electron }), false);
+  assert.equal(refreshTerminalCommand({ path: join(base, "missing.cmd"), launcherRoot: root, executable: electron }), false);
+  assert.equal(terminalCommandPath({ LOCALAPPDATA: join("C:", "Users", "me", "AppData", "Local") }), join("C:", "Users", "me", "AppData", "Local", "Microsoft", "WindowsApps", "edith.cmd"));
+  assert.equal(terminalCommandPath({ EDITH_BIN_DIR: base, LOCALAPPDATA: "x" }), path);
+});
+
+test("a taskbar pin relaunches this install's launcher: the runtime as it is, node detached", () => {
+  assert.equal(relaunchCommandLine({ node: electron, root }), `${quoteWindowsArgument(electron)} ${quoteWindowsArgument(mainJs)} desktop`);
   assert.equal(relaunchCommandLine({ node, root }), `"${node}" ${quoteWindowsArgument(mainJs)} desktop ${DETACH_FLAG}`);
   assert.equal(quoteWindowsArgument("plain"), "plain");
   assert.equal(quoteWindowsArgument('C:\\a b\\'), '"C:\\a b\\\\"');

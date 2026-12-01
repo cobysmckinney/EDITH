@@ -44,6 +44,7 @@ export function ModelPicker({ view, selection, routing, busy, onUse, onManage, o
   const [loaded, setLoaded] = useState({});
   const root = useRef(null);
   const search = useRef(null);
+  const trigger = useRef(null);
   const current = useMemo(() => (selection ? { provider: selection.providerId, model: selection.model } : { provider: view?.active, model: view?.model }),
     [view, selection]);
   const active = view?.providers.find(provider => provider.id === current.provider);
@@ -55,7 +56,7 @@ export function ModelPicker({ view, selection, routing, busy, onUse, onManage, o
     search.current?.focus();
     return undefined;
   }, [open]);
-  useDismiss(open, root, () => setOpen(false), { escape: true });
+  useDismiss(open, root, () => setOpen(false), { escape: true, returnTo: trigger });
 
   const load = id => {
     setLoaded(previous => ({ ...previous, [id]: 'loading' }));
@@ -74,7 +75,7 @@ export function ModelPicker({ view, selection, routing, busy, onUse, onManage, o
     return <button type="button" className="model-trigger" onClick={onManage}><Icon name="plus" size={14} /> Add a model provider</button>;
   }
   return <div className="model-picker" ref={root}>
-    <button type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={open} disabled={busy}
+    <button ref={trigger} type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={open} disabled={busy}
       title={busy ? 'Finish or stop this chat’s task to switch its model' : 'Choose the model for this chat'} onClick={() => setOpen(value => !value)}>
       <span className="model-name">{current.model || 'Choose a model'}</span>
       {activeDisabled

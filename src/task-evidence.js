@@ -2,21 +2,19 @@ import { canonicalPath, resolveAbsPath } from './paths.js';
 import { createHash } from 'node:crypto';
 import { isAbsolute, normalize } from 'node:path';
 import { CUA_OBSERVING_OPERATIONS } from './computer/operations.js';
-import { toolOperationKey } from './tool-results.js';
+import { canonicalJson, toolOperationKey } from './tool-results.js';
 
 // Canonical digest, not an expected value: session evidence and diagnostics must
 // never serialize the predicate's raw text. Session metadata is still private.
 function predicateHash(expect) {
-  const canonical = value => Array.isArray(value) ? value.map(canonical)
-    : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-  return createHash('sha256').update(JSON.stringify(canonical(expect))).digest('hex');
+  return createHash('sha256').update(canonicalJson(expect)).digest('hex');
 }
 
 const FILE_OBSERVATIONS = new Set(['read_file', 'file_info']);
 const FILE_MUTATIONS = new Set(['edit_file', 'delete_path', 'move_path', 'make_directory']);
 const NON_TARGET_OBSERVATIONS = new Set(['status', 'wait', 'get_screen_size', 'list_apps', 'list_windows']);
 // Read-only calls that keep Wingman's own notes and look at nothing.
-const BOOKKEEPING_TOOLS = new Set(['update_plan', 'task_notes', 'use_skill', 'load_tools']);
+export const BOOKKEEPING_TOOLS = new Set(['update_plan', 'task_notes', 'use_skill', 'load_tools']);
 // file_info on a path that is not there: a definite answer about the target.
 const confirmsAbsence = result => result.exists === false && /ENOENT/.test(String(result.error));
 function computerTarget(args = {}) {
@@ -62,6 +60,18 @@ const fileTarget = value => typeof value === 'string' && value.length ? canonica
 const ACTION_STATES = new Set(['not_executed', 'failed', 'outcome_unknown', 'submitted', 'verified']);
 export class TaskEvidenceCapacityError extends Error {}
 
+// The record rolls: it keeps the latest MAX_ACTIONS actions and the latest
+// MAX_ARCHIVED verified receipts, and the oldest go first when it is full.
+// A dropped action that was not verified is counted (droppedUnresolved): a
+// task that forgot an unresolved action is never reported as Verified.
+// Each subagent run keeps its own record of the same size (startChild); the
+// task's record keeps the latest MAX_SUBRECORDS of them.
+const MAX_ACTIONS = 100;
+const MAX_ARCHIVED = 100;
+const MAX_SUBRECORDS = 20;
+const MAX_SAVED_SUBRECORDS = 64;
+const countOf = value => Number.isSafeInteger(value) && value >= 0;
+
 // An unresolved action is one of three kinds:
 //   open        it failed, did not run, or its effect is unknown; or it ran
 //               and a host check could verify it but has not yet;
@@ -86,8 +96,24 @@ export function wasRetried(action, actions) {
   return actions.some(later => (later.state === 'submitted' || later.state === 'verified') &&
     later.name === action.name && later.target === action.target && serialOf(later) > serial);
 }
-export const openActions = evidence => evidence.unresolved().filter(action => !isUnchecked(action) && !wasRetried(action, evidence.actions));
-export const uncheckedActions = evidence => evidence.unresolved().filter(isUnchecked);
+// A file change that a later successful change to the same file replaced
+// (an edit, then another edit): the file never holds its revision again, so
+// no read can verify it. The later change carries the obligation. Archived
+// actions were verified.
+const LATER_SETTLED_STATES = new Set(['submitted', 'verified']);
+export function wasSuperseded(action, actions, archived = []) {
+  if (action.state !== 'submitted' || !FILE_MUTATIONS.has(action.name) || !action.target) return false;
+  const serial = serialOf(action);
+  return [...actions, ...archived].some(later => FILE_MUTATIONS.has(later.name) && later.target === action.target &&
+    LATER_SETTLED_STATES.has(later.state ?? 'verified') && serialOf(later) > serial);
+}
+// The task's record and its subagents' records: a task is judged by all of
+// them; retries and replacements are matched within one record.
+const recordsOf = evidence => evidence.records?.() ?? [evidence];
+const ownUnresolved = record => record.ownUnresolved?.() ?? record.unresolved();
+export const openActions = evidence => recordsOf(evidence).flatMap(record => ownUnresolved(record).filter(action => !isUnchecked(action) &&
+  !wasRetried(action, record.actions) && !wasSuperseded(action, record.actions, record.archived)));
+export const uncheckedActions = evidence => recordsOf(evidence).flatMap(record => ownUnresolved(record).filter(isUnchecked));
 
 export function taskOutcome(evidence) {
   const open = openActions(evidence);
@@ -95,7 +121,11 @@ export function taskOutcome(evidence) {
   if (open.some(action => action.state === 'failed' || action.state === 'not_executed')) return 'Blocked';
   if (open.length) return 'Partial';
   if (uncheckedActions(evidence).length) return 'Finished';
-  return evidence.actions.some(action => action.state === 'verified') || evidence.snapshot?.().verifiedCount > 0 ? 'Verified' : 'Finished';
+  const records = recordsOf(evidence);
+  // An unresolved action the rolling record let go may still be open.
+  if (records.some(record => record.droppedUnresolved?.() > 0)) return 'Finished';
+  return records.some(record => record.actions.some(action => action.state === 'verified') || record.snapshot?.().verifiedCount > 0)
+    ? 'Verified' : 'Finished';
 }
 
 // What an action was, for the user: its tool and target, never its arguments.
@@ -128,9 +158,12 @@ export function taskReceiptReport(task) {
     ...task.actions.filter(item => item.state === 'verified').map(item => item.id)];
   const unresolved = task.actions.filter(item => item.state !== 'verified' && !task.excludedActionIds?.includes(item.id));
   const legacy = (task.verifiedCount ?? 0) - (task.archived?.length ?? 0);
-  return `task ${task.taskId}; verified ${verified.length + Math.max(0, legacy)}${verified.length ? ` [verified ${verified.join(', ')}]` : ''}` +
-    `${legacy > 0 ? ` (${legacy} legacy receipts retired without references)` : ''}; ` +
-    `unresolved ${unresolved.length ? unresolved.map(item => `${item.id} (${item.state})`).join(', ') : 'none'}`;
+  const dropped = task.droppedUnresolved ?? 0;
+  const own = `task ${task.taskId}; verified ${verified.length + Math.max(0, legacy)}${verified.length ? ` [verified ${verified.join(', ')}]` : ''}` +
+    `${legacy > 0 ? ` (${legacy} older receipts no longer listed)` : ''}; ` +
+    `unresolved ${unresolved.length ? unresolved.map(item => `${item.id} (${item.state})`).join(', ') : 'none'}` +
+    `${dropped > 0 ? ` (${dropped} older unresolved receipts dropped)` : ''}`;
+  return [own, ...(task.subrecords ?? []).map(record => `subagent ${taskReceiptReport(record)}`)].join(' | ');
 }
 
 // Fail closed on malformed or future records. Sessions keep only bounded,
@@ -214,6 +247,19 @@ export function validTaskEvidence(value) {
       !Array.isArray(excludedActionIds) || excludedActionIds.length > 100 ||
       new Set(excludedActionIds).size !== excludedActionIds.length ||
       excludedActionIds.some(id => typeof id !== 'string' || !actions.some(action => action.id === id))) return null;
+  const droppedUnresolved = value.droppedUnresolved ?? 0;
+  const nextChild = value.nextChild ?? 0;
+  if (!countOf(droppedUnresolved) || !countOf(nextChild)) return null;
+  // Subagent records: one level deep, each a valid record of its own.
+  let subrecords;
+  if (value.subrecords !== undefined) {
+    if (!Array.isArray(value.subrecords) || value.subrecords.length > MAX_SAVED_SUBRECORDS ||
+        value.subrecords.some(item => item?.subrecords !== undefined)) return null;
+    subrecords = value.subrecords.map(validTaskEvidence);
+    const ids = subrecords.map(item => item?.taskId);
+    if (subrecords.some(item => !item) || ids.includes(value.taskId) || new Set(ids).size !== ids.length ||
+        nextChild < subrecords.length) return null;
+  }
   return { version: 1, taskId: value.taskId, actions, observations,
     ...(value.archived !== undefined ? { archived: archived.map(item => ({ id: item.id, name: item.name, target: item.target,
       verifiedAt: item.verifiedAt, predicate: item.predicate,
@@ -222,24 +268,36 @@ export function validTaskEvidence(value) {
     ...(objective !== undefined ? { objective } : {}),
     ...(value.excludedActionIds !== undefined ? { excludedActionIds } : {}),
     ...(value.nextSerial !== undefined ? { nextSerial } : {}),
-    ...(value.verifiedCount !== undefined ? { verifiedCount } : {}) };
+    ...(value.verifiedCount !== undefined ? { verifiedCount } : {}),
+    ...(value.droppedUnresolved !== undefined ? { droppedUnresolved } : {}),
+    ...(value.nextChild !== undefined ? { nextChild } : {}),
+    ...(subrecords !== undefined ? { subrecords } : {}) };
 }
 
 // Host-authored observations never inherit a model's assertion of completion.
-export function createTaskEvidence(taskId, saved = null, objective = undefined) {
+// family: the task's record and its subagents' records (startChild). Each
+// keeps its own actions; a look at a target is noted in all of them, and an
+// action whose effect is unknown (or still running) in any of them holds back
+// the same change everywhere.
+export function createTaskEvidence(taskId, saved = null, objective = undefined, family = null) {
   const restored = validTaskEvidence(saved);
-  const actions = restored?.taskId === taskId ? restored.actions : [];
-  const observations = restored?.taskId === taskId ? restored.observations : [];
-  let serial = restored?.nextSerial ?? actions.length;
-  let verifiedCount = restored?.verifiedCount ?? 0;
-  const archived = restored?.archived ?? [];
-  const taskObjective = restored?.objective ?? objective;
-  const excludedActionIds = restored?.excludedActionIds ?? [];
+  const own = restored?.taskId === taskId ? restored : null;
+  const actions = own ? own.actions : [];
+  const observations = own ? own.observations : [];
+  let serial = own?.nextSerial ?? actions.length;
+  let verifiedCount = own?.verifiedCount ?? 0;
+  let droppedUnresolved = own?.droppedUnresolved ?? 0;
+  const archived = own?.archived ?? [];
+  const taskObjective = own?.objective ?? objective;
+  const excludedActionIds = own?.excludedActionIds ?? [];
+  const isRoot = family === null;
+  family ??= { children: [], live: new Set(), nextChild: own?.nextChild ?? 0 };
+  const familyRecords = () => [family.root, ...family.children];
   function compact() {
     // Retain unresolved obligations, not unbounded completed history. A count
     // records retired verified receipts without pretending they can be replayed.
     for (let i = actions.length - 1; i >= 0; i--) {
-      if (archived.length < 100 && actions[i].state === 'verified' && !excludedActionIds.includes(actions[i].id) && observations.some(observation =>
+      if (actions[i].state === 'verified' && !excludedActionIds.includes(actions[i].id) && observations.some(observation =>
         observation.target === actions[i].target && observation.observedAt === actions[i].verification?.observation?.observedAt &&
         (actions[i].name === 'computer' ? observation.kind === 'computer_verified' && observation.actionId === actions[i].id
           : observation.revision === actions[i].expectedRevision))) {
@@ -253,6 +311,12 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
       }
     }
     archived.sort((a, b) => Number(a.id.slice(taskId.length + 1)) - Number(b.id.slice(taskId.length + 1)));
+    // The archive rolls too; verifiedCount still counts what it let go.
+    if (archived.length > MAX_ARCHIVED) archived.splice(0, archived.length - MAX_ARCHIVED);
+    pruneObservations();
+  }
+  // Observations nothing retained refers to any more.
+  function pruneObservations() {
     const referenced = new Set(actions.filter(action => action.state === 'verified').map(action => action.verification?.observation?.observedAt));
     for (let i = observations.length - 1; i >= 0; i--) if (observations[i].kind !== 'computer_state' && !referenced.has(observations[i].observedAt)) observations.splice(i, 1);
     // A plain screen state outlives the action it followed: once that action
@@ -263,9 +327,24 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
       if (observation.kind === 'computer_state' && observation.actionId !== null && !retained.has(observation.actionId)) observation.actionId = null;
     }
   }
+  // Room for one more action: verified ones are archived first, then the
+  // oldest actions go. One still running is never dropped (its result has
+  // yet to be recorded); only a record of nothing but running calls is full.
   function reserve() {
-    if (actions.length >= 100) compact();
-    if (actions.length >= 100) throw new TaskEvidenceCapacityError('Task evidence capacity reached: preserve this task and start a new one before dispatch; archived and unresolved receipts cannot be evicted.');
+    if (actions.length < MAX_ACTIONS) return;
+    compact();
+    while (actions.length >= MAX_ACTIONS) {
+      const oldest = actions.findIndex(action => !inFlight.has(action.id));
+      if (oldest < 0) throw new TaskEvidenceCapacityError(`Task evidence capacity reached: ${MAX_ACTIONS} changes in this task are still running, so nothing more was dispatched. Your next message starts a new task; /continue returns to this one.`);
+      drop(oldest);
+    }
+    pruneObservations();
+  }
+  function drop(index) {
+    const [action] = actions.splice(index, 1);
+    const excluded = excludedActionIds.indexOf(action.id);
+    if (excluded >= 0) excludedActionIds.splice(excluded, 1);
+    else if (action.state !== 'verified') droppedUnresolved++;
   }
   // The saved record holds at most 100 observations: plain screen states go
   // first, then observations no retained verification refers to.
@@ -287,16 +366,45 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
       if (action.state === 'outcome_unknown' && !action.inspectedAt && !inFlight.has(action.id) && inspects(action)) action.inspectedAt = observedAt;
     }
   }
-  return {
+  const ledger = {
     taskId,
     objective: taskObjective,
     actions,
     observations,
-    snapshot() { if (actions.length > 90) compact(); return { version: 1, taskId, actions, observations, archived, nextSerial: serial, verifiedCount,
-      ...(taskObjective !== undefined ? { objective: taskObjective } : {}), excludedActionIds: [...excludedActionIds] }; },
+    archived,
+    snapshot() {
+      if (actions.length > 90) compact();
+      return { version: 1, taskId, actions, observations, archived, nextSerial: serial, verifiedCount,
+        ...(taskObjective !== undefined ? { objective: taskObjective } : {}), excludedActionIds: [...excludedActionIds],
+        ...(droppedUnresolved ? { droppedUnresolved } : {}),
+        ...(isRoot && family.nextChild ? { nextChild: family.nextChild, subrecords: family.children.map(child => child.snapshot()) } : {}) };
+    },
+    // This record and, for the task's own record, its subagents' records.
+    records() { return isRoot ? familyRecords() : [ledger]; },
+    droppedUnresolved() { return droppedUnresolved; },
+    // A new record for one subagent run, kept with the task's record. The
+    // oldest finished subagent records go once there are MAX_SUBRECORDS; what
+    // they left unresolved is counted as dropped.
+    startChild() {
+      if (!isRoot) return family.root.startChild();
+      const child = createTaskEvidence(`${taskId.slice(0, 50)}-s${++family.nextChild}`, null, undefined, family);
+      family.children.push(child);
+      family.live.add(child);
+      for (let i = 0; family.children.length > MAX_SUBRECORDS && i < family.children.length;) {
+        const old = family.children[i];
+        if (family.live.has(old)) { i++; continue; }
+        family.children.splice(i, 1);
+        droppedUnresolved += old.ownUnresolved().length + old.droppedUnresolved();
+        verifiedCount += old.snapshot().verifiedCount + old.actions.filter(action => action.state === 'verified').length;
+      }
+      return child;
+    },
+    // The subagent run this record belongs to has ended.
+    close() { family.live.delete(ledger); },
     exclude(actionId) {
       const action = actions.find(item => item.id === actionId);
-      if (!action || action.state === 'verified' || excludedActionIds.includes(actionId)) return false;
+      if (!action) return isRoot && family.children.some(child => child.exclude(actionId));
+      if (action.state === 'verified' || excludedActionIds.includes(actionId)) return false;
       excludedActionIds.push(actionId);
       return true;
     },
@@ -312,9 +420,10 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
       inFlight.add(action.id);
       return action;
     },
-    record(name, args = {}, result = {}, effect = 'read-only', actionId = null) {
-      const observedAt = new Date().toISOString();
-      if (effect === 'read-only') {
+    // A look, recorded in every record of the task: a subagent's read can
+    // verify the task's change, and the other way round.
+    observe(name, args = {}, result = {}, observedAt = new Date().toISOString()) {
+      {
         if (name === 'computer' && CUA_OBSERVING_OPERATIONS.has(args.operation) &&
             !NON_TARGET_OBSERVATIONS.has(args.operation) && result.ok === true && result.complete !== false) {
           const target = computerTarget(args);
@@ -363,6 +472,13 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
         }
         return null;
       }
+    },
+    record(name, args = {}, result = {}, effect = 'read-only', actionId = null) {
+      const observedAt = new Date().toISOString();
+      if (effect === 'read-only') {
+        for (const record of familyRecords()) record.observe(name, args, result, observedAt);
+        return null;
+      }
       const target = name === 'computer' ? computerTarget(args) : FILE_MUTATIONS.has(name) ? fileTarget(args.path ?? args.file_path ?? result.path) : null;
       const state = result.not_executed || result.denied ? 'not_executed'
         : result.outcome_unknown || result.cancelled || result.timeout || result.timed_out ? 'outcome_unknown'
@@ -393,15 +509,51 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
       if (!existing) actions.push(action);
       return action;
     },
-    unresolved() { return actions.filter(action => action.state !== 'verified' && !excludedActionIds.includes(action.id)); },
+    ownUnresolved() { return actions.filter(action => action.state !== 'verified' && !excludedActionIds.includes(action.id)); },
+    unresolved() { return ledger.records().flatMap(record => record.ownUnresolved()); },
+    // An earlier matching action, in any record of the task, whose effect is
+    // unknown. One still running (another subagent's call in flight) is not
+    // unknown: see runningFor.
     unknownFor(name, args = {}) {
-      const target = actionTarget(name, args);
-      // Without a target, one unknown command must not block unrelated calls
-      // of the same tool. Legacy records without a digest still block by name.
-      // An action whose target was inspected since (noteInspection) no longer blocks.
-      const operation = target === null ? operationHash(name, args) : null;
-      return actions.find(action => action.state === 'outcome_unknown' && !action.inspectedAt && action.name === name && action.target === target &&
-        (target !== null || !action.operationHash || action.operationHash === operation)) ?? null;
+      return firstMatch(record => record.matchingOwn(name, args, 'unknown'));
+    },
+    // A matching action begun and not yet recorded: the same change running
+    // now in a parallel subagent.
+    runningFor(name, args = {}) {
+      return firstMatch(record => record.matchingOwn(name, args, 'running'));
+    },
+    matchingOwn(name, args, kind) {
+      return matching(name, args, kind === 'running' ? action => inFlight.has(action.id)
+        : action => !inFlight.has(action.id) && !action.inspectedAt);
+    },
+    // An action begun for a call that was then refused before dispatch (a
+    // feature's bind hook): the call stays out of the record.
+    discard(actionId) {
+      if (!inFlight.delete(actionId)) return false;
+      const index = actions.findIndex(action => action.id === actionId);
+      if (index >= 0 && actions[index].state === 'outcome_unknown') actions.splice(index, 1);
+      return true;
     },
   };
+  if (isRoot) {
+    family.root = ledger;
+    for (const saved of own?.subrecords ?? []) family.children.push(createTaskEvidence(saved.taskId, saved, undefined, family));
+  }
+  return ledger;
+  function firstMatch(find) {
+    for (const record of familyRecords()) {
+      const found = find(record);
+      if (found) return found;
+    }
+    return null;
+  }
+  function matching(name, args, accept) {
+    const target = actionTarget(name, args);
+    // Without a target, one unknown command must not block unrelated calls
+    // of the same tool. Legacy records without a digest still block by name.
+    // An action whose target was inspected since (noteInspection) no longer blocks.
+    const operation = target === null ? operationHash(name, args) : null;
+    return actions.find(action => action.state === 'outcome_unknown' && action.name === name && action.target === target &&
+      (target !== null || !action.operationHash || action.operationHash === operation) && accept(action)) ?? null;
+  }
 }

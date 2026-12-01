@@ -17,8 +17,8 @@ import { CREDENTIAL_REF_PATTERN } from "./hosts.js";
 import { ACL_FUNCTION, asciiJson, runWithStdin } from "./protected-store.js";
 
 export const CREDENTIALS_DIR = join(CONFIG_DIR, "credentials");
-export const MAX_USERNAME_CHARS = 256;
-export const MAX_PASSWORD_CHARS = 1024;
+const MAX_USERNAME_CHARS = 256;
+const MAX_PASSWORD_CHARS = 1024;
 
 export function credentialPath(ref, directory = CREDENTIALS_DIR) {
   if (typeof ref !== "string" || !CREDENTIAL_REF_PATTERN.test(ref)) throw new Error("Invalid credential_ref.");

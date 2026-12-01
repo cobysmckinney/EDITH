@@ -3,7 +3,7 @@
 //   replaceStoreFile  a whole file replaced in one step, nothing left behind;
 //   withStoreLock     a read-change-write that one process does at a time.
 // Everything here is synchronous, like the stores that use it.
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { PROCESS_STARTED_AT, processAlive } from "./process-owner.js";
@@ -18,7 +18,8 @@ function pauseSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function retryWhileBusy(action) {
+// Runs a file operation again, briefly, while Windows refuses it with a busy code.
+export function retryWhileBusy(action) {
   for (let attempt = 1; ; attempt++) {
     try { return action(); }
     catch (error) {
@@ -28,21 +29,33 @@ function retryWhileBusy(action) {
   }
 }
 
-function renameWithRetry(from, to) {
+// Renames a completely written file into place, retried while Windows
+// briefly refuses it.
+export function renameWithRetry(from, to) {
   retryWhileBusy(() => renameSync(from, to));
 }
 
 // Replaces a file through a private (0600) temporary file beside it and a
 // rename: readers see the old file or the new one, never part of one. The
-// temporary file is removed when the write or the rename fails, so a failed
-// save leaves no copy of the content (API keys, for providers.json) behind.
-export function replaceStoreFile(path, text) {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+// temporary file is flushed to disk before the rename, so a crash soon after
+// cannot leave a cut file where the old one was. It is removed when the write
+// or the rename fails, so a failed save leaves no copy of the content (API
+// keys, for providers.json) behind. This is the one writer for every file
+// Wingman keeps in ~/.edith; `mode` is the new file's mode and
+// `directoryMode` that of folders created for it.
+export function replaceStoreFile(path, text, { mode = 0o600, directoryMode = 0o700 } = {}) {
+  mkdirSync(dirname(path), { recursive: true, mode: directoryMode });
   const temporary = `${path}.${randomUUID()}.tmp`;
+  let fd;
   try {
-    writeFileSync(temporary, text, { mode: 0o600, flag: "wx" });
+    fd = openSync(temporary, "wx", mode);
+    writeFileSync(fd, text, "utf8");
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
     renameWithRetry(temporary, path);
   } catch (error) {
+    if (fd !== undefined) try { closeSync(fd); } catch { /* the write's own error is the one to report */ }
     rmSync(temporary, { force: true });
     throw error;
   }

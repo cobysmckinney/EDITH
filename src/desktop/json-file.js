@@ -1,16 +1,23 @@
 // The desktop's small state files under ~/.edith (the open-chat list, the
 // tour, the window's place): written whole to a temporary file, then renamed
-// over the old one, so a crash mid-write never leaves half a file.
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+// over the old one, so a crash mid-write never leaves half a file. Windows
+// briefly refusing a file (antivirus, an indexer) is retried (src/store-file.js).
+import { readFileSync, renameSync } from "node:fs";
+import { replaceStoreFile, retryWhileBusy } from "../store-file.js";
 
 export function writeJsonAtomic(path, data) {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${process.pid}.tmp`;
-  try {
-    writeFileSync(temporary, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
-    renameSync(temporary, path);
-  } finally { try { unlinkSync(temporary); } catch { /* renamed */ } }
+  replaceStoreFile(path, JSON.stringify(data));
+}
+
+// The file's text, or null when it is missing. Any other failure throws.
+export function readStateText(path) {
+  try { return retryWhileBusy(() => readFileSync(path, "utf8")); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+}
+
+// Moves a file that cannot be used out of the way, keeping it for the user.
+export function setAsideFile(path, aside) {
+  retryWhileBusy(() => renameSync(path, aside));
 }
 
 // The parsed file, or null when it is missing or not JSON.

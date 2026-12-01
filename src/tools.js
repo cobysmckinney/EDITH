@@ -225,7 +225,16 @@ function matchEol(oldStr, eol) {
   return normalized;
 }
 
+// An edit_file error returned before any write began is a clean refusal: the
+// file was not touched, so the call is marked not_executed and a linked batch
+// row stays open for a corrected call. A failure during the write is not.
 export function editFileTool(args = {}) {
+  const attempt = { writing: false };
+  const result = editFile(args, attempt);
+  return result.error && !attempt.writing ? { ...result, not_executed: true } : result;
+}
+
+function editFile(args, attempt) {
   if (typeof args.path !== "string" || !args.path.trim()) {
     return { error: "edit_file needs a path." };
   }
@@ -249,6 +258,7 @@ export function editFileTool(args = {}) {
       if (oldStr !== "" || args.expected_revision !== undefined) {
         return editResult(fullPath, { action: "file_not_found", error: "File does not exist. Use empty old_str without expected_revision to create it." });
       }
+      attempt.writing = true;
       atomicWriteFile(fullPath, args.new_str);
       return editResult(fullPath, { action: "file_created", bytes_written: Buffer.byteLength(args.new_str), revision: fileRevision(args.new_str) });
     }
@@ -288,6 +298,7 @@ export function editFileTool(args = {}) {
         return editResult(fullPath, { error: "File already exists. Whole-file replacement requires overwrite:true and expected_revision from read_file. Use nonempty old_str for an exact edit." });
       }
       const replacementBytes = encode(normalizeText(args.new_str));
+      attempt.writing = true;
       atomicWriteFile(writePath, replacementBytes, previous);
       return editResult(fullPath, { action: "file_overwritten", bytes_before: originalBytes.length, bytes_written: replacementBytes.length, revision: fileRevision(replacementBytes) });
     }
@@ -326,6 +337,7 @@ export function editFileTool(args = {}) {
     }
 
     const replacementBytes = encode(replacement);
+    attempt.writing = true;
     atomicWriteFile(writePath, replacementBytes, previous);
 
     const linesBefore = original.split("\n").length;

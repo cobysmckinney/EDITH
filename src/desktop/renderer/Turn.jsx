@@ -74,7 +74,7 @@ function LiveOutput({ text, id }) {
 // nested: a subagent's own steps, listed under its row. They show while it
 // works and fold with the row's details once it has finished. A running
 // step expands to its live output; once it finishes, the result replaces it.
-export const StepRow = memo(function StepRow({ entry, nested = [] }) {
+const StepRow = memo(function StepRow({ entry, nested = [] }) {
   const [open, setOpen] = useState(false);
   const { action, target } = stepParts(entry.label);
   const running = entry.status === 'running';

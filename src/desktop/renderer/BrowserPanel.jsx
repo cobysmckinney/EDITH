@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { ConfirmButton, SearchField } from './ui.jsx';
 import { useStage } from './use-stage.js';
 import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDetail, defaultCertificate, bookmarkDetail, filterBookmarks, canBookmark, BOOKMARK_FILTER_FROM } from './browser-panel-view.js';
+import { mayTakeFocus, usePromptFocus } from './focus-policy.js';
 
 const api = window.edith;
 
@@ -35,8 +36,12 @@ function AddressBar({ tab, focusRequest, onError }) {
   const url = tab?.url ?? '';
   useEffect(() => { if (!editing) setText(addressOf(tab)); }, [url, tab?.id, editing]);
   useEffect(() => { if (focusRequest) { field.current?.focus(); field.current?.select(); } }, [focusRequest]);
-  // A blank tab starts in the address bar.
-  useEffect(() => { if (tab && !addressOf(tab) && !tab.loading) field.current?.focus(); }, [tab?.id]);
+  // A blank tab starts in the address bar, unless the user is typing in
+  // another field (a follow-up in the message box while Wingman opens a tab):
+  // the rest of their keys must not become a search in Wingman's tab.
+  useEffect(() => {
+    if (tab && !addressOf(tab) && !tab.loading && mayTakeFocus(document.activeElement, { ownField: field.current })) field.current?.focus();
+  }, [tab?.id]);
   const go = event => {
     event.preventDefault();
     const address = text.trim();
@@ -60,35 +65,43 @@ function AddressBar({ tab, focusRequest, onError }) {
 
 // A page's alert, confirm or prompt, answered here instead of in a native
 // window. The page waits until it is answered (by the user, or by Wingman).
+// Focus follows the prompt rule (focus-policy.js): someone typing elsewhere
+// keeps the keyboard, or it goes to the card where keys answer nothing, and
+// OK accepts nothing for a moment after the question appears.
 function PageDialog({ tab, onError }) {
   const { dialog } = tab;
   const [text, setText] = useState(dialog.defaultText);
+  const card = useRef(null);
   const primary = useRef(null);
   const field = useRef(null);
-  useEffect(() => { (dialog.type === 'prompt' ? field : primary).current?.focus(); }, [tab.id, dialog.message]);
+  const armed = usePromptFocus(`${tab.id}:${dialog.message}`, card, dialog.type === 'prompt' ? field : primary);
   const answer = accept => api.browser.answerDialog(tab.id, accept, dialog.type === 'prompt' && accept ? text : null).catch(onError);
-  return <form className="browser-dialog" role="alertdialog" aria-label="The page asks" onSubmit={event => { event.preventDefault(); answer(true); }}
+  return <form ref={card} tabIndex={-1} className="browser-dialog" role="alertdialog" aria-label="The page asks" onSubmit={event => { event.preventDefault(); if (armed) answer(true); }}
     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); answer(dialog.type === 'alert'); } }}>
     <p className="browser-dialog-origin">{hostOf(tab.url) || 'This page'} says</p>
     <p className="browser-dialog-message">{dialog.message || '(no message)'}</p>
     {dialog.type === 'prompt' && <input ref={field} type="text" aria-label="Your answer" maxLength={2000} value={text} onChange={event => setText(event.target.value)} />}
     <div className="browser-dialog-actions">
       {dialog.type !== 'alert' && <button type="button" className="outline-button small-button" onClick={() => answer(false)}>Cancel</button>}
-      <button ref={primary} type="submit" className="primary-button small-button">OK</button>
+      <button ref={primary} type="submit" className="primary-button small-button" aria-disabled={!armed}>OK</button>
     </div>
   </form>;
 }
 
 // A site asks for a client certificate: a smart card's, or one installed on
 // this computer. Only the user chooses; the computer then asks for a card's
-// PIN in its own window, which Wingman never sees.
+// PIN in its own window, which Wingman never sees. A certificate is never
+// sent by a key meant for something else: while the user is typing, focus
+// stays put or goes to the card, and "Use this certificate" accepts nothing
+// for a moment after the request appears (focus-policy.js).
 function CertificatePrompt({ tab, onError }) {
   const { certificate } = tab;
   const [selected, setSelected] = useState(() => defaultCertificate(certificate.choices));
+  const card = useRef(null);
   const primary = useRef(null);
-  useEffect(() => { primary.current?.focus(); }, [certificate.id]);
+  const armed = usePromptFocus(`${tab.id}:${certificate.id}`, card, primary);
   const answer = index => api.browser.chooseCertificate(tab.id, certificate.id, index).catch(onError);
-  return <form className="browser-dialog browser-certificate" role="alertdialog" aria-label="Choose a certificate" onSubmit={event => { event.preventDefault(); answer(selected); }}>
+  return <form ref={card} tabIndex={-1} className="browser-dialog browser-certificate" role="alertdialog" aria-label="Choose a certificate" onSubmit={event => { event.preventDefault(); if (armed) answer(selected); }}>
     <p className="browser-dialog-origin">{certificate.site || 'This site'} asks for a certificate to identify you</p>
     <div className="browser-certificate-list" role="radiogroup" aria-label="Your certificates">
       {certificate.choices.map((choice, index) => <label key={index} className={`browser-certificate-choice${choice.expired ? ' expired' : ''}`}>
@@ -102,7 +115,7 @@ function CertificatePrompt({ tab, onError }) {
     <p className="browser-certificate-note">For a smart card, your computer asks for the card's PIN in its own window. Wingman never sees the PIN and cannot choose for you.</p>
     <div className="browser-dialog-actions">
       <button type="button" className="outline-button small-button" title="The site is not sent a certificate. It will not ask again until Wingman restarts." onClick={() => answer(null)}>Continue without one</button>
-      <button ref={primary} type="submit" className="primary-button small-button">Use this certificate</button>
+      <button ref={primary} type="submit" className="primary-button small-button" aria-disabled={!armed}>Use this certificate</button>
     </div>
   </form>;
 }
@@ -169,7 +182,7 @@ export function WaitingBar({ waiting, onShowChat }) {
 // solo: the browser has the whole pane (the chat is hidden behind it).
 // waiting: { chatId, text } while a chat hidden that way waits on the user;
 // onShowChat(chatId) brings that chat back into view.
-export function BrowserPanel({ view, bookmarks = [], solo, canSplit, wide, focusAddress, waiting = null, onShowChat, onWide, onClose, onError }) {
+export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], solo, canSplit, wide, focusAddress, waiting = null, onShowChat, onWide, onClose, onError }) {
   const stage = useRef(null);
   // What is open under the toolbar: 'bookmarks', 'more' (the options) or nothing.
   const [drawer, setDrawer] = useState(null);
@@ -226,4 +239,4 @@ export function BrowserPanel({ view, bookmarks = [], solo, canSplit, wide, focus
       </div>}
     <Downloads downloads={view.downloads} onError={onError} />
   </section>;
-}
+});

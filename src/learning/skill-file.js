@@ -23,7 +23,7 @@
 // previous is the version this one replaced (0: none, the skill was new).
 // Version numbers are never reused, so after an undo the version below is not
 // always the one before; files written before the field existed leave it empty.
-export const ORIGINS = ["learned", "personal"];
+const ORIGINS = ["learned", "personal"];
 
 // The limits that define a valid skill, in characters. One definition for the
 // learner (reflection replies, the safety check, curator merges) and for

@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
-import { PageHeader, Empty, SettingsLink, ConfirmButton, SearchField } from './ui.jsx';
+import { PageHeader, Empty, SettingsLink, ConfirmButton, SearchField, useFocusAfterRender, RenameField } from './ui.jsx';
 import { groupHistory, rowDate, rowDetails, searchRows } from './history-view.js';
 import { searchWords, highlightParts, plainExcerpt } from './history-search.js';
 
@@ -10,19 +10,6 @@ const SCHEDULED_PREFIX = '[Scheduled] ';
 const SEARCH_DELAY_MS = 300;
 const PENDING_RETRY_MS = 1000;
 const MAX_PENDING_RETRIES = 20;
-
-function RenameField({ title, onDone }) {
-  const [value, setValue] = useState(title);
-  const field = useRef(null);
-  useEffect(() => { field.current?.focus(); field.current?.select(); }, []);
-  const finish = save => onDone(save && value.trim() && value.trim() !== title ? value.trim() : null);
-  return <input ref={field} className="session-rename" value={value} maxLength={80} aria-label="Conversation name"
-    onChange={event => setValue(event.target.value)} onBlur={() => finish(true)}
-    onKeyDown={event => {
-      if (event.key === 'Enter') { event.preventDefault(); finish(true); }
-      if (event.key === 'Escape') { event.preventDefault(); finish(false); }
-    }} />;
-}
 
 // The text with the searched words marked, as React text nodes.
 function Highlighted({ text, words }) {
@@ -35,10 +22,12 @@ function SessionRow({ item, open, words = [], onResume, onDelete, onRename, onKe
   const scheduled = item.title?.startsWith(SCHEDULED_PREFIX);
   const title = (scheduled ? item.title.slice(SCHEDULED_PREFIX.length) : item.title) || 'Untitled conversation';
   const details = rowDetails(item);
+  const openRef = useRef(null);
+  const focusOpen = useFocusAfterRender(openRef);
   return <li className={`session-row${open ? ' selected' : ''}`}>
     {renaming
-      ? <RenameField title={item.title || ''} onDone={value => { setRenaming(false); if (value) onRename(item.id, value); }} />
-      : <button type="button" className="session-open" onClick={() => onResume(item.id)} title={item.title}>
+      ? <RenameField className="session-rename" label="Conversation name" title={item.title || ''} onDone={(value, byKey) => { setRenaming(false); if (byKey) focusOpen(); if (value) onRename(item.id, value); }} />
+      : <button ref={openRef} type="button" className="session-open" onClick={() => onResume(item.id)} title={item.title}>
         {scheduled && <span className="session-kind" title="Scheduled task run"><Icon name="clock" size={13} /></span>}
         <span className="session-text">
           <span className="session-heading">
@@ -83,7 +72,7 @@ function useContentSearch(query, onSearch) {
 // Saved conversations: resume, rename, keep or delete one, and search them
 // by title and by what was said in them.
 // focusSearch: changes when the search field should take the keyboard (Ctrl+K).
-export function HistoryPage({ sessions, openSessionIds, onResume, onDelete, onRename, onKeep, onSearch, focusSearch = 0 }) {
+export const HistoryPage = memo(function HistoryPage({ sessions, openSessionIds, onResume, onDelete, onRename, onKeep, onSearch, focusSearch = 0 }) {
   const [query, setQuery] = useState('');
   const search = useRef(null);
   useEffect(() => { if (focusSearch) { search.current?.focus(); search.current?.select(); } }, [focusSearch]);
@@ -109,4 +98,4 @@ export function HistoryPage({ sessions, openSessionIds, onResume, onDelete, onRe
       {query ? 'Try other words.' : 'Conversations appear here once you have sent a message.'}
     </Empty>}
   </main>;
-}
+});

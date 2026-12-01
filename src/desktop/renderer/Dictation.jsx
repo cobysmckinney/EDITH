@@ -1,22 +1,23 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { ConfirmButton, SettingRow, SettingsGroup, Toggle, usePoll } from './ui.jsx';
+import { ConfirmButton, SettingRow, SettingsGroup, Toggle, useLatest, usePoll } from './ui.jsx';
 import { levelHeight, startRecording } from './dictation-recorder.js';
 import { createDictationStream } from './dictation-stream.js';
 import { cleanDictation } from './dictation-text.js';
 import { PAUSE_CHOICES, chooseMicrophone, listMicrophones, readDictationPrefs, writeDictationPrefs } from './dictation-prefs.js';
+import { byteLabel } from './text-format.js';
 
 const api = window.edith;
 const POLL_MS = 500;
-const megabytes = bytes => `${Math.round(bytes / 1_000_000)} MB`;
 const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 // The dictation model's state from main, polled while it downloads. Null
 // until known, and always null where the app has no dictation (the website
 // demo) or this computer cannot run it.
-export function useDictationStatus(onError) {
+function useDictationStatus(onError) {
   const [view, setView] = useState(null);
-  const refresh = useCallback(() => (api.dictation ? api.dictation.status().then(setView, onError) : Promise.resolve()), [onError]);
+  const reportError = useLatest(onError);
+  const refresh = useCallback(() => (api.dictation ? api.dictation.status().then(setView, error => reportError.current(error)) : Promise.resolve()), []);
   useEffect(() => { refresh(); }, [refresh]);
   usePoll(view?.phase === 'downloading', refresh, POLL_MS);
   const act = action => () => api.dictation[action]().then(setView, error => { onError(error); refresh(); });
@@ -25,24 +26,24 @@ export function useDictationStatus(onError) {
 
 // What dictation needs and the download's progress (the composer's prompt
 // and Settings both show it).
-export function DictationSetup({ view, onDownload, onCancel, onRemove }) {
+function DictationSetup({ view, onDownload, onCancel, onRemove }) {
   const { model, progress } = view;
   const percent = progress?.total ? Math.min(100, Math.floor((progress.received / progress.total) * 100)) : 0;
   return <div className="dictation-setup">
     <p>Dictation turns your speech into text on this computer with {model.name}; your voice never leaves it.
-      {!view.installed && ` It needs a one-time ${megabytes(model.size)} download.`}</p>
+      {!view.installed && ` It needs a one-time ${byteLabel(model.size)} download.`}</p>
     <small className="page-note">{model.license}{model.licenseUrl && <> (<a href={model.licenseUrl} onClick={event => { event.preventDefault(); api.openExternal(model.licenseUrl).catch(() => {}); }}>terms</a>)</>}.</small>
     {view.phase === 'downloading' && <div className="dictation-progress" role="status">
       <progress max={100} value={percent} aria-label="Download progress" />
-      <span>{percent}% of {megabytes(model.size)}</span>
+      <span>{percent}% of {byteLabel(model.size)}</span>
       <button type="button" className="outline-button small-button" onClick={onCancel}>Cancel</button>
     </div>}
     {view.phase === 'error' && <p className="form-error" role="alert">{view.error}</p>}
     {view.phase !== 'downloading' && !view.installed && <button type="button" className="primary-button small-button dictation-download" onClick={onDownload}>
-      Download ({megabytes(model.size)})</button>}
+      Download ({byteLabel(model.size)})</button>}
     {view.installed && onRemove && <div className="update-row">
       <span className="tag tag-sage">Ready</span>
-      <ConfirmButton className="outline-button small-button" confirmLabel={`Remove (frees ${megabytes(model.size)})`} onConfirm={onRemove}>Remove the model</ConfirmButton>
+      <ConfirmButton className="outline-button small-button" confirmLabel={`Remove (frees ${byteLabel(model.size)})`} onConfirm={onRemove}>Remove the model</ConfirmButton>
     </div>}
   </div>;
 }
@@ -108,7 +109,7 @@ const silentWave = () => new Array(WAVE_BARS).fill(0);
 
 // The microphone's loudness over the last few seconds, newest on the right,
 // so the user can see it is picking them up.
-export function DictationWave({ levels }) {
+function DictationWave({ levels }) {
   return <span className="dictation-wave" aria-hidden="true">
     {levels.map((level, index) => <i key={index} style={{ '--height': level.toFixed(2) }} />)}
   </span>;

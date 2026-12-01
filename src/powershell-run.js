@@ -1,9 +1,15 @@
-// Runs a short, bounded PowerShell script and reads back its stdout. Used by
-// the Windows toast notification tool. This is deliberately not run_shell:
-// the caller embeds model-controlled text as base64 inside the script, so it
-// needs no quoting and none of run_shell's timeout/cwd/streaming machinery.
+// Starting powershell.exe for a bounded run: runPowerShellProcess is the one
+// spawn / timeout / cancel / exit skeleton, shared by runPowerShellScript
+// (below) and a safe change's script runs (src/change-runners.js).
+//
+// runPowerShellScript runs a short, bounded PowerShell script and reads back
+// its stdout. Used by the Windows toast notification tool and the safe-change
+// programs. This is deliberately not run_shell: the caller embeds
+// model-controlled text as base64 inside the script, so it needs no quoting
+// and none of run_shell's cwd/streaming machinery.
 
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { POWERSHELL_EXECUTABLE as POWERSHELL, powerShellArguments } from "./shell.js";
 import { stopChildTree } from "./process-tree.js";
 import { shellEnvironment } from "./shell-environment.js";
@@ -12,26 +18,24 @@ const OUTPUT_LIMIT = 16_000;
 // How long a finished script's output pipes are read before it is reported.
 const EXIT_GRACE_MS = 1_000;
 
-export function runPowerShellScript(script, timeoutMs = 10_000, signal) {
+// Runs powershell.exe with `args`, passing each output chunk (a Buffer) to
+// onStdout / onStderr along with stop(reason), which ends the run and its
+// whole process tree. Resolves once it has ended:
+//   { code, stopped }   stopped: "" or the reason ("timed_out", "cancelled",
+//                       or what the caller passed to stop)
+//   { startError }      powershell.exe could not be started
+// The caller checks signal.aborted before starting.
+export function runPowerShellProcess(args, { timeoutMs, signal, onStdout = () => {}, onStderr = () => {} } = {}) {
   return new Promise((resolve) => {
-    if (signal?.aborted) return resolve({ error: "PowerShell operation cancelled.", not_executed: true });
     let child;
-    try {
-      child = spawn(POWERSHELL, powerShellArguments(script), { env: shellEnvironment(), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    } catch (err) {
-      return resolve({ error: `Could not start ${POWERSHELL}: ${err.message}` });
-    }
-
-    const output = { stdout: "", stderr: "" };
-    let settled = false;
-    let stopped = "";
-    let graceTimer = null;
+    try { child = spawn(POWERSHELL, args, { env: shellEnvironment(), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }); }
+    catch (error) { return resolve({ startError: `Could not start ${POWERSHELL}: ${error.message}` }); }
+    let settled = false, stopped = "", graceTimer = null;
     // The whole tree: a script's own child processes must not outlive it.
-    const stop = reason => { stopped = reason; stopChildTree(child); };
-    const timer = setTimeout(() => stop("PowerShell operation timed out."), timeoutMs);
-    const onAbort = () => stop("PowerShell operation cancelled; its outcome may be unknown.");
+    const stop = (reason) => { if (!stopped) stopped = reason; stopChildTree(child); };
+    const timer = setTimeout(() => stop("timed_out"), timeoutMs);
+    const onAbort = () => stop("cancelled");
     signal?.addEventListener("abort", onAbort, { once: true });
-
     const finish = (result) => {
       if (settled) return;
       settled = true;
@@ -40,26 +44,13 @@ export function runPowerShellScript(script, timeoutMs = 10_000, signal) {
       signal?.removeEventListener("abort", onAbort);
       resolve(result);
     };
-
-    // Keep at most OUTPUT_LIMIT characters per stream; more output than that
-    // stops the script, since these helpers only expect a short reply.
-    const collect = (field) => (chunk) => {
-      const available = Math.max(0, OUTPUT_LIMIT - output[field].length);
-      output[field] += chunk.slice(0, available);
-      if (chunk.length > available) stop("PowerShell output exceeded its limit.");
-    };
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", collect("stdout"));
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", collect("stderr"));
-    child.on("error", (err) => finish({ error: `Could not start ${POWERSHELL}: ${err.message}` }));
-    const ended = (code) => {
-      if (stopped) return finish({ error: stopped, outcome_unknown: true });
-      if (code !== 0) return finish({ error: output.stderr.trim() || `powershell exited with code ${code}` });
-      finish({ stdout: output.stdout });
-    };
-    // "close" waits for every holder of the output pipes, so a native program
-    // the script started could keep a stopped or finished call from returning.
+    child.stdout.on("data", (chunk) => onStdout(chunk, stop));
+    child.stderr.on("data", (chunk) => onStderr(chunk, stop));
+    child.on("error", (error) => finish({ startError: `Could not start ${POWERSHELL}: ${error.message}` }));
+    const ended = (code) => finish({ code, stopped });
+    // "close" waits for every holder of the output pipes, including a program
+    // the script left running in the background. Report the script's own exit
+    // shortly after it instead of a false timeout once that program ends.
     child.on("exit", (code) => {
       if (settled) return;
       graceTimer = setTimeout(() => {
@@ -71,4 +62,31 @@ export function runPowerShellScript(script, timeoutMs = 10_000, signal) {
     });
     child.on("close", ended);
   });
+}
+
+const STOP_MESSAGES = {
+  timed_out: "PowerShell operation timed out.",
+  cancelled: "PowerShell operation cancelled; its outcome may be unknown.",
+};
+
+// Resolves { stdout } when the script exits 0, else { error } (with
+// outcome_unknown when it was stopped). outputLimit bounds each stream: more
+// output than that stops the script, since callers only expect a short
+// reply. keepOutput adds what the script printed to an error result too.
+export async function runPowerShellScript(script, timeoutMs = 10_000, signal, { outputLimit = OUTPUT_LIMIT, keepOutput = false } = {}) {
+  if (signal?.aborted) return { error: "PowerShell operation cancelled.", not_executed: true };
+  const output = { stdout: "", stderr: "" };
+  const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
+  const collect = (field) => (chunk, stop) => {
+    const textValue = decoders[field].write(chunk);
+    const available = Math.max(0, outputLimit - output[field].length);
+    output[field] += textValue.slice(0, available);
+    if (textValue.length > available) stop("PowerShell output exceeded its limit.");
+  };
+  const run = await runPowerShellProcess(powerShellArguments(script), { timeoutMs, signal, onStdout: collect("stdout"), onStderr: collect("stderr") });
+  const printed = keepOutput ? { stdout: output.stdout } : {};
+  if (run.startError) return { error: run.startError };
+  if (run.stopped) return { error: STOP_MESSAGES[run.stopped] ?? run.stopped, outcome_unknown: true, ...printed };
+  if (run.code !== 0) return { error: output.stderr.trim() || `powershell exited with code ${run.code}`, ...printed };
+  return { stdout: output.stdout };
 }

@@ -370,6 +370,37 @@ test("a new event sent as body_text is judged on its JSON", () => {
   assert.equal(policy.classifyGraphRequest({ method: "POST", path: "/me/events", body_file: "C:/tmp/event.json" }).effect, "outward");
 });
 
+test("unrecognised writes under a routine area are not routine: copies, string bodies, aliases and casts (#464)", () => {
+  // Every OneNote copy or move action reads its destination, copyToSectionGroup included.
+  for (const action of ["copyToSectionGroup", "copyToNotebook", "moveToSection"]) {
+    const verdict = policy.classifyGraphRequest({ method: "POST", path: `/me/onenote/sections/S1/${action}`, body_file: "C:/tmp/copy.json" });
+    assert.equal(verdict.effect, "outward", action);
+  }
+  assert.equal(effect("POST", "/me/onenote/sections/S1/copyToSectionGroup", { id: "SG1", groupId: "G1" }), "outward");
+  assert.equal(effect("POST", "/me/onenote/sections/S1/copyToSectionGroup", { id: "SG1" }), "write");
+  // A string body in a $batch is read by Graph, so it is judged unreadable.
+  const batch = (body) => policy.classifyGraphRequest({ method: "POST", path: "/$batch", body: { requests: [
+    { id: "1", method: "PATCH", url: "/me/drive/items/ID", body }] } }).effect;
+  assert.equal(batch('{"parentReference":{"driveId":"b!colleague"}}'), "outward");
+  assert.equal(batch({ parentReference: { driveId: "b!colleague" } }), "outward");
+  assert.equal(batch({ name: "renamed.docx" }), "write");
+  // The namespace alias and any qualified name are matched on the part after the last dot.
+  for (const path of ["/me/messages/AAMk=/graph.send", "/me/messages/AAMk=/Graph.Reply", "/me/messages/AAMk=/my.alias.forward"]) {
+    assert.equal(effect("POST", path, {}), "outward", path);
+  }
+  // A type cast followed by more of the path, or a qualified area, is not a routine place.
+  for (const [method, path] of [
+    ["PATCH", "/me/messages/AAMk=/microsoft.graph.eventMessage/event"],
+    ["PATCH", "/me/messages/AAMk=/event"],
+    ["POST", "/me/graph.messages"],
+    ["PATCH", "/me/mailFolders/inbox/microsoft.graph.mailSearchFolder/messages/A"],
+  ]) assert.equal(effect(method, path, { subject: "x" }), "outward", `${method} ${path}`);
+  // A qualified action as the last segment is still judged by its name.
+  assert.equal(effect("POST", "/me/messages/AAMk=/microsoft.graph.createReply", {}), "write");
+  assert.equal(effect("PATCH", "/me/messages/AAMk=/extensions/Com.Contoso.Referral", {}), "write");
+  assert.equal(effect("POST", "/me/messages('AAMk.x=')/createForward", {}), "write", "a dot inside a key is not a cast");
+});
+
 test("invalid methods and paths are refused before anything is sent", () => {
   assert.throws(() => policy.classifyGraphRequest({ method: "TRACE", path: "/me" }), /method must be/);
   for (const path of [undefined, "", "   ", "/", "/v1.0", "/me/../users", "/me/%2e%2e/users", "/me/./x", "/me\\messages", "/me/messages#x", "/me/mess\nages", "/me/%zz", `/${"a".repeat(4001)}`]) {

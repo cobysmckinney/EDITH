@@ -47,6 +47,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `submit(chatId, text, attachmentIds = [])` | `undefined` | Starts a turn or slash command in that chat; resolves once accepted (not when finished; watch events). Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working: `N chats are already working, the most allowed at once...`. |
 | `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
 | `setForeground(allowed)` (on `edith.chats`) | boolean | Foreground Cua control for the whole app (boolean only, validated in the preload and main). Every chat's `meta.foreground` follows. Allowed while chats work. |
+| `setReasoning(chatId, visible)` | `visible` | "Show reasoning in replies": a boolean (validated in the preload and main). The main process owns the flag, which `/thinking` also toggles; the chat's `reasoning-visible` event reports it. |
 | `setMode(chatId, mode)` | `mode` | The chat's approval mode: `'ask'`, `'auto'` or `'plan'` (validated in the preload and main). Allowed while the chat works. The current mode is `meta.approvalMode`. |
 | `pickDirectory(chatId)` | path or `null` | Shows a folder dialog in the main process and makes the chosen folder the chat's working folder: its relative paths, `run_shell`, approvals' workspace, the model's `Workspace` and AGENTS.md guidance use it (`src/workspace.js`). The renderer never supplies a path. Resolves the folder now in use; a cancelled dialog changes nothing. Rejects while the chat works or awaits an answer. The folder is `meta.directory`, is saved with the open-chat list and the conversation, and survives `/new`. Changing it ends the chat's shell (and Administrator) session. |
 | `clearDirectory(chatId)` | `null` | Back to the default workspace (the directory Wingman was started from). Same rules as `pickDirectory`. |
@@ -61,7 +62,6 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `dismissSide(chatId, id)` | `boolean` | The side answer's panel was closed: stops question `id` if it is still being answered (`true` when it was). |
 | `attachDialog(chatId)` / `attachFiles(chatId, files)` / `attachData(chatId, name, bytes)` | `[{ id, name, kind, size }]` | Staged per chat, at most 10 per message. Files attached in one call are staged together or not at all: when one cannot be attached (too large, a folder) or they do not all fit, the call rejects and stages nothing. |
 | `removeAttachment(chatId, id)` | `boolean` | |
-| `save(chatId)` | session id | `/save` in that chat (chat must be idle): a new saved record, kept. Like `deleteSession`, it leaves a task paused on a usage limit waiting to continue. |
 | `keep(chatId, kept)` | `ChatSummary` | Keep (the header's pin): `true` exempts the chat's conversation from History's budget, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task's next checkpoint carries it. Rejects for a chat with no conversation. |
 | `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into that chat, replacing its conversation; if another chat already has the session open, activates that chat and returns its id instead. |
 | `deleteSession(chatId, sessionId)` | `true` | Deletes every record of the conversation, run as a command in that (idle) chat. A recovery record owned by another open chat cannot be deleted. |
@@ -263,7 +263,6 @@ and cannot call any of this.
 | `navigate(tabId, address)` | the URL opened | Only `http`, `https` and `about:blank` are ever loaded; anything else becomes a search. |
 | `back(tabId)` / `forward(tabId)` / `reload(tabId)` / `stop(tabId)` / `close(tabId)` / `activate(tabId)` | `true` | `activate` makes the tab the shown one. |
 | `setBounds(bounds)` | `true` | `{ x, y, width, height }` (whole pixels inside the window's content, at least 50 x 50): where the shown tab's page is drawn. `null` hides it; the tab keeps running out of sight. The page is a native layer above the app's own content, so send `null` while anything is drawn over the page area. |
-| `focus()` | `true` | Gives the keyboard to the shown page. |
 | `answerDialog(tabId, accept, text = null)` | boolean | Answers the tab's waiting page dialog: OK (`true`) or Cancel, with a prompt's text (at most 2,000 characters). `false` when none is waiting. |
 | `chooseCertificate(tabId, requestId, index = null)` | boolean | Answers a site's request for a client certificate (a smart card's, or one installed on this computer): `index` is the chosen one's place in the request's `choices`, `null` continues without a certificate. `false` when that request is no longer waiting. Only the user answers; the browser tool cannot. |
 | `handoff(tabId, done)` | boolean | Hands back a tab Wingman handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
@@ -344,12 +343,10 @@ the renderer, in either direction.
 
 | Method | Resolves to | Notes |
 | --- | --- | --- |
-| `list(chatId)` | `Artifact[]` | The chat's artifacts, oldest first. The renderer normally builds this from `artifact` events. |
 | `show(chatId, id)` | `ArtifactView` | Loads the artifact into the panel's page. Rejects for an id the chat does not list. |
 | `reload()` | `ArtifactView` or `null` | Reads the shown artifact's file again. |
 | `clear()` | `true` | The panel closed: the page shows nothing. |
 | `setBounds(bounds)` | `true` | As `browser.setBounds`: where the page is drawn, or `null` to hide it. |
-| `focus()` | `true` | Gives the keyboard to the page. |
 | `saveAs(chatId, id)` | file name or `null` | The main process shows a save dialog and copies the file there; `null` when cancelled. |
 | `open(chatId, id)` / `reveal(chatId, id)` | `true` | The file in its own app, or selected in its folder. |
 
@@ -417,7 +414,7 @@ runs a script: "Ask Wingman to run" only prefills the composer with a
 ### Recorded changes (`window.edith`)
 
 The Changes page: Wingman's recorded system changes in `~/.edith/changes`
-(see `src/changes.js`), read by `src/desktop/changes-data.js`, which the main
+(see `src/change-records.js`), read by `src/desktop/changes-data.js`, which the main
 process imports only where the Windows admin pack is available; elsewhere the
 page is absent and every method rejects. Ids match `^CHG-\d{8}-\d{3,}$`; the
 preload rejects anything else and the main process validates again. The page

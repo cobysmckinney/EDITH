@@ -149,6 +149,21 @@ export function stageAttachmentFromBytes(staged, name, bytes) {
   return attachment;
 }
 
+// The user removed a staged file, or its message will never be sent (the
+// chat closed): its copy is deleted now rather than kept until the prune (#501).
+// Files a message was sent with leave the staging first and are kept.
+export function unstageAttachment(staged, id) {
+  const attachment = staged.get(id);
+  if (!attachment) return false;
+  staged.delete(id);
+  try { rmSync(attachment.path, { force: true }); } catch { /* removed by the prune */ }
+  return true;
+}
+
+export function discardStagedAttachments(staged) {
+  for (const id of [...staged.keys()]) unstageAttachment(staged, id);
+}
+
 function sizeLabel(bytes) {
   return bytes < 1024 ? `${bytes} B` : bytes < 1_048_576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`;
 }

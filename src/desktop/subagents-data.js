@@ -79,7 +79,7 @@ export function saveSubagentsFromDesktop(value, directory = SUBAGENTS_DIR) {
     if (Object.keys(kept).length) merged[name] = kept;
   }
   saveSubagentSettings({ enabled: incoming.enabled, profiles: merged }, directory);
-  recordDiagnostic('subagent_settings_saved', { enabled: incoming.enabled, overrides: Object.keys(merged).length });
+  recordDiagnostic('subagent_settings_saved', { mode: incoming.enabled ? 'enabled' : 'disabled', count: Object.keys(merged).length });
   return subagentsView(directory);
 }
 
@@ -110,7 +110,7 @@ export function createSubagentFromDesktop(fields, directory = SUBAGENTS_DIR) {
   const path = join(directory, `${id}.md`);
   if (existsSync(path)) throw new Error(`A subagent named ${id} already exists.`);
   writeFileSync(path, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-  recordDiagnostic('subagent_created', { access, tools });
+  recordDiagnostic('subagent_created', { mode: access, kind: tools });
   return subagentsView(directory);
 }
 

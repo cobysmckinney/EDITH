@@ -6,10 +6,11 @@
 // Pure data, like profiles.js: the engine applies them when it reloads its
 // extensions (src/agent/settings.js), so a change takes effect on the next
 // model round without a restart.
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
 import { SUBAGENTS_DIR } from "../constants.js";
+import { isRecord as record } from "../is-record.js";
+import { replaceStoreFile } from "../store-file.js";
 import { SUBAGENT_NAME_PATTERN, MAX_SUBAGENT_ROUNDS, MAX_SUBAGENT_TOOL_CALLS } from "./profiles.js";
 
 export const SUBAGENT_SETTINGS_FILE = "settings.json";
@@ -17,8 +18,6 @@ const MAX_OVERRIDES = 64;
 const MODEL_PATTERN = /^[^\s\x00-\x1f\x7f]{1,120}$/;
 
 export const DEFAULT_SUBAGENT_SETTINGS = Object.freeze({ enabled: true, profiles: Object.freeze({}) });
-
-const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 function wholeNumber(value, field, max) {
   if (value === undefined || value === null) return undefined;
@@ -88,11 +87,7 @@ export function saveSubagentSettings(value, directory = SUBAGENTS_DIR) {
   const settings = normalizeSubagentSettings(value);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const path = subagentSettingsPath(directory);
-  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, JSON.stringify(settings, null, 2) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
-    renameSync(temporary, path);
-  } finally { rmSync(temporary, { force: true }); }
+  replaceStoreFile(path, JSON.stringify(settings, null, 2) + "\n");
   return settings;
 }
 

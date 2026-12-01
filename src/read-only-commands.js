@@ -19,8 +19,9 @@
 //                                    conversion to a type (typeConversionProblem)
 //                                    and each file redirection (redirectionProblem)
 //   powerShellReadOnlyProblem(text)  both, for one command
-import { classifyCommand, classifyParsedCommands, describeRisk } from "./command-safety.js";
+import { classifyCommand, classifyParsedCommands, describeRisk, scanCommands } from "./command-safety.js";
 import { parsePowerShell, formatParseErrors } from "./script-check.js";
+import { ipCommandProblem, systemctlVerb } from "./command-verbs.js";
 
 // ---------------------------------------------------------------------------
 // The command as text
@@ -58,7 +59,7 @@ export function readOnlyCommandProblem(command, suffix = "The command must be re
 
 // Verb-Noun command names in text (or a parsed command name) whose verb can
 // change state, lowercased and de-duplicated.
-export function mutatingVerbs(text) {
+function mutatingVerbs(text) {
   return [...new Set([...String(text ?? "").matchAll(MUTATING_VERB)].map((match) => match[0].toLowerCase())
     .filter((verb) => !READ_ONLY_VERBS.has(verb)))];
 }
@@ -514,90 +515,73 @@ function readExpansion(text, index, expanded, quoted) {
   return { text: `$${name}`, end: index + 1 + name.length };
 }
 
-// Reads a command line the way bash splits it: simple commands of words
-// with quotes and backslashes removed, so the checks see what each program
-// receives (find -del''ete is find -delete). Redirections and their targets
-// are left out (the caller refuses writing ones). Returns { segments,
-// expanded } (the names of the variables expanded), or { problem } for what
-// the check does not follow.
-function readBashCommands(text) {
-  const segments = [];
-  const expanded = new Set();
-  let words = [];
-  let word = null;
-  let dropNext = false;
-  const endWord = () => {
-    if (word !== null) { if (dropNext) dropNext = false; else words.push(word); }
-    word = null;
-  };
-  const endSegment = () => { endWord(); dropNext = false; if (words.length) segments.push(words); words = []; };
-  const append = (part) => { word = (word ?? "") + part; };
+// What the check does not follow in one word as it is written (its source
+// text): quotes that never close, a subshell or command group, brace
+// expansion, and the expansions readExpansion refuses. The names of plain
+// $NAME expansions go into expanded. Returns the problem or null.
+function wordProblem(source, expanded) {
   let index = 0;
-  while (index < text.length) {
-    const char = text[index];
+  while (index < source.length) {
+    const char = source[index];
     if (char === "'") {
-      const end = text.indexOf("'", index + 1);
-      if (end < 0) return { problem: "an unclosed quote" };
-      append(text.slice(index + 1, end));
+      const end = source.indexOf("'", index + 1);
+      if (end < 0) return "an unclosed quote";
       index = end + 1;
     } else if (char === '"') {
-      let part = "";
-      for (index += 1; text[index] !== '"'; ) {
-        if (index >= text.length) return { problem: "an unclosed quote" };
-        if (text[index] === "\\" && /[$`"\\\n]/.test(text[index + 1] ?? "")) {
-          if (text[index + 1] !== "\n") part += text[index + 1];
-          index += 2;
-        } else if (text[index] === "$") {
-          const expansion = readExpansion(text, index, expanded, true);
-          if (expansion.problem) return expansion;
-          part += expansion.text;
+      for (index += 1; source[index] !== '"'; ) {
+        if (index >= source.length) return "an unclosed quote";
+        if (source[index] === "\\") index += 2;
+        else if (source[index] === "$") {
+          const expansion = readExpansion(source, index, expanded, true);
+          if (expansion.problem) return expansion.problem;
           index = expansion.end;
-        } else part += text[index++];
+        } else index += 1;
       }
-      append(part);
       index += 1;
-    } else if (char === "\\") {
-      if (index + 1 < text.length && text[index + 1] !== "\n") append(text[index + 1]);
-      index += 2;
-    } else if (char === "$") {
-      const expansion = readExpansion(text, index, expanded, false);
-      if (expansion.problem) return expansion;
-      append(expansion.text);
+    } else if (char === "\\") index += 2;
+    else if (char === "$") {
+      const expansion = readExpansion(source, index, expanded, false);
+      if (expansion.problem) return expansion.problem;
       index = expansion.end;
-    } else if (char === " " || char === "\t") {
-      endWord();
-      index += 1;
-    } else if (char === "#" && word === null) {
-      // A comment runs to the end of the line; what it holds never runs.
-      const end = text.indexOf("\n", index);
-      index = end < 0 ? text.length : end;
-    } else if (char === "&" && text[index + 1] === ">") {
-      endWord();
-      index += text[index + 2] === ">" ? 3 : 2;
-      dropNext = true;
-    } else if (";&|\n".includes(char)) {
-      endSegment();
-      index += 1;
-    } else if (char === "<" || char === ">") {
-      if (text.startsWith("<<", index)) return { problem: "a here-document" };
-      // "2>": the digits name the descriptor.
-      if (word !== null && /^\d+$/.test(word)) word = null; else endWord();
-      index += (char === ">" ? /[>&|]/ : /[&>]/).test(text[index + 1] ?? "") ? 2 : 1;
-      dropNext = true;
     } else if (char === "(" || char === ")" || char === "{") {
-      return { problem: char === "{" ? "brace expansion or a command group" : "a subshell" };
-    } else {
-      append(char);
-      index += 1;
-    }
+      return char === "{" ? "brace expansion or a command group" : "a subshell";
+    } else index += 1;
   }
-  endSegment();
-  return { segments, expanded };
+  return null;
 }
 
-// sed: "-i" edits in place, a script file cannot be seen, and inside a
-// script "e" runs a shell command and "w"/"W" write a file (also as flags
-// of s///). args are the words after "sed". Returns what is wrong, or null.
+// Reads a command line the way bash splits it (scanCommands, the one shell
+// tokenizer): simple commands of words with quotes and backslashes removed,
+// so the checks see what each program receives (find -del''ete is find
+// -delete). Redirections, their targets and descriptor numbers are left out
+// of the words (the caller refuses writing ones). Returns { segments,
+// expanded, redirects } (the names of the variables expanded, the files
+// output goes to), or { problem } for what the check does not follow; the
+// first such problem in the text is the one reported.
+function readBashCommands(text) {
+  const commands = scanCommands(text, "bash");
+  const expanded = new Set();
+  const problems = [];
+  const segments = [];
+  const redirects = [];
+  for (const command of commands) {
+    redirects.push(...command.redirects);
+    if (command.inputs) problems.push({ at: command.tokens[0]?.start ?? 0, problem: "a here-document" });
+    for (const { start, end } of [...command.tokens, ...command.redirectSpans]) {
+      const problem = wordProblem(text.slice(start, end), expanded);
+      if (problem) problems.push({ at: start, problem });
+    }
+    const words = command.tokens.filter((token) => !token.source && !token.descriptor).map((token) => token.value);
+    if (words.length) segments.push(words);
+  }
+  if (problems.length) return { problem: problems.reduce((first, entry) => (entry.at < first.at ? entry : first)).problem };
+  if (commands.incomplete) return { problem: "an unclosed quote" };
+  return { segments, expanded, redirects };
+}
+
+// sed: "-i" edits in place and a script file cannot be seen. The script
+// itself must fit sedScriptIsSafe; args are the words after "sed". Returns
+// what is wrong, or null.
 function sedProblem(args) {
   const scripts = [];
   let named = false;
@@ -623,15 +607,90 @@ function sedProblem(args) {
     }
     if (!named && !scripts.length) scripts.push(word);
   }
-  // What is left of a script once the text of s/…/…/ and /…/ is taken out
-  // is its commands and flags.
-  const commands = (script) => script.replace(/s(.)(?:\\.|(?!\1)[\s\S])*\1(?:\\.|(?!\1)[\s\S])*\1/g, "s").replace(/\/(?:\\.|[^/\\])*\//g, "");
-  return scripts.some((script) => /[ewW]/.test(commands(script))) ? "sed running a command or writing a file" : null;
+  // sed joins the -e scripts with line breaks.
+  return sedScriptIsSafe(scripts.join("\n")) ? null : "sed running a command or writing a file";
+}
+
+// Commands that only print or change the text sed holds in memory; l, q
+// and Q may take a number.
+const SED_TEXT_COMMANDS = "pPdDnNgGhHxzF=lqQ";
+
+// True when a sed script is only addresses and SED_TEXT_COMMANDS, blocks,
+// s/…/…/ with the flags g, p, i, m and a number, and y/…/…/. Anything else
+// (e and w, the e and w flags, r, a, labels, a text that does not parse) is
+// refused: sed reads its delimiters, escapes and addresses differently from
+// a pattern that only looks for the letters.
+function sedScriptIsSafe(script) {
+  const reader = { script, at: 0 };
+  let depth = 0;
+  for (;;) {
+    skipWhile(reader, /[\s;]/);
+    if (reader.at >= script.length) return depth === 0;
+    if (script[reader.at] === "#") { skipWhile(reader, /[^\n]/); continue; }
+    const addressed = sedAddresses(reader);
+    if (addressed === null) return false;
+    skipWhile(reader, /[\s!]/);
+    const command = script[reader.at++];
+    if (command === "{") { depth += 1; continue; }
+    if (command === "}") { if (addressed || --depth < 0) return false; }
+    else if (command === "s") { if (!sedDelimited(reader, 2)) return false; skipWhile(reader, /[gpiImM0-9]/); }
+    else if (command === "y") { if (!sedDelimited(reader, 2)) return false; }
+    else if (command && SED_TEXT_COMMANDS.includes(command)) { if ("lqQ".includes(command)) { skipWhile(reader, /[ \t]/); skipWhile(reader, /\d/); } }
+    else return false;
+    skipWhile(reader, /[ \t]/);
+    if (!/^[;\n}#]?$/.test(script[reader.at] ?? "")) return false;
+  }
+}
+
+function skipWhile(reader, pattern) {
+  while (reader.at < reader.script.length && pattern.test(reader.script[reader.at])) reader.at += 1;
+}
+
+// Up to two addresses (1, $, /re/, \cREc, first~step, addr,+N, addr,~N).
+// Returns whether there was one, or null when one does not parse.
+function sedAddresses(reader) {
+  const first = sedAddress(reader);
+  if (first === null || !first) return first;
+  if (reader.script[reader.at] !== ",") return true;
+  reader.at += 1;
+  if (/[+~]/.test(reader.script[reader.at] ?? "")) { reader.at += 1; skipWhile(reader, /\d/); return true; }
+  return sedAddress(reader) ? true : null;
+}
+
+function sedAddress(reader) {
+  const char = reader.script[reader.at];
+  if (/\d/.test(char ?? "")) {
+    skipWhile(reader, /\d/);
+    if (reader.script[reader.at] === "~") { reader.at += 1; skipWhile(reader, /\d/); }
+    return true;
+  }
+  if (char === "$") { reader.at += 1; return true; }
+  if (char !== "/" && char !== "\\") return false;
+  if (char === "\\") reader.at += 1;
+  if (!sedDelimited(reader, 1)) return null;
+  skipWhile(reader, /[IM]/);
+  return true;
+}
+
+// Reads a delimiter and `parts` texts each closed by it, as sed does: a
+// backslash takes the next character. False when the text does not close.
+function sedDelimited(reader, parts) {
+  const { script } = reader;
+  const delimiter = script[reader.at];
+  if (delimiter === undefined || delimiter === "\n" || delimiter === "\\") return false;
+  reader.at += 1;
+  for (let part = 0; part < parts; part++) {
+    while (reader.at < script.length && script[reader.at] !== delimiter) reader.at += script[reader.at] === "\\" ? 2 : 1;
+    if (reader.at >= script.length) return false;
+    reader.at += 1;
+  }
+  return true;
 }
 
 // awk: only -F and -v are accepted (-f, -i, -l and -E load a program Wingman
 // cannot see; gawk's -p, -o and -d write files). In the program, system(),
-// a pipe ("cmd" | getline, print | "sh"), ">" and @load run or write.
+// a pipe ("cmd" | getline, print | "sh"), ">" and @load run or write, and
+// gawk's @name() calls whatever function a variable names (f="system").
 function awkProblem(args) {
   for (let index = 0; index < args.length; index++) {
     const word = args[index];
@@ -644,7 +703,17 @@ function awkProblem(args) {
   return null;
 }
 
-const awkProgramProblem = (program) => (/system\s*\(|close\s*\(|[|>]|@\s*(load|include)/.test(program) ? "awk with side effects" : null);
+const awkProgramProblem = (program) => (/system\s*\(|close\s*\(|[|>@]/.test(program) ? "awk with side effects" : null);
+
+// systemctl: only the verbs that report, with every option before the verb
+// unable to take the verb as its value (--property status isolate x).
+const SYSTEMCTL_READ_VERBS = new Set(["status", "is-active", "is-enabled", "is-failed", "list-units", "list-unit-files", "list-timers", "show", "cat"]);
+
+function systemctlProblem(args) {
+  const { verb, problem } = systemctlVerb(args);
+  if (problem) return problem;
+  return SYSTEMCTL_READ_VERBS.has(verb) ? null : `systemctl ${verb ?? ""}`.trim();
+}
 
 // date with a positional time (MMDDhhmm) or -s sets the clock: only a
 // format and the options that choose how to show a time are accepted.
@@ -671,6 +740,8 @@ export function bashReadOnlyProblem(command, suffix = "The command must be read-
   if (/(?<![&>])>{1,2}(?!>|\s*(?:\/dev\/null\b|&\d))|&>(?!\s*\/dev\/null\b)/.test(text)) return `Refused: the command redirects output to a file. ${suffix}`;
   const read = readBashCommands(text);
   if (read.problem) return `Refused: ${read.problem} is not allowed here. ${suffix}`;
+  // ">&name" writes the file name: bash reads it as one word, the pattern above as a stream.
+  if (read.redirects.some((target) => target !== "/dev/null")) return `Refused: the command redirects output to a file. ${suffix}`;
   const blocked = [];
   const assigned = new Set();
   for (const words of read.segments) {
@@ -698,7 +769,7 @@ export function bashReadOnlyProblem(command, suffix = "The command must be read-
     if (program === "ss" && args.some((word) => /^-[a-zA-Z]*[KD]/.test(word) || longOption(word, ["kill", "diag"]))) blocked.push("ss --kill");
     if (program === "dmesg" && args.some((word) => /^-[a-zA-Z]*[cCnDE]/.test(word) || longOption(word, ["clear", "read-clear", "console-level", "console-off", "console-on"]))) blocked.push("dmesg changes");
     if (program === "find" && /(^|\s)-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/.test(rest)) blocked.push("find with actions");
-    if (program === "systemctl" && !/^(--[\w-]+\s+)*(status|is-active|is-enabled|is-failed|list-units|list-unit-files|list-timers|show|cat)\b/.test(rest)) blocked.push(`systemctl ${args[0] ?? ""}`.trim());
+    if (program === "systemctl") { const problem = systemctlProblem(args); if (problem) blocked.push(problem); }
     if (program === "journalctl" && args.some((word) => longOption(word, ["vacuum-size", "vacuum-time", "vacuum-files", "rotate", "flush", "sync",
       "relinquish-var", "smart-relinquish-var", "update-catalog", "setup-keys", "cursor-file"]))) blocked.push("journalctl maintenance");
     if (program === "date") { const problem = dateProblem(args); if (problem) blocked.push(problem); }
@@ -713,10 +784,12 @@ export function bashReadOnlyProblem(command, suffix = "The command must be read-
     // Package tools: only their query and verify modes. rpm's macros run
     // shell commands (%(…), %{lua:…}) and --pipe runs one on the output.
     if (program === "rpm" && (!/^(-[a-zA-Z]*[qV][a-zA-Z]*|--(query|verify|version))(\s|$)/.test(rest.trim())
-      || args.some((word) => /%\(|lua:/.test(word) || /^-[a-zA-Z]*[DE]/.test(word) || longOption(word, ["define", "eval", "pipe", "macros", "rcfile", "load"])))) blocked.push("rpm changes");
+      || args.some((word) => /%\(|lua:/.test(word) || /^-[a-zA-Z]*[DE]/.test(word)
+        || longOption(word, ["define", "eval", "pipe", "macros", "rcfile", "load", "setperms", "setugids", "setcaps", "restore"])))) blocked.push("rpm changes");
     if (program === "dpkg" && !/^(-[lLsSpC]|--(list|listfiles|status|search|print-avail|audit|get-selections|print-architecture|version))(\s|$)/.test(rest.trim())) blocked.push("dpkg changes");
-    // "ip netns exec" runs a program; -batch reads commands from a file.
-    if (program === "ip" && /\b(add|del|delete|set|flush|change|replace|append|prepend|exec|restore)\b|(^|\s)-(b|batch|force)(\s|$)/.test(rest)) blocked.push("ip changes");
+    // Only an object's show, list and get ("ip netns exec" runs a program,
+    // -batch reads commands from a file, and iproute2 accepts prefixes).
+    if (program === "ip" && ipCommandProblem(args)) blocked.push("ip changes");
   }
   // A variable the command sets itself, or $_ (the last argument of the
   // command before), carries text the checks above never saw as written.

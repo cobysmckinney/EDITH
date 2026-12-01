@@ -2,11 +2,11 @@
 
 Wingman is a general-purpose personal and workflow agent that works on your own computer. Ask it in plain words and it does the work: browser tasks in its own built-in browser, research, inbox and admin work in Microsoft 365, files and documents, shell commands, and the apps on your desktop. It learns reusable skills from your work and your documents, runs tasks and bots on a schedule, and picks up where it left off across sessions.
 
-Wingman works with any OpenAI-compatible model API, or with your Codex or Claude Code sign-in. It runs from source with Node.js; the desktop app is an Electron window. Wingman was called EDITH before: an existing install updates in place and keeps its data in `~/.edith`.
+Wingman works with any OpenAI-compatible model API, or with your Codex or Claude Code sign-in. It runs from source; the desktop app is an Electron window. On Windows it runs on the Node.js inside that signed Electron runtime; on macOS and Linux on Node.js. Wingman was called EDITH before: an existing install updates in place and keeps its data in `~/.edith`.
 
 ## Install
 
-You need Node.js 22.13 or newer (https://nodejs.org). The installers never install Node.js for you.
+Windows needs nothing else: the installer downloads Wingman's signed desktop runtime, which contains Node.js. macOS and Linux need Node.js 22.13 or newer (https://nodejs.org). The installers never install Node.js for you.
 
 Windows (PowerShell; installs for you only, no administrator rights):
 

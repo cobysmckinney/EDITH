@@ -54,7 +54,6 @@ const browser = Object.freeze({
   setBounds: bounds => (validBounds(bounds)
     ? invoke('browser:bounds', bounds === null ? null : { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })
     : Promise.reject(new Error('Invalid browser bounds.'))),
-  focus: () => invoke('browser:focus'),
   // Answers a page's alert, confirm or prompt: OK (true) or Cancel, with a
   // prompt's text. Resolves false when that dialog is no longer waiting.
   answerDialog: (tabId, accept, text = null) => (typeof accept === 'boolean' && (text === null || (typeof text === 'string' && text.length <= 2000))
@@ -93,8 +92,6 @@ const artifactId = id => {
 // A call that names an artifact: a malformed id rejects without reaching main.
 const forArtifact = call => { try { return call(); } catch (error) { return Promise.reject(error); } };
 const artifacts = Object.freeze({
-  // [{ id, kind, title, name, bytes, version, updatedAt }] of a chat.
-  list: chatId => callChat('artifacts:list', chatId),
   // Loads one into the panel's page. Resolves { chatId, id, kind, version, note, problem }.
   show: (chatId, id) => forArtifact(() => callChat('artifacts:show', chatId, artifactId(id))),
   // Reads the file of the artifact on display again.
@@ -105,7 +102,6 @@ const artifacts = Object.freeze({
   setBounds: bounds => (validBounds(bounds)
     ? invoke('artifacts:bounds', bounds === null ? null : { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })
     : Promise.reject(new Error('Invalid artifact bounds.'))),
-  focus: () => invoke('artifacts:focus'),
   // A copy where the user chooses (main shows the save dialog). Resolves the
   // saved file's name, or null when cancelled.
   saveAs: (chatId, id) => forArtifact(() => callChat('artifacts:save-as', chatId, artifactId(id))),
@@ -157,6 +153,8 @@ const chats = Object.freeze({
   setForeground: allowed => (typeof allowed === 'boolean' ? invoke('foreground:set', allowed) : Promise.reject(new Error('Invalid foreground setting.'))),
   // The chat's approval mode: 'ask', 'auto' or 'plan'.
   setMode: (chatId, mode) => (['ask', 'auto', 'plan'].includes(mode) ? callChat('chats:set-mode', chatId, mode) : Promise.reject(new Error('Invalid mode.'))),
+  // "Show reasoning in replies": true or false; the chat's `reasoning-visible` event follows.
+  setReasoning: (chatId, visible) => (typeof visible === 'boolean' ? callChat('chats:set-reasoning', chatId, visible) : Promise.reject(new Error('Invalid reasoning setting.'))),
   // The folder the chat works in. The main process shows the folder dialog;
   // no path is ever sent from here. Both resolve the folder now in use
   // (null: the default workspace).
@@ -187,7 +185,6 @@ const chats = Object.freeze({
   attachFiles: (chatId, files) => callChat('chats:attach-paths', chatId, filePaths(files)),
   attachData: (chatId, name, bytes) => callChat('chats:attach-data', chatId, name, bytes),
   removeAttachment: (chatId, id) => callChat('chats:remove-attachment', chatId, id),
-  save: chatId => callChat('chats:save', chatId),
   // Keep: History never removes this chat's conversation (true), or may again (false).
   keep: (chatId, kept) => (typeof kept === 'boolean' ? callChat('chats:keep', chatId, kept) : Promise.reject(new Error('Invalid keep request.'))),
   resume: (chatId, sessionId, here = false) => callChat('chats:resume', chatId, sessionId, here),
@@ -325,7 +322,9 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   openChangeFolder: id => (typeof id === 'string' && CHANGE_ID.test(id) ? invoke('change-folder', id) : Promise.reject(new Error('Invalid change.'))),
   permissions: () => invoke('permissions'),
   addPermission: rule => invoke('permission-add', rule),
-  removePermission: index => invoke('permission-remove', index),
+  // Removes a rule; id is the rule's id as listed. Main re-validates.
+  removePermission: (index, id) => (Number.isSafeInteger(index) && typeof id === 'string' && /^[0-9a-f]{16}$/.test(id)
+    ? invoke('permission-remove', index, id) : Promise.reject(new Error('Invalid rule removal.'))),
   // Moves an allow or ask rule up or down; id is the rule's id as listed. Main re-validates.
   movePermission: (index, direction, id) => (Number.isSafeInteger(index) && ['up', 'down'].includes(direction)
     && typeof id === 'string' && /^[0-9a-f]{16}$/.test(id) ? invoke('permission-move', index, direction, id) : Promise.reject(new Error('Invalid rule move.'))),

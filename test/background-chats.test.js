@@ -131,6 +131,48 @@ test("Stop in the new window ends the background task, which then opens with a n
   await fresh.manager.quitAll({ timeoutMs: 2000 });
 });
 
+// #498: what one window took from a process still running is not applied
+// again by a later window (closing window 2 and opening window 3, or Restart).
+test("a later window does not apply a background result an earlier window already took", async () => {
+  const env = setup();
+  env.live.add(1003);
+  const reply = async (messages, signal) => {
+    if (userSaid(messages, "endless")) await abortable(new Promise(() => {}), signal);
+    return final("ok");
+  };
+  const old = await processWith(reply, { ...env, pid: 1001 });
+  const other = old.manager.create({ activate: false }).id;
+  await old.manager.whenStarted(other);
+  old.manager.submit(old.first, "endless");
+  old.manager.submit(other, "endless");
+  await until(() => summaryOf(old.manager, other).status === "working" && summaryOf(old.manager, old.first).status === "working", "tasks running");
+  let done = false;
+  assert.equal(old.manager.drain({ onDone: () => { done = true; }, pollMs: 10 }), 2);
+
+  const second = await processWith(reply, { ...env, pid: 1002 });
+  assert.equal(second.manager.cancel(other), true);
+  await until(() => !summaryOf(second.manager, other).background, "window 2 opening the stopped chat");
+  assert.equal(summaryOf(second.manager, other).unseen, true);
+  assert.deepEqual(JSON.parse(readFileSyncSafe(join(env.directory, "1001.taken"))), [other]);
+  await until(() => !JSON.parse(readFileSyncSafe(join(env.directory, "1001.json"))).chats.some((chat) => chat.id === other),
+    "the owner no longer publishing the taken chat");
+  second.manager.activate(other);
+  await second.manager.quitAll({ timeoutMs: 2000 });
+
+  const third = await processWith(reply, { ...env, pid: 1003 });
+  const shown = summaryOf(third.manager, other);
+  assert.equal(shown.background, false);
+  assert.equal(shown.outcome, null);
+  assert.equal(summaryOf(third.manager, old.first).background, true, "the chat still working stays in the background");
+  third.manager.activate(old.first);
+  assert.equal(summaryOf(third.manager, other).unseen, false, "the taken result is not marked new again");
+  assert.equal(third.events.some((event) => event.chatId === other && event.type === "message" && /was stopped/.test(event.entry?.text)), false);
+  assert.equal(third.manager.cancel(old.first), true);
+  await until(() => done, "the background process finishing");
+  await until(() => !summaryOf(third.manager, old.first).background, "window 3 opening the other chat");
+  await third.manager.quitAll({ timeoutMs: 2000 });
+});
+
 test("a background task that needs an approval stops instead of waiting for a window", async () => {
   const env = setup();
   writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\nCONFIRM_TOOLS=1\n");

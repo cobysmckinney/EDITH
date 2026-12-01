@@ -6,7 +6,7 @@ export const EMPTY_BROWSER_VIEW = Object.freeze({ tabs: [], activeTabId: null, d
 // whole pane instead of sitting beside the chat.
 export const SIDE_BY_SIDE_MIN_WIDTH = 900;
 export const SIDEBAR_WIDTH = 280;
-export const NARROW_WIDTH = 760;
+const NARROW_WIDTH = 760;
 const MIN_STAGE = 50;
 const BOOKMARK_ID = /^b[1-9][0-9]{0,8}$/;
 // From this many bookmarks on, the list has a field to narrow it.

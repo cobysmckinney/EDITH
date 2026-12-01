@@ -105,13 +105,10 @@ export function installToolGroups(ctx) {
     ctx.activeToolGroups = new Set(normalizeToolGroups(ids));
   }
 
-  Object.assign(ctx, {
+  return {
     rootToolset,
     getActiveToolGroups: () => rootToolset().activeGroups(),
     setToolGroups,
-    activateToolGroups: (ids) => rootToolset().activateGroups(ids),
-    requestTools: () => rootToolset().requestTools(),
     loadToolsHandler: (args) => rootToolset().loadToolsHandler(args),
-    autoActivateToolGroups: (tools) => rootToolset().autoActivate(tools),
-  });
+  };
 }

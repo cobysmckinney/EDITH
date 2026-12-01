@@ -72,7 +72,7 @@ test("replies recorded by several processes at once are all in the ledger, with 
       // Replies arrive apart, however briefly: the processes take turns.
       await new Promise((resolve) => setTimeout(resolve, 1));
     }`);
-  const totals = usage.ledgerTotals(1, { path: LEDGER_PATH, now: new Date("2026-05-01T12:00:00Z") });
+  const totals = usage.usageReport("7d", { path: LEDGER_PATH, now: new Date("2026-05-01T12:00:00Z") }).totals;
   assert.equal(totals.requests, processes * each);
   assert.equal(totals.input, processes * each * reply.input);
   const report = usage.usageReport("24h", { path: LEDGER_PATH, now: new Date("2026-05-01T12:00:00Z") });
@@ -99,10 +99,10 @@ test("a ledger write retries a busy rename, and one that keeps failing breaks no
   let failures = 2;
   withRename((real, ...args) => { if (failures-- > 0) throw busy("EBUSY"); return real(...args); },
     () => { usage.recordLedger(reply, 0, { path: LEDGER_PATH }); usage.flushLedger(LEDGER_PATH); });
-  assert.equal(usage.ledgerTotals(1, { path: LEDGER_PATH }).requests, 1);
+  assert.equal(usage.usageReport("7d", { path: LEDGER_PATH }).totals.requests, 1);
   // Replies are written in batches; flushing inside makes the write happen while rename fails.
   withRename(() => { throw busy("EPERM"); }, () => { usage.recordLedger(reply, 0, { path: LEDGER_PATH }); usage.flushLedger(LEDGER_PATH); });
-  assert.equal(usage.ledgerTotals(1, { path: LEDGER_PATH }).requests, 1);
+  assert.equal(usage.usageReport("7d", { path: LEDGER_PATH }).totals.requests, 1);
   assert.deepEqual(leftovers(), []);
 });
 
@@ -143,7 +143,7 @@ test("the store lock is released after a failure, taken over from a process that
     // The ledger is written anyway: accounting is never dropped for a lock.
     writeFileSync(`${LEDGER_PATH}.lock`, JSON.stringify({ pid: holder.pid, started: Date.now(), token: "held" }));
     usage.recordLedger(reply, 0, { path: LEDGER_PATH });
-    assert.equal(usage.ledgerTotals(1, { path: LEDGER_PATH }).requests, 1);
+    assert.equal(usage.usageReport("7d", { path: LEDGER_PATH }).totals.requests, 1);
   } finally {
     holder.kill();
     await new Promise((resolve) => holder.once("close", resolve));
@@ -156,6 +156,31 @@ test("replaceStoreFile writes private files and replaces the old content whole",
   replaceStoreFile(target, "two\n");
   assert.equal(readFileSync(target, "utf8"), "two\n");
   if (process.platform !== "win32") assert.equal(fs.statSync(target).mode & 0o777, 0o600);
+  assert.deepEqual(leftovers(), []);
+});
+
+test("replaceStoreFile flushes the new content to disk before it renames it into place (#506)", () => {
+  const target = join(CONFIG_DIR, "flushed.json");
+  const steps = [];
+  const realFsync = fs.fsyncSync;
+  const fsynced = mock.method(fs, "fsyncSync", (fd) => { steps.push("fsync"); return realFsync(fd); });
+  syncBuiltinESMExports();
+  try {
+    withRename((real, ...args) => { steps.push("rename"); return real(...args); }, () => replaceStoreFile(target, "flushed\n"));
+  } finally { fsynced.mock.restore(); syncBuiltinESMExports(); }
+  assert.deepEqual(steps, ["fsync", "rename"]);
+  assert.equal(readFileSync(target, "utf8"), "flushed\n");
+});
+
+test("replaceStoreFile retries a rename Windows briefly refuses and takes the file's mode", () => {
+  const target = join(CONFIG_DIR, "shared", "entry.desktop");
+  let refusals = 0;
+  withRename((real, ...args) => {
+    if (refusals++ < 2) throw busy("EBUSY");
+    return real(...args);
+  }, () => replaceStoreFile(target, "[Desktop Entry]\n", { mode: 0o644 }));
+  assert.equal(readFileSync(target, "utf8"), "[Desktop Entry]\n");
+  if (process.platform !== "win32") assert.equal(fs.statSync(target).mode & 0o777, 0o644 & ~process.umask());
   assert.deepEqual(leftovers(), []);
 });
 

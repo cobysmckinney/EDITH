@@ -31,7 +31,9 @@ export function declareToolPresentations(entries = {}) {
 
 const count = (n, one, many) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const firstLine = (text) => String(text ?? "").split(/\r?\n/).find((line) => line.trim())?.trim().slice(0, 200) ?? "";
-const oneLine = (text, limit = 200) => String(text ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, limit);
+// Text on one line: control characters and runs of white space become one
+// space. Cut to limit characters when one is given.
+export const oneLine = (text, limit) => String(text ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, limit);
 const textOf = (value) => (typeof value === "string" ? value : "");
 
 // The usual target of a call: what it reads, searches or opens. Features use
@@ -192,7 +194,7 @@ export function toolStepSummary(tool, result, failed = false) {
   if (!failed && result && typeof result === "object" && result.action !== "agent_report") {
     const entry = presentationOf(String(tool?.name ?? ""));
     try {
-      const line = typeof entry?.summary === "function" ? oneLine(entry.summary(result, tool?.args ?? {})) : "";
+      const line = typeof entry?.summary === "function" ? oneLine(entry.summary(result, tool?.args ?? {}), 200) : "";
       if (line) return line;
     } catch { /* falls back to the generic summary */ }
   }

@@ -1,13 +1,19 @@
 // Builds a signed release of the last commit for the update server, in
 // release/ftp/edith/:
-//   objects/<sha256>                 every tracked file but the tests, named by its content
+//   source/<sha256>.zip              every tracked file but the tests, in one archive
+//                                    (scripts/zip.js), named by its content
+//   objects/<sha256>                 the same files one by one, named by content: what
+//                                    copies up to 6.1 download (see "Transition" below)
 //   modules/<fingerprint>-<os-arch>-<sha256, 16 chars>.zip  node_modules for the lockfile, built
 //                                    here with npm ci (installs then need no npm)
 //   channels/<channel>.json(.sig)    the signed channel manifest (format 2)
-// A stable release also writes the format-1 files that copies before the
-// channel updater read: EDITH-<version>-<commit>.zip and latest.json(.sig).
 //
-// Usage: node scripts/release-ftp.js [--channel stable|beta] [--upload ftp://agent.ascii.computer:2121/content/] [--sign | --no-sign]
+// Usage: node scripts/release-ftp.js [--channel stable|beta] [--platform win32-x64[,linux-x64...]]
+//                                   [--upload ftp://agent.ascii.computer:2121/content/] [--sign | --no-sign]
+//   --platform  the <os>-<arch> builds of node_modules to include (default: this
+//               computer's). Another platform's is installed with npm ci --os/--cpu:
+//               every native dependency is a prebuilt optional package, so a Linux
+//               computer builds the same win32-x64 set Windows does.
 //   --sign / --no-sign    require / skip Authenticode signatures on the shipped
 //                         PowerShell scripts (scripts/code-signing.js). Without
 //                         either, they are signed when this computer has the
@@ -25,14 +31,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertCommittedTree, committedElectronManifest, git, releaseStamp, sha256File, writeArchive } from "./bundle.js";
+import { assertCommittedTree, committedElectronManifest, git, releaseStamp, sha256File } from "./bundle.js";
 import { signRelease, verifyRelease } from "../src/update/signing.js";
-import { CHANNEL_FORMAT, MANIFEST_FORMAT, MAX_NOTES_CHARS, parseChannelManifest, parseManifest } from "../src/update/release.js";
+import { CHANNEL_FORMAT, MAX_NOTES_CHARS, parseChannelManifest } from "../src/update/release.js";
 import { lockFingerprint, updateBaseUrl } from "../src/update/updater.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
-import { OBSOLETE_FILES } from "../src/update/cleanup.js";
 import { needsSignature, signingSetup, signScripts } from "./code-signing.js";
+import { zipFiles } from "./zip.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const outputDirectory = join(root, "release", "ftp", "edith");
@@ -41,7 +47,6 @@ const signedScriptsCache = join(root, "release", "cache", "signed");
 const keyPath = process.env.EDITH_RELEASE_KEY || join(homedir(), ".edith-release", "edith-release-key.pem");
 // A manifest older than this is refused by clients; publishing renews it.
 const MANIFEST_LIFETIME_MS = 180 * 24 * 60 * 60 * 1000;
-const LEGACY_NOTES_CHARS = 2000;
 
 function argument(name) {
   const index = process.argv.indexOf(name);
@@ -54,7 +59,7 @@ function readPrivateKey() {
 }
 
 // [{ path, content }] for every file of the release: the regular files git
-// archive exports from HEAD, as the format-1 zip holds them. That is every
+// archive exports from HEAD. That is every
 // tracked file except those .gitattributes marks export-ignore (test/), with
 // its line-ending filters applied (.cmd files keep their CRLF endings).
 export function releaseFiles() {
@@ -141,23 +146,47 @@ async function publishedManifest(channel) {
   } catch { return null; }
 }
 
-function runNpm(directory) {
+// "win32-x64" and friends: the keys of a manifest's modules.builds.
+const PLATFORM = /^(win32|linux|darwin)-(x64|arm64)$/;
+const thisPlatform = () => `${process.platform}-${process.arch}`;
+
+export function parsePlatforms(value) {
+  const platforms = [...new Set((value ?? thisPlatform()).split(",").map((item) => item.trim()).filter(Boolean))];
+  if (!platforms.length) throw new Error("--platform needs at least one <os>-<arch>, such as win32-x64.");
+  for (const platform of platforms) if (!PLATFORM.test(platform)) throw new Error(`--platform: ${platform} is not one of win32, linux or darwin with x64 or arm64 (win32-x64).`);
+  return platforms;
+}
+
+// npm ci arguments for one platform's node_modules. This computer's own
+// platform installs as it always did; another one is selected with --os/--cpu.
+export function npmCiArgs(platform, current = thisPlatform()) {
+  const args = ["ci", "--omit=dev", "--no-audit", "--no-fund"];
+  if (platform === current) return args;
+  const [os, cpu] = platform.split("-");
+  return [...args, `--os=${os}`, `--cpu=${cpu}`];
+}
+
+function runNpm(directory, platform) {
   const npm = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
   const command = existsSync(npm) ? [process.execPath, [npm]] : [process.platform === "win32" ? "npm.cmd" : "npm", []];
-  const result = spawnSync(command[0], [...command[1], "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, stdio: "inherit", shell: !existsSync(npm) && process.platform === "win32" });
+  const result = spawnSync(command[0], [...command[1], ...npmCiArgs(platform)], { cwd: directory, stdio: "inherit", shell: !existsSync(npm) && process.platform === "win32" });
   if (result.status !== 0) throw new Error("npm ci for the dependencies archive failed.");
 }
 
-function zipDirectory(parent, name, archive) {
+// exclude: paths inside the folder to leave out (zip only). A build for
+// another platform leaves out node_modules/.bin: its command shims are made
+// for the computer that ran npm (symlinks here, .cmd files on Windows), and
+// Wingman runs none of them.
+function zipDirectory(parent, name, archive, exclude = []) {
   const tar = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
   const result = process.platform === "win32"
     ? spawnSync(tar, ["-a", "-c", "-f", archive, "-C", parent, name], { encoding: "utf8" })
-    : spawnSync("zip", ["-qr", archive, name], { cwd: parent, encoding: "utf8" });
+    : spawnSync("zip", ["-qr", archive, name, ...exclude.flatMap((path) => ["-x", `${name}/${path}`, "-x", `${name}/${path}/*`])], { cwd: parent, encoding: "utf8" });
   if (result.status !== 0) throw new Error(`Could not zip ${name}: ${result.stderr || result.error?.message}`);
 }
 
-// node_modules for HEAD's lockfile on this platform, cached by fingerprint.
-function buildModules(files) {
+// node_modules for HEAD's lockfile on one platform, cached by fingerprint.
+function buildModules(files, platform) {
   const lock = files.find((file) => file.path === "package-lock.json");
   const manifest = files.find((file) => file.path === "package.json");
   const work = mkdtempSync(join(tmpdir(), "edith-modules-"));
@@ -165,14 +194,13 @@ function buildModules(files) {
     writeFileSync(join(work, "package-lock.json"), lock.content);
     writeFileSync(join(work, "package.json"), manifest.content);
     const fingerprint = lockFingerprint(join(work, "package-lock.json"));
-    const platform = `${process.platform}-${process.arch}`;
     const name = `${fingerprint}-${platform}.zip`;
     const cached = join(modulesCache, name);
     if (!existsSync(cached)) {
       console.log(`Building dependencies for ${platform} (npm ci)...`);
-      runNpm(work);
+      runNpm(work, platform);
       mkdirSync(modulesCache, { recursive: true });
-      zipDirectory(work, "node_modules", `${cached}.part`);
+      zipDirectory(work, "node_modules", `${cached}.part`, platform === thisPlatform() ? [] : [".bin"]);
       rmSync(cached, { force: true });
       copyFileSync(`${cached}.part`, cached);
       rmSync(`${cached}.part`, { force: true });
@@ -199,27 +227,41 @@ function writeSigned(path, value, privateKey) {
   return bytes;
 }
 
-// Releases installed by copying files over the previous ones (up to 5.1.0).
-// Copies of them still update that way, so whatever they shipped and HEAD
-// lacks must be in OBSOLETE_FILES for the launcher to remove.
-const COPY_OVER_RELEASES = ["816ebd03c455", "6bd8fdfe3479", "c477b51d5bfb", "06a631f87b4a", "a30ede784024", "63218406652a"];
-
-export function assertObsoleteFilesListed(listed = OBSOLETE_FILES, releases = COPY_OVER_RELEASES) {
-  const files = (revision) => git("ls-tree", "-r", "--name-only", revision).split("\n").filter(Boolean);
-  const head = new Set(files("HEAD"));
-  const known = new Set(listed);
-  const missing = [...new Set(releases.flatMap(files))].filter((path) => !head.has(path) && !known.has(path));
-  if (missing.length) throw new Error(`Add these files to OBSOLETE_FILES in src/update/cleanup.js; older installs would keep them: ${missing.join(", ")}`);
-  const shipped = listed.filter((path) => head.has(path));
-  if (shipped.length) throw new Error(`Remove these files from OBSOLETE_FILES in src/update/cleanup.js; this release ships them: ${shipped.join(", ")}`);
+// The release's files as one archive, "source/<sha256>.zip". Its timestamp is
+// the commit's, so rebuilding a commit (promoting a beta) gives the same name.
+export function sourceArchive(files, releasedAt) {
+  const bytes = zipFiles(files, { modified: releasedAt });
+  const hash = sha256(bytes);
+  return { file: `source/${hash}.zip`, size: bytes.length, sha256: hash, bytes };
 }
 
-async function buildRelease(channel, signing) {
+// Transition: copies up to 6.1 read only files[] and download objects/<sha256>;
+// they ignore `source`. So each release publishes both until those copies
+// have updated, and files[] stays in the manifest either way: newer copies
+// check the unpacked archive against it.
+
+const headRequest = (url) => fetch(url, { method: "HEAD", redirect: "follow", signal: AbortSignal.timeout(30_000) });
+
+// Release files carry no Electron; installs and updates download the archive
+// the committed electron-runtime.json names (src/desktop/launch.js), so it
+// must be on the server, whole, before anything is uploaded.
+// scripts/sign-electron.js without --upload rewrites that file anyway.
+// head(url) resolves to a fetch Response (tests pass their own).
+export async function assertRuntimePublished(runtime, { head = headRequest } = {}) {
+  const missing = (why) => new Error(`The desktop runtime this release names is not on the server: ${runtime.url} ${why}. ` +
+    "Upload it (node scripts/sign-electron.js --upload) or commit the electron-runtime.json that names the published one, then release again.");
+  let response;
+  try { response = await head(runtime.url); }
+  catch (error) { throw new Error(`Could not check that the desktop runtime ${runtime.url} is on the server (${error.message}). Nothing was uploaded.`, { cause: error }); }
+  if (!response.ok) throw missing(`answered HTTP ${response.status}`);
+  const length = response.headers.get("content-length");
+  if (length === null) throw missing("did not say its size");
+  if (Number(length) !== runtime.size) throw missing(`is ${length} bytes, not the ${runtime.size} the manifest says`);
+}
+
+async function buildRelease(channel, platforms, signing, { head } = {}) {
   assertCommittedTree();
-  assertObsoleteFilesListed();
-  // Release files carry no Electron; installs download the archive this
-  // committed manifest names (src/desktop/launch.js), so it must be there.
-  committedElectronManifest();
+  await assertRuntimePublished(committedElectronManifest(), { head });
   const privateKey = readPrivateKey();
   const stamp = releaseStamp();
   rmSync(outputDirectory, { recursive: true, force: true });
@@ -228,38 +270,38 @@ async function buildRelease(channel, signing) {
     const path = join(outputDirectory, "objects", sha256(file.content));
     if (!existsSync(path)) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, file.content); }
   }
-  const modules = buildModules(files);
-  const modulesSha256 = await sha256File(modules.path);
-  const modulesFile = `modules/${modulesFileName(modules, modulesSha256)}`;
   mkdirSync(join(outputDirectory, "modules"), { recursive: true });
-  copyFileSync(modules.path, join(outputDirectory, modulesFile));
+  const builds = {};
+  let fingerprint = null;
+  for (const platform of platforms) {
+    const modules = buildModules(files, platform);
+    const modulesSha256 = await sha256File(modules.path);
+    const file = `modules/${modulesFileName(modules, modulesSha256)}`;
+    copyFileSync(modules.path, join(outputDirectory, file));
+    builds[platform] = { file, size: statSync(modules.path).size, sha256: modulesSha256 };
+    fingerprint = modules.fingerprint;
+  }
   const previous = Object.fromEntries(await Promise.all(CHANNELS.map(async (name) => [name, await publishedManifest(name)])));
   const releasedAt = stamp.releasedAt;
+  const source = sourceArchive(files, releasedAt);
+  mkdirSync(join(outputDirectory, "source"), { recursive: true });
+  writeFileSync(join(outputDirectory, source.file), source.bytes);
   const manifest = {
-    // name "EDITH" and the EDITH-*.zip file names: what every installed copy checks for and expects (Wingman was called EDITH before 5.5).
+    // name "EDITH": what every installed copy checks for (Wingman was called EDITH before 5.5).
     format: CHANNEL_FORMAT, name: "EDITH", channel, ...stamp,
     expires: new Date(Math.max(Date.now(), Date.parse(releasedAt)) + MANIFEST_LIFETIME_MS).toISOString(),
     notes: releaseNotes(previous[channel]?.commit),
     files: files.map((file) => [file.path, sha256(file.content), file.content.length]),
-    modules: { fingerprint: modules.fingerprint, builds: { [modules.platform]: {
-      file: modulesFile, size: statSync(modules.path).size, sha256: modulesSha256 } } },
+    source: { file: source.file, size: source.size, sha256: source.sha256 },
+    modules: { fingerprint, builds },
   };
   const bytes = writeSigned(join(outputDirectory, "channels", `${channel}.json`), manifest, privateKey);
   parseChannelManifest(bytes, channel);
   // Already on the server: anything a published channel manifest lists.
   const published = new Set(Object.values(previous).filter(Boolean).flatMap((item) => [
-    ...item.files.map((file) => `objects/${file.sha256}`), ...Object.values(item.modules?.builds ?? {}).map((build) => build.file)]));
-  const uploads = [...new Set([...files.map((file) => `objects/${sha256(file.content)}`), modulesFile])].filter((path) => !published.has(path));
+    ...item.files.map((file) => `objects/${file.sha256}`), ...(item.source ? [item.source.file] : []), ...Object.values(item.modules?.builds ?? {}).map((build) => build.file)]));
+  const uploads = [...new Set([source.file, ...files.map((file) => `objects/${sha256(file.content)}`), ...Object.values(builds).map((build) => build.file)])].filter((path) => !published.has(path));
   const manifests = [`channels/${channel}.json.sig`, `channels/${channel}.json`];
-  if (channel === "stable") {
-    const file = `EDITH-${stamp.version}-${stamp.commit}.zip`;
-    writeArchive(join(outputDirectory, file), stamp);
-    const legacy = { format: MANIFEST_FORMAT, name: "EDITH", ...stamp, file, size: statSync(join(outputDirectory, file)).size,
-      sha256: await sha256File(join(outputDirectory, file)), notes: releaseNotes(previous.stable?.commit, LEGACY_NOTES_CHARS) };
-    parseManifest(writeSigned(join(outputDirectory, "latest.json"), legacy, privateKey));
-    uploads.push(file);
-    manifests.push("latest.json.sig", "latest.json");
-  }
   return { manifest, uploads: [...uploads, ...manifests] };
 }
 
@@ -311,9 +353,10 @@ function upload(url, files) {
 async function main() {
   const channel = argument("--channel") ?? "stable";
   if (!CHANNELS.includes(channel)) throw new Error("--channel must be stable or beta.");
-  const { manifest, uploads } = await buildRelease(channel, signingMode());
+  const platforms = parsePlatforms(argument("--platform") ?? undefined);
+  const { manifest, uploads } = await buildRelease(channel, platforms, signingMode());
   const size = manifest.files.reduce((sum, [, , bytes]) => sum + bytes, 0);
-  console.log(`Release ${manifest.version} (${manifest.commit}) on ${channel}: ${manifest.files.length} files, ${(size / 1_000_000).toFixed(1)} MB, signed.`);
+  console.log(`Release ${manifest.version} (${manifest.commit}) on ${channel}: ${manifest.files.length} files, ${(size / 1_000_000).toFixed(1)} MB (${manifest.source.file}, ${(manifest.source.size / 1_000_000).toFixed(1)} MB), signed.`);
   console.log(`New on the server: ${uploads.length} files (manifests last). Files in ${outputDirectory}.`);
   const target = argument("--upload");
   if (target !== null) {

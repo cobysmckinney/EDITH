@@ -11,6 +11,8 @@ import { join } from "node:path";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-subagents-"));
 const originalCwd = process.cwd();
+// Every action of the task: its own and its subagents' records.
+const allActions = (evidence) => [...evidence.actions, ...(evidence.subrecords ?? []).flatMap((record) => record.actions)];
 const originalEnv = { ...process.env };
 const home = join(fixture, "home");
 const workspace = join(fixture, "workspace");
@@ -230,11 +232,38 @@ test("while a worker's change runs, recovery already records it and the delegati
   await agent.start();
   await agent.submit("Write");
   assert.ok(seenAtDispatch, "a checkpoint was saved before the worker's change ran");
-  const inFlight = seenAtDispatch.taskEvidence.actions.find((action) => action.name === "slow_write");
+  const inFlight = allActions(seenAtDispatch.taskEvidence).find((action) => action.name === "slow_write");
   assert.equal(inFlight?.state, "outcome_unknown");
   const delegation = seenAtDispatch.messages.find((message) => message.role === "tool");
   assert.match(delegation.content, /outcome unknown/);
   assert.equal(reports(agent)[0].changes[0].tool, "slow_write");
+  agent.quit();
+});
+
+test("a worker's read-only rounds save nothing; a round with a change saves before it and once after (#531)", async () => {
+  for (const name of ["n0.txt", "n1.txt", "n2.txt"]) writeFileSync(join(workspace, name), "notes");
+  const saves = [];
+  const atRound = [];
+  const write = { name: "fixture_write", execute: async () => ({ ok: true }),
+    definition: { type: "function", function: { name: "fixture_write", description: "Fixture write", parameters: { type: "object", properties: {}, additionalProperties: false } } } };
+  const { api } = router({
+    root: delegating(["delegate_task", { agent: "worker", task: "Look, then write" }]),
+    child: (sub) => {
+      atRound.push(saves.length);
+      if (sub.rounds < 3) return callsWith(["read_file", { path: `n${sub.rounds}.txt` }]);
+      return sub.rounds === 3 ? callsWith(["fixture_write", {}]) : report({ summary: "Written." });
+    },
+  });
+  const agent = createAgent(mockUi(), { executeLlmCall: api, loadCustomTools: async () => [write],
+    saveRecovery: (state) => saves.push(JSON.parse(JSON.stringify(state))) });
+  await agent.start();
+  await agent.submit("Go");
+  assert.equal(reports(agent)[0].tool_calls, 4, "the reads ran");
+  assert.equal(atRound.length, 5);
+  assert.equal(atRound[3] - atRound[0], 0, "three read-only rounds saved nothing");
+  assert.equal(atRound[4] - atRound[3], 2, "the change is saved before it runs and after");
+  const outcome = allActions(saves[atRound[4] - 1].taskEvidence).find((action) => action.name === "fixture_write");
+  assert.notEqual(outcome?.state, "outcome_unknown", "the save after the change holds its outcome");
   agent.quit();
 });
 

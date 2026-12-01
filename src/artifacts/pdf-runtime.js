@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const PDF_PRINT_TIMEOUT_MS = 90_000;
+const PDF_PRINT_TIMEOUT_MS = 90_000;
 const ENTRYPOINT = fileURLToPath(new URL("../desktop/pdf-print-main.js", import.meta.url));
 const UNAVAILABLE = "Creating a PDF needs Wingman's desktop runtime, which is not available here";
 
@@ -31,7 +31,9 @@ function waitForExit(child, signal, timeoutMs) {
     signal?.addEventListener("abort", onAbort, { once: true });
     child.stderr?.on("data", (chunk) => { if (stderr.length < 4_000) stderr += chunk; });
     child.once("error", (error) => settle(reject, new Error(`${UNAVAILABLE}: ${error.message}`)));
-    child.once("exit", (code) => settle(resolve, { code, stderr }));
+    // "close" comes after stderr has been read to its end; "exit" can come
+    // before, which would lose the reason the child printed.
+    child.once("close", (code) => settle(resolve, { code, stderr }));
   });
 }
 

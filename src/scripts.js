@@ -25,8 +25,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { SCRIPTS_DIR } from "./constants.js";
 import { checkScript, parsePowerShell, formatParseErrors, MAX_SCRIPT_CHARS, MAX_SCRIPT_FILE_BYTES } from "./script-check.js";
+import { fileStamp } from "./output-files.js";
 import { decodeText, isLosslessText } from "./binary.js";
-import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
+import { classifyCommand, classifyParsedCommands, mergeFindings } from "./command-safety.js";
 import { workspaceDirectory } from "./workspace.js";
 import { describeProtection, resolveAbsPath } from "./paths.js";
 import { runShellTool } from "./shell.js";
@@ -35,7 +36,7 @@ import { psReplyStatement, readReply } from "./powershell-reply.js";
 import { replaceStoreFile } from "./store-file.js";
 
 export { SCRIPTS_DIR };
-export const SCRIPTS_ARCHIVE_DIR = join(SCRIPTS_DIR, ".archive");
+const SCRIPTS_ARCHIVE_DIR = join(SCRIPTS_DIR, ".archive");
 export const SCRIPT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 export const SCRIPT_ORIGINS = ["user", "edith", "learned"];
 const RESERVED_NAMES = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
@@ -148,7 +149,7 @@ function parameterHelp(parameter, help) {
   return parameter.help_message || help?.parameters?.[String(parameter.name).toUpperCase()] || "";
 }
 
-export function parameterView(parsed) {
+function parameterView(parsed) {
   return (parsed.parameters ?? []).map((parameter) => ({
     name: parameter.name,
     type: parameter.type ?? null,
@@ -175,7 +176,7 @@ function exampleValue(parameter) {
   return "'<value>'";
 }
 
-export function buildHelpBlock({ name, description, parameters = [], eol = "\r\n" }) {
+function buildHelpBlock({ name, description, parameters = [], eol = "\r\n" }) {
   const lines = description.split(/\r?\n/).map(helpLine);
   const synopsis = lines.find((line) => line.trim())?.trim() ?? name;
   const out = ["<#", ".SYNOPSIS", synopsis, "", ".DESCRIPTION", ...lines];
@@ -194,7 +195,7 @@ export function buildHelpBlock({ name, description, parameters = [], eol = "\r\n
 
 // Help goes first, followed by two blank lines so a function definition that
 // starts the script does not take the help as its own.
-export function insertHelp(text, helpBlock, eol = "\r\n") {
+function insertHelp(text, helpBlock, eol = "\r\n") {
   return `${helpBlock}${eol}${eol}${eol}${text}`;
 }
 
@@ -202,7 +203,7 @@ const lower = (value) => String(value ?? "").toLowerCase();
 
 // The statements that matter for "logic untouched": every command with its
 // argument count, the functions it defines and its parameters.
-export function logicSignature(parsed) {
+function logicSignature(parsed) {
   return JSON.stringify({
     commands: parsed.commands.map((command) => `${lower(command.resolved ?? command.name)}:${command.elements.length}:${command.invocation}`),
     functions: parsed.functions.map(lower),
@@ -721,15 +722,7 @@ export function loadScriptTests(name) {
 }
 
 function mergeRiskFindings(...lists) {
-  const seen = new Set();
-  const merged = [];
-  for (const finding of lists.flat()) {
-    const key = `${finding.category}\0${finding.label}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    merged.push({ category: finding.category, label: finding.label, reason: finding.reason });
-  }
-  return merged;
+  return mergeFindings([], lists.flat()).map(({ category, label, reason }) => ({ category, label, reason }));
 }
 
 // Risk findings for the script as it is on disk now (pattern rules plus the
@@ -923,14 +916,12 @@ export async function generateTests(args = {}, { signal, frameworks, runShell = 
 // ---------------------------------------------------------------------------
 // Delete and export
 
-const stamp = (date) => date.toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
-
 export function deleteScript(args = {}, { now = new Date() } = {}) {
   const name = validateScriptName(args.name);
   const meta = readScriptMeta(name);
   const files = scriptFiles(name);
   mkdirSync(SCRIPTS_ARCHIVE_DIR, { recursive: true });
-  let archive = join(SCRIPTS_ARCHIVE_DIR, `${meta.name}-${stamp(now)}`);
+  let archive = join(SCRIPTS_ARCHIVE_DIR, `${meta.name}-${fileStamp(now)}`);
   if (existsSync(archive)) archive = `${archive}-${randomBytes(3).toString("hex")}`;
   renameSync(files.dir, archive);
   return { action: "script_deleted", name: meta.name, version: meta.version, archive, note: `An archive copy is kept in ${archive}.` };

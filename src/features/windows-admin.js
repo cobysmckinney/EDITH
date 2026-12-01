@@ -13,7 +13,7 @@
 //   scripts.js        the script library (scripts group, desktop Scripts page)
 //   elevation.js      run_shell_elevated / admin_session (admin group)
 //   remote-hosts.js   inventory hosts, credentials, run_remote, host facts
-export const WINDOWS_ADMIN_PLATFORMS = Object.freeze(["win32"]);
+const WINDOWS_ADMIN_PLATFORMS = Object.freeze(["win32"]);
 
 export function windowsAdminAvailable(platform = process.platform) {
   return WINDOWS_ADMIN_PLATFORMS.includes(platform);

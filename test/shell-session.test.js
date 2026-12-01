@@ -22,7 +22,7 @@ process.env.USERPROFILE = home;
 process.chdir(workspace);
 
 const {
-  runShellTool, buildPowerShellScript, powerShellArguments, fitsWindowsCommandLine, WINDOWS_COMMAND_LINE_CHARS,
+  runShellTool, buildPowerShellScript, powerShellArguments, fitsWindowsCommandLine, WINDOWS_COMMAND_LINE_CHARS, POWERSHELL_EXECUTABLE,
 } = await import("../src/shell.js");
 const { PowerShellSession, buildSessionScript } = await import("../src/ps-session.js");
 
@@ -89,12 +89,13 @@ test("a spawn call the system refuses outright is a result, not a rejection", as
   for (const platform of ["win32", "linux"]) {
     const result = await runShellTool({ command: "echo fixture" }, {}, { platform, spawn: refuse });
     assert.equal(result.not_executed, true, platform);
-    assert.match(result.error, /^Could not start (powershell\.exe|bash): spawn ENAMETOOLONG$/, platform);
+    // PowerShell is started by its full path (never a bare name the working folder could answer).
+    assert.match(result.error, /^Could not start ([A-Z]:\\.*\\powershell\.exe|bash): spawn ENAMETOOLONG$/i, platform);
   }
 });
 
 test("the longest one-off command that passes the length check really starts", { skip: !windows }, async () => {
-  const fits = (size) => fitsWindowsCommandLine("powershell.exe", powerShellArguments(buildPowerShellScript(literalOfLength(size))));
+  const fits = (size) => fitsWindowsCommandLine(POWERSHELL_EXECUTABLE, powerShellArguments(buildPowerShellScript(literalOfLength(size))));
   let size = 11_000;
   assert.ok(fits(size));
   while (fits(size + 1)) size++;

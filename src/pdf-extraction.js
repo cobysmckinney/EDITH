@@ -5,16 +5,16 @@ const MAX_WORKER_RESULT = 1_000_000;
 const PDF_WORKER = new URL('./pdf-worker.js', import.meta.url);
 const SAFE_ERRORS = /^PDF (page|text item|page text|worker output) .*limit|^Malformed|^Encrypted/;
 
-// The optional URL/mode allow deterministic noncooperative worker fixtures in tests;
-// tool callers never control them.
-export function runPdfWorker(bytes, signal, timeoutMs, workerUrl = PDF_WORKER, mode) {
+// workerUrl: tests run noncooperative fixture workers through the same
+// limits; tool callers never control it.
+export function runPdfWorker(bytes, signal, timeoutMs, { workerUrl = PDF_WORKER } = {}) {
   if (signal?.aborted) return Promise.reject(new Error('Extraction cancelled.'));
   if (timeoutMs <= 0) return Promise.reject(new Error('Extraction time limit exceeded.'));
   return new Promise((resolve, reject) => {
     let worker;
     try {
       worker = new Worker(workerUrl, {
-        workerData: mode ? { mode } : new Uint8Array(bytes),
+        workerData: new Uint8Array(bytes),
         resourceLimits: { maxOldGenerationSizeMb: 96, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 },
         execArgv: [],
       });
@@ -39,7 +39,7 @@ export function runPdfWorker(bytes, signal, timeoutMs, workerUrl = PDF_WORKER, m
     worker.on('message', message => {
       if (signal?.aborted) return cancel();
       if (message?.error) return finish(new Error(SAFE_ERRORS.test(message.error) ? message.error : 'PDF worker unavailable.'));
-      const result = message?.result ?? message; // fixture workers may send a direct result.
+      const result = message?.result;
       if (!result || !Array.isArray(result.items) || JSON.stringify(result).length > MAX_WORKER_RESULT)
         return finish(new Error('PDF worker output limit exceeded.'));
       finish(null, result);

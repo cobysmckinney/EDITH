@@ -15,6 +15,7 @@ const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }
 process.env.HOME = home; process.env.USERPROFILE = home;
 const { CHANGES_DIR } = await import("../src/constants.js");
 const changes = await import("../src/changes.js");
+const records = await import("../src/change-records.js");
 const data = await import("../src/desktop/changes-data.js");
 const desktopData = await import("../src/desktop/data.js");
 const view = await import("../src/desktop/renderer/changes-view.js");
@@ -70,7 +71,7 @@ mkdirSync(join(CHANGES_DIR, "not-a-change"), { recursive: true });
 test("the list has every record with its status, host and targets, newest first", () => {
   const list = data.changesView();
   assert.equal(list.total, 3);
-  assert.equal(list.folder, changes.changesDir());
+  assert.equal(list.folder, records.changesDir());
   assert.equal(list.folder, CHANGES_DIR);
   assert.deepEqual(list.changes.map((change) => change.id), ["CHG-20261122-001", "CHG-20261121-001", "CHG-20261120-001"]);
   const spooler = list.changes.find((change) => change.id === "CHG-20261121-001");

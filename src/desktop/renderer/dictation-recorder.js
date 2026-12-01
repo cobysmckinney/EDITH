@@ -3,7 +3,7 @@
 // at a time) for live transcription (dictation-stream.js). Recording only
 // starts on the user's click, and the microphone is released as soon as it
 // stops.
-export const DICTATION_SAMPLE_RATE = 16000;
+const DICTATION_SAMPLE_RATE = 16000;
 
 // The message text with the dictated words put where the cursor was
 // (replacing a selection), spaced from the words around them. Returns the
@@ -29,7 +29,7 @@ export function levelHeight(loudness) {
 }
 
 // Why the microphone could not be opened, in words for the user.
-export function microphoneProblem(error) {
+function microphoneProblem(error) {
   const name = error?.name;
   if (name === 'NotAllowedError' || name === 'SecurityError') {
     return 'Wingman may not use the microphone. Check that apps may use it in your system privacy settings.';
@@ -87,7 +87,6 @@ export async function startRecording({ deviceId = null, maxSeconds, onAudio = ()
     // The node's output is silence; connecting it keeps the graph running.
     source.connect(capture).connect(context.destination);
     return {
-      microphone: stream.getAudioTracks()[0]?.label ?? '',
       fellBack,
       stop() {
         if (ended) return Promise.resolve();

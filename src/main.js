@@ -5,10 +5,13 @@
 // src/update/versions.js). The launcher starts the active release's
 // src/main.js, through its run(argv) export, and otherwise this copy. Old
 // launchers keep calling run(argv), so that export must stay.
+//
+// On Windows the shortcuts run this file with the desktop runtime
+// (electron.exe) instead of Node.js; run(argv) then hands the mode to
+// src/desktop/electron-launcher.js. Node built-ins only before run().
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isEntryPoint } from "./entry-point.js";
-import { removeObsoleteFiles } from "./update/cleanup.js";
 import { activeVersionEntry, registerRunningVersion } from "./update/versions.js";
 
 export async function run(argv = process.argv) {
@@ -16,20 +19,8 @@ export async function run(argv = process.argv) {
   return runCli(argv);
 }
 
-// Files an earlier update left behind (src/update/cleanup.js). Never blocks
-// the start: a failure here only means they stay until the next one.
-function cleanUpAfterUpdate(root) {
-  let removed = [];
-  try { removed = removeObsoleteFiles(root); } catch { return; }
-  if (!removed.length) return;
-  import("./diagnostics.js")
-    .then(({ recordDiagnostic }) => recordDiagnostic("update_cleanup", { count: removed.length }))
-    .catch(() => {});
-}
-
 async function launch(argv) {
   const root = fileURLToPath(new URL("../", import.meta.url));
-  cleanUpAfterUpdate(root);
   const entry = activeVersionEntry(root);
   if (!entry) return run(argv);
   let release;
@@ -45,8 +36,12 @@ async function launch(argv) {
 }
 
 if (isEntryPoint(import.meta.url)) {
-  launch(process.argv).catch((error) => {
+  const started = launch(process.argv).catch(async (error) => {
     console.error(`Wingman: ${error.message}`);
     process.exitCode = 1;
+    // Electron's main process does not end by itself.
+    if (process.type === "browser") (await import("electron")).app.exit(1);
   });
+  // Inside Electron, the desktop's modules load before Electron is ready.
+  if (process.type === "browser") await started;
 }

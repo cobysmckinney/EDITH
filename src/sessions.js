@@ -1,34 +1,35 @@
 import {
   readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync,
-  lstatSync, chmodSync, openSync, closeSync, fsyncSync, renameSync,
+  lstatSync, chmodSync, openSync, closeSync, fsyncSync,
 } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { renameWithRetry } from "./store-file.js";
 import { Worker } from "node:worker_threads";
 import { isDeepStrictEqual } from "node:util";
 import {
   SESSION_DIR, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES, SESSION_TITLE_CHARS, CUSTOM_TITLE_CHARS, MAX_TOOL_CALLS, OPEN_CHATS_PATH,
-  HISTORY_MAX_CONVERSATIONS, HISTORY_MAX_BYTES,
+  HISTORY_MAX_CONVERSATIONS, HISTORY_MAX_BYTES, SESSION_ID_PATTERN,
 } from "./constants.js";
 import { isInternalUserMessage } from "./context.js";
 import { validTaskEvidence } from './task-evidence.js';
 import { validOpenTask } from './agent/continuation.js';
 // Per-task feature state (the batch ledger's taskBatch). Only used inside
 // functions: features/index.js reaches this module back through learning/.
-import { validateFeatureSessionFields, featureSessionKeepKey } from './features/index.js';
+import { validateFeatureSessionFields, featureSessionKeepKey, featureSessionKeepFields } from './features/index.js';
 import { processAlive, PROCESS_STARTED_AT } from './process-owner.js';
 import { normalizeTaskNotes } from './task-notes.js';
 import { normalizeDirectory } from './workspace.js';
 import { forgetIndexedSessions } from './learning/session-index-store.js';
 import { readStoredListing, writeStoredListing } from './session-listing-store.js';
+import { isRecord as record } from './is-record.js';
 
 // The desktop checks session ids with this too (src/desktop/ids.js).
-export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
+export { SESSION_ID_PATTERN };
 const JOB_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 // The file-name prefix lets a job find its runs from a directory listing.
 const SCHEDULED_PREFIX = "scheduled-";
-const record = (value) => value && typeof value === "object" && !Array.isArray(value);
 
 // Save times only move forward within a process, so two saves in the same
 // millisecond keep their order wherever sessions are sorted by savedAt (#450).
@@ -259,20 +260,30 @@ function markPlaced(id, serial) {
   order.placed = Math.max(order.placed, serial);
 }
 
-// What a listing shows of a session, from the payload as it is written: the
-// same fields loadSession gives, without the messages and the summary.
-function writtenMetadata(id, payload) {
-  const { messages, summary, ...rest } = payload;
+// What a listing shows of a session: the fields History, the desktop, the
+// terminal's /sessions and pruning read, never the task state (#525). A
+// feature's field that keeps a record (a bot's chat) is listed too.
+// session: a loaded session or a payload as written, recovery, owner and
+// kept already settled.
+const LISTED_FIELDS = ["title", "customTitle", "savedAt", "model", "workspace", "directory", "toolMode", "conversationId", "scheduled", "automatic"];
+function listedMetadata(id, session, messageCount) {
+  const listed = {};
+  for (const field of [...LISTED_FIELDS, ...featureSessionKeepFields()]) if (session[field] != null) listed[field] = session[field];
   // Through JSON, like the file: a copy that holds exactly what was written.
-  const written = JSON.parse(JSON.stringify(rest));
-  return { ...written, recovery: written.recovery === true, owner: Object.hasOwn(written, "owner") ? written.owner : { unknown: true },
-    kept: keptOf(written), id, file: sessionPath(id), messageCount: messages.length };
+  return { ...JSON.parse(JSON.stringify(listed)), recovery: session.recovery, owner: structuredClone(session.owner), kept: session.kept,
+    id, file: sessionPath(id), messageCount };
+}
+
+// What a listing shows of a session, from the payload as it is written.
+function writtenMetadata(id, payload) {
+  return listedMetadata(id, { ...payload, recovery: payload.recovery === true,
+    owner: Object.hasOwn(payload, "owner") ? payload.owner : { unknown: true }, kept: keptOf(payload) }, payload.messages.length);
 }
 
 // Puts a completely written temporary file in place as the file of session id.
 function placeSession(id, temporary, payload, serial, metadata = writtenMetadata(id, payload)) {
   const file = sessionPath(id);
-  renameSync(temporary, file);
+  renameWithRetry(temporary, file);
   markPlaced(id, serial);
   // Persist the directory entry on POSIX. Windows directory fsync is not
   // supported by Node; power-loss durability there requires platform testing.
@@ -561,8 +572,9 @@ function sessionMetadata(name) {
   if (cached?.key === key) return cached.metadata;
   let metadata = null;
   try {
-    const { messages, summary, ...rest } = loadSession(name.slice(0, -5));
-    metadata = { ...rest, messageCount: messages.length };
+    const id = name.slice(0, -5);
+    const session = loadSession(id);
+    metadata = listedMetadata(id, session, session.messages.length);
   } catch { /* Corrupt/oversize files never prevent discovery of valid sessions. */ }
   const stored = storedInListing(metadata);
   if (stored || cached?.stored) storedListingStale = true;

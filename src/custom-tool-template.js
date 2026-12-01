@@ -1,6 +1,6 @@
 // `/tools new <name>`: writes a commented starting point for a custom tool in
-// ~/.edith/tools. Only the user runs it (a slash command); the model has no
-// way to write that folder. An existing file is never overwritten.
+// ~/.edith/tools. Only the user runs it (a slash command). The file tools
+// refuse that folder, and a shell command that names it always asks first. An existing file is never overwritten.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TOOLS_DIR, TOOL_NAME_PATTERN } from "./constants.js";

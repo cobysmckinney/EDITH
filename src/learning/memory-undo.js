@@ -27,7 +27,7 @@ export function rememberLearnedMemory(saved) {
 
 // The stamp to undo `memory` with, or null when it cannot be undone (it was
 // not created by the loop, or it changed since).
-export function learnedMemoryStamp(memory, list = undoable()) {
+function learnedMemoryStamp(memory, list = undoable()) {
   const stamp = Date.parse(memory?.updated ?? "");
   return list.some((item) => item.name === memory?.name && item.stamp === stamp) ? stamp : null;
 }

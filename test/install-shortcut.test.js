@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { terminalCommandText } from '../src/desktop/app-identity.js';
 
 const script = fileURLToPath(new URL('../scripts/install-edith.sh', import.meta.url));
 const mainJs = fileURLToPath(new URL('../src/main.js', import.meta.url));
@@ -119,36 +120,49 @@ test('no electron-builder or packaged-application tooling remains', () => {
 });
 
 const ps1 = fileURLToPath(new URL('../scripts/install-edith.ps1', import.meta.url));
-function runPowerShell(args) {
-  return spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Node', process.execPath, ...args],
-    { encoding: 'utf8' });
+// The "desktop runtime" these runs are given is this Node.js: setup runs
+// scripts with it as it would with electron.exe (ELECTRON_RUN_AS_NODE, which
+// node ignores), and nothing is downloaded.
+function runPowerShell(args, env = {}) {
+  return spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Runtime', process.execPath, ...args],
+    { encoding: 'utf8', env: { ...process.env, ...env } });
 }
 
-test('the Windows installer creates and removes the Node.js shortcuts', { skip: process.platform !== 'win32' }, (t) => {
+test('the Windows installer creates and removes the shortcuts and the edith command, which start the desktop runtime', { skip: process.platform !== 'win32' }, (t) => {
   const root = mkdtempSync(join(tmpdir(), 'edith ps1 shortcut '));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dirs = [join(root, 'desktop'), join(root, 'menu')];
-  const created = runPowerShell(['-NoDeps', '-SkipRuntimeCheck', '-ShortcutDirectories', dirs.join(';')]);
+  const bin = join(root, 'bin');
+  const created = runPowerShell(['-SkipRuntimeCheck', '-ShortcutDirectories', dirs.join(';')], { EDITH_BIN_DIR: bin });
   assert.equal(created.status, 0, created.stdout + created.stderr);
   for (const dir of dirs) assert.ok(existsSync(join(dir, 'Wingman.lnk')), `missing Wingman.lnk in ${dir}`);
   const link = readWindowsShortcut(join(dirs[0], 'Wingman.lnk'));
   assert.equal(link.target.toLowerCase(), process.execPath.toLowerCase());
-  // Still node running this folder's src\main.js; --detach closes the console once the desktop is up.
-  assert.equal(link.args, `"${mainJs}" desktop --detach`);
-  assert.equal(link.style, 7);
-  assert.equal(link.icon.toLowerCase(), `${icon('ico')},0`.toLowerCase(), "Wingman's icon, not node.exe's");
+  // The runtime itself runs this folder's src\main.js, in a normal window: it has no console to hide.
+  assert.equal(link.args, `"${mainJs}" desktop`);
+  assert.equal(link.style, 1);
+  assert.equal(link.icon.toLowerCase(), `${icon('ico')},0`.toLowerCase(), "Wingman's icon, not Electron's");
   assert.ok(!link.cwd.toLowerCase().startsWith(fileURLToPath(new URL('..', import.meta.url)).toLowerCase().replace(/\$/, '')),
     'shortcut must not start inside the source tree');
+  // The edith command runs the launcher with the runtime as Node; the desktop writes the same text.
+  const command = readFileSync(join(bin, 'edith.cmd'), 'utf8');
+  assert.equal(command, terminalCommandText({ executable: process.execPath, launcherRoot: join(mainJs, '..', '..') }));
+  const ran = spawnSync('cmd.exe', ['/d', '/c', join(bin, 'edith.cmd'), '--version'], { encoding: 'utf8' });
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  assert.match(ran.stdout, /Wingman/);
 
   // Redirected output: a heading, then one plain line per finished step.
   assert.match(created.stdout, /^ {2}W I N G M A N\r?\n {2}-{13}\r?\n/m);
-  assert.match(created.stdout, /^ {2}\+ Node\.js \d+\.\d+\.\d+ {2}\S/m);
+  assert.match(created.stdout, /^ {2}\+ Desktop runtime {2}from -Runtime\r?$/m);
+  assert.doesNotMatch(created.stdout, /Node\.js \d/, 'Node.js is not looked for');
   assert.equal(created.stdout.match(/^ {2}\+ Shortcut {2}.*Wingman\.lnk\r?$/gm)?.length, 2);
+  assert.match(created.stdout, /^ {2}\+ edith command {2}.*edith\.cmd\r?$/m);
   assert.doesNotMatch(created.stdout, /[^\x09\x0A\x0D\x20-\x7E]/, 'no symbols or colour codes when output is not a console');
 
-  const removed = runPowerShell(['-Remove', '-ShortcutDirectories', dirs.join(';')]);
+  const removed = runPowerShell(['-Remove', '-ShortcutDirectories', dirs.join(';')], { EDITH_BIN_DIR: bin });
   assert.equal(removed.status, 0, removed.stdout + removed.stderr);
   for (const dir of dirs) assert.ok(!existsSync(join(dir, 'Wingman.lnk')));
+  assert.ok(!existsSync(join(bin, 'edith.cmd')));
   assert.equal(removed.stdout.match(/^ {2}\+ Removed {2}.*Wingman\.lnk\r?$/gm)?.length, 2);
 });
 
@@ -157,8 +171,8 @@ test('the Windows installer says why the desktop runtime did not start, and stil
   t.after(() => rmSync(root, { recursive: true, force: true }));
   // A runtime that is not there: the check fails at once, with nothing downloaded.
   const env = { ...process.env, EDITH_ELECTRON_PATH: join(root, 'missing', 'electron.exe') };
-  const run = (extra = {}) => spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Node', process.execPath,
-    '-NoDeps', '-ShortcutDirectories', join(root, 'desktop')], { encoding: 'utf8', env: { ...env, ...extra } });
+  const run = (extra = {}) => spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Runtime', process.execPath,
+    '-ShortcutDirectories', join(root, 'desktop')], { encoding: 'utf8', env: { ...env, ...extra } });
   const result = run();
   assert.equal(result.status, 2, result.stdout + result.stderr);
   assert.match(result.stdout, /^ {2}x Desktop runtime {2}could not start\r?\n {4}EDITH_ELECTRON_PATH does not point to an Electron executable/m);
@@ -169,13 +183,29 @@ test('the Windows installer says why the desktop runtime did not start, and stil
   const nested = run({ EDITH_SETUP_NESTED: '1' });
   assert.equal(nested.status, 2, nested.stdout + nested.stderr);
   assert.match(nested.stdout, /x Desktop runtime {2}could not start/);
-  assert.doesNotMatch(nested.stdout, /W I N G M A N|Node\.js|could not start on this computer/);
+  assert.doesNotMatch(nested.stdout, /W I N G M A N|Node\.js|could not start on this computer|Desktop runtime {2}from/);
+});
+
+test('the Windows installer says when Windows will not start the desktop runtime', { skip: process.platform !== 'win32' }, (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'edith ps1 blocked '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // Not a program Windows can start: Start-Process fails, as it does for one a policy blocks.
+  const runtime = join(root, 'electron.exe');
+  writeFileSync(runtime, 'not a program');
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Runtime', runtime,
+    '-ShortcutDirectories', join(root, 'desktop')], { encoding: 'utf8' });
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stdout, /x Desktop runtime {2}Windows would not start it/);
+  assert.match(result.stdout, /Runtime: .*electron\.exe/);
+  assert.match(result.stdout, /publisher/);
+  assert.ok(existsSync(join(root, 'desktop', 'Wingman.lnk')), 'the shortcuts are still made');
 });
 
 test('the Windows installer refuses an all-users install without administrator rights', { skip: process.platform !== 'win32' }, (t) => {
   const elevated = /S-1-16-12288/.test(spawnSync('whoami', ['/groups'], { encoding: 'utf8' }).stdout ?? '');
   if (elevated) return t.skip('running elevated');
   const result = runPowerShell(['-AllUsers', '-SkipRuntimeCheck', '-ShortcutDirectories', join(tmpdir(), 'edith-never-created')]);
+  assert.doesNotMatch(result.stdout, /Desktop runtime/, 'nothing is downloaded or unpacked first');
   assert.equal(result.status, 1);
   assert.match(result.stdout, /administrator/);
   assert.ok(!existsSync(join(tmpdir(), 'edith-never-created')));
@@ -193,7 +223,7 @@ test('an all-users install refuses a folder that other users can change', { skip
   assert.equal(granted.status, 0, granted.stdout + granted.stderr);
   const shortcuts = join(root, 'shortcuts');
   const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
-    '-Node', process.execPath, '-AllUsers', '-NoDeps', '-SkipRuntimeCheck', '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root });
+    '-Runtime', process.execPath, '-AllUsers', '-SkipRuntimeCheck', '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root });
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.match(result.stdout, /-AllUsers needs a folder only administrators can change, but .* can be changed by .*Users/);
   assert.ok(result.stdout.includes(root), 'the install folder is named');
@@ -215,10 +245,10 @@ function fakeInstalledCopy(t) {
   return root;
 }
 
-test('in an installed copy, install-edith.ps1 -Remove runs node src/main.js uninstall', { skip: process.platform !== 'win32' }, (t) => {
+test('in an installed copy, install-edith.ps1 -Remove runs src/main.js uninstall with the desktop runtime', { skip: process.platform !== 'win32' }, (t) => {
   const root = fakeInstalledCopy(t);
   const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
-    '-Node', process.execPath, '-Remove', '-Data'], { encoding: 'utf8', cwd: root });
+    '-Runtime', process.execPath, '-Remove', '-Data'], { encoding: 'utf8', cwd: root });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const started = JSON.parse(readFileSync(join(root, 'started.json'), 'utf8'));
   assert.deepEqual(started.args, ['uninstall', '--data']);
@@ -233,4 +263,29 @@ test('in an installed copy, install-edith.sh --remove runs node src/main.js unin
   const result = spawnSync('bash', [toBash(join(root, 'scripts', 'install-edith.sh')), '--remove'], { encoding: 'utf8', env, cwd: root });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'started.json'), 'utf8')).args, ['uninstall']);
+});
+
+// #523: setup checks the runtime through the launcher's check mode, which
+// runs in the active release. #569: the copied-file mark is cleared only
+// outside node_modules, versions and .git, and not at all when nested.
+test('setup checks the runtime through src/main.js check and clears the copied-file mark only where it matters', { skip: process.platform !== 'win32' }, (t) => {
+  const root = fakeInstalledCopy(t);
+  const marked = (path) => existsSync(`${path}:Zone.Identifier`);
+  const mark = (path) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, 'x\n'); writeFileSync(`${path}:Zone.Identifier`, '[ZoneTransfer]\r\nZoneId=3\r\n'); };
+  const own = join(root, 'src', 'helper.ps1'), release = join(root, 'versions', '9.9.9', 'helper.ps1'), dependency = join(root, 'node_modules', 'dep', 'index.js');
+  for (const path of [own, release, dependency]) mark(path);
+  if (!marked(own)) return t.skip('this file system has no alternate data streams');
+  const shortcuts = join(root, 'shortcuts');
+  const setup = (env = {}) => spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
+    '-Runtime', process.execPath, '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root, env: { ...process.env, ...env } });
+  const result = setup();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'started.json'), 'utf8')).args, ['check', '--every-percent']);
+  assert.equal(marked(own), false, "Wingman's own files are unblocked");
+  assert.equal(marked(release), true, 'versions is not walked');
+  assert.equal(marked(dependency), true, 'node_modules is not walked');
+  mark(own);
+  const nested = setup({ EDITH_SETUP_NESTED: '1' });
+  assert.equal(nested.status, 0, nested.stdout + nested.stderr);
+  assert.equal(marked(own), true, 'files install.mjs wrote carry no mark, so a nested run skips the step');
 });
