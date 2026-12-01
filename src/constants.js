@@ -20,6 +20,8 @@ export const DEBUG_DIR = join(CONFIG_DIR, "debug");
 export const MEMORY_DIR = join(CONFIG_DIR, "memory");
 export const ATTACHMENTS_DIR = join(CONFIG_DIR, "attachments");
 export const DOWNLOADS_DIR = join(CONFIG_DIR, "downloads");
+// The embedded browser's own profile: cookies and site data, private to it.
+export const BROWSER_PROFILE_DIR = join(CONFIG_DIR, "browser");
 // Documents Wingman creates as artifacts when no other place is given.
 export const ARTIFACTS_DIR = join(CONFIG_DIR, "artifacts");
 export const SCHEDULE_PATH = join(CONFIG_DIR, "schedule.json");

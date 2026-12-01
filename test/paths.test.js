@@ -100,3 +100,53 @@ test("file identity uses exact inodes, not rounded Numbers", async (t) => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+// The browser's profile (cookies, Local Storage, saved form data) and the
+// Microsoft 365 sign-in folder are as private as the API keys: no file tool
+// may read them, search them, copy them out or attach them, whether named
+// directly, through "..", or through a link to the folder.
+test("the browser profile and the Graph sign-in folder are private to every file reader", async () => {
+  const { readFileTool } = await import("../src/tools.js");
+  const { searchFilesTool, copyPathTool } = await import("../src/file-tools.js");
+  const { storeAttachmentFromPath } = await import("../src/attachments.js");
+  const profile = join(constants.CONFIG_DIR, "browser", "Default");
+  const graph = join(constants.CONFIG_DIR, "graph");
+  mkdirSync(join(profile, "Local Storage", "leveldb"), { recursive: true });
+  mkdirSync(graph, { recursive: true });
+  const cookies = join(profile, "Cookies");
+  const storage = join(profile, "Local Storage", "leveldb", "000003.log");
+  const graphCache = join(graph, "token.bin.0123456789abcdef0123456789abcdef.tmp");
+  const connections = join(constants.CONFIG_DIR, "connections.json");
+  writeFileSync(cookies, "SID=browser-session-secret\n");
+  writeFileSync(storage, "token=browser-storage-secret\n");
+  writeFileSync(graphCache, "graph-secret\n");
+  writeFileSync(join(graph, "notes.txt"), "graph-secret\n");
+  writeFileSync(connections, "{\"token\":\"retired-secret\"}\n");
+  const link = join(workspace, "profile-link");
+  try { fs.symlinkSync(join(constants.CONFIG_DIR, "browser"), link, windows ? "junction" : "dir"); } catch {}
+  try {
+    const spellings = [cookies, storage, join(workspace, "..", ".edith", "browser", "Default", "Cookies"),
+      join(graph, "notes.txt"), graphCache, connections];
+    if (existsSync(link)) spellings.push(join(link, "Default", "Cookies"));
+    if (windows) spellings.push(cookies.toUpperCase());
+    for (const path of spellings) {
+      assert.equal(isPrivateConfigFile(path), true, path);
+      const read = readFileTool({ path });
+      assert.match(read.error ?? "", /not exposed/, path);
+      assert.throws(() => storeAttachmentFromPath(path), /cannot be attached/, path);
+    }
+    for (const root of [join(constants.CONFIG_DIR, "browser"), constants.CONFIG_DIR, graph]) {
+      const found = searchFilesTool({ path: root, pattern: "secret" });
+      assert.deepEqual(JSON.stringify(found).match(/browser-session|browser-storage|graph-secret|retired-secret/g), null, root);
+    }
+    const copied = await copyPathTool({ source: join(constants.CONFIG_DIR, "browser"), destination: join(workspace, "profile-copy") });
+    assert.ok(copied.error, "copying the profile out is refused");
+    assert.equal(existsSync(join(workspace, "profile-copy", "Default", "Cookies")), false);
+  } finally {
+    rmSync(join(constants.CONFIG_DIR, "browser"), { recursive: true, force: true });
+    rmSync(graph, { recursive: true, force: true });
+    rmSync(connections, { force: true });
+    rmSync(link, { force: true, recursive: true });
+    rmSync(join(workspace, "profile-copy"), { recursive: true, force: true });
+  }
+});
