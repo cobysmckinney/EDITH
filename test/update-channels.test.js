@@ -36,14 +36,6 @@ function channelFiles(channel, { commit, releasedAt, expires = "2027-05-01T00:00
   return { [`channels/${channel}.json`]: bytes, [`channels/${channel}.json.sig`]: signature };
 }
 
-// A signed latest.json (format 1): the whole release as one zip, no expiry.
-function legacyFiles({ commit, releasedAt, version = "5.0.5" }) {
-  const zip = Buffer.from("zip bytes");
-  const manifest = { format: 1, name: "EDITH", version, commit, releasedAt, file: `EDITH-${version}-${commit}.zip`, size: zip.length, sha256: sha(zip) };
-  const { bytes, signature } = signed(Buffer.from(JSON.stringify(manifest)));
-  return { "latest.json": bytes, "latest.json.sig": signature };
-}
-
 // Serves files { "relative/path": Buffer } and records what was asked for.
 async function releaseServer(t, files) {
   const requests = [];
@@ -59,25 +51,6 @@ async function releaseServer(t, files) {
 }
 
 const NOW = Date.parse("2026-11-26T00:00:00Z");
-
-test("a server that hides the channel manifests cannot keep a copy on an old latest.json", async (t) => {
-  const root = installedCopy(t);
-  // What an attacker who controls the server (or the network, over http or
-  // ftp) can still serve: an old release's signed latest.json, which never
-  // expires, while answering "not found" for the channel manifests.
-  const frozen = await releaseServer(t, legacyFiles({ commit: "0ldc0ffee123", releasedAt: "2026-11-10T00:00:00Z" }));
-  await assert.rejects(checkChannel(root, "stable", { ...frozen.options, now: NOW }), /No Wingman release has been published/);
-  await assert.rejects(checkChannel(root, "beta", { ...frozen.options, now: NOW }), /No Wingman release has been published/);
-  assert.equal(frozen.requests.some((path) => path.startsWith("latest.json")), false, "latest.json is never asked for");
-
-  // Beside a channel manifest it is ignored as well.
-  const both = await releaseServer(t, { ...channelFiles("stable", { commit: "abcdef123456", releasedAt: "2026-11-25T00:00:00Z" }),
-    ...legacyFiles({ commit: "0ldc0ffee123", releasedAt: "2026-11-10T00:00:00Z" }) });
-  const check = await checkChannel(root, "stable", { ...both.options, now: NOW });
-  assert.equal(check.latest.commit, "abcdef123456");
-  assert.equal(check.latest.format, 2);
-  assert.equal(both.requests.some((path) => path.startsWith("latest.json")), false);
-});
 
 test("on beta, an expired manifest of one channel leaves the other channel's release", async (t) => {
   const root = installedCopy(t);

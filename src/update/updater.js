@@ -1,4 +1,4 @@
-// Updates from the release server (HTTPS, or FTP): check a channel's signed
+// Updates from the release server (HTTPS): check a channel's signed
 // manifest, stage the release side by side under <install>/versions (only
 // changed files are downloaded; the rest are copied from releases already on
 // disk), prepare its dependencies and desktop runtime, then make it the
@@ -14,11 +14,11 @@ import { windowsPowerShell } from "../windows-system.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
 import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
-import { currentRelease, isExpired, isNewer, parseChannelManifest, sameCommit, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
+import { currentRelease, isExpired, isNewer, parseChannelManifest, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
 import { channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 
 // The release tree on the Wingman website (channels/, objects/, modules/,
-// electron/). EDITH_UPDATE_URL overrides it (https://, http:// or ftp://).
+// electron/). EDITH_UPDATE_URL overrides it (https:// or http://).
 export const DEFAULT_UPDATE_URL = "https://agent.ascii.computer/content/";
 export const UPDATES_DIR = join(CONFIG_DIR, "updates");
 export const LAST_UPDATE_PATH = join(UPDATES_DIR, "last-update.json");
@@ -158,9 +158,8 @@ async function downloadSigned(url, { download, maxBytes, publicKeys, signal }) {
 
 // One channel's newest release, or null if the server has no manifest for
 // the channel. Throws when it has expired (error.expired), is malformed or is
-// not signed. Only channel manifests are read: they expire. The format-1
-// latest.json the server keeps for copies older than 5.1 has no expiry, so a
-// server that hid the channel manifests could keep serving an old one forever.
+// not signed. Only channel manifests are read: they expire, so a server cannot
+// keep serving an old release forever.
 export async function channelManifest(channel, { baseUrl = updateBaseUrl(), download = downloadBuffer, publicKeys, signal, now = Date.now() } = {}) {
   let bytes;
   try {
@@ -309,30 +308,6 @@ async function gatherFiles(manifest, staging, { trees, baseUrl, retrieve, downlo
   return { copied, downloaded: unique.length, bytes: total };
 }
 
-// A format-1 release: the whole zip, unpacked into staging. No update check
-// returns one any more (see channelManifest).
-async function unpackLegacyRelease(manifest, staging, { root, baseUrl, retrieve, downloadFile, onProgress, signal, extract }) {
-  const archive = join(versionsDir(root), `.staging-${manifest.commit}.zip`);
-  const unpacked = join(versionsDir(root), `.staging-${manifest.commit}-zip`);
-  removeTree(unpacked);
-  try {
-    await downloadRelease(manifest, archive, { baseUrl, retrieve, downloadFile, onProgress, signal });
-    onProgress({ phase: "unpacking" });
-    extract(archive, unpacked);
-    const source = join(unpacked, "EDITH");
-    const stamped = (() => { try { return JSON.parse(readFileSync(join(source, "release.json"), "utf8")); } catch { return null; } })();
-    if (!existsSync(join(source, "src", "main.js")) || !sameCommit(stamped?.commit, manifest.commit)) {
-      throw new Error("The downloaded release does not contain the expected Wingman files.");
-    }
-    removeTree(staging);
-    renameSync(source, staging);
-    return { copied: 0, downloaded: 1, bytes: manifest.size };
-  } finally {
-    rmSync(archive, { force: true });
-    removeTree(unpacked);
-  }
-}
-
 // node_modules for the staged release: a shared set for its lockfile,
 // reused when another release has it, else unpacked from the release's
 // prebuilt archive, else installed with npm ci. Returns where it came from.
@@ -407,8 +382,7 @@ export async function stageVersion(manifest, { root, trees = [], baseUrl = updat
   try {
     const localTrees = [...new Set([...trees, root, ...completeVersions(root)].map((tree) => resolve(tree)))];
     await timed("files", async () => {
-      const counts = manifest.format === 1 ? await unpackLegacyRelease(manifest, staging, common)
-        : await gatherFiles(manifest, staging, { ...common, trees: localTrees });
+      const counts = await gatherFiles(manifest, staging, { ...common, trees: localTrees });
       return { count: counts.downloaded, items: counts.copied, bytes: counts.bytes };
     });
     const modules = await timed("dependencies", async () => ({ source: await prepareModules(manifest, staging, { ...common, install, node: env.EDITH_NODE, platformKey }) }));

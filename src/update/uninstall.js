@@ -14,7 +14,6 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { isInstalledCopy } from "./cleanup.js";
 import { installRoot, versionsDir } from "./versions.js";
 import { processAlive } from "../process-owner.js";
 import { windowsPowerShell, windowsSystemTool } from "../windows-system.js";
@@ -161,6 +160,12 @@ export function scannedEdithProcesses(processes, { root, runtimeDirectory, selfP
   return (processes ?? []).filter(({ pid, command }) => !selfPids.has(pid) &&
     (markers.some((marker) => normal(command).includes(marker)) || (runtime && normal(command).includes(runtime))))
     .map(({ pid }) => ({ pid, what: "a Wingman process" }));
+}
+
+// An installed copy carries the release's release.json; a git checkout is a
+// developer's tree and is never touched.
+export function isInstalledCopy(root) {
+  return existsSync(join(root, "release.json")) && !existsSync(join(root, ".git"));
 }
 
 // Whether this account may change folder: writes a probe file and removes it.

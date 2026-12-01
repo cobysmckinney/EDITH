@@ -117,8 +117,8 @@ the release file names. Everything people read says Wingman.
   stable released, only when the maintainer says so. See docs/maintaining.md.
 - Releases are distributed from https://agent.ascii.computer/content/ (one
   tree for both channels; see site/README.md). Never install anything from it without verifying the
-  Ed25519 signature on the manifest (channels/<channel>.json, or latest.json
-  for the legacy zip) against src/update/release-key.js and every downloaded
+  Ed25519 signature on the manifest (channels/<channel>.json) against
+  src/update/release-key.js and every downloaded
   file's SHA-256 from that signed manifest. The private release key never
   enters the repository.
 - Updates install side by side under <install>/versions (src/update/versions.js);

@@ -52,7 +52,7 @@ agent.ascii.computer {
 	@immutable path /demo/assets/* /content/objects/* /content/modules/* /content/electron/*
 	header @immutable Cache-Control "public, max-age=31536000, immutable"
 	# Must always be current.
-	@fresh path / /index.html /site.js /styles.css /install.* /demo/ /demo/index.html /content/channels/* /content/latest.json*
+	@fresh path / /index.html /site.js /styles.css /install.* /demo/ /demo/index.html /content/channels/*
 	header @fresh Cache-Control "no-cache"
 	# Show the scripts as text when opened in a browser.
 	@scripts path /install.sh /install.ps1
