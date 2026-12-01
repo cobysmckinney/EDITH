@@ -464,8 +464,12 @@ test("a site's certificate request is described for the user, and only named to 
   assert.match(note, /^portal\.example\.mil asks for a client certificate/);
   assert.match(note, /Only the user can choose/);
   assert.match(certificates.certificateWaitNote(""), /^The site asks/);
-  assert.equal(certificates.CERTIFICATE_REQUEST_ID.test("c12"), true);
-  assert.equal(certificates.CERTIFICATE_REQUEST_ID.test("c0"), false);
+  // The panel's answer, as the desktop's handler and the browser view check it.
+  assert.doesNotThrow(() => certificates.checkCertificateAnswer("c12", 0));
+  assert.doesNotThrow(() => certificates.checkCertificateAnswer("c12", null));
+  assert.throws(() => certificates.checkCertificateAnswer("c0", 0), /Invalid certificate request/);
+  assert.throws(() => certificates.checkCertificateAnswer("c12", certificates.MAX_CERTIFICATE_CHOICES), /Invalid certificate choice/);
+  assert.throws(() => certificates.checkCertificateAnswer("c12", 1.5), /Invalid certificate choice/);
 });
 
 test("the panel's certificate choices", () => {

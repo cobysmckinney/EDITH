@@ -1,7 +1,8 @@
 // Wingman's reviewed Cua surface. Vendor schemas are intentionally not forwarded
 // to the provider: they contain variants our host validator cannot enforce.
 import { isRecord } from "../is-record.js";
-import { createOperationCatalog, operation, isPlainRecord, checkLocalFiles, checkWaitCondition, checkWaitTimeout } from "../operation-catalog.js";
+import { createOperationCatalog, operation, isPlainRecord, checkLocalFiles, checkWaitCondition, checkWaitTimeout, COMMON_KINDS, MAX_SCROLL_DELTA,
+  scrollsSomewhere } from "../operation-catalog.js";
 import { isWebUrl } from "../browser/operations.js";
 
 const OBSERVE = new Set(["status", "capability_profile", "find_window_control", "prepare_window_fill", "read_window_table", "list_apps", "list_windows", "get_screen_size", "get_window_state",
@@ -87,20 +88,16 @@ function isValidPredicate(predicate) {
 
 // Argument kinds used in CATALOG. Each returns true for an acceptable value.
 const KINDS = {
+  ...COMMON_KINDS,
   string: (value) => typeof value === "string" && value.length <= 16_000,
   nonempty: (value) => typeof value === "string" && value.length > 0 && value.length <= 200,
   handle: (value) => typeof value === "string" && /^w_[A-Za-z0-9_-]{8,80}$/.test(value),
   number: (value) => typeof value === "number" && Number.isFinite(value),
-  uint: (value) => Number.isSafeInteger(value) && value >= 0,
-  boolean: (value) => typeof value === "boolean",
-  button: oneOf("left", "right", "middle"),
   direction: oneOf("up", "down", "left", "right"),
   scroll_by: oneOf("line", "page"),
   delivery: oneOf("background", "foreground"),
   keys: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 6 && value.every(isKeyName),
   predicates: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 8 && value.every(isValidPredicate),
-  files: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 32
-    && value.every((path) => typeof path === "string" && path.length > 0 && path.length <= 4_096),
 };
 
 const catalog = createOperationCatalog({ operations: CATALOG, kinds: KINDS, observing: OBSERVE, rules: checkOperationRules });
@@ -129,14 +126,12 @@ export function validateComputerExpectation(operation, args, expect) {
 
 // Cua's browser_pointer scrolls at an exact page ref or viewport point; it
 // refuses a scroll with neither, so Wingman rejects that before dispatch.
-const MAX_SCROLL_DELTA = 20_000;
 function checkBrowserScroll(args) {
   const hasPoint = args.x !== undefined || args.y !== undefined;
   if (args.ref !== undefined ? hasPoint || !args.ref : args.x === undefined || args.y === undefined) {
     throw new Error("browser_scroll needs either a ref or both x and y, not both.");
   }
-  const deltas = [args.delta_x ?? 0, args.delta_y ?? 0];
-  if (deltas.every((delta) => delta === 0) || deltas.some((delta) => Math.abs(delta) > MAX_SCROLL_DELTA)) {
+  if (!scrollsSomewhere(args) || [args.delta_x ?? 0, args.delta_y ?? 0].some((delta) => Math.abs(delta) > MAX_SCROLL_DELTA)) {
     throw new Error("browser_scroll needs a nonzero delta_x or delta_y of at most 20000 CSS pixels.");
   }
 }

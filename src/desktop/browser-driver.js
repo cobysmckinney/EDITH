@@ -694,7 +694,6 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     // Connects to the page (once it has a document) so its dialogs are held
     // from the start, also in tabs only the user browses.
     prepare: () => attach(),
-    has: (name) => Object.hasOwn(operations, name),
     run(name, args, signal) {
       // Validation lets query and links go with an action only beside snapshot.
       if (args.snapshot === undefined) return carryOut(() => operations[name](args, signal), signal);

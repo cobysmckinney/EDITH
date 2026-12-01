@@ -15,13 +15,13 @@ import { app, BrowserWindow, WebContentsView, dialog, session, shell } from "ele
 import { mkdirSync } from "node:fs";
 import { basename } from "node:path";
 import { createPageDriver, PageRefusal } from "./browser-driver.js";
-import { isWebUrl, browserOperationEffect, MAX_WAIT_MS } from "../browser/operations.js";
+import { isWebUrl, isTabId, browserOperationEffect, MAX_WAIT_MS } from "../browser/operations.js";
 import { pageRequestNotes } from "../browser/page-requests.js";
 import { refuseBluetoothChoice, refuseDevicePermissions } from "../browser/devices.js";
 import { createScreenshotStore } from "../browser/screenshots.js";
 import { claimProfile, refreshProfileClaim, releaseProfile, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../browser/profile-owner.js";
 import { browserUserAgent, addressToUrl, safeFileName, uniquePath, downloadPathTaken, trimDownloads } from "../browser/addresses.js";
-import { certificateChoices, certificateSite, certificateWaitNote, CERTIFICATE_REQUEST_ID, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
+import { certificateChoices, certificateSite, certificateWaitNote, checkCertificateAnswer, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { shortcutFor } from "./shortcuts.js";
 import { fillApprovalText, typedText } from "../browser/fill-form.js";
@@ -38,7 +38,6 @@ const AGENT_ACTIVE_MS = 4_000;
 const AGENT_GESTURE_MS = 5_000;
 // The longest the first load of a window a page opened waits to be connected.
 const FIRST_LOAD_HOLD_MS = 3_000;
-const TAB_ID = /^t[1-9][0-9]{0,5}$/;
 const hostOf = (url) => { try { return new URL(url).host; } catch { return ""; } };
 const BLANK = "about:blank";
 // The longest show with wait holds a tab for the user (#234).
@@ -426,7 +425,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
 
   function requireTab(id) {
-    const tab = typeof id === "string" && TAB_ID.test(id) ? tabs.get(id) : null;
+    const tab = isTabId(id) ? tabs.get(id) : null;
     if (!tab || tab.view.webContents.isDestroyed()) throw new PageRefusal(`There is no tab ${String(id).slice(0, 12)}. Use operation tabs to list the open tabs.`);
     return tab;
   }
@@ -483,8 +482,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // request is no longer waiting.
     chooseCertificate(id, requestId, index) {
       const tab = requireTab(id);
-      if (typeof requestId !== "string" || !CERTIFICATE_REQUEST_ID.test(requestId)) throw new Error("Invalid certificate request.");
-      if (index !== null && !(Number.isSafeInteger(index) && index >= 0 && index < MAX_CERTIFICATE_CHOICES)) throw new Error("Invalid certificate choice.");
+      checkCertificateAnswer(requestId, index);
       const answered = answerCertificateRequest(tab, requestId, index);
       if (answered && displayed(tab)) tab.view.webContents.focus();
       return answered;

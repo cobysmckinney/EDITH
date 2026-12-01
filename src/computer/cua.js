@@ -263,7 +263,8 @@ function boundResult(data) {
 
 // Long clipboard text is cut before the size bound, which would otherwise
 // drop all of it and leave a read that looks like "no text".
-const MAX_CLIPBOARD_TEXT_CHARS = 25_000;
+// Below the 60,000-character tool result budget, including JSON escaping.
+export const MAX_CLIPBOARD_TEXT_CHARS = 25_000;
 function clipClipboardText(data) {
   const holder = typeof data?.text === "string" ? data : typeof data?.content?.text === "string" ? data.content : null;
   if (!holder || holder.text.length <= MAX_CLIPBOARD_TEXT_CHARS) return data;
@@ -585,10 +586,6 @@ async function discardDriver(cua) {
   try { await cua.shutdown(); } catch { /* Already unusable. */ } finally { cua.uniffiDestroy(); }
 }
 
-function removeImageDirectory() {
-  screenshots.dispose();
-}
-
 // A quarantined driver is shut down and destroyed rather than given a new
 // session: the interrupted native call belonged to it. The next computer
 // call then starts a fresh driver, so the quarantine can end with the reset.
@@ -614,7 +611,7 @@ async function resetSessionNow() {
     }
   }
   if (!driverPromise && !closing) quarantined = false;
-  removeImageDirectory();
+  screenshots.dispose();
 }
 
 export function resetCuaSession() {

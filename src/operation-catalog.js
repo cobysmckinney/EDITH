@@ -16,6 +16,20 @@ export const operation = (fields, required = []) => ({ fields, required });
 // A JSON object as parsed from a tool call, not an instance of some class.
 export const isPlainRecord = (value) => isRecord(value) && Object.getPrototypeOf(value) === Object.prototype;
 
+// Argument kinds both tools take, and the same scroll bounds.
+export const COMMON_KINDS = Object.freeze({
+  uint: (value) => Number.isSafeInteger(value) && value >= 0,
+  boolean: (value) => typeof value === "boolean",
+  button: (value) => ["left", "right", "middle"].includes(value),
+  // Local files given to a page (an upload); checkLocalFiles checks them on disk.
+  files: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 32
+    && value.every((path) => typeof path === "string" && path.length > 0 && path.length <= 4_096),
+});
+// The largest scroll one call makes, in CSS pixels along either axis.
+export const MAX_SCROLL_DELTA = 20_000;
+// Whether a scroll moves at all: delta_x or delta_y is given and not zero.
+export const scrollsSomewhere = (args) => (args.delta_x ?? 0) !== 0 || (args.delta_y ?? 0) !== 0;
+
 // "a, b or c"
 function listChoices(choices) {
   return choices.length < 2 ? choices.join("") : `${choices.slice(0, -1).join(", ")} or ${choices.at(-1)}`;
@@ -66,7 +80,6 @@ export function createOperationCatalog({ operations, kinds, observing, rules = (
   return {
     names,
     has,
-    fields: (name) => operations[name].fields,
     effect: (name) => (observing.has(name) ? "read-only" : "mutating"),
     check,
     guide,

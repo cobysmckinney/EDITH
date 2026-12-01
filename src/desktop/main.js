@@ -43,6 +43,8 @@ import { createProvidersController } from './providers-controller.js';
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
 import { createBrowserManager } from './browser-view.js';
+import { isTabId } from '../browser/operations.js';
+import { checkCertificateAnswer } from '../browser/client-certificates.js';
 import { setBrowserHost, browserHost } from '../browser/host.js';
 import { createArtifactManager } from './artifact-view.js';
 import { setArtifactHost } from '../artifacts/host.js';
@@ -649,7 +651,7 @@ function installBrowserHandlers() {
   setBrowserHost({ run: browser.run, describe: browser.describe, endRun: browser.endRun });
   onQuit(() => { setBrowserHost(null); browser.dispose(); });
   const tab = id => {
-    if (typeof id !== 'string' || !/^t[1-9][0-9]{0,5}$/.test(id)) throw new Error('Invalid tab.');
+    if (!isTabId(id)) throw new Error('Invalid tab.');
     return id;
   };
   const address = text => {
@@ -670,8 +672,7 @@ function installBrowserHandlers() {
   // The user's client certificate for a site that asked: a place among the
   // request's choices, or null for none. Certificates never cross to the page.
   handle('browser:certificate', (id, requestId, index = null) => {
-    if (typeof requestId !== 'string' || !/^c[1-9][0-9]{0,8}$/.test(requestId)) throw new Error('Invalid certificate request.');
-    if (index !== null && !(Number.isSafeInteger(index) && index >= 0 && index < 50)) throw new Error('Invalid certificate choice.');
+    checkCertificateAnswer(requestId, index);
     return browser.user.chooseCertificate(tab(id), requestId, index);
   });
   // The user hands back a tab Wingman handed them: done, or "I can't do this".
