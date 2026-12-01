@@ -50,6 +50,7 @@
 import { workspaceDirectory } from "./workspace.js";
 import { win32, posix } from "node:path";
 import { homedir } from "node:os";
+import { ipCommandProblem } from "./command-verbs.js";
 
 export const RISK_CATEGORIES = Object.freeze({
   destructive: "Destructive file operation",
@@ -85,8 +86,9 @@ const ESCAPE = { powershell: "`", bash: "\\", cmd: "^" };
 // quoted }], redirects: [target] }. Bracketed bodies become commands of
 // their own; the enclosing command keeps a "(...)" placeholder token.
 // A command that receives pipeline input also has upstream: the commands
-// before it in its pipeline, first to last. A command inside the block of a
-// piped command has blockInput: the pipeline that block is run for. A bash
+// before it in its pipeline, first to last (built when read: a pipeline is
+// a chain of links its commands share, so a long one costs no copies). A
+// command inside the block of a piped command has blockInput: the pipeline that block is run for. A bash
 // command given a here-document or here-string has inputs: [{ text, quoted }].
 // A token that holds a bracketed body also has bodies: the text between the
 // brackets, so an argument written as @('/c', 'del x') can still be read.
@@ -132,11 +134,11 @@ export function scanCommands(text, shell = defaultShell()) {
     if (f.tokens.length || f.redirects.length || f.inputs.length) {
       const command = { tokens: f.tokens, redirects: f.redirects };
       if (f.inputs.length) command.inputs = f.inputs;
-      if (f.pipeline.length) command.upstream = f.pipeline;
-      if (f.blockInput.length) command.blockInput = f.blockInput;
+      if (f.pipeline) linkPipeline(command, "upstream", f.pipeline);
+      if (f.blockInput) linkPipeline(command, "blockInput", f.blockInput);
       out.push(command);
-      f.pipeline = piped ? [...f.pipeline, command] : [];
-    } else if (!keepPipeline) f.pipeline = [];
+      f.pipeline = piped ? { command, previous: f.pipeline, length: (f.pipeline?.length ?? 0) + 1 } : null;
+    } else if (!keepPipeline) f.pipeline = null;
     f.tokens = []; f.redirects = []; f.inputs = []; f.redirectNext = false; f.inputNext = false;
   };
   // The enclosing token stays open, so "$(...)" remains one token. Inside the
@@ -145,7 +147,7 @@ export function scanCommands(text, shell = defaultShell()) {
   const open = (closer) => {
     const outer = frame();
     const inner = newFrame(closer);
-    inner.blockInput = outer.pipeline.length ? outer.pipeline : outer.blockInput;
+    inner.blockInput = outer.pipeline ?? outer.blockInput;
     inner.start = i + 1;
     frames.push(inner);
   };
@@ -165,6 +167,7 @@ export function scanCommands(text, shell = defaultShell()) {
       i++; continue;
     }
     if (quote === '"') {
+      if (shell === "bash" && c === "\\" && (next === "\n" || next === "\r")) { i += lineBreakLength(text, i + 1) + 1; continue; }
       if (shell !== "cmd" && c === escape && next !== undefined) { f.tok += next; i += 2; continue; }
       if (c === '"' && shell === "powershell" && next === '"') { f.tok += '"'; i += 2; continue; }
       if (c === '"') { quote = null; i++; continue; }
@@ -222,7 +225,9 @@ export function scanCommands(text, shell = defaultShell()) {
       continue;
     }
     if (c === escape && next !== undefined) {
-      if (next === "\n" || next === "\r") { endToken(); i += next === "\r" && text[i + 2] === "\n" ? 3 : 2; continue; }
+      // bash and cmd join the two lines into one word; in PowerShell a
+      // backtick before a line break separates words.
+      if (next === "\n" || next === "\r") { if (shell === "powershell") endToken(); i += lineBreakLength(text, i + 1) + 1; continue; }
       f.tok += next; f.started = true; i += 2; continue;
     }
     if (c === "'" && shell !== "cmd") { quote = "'"; f.started = true; f.quoted = true; i++; continue; }
@@ -271,10 +276,27 @@ export function scanCommands(text, shell = defaultShell()) {
   return out;
 }
 
+// Gives a scanned command a property that lists the commands of a pipeline
+// link, first to last, built each time it is read. The command that feeds
+// this one is kept as feeder (not enumerable: it is the scanner's own).
+function linkPipeline(command, property, link) {
+  Object.defineProperty(command, property, { enumerable: true, get: () => pipelineCommands(link) });
+  if (property === "upstream") Object.defineProperty(command, "feeder", { value: link.command });
+}
+
+function pipelineCommands(link) {
+  const commands = new Array(link.length);
+  for (let at = link; at; at = at.previous) commands[at.length - 1] = at.command;
+  return commands;
+}
+
 function newFrame(closer) {
-  return { closer, tokens: [], redirects: [], tok: "", started: false, quoted: false, redirectNext: false, pipeline: [], blockInput: [],
+  return { closer, tokens: [], redirects: [], tok: "", started: false, quoted: false, redirectNext: false, pipeline: null, blockInput: null,
     inputs: [], inputNext: false, bodies: [], start: 0 };
 }
+
+// 2 for a CRLF at text[index], otherwise 1.
+const lineBreakLength = (text, index) => (text[index] === "\r" && text[index + 1] === "\n" ? 2 : 1);
 
 // The delimiter after "<<": { word, quoted, dash, end }, or null. A quoted or
 // escaped delimiter ('EOF', "EOF", \EOF) makes the body literal text.
@@ -526,6 +548,9 @@ function resolvedWriteTarget(value, ctx) {
 // aliases included) and a test over the lowercased arguments. A test returns
 // a reason string (or true) when the rule matches.
 
+// systemctl verbs that stop services by switching targets or change settings.
+const SYSTEMCTL_STATE_CHANGES = ["isolate", "rescue", "emergency", "default", "set-default", "set-property", "revert", "preset-all", "daemon-reexec"];
+
 const DELETE = ["remove-item", "ri", "rm", "del", "erase", "rd", "rmdir"];
 const COPY_MOVE = ["copy-item", "cp", "cpi", "copy", "move-item", "mv", "mi", "move", "xcopy", "robocopy"];
 const WRITE = [...COPY_MOVE, "set-content", "sc", "add-content", "ac", "out-file", "clear-content", "clc", "new-item", "ni",
@@ -615,11 +640,12 @@ const PIPELINE_ITEM = /\$(?:_|psitem)(?!\w)/;
 function deleteInputSource(args, ctx) {
   if (ctx.xargsInput) return ctx.xargsInput;
   if (ctx.shell !== "powershell") return null;
-  const block = ctx.blockInput ?? [];
-  if (ctx.upstream?.length) {
-    const [head, ...rest] = ctx.upstream;
+  const block = ctx.source?.blockInput ?? [];
+  const upstream = ctx.source?.upstream ?? [];
+  if (upstream.length) {
+    const [head, ...rest] = upstream;
     const fromItem = block.length && head.tokens.length === 1 && PIPELINE_ITEM.test(head.tokens[0].value.toLowerCase());
-    return fromItem ? [...block, ...rest] : ctx.upstream;
+    return fromItem ? [...block, ...rest] : upstream;
   }
   return block.length && args.some((arg) => PIPELINE_ITEM.test(arg) || arg.includes("(...)")) ? block : null;
 }
@@ -740,6 +766,8 @@ const SEGMENT_RULES = [
     label: "Changes Windows services", test: () => "changes or stops a system service" },
   { category: "system_config", commands: ["systemctl", "service", "launchctl", "update-rc.d", "chkconfig"], label: "Changes system services",
     test: (a) => a.some((arg) => ["enable", "disable", "mask", "stop", "kill", "restart", "load", "unload", "bootout", "bootstrap", "remove", "--now", "off"].includes(arg)) && "changes or stops a system service" },
+  { category: "system_config", commands: ["systemctl"], label: "Changes system services",
+    test: (a) => a.some((arg) => SYSTEMCTL_STATE_CHANGES.includes(arg)) && "switches the system to another target or changes service settings" },
   { category: "system_config", commands: ["netsh"], label: "Changes network or firewall settings",
     test: (a) => a.some((arg) => ["add", "set", "delete", "del", "reset", "install", "uninstall", "import", "flush", "disable", "enable"].includes(arg)) && !a.includes("portproxy")
       && "netsh changes network configuration" },
@@ -748,7 +776,7 @@ const SEGMENT_RULES = [
   { category: "system_config", commands: ["iptables", "ip6tables", "nft", "ufw", "firewall-cmd", "pfctl"], label: "Changes network or firewall settings",
     test: (a) => !a.some((arg) => ["-l", "--list", "status", "list", "-s", "--list-all", "show"].includes(arg)) && "changes firewall rules" },
   { category: "system_config", commands: ["ip"], label: "Changes network or firewall settings",
-    test: (a) => a.some((arg) => ["add", "del", "delete", "set", "flush", "change", "replace"].includes(arg)) && "changes network interfaces or routes" },
+    test: (_a, ctx) => ipCommandProblem(ctx.raw) !== null && "changes network interfaces or routes" },
   { category: "system_config", match: (name) => /^(set|new|remove|disable|enable|rename|reset|restart)-net/.test(name) && name !== "new-netfirewallrule",
     label: "Changes network or firewall settings", test: (_a, ctx) => `${ctx.name} changes network configuration` },
   { category: "system_config", commands: ["set-executionpolicy"], label: "Changes PowerShell execution policy",
@@ -917,23 +945,76 @@ const SEGMENT_RULES = [
     label: SCREEN_LABEL, test: (a, ctx) => (ctx.name !== "import" || a.includes("-window")) && `${ctx.name} captures the screen` },
 ];
 
+// Searches for the download rules. Each is global (g) so a search can start
+// part way into the text and still see what comes before it.
+const DOWNLOADER = /invoke-webrequest|\biwr\b|invoke-restmethod|\birm\b|\bcurl\b|\bwget\b|downloadstring|net\.webclient|start-bitstransfer/g;
+const PIPED_INTERPRETER = /\|\s*(&\s*)?(?:(?:iex|invoke-expression|bash|sh|zsh|dash|ksh|fish|pwsh|powershell|cmd|source)\b|(?:python\d?|py|node|perl|ruby|php)\b(?!\s+-[cme]\s))/g;
+const FETCHER = /downloadstring|invoke-webrequest|\biwr\b|invoke-restmethod|\birm\b|net\.webclient|\bcurl\b|\bwget\b/g;
+const FILE_DOWNLOADER = /downloadfile|invoke-webrequest|\biwr\b|\bcurl\b|\bwget\b|start-bitstransfer/g;
+// wget and DownloadFile save to a file without being told to.
+const SAVING_DOWNLOADER = /\bwget\b|downloadfile/g;
+// -OutFile, -Destination, and curl's -o or -O alone or in a group (-fsSLo, -LO).
+const OUTPUT_OPTION = /-outfile|(?<![\w-])-[a-z]*o\b|downloadfile|destination/g;
+const RUNS_FILE = new RegExp([
+  "start-process", "\\bsaps\\b", "msiexec", "invoke-item", "chmod\\s+\\+x",
+  "&\\s*\\S+\\.(?:exe|msi|ps1|bat|cmd|vbs|scr)\\b",
+  "\\.[\\\\/]\\S+\\.(?:exe|msi|ps1|bat|cmd|sh)\\b",
+  "\\b(?:bash|sh|source)\\s+\\S+\\.sh\\b", "(?:^|[\\s;&|(])\\.\\s+\\S+\\.(?:sh|ps1)\\b",
+  "\\b(?:powershell|pwsh)(?:\\.exe)?(?:\\s+-(?!f)\\S+(?:\\s+(?!-)\\S+)?)*\\s+-f\\w*\\s",
+  "(?:^|[;&|\\n(])\\s*(?!curl|wget)[\\w.-]+\\.(?:exe|msi|ps1|bat|cmd)\\b",
+].join("|"), "g");
+
+// The first match of a global pattern at or after `from`, or null.
+function searchFrom(text, pattern, from) {
+  pattern.lastIndex = from;
+  const match = pattern.exec(text);
+  return match && { start: match.index, end: match.index + match[0].length };
+}
+
+// True when each pattern matches after the previous one's match ends. Taking
+// the first match each time leaves the most text for the next, so this
+// decides what /a[\s\S]*?b[\s\S]*?c/ decides, in linear time.
+function inOrder(text, ...patterns) {
+  let from = 0;
+  for (const pattern of patterns) {
+    const match = searchFrom(text, pattern, from);
+    if (!match) return false;
+    from = match.end;
+  }
+  return true;
+}
+
+const onOneLine = (text, ...patterns) => text.split("\n").some((line) => inOrder(line, ...patterns));
+
+// A download that saves a file (by an output option, or wget and
+// DownloadFile on their own), then something that runs a file.
+function downloadsThenRuns(flat) {
+  const download = searchFrom(flat, FILE_DOWNLOADER, 0);
+  if (!download) return false;
+  const ends = [searchFrom(flat, SAVING_DOWNLOADER, download.start), searchFrom(flat, OUTPUT_OPTION, download.end)]
+    .filter(Boolean).map((match) => match.end);
+  return ends.length > 0 && searchFrom(flat, RUNS_FILE, Math.min(...ends)) !== null;
+}
+
+const ruleMatches = (rule, text) => (rule.test ? rule.test(text) : rule.pattern.test(text));
+
 // Patterns over the flattened, lowercased whole command (quotes removed and
 // string concatenation joined), for things that span commands or live in
 // .NET/COM calls.
 const TEXT_RULES = [
   { category: "remote_code", label: "Downloads and runs code",
-    pattern: /(invoke-webrequest|\biwr\b|invoke-restmethod|\birm\b|\bcurl\b|\bwget\b|downloadstring|net\.webclient|start-bitstransfer)[^\n]*?\|\s*(&\s*)?(?:(?:iex|invoke-expression|bash|sh|zsh|dash|ksh|fish|pwsh|powershell|cmd|source)\b|(?:python\d?|py|node|perl|ruby|php)\b(?!\s+-[cme]\s))/,
-    reason: "pipes downloaded content straight into an interpreter" },
+    test: (flat) => onOneLine(flat, DOWNLOADER, PIPED_INTERPRETER), reason: "pipes downloaded content straight into an interpreter" },
   { category: "remote_code", label: "Downloads and runs code",
-    pattern: /(\biex\b|invoke-expression)[\s\S]*?(downloadstring|invoke-webrequest|\biwr\b|invoke-restmethod|\birm\b|net\.webclient|\bcurl\b|\bwget\b)|(downloadstring|downloaddata)\s*\(/,
+    test: (flat) => inOrder(flat, /\biex\b|invoke-expression/g, FETCHER) || /(downloadstring|downloaddata)\s*\(/.test(flat),
     reason: "fetches code from the network and runs it" },
   { category: "remote_code", label: "Downloads and runs code",
-    pattern: /(downloadfile|invoke-webrequest|\biwr\b|\bcurl\b|\bwget\b|start-bitstransfer)\b[\s\S]*?(-outfile|-o\b|-o\s|downloadfile|destination)[\s\S]*?(start-process|\bsaps\b|msiexec|invoke-item|&\s*\S+\.(exe|msi|ps1|bat|cmd|vbs|scr)\b|\.[\\/]\S+\.(exe|msi|ps1|bat|cmd|sh)\b|\b(bash|sh)\s+\S+\.sh\b|chmod\s+\+x)/,
-    reason: "downloads a program or script and then runs it" },
+    test: (flat) => downloadsThenRuns(flat), reason: "downloads a program or script and then runs it" },
   { category: "remote_code", label: "Downloads and runs code",
-    pattern: /\b(bash|sh|zsh)\b[^\n]*(<\s*\(\s*|\$\(\s*)(curl|wget)\b/, reason: "runs a script fetched from the network" },
+    test: (flat) => onOneLine(flat, /\b(?:bash|sh|zsh|source)\b|(?:^|[\s;&|(])\.(?=\s)/g, /(?:<\s*\(\s*|\$\(\s*)(?:curl|wget)\b/g),
+    reason: "runs a script fetched from the network" },
   { category: "remote_code", label: "Runs obfuscated code",
-    pattern: /frombase64string[\s\S]*(\biex\b|invoke-expression|scriptblock|\.invoke\(|assembly\]::load|\binvoke\b)|(\biex\b|invoke-expression|scriptblock\]::create)[\s\S]*frombase64string/,
+    test: (flat) => inOrder(flat, /frombase64string/g, /\biex\b|invoke-expression|scriptblock|\.invoke\(|assembly\]::load|\binvoke\b/g)
+      || inOrder(flat, /\biex\b|invoke-expression|scriptblock\]::create/g, /frombase64string/g),
     reason: "decodes hidden base64 content and runs it" },
   { category: "remote_code", label: "Runs dynamically built code",
     pattern: /scriptblock\]::create\s*\(|reflection\.assembly\]::(load|loadfrom|loadfile)\s*\(|executioncontext\.invokecommand|\$executioncontext\b[^\n]*invoke/,
@@ -943,9 +1024,9 @@ const TEXT_RULES = [
   { category: "remote_code", label: WMI_PROCESS_LABEL,
     pattern: /\bwin32_process\b[^\n]*\bcreate\b|\bcreate\b[^\n]*\bwin32_process\b/, reason: WMI_PROCESS_REASON },
   { category: "remote_code", label: "Calls native Windows APIs (P/Invoke)",
-    pattern: /add-type[\s\S]*dllimport|dllimport[\s\S]*add-type/, reason: "compiles code that calls native Windows functions directly" },
+    test: (flat) => flat.includes("add-type") && flat.includes("dllimport"), reason: "compiles code that calls native Windows functions directly" },
   { category: "desktop_takeover", label: TAKEOVER_LABEL,
-    pattern: /add-type[\s\S]*dllimport|dllimport[\s\S]*add-type/, reason: "native API calls can send input or switch windows outside Cua's background route" },
+    test: (flat) => flat.includes("add-type") && flat.includes("dllimport"), reason: "native API calls can send input or switch windows outside Cua's background route" },
   { category: "desktop_takeover", label: TAKEOVER_LABEL,
     pattern: /sendkeys|\.sendwait\s*\(|appactivate|keybd_event|mouse_event|\bsendinput\b|setcursorpos|setforegroundwindow|bringwindowtotop|switchtothiswindow|showwindow(async)?\b|setwindowpos|setactivewindow|\buser32(\.dll)?\b|cursor\]::position\s*=|\.cursor\]?::position\s*=|attachthreadinput|lockworkstation|\bpostmessage\b|\bsendmessage\b/,
     reason: "sends synthetic keyboard/mouse input or switches the active window" },
@@ -986,7 +1067,8 @@ const TEXT_RULES = [
 function flatten(text, shell) {
   let flat = text.toLowerCase();
   if (shell === "powershell") flat = flat.replace(/`(\r?\n)/g, " ").replace(/`/g, "");
-  if (shell === "cmd") flat = flat.replace(/\^(.)/g, "$1");
+  if (shell === "bash") flat = flat.replace(/\\\r?\n/g, "");
+  if (shell === "cmd") flat = flat.replace(/\^\r?\n/g, "").replace(/\^(.)/g, "$1");
   // Join string concatenation ('Send'+'Keys', "a""b") and drop quote marks.
   flat = flat.replace(/(["'])\s*\+\s*(["'])/g, "").replace(/''|""/g, "").replace(/["']/g, "");
   return flat.replace(/[ \t]+/g, " ");
@@ -1221,22 +1303,59 @@ function classifySegment(tokens, ctx, depth, add) {
   }
   const inner = innerCommand(name, args, list.slice(1));
   // What xargs runs takes its arguments from xargs's input.
-  const innerCtx = name === "xargs" ? { ...ctx, xargsInput: ctx.upstream ?? [] } : ctx;
+  const innerCtx = name === "xargs" ? { ...ctx, xargsInput: ctx.source?.upstream ?? [] } : ctx;
   // sudo sh -c ..., runas "cmd /c ...": a single quoted argument is a command line.
   if (inner?.length === 1 && inner[0].quoted && /\s/.test(inner[0].value)) classifyInto(inner[0].value, innerCtx, depth + 1, add);
   else if (inner?.length) classifySegment(inner, innerCtx, depth + 1, add);
   classifyLaunched(command, ctx, depth, add);
 }
 
+// Commands that change the working directory, and their parameters that
+// take a value which is not the new folder.
+const FOLDER_CHANGERS = new Set(["cd", "chdir", "set-location", "sl", "pushd", "push-location", "popd", "pop-location"]);
+const FOLDER_VALUE_PARAMS = new Set(["-stackname"]);
+
+// The working directory after a command: the folder a cd, Set-Location or
+// pushd names, so the commands after it are judged where they run. A target
+// that is not written in the command (a variable, "cd -", popd) leaves the
+// root of the drive, where nothing counts as inside the workspace. Every
+// other command leaves it as it was.
+function workingDirectoryAfter(tokens, ctx) {
+  const command = readCommand(tokens, ctx.shell);
+  if (!command || !FOLDER_CHANGERS.has(command.name)) return ctx.cwd;
+  const path = ctx.shell === "bash" ? posix : win32;
+  const unknown = path.parse(path.resolve(ctx.cwd)).root;
+  if (/^(popd|pop-location)$/.test(command.name)) return unknown;
+  const target = folderChangeTarget(command);
+  if (target === null) return path.join(homedir());
+  if (!target || /[$%*?`]|\(\.\.\.\)/.test(target) || target === "-") return unknown;
+  if (/^~(?=$|[\\/])/.test(target)) return path.join(homedir(), target.slice(1));
+  return path.resolve(ctx.cwd, target);
+}
+
+// The folder argument of a cd-like command as written, null when it names
+// none (cd alone goes to the home folder), "" when it cannot be told.
+function folderChangeTarget({ list, args }) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (FOLDER_VALUE_PARAMS.has(arg)) { index += 1; continue; }
+    if (arg === "--" || /^-[a-z]/.test(arg) || /^\/d$/.test(arg)) continue;
+    return list[index + 1].value;
+  }
+  return null;
+}
+
 function classifyInto(text, ctx, depth, add) {
   const shell = ctx.shell;
   const commands = scanCommands(text, shell);
+  let cwd = ctx.cwd;
   for (const command of commands) {
     // A command with no input of its own reads what its launcher was given
     // ("ssh host bash <<EOF", "echo ... | sudo sh").
-    const stdin = command.inputs?.length || command.upstream?.length
-      ? { inputs: command.inputs ?? [], feeder: command.upstream?.at(-1), shell } : ctx.stdin;
-    classifySegment(command.tokens, { ...ctx, redirects: command.redirects, upstream: command.upstream, blockInput: command.blockInput, stdin }, depth, add);
+    const stdin = command.inputs?.length || command.feeder
+      ? { inputs: command.inputs ?? [], feeder: command.feeder, shell } : ctx.stdin;
+    classifySegment(command.tokens, { ...ctx, cwd, redirects: command.redirects, source: command, stdin }, depth, add);
+    cwd = workingDirectoryAfter(command.tokens, { ...ctx, cwd });
   }
   // Everything after an unclosed quote was read as one string, not as commands.
   if (commands.incomplete) add("remote_code", UNREAD_LABEL, "a quote or here-string is never closed, so the commands after it could not be checked");
@@ -1248,7 +1367,7 @@ function classifyInto(text, ctx, depth, add) {
   }
   const flat = flatten(text, shell);
   for (const rule of TEXT_RULES) {
-    if (rule.pattern.test(flat)) add(rule.category, rule.label, rule.reason);
+    if (ruleMatches(rule, flat)) add(rule.category, rule.label, rule.reason);
   }
 }
 
@@ -1329,9 +1448,12 @@ export function classifyParsedCommands(parsed, { cwd, workspace } = {}) {
     seen.add(key);
     findings.push({ category, label, reason });
   };
+  let location = ctx.cwd;
   for (const command of parsed.commands ?? []) {
     const tokens = parsedCommandTokens(command);
-    if (tokens) classifySegment(tokens, { ...ctx, redirects: [] }, 0, add);
+    if (!tokens) continue;
+    classifySegment(tokens, { ...ctx, cwd: location, redirects: [] }, 0, add);
+    location = workingDirectoryAfter(tokens, { ...ctx, cwd: location });
   }
   for (const item of parsed.dynamic ?? []) {
     // Same tradeoff as the scanner: "& $exe" and iex 'literal' are not flagged.
@@ -1343,7 +1465,7 @@ export function classifyParsedCommands(parsed, { cwd, workspace } = {}) {
   // API-name text rules, one type reference at a time.
   for (const type of parsed.types ?? []) {
     const text = `[${type.name}]${type.member ? `::${type.member}(` : ""}`.toLowerCase();
-    for (const rule of TEXT_RULES) if (rule.pattern.test(text)) add(rule.category, rule.label, rule.reason);
+    for (const rule of TEXT_RULES) if (ruleMatches(rule, text)) add(rule.category, rule.label, rule.reason);
   }
   return { risky: findings.length > 0, findings };
 }
