@@ -51,10 +51,13 @@ function walk(xml, check, open, text, close) {
 // their visible text is extracted like any other run. Every other target is
 // a relative path inside the package.
 const relationships = (xml, check) => readRelationships(xml, check, 'PPTX', { hyperlinks: true, strictTargets: true });
-const DEFAULT_TYPES = { png: 'image/png', jpeg: 'image/jpeg', jpg: 'image/jpeg', xml: 'application/xml',
+// pptxgenjs (and so every deck create_artifact writes) declares jpg as
+// image/jpg; pictures are never read, so either name is taken.
+const JPEG_TYPES = ['image/jpeg', 'image/jpg'];
+const DEFAULT_TYPES = { png: 'image/png', jpeg: JPEG_TYPES, jpg: JPEG_TYPES, xml: 'application/xml',
   rels: 'application/vnd.openxmlformats-package.relationships+xml' };
 // The types this reader relies on must be the expected ones.
-const contentTypes = (xml, names, check) => readContentTypes(xml, names, check, 'PPTX', { strictDefaults: true, knownDefaults: DEFAULT_TYPES });
+const contentTypes = (xml, names, check) => readContentTypes(xml, names, check, 'PPTX', { strictDefaults: true, knownDefaults: DEFAULT_TYPES, absentOverrides: true });
 function extractPart(xml, kind, slide, slideId, items, warnings, check) {
   let root = false, shape = 0, table = 0, row = 0, cell = 0, paragraph = 0, capture = false, value = '';
   const frames = [];
@@ -148,9 +151,12 @@ function relFile(part) {
   const i = part.lastIndexOf('/');
   return `${part.slice(0, i)}/_rels/${part.slice(i + 1)}.rels`;
 }
+// A target with a leading / is package-absolute (pptxgenjs writes chart
+// targets that way); any other is relative to the source part's folder.
 function resolveTarget(source, target) {
-  const segments = (source ? source.slice(0, source.lastIndexOf('/') + 1) : '').split('/').filter(Boolean);
-  for (const segment of target.split('/')) {
+  const absolute = target.startsWith('/');
+  const segments = (source && !absolute ? source.slice(0, source.lastIndexOf('/') + 1) : '').split('/').filter(Boolean);
+  for (const segment of (absolute ? target.slice(1) : target).split('/')) {
     if (segment === '..') { if (!segments.length) fail(); segments.pop(); }
     else if (segment === '.' || !segment || !/^[A-Za-z0-9_.-]+$/.test(segment)) fail();
     else segments.push(segment);
@@ -160,6 +166,9 @@ function resolveTarget(source, target) {
 function packageGraph(zip, names, content, check) {
   const { overrides: types, defaults } = content;
   const seen = new Set(), edges = new Map(), referenced = new Map();
+  // Slide and notes XML read here is kept for extraction, so each part is
+  // inflated (and charged against the package limit) once.
+  const texts = new Map();
   // Names of extensions found that are not known to be inert.
   const extensions = new Set();
   const visit = part => {
@@ -171,12 +180,14 @@ function packageGraph(zip, names, content, check) {
     if (part) {
       const ext = part.split('.').at(-1).toLowerCase();
       const declared = types.get(part) ?? defaults.get(ext);
-      const typed = category === 'image' ? declared?.startsWith('image/') && (!DEFAULT_TYPES[ext] || declared === DEFAULT_TYPES[ext]) :
+      const typed = category === 'image' ? declared?.startsWith('image/') && (!DEFAULT_TYPES[ext] || [DEFAULT_TYPES[ext]].flat().includes(declared)) :
         declared === (category === 'thumbnail' ? 'image/jpeg' : expectedType[category]);
       if (!typed) fail();
       if (category !== 'image' && category !== 'thumbnail') {
         const refs = [];
-        walk(zip.read(part), check, (tag, stack) => {
+        const xml = zip.read(part);
+        if (category === 'slide' || category === 'notesSlide') texts.set(part, xml);
+        walk(xml, check, (tag, stack) => {
           if (stack.some(isChoice)) return;
           const inExtension = stack.some(isExtensionList);
           if (inExtension && stack.at(-1)[1] === 'ext' && !INERT_EXTENSIONS.has(tag.local) && extensions.size < 20) extensions.add(tag.local.slice(0, 40));
@@ -235,13 +246,15 @@ function packageGraph(zip, names, content, check) {
     // A slide, layout or other part this reader extracts that nothing refers to, or a refused part.
     refused: name => Boolean(kind(name)) || DENIED_PART.test(name), silent: SILENT_PARTS, refuse: unsupported,
   }).map(name => (name.length > 80 ? `${name.slice(0, 80)}...` : name));
-  return { edges, skipped, extensions: [...extensions] };
+  return { edges, skipped, extensions: [...extensions], texts };
 }
 export function parsePptx(bytes, check) {
   const zip = zipParts(bytes, check, 'PPTX'), names = new Set(zip.names);
   const content = contentTypes(zip.read('[Content_Types].xml'), names, check);
   const types = content.overrides;
-  const { edges: graph, skipped, extensions } = packageGraph(zip, names, content, check);
+  const { edges: graph, skipped, extensions, texts } = packageGraph(zip, names, content, check);
+  // Every slide and notes part extracted was visited (and kept) by the graph.
+  const partXml = part => texts.get(part) ?? fail();
   const rootRels = graph.get('');
   if ([...rootRels.values()].filter(r => r.type === `${R}/officeDocument` && r.part === 'ppt/presentation.xml').length !== 1) fail();
   const rels = graph.get('ppt/presentation.xml') ?? new Map();
@@ -275,7 +288,7 @@ export function parsePptx(bytes, check) {
     if (used.has(part) || types.get(part) !== `${BASE}slide+xml`) fail();
     used.add(part);
     const before = items.length;
-    extractPart(zip.read(part), 'text', index + 1, entry.id, items, warnings, check);
+    extractPart(partXml(part), 'text', index + 1, entry.id, items, warnings, check);
     if (items.length === before) emptySlides.push(index + 1);
     const slideRels = graph.get(part) ?? new Map();
     const notes = [...slideRels.values()].filter(r => r.type === `${R}/notesSlide`);
@@ -285,7 +298,7 @@ export function parsePptx(bytes, check) {
       if (used.has(notePart) || types.get(notePart) !== `${BASE}notesSlide+xml`) fail();
       if (graph.get(notePart)?.size && ![...graph.get(notePart).values()].some(r => r.type === `${R}/slide` && r.part === part)) fail();
       used.add(notePart);
-      extractPart(zip.read(notePart), 'note', index + 1, entry.id, items, warnings, check);
+      extractPart(partXml(notePart), 'note', index + 1, entry.id, items, warnings, check);
     }
   }
   if ([...names].some(n => kind(n) === 'slide' && !used.has(n)) ||

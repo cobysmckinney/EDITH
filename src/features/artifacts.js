@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import {
   ArtifactRefusal, checkCreateRequest, checkShowRequest, createArtifactFile, describeCreateRequest, resolveTarget,
 } from "../artifacts/create.js";
-import { ARTIFACT_TYPES, ARTIFACT_KINDS, CREATABLE_TYPES } from "../artifacts/kinds.js";
+import { ARTIFACT_TYPES, ARTIFACT_KINDS, CREATABLE_TYPES, MAX_VIEW_BYTES } from "../artifacts/kinds.js";
 import { CHART_TYPES, PPTX_LIMITS } from "../artifacts/pptx-writer.js";
 import { PDF_PAGE_SIZES } from "../artifacts/host.js";
 import { parsePresentation, presentationOutline } from "../artifacts/pptx-preview.js";
@@ -144,13 +144,16 @@ export async function createArtifactTool(args = {}, context = {}) {
   const record = registerArtifact(context.state, { kind: request.type, title: request.title, path: written.path, bytes: written.bytes });
   announceArtifact(context.state, record);
   recordDiagnostic("artifact_created", { kind: request.type, bytes: written.bytes });
-  const shown = canShow(context);
+  // The panel does not load a file over MAX_VIEW_BYTES, so that one is not claimed as shown.
+  const tooLarge = written.bytes > MAX_VIEW_BYTES;
+  const shown = canShow(context) && !tooLarge;
   return {
     ok: true, action: written.replaced ? "artifact_updated" : "artifact_created", id: record.id, type: request.type, title: record.title,
     path: written.path, bytes: written.bytes, ...written.facts, shown_to_user: shown,
     ...(written.external.length ? { not_loaded: written.external.slice(0, 8),
       warning: "The page refers to resources on the internet. The artifact panel is offline, so they do not load: inline them (CSS, scripts, data: images) and create it again with overwrite: true." } : {}),
-    note: shown ? "The user sees it in the Artifacts panel. Do not repeat its content in your reply; say briefly what you made." : NOT_SHOWN,
+    note: shown ? "The user sees it in the Artifacts panel. Do not repeat its content in your reply; say briefly what you made." :
+      tooLarge ? `The file was saved but is larger than ${Math.round(MAX_VIEW_BYTES / 1024 / 1024)} MB, too large for the Artifacts panel: tell the user where the file is.` : NOT_SHOWN,
   };
 }
 

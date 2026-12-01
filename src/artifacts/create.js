@@ -117,20 +117,24 @@ export function resolveTarget(request) {
   const extension = ARTIFACT_KINDS[request.type].extension;
   if (!request.path) {
     const folder = hasChosenDirectory() ? workspaceDirectory() : ARTIFACTS_DIR;
-    const path = uniqueIn(folder, fileNameFor(request.title, extension));
+    const named = { folder, name: fileNameFor(request.title, extension) };
+    const path = uniqueIn(named.folder, named.name);
     const protection = protectionOf(path);
     if (protection) refuse(`${protection} Pass a path outside Wingman's own folders.`);
-    return { path, replaces: false, writePath: path, previous: null };
+    return { path, replaces: false, writePath: path, previous: null, named };
   }
   let path = resolveAbsPath(request.path);
-  if (statOrNull(path)?.isDirectory()) path = uniqueIn(path, fileNameFor(request.title, extension));
-  else if (!extname(path)) path += extension;
+  let named = null;
+  if (statOrNull(path)?.isDirectory()) {
+    named = { folder: path, name: fileNameFor(request.title, extension) };
+    path = uniqueIn(named.folder, named.name);
+  } else if (!extname(path)) path += extension;
   else if (artifactKindOf(path) !== request.type) refuse(`A ${request.type} artifact is saved as ${extension}; the path ends in ${extname(path)}.`);
   const protection = protectionOf(path);
   if (protection) refuse(protection);
   if (!linkStatOrNull(path)) {
     if (!existsSync(dirname(path)) && !inside(ARTIFACTS_DIR, path)) refuse(`The folder ${dirname(path)} does not exist. Create it with make_directory first.`);
-    return { path, replaces: false, writePath: path, previous: null };
+    return { path, replaces: false, writePath: path, previous: null, ...(named ? { named } : {}) };
   }
   if (!request.overwrite) refuse(`${path} already exists. Pass overwrite: true to replace it, or choose another path.`);
   return { path, replaces: true, ...existingFile(path, request.type) };
@@ -149,6 +153,22 @@ function writeBytes(target, bytes) {
   if (inside(ARTIFACTS_DIR, target.writePath)) mkdirSync(dirname(target.writePath), { recursive: true, mode: 0o700 });
   try { atomicWriteFile(target.writePath, bytes, target.previous); }
   catch (error) { throw new Error(writeFailure(error, target), { cause: error }); }
+}
+
+// Writes the bytes and returns the target written. A name Wingman chose from
+// the title (no file path given) may be taken while the file was built, by
+// another create_artifact with the same title: the next free name is taken
+// then. A path the caller named is never changed.
+const NAME_RETRIES = 5;
+function writeNewFile(target, bytes) {
+  for (let attempt = 0; ; attempt++) {
+    try { writeBytes(target, bytes); return target; }
+    catch (error) {
+      if (!target.named || error.cause?.code !== "EEXIST" || attempt >= NAME_RETRIES) throw error;
+      const path = uniqueIn(target.named.folder, target.named.name);
+      target = { ...target, path, writePath: path };
+    }
+  }
 }
 
 // --- The content ----------------------------------------------------------------
@@ -180,12 +200,17 @@ export function externalReferences(html) {
 
 function loadDeckImages(deck) {
   const images = new Map();
+  let total = 0;
   for (const given of deck.imagePaths) {
     const path = resolveAbsPath(given);
     if (isPrivateConfigFile(path)) refuse(`${given}: Wingman private configuration is not exposed.`);
     const stats = statOrNull(path);
     if (!stats?.isFile()) refuse(`Image not found: ${given}. Give the path of an existing PNG, JPEG or GIF file.`);
     if (stats.size > PPTX_LIMITS.imageBytes) refuse(`${given} is larger than ${Math.round(PPTX_LIMITS.imageBytes / 1024 / 1024)} MB. Use a smaller image.`);
+    total += stats.size;
+    if (total > PPTX_LIMITS.imagesTotalBytes) {
+      refuse(`The deck's images come to more than ${Math.round(PPTX_LIMITS.imagesTotalBytes / 1024 / 1024)} MB together. Use fewer or smaller images.`);
+    }
     const bytes = readFileSync(path);
     const info = imageInfo(bytes);
     if (!info) refuse(`${given} is not a PNG, JPEG or GIF image.`);
@@ -210,10 +235,10 @@ async function build(request, { signal }) {
 // external }; throws ArtifactRefusal when the request cannot be carried out
 // (nothing was written).
 export async function createArtifactFile(request, { signal } = {}) {
-  const target = resolveTarget(request);
+  let target = resolveTarget(request);
   const built = await build(request, { signal });
   signal?.throwIfAborted();
-  writeBytes(target, built.bytes);
+  target = writeNewFile(target, built.bytes);
   return { path: target.path, bytes: built.bytes.length, replaced: target.replaces, facts: built.facts, external: built.external };
 }
 

@@ -590,6 +590,27 @@ test("move_path falls back to copy and delete across volumes", (t) => {
   assert.equal(existsSync(source), false);
 });
 
+test("a cross-volume move_path copies links as written, so relative ones do not point into the deleted source", (t) => {
+  const source = join(workspace, "cross-links-src");
+  mkdirSync(source);
+  writeFileSync(join(source, "target.txt"), "linked");
+  let linked = true;
+  try { fs.symlinkSync("target.txt", join(source, "link.txt")); }
+  catch (error) { if (error.code !== "EPERM") throw error; linked = false; }
+  const destination = join(workspace, "cross-links-dst");
+  const realCopy = fs.cpSync;
+  let options = null;
+  const restoreCopy = mockFs(t, "cpSync", (from, to, given) => { options = given; return realCopy(from, to, given); });
+  const restore = mockFs(t, "renameSync", () => { const error = new Error("cross-device link not permitted"); error.code = "EXDEV"; throw error; });
+  let result;
+  try { result = movePathTool({ source, destination }); } finally { restore(); restoreCopy(); }
+  assert.equal(result.action, "moved", JSON.stringify(result));
+  assert.equal(options.verbatimSymlinks, true);
+  // Creating a link needs a privilege on Windows; where it worked, the moved link is unchanged.
+  if (linked) assert.equal(fs.readlinkSync(join(destination, "link.txt")), "target.txt");
+  rmSync(destination, { recursive: true, force: true });
+});
+
 // 19. New files on filesystems without hard links.
 test("atomicWriteFile creates new files without hard links when linking is unsupported", (t) => {
   const target = join(workspace, "fat32.txt");

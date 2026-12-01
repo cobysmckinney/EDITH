@@ -66,6 +66,25 @@ test('TSV keeps empty columns and text retains blank line locations', () => {
   assert.deepEqual(text.items, [{ line: 1, text: 'a' }, { line: 2, text: '' }, { line: 3, text: 'b' }]);
 });
 
+// As a workbook is: a long file is read up to the record limit and the rest named as omitted.
+test('a text file or CSV past the record limit is read up to it, with a warning', () => {
+  const text = TOOL_REGISTRY.extract_document({ path: source('long.txt', Array.from({ length: 10_005 }, (_unused, at) => `line ${at + 1}`).join('\n')) });
+  assert.equal(text.error, undefined);
+  assert.equal(text.complete, false);
+  assert.equal(text.total_items, 10_000);
+  assert.deepEqual(text.items[0], { line: 1, text: 'line 1' });
+  assert.ok(text.warnings.some(warning => /Line limit reached: the first 10,000 were read; 5 more omitted\./.test(warning)), JSON.stringify(text.warnings));
+  const rows = ['id,name', ...Array.from({ length: 10_003 }, (_unused, at) => `${at + 1},n${at + 1}`)].join('\n');
+  const csv = TOOL_REGISTRY.extract_document({ path: source('long.csv', rows) });
+  assert.equal(csv.error, undefined);
+  assert.equal(csv.complete, false);
+  assert.deepEqual(csv.header, ['id', 'name']);
+  assert.equal(csv.total_items, 10_000);
+  assert.ok(csv.warnings.some(warning => /CSV row limit reached: the first 10,000 were read; the rest omitted\. Rows after line 10001 were not read\./.test(warning)), JSON.stringify(csv.warnings));
+  const exact = TOOL_REGISTRY.extract_document({ path: source('exact.csv', ['id', ...Array.from({ length: 10_000 }, (_unused, at) => `${at}`)].join('\n')) });
+  assert.deepEqual([exact.complete, exact.total_items], [true, 10_000]);
+});
+
 test('wide header cannot bypass bounded tool output', () => {
   const result = TOOL_REGISTRY.extract_document({ path: source('wide.csv', `${'h'.repeat(8_000)},${'z'.repeat(8_000)}\n1,2`) });
   assert(result.error || JSON.stringify(result).length <= 12_500);

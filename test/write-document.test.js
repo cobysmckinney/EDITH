@@ -140,6 +140,30 @@ test("the approval shows the destination and an outline, not the content", async
   assert.equal(await featurePreflight({ name: "write_document", args: { path: target(".docx"), markdown: "# Fine" } }), null);
 });
 
+test("the document is built once for the checks and the write, and the destination is checked each time", async () => {
+  const path = target(".docx");
+  const args = { path, markdown: REPORT };
+  assert.equal(await featurePreflight({ name: "write_document", args }), null);
+  definition.approvalDetail(args);
+  // The file appeared after the approval: the write still refuses to replace it.
+  writeFileSync(path, "someone else's");
+  assert.match(write(args).error, /already exists/);
+  assert.equal(readFileSync(path, "utf8"), "someone else's");
+  const fresh = target(".docx");
+  assert.equal(write({ path: fresh, markdown: REPORT }).action, "document_created");
+  assert.ok(texts(fresh).includes("Vendor review"));
+});
+
+test("headings with long runs of blanks are read in linear time, with the closing #s removed", () => {
+  const started = Date.now();
+  const blocks = parseMarkdown(Array.from({ length: 40 }, (_unused, at) => `# Title ${at}${" ".repeat(7_900)}end   ##`).join("\n"));
+  assert.ok(Date.now() - started < 2_000, `took ${Date.now() - started} ms`);
+  assert.equal(blocks.length, 40);
+  assert.ok(blocks[0].lines[0].map((run) => run.text).join("").endsWith(" end"));
+  const heading = (line) => parseMarkdown(line)[0].lines[0].map((run) => run.text).join("");
+  assert.deepEqual(["# Title ##", "# C#", "## ##", "#\tTabbed\t", "# a # b #"].map(heading), ["Title", "C#", "", "Tabbed", "a # b"]);
+});
+
 test("an existing file is replaced only with overwrite, and never one with several hard links", () => {
   const path = target(".docx");
   writeFileSync(path, "keep me");
