@@ -13,6 +13,7 @@ import { DEFAULT_UPDATE_URL, lockFingerprint } from "../src/update/updater.js";
 import { arrivedInstead, checkManifest, createReporter, download, glyphsFor, install, latestRelease, silentReporter,
   INSTALLER_ENTRY, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
 import { installerSources, releaseFiles, INSTALLER_ENTRY as RELEASE_INSTALLER } from "./installer-release.js";
+import { zipFiles } from "../scripts/zip.js";
 import { createDemoBackend, readOnlyFallback, shiftDates, titleFor, SIDE_ANSWER } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
@@ -335,9 +336,11 @@ async function runInstallPs1(t, answer, installDirectory = (directory) => join(d
   const local = installPs1.replace("$site = 'https://agent.ascii.computer'", `$site = 'http://127.0.0.1:${listener.address().port}'`);
   assert.notEqual(local, installPs1, "the site address was replaced");
   writeFileSync(script, local);
-  // Not spawnSync: the stand-in site above answers from this process.
+  // Not spawnSync: the stand-in site above answers from this process. This
+  // Node.js stands in for the desktop runtime (EDITH_ELECTRON_PATH), which
+  // runs install.mjs as Node; nothing is downloaded.
   const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script],
-    { env: { ...process.env, EDITH_INSTALL_DIR: installDirectory(directory), EDITH_CHANNEL: "stable" }, windowsHide: true });
+    { env: { ...process.env, EDITH_INSTALL_DIR: installDirectory(directory), EDITH_CHANNEL: "stable", EDITH_ELECTRON_PATH: process.execPath }, windowsHide: true });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { output += text; });
   const status = await new Promise((done) => child.once("close", done));
@@ -358,6 +361,65 @@ test("install.ps1 downloads the installer where the network refuses PowerShell's
 test("install.ps1 passes an install folder with a space and a trailing backslash as one argument", windowsOnly, async (t) => {
   const { output } = await runInstallPs1(t, () => STUB, (directory) => `${join(directory, "My Apps", "EDITH")}\\`);
   assert.match(output, /STAND-IN RAN --dir [^"]*My Apps\\EDITH --channel stable/);
+});
+
+// #565: install.ps1 fetches the desktop runtime before any JavaScript runs,
+// so it pins the runtime itself. It must be the one Wingman pins.
+test("install.ps1 pins the same desktop runtime as src/desktop/electron-runtime.json", () => {
+  const pinned = JSON.parse(readFileSync(new URL("../src/desktop/electron-runtime.json", import.meta.url), "utf8"));
+  const block = /\$runtimePin = @\{([\s\S]*?)\n\s*\}/.exec(installPs1)?.[1] ?? "";
+  const value = (name) => new RegExp(`^\\s*${name} = '?([^'\\r\\n]+)'?\\s*$`, "m").exec(block)?.[1];
+  assert.deepEqual({ version: value("Version"), url: value("Url"), size: Number(value("Size")), sha256: value("Sha256") },
+    { version: pinned.version, url: pinned.url, size: pinned.size, sha256: pinned.sha256 },
+    "update the pin in site/public/install.ps1 with src/desktop/electron-runtime.json");
+  assert.ok(pinned.url.endsWith(`/${pinned.archive}`));
+});
+
+// install.ps1 with its runtime pin pointed at a stand-in archive: what it
+// refuses, before anything runs. The archive holds a stand-in electron.exe
+// (not signed) and its version file.
+async function runRuntimeDownload(t, { pin = (archive) => archive } = {}) {
+  const archive = zipFiles([{ path: "electron.exe", content: Buffer.from("not a program") }, { path: "version", content: Buffer.from("1.2.3") }]);
+  const served = [];
+  const listener = http.createServer((request, response) => {
+    served.push(request.url);
+    if (request.url === "/rt/electron-v1.2.3-win32-x64.zip") { response.writeHead(200); response.end(archive); return; }
+    response.writeHead(200, { "Content-Type": "text/javascript" }); response.end(STUB.body);
+  });
+  await new Promise((done) => listener.listen(0, "127.0.0.1", done));
+  t.after(() => listener.close());
+  const site = `http://127.0.0.1:${listener.address().port}`;
+  const expected = pin({ size: archive.length, sha256: createHash("sha256").update(archive).digest("hex") });
+  const directory = folder(t);
+  const local = installPs1.replace("$site = 'https://agent.ascii.computer'", `$site = '${site}'`)
+    .replace(/\$runtimePin = @\{[\s\S]*?\n\s*\}/, `$runtimePin = @{\r\n    Version = '1.2.3'\r\n    Url = '${site}/rt/electron-v1.2.3-win32-x64.zip'\r\n    Size = ${expected.size}\r\n    Sha256 = '${expected.sha256}'\r\n  }`);
+  writeFileSync(join(directory, "install.ps1"), local);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "EDITH_ELECTRON_PATH"));
+  const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
+    { env: { ...env, EDITH_INSTALL_DIR: join(directory, "Wingman"), LOCALAPPDATA: join(directory, "Local"), ProgramFiles: join(directory, "Program Files") }, windowsHide: true });
+  let output = "";
+  for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { output += text; });
+  const status = await new Promise((done) => child.once("close", done));
+  const unpacked = existsSync(join(directory, "Local", "edith-electron")) ? readdirSync(join(directory, "Local", "edith-electron")) : [];
+  return { status, output: output.replace(/\s+/g, " "), served, unpacked };
+}
+
+test("install.ps1 refuses a desktop runtime that does not match its pin, and runs nothing", windowsOnly, async (t) => {
+  const { status, output, served, unpacked } = await runRuntimeDownload(t, { pin: (archive) => ({ ...archive, sha256: "0".repeat(64) }) });
+  assert.notEqual(status, 0);
+  assert.match(output, /does not match its pinned size and SHA-256, so it was not used/);
+  assert.match(output, /Nothing was installed/);
+  assert.deepEqual(served, ["/rt/electron-v1.2.3-win32-x64.zip"], "install.mjs is not even downloaded");
+  assert.deepEqual(unpacked, [], "nothing is left unpacked");
+});
+
+test("install.ps1 refuses a desktop runtime Windows does not find validly signed, and runs nothing", windowsOnly, async (t) => {
+  const { status, output, served, unpacked } = await runRuntimeDownload(t);
+  assert.notEqual(status, 0);
+  // Not a program at all: Windows says UnknownError; an unsigned one, NotSigned.
+  assert.match(output, /digital signature is not valid \((NotSigned|UnknownError)\), so it was not used/);
+  assert.deepEqual(served, ["/rt/electron-v1.2.3-win32-x64.zip"]);
+  assert.deepEqual(unpacked, [], "a runtime Windows would not trust is not kept for the next run");
 });
 
 // install.sh with stand-ins for node and curl on PATH: nothing is downloaded

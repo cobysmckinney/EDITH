@@ -1,21 +1,26 @@
 // Wingman's own identity on the desktop: its icon, and on Windows its
 // AppUserModelID, which the window, the taskbar, a pin and notifications use.
 //
-// Wingman runs from source with Node.js: the thing a shortcut or a taskbar pin
-// starts is always `node <install folder>\src\main.js desktop --detach`
-// (--detach: the Node console closes once the window is up). Windows shows a
-// notification from an app without a package only when a Start Menu shortcut
-// carries the app's AppUserModelID. scripts/install-edith.ps1 makes the
-// shortcuts; the desktop adds the ID and the icon to the current user's
-// shortcuts that run this install, and changes nothing else about them.
+// Wingman runs from source: the thing a shortcut or a taskbar pin starts is
+// always the install folder's launcher, `<install folder>\src\main.js desktop`.
+// On Windows the program that runs it is the desktop runtime, electron.exe
+// (#565, src/desktop/electron-launcher.js); shortcuts made before that ran
+// node.exe with --detach (the Node console closed once the window was up).
+// Windows shows a notification from an app without a package only when a
+// Start Menu shortcut carries the app's AppUserModelID.
+// scripts/install-edith.ps1 makes the shortcuts; the desktop adds the ID and
+// the icon to the current user's shortcuts that run this install, and points
+// them, and the `edith` command, at the runtime it runs on (a node.exe
+// shortcut, or a runtime an update replaced). It changes nothing else.
 //
 // Wingman was called EDITH before 5.5. The AppUserModelID, the icon files'
 // names and ~/.edith keep the old name so existing installs, pins and
 // notification settings carry on; a shortcut an earlier version made
 // (EDITH.lnk) is renamed to Wingman.lnk and gets the new icon.
 import { copyFileSync, existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isElectronExecutable, samePath } from "../launcher-executable.js";
 
 export const APP_USER_MODEL_ID = "EDITH.Desktop";
 export const ICON_ICO = fileURLToPath(new URL("./icons/edith.ico", import.meta.url));
@@ -23,7 +28,7 @@ export const ICON_PNG = fileURLToPath(new URL("./icons/edith.png", import.meta.u
 const SHORTCUT = "Wingman.lnk";
 // The name versions before 5.5 gave their shortcuts.
 const OLD_SHORTCUT = "EDITH.lnk";
-export const SHORTCUT_DESCRIPTION = "Wingman desktop (runs from source with Node.js)";
+export const SHORTCUT_DESCRIPTION = "Wingman desktop";
 // The copies in ~/.edith that shortcuts and menu entries point at. A new
 // name, not the one earlier versions used: Windows caches a shortcut's icon
 // by path, so the old path would keep showing the old icon.
@@ -54,33 +59,44 @@ export function quoteWindowsArgument(value) {
   return `"${text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
 }
 
-// What a taskbar pin runs: the install folder's launcher, detached.
-function launcherArguments(root) {
-  return [join(root, "src", "main.js"), "desktop", "--detach"];
+// What a shortcut or taskbar pin runs: the install folder's launcher. Node
+// is told to detach (its console closes once the window is up); the desktop
+// runtime has no console.
+function launcherArguments(root, executable) {
+  return [join(root, "src", "main.js"), "desktop", ...(isElectronExecutable(executable) ? [] : ["--detach"])];
 }
 export function relaunchCommandLine({ node, root }) {
-  return [node, ...launcherArguments(root)].map(quoteWindowsArgument).join(" ");
+  return [node, ...launcherArguments(root, node)].map(quoteWindowsArgument).join(" ");
 }
 
-const samePath = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
 const LAUNCH_ARGUMENTS = /^\s*(?:"([^"]+)"|(\S+))\s+desktop(?:\s+--detach)?\s*$/i;
 
+const LAUNCHERS = /^(?:node|electron)(?:\.exe)?$/i;
+
 // Whether a shortcut (Electron's readShortcutLink) starts this install:
-// node running <launcherRoot>\src\main.js desktop, nothing else.
+// node or the desktop runtime (electron.exe) running
+// <launcherRoot>\src\main.js desktop, nothing else.
 export function startsThisInstall(link, launcherRoot) {
-  if (!link || typeof link.target !== "string" || !/^node(?:\.exe)?$/i.test(basename(link.target))) return false;
+  if (!link || typeof link.target !== "string" || !LAUNCHERS.test(basename(link.target))) return false;
   const match = LAUNCH_ARGUMENTS.exec(String(link.args ?? ""));
   return Boolean(match) && samePath(match[1] ?? match[2], join(launcherRoot, "src", "main.js"));
 }
 
 // The changes that bring one of this install's shortcuts up to date, or null:
-// the ID, the icon, --detach and a description that still says EDITH. Its
-// target stays node and its script stays this install's src\main.js.
-export function shortcutUpdate(link, { launcherRoot, icon, appId = APP_USER_MODEL_ID }) {
+// the ID, the icon, --detach for node and a description that still says
+// EDITH. Its script stays this install's src\main.js. launcher (Windows: the
+// desktop runtime this desktop runs on) becomes its target when it starts
+// another program: node.exe, or a runtime an update replaced.
+export function shortcutUpdate(link, { launcherRoot, icon, appId = APP_USER_MODEL_ID, launcher = null }) {
   if (!startsThisInstall(link, launcherRoot)) return null;
   const update = {};
+  if (launcher && !samePath(link.target, launcher)) {
+    Object.assign(update, { target: launcher, args: launcherArguments(launcherRoot, launcher).map(quoteWindowsArgument).join(" "), description: SHORTCUT_DESCRIPTION });
+  }
   if (/\bEDITH\b/.test(String(link.description ?? ""))) update.description = SHORTCUT_DESCRIPTION;
-  if (!/--detach\s*$/i.test(String(link.args))) update.args = launcherArguments(launcherRoot).map(quoteWindowsArgument).join(" ");
+  if (!update.target && !isElectronExecutable(link.target) && !/--detach\s*$/i.test(String(link.args))) {
+    update.args = launcherArguments(launcherRoot, link.target).map(quoteWindowsArgument).join(" ");
+  }
   if (link.appUserModelId !== appId) update.appUserModelId = appId;
   if (icon && (!link.icon || !samePath(link.icon, icon))) Object.assign(update, { icon, iconIndex: 0 });
   return Object.keys(update).length ? update : null;
@@ -103,23 +119,35 @@ function renameOldShortcut(folder, { read, launcherRoot }) {
   } catch { return false; }
 }
 
+// A shortcut that starts another program is written anew (Electron's
+// "replace"): an update would keep the minimized window node.exe's console
+// was given, and Windows would then start the desktop's window minimized.
+function writeShortcut(shell, path, link, update) {
+  if (!update.target) return shell.writeShortcutLink(path, "update", update);
+  const next = { ...link, ...update };
+  const fields = { target: next.target, args: next.args, cwd: next.cwd, description: next.description, icon: next.icon, iconIndex: next.iconIndex,
+    appUserModelId: next.appUserModelId, toastActivatorClsid: next.toastActivatorClsid };
+  return shell.writeShortcutLink(path, "replace", Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== "")));
+}
+
 // Brings the current user's shortcuts (folders: Desktop and Start Menu
 // Programs) up to date with Electron's shell, and reports whether a Start Menu
 // shortcut now carries the ID (Windows then shows Wingman's notifications).
 // otherFolders are only read (the all-users folders, writable by
 // administrators only). pinFolders (the taskbar's pinned shortcuts) only get
-// the ID and the icon: renaming a pin would unpin it. Each step is best effort.
-export function refreshShortcuts({ shell, folders, startMenuFolders, otherFolders = [], pinFolders = [], launcherRoot, icon, appId = APP_USER_MODEL_ID }) {
+// the ID, the icon and the launcher: renaming a pin would unpin it.
+// launcher: see shortcutUpdate. Each step is best effort.
+export function refreshShortcuts({ shell, folders, startMenuFolders, otherFolders = [], pinFolders = [], launcherRoot, icon, appId = APP_USER_MODEL_ID, launcher = null }) {
   const read = (path) => { try { return existsSync(path) ? shell.readShortcutLink(path) : null; } catch { return null; } };
   let registered = false, updated = 0;
   for (const folder of folders) {
     if (renameOldShortcut(folder, { read, launcherRoot })) updated++;
     const path = join(folder, SHORTCUT);
     const link = read(path);
-    const update = link && shortcutUpdate(link, { launcherRoot, icon, appId });
+    const update = link && shortcutUpdate(link, { launcherRoot, icon, appId, launcher });
     let current = link;
     if (update) {
-      try { if (shell.writeShortcutLink(path, "update", update)) { updated++; current = { ...link, ...update }; } } catch { /* left as it was */ }
+      try { if (writeShortcut(shell, path, link, update)) { updated++; current = { ...link, ...update }; } } catch { /* left as it was */ }
     }
     if (startMenuFolders.some((menu) => samePath(menu, folder)) && current?.appUserModelId === appId && startsThisInstall(current, launcherRoot)) registered = true;
   }
@@ -132,12 +160,40 @@ export function refreshShortcuts({ shell, folders, startMenuFolders, otherFolder
   for (const folder of pinFolders) {
     const path = join(folder, OLD_SHORTCUT);
     const link = read(path);
-    const update = link && shortcutUpdate(link, { launcherRoot, icon, appId });
+    const update = link && shortcutUpdate(link, { launcherRoot, icon, appId, launcher });
     if (!update) continue;
     delete update.description;
     try { if (Object.keys(update).length && shell.writeShortcutLink(path, "update", update)) updated++; } catch { /* left as it was */ }
   }
   return { registered, updated };
+}
+
+// Where the Windows `edith` command is: EDITH_BIN_DIR, else the per-user
+// WindowsApps folder, which Windows puts on every user's PATH.
+export function terminalCommandPath(env = process.env) {
+  const directory = env.EDITH_BIN_DIR?.trim() || (env.LOCALAPPDATA?.trim() ? join(env.LOCALAPPDATA.trim(), "Microsoft", "WindowsApps") : null);
+  return directory ? join(directory, "edith.cmd") : null;
+}
+
+// Windows: the `edith` command scripts/install-edith.ps1 writes (edith.cmd in
+// a folder on PATH). It runs the launcher with the desktop runtime as Node,
+// and a console waits for it there (it would not for a windowed program run
+// by hand).
+export function terminalCommandText({ executable, launcherRoot }) {
+  return ["@echo off", "rem Wingman's terminal interface, on the desktop runtime's own Node.js (scripts\\install-edith.ps1).",
+    "setlocal", "set ELECTRON_RUN_AS_NODE=1", `"${executable}" "${join(launcherRoot, "src", "main.js")}" %*`, "exit /b %ERRORLEVEL%", ""].join("\r\n");
+}
+
+// Points this install's `edith` command at executable (the runtime this
+// desktop runs on). Only a command that runs this install is changed; returns
+// true when it was rewritten.
+export function refreshTerminalCommand({ path, launcherRoot, executable }) {
+  let text;
+  try { text = readFileSync(path, "utf8"); } catch { return false; }
+  if (!text.toLowerCase().includes(`"${join(launcherRoot, "src", "main.js")}"`.toLowerCase())) return false;
+  const next = terminalCommandText({ executable, launcherRoot });
+  if (next === text) return false;
+  try { writeFileSync(path, next); return true; } catch { return false; }
 }
 
 // Linux: the applications-menu entry scripts/install-edith.sh wrote

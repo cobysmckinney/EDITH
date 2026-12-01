@@ -124,9 +124,19 @@ Secrets are in the repository's
 
 ## The installers
 
-`install.ps1` (Windows) and `install.sh` (macOS, Linux) find Node.js 22.13 or
-newer and stop with instructions if it is missing: they never install Node.js.
-Both run `install.mjs`, a small bootstrap. It accepts only a release whose
+`install.sh` (macOS, Linux) finds Node.js 22.13 or newer and stops with
+instructions if it is missing. `install.ps1` (Windows) needs no Node.js: it
+first gets Wingman's desktop runtime in PowerShell (an unpacked copy whose
+electron.exe still has its recorded SHA-256, or the archive downloaded and
+checked against the size and SHA-256 pinned in `install.ps1`, which must be
+the pin in `src/desktop/electron-runtime.json`; `test/site.test.js` fails
+when they differ), requires a valid Authenticode signature on electron.exe,
+and runs `install.mjs` with that runtime as Node (`ELECTRON_RUN_AS_NODE=1`).
+Neither ever installs Node.js. A release from before #565 still sets itself
+up with Node.js; for one of those, `install.ps1` looks for Node.js for that
+step only, so the same `install.ps1` serves a stable channel that predates
+it. When the runtime pin changes, deploy `install.ps1` with the release that
+pins it. Both run `install.mjs`, a small bootstrap. It accepts only a release whose
 channel manifest carries a valid Ed25519 signature from the key in
 `src/update/release-key.js` and has not expired, downloads that release's
 source archive (`source/<sha256>.zip`) and refuses it unless its size and
@@ -187,7 +197,7 @@ workflow runs `install.mjs` from the commit it publishes, so its install check
 works for beta before the site is updated.
 
 All of them print as one installer: a heading, one line per finished step
-(`✓ Node.js 22.14.0  C:\Program Files\nodejs\node.exe`), then closing lines.
+(`✓ Desktop runtime  Electron 44.4.5, signed by ...`), then closing lines.
 On a terminal the running step is a single line that redraws, with a spinner
 and, for downloads, a progress bar (`createReporter` in `install.mjs`; the
 same shape in `scripts/install-edith.ps1`, which `install.ps1` runs with

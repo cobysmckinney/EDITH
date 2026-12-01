@@ -1,6 +1,6 @@
 # Installing and updating
 
-Wingman runs from source with Node.js 22.13 or newer. There is no packaged installer or .exe: the desktop app is the pinned Electron runtime, started by `node src/main.js desktop`. Neither installer nor Wingman ever installs Node.js for you.
+Wingman runs from source. There is no packaged installer or .exe: the desktop app is the pinned Electron runtime. On Windows that runtime also contains the Node.js Wingman runs on, so Windows needs no Node.js at all: the shortcuts start the runtime's `electron.exe` with `src\main.js desktop`, and the `edith` command runs `src\main.js` with it as Node. On macOS and Linux Wingman runs on Node.js 22.13 or newer, started by `node src/main.js`. Neither installer nor Wingman ever installs Node.js for you.
 
 ## Installing from the website
 
@@ -18,7 +18,11 @@ macOS and Linux:
 curl -fsSL https://agent.ascii.computer/install.sh | bash
 ```
 
-They find Node.js and stop with instructions if it is missing. The installer checks the signed channel manifest and the release's source archive against its SHA-256 before running anything from it; the release then installs itself with the same updater code the desktop app uses (every file checked against the manifest, then the dependencies). After that, the installer (on Windows) verifies and test-starts the desktop runtime and creates Wingman shortcuts on the Desktop and in the Start Menu. Options are environment variables: `EDITH_CHANNEL=beta`, `EDITH_INSTALL_DIR`, and on macOS and Linux `EDITH_BIN_DIR` (where the `edith` command goes, `~/.local/bin` by default).
+On Windows, `install.ps1` first gets the desktop runtime in PowerShell, before any JavaScript runs: it uses a copy already unpacked (under Program Files by an administrator, or in `%LOCALAPPDATA%\edith-electron`) whose `electron.exe` still has the SHA-256 recorded when it was unpacked, or downloads the archive (about 158 MB, with curl.exe from System32; PowerShell's web client where that fails), and uses it only when its size and SHA-256 match the pin in `install.ps1` (the same pin as `src/desktop/electron-runtime.json`; a test fails when they differ) and Windows finds `electron.exe`'s digital signature valid. It unpacks it with tar.exe where Wingman looks for it, then runs the installer below with that runtime as Node (`ELECTRON_RUN_AS_NODE=1`). On macOS and Linux `install.sh` finds Node.js and stops with instructions if it is missing.
+
+The installer checks the signed channel manifest and the release's source archive against its SHA-256 before running anything from it; the release then installs itself with the same updater code the desktop app uses (every file checked against the manifest, then the dependencies). After that, on Windows, the release's `scripts\install-edith.ps1` test-starts the desktop runtime and creates Wingman shortcuts on the Desktop and in the Start Menu and the `edith` command (`edith.cmd` in `%LOCALAPPDATA%\Microsoft\WindowsApps`, which Windows puts on PATH). Options are environment variables: `EDITH_CHANNEL=beta`, `EDITH_INSTALL_DIR`, and `EDITH_BIN_DIR` (where the `edith` command goes; `~/.local/bin` by default on macOS and Linux).
+
+A release from before Windows ran on the runtime's Node.js still sets itself up with Node.js: for one of those, `install.ps1` looks for Node.js 22.13+ only for that last step, and says so when it is missing.
 
 Wingman is installed for you only, without administrator rights, in `%LOCALAPPDATA%\Programs\Wingman` on Windows, `~/Library/Application Support/Wingman` on macOS and `${XDG_DATA_HOME:-~/.local/share}/wingman` on Linux. Your data is in `~/.edith` (see [Where Wingman keeps things](files.md)). Wingman was called EDITH before: an existing `Programs\EDITH` (or `edith`) install folder keeps being used and is updated in place, and its data stays in `~/.edith`.
 
@@ -32,19 +36,29 @@ The runtime is Electron's official release with its programs and libraries (elec
 
 ## Setting up a checkout
 
-From a git checkout or a copied folder, run `npm ci` once, then `npm start desktop` (or `npm start` for the [terminal](terminal.md)). To get shortcuts:
+From a git checkout or a copied folder, run `npm ci` once (a developer's step: it needs Node.js and npm), then `npm start desktop` (or `npm start` for the [terminal](terminal.md)). To get shortcuts:
 
 ### Windows
 
-`scripts/install-edith.cmd` (double-click), `powershell -ExecutionPolicy Bypass -File scripts/install-edith.ps1`, or `npm run install:windows`. No Git Bash is needed. It clears the "copied from another computer" mark on the Wingman files, runs `npm ci --omit=dev` if node_modules is missing, downloads (first run only), verifies, unpacks and test-starts the desktop runtime, then creates Wingman shortcuts on the Desktop and in the Start Menu. If Windows refuses to start the runtime, setup prints the reason Windows gave (for example "blocked by group policy") and what to do, keeps the shortcuts, and exits with code 2.
+`scripts/install-edith.cmd` (double-click), `powershell -ExecutionPolicy Bypass -File scripts/install-edith.ps1`, or `npm run install:windows`. No Git Bash and no Node.js are needed. It clears the "copied from another computer" mark on the Wingman files; finds the desktop runtime, or downloads it (first run only, unless the vendored bundle brought it), checks its size and SHA-256 against `src/desktop/electron-runtime.json` and its digital signature, and unpacks it; test-starts it (through `src\main.js check`, run by the runtime as Node, which in an updated install checks the runtime the active release pins); then creates Wingman shortcuts on the Desktop and in the Start Menu and the `edith` command. If node_modules is missing (a git checkout), it says to run `npm ci`. If Windows refuses to start the runtime, setup prints the reason Windows gave (for example "blocked by group policy") and what to do, keeps the shortcuts, and exits with code 2.
+
+The shortcut runs
+
+```
+"<runtime>\electron.exe" "<this folder>\src\main.js" desktop
+```
+
+starting in your home folder. The launcher then runs in Electron's own process and starts the active release's desktop there; when an update pins a newer runtime, it starts that one instead, and the desktop then points the shortcuts and the `edith` command at it. A shortcut made before this ran `node.exe ... desktop --detach`: it keeps working while Node.js is installed, and the desktop moves it, and a taskbar pin, over to the runtime the first time it starts (the next update or reinstall brings that release).
 
 Each finished step prints one line. In a console window the running step is a line that redraws: what it is doing, the runtime download's progress, the seconds so far. Redirected output gets the finished steps only, in plain ASCII; npm's or Windows' own words are shown only when a step fails.
 
-Options: `-AllUsers` (administrator) unpacks the runtime under Program Files/EDITH/electron and creates shortcuts for every user, for policies (such as AppLocker's default rules) that only allow programs from Program Files; Wingman uses that copy automatically. Because every user's shortcut then runs Wingman's folder and node.exe, `-AllUsers` refuses either folder when anyone but administrators can change it (put both under Program Files). `-Remove` deletes the shortcuts (in an installed copy it uninstalls, below); `-NoDeps` skips npm ci; `-SkipRuntimeCheck` skips the runtime check; `-Node <path>` picks node.exe. Re-run it after moving the Wingman folder.
+Options: `-AllUsers` (administrator) unpacks the runtime under Program Files/EDITH/electron and creates shortcuts for every user, for policies (such as AppLocker's default rules) that only allow programs from Program Files; Wingman uses that copy automatically, and so does `install.ps1` for every user afterwards. Because every user's shortcut then runs Wingman's folder and the runtime, `-AllUsers` refuses either folder when anyone but administrators can change it (put Wingman under Program Files). `-Remove` deletes the shortcuts and the `edith` command (in an installed copy it uninstalls, below); `-SkipRuntimeCheck` skips the runtime check; `-Runtime <electron.exe>` uses a runtime that is already checked (`install.ps1` passes the one it verified). `-NoDeps` and `-Node` are accepted and no longer do anything. Re-run it after moving the Wingman folder.
+
+Security tools may watch for `ELECTRON_RUN_AS_NODE`, which Wingman sets to run its own runtime as Node (setup, the `edith` command, scheduled tasks, the background scheduler). If yours reports it, IT can allow the runtime by its publisher or hash.
 
 ### Linux, or Git Bash on Windows
 
-`bash scripts/install-edith.sh` (or `npm run install:shortcut`) runs `npm ci` if node_modules is missing, then creates a Wingman shortcut on the Desktop and in the Start Menu (Linux: the applications menu). The shortcut runs
+`bash scripts/install-edith.sh` (or `npm run install:shortcut`) runs `npm ci` if node_modules is missing, then creates a Wingman shortcut on the Desktop and in the Start Menu (Linux: the applications menu). On Windows the desktop moves that shortcut over to the runtime when it starts, as above. The shortcut runs
 
 ```
 node "<this folder>\src\main.js" desktop --detach
@@ -53,6 +67,10 @@ node "<this folder>\src\main.js" desktop --detach
 (Linux: without `--detach`) starting in your home folder, so shell commands and scratch files stay out of the source tree. With `--detach` the minimized Node console closes once the desktop has started; if it cannot start, the reason opens in a text file (`~/.edith/logs/desktop-launch-failed.txt`). `npm start desktop` stays attached to its terminal (Ctrl+C stops it). `--remove` deletes the shortcuts; `--no-deps` skips npm ci. Set `EDITH_NODE` if node is not on PATH or in the standard Node.js install folder. Re-run it after moving the Wingman folder.
 
 The shortcuts carry Wingman's icon (`src/desktop/icons`). On Windows the desktop also gives the current user's Wingman shortcuts its AppUserModelID, so a taskbar pin starts Wingman again and its notifications show.
+
+### The terminal interface on Windows
+
+`edith` (`edith.cmd`) runs `src\main.js` with the runtime as Node and waits for it, so the [terminal](terminal.md) and every mode (`edith check`, `edith debug`, `edith uninstall`, ...) work without Node.js. Node's standard input is not a console under the runtime, so the terminal reads keys from the console itself (`CONIN$`); piped input is read as it is.
 
 ## Updates
 
@@ -64,7 +82,7 @@ Installed copies accept only releases signed with Wingman's release key, and ref
 
 ### Install layout
 
-The folder the shortcut runs is the launcher. Updates are not copied over it: each release lives in `versions/<commit>`, with `versions/active.json` naming the chosen channel and the stable and beta releases. `src/main.js` starts the active release (and this folder's own copy if that release cannot load). One stable and one beta release are kept, so switching channel needs no download; node_modules sets are shared by lockfile in `versions/modules`. A release that a running Wingman still uses is kept until it exits; others, and desktop runtimes no kept release needs, are removed.
+The folder the shortcut runs is the launcher. On Windows the shortcut starts it with the desktop runtime, and the active release's desktop then runs in that same process when it pins that runtime. Updates are not copied over it: each release lives in `versions/<commit>`, with `versions/active.json` naming the chosen channel and the stable and beta releases. `src/main.js` starts the active release (and this folder's own copy if that release cannot load). One stable and one beta release are kept, so switching channel needs no download; node_modules sets are shared by lockfile in `versions/modules`. A release that a running Wingman still uses is kept until it exits; others, and desktop runtimes no kept release needs, are removed.
 
 ## Uninstalling
 
@@ -72,7 +90,7 @@ The folder the shortcut runs is the launcher. Updates are not copied over it: ea
 node src/main.js uninstall [--data] [--yes]
 ```
 
-(`edith uninstall` where that command is installed; on Windows `node "$env:LOCALAPPDATA\Programs\Wingman\src\main.js" uninstall` in PowerShell) lists what it found, with sizes, and asks once, then removes the shortcuts or applications-menu entry that run this copy, the `edith` command, the unpacked desktop runtime (`%LOCALAPPDATA%/edith-electron`, shared by every Wingman on the computer and downloaded again when needed) and the install folder. `~/.edith` is kept unless `--data` is given. Node.js is never touched. A runtime under Program Files (`-AllUsers`) and all-users shortcuts are listed as needing an administrator. It refuses in a git checkout, and while Wingman runs (the app, chats finishing in the background, the terminal or the scheduler). `install-edith.ps1 -Remove [-Data]` and `install-edith.sh --remove [--data]` run it in an installed copy. Electron's own cache (`%APPDATA%/Electron`) is left in place, since other Electron apps run from source may share it.
+(`edith uninstall` where that command is installed; on Windows also `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\Wingman\scripts\install-edith.ps1" -Remove`) lists what it found, with sizes, and asks once, then removes the shortcuts or applications-menu entry that run this copy, the `edith` command, the unpacked desktop runtime (`%LOCALAPPDATA%/edith-electron`, shared by every Wingman on the computer and downloaded again when needed) and the install folder. On Windows it runs on that runtime, so the runtime and the `edith` command are removed a few seconds after it ends. `~/.edith` is kept unless `--data` is given. Node.js is never touched. A runtime under Program Files (`-AllUsers`) and all-users shortcuts are listed as needing an administrator. It refuses in a git checkout, and while Wingman runs (the app, chats finishing in the background, the terminal or the scheduler). `install-edith.ps1 -Remove [-Data]` and `install-edith.sh --remove [--data]` run it in an installed copy. Electron's own cache (`%APPDATA%/Electron`) is left in place, since other Electron apps run from source may share it.
 
 ## Moving to another computer
 

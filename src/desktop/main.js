@@ -60,7 +60,8 @@ import { contextMenuTemplate } from './context-menu.js';
 import { createAttentionNotifier } from './attention.js';
 import { closePromptOptions, closePromptAnswer, onCloseSetting } from './close-prompt.js';
 import { createWindowStateStore } from './window-state.js';
-import { APP_USER_MODEL_ID, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, relaunchCommandLine } from './app-identity.js';
+import { APP_USER_MODEL_ID, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, refreshTerminalCommand, relaunchCommandLine, terminalCommandPath } from './app-identity.js';
+import { isElectronExecutable } from '../launcher-executable.js';
 import { notifyExecute } from '../notify.js';
 import { createQuitTeardown } from './quit-teardown.js';
 import { coalesced } from './coalesce.js';
@@ -872,10 +873,12 @@ function refreshLinuxMenuEntry() {
   }
 }
 
-// Windows: the taskbar pin starts Wingman again (node, this install's
-// launcher), with Wingman's icon; the current user's shortcuts get the ID
-// and icon (so Windows shows Wingman's notifications), and those an earlier
-// version named EDITH.lnk are renamed. Best effort.
+// Windows: the taskbar pin starts Wingman again (this install's launcher,
+// run by the desktop runtime), with Wingman's icon; the current user's
+// shortcuts get the ID and icon (so Windows shows Wingman's notifications),
+// those an earlier version named EDITH.lnk are renamed, and those and the
+// edith command that start node.exe or an older runtime are pointed at this
+// one (#565). Best effort.
 function installAppIdentity() {
   if (process.platform === 'linux') return refreshLinuxMenuEntry();
   if (process.platform !== 'win32') return;
@@ -888,13 +891,19 @@ function installAppIdentity() {
   const roaming = process.env.APPDATA ? join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
   const common = process.env.ProgramData ? join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
   const pinned = process.env.APPDATA ? join(process.env.APPDATA, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar') : null;
+  // The runtime this desktop runs on, which runs the launcher from now on.
+  const launcher = isElectronExecutable(process.execPath) ? process.execPath : null;
   try {
     const startMenu = roaming ? [roaming] : [];
     const { registered, updated } = refreshShortcuts({ shell, folders: [app.getPath('desktop'), ...startMenu], startMenuFolders: startMenu,
-      otherFolders: common ? [common] : [], pinFolders: pinned ? [pinned] : [], launcherRoot, icon });
+      otherFolders: common ? [common] : [], pinFolders: pinned ? [pinned] : [], launcherRoot, icon, launcher });
     nativeNotifications = registered;
     recordDiagnostic('desktop_identity', { outcome: registered ? 'registered' : 'unregistered', count: updated });
   } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'shortcuts', error }); }
+  const command = terminalCommandPath();
+  if (launcher && command && refreshTerminalCommand({ path: command, launcherRoot, executable: launcher })) {
+    recordDiagnostic('desktop_identity', { outcome: 'terminal_command_updated' });
+  }
 }
 
 // Closing the window while chats work: ask, unless the answer was saved

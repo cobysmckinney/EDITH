@@ -57,7 +57,7 @@ test("uninstall removes the shortcut, runtime, command and install folder and ke
   assert.equal(existsSync(join(fixture.home, ".edith", "memory", "office.md")), true);
   assert.match(output, /Install folder: .*\(\d+ (bytes|KB)\)/);
   assert.match(output, /Kept:[\s\S]*Your data in .*uninstall --data/);
-  assert.match(output, /Node\.js stays installed/);
+  if (process.platform !== "win32") assert.match(output, /Node\.js stays installed/);
   assert.match(output, /Your data is kept/);
 });
 
@@ -118,6 +118,24 @@ test("an install folder Windows keeps open is removed after exit", async () => {
   assert.equal(code, 0, output);
   assert.deepEqual(later, [fixture.root]);
   assert.match(output, /removed once this window closes/);
+});
+
+// #565: on Windows uninstall runs on the desktop runtime it removes, often
+// through the edith command; both go once it has exited.
+test("the runtime it runs on and the edith command are removed after it exits", async () => {
+  const fixture = installed();
+  const command = join(fixture.base, "bin", "edith.cmd");
+  writeFileSync(command, `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"C:\\rt\\electron.exe" "${join(fixture.root, "src", "main.js")}" %*\r\n`);
+  const later = [];
+  const { code, output } = await run(fixture, ["--yes"], { platform: "win32", later: (path) => later.push(path),
+    execPath: join(fixture.runtime, "win32-x64-v1", "electron.exe") });
+  assert.equal(code, 0, output);
+  assert.match(output, /The edith command: .*edith\.cmd/);
+  assert.deepEqual(later, [command, fixture.runtime]);
+  assert.equal(existsSync(command), true, "left for after this command ends");
+  assert.equal(existsSync(fixture.root), false);
+  assert.match(output, /edith\.cmd is in use by this command; it is removed a few seconds after it ends/);
+  assert.doesNotMatch(output, /Node\.js stays installed/);
 });
 
 // #519: an all-users copy under Program Files, run without elevation.

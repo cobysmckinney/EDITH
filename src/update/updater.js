@@ -12,6 +12,7 @@ import { closeSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdir
 import { basename, dirname, join, resolve } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
 import { windowsPowerShell } from "../windows-system.js";
+import { asNodeEnvironment } from "../launcher-executable.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
 import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
@@ -35,7 +36,7 @@ export function updateBaseUrl(env = process.env) {
 // install folder's own release (currentRelease of the install root).
 export function installBlocker(install, env = process.env) {
   if (install.checkout) return "This copy is a git checkout. Update it with git pull instead.";
-  if (!env.EDITH_NODE) return "Start Wingman from its shortcut (node src/main.js desktop) to install updates.";
+  if (!env.EDITH_NODE) return "Start Wingman from its shortcut to install updates.";
   return null;
 }
 
@@ -158,7 +159,8 @@ export async function installModules(directory, node, run = spawn) {
   const npm = node && [join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js"),
     join(dirname(node), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")].find((candidate) => existsSync(candidate));
   if (!npm) throw new Error("npm was not found next to Node.js, so the dependencies could not be installed.");
-  const result = await runQuietly(node, [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, timeout: 900_000 }, run);
+  // The desktop runtime (Windows) runs npm as Node; it has no npm of its own, so npm comes from a Node.js beside it, if any.
+  const result = await runQuietly(node, [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, timeout: 900_000, env: asNodeEnvironment(node) }, run);
   if (result.status === 0) return;
   // npm's own last lines say why (no registry access, a proxy, a full disk).
   const reason = (result.error?.message || result.output).trim().split(/\r?\n/).slice(-NPM_ERROR_LINES).join("\n");
