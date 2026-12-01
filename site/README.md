@@ -8,7 +8,7 @@ host:
 | `/` | the landing page | `site/public/index.html`, `styles.css`, `site.js` |
 | `/demo/` | the live demo (the real renderer, replaying recorded runs) | `site/public/demo/` (built) |
 | `/install.ps1`, `/install.sh` | the one-line installers | `site/public/` |
-| `/install.mjs` | the part of the installer that verifies and installs | `site/public/` |
+| `/install.mjs` | the bootstrap that verifies a release and runs its own installer | `site/public/` |
 | `/content/` | the release tree the installers and the app update from | `npm run release:ftp` |
 
 `/content/` is one content-addressed tree for both channels; its layout, the
@@ -23,7 +23,9 @@ Copy `site/public/` to the web root and keep `content/` beside it (it is not
 in the repository; the release script fills it). The site is static: no
 server code, no third-party requests. The page itself is about 10 KB
 compressed (HTML, CSS, script and the logo); the demo frame loads lazily and
-is about 170 KB compressed, most of it the app's own renderer.
+is about 170 KB compressed, most of it the app's own renderer. A changed
+`install.mjs` has its own rule for when it may go live: see
+[The installers](#the-installers).
 
 The page uses the Wingman brand: solid white (black on a dark system), near-
 black (near-white) text, hairline rules and the system UI typeface, with no
@@ -124,43 +126,65 @@ Secrets are in the repository's
 
 `install.ps1` (Windows) and `install.sh` (macOS, Linux) find Node.js 22.13 or
 newer and stop with instructions if it is missing: they never install Node.js.
-Both run `install.mjs`, which installs only a release whose channel manifest
-carries a valid Ed25519 signature from the key in `src/update/release-key.js`,
-and only files whose size and SHA-256 match that manifest: the release's
-source archive (`source/<sha256>.zip`), whose unpacked files are each checked
-against the manifest's list (a release published before the archive comes
-file by file from `objects/`). It stages the copy
-next to the target folder and moves it into place at the end, so a failure
-leaves nothing behind. Work networks that filter the web may refuse one
-client and allow another: `install.ps1` downloads `install.mjs` with
+Both run `install.mjs`, a small bootstrap. It accepts only a release whose
+channel manifest carries a valid Ed25519 signature from the key in
+`src/update/release-key.js` and has not expired, downloads that release's
+source archive (`source/<sha256>.zip`) and refuses it unless its size and
+SHA-256 match the manifest, unpacks it into a temporary folder, and only then
+runs the release's own `src/update/install-release.js` from it. From there the
+release installs itself with the app's updater code (`src/update/updater.js`,
+`versions.js`): the same archive unpacked again and every file checked
+against the manifest's list, then its dependencies (the prebuilt
+`node_modules` for this platform when it was built from the release's
+lockfile, else `npm ci`, which is the path macOS and Linux take). A new copy is
+staged next to the target folder and moved into place at the end, so a
+failure leaves nothing behind. Work networks that filter the web may refuse
+one client and allow another: `install.ps1` downloads `install.mjs` with
 `curl.exe` from System32 (PowerShell's web client only where that fails) and
-runs it only if it starts with `// EDITH installer`, and `install.mjs` retries
-with curl when `fetch` is refused. A refusal is reported in a few lines, never
-as the filter's page. On Windows the installed copy's
-`scripts/install-edith.ps1` then verifies and test-starts the desktop runtime
-and creates the shortcuts. Options are environment variables:
+runs it only if it starts with `// EDITH installer`, and both the bootstrap
+and the release's installer retry with curl when `fetch` is refused (the large
+dependencies archive continues where a dropped connection stopped). A refusal
+is reported in a few lines, never as the filter's page. On Windows the
+installed copy's `scripts/install-edith.ps1` then verifies and test-starts the
+desktop runtime and creates the shortcuts. Options are environment variables:
 `EDITH_CHANNEL=beta`, `EDITH_INSTALL_DIR`, and on macOS and Linux
 `EDITH_BIN_DIR`. `test/site.test.js` covers signatures, tampering, unsafe
 paths, expiry, channels and the dependencies archive.
 
 Run again where Wingman is installed, the same command updates that copy. The
 desktop app updates itself from Settings, Updates, but a copy used from the
-terminal (macOS, Linux) has no other way to get a new release. `install.mjs`
-never writes over the installed files, which a running Wingman may be using: it
-stages the newer release in `versions/<commit>` with its dependencies (the
-set for its lockfile in `versions/modules`, shared with other releases), names
-it in `versions/active.json`, and removes releases that no channel and no
-running Wingman uses. The launcher starts it the next time Wingman starts. This
-is the layout of `src/update/versions.js` and what the app's updater does,
-repeated in `install.mjs` because that file runs without Wingman;
-`test/installer-update.test.js` runs the app's launcher and updater over the
-result so the two cannot drift apart unnoticed. It takes the updater's
-staging lock, downloads the release's source archive (or, for a release
-without one, every file; it does not copy unchanged ones from disk as the app
-does), keeps the copy's channel unless
-`EDITH_CHANNEL` is set, and leaves a git checkout alone. `install.mjs` exits
-with 0 when it installed or updated, 3 when there was nothing to do, 1 when it
-failed.
+terminal (macOS, Linux) has no other way to get a new release. The release's
+installer does what Settings, Updates does, with the same functions: it takes
+the updater's staging lock, stages the newer release in `versions/<commit>`
+(its dependencies are the set for its lockfile in `versions/modules`, shared
+with other releases; on Windows its desktop runtime is prepared too), names
+it in `versions/active.json` (a beta release that stable has overtaken stops
+being beta's), and removes releases that no channel and no running Wingman
+uses. It never writes over the installed files, which a running Wingman may
+be using; the launcher starts the new release the next time Wingman starts.
+The bootstrap itself decides only two things: a git checkout or a copy from
+before 5.2 is left alone without asking the server, and a copy whose channel
+already runs the newest release downloads nothing beyond the manifest. It
+keeps the copy's channel unless `EDITH_CHANNEL` is set, and exits with 0 when
+it installed or updated, 3 when there was nothing to do, 1 when it failed.
+`test/installer-update.test.js` and `test/site.test.js` publish releases that
+carry this checkout's installer and updater (`test/installer-release.js`), so
+the installer the tests run is the app's updater, and they check that it
+imports nothing but Node.js built-ins and Wingman's own files (a release has
+no `node_modules` yet when it runs).
+
+Releases published before the shared installer (6.1.1 and earlier have no
+source archive; the nightlies between #566 and #545 have no
+`src/update/install-release.js`) are refused with a message, and nothing is
+changed. The bootstrap is deployed by hand and may be older or newer than the
+release it runs, so `installRelease`'s options and result are a contract
+(`INSTALLER_CONTRACT` in `src/update/install-release.js`): add to them, never
+change what one means. **Deploy this `install.mjs` only once the stable
+channel serves a release that contains `src/update/install-release.js`** (the
+first stable release from a `master` that has it); until then the site keeps
+the previous `install.mjs`, which installs releases on its own. The Publish
+workflow runs `install.mjs` from the commit it publishes, so its install check
+works for beta before the site is updated.
 
 All of them print as one installer: a heading, one line per finished step
 (`✓ Node.js 22.14.0  C:\Program Files\nodejs\node.exe`), then closing lines.

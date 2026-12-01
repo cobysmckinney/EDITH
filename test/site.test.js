@@ -9,24 +9,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
-import { DEFAULT_UPDATE_URL } from "../src/update/updater.js";
-import { arrivedInstead, createReporter, download, glyphsFor, install, parseManifest, safePath, silentReporter, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
+import { DEFAULT_UPDATE_URL, lockFingerprint } from "../src/update/updater.js";
+import { arrivedInstead, checkManifest, createReporter, download, glyphsFor, install, latestRelease, silentReporter,
+  INSTALLER_ENTRY, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
+import { installerSources, releaseFiles, INSTALLER_ENTRY as RELEASE_INSTALLER } from "./installer-release.js";
 import { createDemoBackend, readOnlyFallback, shiftDates, titleFor, SIDE_ANSWER } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
-import { zipFiles } from "../scripts/zip.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
 
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const keys = generateReleaseKeyPair();
 const DAY = 86_400_000;
+const LOCK = JSON.stringify({ name: "edith", version: "9.9.9", packages: { "": { version: "9.9.9" }, "node_modules/dep": { version: "1.0.0" } } });
+// A release: a few files of its own, and this checkout's installer and
+// updater, which install.mjs runs from the release's source archive.
+const FILES = { "src/main.js": "// Wingman", "package.json": "{\"name\":\"Wingman\",\"type\":\"module\"}", "package-lock.json": LOCK,
+  "docs/a.txt": "same", "docs/b.txt": "same", "docs/empty.txt": "", ...installerSources() };
+const COUNT = Object.keys(FILES).length;
 
-function release(files, { channel = "stable", releasedAt = "2026-11-20T10:00:00.000Z", expires = new Date(Date.now() + 30 * DAY).toISOString(), commit = "abcdef1234567", modules, source } = {}) {
-  const manifest = { format: 2, name: "EDITH", channel, version: "9.9.9", commit, releasedAt, expires, notes: "test",
-    files: Object.entries(files).map(([path, content]) => [path, sha(Buffer.from(content)), Buffer.byteLength(content)]), ...(modules ? { modules } : {}), ...(source ? { source } : {}) };
-  const bytes = Buffer.from(JSON.stringify(manifest));
-  return { [`channels/${channel}.json`]: bytes, [`channels/${channel}.json.sig`]: Buffer.from(signRelease(bytes, keys.privateKey)),
-    ...Object.fromEntries(Object.values(files).map((content) => [`objects/${sha(Buffer.from(content))}`, Buffer.from(content)])) };
-}
+const release = (files, options = {}) => releaseFiles(files, { keys, ...options });
 
 async function server(t, files) {
   const requests = [];
@@ -43,52 +44,46 @@ async function server(t, files) {
 
 function folder(t) {
   const directory = mkdtempSync(join(tmpdir(), "edith-site-test-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  t.after(() => rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   return directory;
 }
 
-const FILES = { "src/main.js": "// Wingman", "package.json": "{\"name\":\"Wingman\"}", "docs/a.txt": "same", "docs/b.txt": "same", "docs/empty.txt": "" };
-const quiet = { report: silentReporter, publicKeys: [keys.publicKey], npmCi: (directory) => mkdirSync(join(directory, "node_modules")) };
+const quiet = { report: silentReporter, publicKeys: [keys.publicKey], platformKey: "test-none",
+  install: async (directory) => mkdirSync(join(directory, "node_modules")) };
 
-test("the installer trusts the same release keys and server as the app", () => {
+test("the installer trusts the same release keys and server as the app, and runs the release's own installer", () => {
   assert.deepEqual([...INSTALLER_KEYS], [...RELEASE_PUBLIC_KEYS]);
   assert.equal(DEFAULT_BASE, DEFAULT_UPDATE_URL);
+  assert.equal(INSTALLER_ENTRY, RELEASE_INSTALLER);
 });
 
-test("the installer installs a signed release, checks every file and leaves an updatable copy", async (t) => {
+test("the release's installer needs nothing but Node.js and Wingman's own files", () => {
+  // It runs from the unpacked source archive, before node_modules exists.
+  const files = Object.keys(installerSources());
+  for (const path of [INSTALLER_ENTRY, "src/update/updater.js", "src/update/versions.js", "src/update/signing.js", "src/update/curl.js"]) {
+    assert.ok(files.includes(path), path);
+  }
+});
+
+test("the installer installs a release from its source archive, checked against the signed file list", async (t) => {
   const site = await server(t, release(FILES));
-  const target = join(folder(t), "EDITH");
+  const parent = folder(t);
+  const target = join(parent, "EDITH");
   const result = await install({ directory: target, base: site.base, ...quiet });
-  assert.equal(result.status, "installed");
-  assert.equal(readFileSync(join(target, "src", "main.js"), "utf8"), "// Wingman");
-  assert.equal(readFileSync(join(target, "docs", "b.txt"), "utf8"), "same");
-  assert.equal(readFileSync(join(target, "docs", "empty.txt"), "utf8"), "");
+  assert.deepEqual(result, { status: "installed", directory: target, version: "9.9.9", commit: "abcdef1234567", dependencies: "npm" });
+  for (const [path, content] of Object.entries(FILES)) assert.equal(readFileSync(join(target, ...path.split("/")), "utf8"), content, path);
   assert.ok(existsSync(join(target, "node_modules")), "dependencies installed");
   assert.deepEqual(JSON.parse(readFileSync(join(target, "release.json"), "utf8")),
     { version: "9.9.9", commit: "abcdef1234567", releasedAt: "2026-11-20T10:00:00.000Z", channel: "stable" });
   assert.deepEqual(JSON.parse(readFileSync(join(target, "versions", "active.json"), "utf8")), { channel: "stable", stable: null, beta: null });
-  assert.equal(site.requests.filter((path) => path === `objects/${sha(Buffer.from("same"))}`).length, 1, "duplicate content downloads once");
-  assert.deepEqual(readdirSync(join(target, "..")), ["EDITH"], "no staging folder is left");
-  // Running it again updates the copy: test/installer-update.test.js.
-});
-
-test("the installer installs a release from its source archive, checked against the signed file list", async (t) => {
-  const withArchive = (archived) => {
-    const zip = zipFiles(Object.entries(archived).map(([path, content]) => ({ path, content: Buffer.from(content) })));
-    const source = { file: `source/${sha(zip)}.zip`, size: zip.length, sha256: sha(zip) };
-    const files = release(FILES, { source });
-    for (const name of Object.keys(files)) if (name.startsWith("objects/")) delete files[name];
-    return { ...files, [source.file]: zip };
-  };
-  const site = await server(t, withArchive(FILES));
-  const parent = folder(t);
-  const target = join(parent, "EDITH");
-  assert.equal((await install({ directory: target, base: site.base, ...quiet })).status, "installed");
-  for (const [path, content] of Object.entries(FILES)) assert.equal(readFileSync(join(target, ...path.split("/")), "utf8"), content, path);
   assert.deepEqual(site.requests.filter((path) => !path.startsWith("channels/")).map((path) => path.split("/")[0]), ["source"], "one download");
+  assert.deepEqual(site.requests.filter((path) => path.startsWith("channels/")), ["channels/stable.json", "channels/stable.json.sig"],
+    "the release's installer checks the manifest the bootstrap downloaded");
   assert.deepEqual(readdirSync(parent), ["EDITH"], "no archive or staging folder is left");
+  // Running it again updates the copy: test/installer-update.test.js.
+
   // An archive with a file its manifest does not list installs nothing.
-  const planted = await server(t, withArchive({ ...FILES, "src/planted.js": "// planted" }));
+  const planted = await server(t, release(FILES, { archived: { ...FILES, "src/planted.js": "// planted" } }));
   const other = folder(t);
   await assert.rejects(install({ directory: join(other, "EDITH"), base: planted.base, ...quiet }), /holds src\/planted\.js, which its signed manifest does not list/);
   assert.deepEqual(readdirSync(other), []);
@@ -107,9 +102,10 @@ test("the installer reports each finished step on one line, and nothing else whe
   const stream = recorder();
   const result = await install({ directory: join(folder(t), "EDITH"), base: site.base, ...quiet, report: createReporter(stream, {}) });
   assert.equal(result.status, "installed");
+  const size = Object.values(FILES).reduce((sum, content) => sum + Buffer.byteLength(content), 0);
   assert.deepEqual(stream.text.split("\n"), [
     "  + Wingman 9.9.9 (abcdef1)  signature verified",
-    "  + 5 files, 0.0 MB  every file matches its signed SHA-256",
+    `  + ${COUNT} files, ${(size / 1_000_000).toFixed(1)} MB  every file matches its signed SHA-256`,
     "  + Dependencies  installed with npm ci",
     "",
   ]);
@@ -163,42 +159,54 @@ function modulesZip(directory) {
   writeFileSync(join(directory, "node_modules", "dep", "index.js"), "export default 1;");
   const archive = join(directory, "modules.zip");
   const result = process.platform === "win32"
-    ? spawnSync(join(process.env.SystemRoot || "C:\Windows", "System32", "tar.exe"), ["-a", "-c", "-f", archive, "-C", directory, "node_modules"])
+    ? spawnSync(join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"), ["-a", "-c", "-f", archive, "-C", directory, "node_modules"])
     : spawnSync("zip", ["-qr", archive, "node_modules"], { cwd: directory });
   return result.status === 0 ? readFileSync(archive) : null;
 }
 
-test("the installer unpacks the release's prebuilt dependencies for this platform", async (t) => {
+test("the installer unpacks the release's prebuilt dependencies for this platform, when they were built from its lockfile", async (t) => {
   const zip = modulesZip(folder(t));
   if (!zip) return t.skip("no zip tool on this computer");
-  const files = release(FILES, { modules: { fingerprint: "f".repeat(64), builds: {
-    [`${process.platform}-${process.arch}`]: { file: "modules/deps.zip", size: zip.length, sha256: sha(zip) } } } });
-  const site = await server(t, { ...files, "modules/deps.zip": zip });
+  const scratch = folder(t);
+  writeFileSync(join(scratch, "package-lock.json"), LOCK);
+  const fingerprint = lockFingerprint(join(scratch, "package-lock.json"));
+  const platformKey = `${process.platform}-${process.arch}`;
+  const withModules = (print) => ({ ...release(FILES, { modules: { fingerprint: print, builds: { [platformKey]: { file: "modules/deps.zip", size: zip.length, sha256: sha(zip) } } } }),
+    "modules/deps.zip": zip });
+  const site = await server(t, withModules(fingerprint));
   const target = join(folder(t), "EDITH");
   const steps = [];
   const report = { ...silentReporter, start: (label, detail) => steps.push(`${label}: ${detail}`), update: (detail, fraction) => steps.push(fraction) };
-  const result = await install({ directory: target, base: site.base, ...quiet, report, npmCi: () => assert.fail("npm ci is not needed") });
+  const result = await install({ directory: target, base: site.base, ...quiet, platformKey, report, install: () => assert.fail("npm ci is not needed") });
   assert.equal(result.dependencies, "prebuilt");
   // The largest download shows how far it is, then that it unpacks.
   const from = steps.indexOf("Dependencies: downloading");
   assert.ok(from > 0, steps.join("|"));
   assert.deepEqual(steps.slice(from + 1).filter((step) => step === 1 || typeof step === "string"), [1, "Dependencies: unpacking"]);
   assert.equal(readFileSync(join(target, "node_modules", "dep", "index.js"), "utf8"), "export default 1;");
-  assert.ok(!existsSync(join(target, ".modules.zip")));
+  assert.deepEqual(readdirSync(join(target, "..")), ["EDITH"], "the archive is not left behind");
+
+  // Built from another lockfile: npm ci installs what this one names.
+  const stale = await server(t, withModules("f".repeat(64)));
+  const other = await install({ directory: join(folder(t), "EDITH"), base: stale.base, ...quiet, platformKey });
+  assert.equal(other.dependencies, "npm");
+  assert.equal(stale.requests.includes("modules/deps.zip"), false);
 });
 
 test("the installer refuses unsigned, tampered, unsafe and expired releases and leaves nothing behind", async (t) => {
   const parent = folder(t);
   const tampered = release(FILES);
-  tampered[`objects/${sha(Buffer.from("// Wingman"))}`] = Buffer.from("// evil!");
+  const archive = Object.keys(tampered).find((path) => path.startsWith("source/"));
+  tampered[archive] = Buffer.concat([tampered[archive].subarray(1), Buffer.from("!")]);
   const unsigned = release(FILES);
   unsigned["channels/stable.json.sig"] = Buffer.from(signRelease(Buffer.from("something else"), keys.privateKey));
+  const { "src/main.js": _, ...withoutMain } = FILES;
   const cases = [
-    [tampered, /did not match its signed checksum/],
+    [tampered, /The release archive did not match its signed checksum/],
     [unsigned, /not signed by the Wingman release key/],
-    [release({ ...FILES, "../outside.txt": "x" }), /invalid path/],
+    [release({ ...FILES, "../outside.txt": "x" }, { archived: FILES }), /invalid path/],
     [release(FILES, { expires: new Date(Date.now() - DAY).toISOString() }), /expired/],
-    [release({ "README.md": "no app" }), /does not contain Wingman/],
+    [release(withoutMain), /does not contain Wingman/],
   ];
   for (const [files, error] of cases) {
     const site = await server(t, files);
@@ -217,6 +225,7 @@ test("the installer will not write into a folder that holds something else", asy
   writeFileSync(join(target, "mine.txt"), "keep");
   await assert.rejects(install({ directory: target, base: site.base, ...quiet }), /not a Wingman install/);
   assert.equal(readFileSync(join(target, "mine.txt"), "utf8"), "keep");
+  assert.deepEqual(site.requests, [], "the release server is not even asked");
 });
 
 test("beta installs whichever of beta and stable is newer", async (t) => {
@@ -248,10 +257,16 @@ test("a beta install uses the other channel when one channel's release informati
   await assert.rejects(installed({ ...stable, ...forged }), /not signed by the Wingman release key/, "only expiry and absence are tolerated");
 });
 
-test("installer manifest checks match the app's path rules", () => {
-  for (const path of ["src/main.js", "docs/a b.txt", "scripts/install-edith.ps1"]) assert.ok(safePath(path), path);
-  for (const path of ["../x", "a/../b", "/abs", "C:/x", "node_modules/x", "release.json", ".git/config", "con.txt", "a/b. ", "versions/x"]) assert.ok(!safePath(path), path);
-  assert.throws(() => parseManifest(Buffer.from("{}"), "stable"), /missing fields/);
+test("the installer reads from a signed manifest only what it needs to run the release's installer", () => {
+  assert.throws(() => checkManifest(Buffer.from("{}"), "stable"), /missing fields/);
+  const manifest = (fields) => Buffer.from(JSON.stringify({ format: 2, name: "EDITH", channel: "stable", version: "9.9.9", commit: "abcdef1",
+    releasedAt: "2026-11-20T10:00:00.000Z", expires: new Date(Date.now() + DAY).toISOString(), files: [["src/main.js", "0".repeat(64), 1]], ...fields }));
+  const zip = { file: `source/${"a".repeat(64)}.zip`, size: 10, sha256: "a".repeat(64) };
+  assert.deepEqual([checkManifest(manifest({}), "stable").source, checkManifest(manifest({}), "stable").installer], [null, false]);
+  const withInstaller = checkManifest(manifest({ source: zip, files: [["src/main.js", "0".repeat(64), 1], [INSTALLER_ENTRY, "0".repeat(64), 1]] }), "stable");
+  assert.deepEqual([withInstaller.source, withInstaller.installer], [zip, true]);
+  assert.throws(() => checkManifest(manifest({ source: { ...zip, file: "source/other.zip" } }), "stable"), /missing fields/, "the archive is named by its SHA-256");
+  assert.throws(() => checkManifest(manifest({}), "beta"), /missing fields/, "a manifest is only for its own channel");
 });
 
 // --- Networks that filter the web --------------------------------------------
@@ -272,18 +287,28 @@ test("the installer retries with curl when the network answers fetch with a bloc
   await assert.rejects(download("https://agent.ascii.computer/content/channels/beta.json", 100, { fetchImpl: async () => new Response("", { status: 404 }), curl: () => assert.fail("curl is not needed") }), /was not found/);
 });
 
-test("the installer says when the network sent something else in place of a release file", async (t) => {
+test("where only curl gets through, a channel with no release is still missing, not unreachable", async (t) => {
+  const curl = process.platform === "win32" ? join(process.env.SystemRoot || "C:\\Windows", "System32", "curl.exe") : "curl";
+  if (spawnSync(curl, ["--version"]).status !== 0) return t.skip("no curl on this computer");
+  // Nothing has gone to beta yet; fetch is refused, so curl asks for both.
+  const site = await server(t, release(FILES, { commit: "1111111" }));
+  const refused = async () => { throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } }); };
+  const chosen = await latestRelease(site.base, "beta", { fetchImpl: refused, publicKeys: [keys.publicKey] });
+  assert.equal(chosen.commit, "1111111");
+  assert.ok(site.requests.includes("channels/beta.json"), "curl asked for the beta manifest");
+});
+
+test("the installer says when the network sent something else in place of the release archive", async (t) => {
   assert.equal(arrivedInstead(Buffer.from(BLOCK_PAGE), 19121), ' (this network sent a web page instead: "Website Blocked")');
   assert.equal(arrivedInstead(Buffer.from("cut short"), 19121), " (9 of 19121 bytes arrived)");
   assert.equal(arrivedInstead(Buffer.from("same size"), 9), "");
-  // A filter that swaps one file for its page, as HTTP 200: named, not shown.
-  const main = `// Wingman\n${"// a file longer than the page\n".repeat(20)}`;
-  const files = release({ ...FILES, "src/main.js": main });
-  files[`objects/${sha(Buffer.from(main))}`] = Buffer.from(BLOCK_PAGE);
+  // A filter that swaps the archive for its page, as HTTP 200: named, not shown.
+  const files = release(FILES);
+  files[Object.keys(files).find((path) => path.startsWith("source/"))] = Buffer.from(BLOCK_PAGE);
   const site = await server(t, files);
   const parent = folder(t);
   await assert.rejects(install({ directory: join(parent, "EDITH"), base: site.base, ...quiet }),
-    (error) => error.message === 'src/main.js did not match its signed checksum (this network sent a web page instead: "Website Blocked"), so nothing was installed.');
+    (error) => error.message === 'The release archive did not match its signed checksum (this network sent a web page instead: "Website Blocked"), so nothing was installed.');
   assert.deepEqual(readdirSync(parent), []);
 });
 

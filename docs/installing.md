@@ -18,11 +18,11 @@ macOS and Linux:
 curl -fsSL https://agent.ascii.computer/install.sh | bash
 ```
 
-They find Node.js and stop with instructions if it is missing. The installer checks the signed channel manifest and every file's SHA-256 before installing, then (on Windows) verifies and test-starts the desktop runtime and creates Wingman shortcuts on the Desktop and in the Start Menu. Options are environment variables: `EDITH_CHANNEL=beta`, `EDITH_INSTALL_DIR`, and on macOS and Linux `EDITH_BIN_DIR` (where the `edith` command goes, `~/.local/bin` by default).
+They find Node.js and stop with instructions if it is missing. The installer checks the signed channel manifest and the release's source archive against its SHA-256 before running anything from it; the release then installs itself with the same updater code the desktop app uses (every file checked against the manifest, then the dependencies). After that, the installer (on Windows) verifies and test-starts the desktop runtime and creates Wingman shortcuts on the Desktop and in the Start Menu. Options are environment variables: `EDITH_CHANNEL=beta`, `EDITH_INSTALL_DIR`, and on macOS and Linux `EDITH_BIN_DIR` (where the `edith` command goes, `~/.local/bin` by default).
 
 Wingman is installed for you only, without administrator rights, in `%LOCALAPPDATA%\Programs\Wingman` on Windows, `~/Library/Application Support/Wingman` on macOS and `${XDG_DATA_HOME:-~/.local/share}/wingman` on Linux. Your data is in `~/.edith` (see [Where Wingman keeps things](files.md)). Wingman was called EDITH before: an existing `Programs\EDITH` (or `edith`) install folder keeps being used and is updated in place, and its data stays in `~/.edith`.
 
-Running the same command again updates that copy. That is how a copy used from the terminal (macOS, Linux) is updated; the desktop app also updates itself (below). A copy keeps the channel it follows unless `EDITH_CHANNEL` names one. A git checkout is left alone.
+Running the same command again updates that copy, exactly as Settings, Updates does: the newer release goes beside it in `versions/` and starts the next time Wingman starts. That is how a copy used from the terminal (macOS, Linux) is updated; the desktop app also updates itself (below). A copy keeps the channel it follows unless `EDITH_CHANNEL` names one. A git checkout is left alone.
 
 ## The desktop runtime
 
