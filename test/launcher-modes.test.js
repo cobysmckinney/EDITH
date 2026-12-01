@@ -10,6 +10,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { USAGE, versionText } from "../src/cli-usage.js";
 import { describeDebugPack, formatDebugPack, parseDebugPackFile, readDebugPackFile, PACK_BEGIN, DEBUG_USAGE } from "../src/debug.js";
+import { sanitizeDiagnostic, NAME_FIELDS, NUMBER_FIELDS, ERROR_FIELDS } from "../src/diagnostics.js";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const mainJs = join(repo, "src", "main.js");
@@ -217,6 +218,26 @@ test("the reader prints a pack from anyone as bounded plain lines and shows noth
   assert.equal(all.filter((line) => line.startsWith("Injected")).length, 0, "a value cannot start a line of its own");
   for (const hidden of ["tool-argument-DO-NOT-SHOW", "page-text-DO-NOT-SHOW", "conversation-DO-NOT-SHOW", "API_KEY", "key-DO-NOT", "secret"]) assert.equal(text.includes(hidden), false, hidden);
   for (const notAPack of [null, "text", {}, { schema: "something-else" }]) assert.throws(() => describeDebugPack(notAPack), /not a Wingman debug pack/);
+});
+
+test("the reader shows every field an event is recorded with, and a source is only ever one word (#473)", () => {
+  const pack = incidentPack();
+  const event = { at: "2026-11-26T02:00:01.000Z", event: "model_reply" };
+  for (const key of NAME_FIELDS) event[key] = "name";
+  for (const key of NUMBER_FIELDS) event[key] = 7;
+  for (const key of ERROR_FIELDS) event[key] = "other";
+  pack.recent_log = [event];
+  const line = describeDebugPack(pack).split("\n").find((text) => text.includes("model_reply"));
+  for (const key of ["cached_tokens", "reasoning_tokens", "chars_before", "chars_after", "retries", "items", "cost_microusd", "failure", "error_fingerprint"]) {
+    assert.ok(line.includes(` ${key}=`), key);
+  }
+  assert.ok(line.length <= 1100, "the line stays bounded");
+  // A custom tool can return any source; only a plain word is recorded.
+  for (const source of ["https://intranet/hr/reviews", "/home/me/payroll.csv", "C:/Users/me/x", "intranet.example"]) {
+    assert.equal(sanitizeDiagnostic("tool_finished", { tool: "my_tool", source }).source, undefined, source);
+  }
+  assert.equal(sanitizeDiagnostic("tool_finished", { tool: "computer", source: "cua" }).source, "cua");
+  assert.equal(sanitizeDiagnostic("cua", { tool: "mcp:server/tool" }).tool, "mcp:server/tool", "other names keep their pattern");
 });
 
 test("a file that is too large or not a pack is refused with a plain message", (t) => {
