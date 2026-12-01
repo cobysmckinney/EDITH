@@ -919,7 +919,7 @@ async function closeChoice() {
   if (window.isMinimized()) window.restore();
   const { choice, remember } = closePromptAnswer(await dialog.showMessageBox(window, closePromptOptions(chats.runningTasks())));
   if (remember) { try { saveConfig({ ON_CLOSE: remember }); } catch { /* asks again next time */ } }
-  recordDiagnostic('desktop_close_choice', { outcome: choice ?? 'cancel', status: remember ? 'remembered' : 'once' });
+  recordDiagnostic('desktop_close_choice', { outcome: choice ?? 'cancel', mode: remember ? 'remembered' : 'once' });
   return choice;
 }
 

@@ -555,7 +555,7 @@ function desktopEnvironment(launchedAt = Date.now()) {
 function launchFailure(executable) {
   return error => {
     const described = describeLaunchFailure(executable, error);
-    recordDiagnostic('desktop_launch_failed', { status: String(error.code ?? 'error'), exit_code: described.windowsCode });
+    recordDiagnostic('desktop_launch_failed', { kind: String(error.code ?? 'error'), exit_code: described.windowsCode });
     return described;
   };
 }
