@@ -44,6 +44,8 @@ const MAX_CUSTOM_CHECKS = 50;
 const MAX_COMMAND_CHARS = 4_000;
 const BATCH_TIMEOUT_MS = 180_000;
 const CUSTOM_TIMEOUT_MS = 30_000;
+// Starting the custom checks' process (and connecting, on a host).
+const CUSTOM_BATCH_BASE_MS = 30_000;
 const CUSTOM_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 export const NOTIFY_POLICIES = ["changes", "always", "failures"];
 export const STATUSES = ["ok", "warn", "fail", "error", "skipped"];
@@ -194,6 +196,11 @@ export function evaluateTimeSync(data, t, now = Date.now()) {
     // Workstations often run W32Time trigger-start, so "not running" is a warning.
     if (/0x80070426|not been started/i.test(text)) return { status: "warn", message: "Windows Time service is not running", metrics: { service_running: false } };
     return { status: "fail", message: `w32tm failed: ${text.trim().slice(0, 200)}`, metrics: {} };
+  }
+  // w32tm prints its labels in the display language. Without the English
+  // ones nothing here can be read, which is not a sign of a sync problem.
+  if (!/Source:|Last Successful Sync Time:/i.test(text)) {
+    return { status: "ok", message: "Windows Time answered, but its status could not be read (w32tm output is not in English)", metrics: { readable: false } };
   }
   const source = /Source:\s*(.+)/i.exec(text)?.[1]?.trim() ?? "unknown";
   const stratum = Number(/Stratum:\s*(\d+)/i.exec(text)?.[1] ?? NaN);
@@ -504,27 +511,71 @@ export async function defineCustomCheck({ name, command, expect, description } =
   return { check, replaced: Boolean(existing) };
 }
 
-const CUSTOM_SCRIPT = String.raw`
-$command = [scriptblock]::Create([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($params.command)))
-$ErrorActionPreference = 'Continue'
-$global:LASTEXITCODE = 0
-$failed = $false
-try { $text = (& $command 2>&1 | Out-String -Width 4096) } catch { $failed = $true; $text = [string]$_.Exception.Message }
-$code = if ($failed) { 1 } else { [int]$global:LASTEXITCODE }
-if ($null -eq $text) { $text = '' }
-Write-EdithResult @{ exit_code = $code; output = $text.Substring(0, [Math]::Min($text.Length, 100000)) }
+// Every custom check of a run in one PowerShell process (and, on a host, one
+// connection). Each command runs in its own runspace, so one check's
+// variables, `exit` or hang cannot reach the next: it is stopped after
+// $params.timeout_ms. Output is the command's output followed by its errors.
+const CUSTOM_BATCH_SCRIPT = String.raw`
+$results = @{}
+foreach ($check in @($params.checks)) {
+  $text = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$check.command))
+  $ps = [powershell]::Create()
+  $entry = @{}
+  try {
+    [void]$ps.AddScript('$global:LASTEXITCODE = 0' + [Environment]::NewLine + $text + [Environment]::NewLine + '$global:EdithCheckEnd = [int]$LASTEXITCODE')
+    $async = $ps.BeginInvoke()
+    if (-not $async.AsyncWaitHandle.WaitOne([int]$params.timeout_ms)) {
+      [void]$ps.BeginStop($null, $null)
+      $entry = @{ error = 'Timed out after ' + [int]([int]$params.timeout_ms / 1000) + ' s; the check was stopped.' }
+      $ps = $null
+    } else {
+      $failed = $false
+      try { $out = @($ps.EndInvoke($async)) } catch { $failed = $true; $out = @([string]$_.Exception.InnerException.Message) }
+      $output = (($out | Out-String -Width 4096) + ((@($ps.Streams.Error) | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine))
+      $end = $ps.Runspace.SessionStateProxy.GetVariable('EdithCheckEnd')
+      if (-not $failed -and $null -eq $end) { $entry = @{ error = 'The command ended with exit before it finished; custom checks report through their output or the exit code of their last native command.' } }
+      else {
+        $code = if ($failed) { 1 } else { [int]$end }
+        $entry = @{ exit_code = $code; output = $output.Substring(0, [Math]::Min($output.Length, 100000)) }
+      }
+    }
+  } catch { $entry = @{ error = $_.Exception.Message } } finally { if ($ps) { $ps.Dispose() } }
+  $results[[string]$check.name] = $entry
+}
+Write-EdithResult @{ checks = $results }
 `;
 
-async function runCustomCheck(check, { signal, run, remote, parse }) {
-  // checks.json can be edited by hand, so the command is tested again here.
-  const problem = await customCheckProblem(check.command, { parse, signal });
-  if (problem) return { name: check.name, custom: true, status: "error", message: problem, metrics: {} };
-  let expect;
-  try { expect = normalizeExpect(check.expect); } catch (error) { return { name: check.name, custom: true, status: "error", message: error.message, metrics: {} }; }
-  const result = await runPowerShellJson(CUSTOM_SCRIPT, { params: { command: Buffer.from(check.command, "utf8").toString("base64") }, timeoutMs: CUSTOM_TIMEOUT_MS, signal, ...(run ? { run } : {}), ...(remote ? { remote } : {}) });
-  if (result.error) return { name: check.name, custom: true, status: "error", message: result.error, metrics: {} };
-  if (result.value?.__error) return { name: check.name, custom: true, status: "error", message: result.value.__error, metrics: {} };
-  return { name: check.name, custom: true, ...evaluateExpectation(expect, { exit_code: Number(result.value?.exit_code), output: String(result.value?.output ?? "") }) };
+// The custom checks that may run and the results of those that may not.
+// checks.json can be edited by hand, so each command is tested again here.
+async function prepareCustomChecks(checks, { signal, parse }) {
+  const runnable = [];
+  const refused = new Map();
+  for (const check of checks) {
+    const problem = await customCheckProblem(check.command, { parse, signal });
+    if (problem) { refused.set(check.name, problem); continue; }
+    try { runnable.push({ check, expect: normalizeExpect(check.expect) }); } catch (error) { refused.set(check.name, error.message); }
+  }
+  return { runnable, refused };
+}
+
+async function runCustomChecks(checks, { signal, run, remote, parse }) {
+  const { runnable, refused } = await prepareCustomChecks(checks, { signal, parse });
+  const error = (check, message) => ({ name: check.name, custom: true, status: "error", message, metrics: {} });
+  let batch = { value: { checks: {} } };
+  if (runnable.length) {
+    const params = { timeout_ms: CUSTOM_TIMEOUT_MS, checks: runnable.map(({ check }) => ({ name: check.name, command: Buffer.from(check.command, "utf8").toString("base64") })) };
+    batch = await runPowerShellJson(CUSTOM_BATCH_SCRIPT, { params, timeoutMs: CUSTOM_BATCH_BASE_MS + runnable.length * (CUSTOM_TIMEOUT_MS + 5_000), signal, ...(run ? { run } : {}), ...(remote ? { remote } : {}) });
+  }
+  const batchError = batch.error ?? batch.value?.__error;
+  const byName = new Map(runnable.map((entry) => [entry.check.name, entry]));
+  return checks.map((check) => {
+    if (refused.has(check.name)) return error(check, refused.get(check.name));
+    if (batchError) return error(check, batchError);
+    const raw = batch.value?.checks?.[check.name];
+    if (!raw) return error(check, "The check produced no result.");
+    if (raw.error) return error(check, String(raw.error));
+    return { name: check.name, custom: true, ...evaluateExpectation(byName.get(check.name).expect, { exit_code: Number(raw.exit_code), output: String(raw.output ?? "") }) };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -594,8 +645,8 @@ export function summarize(results) {
   return summary;
 }
 
-// Runs checks: built-ins share one PowerShell process; the event check and
-// custom checks run in their own. `run` replaces runPowerShellScript and
+// Runs checks: built-ins share one PowerShell process, custom checks share
+// another (at the same time), and the event check runs in its own. `run` replaces runPowerShellScript and
 // `parse` parsePowerShell (tests).
 export async function runHealthChecks({ checks, thresholds: overrides, signal, run, customChecks, platform = process.platform, remote, parse } = {}) {
   const thresholds = resolveThresholds(overrides);
@@ -613,9 +664,8 @@ export async function runHealthChecks({ checks, thresholds: overrides, signal, r
     ? runPowerShellJson(batchScript(scripted), { params: { thresholds }, timeoutMs: BATCH_TIMEOUT_MS, signal, ...options })
     : Promise.resolve({ value: { checks: {} } });
   const ran = Promise.all(runners.map((check) => check.run({ thresholds, signal, run, remote }).catch((error) => ({ error: error.message }))));
-  const [batchResult, runResults] = await Promise.all([batch, ran]);
-  const custom = [];
-  for (const check of selected.custom) custom.push(await runCustomCheck(check, { signal, run, remote, parse }));
+  const customRun = selected.custom.length ? runCustomChecks(selected.custom, { signal, run, remote, parse }) : Promise.resolve([]);
+  const [batchResult, runResults, custom] = await Promise.all([batch, ran, customRun]);
   const isAdmin = typeof batchResult.value?.is_admin === "boolean" ? batchResult.value.is_admin : null;
   const batchError = batchResult.error ?? batchResult.value?.__error;
   const now = Date.now();

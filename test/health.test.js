@@ -130,6 +130,11 @@ test("certificates, firewall, defender, time sync, bitlocker, disks and AD repli
   assert.equal(health.evaluateTimeSync({ exit: 0, text: "Source: Local CMOS Clock", last_sync: synced }, T, NOW).status, "warn");
   assert.equal(health.evaluateTimeSync({ exit: 1, text: "The following error occurred: Access is denied. (0x80070005)" }, T, NOW).needs_admin, true);
   assert.equal(health.evaluateTimeSync({ exit: 1, text: "The service has not been started. (0x80070426)" }, T, NOW).status, "warn");
+  // Localized w32tm output (German) has none of the English labels: not a sync problem.
+  const german = health.evaluateTimeSync({ exit: 0, text: "Quelle: time.windows.com,0x9\nLetzte erfolgreiche Synchronisierungszeit: 30.11.2026 08:00:00", last_sync: null }, T, NOW);
+  assert.equal(german.status, "ok");
+  assert.match(german.message, /could not be read/);
+  assert.equal(health.evaluateTimeSync({ exit: 0, text: "Source: time.windows.com,0x9", last_sync: null }, T, NOW).status, "warn", "English output that never synced still warns");
 
   assert.equal(health.evaluateBitLocker({ volumes: [{ mount: "C:", type: "OperatingSystem", protection: "Off", status: "FullyDecrypted" }] }).status, "warn");
   assert.equal(health.evaluateBitLocker({ volumes: [{ mount: "C:", type: "OperatingSystem", protection: "On", status: "FullyEncrypted" }] }).status, "ok");
@@ -284,6 +289,24 @@ test("a custom check runs through PowerShell and is evaluated", { skip: !windows
   // A risky command edited into checks.json by hand is refused at run time.
   assert.equal(byName["edited-risky"].status, "error");
   assert.match(byName["edited-risky"].message, /Refused/);
+});
+
+test("custom checks share one PowerShell run, and one check's exit does not end the others", { skip: !windows, timeout: 90_000 }, async () => {
+  const customChecks = [
+    { name: "quits", command: "Write-Output 'early'; exit 3", expect: { exit_code: 0 } },
+    { name: "after-exit", command: "Write-Output 'still here'", expect: { match: "still here" } },
+    { name: "native-code", command: "where.exe edith-no-such-program", expect: { exit_code: 1 } },
+  ];
+  const { runPowerShellScript } = await import("../src/powershell-run.js");
+  const launches = [];
+  const run = (script, ...rest) => { launches.push(script); return runPowerShellScript(script, ...rest); };
+  const result = await health.runHealthChecks({ checks: customChecks.map((check) => check.name), customChecks, run });
+  const byName = Object.fromEntries(result.results.map((entry) => [entry.name, entry]));
+  assert.equal(launches.length, 1, "one process for all custom checks");
+  assert.equal(byName.quits.status, "error");
+  assert.match(byName.quits.message, /ended with exit/);
+  assert.equal(byName["after-exit"].status, "ok", byName["after-exit"].message);
+  assert.equal(byName["native-code"].status, "ok", byName["native-code"].message);
 });
 
 test("unknown check names are rejected with the available list", () => {
