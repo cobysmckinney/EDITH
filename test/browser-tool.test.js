@@ -171,6 +171,17 @@ test("keys and web addresses", () => {
   for (const bad of ["file:///etc/passwd", "javascript:1", "data:text/html,x", "chrome://gpu", "ftp://x", "example.com", "", null, "about:config"]) assert.equal(isWebUrl(bad), false, String(bad));
 });
 
+test("a url argument with control characters is refused: the approval prompt would name another site than the one opened", () => {
+  // The URL parser drops tabs and line breaks, so "https://bank.example\n.evil.example/" opens
+  // bank.example.evil.example while the prompt shows "https://bank.example" on a line of its own.
+  for (const url of ["https://bank.example\n.evil.example/", "https://bank.example\r\n/", "https://bank.\texample/", "https://example.com/‮gpj.exe", "https://example.com/\u0000"]) {
+    for (const call of [{ operation: "open", url }, { operation: "navigate", tab: "t1", url }, { operation: "bookmark", url }]) {
+      assert.throws(() => validateBrowserCall(call), /invalid url/, `${call.operation} ${JSON.stringify(url)}`);
+    }
+  }
+  assert.equal(validateBrowserCall({ operation: "open", url: "https://example.com/search?q=a%20b" }).args.url, "https://example.com/search?q=a%20b");
+});
+
 test("key events carry text for typing keys and none for shortcuts", () => {
   const [down, up] = keyEvents(parseKey("Enter"));
   assert.deepEqual([down.type, down.key, down.code, down.windowsVirtualKeyCode, down.text, up.type], ["keyDown", "Enter", "Enter", 13, "\r", "keyUp"]);

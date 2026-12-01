@@ -305,7 +305,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (!removed) throw new PageRefusal(`There is no bookmark ${args.bookmark_id}. Use operation bookmarks to list them.`);
       return { ok: true, removed: agentBookmark(removed) };
     }
-    const page = args.tab === undefined ? { url: args.url } : agentTab(args.tab, run).driver.location();
+    // The page's whole address: a result's is shortened for the model.
+    const contents = args.tab === undefined ? null : agentTab(args.tab, run).view.webContents;
+    const page = contents ? { url: contents.getURL(), title: contents.getTitle() } : { url: args.url };
     const saved = unchanged(() => saveBookmark({ url: page.url, title: args.title ?? page.title, note: args.note }, "agent"));
     if (!saved) throw new PageRefusal(args.tab === undefined ? "That address cannot be bookmarked." : "This tab has no web page to bookmark.");
     return { ok: true, bookmark: agentBookmark(saved.bookmark), ...(saved.updated ? { already_saved: true } : {}),
