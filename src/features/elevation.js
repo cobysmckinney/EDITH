@@ -15,7 +15,7 @@ import {
   runElevated, elevatedSessionStatus, elevatedSessionLocation, closeElevatedSession, createElevationState, disposeElevationState,
 } from "../elevation.js";
 
-export const RUN_SHELL_ELEVATED_DEFINITION = {
+const RUN_SHELL_ELEVATED_DEFINITION = {
   type: "function",
   alwaysConfirm: true,
   elevated: true,
@@ -44,7 +44,7 @@ export const RUN_SHELL_ELEVATED_DEFINITION = {
   },
 };
 
-export const ADMIN_SESSION_DEFINITION = {
+const ADMIN_SESSION_DEFINITION = {
   type: "function",
   subagents: false,
   function: {
@@ -61,11 +61,11 @@ export const ADMIN_SESSION_DEFINITION = {
   },
 };
 
-export function runShellElevatedTool(args = {}, context = {}) {
+function runShellElevatedTool(args = {}, context = {}) {
   return runElevated(context.state, args?.command, { signal: context.signal, timeoutMs: args?.timeout_ms, cwd: args?.cwd, onOutput: context.onOutput });
 }
 
-export async function adminSessionTool(args = {}, context = {}) {
+async function adminSessionTool(args = {}, context = {}) {
   const action = args?.action;
   if (action === "status") return elevatedSessionStatus(context.state);
   if (action === "close") {

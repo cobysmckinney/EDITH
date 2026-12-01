@@ -16,6 +16,8 @@ import { join } from "node:path";
 import { hostname } from "node:os";
 import { CONFIG_DIR } from "./constants.js";
 import { replaceJsonStoreFile } from "./store-file.js";
+import { HOST_NAME_PATTERN } from "./hosts.js";
+import { mapLimit } from "./map-limit.js";
 import { runPowerShellJson } from "./powershell-json.js";
 import { fetchEvents, groupEvents } from "./windows-events.js";
 import { readOnlyCommandProblem, powerShellReadOnlyProblem } from "./read-only-commands.js";
@@ -23,14 +25,13 @@ import { PS_IS_ADMIN, pendingRebootReasons, LOCAL_ADMIN_MEMBERS } from "./window
 
 export const HEALTH_DIR = join(CONFIG_DIR, "health");
 export const BASELINE_PATH = join(HEALTH_DIR, "baseline.json");
-export const CUSTOM_CHECKS_PATH = join(HEALTH_DIR, "checks.json");
+const CUSTOM_CHECKS_PATH = join(HEALTH_DIR, "checks.json");
 export const HISTORY_DIR = join(HEALTH_DIR, "history");
 // Baselines of inventory hosts, one file per host (this machine keeps BASELINE_PATH).
 export const HOST_BASELINES_DIR = join(HEALTH_DIR, "baselines");
-export const HISTORY_RETENTION_DAYS = 90;
+const HISTORY_RETENTION_DAYS = 90;
 export const LOCAL_HOST = "localhost";
 // Inventory host names (src/hosts.js HOST_NAME_PATTERN).
-const HOST_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 // A job lists at most this many entries (names or tag:<tag>)...
 export const MAX_JOB_HOST_ENTRIES = 50;
 // ...and checks at most this many hosts, a few at a time, so a run with
@@ -61,7 +62,7 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
 
 // Services set to Automatic that are routinely stopped (updaters and
 // on-demand services). Delayed and trigger-start services are excluded too.
-export const SERVICE_NOISE = ["gupdate", "gupdatem", "GoogleUpdaterService*", "GoogleUpdaterInternalService*", "edgeupdate", "edgeupdatem",
+const SERVICE_NOISE = ["gupdate", "gupdatem", "GoogleUpdaterService*", "GoogleUpdaterInternalService*", "edgeupdate", "edgeupdatem",
   "MicrosoftEdgeElevationService", "sppsvc", "RemoteRegistry", "MapsBroker", "TrustedInstaller", "clr_optimization_*", "WbioSrvc",
   "tiledatamodelsvc", "CDPSvc", "BITS", "wuauserv", "UsoSvc", "WaaSMedicSvc", "dbupdate", "dbupdatem", "AdobeARMservice", "DoSvc", "SysMain", "ShellHWDetection"];
 
@@ -179,7 +180,7 @@ export function evaluateCertificates(data, t, now = Date.now()) {
     metrics: { checked: certs.length, expiring: expiring.length, expired: expired.length, expiring_certs: expiring.slice(0, 20).map(label) }, items: expiring.map(label) };
 }
 
-export function evaluateEventErrors(data, t) {
+function evaluateEventErrors(data, t) {
   const groups = asArray(data?.groups);
   const critical = Number(data?.by_level?.critical ?? 0);
   const errors = Number(data?.by_level?.error ?? 0);
@@ -211,7 +212,7 @@ export function evaluateTimeSync(data, t, now = Date.now()) {
   return { status, message: `time source ${source}; ${synced}`, metrics: { source, stratum: Number.isFinite(stratum) ? stratum : null, last_sync: data.last_sync ?? null, hours_since_sync: hours === null ? null : round(hours) } };
 }
 
-export function evaluateLocalAdmins(data) {
+function evaluateLocalAdmins(data) {
   const members = asArray(data?.members).map(String).sort((a, b) => a.localeCompare(b));
   return { status: "ok", message: `${members.length} member(s) in local Administrators: ${members.slice(0, 10).join(", ")}`, metrics: { count: members.length }, items: members };
 }
@@ -437,7 +438,7 @@ export function normalizeExpect(expect) {
   return result;
 }
 
-export function jsonPathValue(value, path) {
+function jsonPathValue(value, path) {
   let current = value;
   for (const part of path.replace(/\[(\d+)\]/g, ".$1").split(".").filter(Boolean)) {
     if (current === null || typeof current !== "object" || !Object.hasOwn(current, Array.isArray(current) ? Number(part) : part)) return undefined;
@@ -685,7 +686,7 @@ export async function runHealthChecks({ checks, thresholds: overrides, signal, r
 
 const SEVERITY = { ok: 0, warn: 1, fail: 2 };
 
-export function compactResult(result) {
+function compactResult(result) {
   const compact = { status: result.status, message: String(result.message ?? "").slice(0, 300) };
   if (result.items) compact.items = result.items.slice(0, MAX_ITEMS);
   if (result.metrics && Object.keys(result.metrics).length) compact.metrics = result.metrics;
@@ -693,7 +694,7 @@ export function compactResult(result) {
   return compact;
 }
 
-export function compactResults(results) {
+function compactResults(results) {
   return Object.fromEntries(results.map((result) => [result.name, compactResult(result)]));
 }
 
@@ -742,7 +743,7 @@ export function readBaseline(path = BASELINE_PATH) {
 export function baselinePathFor(host = LOCAL_HOST, { directory = HOST_BASELINES_DIR, localPath = BASELINE_PATH } = {}) {
   const key = String(host ?? LOCAL_HOST).trim().toLowerCase();
   if (key === LOCAL_HOST) return localPath;
-  if (!HOST_KEY_PATTERN.test(key)) throw new Error(`Invalid host name ${String(host).slice(0, 80)}.`);
+  if (!HOST_NAME_PATTERN.test(key)) throw new Error(`Invalid host name ${String(host).slice(0, 80)}.`);
   return join(directory, `${key}.json`);
 }
 
@@ -750,7 +751,7 @@ export function baselinePathFor(host = LOCAL_HOST, { directory = HOST_BASELINES_
 export function hostBaselineNames(directory = HOST_BASELINES_DIR) {
   try {
     return readdirSync(directory).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5))
-      .filter((name) => HOST_KEY_PATTERN.test(name) && name !== LOCAL_HOST).sort();
+      .filter((name) => HOST_NAME_PATTERN.test(name) && name !== LOCAL_HOST).sort();
   } catch { return []; }
 }
 
@@ -843,7 +844,7 @@ export function shouldNotify(policy, { summary, changes }) {
   return changes.length > 0;
 }
 
-export function summaryLine(summary) {
+function summaryLine(summary) {
   return STATUSES.filter((status) => summary[status]).map((status) => `${summary[status]} ${status}`).join(", ") || "no checks";
 }
 
@@ -869,13 +870,13 @@ function runReportLines({ run, changes, baselineChanges, reference }, level = "#
   return lines;
 }
 
-export function reportMarkdown({ job, run, changes, baselineChanges, reference }) {
+function reportMarkdown({ job, run, changes, baselineChanges, reference }) {
   const lines = [`# Health check${job ? `: ${job.name}` : ""}`, "", ...runReportLines({ run, changes, baselineChanges, reference })];
   return `${lines.join("\n")}\n`;
 }
 
 // A report of a job with hosts: a section per host, in the job's order.
-export function hostsReportMarkdown({ job, at, summary, sections }) {
+function hostsReportMarkdown({ job, at, summary, sections }) {
   const unreachable = sections.filter((section) => section.error).length;
   const lines = [`# Health check${job ? `: ${job.name}` : ""}`, "", `- Time: ${at}`,
     `- Hosts: ${sections.length}${unreachable ? ` (${unreachable} could not be checked)` : ""}`, `- Summary: ${summaryLine(summary)}`];
@@ -922,15 +923,6 @@ export async function runScheduledHealth(job, { runChecks = runHealthChecks, wri
 // Scheduled health jobs on inventory hosts
 // ---------------------------------------------------------------------------
 
-// Runs `task` for each item with at most `limit` at once, results in order.
-async function eachLimited(items, limit, task) {
-  const results = new Array(items.length);
-  let next = 0;
-  const worker = async () => { while (next < items.length) { const index = next++; results[index] = await task(items[index]); } };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
-}
-
 // A host's history of a job with hosts: a folder of its own under
 // history/hosts, so a job with many hosts never crowds the runs of other
 // jobs out of the bounded day files. An entry that names no host (an empty
@@ -938,7 +930,7 @@ async function eachLimited(items, limit, task) {
 // no host name can.
 export function hostHistoryDir(host, historyDir = HISTORY_DIR) {
   const key = String(host ?? "").trim().toLowerCase();
-  const folder = HOST_KEY_PATTERN.test(key) ? key : `_${key.replace(/[^a-z0-9_-]+/g, "-").slice(0, 60)}`;
+  const folder = HOST_NAME_PATTERN.test(key) ? key : `_${key.replace(/[^a-z0-9_-]+/g, "-").slice(0, 60)}`;
   return join(historyDir, "hosts", folder);
 }
 
@@ -984,7 +976,7 @@ function compareHost(checked, { job, historyDir, baselineDir, localBaselinePath 
 // is one failed row and the others are still reported.
 // resolveHosts(entries) returns [{ name, remote?, error? }] (the health
 // feature resolves the inventory; tests pass their own).
-export async function runScheduledHealthOnHosts(job, {
+async function runScheduledHealthOnHosts(job, {
   resolveHosts, runChecks = runHealthChecks, writeOutput, historyDir = HISTORY_DIR, baselineDir = HOST_BASELINES_DIR,
   localBaselinePath = BASELINE_PATH, now = () => new Date(),
 } = {}) {
@@ -992,7 +984,7 @@ export async function runScheduledHealthOnHosts(job, {
   if (typeof resolveHosts !== "function") throw new Error("Health checks on inventory hosts are not available here.");
   const targets = (await resolveHosts(options.hosts)).map((target, index) => (index < MAX_JOB_HOSTS || target.error ? target
     : { name: target.name, error: `not checked: one health job checks at most ${MAX_JOB_HOSTS} hosts; split the hosts between jobs` }));
-  const checked = await eachLimited(targets, HOST_CONCURRENCY, (target) => checkHost(target, { options, runChecks }));
+  const checked = await mapLimit(targets, HOST_CONCURRENCY, (target) => checkHost(target, { options, runChecks }));
   const sections = checked.map((section) => compareHost(section, { job, historyDir, baselineDir, localBaselinePath }));
   const at = now().toISOString();
   const summary = Object.fromEntries(STATUSES.map((status) => [status, 0]));

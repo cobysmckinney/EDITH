@@ -109,19 +109,6 @@ export function interpretBatch(state, requestedIds, response) {
     rows: prior.rows.map(row => byId.has(row.id) ? { ...byId.get(row.id) } : row) });
 }
 
-export function recordBatchEffect(state, id, receipt) {
-  const prior = validateBatch(state);
-  const index = prior.sourceIds.indexOf(id);
-  if (index < 0 || prior.rows[index].decision !== 'propose') throw new Error('Only proposed source IDs accept host effects.');
-  const old = prior.rows[index].effect;
-  if (old?.state === 'unknown') throw new Error('Unknown effect: inspect target; never replay automatically.');
-  if (!old && receipt?.state === 'verified') throw new Error('Verification requires an applied host receipt first.');
-  if (old && (old.actionId !== receipt?.actionId || old.state !== 'applied' || receipt?.state !== 'verified')) {
-    throw new Error('Cannot replace a host effect receipt.');
-  }
-  return validateBatch({ ...prior, rows: prior.rows.map((row, i) => i === index ? { ...row, effect: receipt } : row) });
-}
-
 // Only the host dispatch/evidence boundary may call this with an action receipt.
 export function reconcileBatchEffect(state, id, action) {
   const prior = validateBatch(state);

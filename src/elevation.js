@@ -64,7 +64,7 @@
 //     is locked (when a start is needed), and off Windows; such refusals and a
 //     declined UAC prompt come back as { error, not_executed: true, elevation }.
 //   elevatedSessionStatus(owner), closeElevatedSession(owner, reason)
-//   Safe changes (src/changes.js) use runElevated for change_* calls the
+//   Safe changes (src/change-runners.js) use runElevated for change_* calls the
 //   user approved as "Runs as Administrator" (see assessChangeTool there).
 import { createServer } from "node:net";
 import { spawn } from "node:child_process";
@@ -77,6 +77,7 @@ import { psReplyStatement, readReply } from "./powershell-reply.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { isScreenLocked } from "./screen-lock.js";
 import { recordDiagnostic } from "./diagnostics.js";
+import { windowsPowerShell, windowsSystemTool } from "./windows-system.js";
 import { readSavedConfig } from "./config.js";
 import { DEFAULT_ADMIN_IDLE_MINUTES, readSetting } from "./settings-registry.js";
 
@@ -87,8 +88,8 @@ const PID_POLL_MS = 250;
 const ERROR_CANCELLED = 1223;
 
 const systemRoot = () => process.env.SystemRoot || process.env.windir || "C:\\Windows";
-const CMD_PATH = () => `${systemRoot()}\\System32\\cmd.exe`;
-const POWERSHELL_PATH = () => `${systemRoot()}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+const CMD_PATH = () => windowsSystemTool("cmd.exe");
+const POWERSHELL_PATH = () => windowsPowerShell();
 
 const ELEVATED_LABEL = "Windows PowerShell 5.1, elevated (Administrator) session";
 const ELEVATED_REPLACED_NOTE = "The elevated session had ended since the previous command (Wingman did not end it), so this command ran in a new one, after Windows asked for UAC consent again: variables, location and imported modules from earlier commands are gone.";
@@ -103,7 +104,7 @@ let testOverrides = null;
 // helper by agent id.
 const statesByAgent = new Map();
 
-export class ElevationError extends Error {
+class ElevationError extends Error {
   constructor(code, message) {
     super(message);
     this.code = code;
@@ -123,7 +124,7 @@ const count = (outcome, extra = {}) => {
 
 // The helper's loader: runs elevated, connects to the control pipe, checks the
 // pipe server is Wingman, authenticates and runs the host script it receives.
-export function buildHelperLoader({ pipeName, token, serverPid }) {
+function buildHelperLoader({ pipeName, token, serverPid }) {
   return [
     "$ErrorActionPreference = 'Stop'",
     "$edithUtf8 = New-Object System.Text.UTF8Encoding $false",
@@ -146,7 +147,7 @@ export function buildHelperLoader({ pipeName, token, serverPid }) {
 // The cmd.exe argument string that starts the helper with its stdout and
 // stderr connected to Wingman's output pipes. Everything variable is hex or
 // base64, so nothing in it is special to cmd.
-export function buildHelperArguments({ pipeName, token, serverPid, outName, errName }) {
+function buildHelperArguments({ pipeName, token, serverPid, outName, errName }) {
   const command = `iex (${psEmbeddedText(buildHelperLoader({ pipeName, token, serverPid }))})`;
   const powershell = `"${POWERSHELL_PATH()}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ${command}`;
   return `/d /s /c "${powershell} <NUL 1>${PIPE_PREFIX}${outName} 2>${PIPE_PREFIX}${errName}"`;
@@ -295,7 +296,7 @@ function launchOptions() {
 }
 
 // A PowerShellSession launcher that starts the host elevated (see the top).
-export async function launchElevatedHost({ config, token, pipeName, signal }) {
+async function launchElevatedHost({ config, token, pipeName, signal }) {
   if (process.platform !== "win32") throw new ElevationError("unsupported", "Administrator sessions are only available on Windows.");
   if (await isScreenLocked()) {
     count("refused", { kind: "screen_locked" });
@@ -355,7 +356,7 @@ export async function launchElevatedHost({ config, token, pipeName, signal }) {
 
 // ---- per-chat state ---------------------------------------------------------------
 
-export function adminIdleTimeoutMs() {
+function adminIdleTimeoutMs() {
   if (testOverrides?.idleMs) return testOverrides.idleMs;
   let minutes = DEFAULT_ADMIN_IDLE_MINUTES;
   try { minutes = readSetting("ADMIN_IDLE_MINUTES", readSavedConfig()); } catch { /* default */ }

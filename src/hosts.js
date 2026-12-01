@@ -13,7 +13,7 @@ export const HOST_FACTS_DIR = join(CONFIG_DIR, "hosts");
 export const TRANSPORTS = ["winrm", "ssh"];
 export const HOST_OS = ["windows", "linux"];
 export const AUTH_MODES = ["default", "credential", "key"];
-export const MAX_HOSTS = 500;
+const MAX_HOSTS = 500;
 export const STALE_FACT_DAYS = 7;
 export const MAX_ENVIRONMENT_INDEX_CHARS = 4_000;
 const MAX_TAGS = 20;
@@ -221,7 +221,7 @@ export function removeFacts(name, root = HOST_FACTS_DIR) {
 const sameValue = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 // Per-fact differences between two plain fact maps ({ key: value }).
-export function diffFacts(previous = {}, current = {}, { ignore = new Set() } = {}) {
+function diffFacts(previous = {}, current = {}, { ignore = new Set() } = {}) {
   const changes = [];
   for (const key of new Set([...Object.keys(previous), ...Object.keys(current)])) {
     if (ignore.has(key)) continue;
@@ -230,7 +230,7 @@ export function diffFacts(previous = {}, current = {}, { ignore = new Set() } = 
   return changes;
 }
 
-export const factValues = (record) => Object.fromEntries(Object.entries(record?.facts ?? {}).map(([key, fact]) => [key, fact?.value]));
+const factValues = (record) => Object.fromEntries(Object.entries(record?.facts ?? {}).map(([key, fact]) => [key, fact?.value]));
 
 // Stores freshly observed facts with provenance and a bounded change history.
 // Returns { record, changes, path }.
@@ -274,7 +274,7 @@ export function addHostNote(name, { note, provenance = "inferred" } = {}, { now 
   return { record, path };
 }
 
-export function factsAgeDays(record, now = Date.now()) {
+function factsAgeDays(record, now = Date.now()) {
   const at = Date.parse(record?.observed_at ?? "");
   return Number.isFinite(at) ? (now - at) / 86_400_000 : null;
 }

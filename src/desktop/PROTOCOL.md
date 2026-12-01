@@ -401,7 +401,7 @@ runs a script: "Ask Wingman to run" only prefills the composer with a
 ### Recorded changes (`window.edith`)
 
 The Changes page: Wingman's recorded system changes in `~/.edith/changes`
-(see `src/changes.js`), read by `src/desktop/changes-data.js`, which the main
+(see `src/change-records.js`), read by `src/desktop/changes-data.js`, which the main
 process imports only where the Windows admin pack is available; elsewhere the
 page is absent and every method rejects. Ids match `^CHG-\d{8}-\d{3,}$`; the
 preload rejects anything else and the main process validates again. The page

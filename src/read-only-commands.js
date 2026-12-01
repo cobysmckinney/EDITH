@@ -59,7 +59,7 @@ export function readOnlyCommandProblem(command, suffix = "The command must be re
 
 // Verb-Noun command names in text (or a parsed command name) whose verb can
 // change state, lowercased and de-duplicated.
-export function mutatingVerbs(text) {
+function mutatingVerbs(text) {
   return [...new Set([...String(text ?? "").matchAll(MUTATING_VERB)].map((match) => match[0].toLowerCase())
     .filter((verb) => !READ_ONLY_VERBS.has(verb)))];
 }

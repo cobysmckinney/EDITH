@@ -38,13 +38,15 @@ export function pruneOutputFiles({ root = OUTPUT_DIR, now = new Date(), days = O
   }
 }
 
+// A time as text for a file name: 20261201T093000 (UTC).
+export const fileStamp = (date = new Date()) => date.toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
+
 // A new, unused base path (without extension) in today's output folder.
 function outputBase({ kind, root, now }) {
   pruneOutputFiles({ root, now });
   const directory = join(root, localDate(now));
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
-  return join(directory, `${stamp}-${safeKind(kind)}-${randomBytes(3).toString("hex")}`);
+  return join(directory, `${fileStamp(now)}-${safeKind(kind)}-${randomBytes(3).toString("hex")}`);
 }
 
 // Writes text and returns { path, bytes, truncated }. Text over 64 MB keeps

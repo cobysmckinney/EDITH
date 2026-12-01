@@ -49,12 +49,6 @@ export async function isScreenLocked() {
   return pending;
 }
 
-// Last known state without starting a check, for status displays.
-export function screenLockSnapshot() {
-  if (authoritative) return { locked: authoritative.locked, source: authoritative.source };
-  return { locked: cached?.locked ?? false, source: cached ? "detected" : "unknown" };
-}
-
 async function detectOnce() {
   let locked = false;
   try { locked = (await detector()) === true; }

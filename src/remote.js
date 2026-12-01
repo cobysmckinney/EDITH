@@ -19,7 +19,7 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
-import { parsePowerShell, formatParseErrors } from "./script-check.js";
+import { parsePowerShell, formatParseErrors, mergeFindings } from "./script-check.js";
 import { readOnlyCommandProblem, parsedReadOnlyProblem, bashReadOnlyProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
 import { encodePowerShellCommand, validateShellCommand } from "./shell.js";
 import { MAX_SHELL_TIMEOUT_MS, MAX_INTERNAL_TIMEOUT_MS } from "./constants.js";
@@ -28,42 +28,34 @@ import { credentialPath, credentialStamp } from "./credentials.js";
 import { runPowerShellJson } from "./powershell-json.js";
 import { psQuote, psEmbeddedText } from "./powershell-quote.js";
 import { recordDiagnostic } from "./diagnostics.js";
+import { mapLimit } from "./map-limit.js";
 import { chatPowerShellSession } from "./ps-session.js";
 
-export const DEFAULT_REMOTE_TIMEOUT_MS = 60_000;
-export const DEFAULT_PARALLEL = 8;
+const DEFAULT_REMOTE_TIMEOUT_MS = 60_000;
+const DEFAULT_PARALLEL = 8;
 export const MAX_PARALLEL = 32;
 export const FANOUT_ASK_THRESHOLD = 10;
-export const OPEN_TIMEOUT_MS = 15_000;
+const OPEN_TIMEOUT_MS = 15_000;
 const MAX_HOST_OUTPUT_CHARS = 2_000_000;
 const RESULT_TABLE_BUDGET = 36_000;
 
 // ---------------------------------------------------------------------------
 // Arguments
 
-export function normalizeRemoteTimeout(value) {
+function normalizeRemoteTimeout(value) {
   if (value === undefined || value === null) return DEFAULT_REMOTE_TIMEOUT_MS;
   if (!Number.isFinite(value) || value <= 0) throw new Error("timeout_ms must be a positive number of milliseconds.");
   return Math.min(Math.round(value), MAX_SHELL_TIMEOUT_MS);
 }
 
-export function normalizeParallel(value) {
+function normalizeParallel(value) {
   if (value === undefined || value === null) return DEFAULT_PARALLEL;
   if (!Number.isInteger(value) || value < 1 || value > MAX_PARALLEL) throw new Error(`parallel must be an integer 1-${MAX_PARALLEL}.`);
   return value;
 }
 
-export function remoteShell(host) {
+function remoteShell(host) {
   return host.transport === "ssh" && host.os === "linux" ? "bash" : "powershell";
-}
-
-function mergeFindings(target, findings) {
-  const seen = new Set(target.map((finding) => `${finding.category}\0${finding.label}`));
-  for (const finding of findings ?? []) {
-    const key = `${finding.category}\0${finding.label}`;
-    if (!seen.has(key)) { seen.add(key); target.push(finding); }
-  }
-  return target;
 }
 
 const names = (hosts) => hosts.map((host) => host.name).join(", ");
@@ -133,7 +125,7 @@ export async function assessRemoteCommand(args = {}, { headless = false, signal,
 // Runs on the remote host: the command's output as text, exit code and
 // whether errors were written. ErrorActionPreference Continue keeps the
 // output of a command that writes non-terminating errors.
-export const REMOTE_COMMAND_BLOCK = String.raw`
+const REMOTE_COMMAND_BLOCK = String.raw`
 param($__edithCommand, $__edithData)
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
@@ -155,7 +147,7 @@ if ($LASTEXITCODE) { $__code = [int]$LASTEXITCODE } elseif ($__fatal) { $__code 
 
 // The script run in the chat's PowerShell session. `spec` carries no
 // secrets: credential files are referenced by path.
-export function buildWinRmScript(spec) {
+function buildWinRmScript(spec) {
   return String.raw`
 $__spec = ${psEmbeddedText(JSON.stringify(spec))} | ConvertFrom-Json
 $__utf8 = New-Object System.Text.UTF8Encoding $false
@@ -389,7 +381,7 @@ export function sshArguments(host, command, { connectTimeoutSeconds = 10 } = {})
   ];
 }
 
-export const SSH_EXECUTABLE = "ssh";
+const SSH_EXECUTABLE = "ssh";
 
 // Runs one command over ssh. Resolves { host, exit_code, output, error?,
 // timed_out?, cancelled?, duration_ms }.
@@ -455,20 +447,6 @@ export function prefixLines(onOutput, prefix) {
     }
     onOutput(out);
   };
-}
-
-// Runs `task` for each item with at most `limit` running at once.
-export async function mapLimit(items, limit, task) {
-  const results = new Array(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await task(items[index], index);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
 }
 
 // Enforces the per-host timeout around any SSH transport (including
@@ -595,7 +573,7 @@ const SKIPPED_LINE = "EDITH-SKIPPED:";
 // process), then prints the files whose names start with `collect` as
 // EDITH-FILE:<name>:<base64> lines (bounded) and removes the folder. Nothing
 // from the data is ever turned into code here; main.ps1 is Wingman-generated.
-export const REMOTE_CHILD_COMMAND = String.raw`
+const REMOTE_CHILD_COMMAND = String.raw`
 param($__edithData)
 $ErrorActionPreference = 'Stop'
 $__d = $__edithData | ConvertFrom-Json
@@ -627,7 +605,7 @@ try {
 
 // Splits a child run's output into the program output and the collected
 // files ({ name: Buffer }) and skipped (over budget) file names.
-export function parseChildOutput(text) {
+function parseChildOutput(text) {
   const files = {};
   const skipped = [];
   const lines = [];
@@ -745,7 +723,7 @@ export function remoteTargets(hostArgument) {
 // ---------------------------------------------------------------------------
 // host_test
 
-export function tcpProbe(address, port, { timeoutMs = 5_000 } = {}) {
+function tcpProbe(address, port, { timeoutMs = 5_000 } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
     const socket = createConnection({ host: address, port });
