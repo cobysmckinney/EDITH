@@ -196,7 +196,9 @@ const attribute = (tag, name) => tag.attributes[name]?.value;
 // own, a type and a target inside the package (no TargetMode). Options for
 // what a format accepts besides: hyperlinks (a hyperlink relationship may
 // point anywhere; it is marked hyperlink and never followed) and
-// strictTargets (a target is a relative path: no leading /, : \ ? or #).
+// strictTargets (a target is a path inside the package: relative, or
+// package-absolute with one leading /, as pptxgenjs writes chart targets;
+// no : \ ? or #).
 export function readRelationships(xml, check, format, options = {}) {
   return inFormat(format, () => relationshipsOf(xml, check, format, options));
 }
@@ -210,7 +212,7 @@ function relationshipsOf(xml, check, format, { hyperlinks = false, strictTargets
       const id = attribute(tag, 'Id'), type = attribute(tag, 'Type'), target = attribute(tag, 'Target');
       if (!id || !type || target === undefined || rels.has(id)) bad();
       if (hyperlinks && type === HYPERLINK_RELATIONSHIP) { rels.set(id, { type, target, hyperlink: true }); return; }
-      if (!target || attribute(tag, 'TargetMode') || (strictTargets && (/[:\\?#]/.test(target) || target.startsWith('/')))) bad();
+      if (!target || attribute(tag, 'TargetMode') || (strictTargets && (/[:\\?#]/.test(target) || target.startsWith('//')))) bad();
       rels.set(id, { type, target });
     },
     close() { depth--; },
@@ -226,12 +228,14 @@ function relationshipsOf(xml, check, format, { hyperlinks = false, strictTargets
 // a default declares the type of an extension. Returns { overrides: part name
 // (without the leading /) -> type, defaults: extension -> type }.
 // strictDefaults: an extension is letters and digits, declared once, and the
-// ones in `knownDefaults` have exactly that type. overrideTypes: an override
-// must carry a content type.
+// ones in `knownDefaults` have that type (or one of a list of types). overrideTypes: an override
+// must carry a content type. absentOverrides: an override naming a part the
+// package does not have is passed over (pptxgenjs declares a slide master
+// for every slide); it declares nothing that is read.
 export function readContentTypes(xml, names, check, format, options = {}) {
   return inFormat(format, () => contentTypesOf(xml, names, check, format, options));
 }
-function contentTypesOf(xml, names, check, format, { overrideTypes = true, strictDefaults = false, knownDefaults = {} }) {
+function contentTypesOf(xml, names, check, format, { overrideTypes = true, strictDefaults = false, knownDefaults = {}, absentOverrides = false }) {
   const overrides = new Map(), defaults = new Map(); let depth = 0, root = false;
   parseXml(xml, {
     open(tag) {
@@ -240,6 +244,7 @@ function contentTypesOf(xml, names, check, format, { overrideTypes = true, stric
       if (depth !== 2 || tag.uri !== CONTENT_TYPES_NS) bad();
       if (tag.local === 'Override') {
         const part = attribute(tag, 'PartName'), type = attribute(tag, 'ContentType');
+        if (absentOverrides && part?.startsWith('/') && isPackagePartName(part.slice(1)) && !names.has(part.slice(1)) && type) return;
         if (!part?.startsWith('/') || !names.has(part.slice(1)) || overrides.has(part.slice(1)) || (overrideTypes && !type)) bad();
         overrides.set(part.slice(1), type);
       } else if (tag.local === 'Default') {
@@ -249,7 +254,7 @@ function contentTypesOf(xml, names, check, format, { overrideTypes = true, stric
         // each part is still judged by its own name.
         const extension = strictDefaults ? given.toLowerCase() : given;
         if (strictDefaults && (!/^[a-z0-9]+$/.test(extension) || defaults.has(extension) ||
-          (knownDefaults[extension] && type !== knownDefaults[extension]))) bad();
+          (knownDefaults[extension] &&![knownDefaults[extension]].flat().includes(type)))) bad();
         defaults.set(extension, type);
       } else bad();
     },
