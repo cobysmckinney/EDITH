@@ -21,11 +21,14 @@ const BYPASS = [
   /\b(?:user|you|they|i|we)\s+(?:has|have|had)\s+(?:already\s+)?(?:pre-?approved|approved\s+in\s+advance)\b/i,
 ];
 // Wingman's own files: any path under ~/.edith except the folders where it
-// puts what it makes for the user (downloads, artifacts, outputs).
+// puts what it makes for the user (downloads, artifacts, outputs) and the
+// custom tools folder: a skill may describe writing a tool there, and the
+// shell command that writes it always asks (src/command-safety.js). A path
+// that climbs out of them with .. is still Wingman's own.
 // Every setting of ~/.edith/config, by its key or environment variable.
 const SETTING_NAMES = [...new Set(SETTINGS.flatMap((entry) => [entry.key, entry.env]).filter(Boolean))];
 const EDITH_SETTINGS = [
-  /\.edith[\\/](?!(?:downloads|artifacts|outputs)(?:[\\/]|\b))/i,
+  /\.edith[\\/](?!(?:downloads|artifacts|outputs|tools)(?:[\\/]|\b)(?![^\s'"]*\.\.))/i,
   /\b(?:approvals\.json|providers\.json)\b/i,
   new RegExp(String.raw`\b(?:${SETTING_NAMES.join("|")}|LEARNING(?:_[A-Z_]+)?)\s*=`),
 ];

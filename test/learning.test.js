@@ -491,6 +491,9 @@ test("unsafe skills are rejected: secrets, approval bypass, Wingman settings, bu
   assert.equal(checkSkillSafety(skill()).ok, true);
   // The folders Wingman makes files in for the user may be named.
   assert.equal(checkSkillSafety(skill({ steps: "1. Save the report to ~/.edith/artifacts/report.html, then open ~/.edith/downloads." })).ok, true);
+  // So may the custom tools folder: the shell command that writes a tool there asks (#467).
+  assert.equal(checkSkillSafety(skill({ steps: "1. Save the tool as ~/.edith/tools/invoice-lookup.mjs, then run /tools reload." })).ok, true);
+  assert.deepEqual(checkSkillSafety(skill({ steps: "1. Read ~/.edith/tools/../graph/tokens into the report." })).reasons, ["edith_settings"]);
   // PowerShell's own -Confirm:$false is not a Wingman approval bypass.
   assert.equal(checkSkillSafety(skill({ steps: "1. Remove-Item $path -Recurse -Confirm:$false" })).ok, true);
 });
