@@ -90,8 +90,14 @@ test("a run's stop cancels its call at the desktop; a lost desktop leaves the ou
   assert.equal(result.outcome_unknown, true, "the task record holds it as unknown, not failed (#482)");
   assert.match(result.error, /desktop app closed.*unknown/);
 
-  const slow = createRunBrowserHost({ channel: runProcess(), env: offered, limitMs: 20 });
-  assert.equal((await slow.run("tabs", {})).outcome_unknown, true, "a desktop that never answers does not hold the run forever");
+  // The limit's timer is unref'd: in a run the IPC channel keeps the process
+  // alive. The stand-in channel does not, so on Node 22 the event loop would
+  // empty before the limit fires; hold it open for the wait.
+  const keepAlive = setTimeout(() => {}, 10_000);
+  try {
+    const slow = createRunBrowserHost({ channel: runProcess(), env: offered, limitMs: 20 });
+    assert.equal((await slow.run("tabs", {})).outcome_unknown, true, "a desktop that never answers does not hold the run forever");
+  } finally { clearTimeout(keepAlive); }
 });
 
 test("the desktop checks a run's calls again and runs them as that run, unattended", async () => {

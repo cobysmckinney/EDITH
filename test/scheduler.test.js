@@ -91,7 +91,9 @@ test('a stored schedule that no longer parses pauses its job with the reason', a
   assert.match(broken.last_error, /schedule can no longer be read/);
   // Nothing is due any more, and a change that keeps every job writes nothing.
   const before = fs.statSync(SCHEDULE_PATH).mtimeMs;
-  const old = new Date(Date.now() - 3_600_000);
+  // Whole seconds: utimes takes seconds as a float, so a millisecond part
+  // can come back from the file system a nanosecond short (1…460.999).
+  const old = new Date(Math.floor(Date.now() / 1000) * 1000 - 3_600_000);
   fs.utimesSync(SCHEDULE_PATH, old, old);
   schedule.updateJobs((jobs) => jobs.map((entry) => entry));
   assert.equal(fs.statSync(SCHEDULE_PATH).mtimeMs, old.getTime());

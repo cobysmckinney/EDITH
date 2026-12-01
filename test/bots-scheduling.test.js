@@ -440,7 +440,9 @@ test("without the Node.js the launcher started, the switch explains instead of w
 
 test("Linux and macOS: an autostart entry and a LaunchAgent that run the launcher", async () => {
   const root = "/opt/edith $HOME";
-  const linux = autostart.createSignInStart({ platform: "linux", node: "/usr/bin/node", root, home });
+  // GitHub's runners set XDG_CONFIG_HOME to the real ~/.config, so the
+  // environment is passed in: without it the entry belongs in <home>/.config.
+  const linux = autostart.createSignInStart({ platform: "linux", node: "/usr/bin/node", root, home, env: {} });
   await linux.enable();
   const desktop = readFileSync(join(home, ".config", "autostart", "edith-scheduler.desktop"), "utf8");
   assert.match(desktop, /^Exec="\/usr\/bin\/node" "\/opt\/edith \\\$HOME\/src\/main\.js" "scheduler" "--sign-in"$/m);
@@ -448,6 +450,11 @@ test("Linux and macOS: an autostart entry and a LaunchAgent that run the launche
   assert.equal((await linux.status()).current, true);
   await linux.disable();
   assert.equal(existsSync(join(home, ".config", "autostart", "edith-scheduler.desktop")), false);
+  const xdg = autostart.createSignInStart({ platform: "linux", node: "/usr/bin/node", root, home, env: { XDG_CONFIG_HOME: join(home, "xdg") } });
+  await xdg.enable();
+  assert.equal(existsSync(join(home, "xdg", "autostart", "edith-scheduler.desktop")), true);
+  await xdg.disable();
+  assert.equal(existsSync(join(home, "xdg", "autostart", "edith-scheduler.desktop")), false);
 
   const mac = autostart.createSignInStart({ platform: "darwin", node: "/usr/local/bin/node", root: "/Users/a&b/Wingman", home });
   await mac.enable();
