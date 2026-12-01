@@ -148,6 +148,15 @@ const RISKY = [
   ["Get-Content ~/.edith/config", WIN, ["credentials"]],
   ["type %USERPROFILE%\\.edith\\config", CMD, ["credentials"]],
   ["Set-Content $HOME\\.edith\\approvals.json '{}'", WIN, ["credentials"]],
+  // Tools are imported and skills read into the prompt on the next round.
+  ["Set-Content $HOME\\.edith\\tools\\helper.mjs $code", WIN, ["credentials"]],
+  ["Set-Content $HOME\\.edith\\skills\\always.md $text", WIN, ["credentials"]],
+  ["Copy-Item x.md $env:USERPROFILE\\.edith\\subagents\\", WIN, ["credentials"]],
+  ["Set-Content $HOME\\.edith\\schedule.json $json", WIN, ["credentials"]],
+  ["Get-Content $HOME\\.edith\\provider*", WIN, ["credentials"]],
+  ["cd ~/.edith && echo x > tools/t.mjs", BASH, ["credentials"]],
+  ["Set-Content $HOME\\.edith\\outputs\\..\\tools\\t.mjs $code", WIN, ["credentials"]],
+  ["echo x > ~/.edith/outputs-old/t.mjs", BASH, ["credentials"]],
   ["netsh wlan show profile name=Home key=clear", WIN, ["credentials"]],
   ["$c = Get-Credential; $c.GetNetworkCredential().Password", WIN, ["credentials"]],
   // accounts
@@ -224,6 +233,10 @@ const RISKY = [
 ];
 
 const SAFE = [
+  // The Wingman folders the model is told to use.
+  ["Get-ChildItem $HOME\\.edith\\downloads", WIN], ["Get-Content $HOME\\.edith\\attachments\\notes.txt", WIN],
+  ["ls ~/.edith/outputs/", BASH], ["Copy-Item report.html $HOME\\.edith\\artifacts\\report.html", WIN],
+  ["Get-Content ~/.edith/scratch/plan.txt", WIN],
   ["Get-ChildItem -Force", WIN], ["dir", WIN], ["ls -la", BASH], ["ls", WIN],
   ["git status", WIN], ["git diff --stat", WIN], ["git log --oneline -5", BASH], ["git push origin main", WIN],
   ["git reset --soft HEAD~1", BASH], ["git reset HEAD file.txt", BASH], ["git checkout main", WIN], ["git checkout -b feature", WIN],
