@@ -57,7 +57,7 @@ function ForegroundSwitch({ foreground, onForeground }) {
 }
 
 // The last part of a folder path ("C:" for a drive root).
-export function folderName(path) {
+function folderName(path) {
   const parts = String(path ?? '').split(/[\\/]+/).filter(Boolean);
   return parts.at(-1) ?? String(path ?? '');
 }

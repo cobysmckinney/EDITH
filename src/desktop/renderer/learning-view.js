@@ -1,5 +1,6 @@
 // Pure view helpers for learned skills on the Skills page (tested in Node).
 import { filterByWords } from './search-view.js';
+import { plural } from './text-format.js';
 
 export const LEARNING_MODE_LABELS = {
   auto: 'Learn automatically (you can undo)',
@@ -34,9 +35,14 @@ export function diffLines(diff) {
 // What a suggestion's details show: the diff against the current skill when
 // there is one, otherwise the whole proposed text.
 export function suggestionChanges(item) {
-  const lines = diffLines(item?.diff);
-  if (!lines.length) return { text: item?.preview ?? '', isDiff: false, added: 0, removed: 0 };
-  return { text: item.diff, isDiff: true, added: lines.filter(line => line.kind === 'added').length, removed: lines.filter(line => line.kind === 'removed').length };
+  if (!diffLines(item?.diff).length) return { text: item?.preview ?? '', isDiff: false, added: 0, removed: 0 };
+  return { text: item.diff, isDiff: true, ...diffCounts(item.diff) };
+}
+
+// How many lines a diff adds and removes.
+export function diffCounts(diff) {
+  const lines = diffLines(diff);
+  return { added: lines.filter(line => line.kind === 'added').length, removed: lines.filter(line => line.kind === 'removed').length };
 }
 
 // The reason main refused an edit, without the IPC wrapper around it
@@ -52,7 +58,6 @@ export function skillSourceText(skill) {
   return source ? `Learned from ${source}` : '';
 }
 
-const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
 // "Used 4 times · 3 worked · 1 failed · last used May 2".
 export function skillStatsText(skill, locale = undefined) {

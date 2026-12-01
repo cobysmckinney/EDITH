@@ -42,8 +42,8 @@ function BriefRow({ icon, title, detail, onClick, upcoming }) {
 // into each capability.
 export function Welcome({ overview, onStart, onNavigate, onAttach, onOpenRun }) {
   const now = new Date();
-  // Next up: a task or a bot (older main processes only send nextJob).
-  const next = overview?.next ?? overview?.nextJob;
+  // Next up: a task or a bot.
+  const next = overview?.next;
   return <section id="welcome" className="welcome">
     <p className="welcome-date">{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p>
     <h1>{greeting(now.getHours())}</h1>

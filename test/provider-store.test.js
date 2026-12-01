@@ -72,7 +72,7 @@ test("replies recorded by several processes at once are all in the ledger, with 
       // Replies arrive apart, however briefly: the processes take turns.
       await new Promise((resolve) => setTimeout(resolve, 1));
     }`);
-  const totals = usage.ledgerTotals(1, { path: LEDGER_PATH, now: new Date("2026-05-01T12:00:00Z") });
+  const totals = usage.usageReport("7d", { path: LEDGER_PATH, now: new Date("2026-05-01T12:00:00Z") }).totals;
   assert.equal(totals.requests, processes * each);
   assert.equal(totals.input, processes * each * reply.input);
   const report = usage.usageReport("24h", { path: LEDGER_PATH, now: new Date("2026-05-01T12:00:00Z") });
@@ -99,10 +99,10 @@ test("a ledger write retries a busy rename, and one that keeps failing breaks no
   let failures = 2;
   withRename((real, ...args) => { if (failures-- > 0) throw busy("EBUSY"); return real(...args); },
     () => { usage.recordLedger(reply, 0, { path: LEDGER_PATH }); usage.flushLedger(LEDGER_PATH); });
-  assert.equal(usage.ledgerTotals(1, { path: LEDGER_PATH }).requests, 1);
+  assert.equal(usage.usageReport("7d", { path: LEDGER_PATH }).totals.requests, 1);
   // Replies are written in batches; flushing inside makes the write happen while rename fails.
   withRename(() => { throw busy("EPERM"); }, () => { usage.recordLedger(reply, 0, { path: LEDGER_PATH }); usage.flushLedger(LEDGER_PATH); });
-  assert.equal(usage.ledgerTotals(1, { path: LEDGER_PATH }).requests, 1);
+  assert.equal(usage.usageReport("7d", { path: LEDGER_PATH }).totals.requests, 1);
   assert.deepEqual(leftovers(), []);
 });
 
@@ -143,7 +143,7 @@ test("the store lock is released after a failure, taken over from a process that
     // The ledger is written anyway: accounting is never dropped for a lock.
     writeFileSync(`${LEDGER_PATH}.lock`, JSON.stringify({ pid: holder.pid, started: Date.now(), token: "held" }));
     usage.recordLedger(reply, 0, { path: LEDGER_PATH });
-    assert.equal(usage.ledgerTotals(1, { path: LEDGER_PATH }).requests, 1);
+    assert.equal(usage.usageReport("7d", { path: LEDGER_PATH }).totals.requests, 1);
   } finally {
     holder.kill();
     await new Promise((resolve) => holder.once("close", resolve));

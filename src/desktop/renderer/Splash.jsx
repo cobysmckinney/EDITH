@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BRAND } from './brand.js';
 import { LogoMark } from './Logo.jsx';
+import { readStoredText, writeStoredText } from './stored-flag.js';
 
 // Storage keys keep the name from before the rename to Wingman, so a copy
 // that played this release's intro does not play it again.
@@ -17,20 +18,16 @@ const BRIEF_MS = 400;
 const MAX_MS = 4500;
 const EXIT_MS = 450;
 
-function introPlayed(version) {
-  try { return Boolean(version) && localStorage.getItem(INTRO_KEY) === version; } catch { return false; }
-}
-
-function recordIntro(version) {
-  try { localStorage.setItem(INTRO_KEY, version); } catch { /* storage unavailable: it plays in full again */ }
-}
+const introPlayed = version => Boolean(version) && readStoredText(INTRO_KEY) === version;
+// Storage unavailable: it plays in full again.
+const recordIntro = version => writeStoredText(INTRO_KEY, version);
 
 // Plays once per window: a renderer reload (crash recovery) skips it.
+// Storage unavailable: play it.
 function firstLaunch() {
-  try {
-    if (sessionStorage.getItem(SHOWN_KEY)) return false;
-    sessionStorage.setItem(SHOWN_KEY, '1');
-  } catch { /* storage unavailable: play it */ }
+  const storage = globalThis.sessionStorage;
+  if (readStoredText(SHOWN_KEY, null, storage)) return false;
+  writeStoredText(SHOWN_KEY, '1', storage);
   return true;
 }
 

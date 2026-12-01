@@ -100,8 +100,8 @@ async function inTerminal(task) {
   await agent.start();
   await agent.submit("Do the task.");
   await agent.quit();
-  // The summary line: "  <outcome> · 0s · 1 actions".
-  const lines = stripVTControlCharacters(output).split(/\r?\n/).filter((line) => / · \d+(?:\.\d+)?s · \d+ actions/.test(line));
+  // The summary line: "  <outcome> · 0s · 1 action".
+  const lines = stripVTControlCharacters(output).split(/\r?\n/).filter((line) => / · \d+(?:\.\d+)?s · \d+ actions?\b/.test(line));
   assert.ok(lines.length, `the terminal printed a summary line:\n${output}`);
   return lines.at(-1).trim().split(" · ")[0];
 }

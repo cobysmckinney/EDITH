@@ -18,7 +18,7 @@ import { CONFIG_DIR } from "./constants.js";
 import { processAlive, PROCESS_STARTED_AT, heartbeatStopped, touchLock } from "./process-owner.js";
 
 export const DAEMON_LOCK_PATH = join(CONFIG_DIR, "scheduler-daemon.lock");
-export const SIGN_IN_STATE_PATH = join(CONFIG_DIR, "scheduler-sign-in.json");
+const SIGN_IN_STATE_PATH = join(CONFIG_DIR, "scheduler-sign-in.json");
 // How often the background scheduler touches its claim (beatDaemon). A claim
 // whose touches stopped is a dead holder's, even if its PID was reused.
 export const DAEMON_BEAT_MS = 30_000;

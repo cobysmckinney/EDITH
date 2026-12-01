@@ -2,9 +2,9 @@ import React, { memo, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { useLoader, formatTokens, whenLabel, CopyButton, SettingsLink } from './ui.jsx';
 import { cachedPercent, clockLabel, contextSegments, entryParts, formatCost, logView } from './activity-view.js';
+import { plural } from './text-format.js';
 
 const api = window.edith;
-const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
 // How full the next request is against the model's context window, and
 // what fills it. Numbers only; the main process never sends content here.

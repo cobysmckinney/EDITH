@@ -132,5 +132,5 @@ export function installSideQuestion(ctx) {
     return undefined;
   }
 
-  Object.assign(ctx, { btwCommand, cancelSideQuestion });
+  return { btwCommand, cancelSideQuestion };
 }

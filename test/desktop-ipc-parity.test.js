@@ -9,6 +9,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import vm from "node:vm";
 import { createDemoBackend } from "../site/demo/backend.js";
 import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN } from "../src/desktop/ids.js";
+import { ARTIFACT_ID } from "../src/artifacts/store.js";
 
 const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const preloadSource = source("src/desktop/preload.cjs");
@@ -123,6 +124,20 @@ test("the renderer calls only what the bridge has, and the demo stands in for no
   assert.deepEqual([...demo.methods].filter((path) => !bridge.methods.has(path)).sort(), [], "demo stand-ins for methods the bridge does not have");
 });
 
+// Bridge methods the renderer does not call by name, and why they stay.
+const NOT_CALLED_BY_NAME = new Map([
+  ...["open", "reveal"].map((name) => [`artifacts.${name}`, "ArtifactPanel.jsx: api.artifacts[name]"]),
+  ...["back", "forward", "reload", "stop"].map((name) => [`browser.${name}`, "BrowserPanel.jsx: api.browser[name]"]),
+  ...["cancel", "download", "remove"].map((name) => [`dictation.${name}`, "Dictation.jsx: api.dictation[action]"]),
+]);
+
+test("the renderer calls every bridge method, apart from a listed few (#561)", () => {
+  const calls = rendererCalls();
+  const unused = [...paths(exposedBridge()).methods].filter((path) => !calls.has(path) && !NOT_CALLED_BY_NAME.has(path)).sort();
+  assert.deepEqual(unused, [], "on window.edith but never called: remove them (main's handler, PROTOCOL.md, the demo) or list them here");
+  for (const path of NOT_CALLED_BY_NAME.keys()) assert.ok(!calls.has(path), `${path} is called now: take it off the list`);
+});
+
 test("every method the renderer calls is in the demo, or refused there by its read-only fallback", async () => {
   const { api } = createDemoBackend(minimalRecording);
   const bridge = paths(exposedBridge());
@@ -145,6 +160,7 @@ test("the preload's id patterns are the canonical ones", () => {
   const literal = (name) => preloadSource.match(new RegExp(`^const ${name} = /(.+)/;$`, "m"))?.[1];
   assert.equal(literal("CHAT_ID"), CHAT_ID_PATTERN.source);
   assert.equal(literal("BOT_ID"), BOT_ID_PATTERN.source);
+  assert.equal(literal("ARTIFACT_ID"), ARTIFACT_ID.source);
   // The preload passes session ids on as they are; main checks them.
   assert.doesNotMatch(preloadSource, /A-Za-z0-9_-\]\{1,96\}/);
 });

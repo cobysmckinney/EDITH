@@ -568,13 +568,15 @@ test("focus comes back after a prompt is answered, a rename ends, Escape closes 
   // A rename ended by Enter or Escape gives focus back to the row; one ended
   // by a click elsewhere leaves it there. It ends once (the blur that follows
   // removing the field does not rename again).
+  // One field serves both lists (ui.jsx, #561).
+  const field = componentBody(await rendererSource("ui.jsx"), "RenameField");
+  assert.match(field, /onBlur=\{\(\) => finish\(true, false\)\}/);
+  assert.match(field, /finish\(true, true\)/);
+  assert.match(field, /finish\(false, true\)/);
+  assert.match(field, /if \(done\.current\) return;/);
   for (const [file, row] of [["Sidebar.jsx", "ChatItem"], ["HistoryPage.jsx", "SessionRow"]]) {
     const source = await rendererSource(file);
-    const field = componentBody(source, "RenameField");
-    assert.match(field, /onBlur=\{\(\) => finish\(true, false\)\}/, file);
-    assert.match(field, /finish\(true, true\)/, file);
-    assert.match(field, /finish\(false, true\)/, file);
-    assert.match(field, /if \(done\.current\) return;/, file);
+    assert.doesNotMatch(source, /function RenameField/, file);
     const body = componentBody(source, row);
     assert.match(body, /const focusOpen = useFocusAfterRender\(openRef\);/, row);
     assert.match(body, /onDone=\{\(value, byKey\) => \{ setRenaming\(false\); if \(byKey\) focusOpen\(\);/, row);

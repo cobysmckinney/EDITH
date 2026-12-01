@@ -13,7 +13,7 @@ const TIMELINE_LIMIT = 40;
 // is known to have is recorded; anything else is "other".
 const KNOWN_OPERATIONS = new Map([["computer", new Set(CUA_OPERATIONS)], ["browser", new Set(BROWSER_OPERATIONS)]]);
 
-export function toolAction(tool) {
+function toolAction(tool) {
   const operation = tool?.args?.operation;
   if (operation === undefined) return undefined;
   return KNOWN_OPERATIONS.get(tool.name)?.has(operation) ? operation : "other";

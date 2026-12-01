@@ -9,11 +9,13 @@
 // the document in the approval. Before anything is written, the document is
 // read back with the strict readers extract_document uses; a file they would
 // refuse or read differently is never saved.
-import { lstatSync, statSync, realpathSync, readFileSync, existsSync } from "node:fs";
+import { lstatSync, readFileSync, existsSync } from "node:fs";
 import { dirname, extname } from "node:path";
 import { resolveAbsPath, describeProtection } from "../paths.js";
 import { atomicWriteFile, fileRevision } from "../file-writes.js";
+import { replaceableFile, writeFailureMessage } from "../file-destination.js";
 import { parseDocx } from "../docx-extraction.js";
+import { MAX_ITEMS, MAX_ITEM_CHARS } from "../ooxml-package.js";
 import { parseXlsx } from "../xlsx-extraction.js";
 import { buildDocx, expectedTexts } from "../documents/docx-writer.js";
 import { buildXlsx, normalizeSheets, expectedCells } from "../documents/xlsx-writer.js";
@@ -26,8 +28,8 @@ const FORMATS = { ".docx": "docx", ".xlsx": "xlsx" };
 const FORMAT_NAMES = { docx: "a Word document", xlsx: "an Excel workbook" };
 const MAX_MARKDOWN_CHARS = 1_000_000;
 // The DOCX reader's limits: paragraphs with text, and characters in one.
-const MAX_PARAGRAPHS = 10_000;
-const MAX_PARAGRAPH_CHARS = 8_000;
+const MAX_PARAGRAPHS = MAX_ITEMS;
+const MAX_PARAGRAPH_CHARS = MAX_ITEM_CHARS;
 const READ_BACK_MS = 10_000;
 const MAX_OUTLINE_HEADINGS = 30;
 const MAX_PREVIEW_CELLS = 8;
@@ -115,16 +117,8 @@ function existingTarget(path, format, overwrite) {
     return null;
   }
   if (!overwrite) throw new Error(`${path} already exists. Pass overwrite: true only if the user asked to replace it; otherwise choose another name.`);
-  // Replace the file a link points to, never the link, as edit_file does.
-  const writePath = realpathSync(path);
-  const protection = describeProtection(writePath);
-  if (protection) throw new Error(protection);
-  if (FORMATS[extname(writePath).toLowerCase()] !== format) throw new Error(`${path} leads to ${writePath}, which is not a .${format} file; nothing was replaced.`);
-  const stats = statSync(writePath);
-  if (!stats.isFile()) throw new Error("The destination is not a regular file.");
-  if (stats.nlink > 1) throw new Error("Refusing to replace a file with several hard links. Manage its links outside Wingman first.");
-  return { writePath, previous: { mode: stats.mode, uid: stats.uid, gid: stats.gid, ino: stats.ino, dev: stats.dev,
-    revision: fileRevision(readFileSync(writePath)) } };
+  return replaceableFile(path, { protectionOf: describeProtection, isKind: (writePath) => FORMATS[extname(writePath).toLowerCase()] === format,
+    extension: `.${format}`, refuse: (message) => { throw new Error(message); } });
 }
 
 // Everything about a call except writing it. Throws with a message for the model.
@@ -168,11 +162,8 @@ function approvalDetail(args = {}) {
 }
 
 function writeFailure(error, path, replacing) {
-  if (error.code === "EEXIST") return `${path} appeared while the document was being saved; nothing was written.`;
-  if (replacing && (error.code === "EBUSY" || error.code === "EPERM" || error.code === "EACCES")) {
-    return `Could not replace ${path}: it may be open in Word or Excel. Ask the user to close it, then try again.`;
-  }
-  return error.message;
+  return writeFailureMessage(error, { path, replacing,
+    busy: `Could not replace ${path}: it may be open in Word or Excel. Ask the user to close it, then try again.` });
 }
 
 function writeDocument(args = {}, context = {}) {

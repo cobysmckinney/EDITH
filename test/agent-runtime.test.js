@@ -21,7 +21,8 @@ const symlinkSkip = (() => {
 process.env.HOME = home; process.env.USERPROFILE = home;
 process.chdir(workspace);
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
-const { CONFIG_PATH, CONFIG_DIR, AGENTS_PATH, SKILLS_DIR } = await import("../src/constants.js");
+const { CONFIG_PATH, CONFIG_DIR, AGENTS_FILENAME, SKILLS_DIR } = await import("../src/constants.js");
+const AGENTS_PATH = join(process.cwd(), AGENTS_FILENAME);
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { visibleToolDefinitions } = await import("../src/toolsets.js");
 const { createAgent, interactiveSetup } = await import("../src/agent.js");

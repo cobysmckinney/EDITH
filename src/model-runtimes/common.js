@@ -43,3 +43,14 @@ export function runtimeInput(messages) {
     text: JSON.stringify(history), images,
   };
 }
+
+// Settles like `promise`, or rejects with the signal's reason if it aborts first.
+export function orAborted(promise, signal) {
+  if (!signal) return promise;
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { promise.catch(() => {}); return reject(signal.reason); }
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}

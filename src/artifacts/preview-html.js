@@ -4,6 +4,8 @@
 // Every value from a file is escaped as text, or checked (colors, numbers)
 // before it reaches a style.
 import { formatGeneral } from "./number-formats.js";
+import { luminance } from "./office-colors.js";
+import { columnLetters } from "../cell-reference.js";
 
 export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'";
 
@@ -11,20 +13,8 @@ export function escapeHtml(value) {
   return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&#39;");
 }
 
-// Column 28 is "AB".
-function columnLetters(column) {
-  let letters = "";
-  for (let rest = column; rest > 0; rest = Math.floor((rest - 1) / 26)) letters = String.fromCharCode(65 + ((rest - 1) % 26)) + letters;
-  return letters;
-}
-
 const hex = (value) => (typeof value === "string" && /^[0-9a-fA-F]{6}$/.test(value) ? `#${value}` : null);
 const number = (value, digits = 3) => (Number.isFinite(value) ? Number(value.toFixed(digits)) : 0);
-// Relative luminance of an RRGGBB color: 0 is black, 1 is white.
-function luminance(color) {
-  const channel = (at) => { const value = parseInt(color.slice(at, at + 2), 16) / 255; return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4; };
-  return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
-}
 // A font family from a file, as a safe quoted name (or nothing).
 const fontName = (value) => (typeof value === "string" && /^[A-Za-z0-9 ._-]{1,60}$/.test(value) ? `"${value}",` : "");
 

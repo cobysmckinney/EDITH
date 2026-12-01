@@ -27,7 +27,8 @@ import { featureJobKind } from '../features/index.js';
 import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR, TOOLS_DIR, CHANGES_DIR, DOWNLOADS_DIR } from '../constants.js';
 import { OUTPUT_DIR } from '../output-files.js';
 
-const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
+// A string no longer than limit: the check of every text field a page sends.
+export const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
 
 export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, scripts: SCRIPTS_DIR, subagents: SUBAGENTS_DIR, tools: TOOLS_DIR,
   // Documents web_fetch saved, and full outputs of long commands.

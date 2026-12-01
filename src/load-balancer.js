@@ -224,10 +224,6 @@ export function requestPlan(env = process.env, read = readProviders, selection =
   return { state, activeId: view.active, endpoint, model, routes, blocked: isProviderDisabled(target) && !routes.length ? target : null, readError: null };
 }
 
-export function currentRoutes(env = process.env, read = readProviders, selection = null) {
-  return requestPlan(env, read, selection).routes;
-}
-
 // What the model picker shows for a chat: the providers its requests use
 // and whether its own provider is switched off. No keys.
 export function routingView(selection, { env = process.env, read = readProviders } = {}) {

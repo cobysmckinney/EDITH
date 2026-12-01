@@ -181,5 +181,5 @@ export function installRequestBuilder(ctx) {
     return reply.text;
   }
 
-  Object.assign(ctx, { buildTurnRequest, rootRequestContext, compactRootHistory, applyCompaction, summarizeForCompaction });
+  return { buildTurnRequest, rootRequestContext, compactRootHistory };
 }

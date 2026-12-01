@@ -5,14 +5,14 @@
 
 import { formatDate } from './date-format.js';
 
-export const KEPT_GROUP = 'Kept';
+const KEPT_GROUP = 'Kept';
 
 const startOfDay = date => new Date(date.getFullYear(), date.getMonth(), date.getDate());
 // Weeks start on Monday.
 const startOfWeek = date => { const day = startOfDay(date); day.setDate(day.getDate() - ((day.getDay() + 6) % 7)); return day; };
 
 // Today, Yesterday, This week, This month, then the month and year.
-export function periodOf(savedAt, now = new Date()) {
+function periodOf(savedAt, now = new Date()) {
   const value = new Date(savedAt);
   if (Number.isNaN(value.getTime())) return 'Earlier';
   const today = startOfDay(now);

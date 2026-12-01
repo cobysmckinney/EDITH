@@ -30,17 +30,26 @@ const checkModelId = (model) => {
   if (typeof model !== "string" || !model.trim() || model.length > 200) throw new Error("Choose a model.");
 };
 
+// The checks every process-wide settings change makes (here and main.js):
+// assertIdle throws while a chat works (or before setup, unless allowed);
+// settingsChat is the chat whose agent applies the change.
+export function settingsGuards(chats) {
+  return {
+    assertIdle({ requireReady = true } = {}) {
+      if (requireReady && !chats.configured) throw new Error("Finish setup first.");
+      chats.assertNoneWorking();
+    },
+    settingsChat() {
+      const chat = chats.settingsChat();
+      if (!chat) throw new Error("Wingman is still starting.");
+      return chat;
+    },
+  };
+}
+
 export function createProvidersController({ chats, store = providerStore, listModels = fetchAvailableModels, checkFields = checkProviderFields,
   saveConfig = saveConfigFile, env = process.env }) {
-  const assertIdle = ({ requireReady = true } = {}) => {
-    if (requireReady && !chats.configured) throw new Error("Finish setup first.");
-    chats.assertNoneWorking();
-  };
-  const settingsChat = () => {
-    const chat = chats.settingsChat();
-    if (!chat) throw new Error("Wingman is still starting.");
-    return chat;
-  };
+  const { assertIdle, settingsChat } = settingsGuards(chats);
   const view = () => store.providersView();
 
   function save(fields) {

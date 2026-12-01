@@ -203,5 +203,5 @@ export function installRequests(ctx) {
     }
   }
 
-  Object.assign(ctx, { refuseWhenBusy, startRequest });
+  return { refuseWhenBusy, startRequest };
 }

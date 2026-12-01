@@ -87,7 +87,6 @@ test("a run's stop cancels its call at the desktop; a lost desktop leaves the ou
   channel.connected = false;
   channel.emit("disconnect");
   const result = await lost;
-  assert.equal(result.uncertain, true);
   assert.equal(result.outcome_unknown, true, "the task record holds it as unknown, not failed (#482)");
   assert.match(result.error, /desktop app closed.*unknown/);
 

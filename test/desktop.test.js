@@ -473,21 +473,6 @@ test("streamed tokens are batched per entry and flushed before any other event",
   assert.equal(entry.text, "abcde");
 });
 
-test("replay re-sends state, an open run and a pending prompt to a reloaded page", async () => {
-  const { ui, events } = desktopHarness();
-  ui.setMeta({ toolMode: "native" });
-  ui.setState("Reading files", true);
-  const approval = ui.confirmTool({ name: "test", args: {} });
-  events.length = 0;
-  ui.replay();
-  const types = events.map((event) => event.type);
-  assert.deepEqual(types, ["initialize", "meta", "reasoning-visible", "state", "message", "run-start", "prompt"]);
-  assert.deepEqual(events[3], { type: "state", phase: "Reading files", busy: true });
-  ui.answer(events.at(-1).id, "approve");
-  assert.equal(await approval, true);
-  assert.equal(types.includes("conversation") || types.includes("splash"), false);
-});
-
 test("the desktop UI forwards the risk findings, tool and description with a confirm prompt", async () => {
   const events = [];
   const ui = createDesktopUI((event) => events.push(structuredClone(event)));

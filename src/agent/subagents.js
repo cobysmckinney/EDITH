@@ -19,7 +19,8 @@
 // (its run_shell calls are one-off processes), or further delegation.
 //
 // Only the child's report (src/subagents/report.js) enters the conversation.
-import { isReadOnlyTool } from "../tool-definitions.js";
+import { isReadOnlyTool, TOOL_DEFINITIONS } from "../tool-definitions.js";
+import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
 import { createAgentToolHandlers } from "../agent-tools.js";
 import { buildRequestMessages, toolResultMessage } from "../protocol.js";
 import { CLIENT_NOTE_PREFIX, measureRequest, fitActiveTurn, leanResults } from "../context.js";
@@ -41,13 +42,11 @@ const MAX_TASK_CHARS = 20_000;
 // Subagents work on the task, never on Wingman itself: no changes to Wingman's
 // configuration, memory, skills, schedules, saved hosts or scripts, or this
 // conversation's plan and workflows; nothing elevated; no further delegation;
-// no batch ledger (it belongs to the conversation's task). These are the
-// built-in tools left out; a feature leaves out its own with subagents: false
-// on the definition (src/features/index.js).
-export const SUBAGENT_EXCLUDED_TOOLS = new Set([
-  "delegate_task", "update_plan", "task_notes", "use_skill", "save_skill", "propose_plan", "ask_user",
-  "memory_save", "memory_delete",
-]);
+// no batch ledger (it belongs to the conversation's task). A built-in or
+// feature tool is left out with subagents: false on its definition
+// (src/features/index.js); these are their names.
+export const SUBAGENT_EXCLUDED_TOOLS = new Set([...TOOL_DEFINITIONS, PROPOSE_PLAN_DEFINITION]
+  .filter((definition) => definition.subagents === false).map((definition) => definition.function.name));
 
 const nameOf = (definition) => definition.function?.name;
 
@@ -408,5 +407,5 @@ export function installSubagents(ctx) {
     return report;
   }
 
-  Object.assign(ctx, { runSubagent, createChildTurn });
+  return { runSubagent };
 }

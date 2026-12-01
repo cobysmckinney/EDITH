@@ -251,9 +251,15 @@ export function measureRequest(messages, tools = null) {
 const SHRINK_MIN_CHARS = 1_000;
 const SHRINK_EXCERPT_CHARS = 400;
 
-function isToolResultMessage(message) {
-  return message?.role === "tool" ||
-    (message?.role === "user" && typeof message.content === "string" && startsWithMarker(message.content.trimStart(), HOST_RESULT_PREFIX));
+// A user message that carries host results (bridge mode).
+export function isHostResultMessage(message) {
+  return message?.role === "user" && typeof message.content === "string" &&
+    startsWithMarker(message.content.trimStart(), HOST_RESULT_PREFIX);
+}
+
+// A tool result: a native tool message or a bridge-mode host result.
+export function isToolResultMessage(message) {
+  return message?.role === "tool" || isHostResultMessage(message);
 }
 
 // Keeps the call/result pairing (tool_call_id, bridge prefix) and says that
@@ -573,8 +579,7 @@ export function shortenEarlierResults(items, boundary, limit) {
   let changed = false;
   const shortened = items.map((message, index) => {
     if (index >= boundary || typeof message?.content !== "string" || message.content.length <= keep) return message;
-    const isResult = message.role === "tool" || (message.role === "user" && startsWithMarker(message.content, HOST_RESULT_PREFIX));
-    if (!isResult) return message;
+    if (!isToolResultMessage(message)) return message;
     changed = true;
     const head = Math.floor(keep * 0.7);
     const omitted = message.content.length - keep;

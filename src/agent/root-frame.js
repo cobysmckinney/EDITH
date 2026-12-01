@@ -285,5 +285,5 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
     return true;
   }
 
-  Object.assign(ctx, { createRootTurn, runTurn, refreshTurnContext, needsVerificationFollowUp, applyPendingUpdate, toolRoundLimitError, reportFinalReply, clarifyLocalAccess });
+  return { createRootTurn, runTurn, clarifyLocalAccess };
 }

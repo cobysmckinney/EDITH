@@ -1,6 +1,6 @@
-// The agent context contract (src/agent/agent-contract.js): createAgent
-// installs every module in AGENT_MODULES and refuses to start when a
-// function the modules share is missing.
+// The agent context contract (src/agent/agent-contract.js): each module in
+// AGENT_MODULES returns the functions it shares, createAgent puts them on ctx,
+// and every ctx.<name>(...) call in the agent modules names one of them.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -18,7 +18,7 @@ process.chdir(workspace);
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 const { createAgent, AGENT_MODULES } = await import("../src/agent.js");
 const { createAgentContext } = await import("../src/agent/agent-state.js");
-const { AGENT_CONTRACT, REQUIRED_CTX_FUNCTIONS, assertAgentContract, missingContextFunctions } = await import("../src/agent/agent-contract.js");
+const { installAgentModules, contextFunctionNames } = await import("../src/agent/agent-contract.js");
 after(() => {
   process.chdir(originalCwd);
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
@@ -36,41 +36,57 @@ function mockUi() {
 }
 const dependencies = () => ({ executeLlmCall: async () => { throw new Error("no model in this test"); }, loadCustomTools: async () => [],
   processHooks: false, computerSession: { reset() {}, shutdown() {} } });
-const functionNames = (ctx) => Object.keys(ctx).filter((key) => typeof ctx[key] === "function").sort();
-
-// A context with every module installed except the one named.
-function contextWithout(skipped) {
+// A context with every module installed, and the contract that resulted.
+function installedContext(modules = AGENT_MODULES) {
   const ctx = createAgentContext(mockUi(), dependencies());
-  for (const { name, install } of AGENT_MODULES) if (name !== skipped) install(ctx);
-  return ctx;
+  const contract = installAgentModules(ctx, modules);
+  return { ctx, contract };
 }
 
-test("every agent module has its contract entry, and no function is declared twice", () => {
-  const modules = AGENT_MODULES.map(({ name }) => name);
-  assert.deepEqual([...modules].sort(), Object.keys(AGENT_CONTRACT).filter((name) => name !== "agent-state").sort());
-  assert.equal(new Set(REQUIRED_CTX_FUNCTIONS).size, REQUIRED_CTX_FUNCTIONS.length);
-  for (const name of modules) assert.ok(AGENT_CONTRACT[name].length > 0, name);
-});
+// The agent's sources: src/agent.js and every module in src/agent/.
+function agentSources() {
+  const directory = new URL("../src/agent/", import.meta.url);
+  return [["agent.js", readFileSync(new URL("../src/agent.js", import.meta.url), "utf8")],
+    ...readdirSync(directory).filter((file) => file.endsWith(".js")).map((file) => [file, readFileSync(new URL(file, directory), "utf8")])];
+}
 
-test("the contract lists exactly the functions the modules install", () => {
-  const ctx = contextWithout(null);
+test("every module shares functions under its own name, and no function is shared twice", () => {
+  const { ctx, contract } = installedContext();
   try {
-    assert.doesNotThrow(() => assertAgentContract(ctx));
-    assert.deepEqual(functionNames(ctx), [...REQUIRED_CTX_FUNCTIONS].sort());
+    assert.deepEqual(Object.keys(contract), ["agent-state", ...AGENT_MODULES.map(({ name }) => name)]);
+    const shared = Object.values(contract).flat();
+    assert.equal(new Set(shared).size, shared.length);
+    for (const [name, names] of Object.entries(contract)) assert.ok(names.length > 0, name);
+    assert.deepEqual(contextFunctionNames(ctx), [...shared].sort());
   } finally { ctx.stopForegroundUpdates(); }
 });
 
-test("leaving out any one module makes the agent refuse to start, naming what is missing", () => {
-  for (const { name } of AGENT_MODULES) {
-    const ctx = contextWithout(name);
-    try {
-      assert.deepEqual(missingContextFunctions(ctx), AGENT_CONTRACT[name], name);
-      assert.throws(() => assertAgentContract(ctx), (error) => error.message.includes(`ctx is missing ${AGENT_CONTRACT[name].join(", ")}.`), name);
-    } finally { ctx.stopForegroundUpdates?.(); }
-  }
+test("every ctx.<name>(...) call in the agent names a function some module shares", () => {
+  const { ctx } = installedContext();
+  try {
+    // createAgent adds this one itself, after installing the modules.
+    const provided = new Set([...contextFunctionNames(ctx), "unregisterComputerUser"]);
+    const unknown = [];
+    for (const [file, source] of agentSources()) {
+      for (const match of source.matchAll(/\bctx\.([A-Za-z_$][\w$]*)(?:\?\.)?\(/g)) {
+        if (!provided.has(match[1])) unknown.push(`${file}: ctx.${match[1]}(`);
+      }
+    }
+    assert.deepEqual(unknown, []);
+  } finally { ctx.stopForegroundUpdates(); }
 });
 
-test("createAgent checks the contract and still starts complete", async () => {
+test("installing refuses a module that shares nothing, a non-function or a name already taken", () => {
+  const install = (shared) => [{ name: "fixture", install: () => shared }];
+  const ctx = createAgentContext(mockUi(), dependencies());
+  assert.throws(() => installAgentModules(ctx, install({})), /fixture shares no functions/);
+  assert.throws(() => installAgentModules(ctx, install({ value: 1 })), /fixture shares value, which are not functions/);
+  assert.throws(() => installAgentModules(ctx, install({ display: () => {} })), /fixture shares display, which ctx already has/);
+  assert.throws(() => installAgentModules(ctx, [{ name: "a", install: () => ({ shared() {} }) }, { name: "b", install: () => ({ shared() {} }) }]),
+    /b shares shared, which ctx already has/);
+});
+
+test("createAgent installs every module and starts complete", async () => {
   const agent = createAgent(mockUi(), dependencies());
   try {
     assert.equal(typeof agent.submit, "function");
@@ -78,15 +94,16 @@ test("createAgent checks the contract and still starts complete", async () => {
   } finally { agent.quit(); }
 });
 
-test("agent modules call contract functions directly, never with optional chaining", () => {
-  const directory = new URL("../src/agent/", import.meta.url);
-  const sources = [["agent.js", readFileSync(new URL("../src/agent.js", import.meta.url), "utf8")],
-    ...readdirSync(directory).filter((file) => file.endsWith(".js")).map((file) => [file, readFileSync(new URL(file, directory), "utf8")])];
-  const optional = [];
-  for (const [file, source] of sources) {
-    for (const match of source.matchAll(/ctx\.([A-Za-z_$][\w$]*)\?\.\(/g)) {
-      if (REQUIRED_CTX_FUNCTIONS.includes(match[1])) optional.push(`${file}: ctx.${match[1]}?.(`);
+test("agent modules call shared functions directly, never with optional chaining", () => {
+  const { ctx } = installedContext();
+  try {
+    const shared = new Set(contextFunctionNames(ctx));
+    const optional = [];
+    for (const [file, source] of agentSources()) {
+      for (const match of source.matchAll(/ctx\.([A-Za-z_$][\w$]*)\?\.\(/g)) {
+        if (shared.has(match[1])) optional.push(`${file}: ctx.${match[1]}?.(`);
+      }
     }
-  }
-  assert.deepEqual(optional, []);
+    assert.deepEqual(optional, []);
+  } finally { ctx.stopForegroundUpdates(); }
 });

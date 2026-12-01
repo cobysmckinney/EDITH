@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync, statSync, mkdirSync, rmSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { replaceStoreFile } from "./store-file.js";
-import { MEMORY_DIR } from "./constants.js";
+import { MEMORY_DIR, SESSION_ID_PATTERN as CONVERSATION_PATTERN } from "./constants.js";
 import { tokenize, rankDocuments } from "./search-terms.js";
 
 export const MEMORY_TYPES = ["user", "preference", "project", "reference", "fact"];
@@ -19,8 +19,6 @@ const MEMORY_PREVIEW_CHARS = 300;
 const SECRET_PATTERN = /\bsk-[A-Za-z0-9_-]{20,}|\bAKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[baprs]-[A-Za-z0-9-]{10,}/;
 const SCOPE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const DATE_PATTERN = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
-// The id of the conversation a memory was learned in (a session id).
-const CONVERSATION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
 function scope(value) {
   if (value !== undefined && (typeof value !== 'string' || !SCOPE_PATTERN.test(value))) throw new Error('Invalid or private memory scope; use a short project/application slug.');
   return value;
@@ -374,6 +372,8 @@ export const MEMORY_TOOL_DEFINITIONS = [
   {
     type: "function",
     approval: "never",
+    // Subagents never get it (src/agent/subagents.js).
+    subagents: false,
     function: {
       name: "memory_save",
       description: "Save or update a durable memory. Do not save secrets, private paths, one-off task state or unverified model claims as observations. Reusing a name edits it; replaces links to an obsolete named memory.",
@@ -415,6 +415,8 @@ export const MEMORY_TOOL_DEFINITIONS = [
   },
   {
     type: "function",
+    // Subagents never get it (src/agent/subagents.js).
+    subagents: false,
     function: {
       name: "memory_delete",
       description: "Delete a saved memory that is wrong or outdated, or that the user asked you to forget.",
