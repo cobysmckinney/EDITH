@@ -89,7 +89,7 @@
     "src/desktop/step-progress.js": "d640de2dc665c4cd78f529bbe450fb5ed9f3d425fe0a832c5f37f248c86cf67f",
     "src/desktop/style.css": "5f0471b9015632d793758a101c4f825b8cd507496500d1cf8919757484f70201",
     "src/outcomes.js": "802552fe5c2084915a0858d45f952eb12058e224536b426ea455ef33451329f9",
-    "src/provider-presets.js": "3da5a7f0adc46b2bab3c8d975efee2b9e142e97114bdb00fa944c567adc6e223",
+    "src/provider-presets.js": "a09bff2da7504e21b77a501231bb10e33cda538aceaf1047be2671bc6dbc7576",
     "src/search-terms.js": "eb1caaa0b6a66d75261386ca4058d5bf90ca075dc80e2b4b6435a2fd0cd15675",
     "vite.config.js": "dc42d22c5088568a2f70be71b62ef5e331c8d0056b758d11ed1bc2fb369d64b8"
   },
