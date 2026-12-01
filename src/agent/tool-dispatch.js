@@ -287,7 +287,9 @@ export function installToolDispatch(ctx) {
       // agent names the subagent asking, so the user knows who wants it.
       // A forced, always-ask or risky remote prompt cannot become an "always allow" rule.
       const targets = assessment?.targets;
-      const base = await approvalRequest(tool, definition, risk, context);
+      // A detail that never settles (a page that stopped answering) must not
+      // keep /stop from ending the request.
+      const base = await awaitWithSignal(approvalRequest(tool, definition, risk, context), context.signal);
       const request = { ...base, ...(preflight?.details ? { details: preflight.details } : {}),
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) };
       const allowAlways = tool.name !== "save_skill" && approval !== "always" && source !== "always"
