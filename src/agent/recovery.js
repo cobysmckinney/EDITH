@@ -163,5 +163,5 @@ export function installRecovery(ctx) {
     return save && !readTunables().tunables.recoveryEnabled ? save.id : ctx.recoveryId;
   }
 
-  Object.assign(ctx, { persistConversation, updateConversation, noteConversationSaved, reopenSessionId, releaseCheckpoint, sessionState, restoreTaskState, checkpoint, checkpointAsync, checkpointTools });
+  return { persistConversation, updateConversation, noteConversationSaved, reopenSessionId, releaseCheckpoint, sessionState, restoreTaskState, checkpoint, checkpointAsync, checkpointTools };
 }

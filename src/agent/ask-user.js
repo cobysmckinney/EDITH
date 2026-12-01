@@ -20,6 +20,8 @@
 // Time spent waiting for the answer does not count against the request's
 // deadline (src/agent/request.js).
 
+import { oneLine } from "../tool-presentation.js";
+
 export const ASK_USER_NAME = "ask_user";
 export const MAX_QUESTION_CHARS = 2000;
 export const MAX_ASK_OPTIONS = 6;
@@ -49,12 +51,12 @@ export const ASK_USER_DEFINITION = {
 const NOBODY_NOTE = "Nobody can answer in this run. Proceed on a stated assumption, or report the question as an open item.";
 const DISMISSED_NOTE = "The user closed the question without answering. Proceed on a stated assumption, or say what you need and stop.";
 
-const oneLine = (value, limit) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, limit) : "");
+const optionText = (value, limit) => (typeof value === "string" ? oneLine(value, limit) : "");
 
 // The question and its choices as the UI shows them: bounded, no blanks or repeats.
 export function normalizeQuestion(args = {}) {
   const question = typeof args.question === "string" ? args.question.trim().slice(0, MAX_QUESTION_CHARS) : "";
-  const options = [...new Set((Array.isArray(args.options) ? args.options : []).map((option) => oneLine(option, MAX_OPTION_CHARS)).filter(Boolean))]
+  const options = [...new Set((Array.isArray(args.options) ? args.options : []).map((option) => optionText(option, MAX_OPTION_CHARS)).filter(Boolean))]
     .slice(0, MAX_ASK_OPTIONS);
   return { question, options };
 }
@@ -84,5 +86,5 @@ export function installAskUser(ctx) {
     return { action: "answered", answered: true, answer };
   }
 
-  Object.assign(ctx, { askUser });
+  return { askUser };
 }

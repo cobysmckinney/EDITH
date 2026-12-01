@@ -490,5 +490,5 @@ export function installCommandHandlers(ctx) {
     } catch (err) { return display("Attach", err.message); }
   }
 
-  Object.assign(ctx, { sessionCommand, schedulerRunnerText, scheduleListText, scheduleCommand, usageCommand, configCommand, debugCommand, agentsCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, learningSource, learnCommand, attachCommand });
+  return { sessionCommand, scheduleCommand, usageCommand, configCommand, debugCommand, agentsCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, learningSource, learnCommand, attachCommand };
 }

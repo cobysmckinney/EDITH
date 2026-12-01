@@ -176,16 +176,20 @@ export function installCommands(ctx) {
       "an action whose effect is unknown still is not repeated automatically.");
   }
 
+  // The staged attachments and those offered with this message, within the
+  // limit; staging is emptied, since they now belong to this request.
+  function takeAttachments(offered) {
+    const attachments = [...ctx.stagedAttachments, ...offered].slice(0, MAX_ATTACHMENTS);
+    ctx.stagedAttachments = [];
+    return attachments;
+  }
+
   // Runs text as a turn. linkedTaskId continues the active task (/continue);
   // without it the text starts a new task.
   function startTurn(text, offered, { linkedTaskId = null, userMessage }) {
     return ctx.startRequest({
       kind: "turn", state: "Thinking", taskTurn: true, checkpointAfter: true, userMessage,
-      run: (current) => {
-        const attachments = [...ctx.stagedAttachments, ...offered].slice(0, MAX_ATTACHMENTS);
-        ctx.stagedAttachments = [];
-        return ctx.runTurn(text, current, attachments, linkedTaskId);
-      },
+      run: (current) => ctx.runTurn(text, current, takeAttachments(offered), linkedTaskId),
     });
   }
 
@@ -350,11 +354,7 @@ export function installCommands(ctx) {
     if (source.length > MAX_TASK_TEXT_CHARS) return display("Learn", "The /learn request exceeds the 50000-character limit; nothing was sent.");
     if (ctx.refuseWhenBusy(raw, true)) return;
     return ctx.startRequest({ kind: "learn", state: "Learning", taskTurn: true, checkpointAfter: true, userMessage: true,
-      run: (current) => {
-        const attachments = [...ctx.stagedAttachments, ...offered].slice(0, MAX_ATTACHMENTS);
-        ctx.stagedAttachments = [];
-        return ctx.learnCommand(source, current, attachments);
-      } });
+      run: (current) => ctx.learnCommand(source, current, takeAttachments(offered)) });
   }
 
   // name -> handler(argument, { raw, offered, command, quiet }). beforeReady
@@ -444,5 +444,5 @@ export function installCommands(ctx) {
   }
 
   // Everything a message or command starts runs in the chat's working folder.
-  Object.assign(ctx, { submit: (raw, options) => ctx.inWorkspace(() => submit(raw, options)) });
+  return { submit: (raw, options) => ctx.inWorkspace(() => submit(raw, options)) };
 }

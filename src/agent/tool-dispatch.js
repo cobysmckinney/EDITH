@@ -553,5 +553,5 @@ export function installToolDispatch(ctx) {
     }
   }
 
-  Object.assign(ctx, { checkTurn, dispatchTool, runToolCalls, dispatchBatch, recordToolOutcome, detectRepetition, withRepeatNote, queueObservationImage, trackVerification });
+  return { checkTurn, dispatchTool, runToolCalls };
 }

@@ -408,5 +408,5 @@ export function installSubagents(ctx) {
     return report;
   }
 
-  Object.assign(ctx, { runSubagent, createChildTurn });
+  return { runSubagent };
 }

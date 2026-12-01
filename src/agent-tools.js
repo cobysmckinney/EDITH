@@ -120,10 +120,6 @@ function readImageFile(pathText) {
   return { image: { path, size: bytes.length, ...info }, bytes };
 }
 
-export function inspectImageFile(pathText) {
-  return readImageFile(pathText).image;
-}
-
 function imageMessage({ image, bytes }, caption) {
   return { role: "user", content: [
     { type: "text", text: caption },

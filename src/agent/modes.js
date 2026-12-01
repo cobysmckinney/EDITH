@@ -75,8 +75,7 @@ export function installModes(ctx) {
       foreground: cuaForegroundAllowed(), directory: ctx.workspace.directory, ...extra });
   }
   // Foreground control is process-wide; every chat shows the change.
-  const stopForeground = onCuaForegroundChange(() => { if (!ctx.closed && !ui.closed) publishMeta(); });
-  ctx.stopForegroundUpdates = stopForeground;
+  const stopForegroundUpdates = onCuaForegroundChange(() => { if (!ctx.closed && !ui.closed) publishMeta(); });
 
   // Returns an error message, or "" when the mode was set.
   function setApprovalMode(mode, { announce = true } = {}) {
@@ -131,6 +130,6 @@ export function installModes(ctx) {
     return withPlan.get(definitions);
   }
 
-  Object.assign(ctx, { currentMode, confirmTools, setApprovalMode, admitInMode, proposePlan, modeDefinitions, publishMeta,
-    modeNote: (tunables) => MODE_NOTES[currentMode(tunables)] });
+  return { stopForegroundUpdates, currentMode, confirmTools, setApprovalMode, admitInMode, proposePlan, modeDefinitions, publishMeta,
+    modeNote: (tunables) => MODE_NOTES[currentMode(tunables)] };
 }
