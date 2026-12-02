@@ -240,7 +240,9 @@ here get a dated `note` ("Added in Settings, YYYY-MM-DD"); "Always allow" adds
 `{ name, description, type, updated, content, provenance, project, application,
 observedAt, status, replaces, replacedBy, learnedFrom }`. `provenance` is
 `user-explicit` (the user said or typed it), `inferred` (Wingman's guess) or
-`legacy` (not recorded); `saveMemory` always stores `user-explicit`. `status` is
+`legacy` (not recorded); `saveMemory` always stores `user-explicit`, and with
+`create: true` (the Add form) refuses a name that is taken instead of replacing
+that memory. `status` is
 `active` or `replaced` (a newer memory, `replacedBy`, took its place; show these
 apart, folded). `learnedFrom` is `null` or `{ sessionId, title }`, the
 conversation the learning loop took the memory from; `sessionId` is `null` when

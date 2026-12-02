@@ -454,6 +454,22 @@ test("the Memory page edits a memory the user stated and saves what they type as
   for (const name of ["lives-in-paris", "typed-on-the-page", "guessed-editor"]) memoryDeleteTool({ name });
 });
 
+// #670: "Add memory" sends a name made from the summary; an existing memory with that name is not an edit.
+test("the Memory page's Add refuses a name that is taken instead of replacing that memory", async () => {
+  const { saveMemoryFromDesktop } = await import("../src/desktop/data.js");
+  memorySaveTool({ name: "home-address", description: "Home address", type: "user", content: "12 Rue de Lyon, Paris.", provenance: "user-explicit", project: "moving" });
+  const added = { name: "home-address", description: "Home address!", type: "fact", content: "Parents live at 4 Elm St." };
+  assert.throws(() => saveMemoryFromDesktop({ ...added, create: true }),
+    /^Error: A memory named home-address already exists\. Edit it, or choose another short name\.$/);
+  const kept = memorySearchTool({ name: "home-address" }).memories[0];
+  assert.deepEqual([kept.content, kept.type, kept.description], ["12 Rue de Lyon, Paris.", "user", "Home address"]);
+  assert.throws(() => saveMemoryFromDesktop({ ...added, create: "yes" }), /Invalid memory/);
+  // A free name is created, and an edit (no create) still replaces the text.
+  assert.ok(saveMemoryFromDesktop({ ...added, name: "parents-address", create: true }).some((memory) => memory.name === "parents-address"));
+  assert.equal(saveMemoryFromDesktop({ ...added, create: false }).find((memory) => memory.name === "home-address").content, "Parents live at 4 Elm St.");
+  for (const name of ["home-address", "parents-address"]) memoryDeleteTool({ name });
+});
+
 test("process killed immediately after replacement rename restores both logical links", () => {
   const old = { name: 'crash-source', description: 'Old', type: 'fact', content: 'Prior', project: 'crash' };
   assert.equal(memorySaveTool(old).action, 'memory_created');

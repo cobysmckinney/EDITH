@@ -66,14 +66,22 @@ export function undoLearnedMemoryFromDesktop(name, version) {
   return result;
 }
 
+// fields.create: the page's Add form, whose name is made from what was typed.
+// A name that is taken is refused here, since the page's list can be stale;
+// without it the save is an edit of that memory.
 export function saveMemoryFromDesktop(fields, sessions) {
-  if (!record(fields) || !['name', 'description', 'type', 'content'].every(key => shortText(fields[key], 10_000))) {
+  if (!record(fields) || !['name', 'description', 'type', 'content'].every(key => shortText(fields[key], 10_000)) ||
+      !['undefined', 'boolean'].includes(typeof fields.create)) {
     throw new Error('Invalid memory.');
   }
   if (!MEMORY_TYPES.includes(fields.type)) throw new Error('Choose a memory type.');
+  const name = fields.name.trim();
+  if (fields.create && listMemories().some(memory => memory.name === name)) {
+    throw new Error(`A memory named ${name} already exists. Edit it, or choose another short name.`);
+  }
   // What the user types or corrects on the Memory page is their own statement:
   // it may edit a memory they stated, and a later inference cannot overwrite it.
-  saveMemory({ name: fields.name.trim(), description: fields.description, type: fields.type, content: fields.content, provenance: 'user-explicit' });
+  saveMemory({ name, description: fields.description, type: fields.type, content: fields.content, provenance: 'user-explicit' });
   return memoriesView(sessions);
 }
 

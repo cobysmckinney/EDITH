@@ -19,7 +19,8 @@ function MemoryEditor({ memory, onSave, onCancel }) {
   const submit = event => {
     event.preventDefault();
     const name = editing ? fields.name : slug(fields.name || fields.description);
-    onSave({ name, description: fields.description, type: fields.type, content: fields.content }).catch(problem => setError(problem.message));
+    // create: main refuses a name that is taken instead of replacing that memory.
+    onSave({ name, description: fields.description, type: fields.type, content: fields.content, create: !editing }).catch(problem => setError(problem.message));
   };
   return <form className="editor" onSubmit={submit}>
     <h2>{editing ? `Edit ${fields.name}` : 'Add a memory'}</h2>
