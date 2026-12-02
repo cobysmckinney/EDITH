@@ -388,8 +388,9 @@ test("install.ps1 pins the same desktop runtime as src/desktop/electron-runtime.
 
 // install.ps1 with its runtime pin pointed at a stand-in archive: what it
 // refuses, before anything runs. The archive holds a stand-in electron.exe
-// (not signed) and its version file.
-async function runRuntimeDownload(t, { pin = (archive) => archive } = {}) {
+// (not signed) and its version file. ProgramFiles is a folder of the test's,
+// which this account can write, so nothing asks for an administrator.
+async function runRuntimeDownload(t, { pin = (archive) => archive, env: extra = {} } = {}) {
   const archive = zipFiles([{ path: "electron.exe", content: Buffer.from("not a program") }, { path: "version", content: Buffer.from("1.2.3") }]);
   const served = [];
   const listener = http.createServer((request, response) => {
@@ -405,14 +406,22 @@ async function runRuntimeDownload(t, { pin = (archive) => archive } = {}) {
   const local = installPs1.replace("$site = 'https://agent.ascii.computer'", `$site = '${site}'`)
     .replace(/\$runtimePin = @\{[\s\S]*?\n\s*\}/, `$runtimePin = @{\r\n    Version = '1.2.3'\r\n    Url = '${site}/rt/electron-v1.2.3-win32-x64.zip'\r\n    Size = ${expected.size}\r\n    Sha256 = '${expected.sha256}'\r\n  }`);
   writeFileSync(join(directory, "install.ps1"), local);
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "EDITH_ELECTRON_PATH"));
+  mkdirSync(join(directory, "Temp"));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !["EDITH_ELECTRON_PATH", "EDITH_PER_USER"].includes(name.toUpperCase())));
   const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
-    { env: { ...env, EDITH_INSTALL_DIR: join(directory, "Wingman"), LOCALAPPDATA: join(directory, "Local"), ProgramFiles: join(directory, "Program Files") }, windowsHide: true });
+    // Windows sets ProgramFiles from ProgramW6432 when it starts a 64-bit
+    // process, so both point at the test's folder; otherwise the installer
+    // would use the real Program Files and ask for an administrator.
+    { env: { ...env, EDITH_INSTALL_DIR: join(directory, "Wingman"), LOCALAPPDATA: join(directory, "Local"), ProgramFiles: join(directory, "Program Files"),
+      ProgramW6432: join(directory, "Program Files"),
+      TEMP: join(directory, "Temp"), TMP: join(directory, "Temp"), ...extra }, windowsHide: true });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { output += text; });
   const status = await new Promise((done) => child.once("close", done));
-  const unpacked = existsSync(join(directory, "Local", "edith-electron")) ? readdirSync(join(directory, "Local", "edith-electron")) : [];
-  return { status, output: output.replace(/\s+/g, " "), served, unpacked };
+  const list = (path) => (existsSync(path) ? readdirSync(path) : null);
+  // Where the runtime goes: under Program Files, or with EDITH_PER_USER for this user.
+  const machine = list(join(directory, "Program Files", "EDITH", "electron")), user = list(join(directory, "Local", "edith-electron"));
+  return { status, output: output.replace(/\s+/g, " "), served, machine, user, unpacked: [...(machine ?? []), ...(user ?? [])], temp: list(join(directory, "Temp")) };
 }
 
 test("install.ps1 refuses a desktop runtime that does not match its pin, and runs nothing", windowsOnly, async (t) => {
@@ -431,6 +440,44 @@ test("install.ps1 refuses a desktop runtime Windows does not find validly signed
   assert.match(output, /digital signature is not valid \((NotSigned|UnknownError)\), so it was not used/);
   assert.deepEqual(served, ["/rt/electron-v1.2.3-win32-x64.zip"]);
   assert.deepEqual(unpacked, [], "a runtime Windows would not trust is not kept for the next run");
+});
+
+// The runtime is a program: it is downloaded to the temporary folder and
+// unpacked under Program Files, not kept in the user's own folders.
+test("install.ps1 puts the desktop runtime under Program Files, or with EDITH_PER_USER in the user's own folder", windowsOnly, async (t) => {
+  const standard = await runRuntimeDownload(t);
+  assert.match(standard.output, /digital signature is not valid/, standard.output);
+  assert.deepEqual(standard.machine, [], `unpacked under Program Files, where the signature check then refused it: ${standard.output}`);
+  assert.equal(standard.user, null, "nothing is written to the user's own runtime folder");
+  assert.deepEqual(standard.temp, [], "the download is removed from the temporary folder");
+  const perUser = await runRuntimeDownload(t, { env: { EDITH_PER_USER: "1" } });
+  assert.match(perUser.output, /digital signature is not valid/, perUser.output);
+  assert.deepEqual(perUser.user, [], perUser.output);
+  assert.equal(perUser.machine, null, "EDITH_PER_USER leaves Program Files alone");
+  assert.deepEqual(perUser.temp, []);
+});
+
+// Where Program Files needs an administrator, an elevated PowerShell runs
+// the text of two of install.ps1's functions: they must stand on their own.
+test("the functions install.ps1 runs as an administrator use nothing else from it", () => {
+  const body = (name) => new RegExp(`^( *)function ${name} \\{\\r?\\n([\\s\\S]*?)\\r?\\n\\1\\}`, "m").exec(installPs1)?.[2] ?? "";
+  for (const name of ["Install-RuntimeArchive", "Remove-PowerShell7ModulePaths"]) {
+    assert.match(body(name), /^\s*param\(/, `${name} declares its parameters in its body, which is the text that is run`);
+    assert.ok(installPs1.includes(`"function ${name} {\${function:${name}}}"`), `${name} is given to the elevated PowerShell`);
+  }
+  const archive = body("Install-RuntimeArchive");
+  assert.doesNotMatch(archive, /Stop-Install|Write-Running|Write-StepLine|\$runtimePin|\$marks|\$runtimes\b|\$userRuntimes|\$machineRuntimes/);
+});
+
+// Programs running as the user can change the temporary folder, so what the
+// elevated PowerShell runs is first copied where they cannot and its SHA-256
+// compared with the one the installer computed.
+test("install.ps1 runs as an administrator only a copy under Program Files with the SHA-256 it expects", () => {
+  const runner = /function Invoke-Elevated[\s\S]*?\n  \}\r?\n/.exec(installPs1)?.[0] ?? "";
+  assert.match(runner, /GetFolderPath\(''ProgramFiles''\)/, "Program Files is found through Windows, not the environment");
+  assert.match(runner, /Copy-Item -LiteralPath \$\(ConvertTo-Literal \$steps\) -Destination `\$copy/);
+  assert.match(runner, /Get-FileHash -LiteralPath `\$copy -Algorithm SHA256\)\.Hash -ne '\$hash'\) \{ exit 87 \}; Get-Content -LiteralPath `\$copy -Raw \| Invoke-Expression/);
+  assert.doesNotMatch(runner, /Invoke-Expression[^;]*\$steps/, "the file in the temporary folder is never run itself");
 });
 
 // install.sh with stand-ins for node and curl on PATH: nothing is downloaded

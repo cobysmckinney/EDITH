@@ -219,9 +219,10 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
     remove.push({ label: "Desktop runtime (shared by every Wingman on this computer; downloaded again when needed)", path: runtime, bytes: pathSize(runtime),
       ...(platform === "win32" && within(execPath, runtime, platform) ? { afterExit: true } : {}) });
   }
-  // Program Files\EDITH keeps its name: an administrator put it there, and the launcher looks for it.
+  // Program Files\EDITH keeps its name: an administrator put it there (the website's install.ps1 asks
+  // for one, as does -AllUsers), and the launcher looks for it.
   const machine = platform === "win32" && env.ProgramFiles ? join(env.ProgramFiles, "EDITH") : null;
-  if (machine && existsSync(machine)) admin.push({ label: "Desktop runtime for every user (-AllUsers)", path: machine, bytes: pathSize(machine) });
+  if (machine && existsSync(machine)) admin.push({ label: "Desktop runtime under Program Files (shared by every user of this computer)", path: machine, bytes: pathSize(machine) });
   const data = join(home, ".edith");
   if (withData && existsSync(data)) remove.push({ label: "Your Wingman data (chats, memory, skills, bots, settings, keys)", path: data, bytes: pathSize(data) });
   else if (existsSync(data)) kept.push(`Your data in ${data} (chats, memory, skills, bots, settings). Delete it too with: uninstall --data`);

@@ -124,7 +124,11 @@ the release file names. Everything people read says Wingman.
   `edith` command, which runs it with ELECTRON_RUN_AS_NODE=1; site/public/
   install.ps1 verifies that runtime in PowerShell (its pin must match
   src/desktop/electron-runtime.json; a test checks) before any JavaScript
-  runs. On macOS and Linux scripts/install-edith.sh creates shortcuts that run
+  runs. It downloads the runtime to the temporary folder and unpacks it under
+  Program Files\EDITH\electron, so no program is kept in the user's own
+  folders: only that step runs elevated, and what it runs must stand on its
+  own (EDITH_PER_USER=1 keeps the runtime per user, with no administrator).
+  On macOS and Linux scripts/install-edith.sh creates shortcuts that run
   `node src/main.js desktop`. Their remove option runs `src/main.js
   uninstall` (src/update/uninstall.js) in an installed copy, which keeps
   ~/.edith unless asked and never touches Node.js or a git checkout.
