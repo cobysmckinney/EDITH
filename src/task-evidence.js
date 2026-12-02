@@ -69,7 +69,6 @@ function fileTarget(value) {
 }
 const storedObjective = value => typeof value === 'string' && value.trim() ? value.slice(0, MAX_OBJECTIVE_CHARS) : undefined;
 const ACTION_STATES = new Set(['not_executed', 'failed', 'outcome_unknown', 'submitted', 'verified']);
-export class TaskEvidenceCapacityError extends Error {}
 
 // The record rolls: it keeps the latest MAX_ACTIONS actions and the latest
 // MAX_ARCHIVED verified receipts, and the oldest go first when it is full.
@@ -365,13 +364,15 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
   }
   // Room for one more action: verified ones are archived first, then the
   // oldest actions go. One still running is never dropped (its result has
-  // yet to be recorded); only a record of nothing but running calls is full.
+  // yet to be recorded). A record of nothing but running calls cannot
+  // happen: a batch runs at most MAX_PARALLEL_TOOLS calls and each subagent
+  // has its own record. The throw only keeps the record from growing.
   function reserve() {
     if (actions.length < MAX_ACTIONS) return;
     compact();
     while (actions.length >= MAX_ACTIONS) {
       const oldest = actions.findIndex(action => !inFlight.has(action.id));
-      if (oldest < 0) throw new TaskEvidenceCapacityError(`Task evidence capacity reached: ${MAX_ACTIONS} changes in this task are still running, so nothing more was dispatched. Your next message starts a new task; /continue returns to this one.`);
+      if (oldest < 0) throw new Error(`Task evidence capacity reached: ${MAX_ACTIONS} changes in this task are still running, so nothing more was dispatched.`);
       drop(oldest);
     }
     pruneObservations();

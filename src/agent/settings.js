@@ -21,15 +21,6 @@ import { bindFeatureHandlers } from "../features/index.js";
 
 export const OTHER_WORK_ACTIVE_MESSAGE = "Another chat is working. Wait for it or stop it before changing the model, provider or tool mode.";
 
-// MAX_TOOL_ROUNDS as the registry reads it (src/settings-registry.js);
-// throws with the reason when the value is not valid.
-export function normalizeMaxToolRounds(value) {
-  const warnings = [];
-  const rounds = parseSetting("MAX_TOOL_ROUNDS", value, { warnings });
-  if (warnings.length) throw new Error(warnings[0]);
-  return rounds;
-}
-
 export function installSettings(ctx) {
   const { ui, dependencies, agentToolHandlers, checkCurrent } = ctx;
 
@@ -192,7 +183,6 @@ export function installSettings(ctx) {
   }
 
   function updateConfigValue(key, value) {
-    if (key === "API_URL") return updateEndpoint(value);
     assertNoOtherWork();
     if (key === 'TOOL_MODE' && process.env.MODEL_RUNTIME && process.env.MODEL_RUNTIME !== 'api' && normalizeToolMode(value) !== 'bridge') {
       throw new Error('Local sign-in providers use Wingman’s text bridge.');

@@ -439,7 +439,7 @@ test("bridge recovery marks uncertainty without executing stored host directives
   })]);
   await agent.submit("bridge fixture");
   const saved = sessions.listSessions()[0];
-  agent.newConversation();
+  agent.submit("/new");
   await agent.submit(`/resume ${saved.id}`);
   // Two requests: the tool call and the final reply. fixture_tool is a custom
   // mutating tool with no host verification path, so no read-only
@@ -457,7 +457,7 @@ test("a resumed conversation lists once and deletes as a whole", async () => {
   await agent.submit("first task");
   await agent.submit("/save");
   const manual = sessions.listSessions().find((entry) => !entry.recovery);
-  agent.newConversation();
+  agent.submit("/new");
   await agent.submit(`/resume ${manual.id}`);
   await agent.submit("continue the task");
   const records = sessions.listSessions().filter((entry) => entry.conversationId === manual.conversationId);
@@ -504,7 +504,7 @@ test("session commands guard active requests and reset prevents stale recovery w
   for (const command of ["/save", "/sessions", `/resume ${saved.id}`, `/sessions delete ${saved.id}`]) await agent.submit(command);
   assert.equal(ui.events.filter((e) => String(e[2]).includes("A request is active")).length, 4);
   const recoveryBefore = sessions.loadSession(id).messages;
-  agent.newConversation(); await turn;
+  agent.submit("/new"); await turn;
   done.resolve({ action: "late completion" }); await new Promise(setImmediate);
   assert.deepEqual(agent.conversation, []);
   assert.deepEqual(sessions.loadSession(id).messages, recoveryBefore);

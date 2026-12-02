@@ -25,7 +25,6 @@ const registry = await import("../src/settings-registry.js");
 const { readTunables, readSavedConfig, guidanceSharingEnabled, freshConfigWarnings } = await import("../src/config.js");
 const { readLearningConfig } = await import("../src/learning/state.js");
 const { normalizeMaxWorking } = await import("../src/desktop/chats.js");
-const { normalizeMaxToolRounds } = await import("../src/agent/settings.js");
 const { desktopSettingsChanges, changesNeedIdleChats } = await import("../src/desktop/settings.js");
 const { safeConfig } = await import("../src/debug.js");
 const { configCommandText } = await import("../src/agent/config-command.js");
@@ -87,7 +86,7 @@ test("defaults are those Wingman always had", () => {
   });
   assert.deepEqual(readLearningConfig({}), { mode: "auto", dailyLimit: 20, scheduled: false, minToolCalls: 5, nudgeEvery: 8, curateWeekly: false });
   assert.equal(normalizeMaxWorking(undefined), 4);
-  assert.equal(normalizeMaxToolRounds(""), 200);
+  assert.equal(registry.parseSetting("MAX_TOOL_ROUNDS", ""), 200);
   assert.equal(guidanceSharingEnabled({}), true);
   assert.equal(registry.readSetting("ON_CLOSE", {}), "ask");
   assert.equal(registry.readSetting("SEARCH_PROVIDER", {}), "duckduckgo");
@@ -115,9 +114,11 @@ test("a bad value of any setting is reported and the default used, never thrown"
   assert.deepEqual(readLearningConfig(bad), { mode: "auto", dailyLimit: 20, scheduled: false, minToolCalls: 5, nudgeEvery: 8, curateWeekly: false });
   assert.equal(normalizeMaxWorking("0"), 4);
   assert.equal(registry.readSetting("ADMIN_IDLE_MINUTES", bad), 15);
-  assert.throws(() => normalizeMaxToolRounds("lots"), /MAX_TOOL_ROUNDS must be a whole number/);
+  const roundWarnings = [];
+  assert.equal(registry.parseSetting("MAX_TOOL_ROUNDS", "lots", { warnings: roundWarnings }), 200);
+  assert.match(roundWarnings[0], /MAX_TOOL_ROUNDS must be a whole number/);
   // Values above a clamped maximum count as the maximum, as before.
-  assert.equal(normalizeMaxToolRounds("99999"), 2000);
+  assert.equal(registry.parseSetting("MAX_TOOL_ROUNDS", "99999"), 2000);
   assert.equal(normalizeMaxWorking("40"), 16);
   assert.equal(registry.readSetting("ADMIN_IDLE_MINUTES", { ADMIN_IDLE_MINUTES: "99999" }), 1440);
   // Learning switches keep their spellings.
@@ -189,7 +190,7 @@ test("/config KEY value checks and saves through the config file; default remove
   assert.equal(readSavedConfig().MAX_TOOL_ROUNDS, "500", "a refused value is not saved");
   assert.match(configCommandText("MAX_TOOL_ROUNDS default"), /^MAX_TOOL_ROUNDS is back to its default: 200\./);
   assert.equal(readTunables().warnings.length, 0);
-  assert.equal(normalizeMaxToolRounds(readSavedConfig().MAX_TOOL_ROUNDS), 200);
+  assert.equal(registry.parseSetting("MAX_TOOL_ROUNDS", readSavedConfig().MAX_TOOL_ROUNDS), 200);
   writeFileSync(CONFIG_PATH, `${baseConfig}NOTES_ENABLED=0\n`);
   assert.match(configCommandText("AGENTS_ENABLED default"), /back to its default: 1/);
   assert.equal(guidanceSharingEnabled(), true, "the older name is cleared with it");
