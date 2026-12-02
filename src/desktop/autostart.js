@@ -17,7 +17,7 @@
 // The renderer sends only a boolean; every path and command is built here.
 import { execFile, spawn } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
-import { join, win32, posix } from "node:path";
+import { isAbsolute, join, win32, posix } from "node:path";
 import { homedir } from "node:os";
 import { replaceStoreFile } from "../store-file.js";
 import { asNodeEnvironment } from "../launcher-executable.js";
@@ -130,7 +130,9 @@ export function desktopEntryText(command) {
 }
 
 function linuxEntry({ home, env }) {
-  const base = env.XDG_CONFIG_HOME && env.XDG_CONFIG_HOME.startsWith("/") ? env.XDG_CONFIG_HOME : join(home, ".config");
+  // The spec ignores a relative XDG_CONFIG_HOME. isAbsolute: on Linux, a
+  // leading "/"; a test run on Windows passes its own kind of folder.
+  const base = env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : join(home, ".config");
   const path = join(base, "autostart", "edith-scheduler.desktop");
   return {
     path,

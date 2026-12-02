@@ -48,9 +48,14 @@ function abortable(promise, signal) {
 }
 // The text the user typed in this chat (the request also carries client context).
 const userSaid = (messages, text) => messages.some((message) => message.role === "user" && typeof message.content === "string" && message.content.includes(text));
-async function until(condition, label = "condition") {
-  for (let i = 0; i < 400; i++) { if (condition()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
-  throw new Error(`Timed out waiting for ${label}`);
+// By the clock, not a count of turns: Windows timers tick every ~15 ms and a
+// busy CI runner is slower still at restoring a conversation from disk.
+async function until(condition, label = "condition", timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
 }
 
 // A manager whose model replies through `reply(messages, signal)`; every

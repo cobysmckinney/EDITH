@@ -126,9 +126,12 @@ function delegationResults(conversation) {
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-async function until(condition) {
-  for (let spins = 0; !condition(); spins++) {
-    if (spins > 20_000) throw new Error("timed out waiting");
+// By the clock, not a count of turns: on a busy Windows runner the file work
+// behind a step can outlast thousands of turns of the event loop.
+async function until(condition, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error("timed out waiting");
     await settle();
   }
 }
