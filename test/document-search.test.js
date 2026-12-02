@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOOL_REGISTRY } from '../src/tools.js';
-import { foldText, searchQuery } from '../src/document-search.js';
+import { foldText, searchQuery, searchItems } from '../src/document-search.js';
 import { basicDocx, paragraph } from './fixtures/docx-package.js';
 import { xlsxZip } from './fixtures/xlsx-package.js';
 import { pdfFixture } from './fixtures/pdf-package.js';
@@ -119,4 +119,21 @@ test('folding maps every folded character back to the original text', () => {
   assert.equal(searchQuery('ΟΔΟΣ').probe, '', 'no ASCII probe for a Greek query');
   const greek = extract({ path: source('greek.txt', 'Η οδος είναι ΟΔΟΣ'), query: 'ΟΔΟΣ' });
   assert.equal(greek.total_matches, 1);
+});
+
+test('a word with a soft hyphen inside it is found by the whole word (#656)', () => {
+  const items = [{ text: 'Follow the instal\u00adlation guide.' }, { text: 'They co\u00adop\u00ader\u00adate. Invoice 4471\u00ad22 is due.' }, { text: 'Nothing here.' }];
+  const find = (query) => searchItems({ items }, searchQuery(query), { pageChars: 10_000, check: () => {} });
+  for (const [query, start] of [['installation', 1], ['Installation guide', 1], ['cooperate', 2], ['447122', 2], ['instal', 1]]) {
+    const found = find(query);
+    assert.equal(found.total, 1, query);
+    assert.equal(found.matches[0].start, start, query);
+  }
+  assert.match(find('installation').matches[0].snippet, /instal\u00adlation guide/, 'the snippet is the original text');
+  assert.equal(find('installer').total, 0);
+  const path = source('hyphenated.txt', 'Intro.\nFollow the instal\u00adlation guide.\n');
+  const found = extract({ path, query: 'installation' });
+  assert.equal(found.total_matches, 1);
+  assert.doesNotMatch(found.note, /No match/);
+  assert.equal(extract({ path, query: 'in\u00adstallation' }).total_matches, 1, 'a soft hyphen in the query is dropped too');
 });
