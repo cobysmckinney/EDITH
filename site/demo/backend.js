@@ -160,8 +160,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       .sort((a, b) => Date.parse(a.nextRunAt) - Date.parse(b.nextRunAt))[0];
     const next = upcoming ? { name: upcoming.name, at: upcoming.nextRunAt, bot: false, id: upcoming.id ?? null } : null;
     // The Scripts page (Windows admin pack) has no recorded data: keep it hidden.
-    return { ...data.overview, featurePacks: {}, memories: data.memories.length, jobs: data.schedule.jobs.filter(job => job.kind !== 'bot').length,
-      nextJob: upcoming ? { name: upcoming.name, at: upcoming.nextRunAt } : null, next, recentRuns: [], newResults: 0 };
+    return { ...data.overview, featurePacks: {}, memories: data.memories.length, next, recentRuns: [], newResults: 0 };
   }
 
   // The demo runs nothing while it is closed: there is no sign-in entry to make.

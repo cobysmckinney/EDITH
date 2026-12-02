@@ -46,7 +46,7 @@ globalThis.document ??= {
   createTextNode: (text) => new FakeText(text),
 };
 
-const { renderMarkdown, createMarkdownView, linkDestination, siteNamedBy, namesAnotherSite } = await import("../src/desktop/markdown.js");
+const { renderMarkdown, createMarkdownView, linkDestination, namesAnotherSite } = await import("../src/desktop/markdown.js");
 
 function fullRender(text) {
   const target = new FakeElement("div");
@@ -114,8 +114,10 @@ test("link text that names the site it opens, or no site at all, is an ordinary 
     ["Log in at paypal.com.", "https://www.paypal.com/signin"],
     ["e.g. the docs", "https://example.com/docs"],
   ]) assert.equal(namesAnotherSite(label, href), false, `${label} -> ${href}`);
-  assert.equal(siteNamedBy("https://Accounts.Example.com/login"), "accounts.example.com");
-  assert.equal(siteNamedBy("plain words"), "");
+  // The site an address in the text names, whatever its case; plain words name none.
+  assert.equal(namesAnotherSite("https://Accounts.Example.com/login", "https://accounts.example.com/"), false);
+  assert.equal(namesAnotherSite("https://Accounts.Example.com/login", "https://evil.example/"), true);
+  assert.equal(namesAnotherSite("plain words", "https://evil.example/"), false);
 });
 
 test("an address in link text is found through punctuation, emphasis and other words (#400)", () => {
@@ -124,7 +126,7 @@ test("an address in link text is found through punctuation, emphasis and other w
     "Log in at paypal.com", "Ask paypal.com about it", "Sign in: https://paypal.com/login.",
   ]) assert.equal(namesAnotherSite(label, "https://evil.example/"), true, label);
   assert.equal(namesAnotherSite("paypal.com or evil.example", "https://evil.example/"), true, "any other site named counts");
-  assert.equal(siteNamedBy("Log in at **PayPal.com**!"), "paypal.com");
+  assert.equal(namesAnotherSite("Log in at **PayPal.com**!", "https://www.paypal.com/signin"), false, "the site named is paypal.com");
   assert.equal(fullRender("[Log in at paypal.com.](https://evil.example/)"),
     '<div><p>Log in at paypal.com. (<a href="https://evil.example/" rel="noopener noreferrer" title="Opens evil.example">https://evil.example/</a>)</p></div>');
 });
@@ -134,7 +136,7 @@ test("invisible characters, look-alike dots and any country ending do not hide a
     "paypal\u200b.com", "pay\u00adpal.com", "paypal\u2060.com", "paypal\uff0ecom", "paypal\u3002com", "paypal\uff61com",
     "amazon.co.jp", "paypal.me", "login.microsoftonline.cn", "mybank.ch", "accounts.google.es", "Log\u00a0in\u00a0at\u00a0mybank.ch",
   ]) assert.equal(namesAnotherSite(label, "https://evil.example/login"), true, JSON.stringify(label));
-  assert.equal(siteNamedBy("paypal\u200b.com"), "paypal.com");
+  assert.equal(namesAnotherSite("paypal\u200b.com", "https://paypal.com/"), false, "the site named is paypal.com");
   assert.equal(namesAnotherSite("mybank.ch", "https://www.mybank.ch/login"), false, "the site the link opens");
   for (const label of ["notes.md", "Node.js", "v1.2", "e.g. the docs", "report.pdf", "setup.py", "i.e. this"]) {
     assert.equal(namesAnotherSite(label, "https://evil.example/"), false, label);

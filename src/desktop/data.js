@@ -321,7 +321,6 @@ export function overviewView(since = null, now = Date.now()) {
   // page reports the error itself.
   let stored = [];
   try { stored = readJobs(); } catch {}
-  const jobs = stored.filter(job => !isBotJob(job) && job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
   // Next up: a task or a bot, whichever runs first.
   const upcoming = stored.filter(job => job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
   const after = typeof since === 'string' && STARTED.test(since) ? since : new Date(now - 86_400_000).toISOString();
@@ -329,14 +328,10 @@ export function overviewView(since = null, now = Date.now()) {
     next: upcoming[0] ? { name: upcoming[0].name, at: upcoming[0].next_run_at, bot: isBotJob(upcoming[0]), id: upcoming[0].id } : null,
     recentRuns: runsSince(stored, after),
     newResults: stored.filter(job => !isBotJob(job)).reduce((count, job) => count + (newResultCount(job.id) > 0 ? 1 : 0), 0),
-    bots: stored.filter(isBotJob).length,
     memories: listMemories().length,
     skills: readBuiltInSkills().length + readUserSkills().length,
     // Optional packs this platform has; the renderer shows their pages
-    // (Scripts) only when present. The script count comes from
-    // scripts-data.js, loaded only with the pack.
+    // (Scripts, Changes) only when present.
     featurePacks: { windowsAdmin: windowsAdminAvailable() },
-    nextJob: jobs[0] ? { name: jobs[0].name, at: jobs[0].next_run_at } : null,
-    jobs: jobs.length,
   };
 }

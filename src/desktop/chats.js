@@ -8,7 +8,7 @@ import { createDesktopUI } from "./ui.js";
 import { loadSession as loadSavedSession, sessionTitle, savedSessionInfo, updateSavedConversation } from "../sessions.js";
 import { sameFile } from "../paths.js";
 import { recordDiagnostic } from "../diagnostics.js";
-import { DEFAULT_MAX_WORKING, HARD_MAX_WORKING, parseSetting } from "../settings-registry.js";
+import { HARD_MAX_WORKING, parseSetting } from "../settings-registry.js";
 import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN } from "./ids.js";
 import { createReplayBuffer, REPLAY_LIMITS } from "./chats/replay-buffer.js";
 import { createChatListStore, validSelection, MAX_OPEN_CHATS, MAX_TITLE_CHARS, NEW_CHAT_TITLE } from "./chats/chat-list-store.js";
@@ -19,8 +19,7 @@ import { isFailure } from "../outcomes.js";
 import { discardStagedAttachments } from "../attachments.js";
 
 // The pieces that live in ./chats/ are exported from here too.
-export { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN, createReplayBuffer, REPLAY_LIMITS, createChatListStore, validSelection, MAX_OPEN_CHATS, MAX_TITLE_CHARS };
-export { DEFAULT_MAX_WORKING, HARD_MAX_WORKING };
+export { CHAT_ID_PATTERN, createReplayBuffer, createChatListStore, validSelection };
 const BOT_CHAT_SETTLE = "A bot's chat stays with its bot. Close it instead; the bot keeps the conversation.";
 export const BACKGROUND_PHASE = "Finishing in the background";
 const BACKGROUND_BUSY = "This chat is finishing its task in the background. It opens here when the task ends; Stop ends it now.";
@@ -76,7 +75,7 @@ async function waitUntil(condition, ms, interval = 25) {
 //                                  reported(id, started): the chat was given that run's report
 //   loadSession(id)                reads a saved session (src/sessions.js loadSession)
 //   conversations                  saved conversations, grouped as History groups them
-//                                  ({ id, ids }): all() every one, history() those History lists
+//                                  ({ id, ids }): history() those History lists
 //
 // Only the shown chat starts at launch. Every other chat shows its saved
 // title and starts (agent.start(), then /resume of its conversation) when it
@@ -87,7 +86,7 @@ export function createChatManager(options) {
     createAgent, send, createUI = createDesktopUI, store = null, agentDependencies = {},
     resetComputer = async () => {}, shutdownComputer = async () => {}, setForeground: applyForeground = () => false, onExitRequest = () => {},
     onSessionsChanged = () => {}, onStatus = () => {}, onRun = () => {}, replayLimits = REPLAY_LIMITS, now = Date.now, defaultSelection = () => null,
-    background = null, backgroundPollMs = 1500, bots = null, loadSession = loadSavedSession, conversations = { all: () => [], history: () => [] },
+    background = null, backgroundPollMs = 1500, bots = null, loadSession = loadSavedSession, conversations = { history: () => [] },
   } = options;
   const chats = new Map();
   let activeChatId = null, configured = false, quitting = false, restored = false, lastStatusKey = "";

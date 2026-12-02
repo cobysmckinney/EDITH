@@ -621,7 +621,6 @@ test("desktop data validates its input", { skip: !windows, timeout: 60_000 }, as
   assert.equal(data.exportScriptFromDesktop("Get-Report", path).path, path);
   const after = data.deleteScriptFromDesktop("Has-Help");
   assert.ok(!after.scripts.some((script) => script.name === "Has-Help"));
-  assert.equal(typeof data.scriptsOverview().scripts, "number");
 });
 
 // ---- renderer view helpers (portable) ------------------------------------

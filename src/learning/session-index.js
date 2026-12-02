@@ -7,11 +7,10 @@ import { join } from "node:path";
 import { SESSION_DIR } from "../constants.js";
 import { loadSession } from "../sessions.js";
 import { HOST_RESULT_PREFIX, isInternalUserMessage, startsWithMarker } from "../context.js";
-import { INDEX_DIR, readIndex, writeIndex } from "./session-index-store.js";
+import { readIndex, writeIndex } from "./session-index-store.js";
 import { redactText } from "./redact.js";
 import { tokenize, termMatches } from "../search-terms.js";
 
-export { INDEX_DIR };
 const MAX_TERMS_PER_DOC = 4_000;
 const MAX_TOOL_TEXT = 1_500;
 const MAX_DOCS = 2_000;

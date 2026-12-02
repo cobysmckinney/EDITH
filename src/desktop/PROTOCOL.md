@@ -154,7 +154,7 @@ run; `recentRuns` the runs of tasks and bots that started after `since` (an
 ISO time the renderer keeps: when the window last lost focus; without it the
 last day), newest first, at most five, each `{ jobId, name, bot, outcome,
 started, session }`; `newResults` how many scheduled tasks have runs not
-looked at. `nextJob` (tasks only) is still sent for older renderers.
+looked at.
 
 While the desktop app runs the scheduler, it raises each run's notification
 itself; clicking one sends the global event `open-run` `{ jobId, botId,
@@ -411,8 +411,7 @@ runs a script: "Ask Wingman to run" only prefills the composer with a
 | `importScript(token, { name, description, overwrite })` | `script_save` result | Saves the chosen file under that name; `token` is a 32-hex string from the preview, valid once. A taken name without `overwrite` resolves `{ exists: true }` and keeps the token. A file changed since the preview is not saved. |
 | `restoreScript(name, version)` | script detail | Saves stored version `version` (earlier than the current one) as the next version; nothing is removed. |
 
-`openFolder('scripts')` opens the library folder. `overview()` also reports
-`scripts` (the number of saved scripts).
+`openFolder('scripts')` opens the library folder.
 
 ### Recorded changes (`window.edith`)
 

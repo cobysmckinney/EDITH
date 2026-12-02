@@ -265,7 +265,7 @@ function createChats() {
     onExitRequest: () => { if (!closing && window && !window.isDestroyed()) window.close(); },
     onSessionsChanged: () => sendSessions(),
     // Save and Delete find their conversations here (History's grouping).
-    conversations: { all: () => everySession(), history: () => sessionList() },
+    conversations: { history: () => sessionList() },
     onStatus: view => attention.status(view),
     onRun: event => attention.run(event),
     // A report placed in a bot's chat no longer waits: the bots view changed.
@@ -291,7 +291,6 @@ const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({
 // History. A bot's chat and the sessions of its runs are left out: they are
 // reached from the bot.
 const sessionList = () => groupedSessions(bots.withoutBotSessions(listSessions()));
-const everySession = () => groupedSessions(listSessions());
 // Once per turn of the event loop, however many changes asked for it (#527).
 const sendSessions = coalesced(() => sendEvent({ type: 'sessions', sessions: sessionList() }));
 const checkSessionId = id => {
@@ -725,7 +724,7 @@ function installDataHandlers() {
   });
   handle('help:topic', id => helpTopic(id));
   // since: when the renderer last showed the welcome brief (data.overviewView checks it).
-  handle('overview', async since => ({ ...data.overviewView(since), ...(windowsAdminAvailable() ? (await scriptsData()).scriptsOverview() : {}) }));
+  handle('overview', since => data.overviewView(since));
   // "Run when Wingman is closed": the renderer sends only a boolean.
   handle('autostart', () => backgroundStatus({ fresh: true }));
   handle('autostart-set', async enabled => {

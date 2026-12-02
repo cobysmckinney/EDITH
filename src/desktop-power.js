@@ -110,7 +110,6 @@ export function installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy, 
 
   return {
     notifyBusyChanged,
-    get keepingAwake() { return blockerId !== null; },
     dispose() {
       if (disposed) return;
       disposed = true;

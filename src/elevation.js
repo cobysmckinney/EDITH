@@ -81,7 +81,6 @@ import { windowsPowerShell, windowsSystemTool } from "./windows-system.js";
 import { readSavedConfig } from "./config.js";
 import { DEFAULT_ADMIN_IDLE_MINUTES, readSetting } from "./settings-registry.js";
 
-export { DEFAULT_ADMIN_IDLE_MINUTES };
 const UAC_ANSWER_TIMEOUT_MS = 5 * 60_000;
 const HELPER_EXIT_WAIT_MS = 5_000;
 const PID_POLL_MS = 250;
