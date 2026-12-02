@@ -4,7 +4,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { ensureElectronArchive } from '../scripts/bundle.js';
-import { assertRuntimePublished, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, sourceArchive, uploadArgs } from '../scripts/release-ftp.js';
+import { assertRuntimePublished, isZipFile, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, sourceArchive, uploadArgs, zipDirectory } from '../scripts/release-ftp.js';
+import { zipFiles } from '../scripts/zip.js';
 import { checkReleaseTree, extractZip } from '../src/update/updater.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -156,6 +157,45 @@ test('the dependencies archive is named by its content', () => {
   assert.equal(name, `${'f'.repeat(64)}-win32-x64-${'a'.repeat(16)}.zip`);
   assert.notEqual(name, modulesFileName(build, 'b'.repeat(64)));
   assert.match(`modules/${name}`, /^modules\/[A-Za-z0-9._-]{1,160}\.zip$/, 'a name installers and the updater accept');
+});
+
+// #682: Windows' tar.exe -a picks the format from the archive's name. Built
+// as "<name>.zip.part" the dependencies archive came out as a tar, which
+// only tar.exe unpacks; it is built under a name that ends in .zip, and
+// checked before it is used.
+test('a dependencies archive is used only when it is a zip', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'edith-modules-zip-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const zip = join(directory, 'deps.zip'), tar = join(directory, 'tar.zip'), short = join(directory, 'short.zip');
+  writeFileSync(zip, zipFiles([{ path: 'node_modules/dep/index.js', content: Buffer.from('export default 1;') }]));
+  // A pax tar starts with its first entry's name.
+  writeFileSync(tar, Buffer.concat([Buffer.from('PaxHeader/node_modules'), Buffer.alloc(490)]));
+  writeFileSync(short, 'PK');
+  assert.equal(isZipFile(zip), true);
+  assert.equal(isZipFile(tar), false);
+  assert.equal(isZipFile(short), false);
+  assert.equal(isZipFile(join(directory, 'missing.zip')), false);
+  const script = readFileSync(new URL('../scripts/release-ftp.js', import.meta.url), 'utf8');
+  assert.match(script, /const building = join\(modulesCache, `building-\$\{name\}`\);/, 'the name it is built under ends in .zip');
+  assert.match(script, /zipDirectory\(work, "node_modules", building,[^\n]*\n\s*if \(!isZipFile\(building\)\) throw/);
+  assert.equal(script.includes('`${cached}.part`'), false);
+});
+
+// Runs the tool the release script zips with: zip on Linux and macOS,
+// tar.exe -a on Windows.
+test('the tool that builds the dependencies archive writes a zip the installs unpack', t => {
+  if (process.platform !== 'win32' && spawnSync('zip', ['-v']).error) return t.skip('no zip tool on this computer');
+  const directory = mkdtempSync(join(tmpdir(), 'edith-modules-zip-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  mkdirSync(join(directory, 'work', 'node_modules', 'dep'), { recursive: true });
+  mkdirSync(join(directory, 'work', 'node_modules', '.bin'));
+  writeFileSync(join(directory, 'work', 'node_modules', 'dep', 'index.js'), 'export default 1;');
+  writeFileSync(join(directory, 'work', 'node_modules', '.bin', 'dep'), '#!/bin/sh');
+  const archive = join(directory, 'building-deps.zip');
+  zipDirectory(join(directory, 'work'), 'node_modules', archive);
+  assert.equal(isZipFile(archive), true);
+  extractZip(archive, join(directory, 'out'));
+  assert.equal(readFileSync(join(directory, 'out', 'node_modules', 'dep', 'index.js'), 'utf8'), 'export default 1;');
 });
 
 // The release server is Linux and builds the Windows dependencies with npm's

@@ -176,15 +176,23 @@ that holds the release key. Its command is `wingman-release`
 | Command | What it does |
 | --- | --- |
 | `sudo wingman-release stable` | Releases master as stable. When stable already serves master's commit (uploaded with `--sign` from the desktop), it deploys the website, checks the install and records the release. Otherwise it builds with `--sign`, which this server refuses before the tests because it cannot sign. It refuses if package.json's version is already released from another commit. |
-| `sudo wingman-release beta [commit]` | Publishes next, or another commit of next or master, to beta |
+| `sudo wingman-release beta [commit]` | Publishes next, or another commit of next or master, to beta. A branch name means the branch on GitHub |
 | `sudo wingman-release site [commit]` | Deploys the website only |
 | `sudo wingman-release status` | Shows what each channel serves, the last runs and the next nightly |
 | `sudo wingman-release check` | Tests the key, the upload account, GitHub and the web host; publishes nothing |
 
 The **nightly beta** is a systemd timer (`wingman-release-nightly.timer`,
 00:00 Pacific). It runs `wingman-release nightly`, which publishes `next` to
-beta unless its commit already has a `v*` or `nightly-*` tag or either
-channel already serves it.
+beta unless its commit already has a `v<version>` or `nightly-*` tag or
+either channel already serves it.
+
+Beta copies run whichever of beta and stable was released later (a release's
+date is its commit's). So a commit that the live stable release is not older
+than is never published to beta: it would reach nobody, and the install check
+would install stable. The nightly says so and publishes nothing until `next`
+has a newer commit; `beta` run by hand stops with the reason before the
+tests. Merging `master` into `next` after a stable release gives `next` such
+a commit.
 
 A stable release, start to finish:
 
@@ -253,7 +261,8 @@ needs no npm packages, so that runner skips `npm ci`), and records the
 release on GitHub:
 
 - **beta**: `gh workflow run publish.yml` cuts `nightly-YYYYMMDD` from
-  `next`, unless either channel already serves that commit.
+  `next`, unless either channel already serves that commit or the live
+  stable release is not older than it.
   `-f tag=nightly-YYYYMMDD` publishes an existing tag on `next` or `master`.
 - **stable**: tag the version bump on master and push the tag
   (`git tag v6.2.0 && git push origin v6.2.0`). Then run

@@ -60,7 +60,7 @@ import { contextMenuTemplate } from './context-menu.js';
 import { createAttentionNotifier } from './attention.js';
 import { closePromptOptions, closePromptAnswer, onCloseSetting } from './close-prompt.js';
 import { createWindowStateStore } from './window-state.js';
-import { APP_USER_MODEL_ID, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, refreshTerminalCommand, relaunchCommandLine, terminalCommandPath } from './app-identity.js';
+import { APP_USER_MODEL_ID, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, refreshLauncherCommands, refreshTerminalCommand, relaunchCommandLine, terminalCommandPath } from './app-identity.js';
 import { isElectronExecutable } from '../launcher-executable.js';
 import { notifyExecute } from '../notify.js';
 import { createQuitTeardown } from './quit-teardown.js';
@@ -886,9 +886,9 @@ function refreshLinuxMenuEntry() {
 // Windows: the taskbar pin starts Wingman again (this install's launcher,
 // run by the desktop runtime), with Wingman's icon; the current user's
 // shortcuts get the ID and icon (so Windows shows Wingman's notifications),
-// those an earlier version named EDITH.lnk are renamed, and those and the
-// edith command that start node.exe or an older runtime are pointed at this
-// one (#565). Best effort.
+// those an earlier version named EDITH.lnk are renamed, and those, a pin, the
+// edith command and the installer's .cmd launchers that start node.exe or an
+// older runtime are pointed at this one (#565, #680). Best effort.
 function installAppIdentity() {
   if (process.platform === 'linux') return refreshLinuxMenuEntry();
   if (process.platform !== 'win32') return;
@@ -905,10 +905,13 @@ function installAppIdentity() {
   const launcher = isElectronExecutable(process.execPath) ? process.execPath : null;
   try {
     const startMenu = roaming ? [roaming] : [];
-    const { registered, updated } = refreshShortcuts({ shell, folders: [app.getPath('desktop'), ...startMenu], startMenuFolders: startMenu,
+    const folders = [app.getPath('desktop'), ...startMenu];
+    const { registered, updated } = refreshShortcuts({ shell, folders, startMenuFolders: startMenu,
       otherFolders: common ? [common] : [], pinFolders: pinned ? [pinned] : [], launcherRoot, icon, launcher });
     nativeNotifications = registered;
-    recordDiagnostic('desktop_identity', { outcome: registered ? 'registered' : 'unregistered', count: updated });
+    // The .cmd launchers the installer wrote where it could not make a shortcut.
+    const launchers = launcher ? refreshLauncherCommands({ folders, launcherRoot, executable: launcher }) : 0;
+    recordDiagnostic('desktop_identity', { outcome: registered ? 'registered' : 'unregistered', count: updated + launchers });
   } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'shortcuts', error }); }
   const command = terminalCommandPath();
   if (launcher && command && refreshTerminalCommand({ path: command, launcherRoot, executable: launcher })) {
