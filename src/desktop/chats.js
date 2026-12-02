@@ -188,6 +188,8 @@ export function createChatManager(options) {
         id: chat.id, title: titleOf(chat), customTitle: chat.customTitle,
         sessionId: reopenSessionOf(chat),
         settled: chat.settled, settledAt: chat.settledAt,
+        // The sidebar orders chats by the first and shows the age of the second.
+        createdAt: chat.createdAt, lastActivity: chat.lastActivity,
         selection: chat.agent?.selection ?? chat.pendingSelection ?? null,
         ...(chat.botId ? { botId: chat.botId } : {}),
         ...(directoryOf(chat) ? { directory: directoryOf(chat) } : {}),
@@ -261,13 +263,15 @@ export function createChatManager(options) {
   }
 
   function createChat({ id = newChatId(), title = NEW_CHAT_TITLE, customTitle = false, restoreSessionId = null, settled = false, settledAt = null, selection = null,
-    backgroundOwner = null, botId = null, directory } = {}) {
+    backgroundOwner = null, botId = null, directory, createdAt = null, lastActivity = null } = {}) {
     if (chats.size >= MAX_OPEN_CHATS) throw new Error(`At most ${MAX_OPEN_CHATS} chats can be open. Close one or clear settled chats first.`);
     if (!CHAT_ID_PATTERN.test(id) || chats.has(id)) throw new Error("Invalid chat.");
     const chat = {
       id, title, customTitle, restoreSessionId, settled, settledAt: settled ? settledAt ?? now() : null, pendingSelection: selection, seq: 0, phase: "Starting", promptKind: null,
       lastOutcome: null, unseen: false, submitting: false, starting: false, startError: null, startPromise: null, admin: false,
-      closing: null, createdAt: now(), lastActivity: now(), replay: createReplayBuffer(replayLimits),
+      // A chat restored from the open-chat list keeps its times; a list saved
+      // before they were kept gives none.
+      closing: null, createdAt: createdAt ?? now(), lastActivity: lastActivity ?? now(), replay: createReplayBuffer(replayLimits),
       staged: new Map(), agent: null, background: backgroundOwner ? { pid: backgroundOwner } : null, backgroundNote: null, botId: null,
       // A bot's chat: runs that ended without a run record and are still to
       // be reported here, and the runs already reported in this chat.
@@ -405,10 +409,12 @@ export function createChatManager(options) {
         const chat = createChat({ id: entry.id, title: entry.title, customTitle: entry.customTitle,
           restoreSessionId: ended ? handoffs.handoffSession(handoff, entry.sessionId) : entry.sessionId ?? handoff?.sessionId ?? null,
           settled: entry.settled, settledAt: entry.settledAt, selection: entry.selection, backgroundOwner: handoff?.alive && !handoff.done ? handoff.pid : null,
-          directory: entry.directory,
+          directory: entry.directory, createdAt: entry.createdAt, lastActivity: entry.lastActivity,
           // A bot deleted since leaves an ordinary chat with its conversation.
           botId: entry.botId && bots?.find(entry.botId) ? entry.botId : null });
-        if (handoff && !chat.background) handoffs.noteHandoff(chat, handoff);
+        // What the task left arrives in the chat now, as it does in a window
+        // that was open when the task ended (checkBackground).
+        if (handoff && !chat.background) { handoffs.noteHandoff(chat, handoff); chat.lastActivity = now(); }
         // Applied here once: later windows no longer see it (#498).
         if (ended && handoff.alive) handoffs.take(handoff.pid, chat.id);
       } catch { /* Skip an entry that cannot be restored. */ }

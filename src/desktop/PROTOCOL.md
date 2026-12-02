@@ -578,6 +578,8 @@ batched per chat). Events without `chatId` are global.
   working + awaiting chats. `sessionId` is the chat's current recovery record
   (null until it has a conversation); for a chat not started since launch
   (`ready: false`, `status: 'idle'`) it is the session it will reopen.
+  `createdAt` and `lastActivity` (ms since the epoch) are saved with the
+  open-chat list, so the order of the chats and their ages survive a restart.
   Renaming a chat names its conversation too: History lists it under that name
   after the chat closes and after a restart. See Telling the user for the taskbar
   flash and notifications.

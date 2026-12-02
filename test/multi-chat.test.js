@@ -2,7 +2,7 @@
 // runs them: no Electron, real agents, mock model clients.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -60,10 +60,11 @@ async function until(condition, label = "condition", timeoutMs = 10_000) {
 
 // A manager whose model replies through `reply(messages, signal)`; every
 // event the renderer would receive is kept in `events`.
-async function managerWith(reply, { tools = [], maxWorking = 4, store = null, resetComputer = async () => {}, bots = null } = {}) {
+// `more` is passed to the manager as it is (now, onExitRequest, ...).
+async function managerWith(reply, { tools = [], maxWorking = 4, store = null, resetComputer = async () => {}, bots = null, ...more } = {}) {
   const events = [];
   const manager = createChatManager({
-    createAgent, send: (event) => events.push(event), store, maxWorking, resetComputer, bots,
+    createAgent, send: (event) => events.push(event), store, maxWorking, resetComputer, bots, ...more,
     agentDependencies: { executeLlmCall: (messages, _onText, signal) => reply(messages, signal), loadCustomTools: async () => tools },
   });
   const first = manager.start();
@@ -516,6 +517,44 @@ test("a restarted chat list restores settled chats", async () => {
   const loaded = store.load();
   assert.deepEqual(loaded.chats.map((chat) => [chat.id, chat.settled, chat.settledAt]),
     [["chat-aaaaaaaaaaaa", false, null], ["chat-bbbbbbbbbbbb", true, 1234]]);
+});
+
+test("a restart keeps each chat's creation and last-activity times, and lists saved without them still load (#666)", async () => {
+  const { createChatListStore } = await import("../src/desktop/chats.js");
+  const path = join(fixture, "open-chats-times.json");
+  const store = createChatListStore(path);
+  const minute = 60_000;
+  let clock = Date.UTC(2026, 10, 1);
+  const now = () => clock;
+  const times = (manager) => manager.list().chats.map((chat) => [chat.id, chat.createdAt, chat.lastActivity]);
+  const { manager, first } = await managerWith(async () => final("ok"), { store, now });
+  clock += minute; const second = await newChat(manager);
+  clock += minute; const third = await newChat(manager);
+  clock += minute; await manager.submit(second, "the chat used last").done;
+  manager.activate(third);
+  const before = times(manager);
+  assert.equal(new Set(before.map(([, createdAt]) => createdAt)).size, 3, "the chats were created minutes apart");
+  await manager.quitAll({ timeoutMs: 2000 });
+
+  // Three days later, in a new process.
+  clock += 3 * 24 * 60 * minute;
+  const restarted = await managerWith(async () => final("ok"), { store, now });
+  assert.equal(restarted.manager.activeChatId, third);
+  assert.deepEqual(times(restarted.manager), before, "the sidebar's order and each row's age survive the restart");
+  const closed = await restarted.manager.close(third);
+  assert.equal(closed.activeChatId, second, "the most recently used chat is shown, as before the restart");
+  await restarted.manager.quitAll({ timeoutMs: 2000 });
+
+  // A list saved before the times were kept, or with times that are not numbers.
+  const raw = JSON.parse(readFileSync(path, "utf8"));
+  delete raw.chats[0].createdAt; delete raw.chats[0].lastActivity;
+  Object.assign(raw.chats[1], { createdAt: "yesterday", lastActivity: null });
+  writeFileSync(path, JSON.stringify(raw));
+  assert.deepEqual(store.load().chats.map((chat) => [chat.createdAt, chat.lastActivity]), [[null, null], [null, null]]);
+  clock += minute;
+  const older = await managerWith(async () => final("ok"), { store, now });
+  assert.deepEqual(times(older.manager), [[first, clock, clock], [second, clock, clock]], "a chat without saved times counts from this start");
+  await older.manager.quitAll({ timeoutMs: 2000 });
 });
 
 test("the working-chat limit is read when a message is sent and after a settings change, not for every status event", async () => {
