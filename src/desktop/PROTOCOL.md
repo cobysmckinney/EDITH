@@ -616,7 +616,7 @@ batched per chat). Events without `chatId` are global.
 | `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
 | `reset` | conversation replaced (`/new`, `/resume`); clear the chat view |
 | `activity` | `{ text, level, at }` a line of the Activity log (`activity-event.js`). `level`: `detail` (startup paths, tool calls, raw usage: folded away), `info`, `warning` or `error` (the last two are counted as problems); anything else reads as `info`. `at`: when it happened, in milliseconds since the epoch; a line without it takes its arrival time. Render `text` as plain text. |
-| `clear-activity`, `activity-visible`, `reasoning-visible`, `restore-input`, `focus`, `follow` | view hints, as before. `restore-input` `{ text }` replaces the message box's text. |
+| `activity-visible`, `reasoning-visible`, `restore-input`, `focus`, `follow` | view hints, as before. `restore-input` `{ text }` replaces the message box's text. |
 
 ## Replay
 

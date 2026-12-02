@@ -43,8 +43,6 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
   const listeners = new Set();
   let snapshot = null;
   let closed = false;
-  let resolveClose;
-  const closedPromise = new Promise((resolve) => { resolveClose = resolve; });
   // Set by src/tui/index.js: releases the terminal while a callback runs
   // (an external editor), and ends the Ink app.
   let suspendTerminal = async (callback) => callback();
@@ -518,10 +516,8 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
 
     get closed() { return closed; },
     get viewMode() { return viewMode; },
-    get collapsed() { return collapsed; },
     get prompting() { return cards.length > 0 || waiters.some((waiter) => waiter.label); },
 
-    waitForClose() { return closedPromise; },
     readLine,
     pendingInput() { return lineBuffer.length; },
 
@@ -638,7 +634,6 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
         return entry;
       }
       if (thinking) thinking = null;
-      if (name === "TOOL" && !activityVisible) return entry;
       if (name === "EDITH") { // "EDITH" is the protocol's role id for Wingman's replies.
         sealStream();
         commit({ kind: "role", role: "WINGMAN" });
@@ -658,7 +653,6 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       if (entry === thinking) { changed(); return; }
       if (entry.streamer) { entry.streamer.renderer.write(String(text)); changed(); return; }
       const name = roleName(entry.role);
-      if (name === "TOOL" && !activityVisible) return;
       if (name === "THINKING" && collapsed) return;
       // A message that is no longer the live one: its addition shows on its own.
       if (String(text).trim()) out(plain(text));
@@ -671,9 +665,6 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       if (activityVisible) out(color.dim(`  ${new Date(now()).toLocaleTimeString()}  ${value}`));
       else if (isWarningActivity(value)) out(color.yellow(`  ${compactLine(value, 160)}`));
     },
-
-    clearActivity() { activityEntries.length = 0; },
-    hideActivity() { activityVisible = false; changed(); },
 
     toggleActivity() {
       activityVisible = !activityVisible;
@@ -823,7 +814,6 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       for (const waiter of [...waiters]) deliver(waiter, null);
       for (const card of [...cards]) cancelCard(card);
       changed();
-      resolveClose();
       onClose();
     },
   };

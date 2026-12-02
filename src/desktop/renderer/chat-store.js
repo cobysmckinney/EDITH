@@ -314,7 +314,6 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
     case 'usage': return { ...setTurnUsage(chat, event.text), sessionUsage: String(event.sessionText ?? '') };
     case 'turn-files': return setTurnFiles(chat, event);
     case 'activity': return addActivity(chat, activityEntry(`activity-${chat.id}-${event.seq ?? now}`, event, now));
-    case 'clear-activity': return { ...chat, activity: [] };
     case 'reasoning-visible': return { ...chat, reasoning: Boolean(event.visible) };
     case 'prompt': return { ...chat, prompt: event };
     case 'dismiss-prompt': return chat.prompt?.id === event.id ? { ...chat, prompt: null } : chat;
@@ -411,7 +410,7 @@ export function receiveEvent(store, event, now = Date.now()) {
     if (event.type === 'finished' && next !== store) next = { ...next, runsFinished: store.runsFinished + 1 };
     // The drawer is shared: only the shown chat may open or close it.
     if (event.type === 'activity-visible' && event.chatId === store.selectedChatId) {
-      next = { ...next, drawerOpen: event.visible ?? !store.drawerOpen };
+      next = { ...next, drawerOpen: !store.drawerOpen };
     }
     return next;
   }

@@ -270,7 +270,6 @@ test("close resolves everything waiting", async () => {
   assert.equal(await line, null);
   assert.equal(await approval, false);
   assert.equal(t.ui.closed, true);
-  await t.ui.waitForClose();
 });
 
 test("the full-screen interface is only for real terminals", () => {

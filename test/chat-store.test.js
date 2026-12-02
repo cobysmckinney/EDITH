@@ -433,9 +433,9 @@ test("an activity line keeps its level and the time it happened, also when repla
 
 test("the activity drawer opens only for the shown chat's hint", () => {
   let store = twoChats();
-  store = receiveEvent(store, ev(B, "activity-visible", { visible: true }));
+  store = receiveEvent(store, ev(B, "activity-visible"));
   assert.equal(store.drawerOpen, false);
-  store = receiveEvent(store, ev(A, "activity-visible", { visible: true }));
+  store = receiveEvent(store, ev(A, "activity-visible"));
   assert.equal(store.drawerOpen, true);
 });
 

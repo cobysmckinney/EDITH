@@ -67,22 +67,14 @@ export function installAskUser(ctx) {
   const { ui } = ctx;
   const unattended = () => ctx.isHeadless();
 
-  // The UI's own question prompt, or its plain text prompt with the choices
-  // listed. Resolves the answer text, or null when it was not answered.
-  async function showQuestion(question, options, signal) {
-    if (typeof ui.askUser === "function") return ui.askUser({ question, options, signal });
-    const listed = options.length ? `${question} (${options.join(" / ")})` : question;
-    try { return await ui.ask(listed, false, { title: "Wingman asks" }); } catch { return null; }
-  }
-
   async function askUser(args = {}, context = {}) {
     const { question, options } = normalizeQuestion(args);
     if (!question) return { error: `${ASK_USER_NAME} needs the question text.` };
-    if (unattended() || (typeof ui.askUser !== "function" && typeof ui.ask !== "function")) {
+    if (unattended()) {
       return { action: "not_answered", answered: false, note: NOBODY_NOTE };
     }
     ui.setState("Waiting for your answer", true);
-    const reply = await ctx.promptSerially(() => showQuestion(question, options, context.signal), { signal: context.signal });
+    const reply = await ctx.promptSerially(() => ui.askUser({ question, options, signal: context.signal }), { signal: context.signal });
     const answer = typeof reply === "string" ? reply.trim().slice(0, MAX_ANSWER_CHARS) : "";
     if (!answer) return { action: "not_answered", answered: false, note: DISMISSED_NOTE };
     return { action: "answered", answered: true, answer };

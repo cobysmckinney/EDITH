@@ -161,6 +161,39 @@ test("the desktop shows ask_user as a 'question' prompt answered through the exi
   ui.close();
 });
 
+// --------------------------------------------- the UI contract (#685) --
+
+test("a finished tool reaches the UI through toolFinished only, and the UIs carry no method the engine never calls (#685)", async () => {
+  const lookUp = () => custom("look_up", () => ({ ok: true }), "read-only");
+  const run = async (ui) => {
+    let round = 0;
+    const { agent } = await agentWith(async () => (++round === 1 ? call("look_up") : final()), { tools: [lookUp()], ui });
+    await agent.submit("Look it up");
+    assert.deepEqual(toolResult(agent), { ok: true });
+    return ui;
+  };
+  // The UI is told once, with the call and its result...
+  const finished = [];
+  const telling = mockUi();
+  telling.toolFinished = (tool, result) => finished.push([tool.name, result]);
+  await run(telling);
+  assert.deepEqual(finished, [["look_up", { ok: true }]]);
+  // ...and a UI without the method gets no "TOOL" message in its place.
+  const plain = await run(mockUi());
+  assert.deepEqual(plain.events.filter((event) => event[0] === "message").map((event) => event[1]).filter((role) => role === "TOOL"), []);
+
+  const sent = [];
+  for (const ui of [createDesktopUI((event) => sent.push(event)), createHeadlessUI()]) {
+    for (const name of ["clearActivity", "hideActivity", "collapsed", "waitForClose"]) assert.equal(name in ui, false, name);
+    for (const name of ["toggleActivity", "toggleCollapsed", "showStatus", "toolFinished"]) assert.equal(typeof ui[name], "function", name);
+  }
+  // The renderer: 'activity-visible' is the one drawer hint, and it carries no value.
+  createDesktopUI((event) => sent.push(event)).toggleActivity();
+  assert.deepEqual(sent.filter((event) => event.type === "activity-visible").map(({ type, visible }) => ({ type, visible })), [{ type: "activity-visible", visible: undefined }]);
+  const chat = applyChatEvent({ ...createChat("chat-a"), hydrated: true }, { type: "activity", text: "Retry", seq: 1 });
+  assert.equal(applyChatEvent(chat, { type: "clear-activity", seq: 2 }), chat, "not an event of the protocol");
+});
+
 // ------------------------------------------------- unfinished tasks (#221) --
 
 function evidenceWith(...steps) {
