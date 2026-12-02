@@ -18,7 +18,7 @@ function pdfSettings({ size = "Letter", landscape = false, marginMm = null } = {
 
 // artifacts: the result of createArtifactSession. options: { size,
 // landscape, marginMm }. Resolves the PDF's bytes.
-export async function printHtmlToPdf(artifacts, html, options, { signal, timeoutMs = PRINT_TIMEOUT_MS } = {}) {
+export async function printHtmlToPdf(artifacts, html, options, { signal } = {}) {
   signal?.throwIfAborted();
   await artifacts.ready;
   // Stopped while the session got ready: the abort listener below would not hear it.
@@ -28,7 +28,7 @@ export async function printHtmlToPdf(artifacts, html, options, { signal, timeout
     webPreferences: artifactWebPreferences(artifacts.session, { backgroundThrottling: false }) });
   let timer, onAbort;
   const stopped = new Promise((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error("The page took too long to print. Simplify it (a script may never finish) and try again.")), timeoutMs);
+    timer = setTimeout(() => reject(new Error("The page took too long to print. Simplify it (a script may never finish) and try again.")), PRINT_TIMEOUT_MS);
     onAbort = () => reject(signal.reason ?? new Error("Cancelled."));
     signal?.addEventListener("abort", onAbort, { once: true });
   });

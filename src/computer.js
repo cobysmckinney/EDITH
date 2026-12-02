@@ -36,5 +36,3 @@ export const computerDefinition = {
 export async function computerExecute(args = {}, context = {}) {
   return runCuaOperation(args.operation, args.arguments ?? null, context.signal, context.computerOwner);
 }
-
-export default { definition: computerDefinition, execute: computerExecute };

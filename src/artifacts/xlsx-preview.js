@@ -118,7 +118,7 @@ function cellView(cell, styles, shared) {
 }
 
 function sheetOf(xml, styles, shared, check) {
-  const sheet = { columns: [], rows: [], merges: [], frozenRows: 0, frozenColumns: 0, lastRow: 0, lastColumn: 0, truncated: false, defaultWidth: null };
+  const sheet = { columns: [], rows: [], merges: [], frozenRows: 0, lastRow: 0, lastColumn: 0, truncated: false, defaultWidth: null };
   let row = null, cell = null, capture = null, rowNumber = 0;
   try {
     parseXml(xml, {
@@ -137,7 +137,6 @@ function sheetOf(xml, styles, shared, check) {
           if (Number.isFinite(width) && width > 0) sheet.defaultWidth = width;
         } else if (name === "pane" && /frozen/i.test(attribute("state") ?? "")) {
           sheet.frozenRows = Math.min(integer(attribute("ySplit")), 20);
-          sheet.frozenColumns = Math.min(integer(attribute("xSplit")), 10);
         } else if (name === "mergeCell") {
           const [from, to] = String(attribute("ref") ?? "").split(":").map(parseReference);
           if (from && to && sheet.merges.length < 5_000) sheet.merges.push({ row: from.row, column: from.column, lastRow: to.row, lastColumn: to.column });
@@ -197,7 +196,7 @@ export function parseWorkbook(bytes, { check = () => {} } = {}) {
     const name = String(entry.attrs.name ?? `Sheet${sheets.length + 1}`).slice(0, 80);
     if (entry.attrs.state === "hidden" || entry.attrs.state === "veryHidden") continue;
     if (!relationship || relationship.type !== "worksheet" || !zip.names.includes(relationship.target)) {
-      sheets.push({ name, note: "This sheet is a chart or dialog sheet; it has no cells to show.", columns: [], rows: [], merges: [], frozenRows: 0, frozenColumns: 0, lastRow: 0, lastColumn: 0, truncated: false, defaultWidth: null });
+      sheets.push({ name, note: "This sheet is a chart or dialog sheet; it has no cells to show.", columns: [], rows: [], merges: [], frozenRows: 0, lastRow: 0, lastColumn: 0, truncated: false, defaultWidth: null });
       continue;
     }
     sheets.push({ name, ...sheetOf(zip.read(relationship.target), styles, shared, check) });
