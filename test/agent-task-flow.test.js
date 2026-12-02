@@ -562,3 +562,19 @@ test("/author-skill with a very long description still lets the task change thin
   assert.equal(agent.sessionSnapshot().taskEvidence.objective.length, 50000);
   agent.quit();
 });
+
+// ---------------------------------------- a result too large to return --
+
+test("a changing call whose result is too large is not run again by an identical retry (#646)", async () => {
+  const ui = mockUi();
+  let sent = 0;
+  const invoices = custom("send_invoices", () => { sent++; return { ok: true, receipts: Array.from({ length: 2000 }, (_, id) => ({ id, sent: true, note: "x".repeat(40) })) }; });
+  const replies = [call("send_invoices"), call("send_invoices"), final()];
+  const { agent } = await agentWith(async () => replies.shift(), { ui, tools: [invoices] });
+  await agent.submit("Send the invoices");
+  assert.equal(sent, 1, "the retry is held back until the effect has been looked at");
+  assert.equal(toolResult(agent, 0).outcome_unknown, true);
+  assert.equal(toolResult(agent, 1).blocked_by_unknown, true);
+  assert.deepEqual(agent.sessionSnapshot().taskEvidence.actions.map((action) => action.state), ["outcome_unknown"]);
+  assert.deepEqual(endRuns(ui), ["Unknown"]);
+});
