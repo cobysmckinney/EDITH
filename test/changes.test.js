@@ -235,6 +235,23 @@ test("non-Windows hosts get a clear refusal", { skip: windows ? "covered on non-
   assert.match((await changes.planChange(basePlan())).error, /Windows only/);
 });
 
+test("a subagent's change never gets the elevated session, even for a call marked approved (#638)", async () => {
+  const record = { id: "CHG-20261202-001", host: "localhost", requires_admin: true };
+  const via = async (context) => {
+    const args = { id: record.id };
+    runners.approveElevation(args);
+    return (await runners.runnerFor(record, { args, context })).via;
+  };
+  runners.setElevationProbe(() => false);
+  try {
+    assert.equal(await via({ headless: () => false }), "elevated-session", "the conversation's approved call");
+    assert.equal(await via({ headless: () => false, subagent: false }), "elevated-session");
+    assert.equal(await via({ headless: () => false, subagent: true }), "local", "a subagent's call");
+    assert.equal(await via({ headless: () => true }), "local", "an unattended run");
+    assert.equal((await runners.runnerFor(record, { args: { id: record.id }, context: { headless: () => false } })).via, "local", "a call nobody approved");
+  } finally { runners.setElevationProbe(null); }
+});
+
 // ---------------------------------------------------------------------------
 // Windows integration on user-scope targets
 
@@ -752,6 +769,14 @@ test("admin changes run in the chat's elevated session only after approval; head
     const headless = await changes.applyChange(headlessArgs, { ...context, headless: () => true });
     assert.equal(headless.needs_admin, true);
     assert.equal(launches(), 0);
+
+    // A subagent: no elevation either, even for a call marked approved (#638).
+    const delegatedArgs = { id };
+    runners.approveElevation(delegatedArgs);
+    const delegated = await changes.applyChange(delegatedArgs, { ...context, subagent: true });
+    assert.equal(delegated.needs_admin, true);
+    assert.equal(launches(), 0);
+    assert.equal(keyExists(key), false);
 
     // The approval says it runs as Administrator and may show a UAC prompt.
     const detail = await changes.applyApprovalDetail({ id });
