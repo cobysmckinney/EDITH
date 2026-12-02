@@ -19,7 +19,7 @@ import { processAlive, PROCESS_STARTED_AT, heartbeatStopped, touchLock } from ".
 
 export const DAEMON_LOCK_PATH = join(CONFIG_DIR, "scheduler-daemon.lock");
 const SIGN_IN_STATE_PATH = join(CONFIG_DIR, "scheduler-sign-in.json");
-// How often the background scheduler touches its claim (beatDaemon). A claim
+// How often the background scheduler touches its claim (holdDaemon). A claim
 // whose touches stopped is a dead holder's, even if its PID was reused.
 export const DAEMON_BEAT_MS = 30_000;
 
@@ -57,6 +57,18 @@ export function beatDaemon(path = DAEMON_LOCK_PATH) {
 
 export function releaseDaemon(path = DAEMON_LOCK_PATH) {
   if (readJson(path)?.pid === process.pid) rmSync(path, { force: true });
+}
+
+// What the background scheduler does for as long as it runs: claims the
+// place and beats the claim, so the claim never looks like a dead holder's
+// while this process lives. Returns the function that stops the beat and
+// gives the place up, or null when another live one holds it. The beat does
+// not keep the process alive.
+export function holdDaemon(path = DAEMON_LOCK_PATH, beatMs = DAEMON_BEAT_MS) {
+  if (!claimDaemon(path)) return null;
+  const beat = setInterval(() => beatDaemon(path), beatMs);
+  beat.unref();
+  return () => { clearInterval(beat); releaseDaemon(path); };
 }
 
 // Whether the user turned "Run when Wingman is closed" on. Unset: false.

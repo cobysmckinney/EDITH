@@ -67,6 +67,23 @@ test("a first argument that names no mode prints the usage and exits with 2", (t
   assert.equal(existsSync(join(home, ".edith", "config")), false);
 });
 
+// #625: a line meant for the background scheduler ended up in the terminal
+// interface's start and threw "daemon is not defined" before the agent
+// started. Nothing else runs this mode, so this starts it for real: the
+// connection is already set (no setup questions), its input is at its end.
+test("no argument starts the terminal interface, which runs until its input ends", (t) => {
+  const home = folder(t);
+  const result = run(home, mainJs, [], { API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native",
+    WINGMAN_CLASSIC_CLI: "1", EDITH_LOG: "0" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /^Wingman: /m, "no start or shutdown failure");
+  // The splash, shown once the agent has started, names the model in use.
+  assert.match(result.stdout, /fixture · native tools/, "the agent started");
+  const debug = join(home, ".edith", "debug");
+  assert.deepEqual(existsSync(debug) ? readdirSync(debug) : [], [], "no incident was reported");
+  assert.equal(existsSync(join(home, ".edith", "scheduler.lock")), false, "its scheduler let go of the lock");
+});
+
 test("check runs the desktop runtime check, and launch.js --check keeps working", (t) => {
   const home = folder(t);
   // This Node.js stands in for the runtime: it starts and answers --version.
