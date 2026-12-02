@@ -211,3 +211,18 @@ test("bookmarking a tab keeps the page's whole address, not the shortened one a 
     assert.equal(bookmarks.list()[0].url, long);
   } finally { browser.dispose(); }
 });
+
+test("a refusal for another caller's tab names the tab that was asked for (#660)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-660") });
+  try {
+    const runs = (await browser.run("open", { url: "https://run.example/" }, { run: "run-660" })).tab;
+    const chats = (await browser.run("open", { url: "https://chat.example/" }, {})).tab;
+    const refusal = (tab) => new RegExp(`^There is no tab ${tab}\\. Use operation tabs`);
+    const fromChat = await browser.run("read", { tab: runs }, {});
+    assert.equal(fromChat.not_executed, true);
+    assert.match(fromChat.error, refusal(runs));
+    assert.match((await browser.run("read", { tab: chats }, { run: "run-660" })).error, refusal(chats));
+    // The same words as for a tab that does not exist: the refusal does not say the tab is another's.
+    assert.match((await browser.run("read", { tab: "t999" }, {})).error, refusal("t999"));
+  } finally { browser.dispose(); }
+});

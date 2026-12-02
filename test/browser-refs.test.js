@@ -24,14 +24,16 @@ const elementsBelow = (node) => node.childNodes.filter((child) => child.nodeType
 
 // A document with just enough DOM for the page agent. Every element has a
 // box; `rect` places it ({ left, top, width, height }) and the element at a
-// point is the innermost one whose box holds it.
+// point is the innermost one whose box holds it. `shadow` gives an element an
+// open shadow root with those children; `focusable: false` makes focus() do
+// nothing, as on an element that cannot be focused.
 function standInDocument(build, { url = "https://example.test/", title = "Stand-in" } = {}) {
   const view = {};
   const page = { document: null, location: { href: url }, innerWidth: 1000, innerHeight: 600, window: view, getComputedStyle: (node) => node.style, agentState: undefined };
   const box = ({ left, top, width, height }) => ({ left, top, width, height, right: left + width, bottom: top + height });
   const text = (value, rect) => ({ nodeType: 3, nodeValue: value, textContent: value, rect });
   const element = (tag, attributes = {}, ...children) => {
-    const { style = {}, rect = { left: 0, top: 0, width: 100, height: 20 }, ...rest } = attributes;
+    const { style = {}, rect = { left: 0, top: 0, width: 100, height: 20 }, shadow = null, focusable = true, ...rest } = attributes;
     const node = {
       nodeType: 1, tagName: tag.toUpperCase(), style: { display: "block", visibility: "visible", cursor: "auto", ...style }, parentElement: null, parentNode: null,
       shadowRoot: null, hidden: false, inert: false, isConnected: true, tabIndex: "tabindex" in rest ? Number(rest.tabindex) : -1,
@@ -43,7 +45,7 @@ function standInDocument(build, { url = "https://example.test/", title = "Stand-
       querySelectorAll(selector) { return elementsBelow(this).filter((item) => matches(item, selector)); },
       closest(selector) { for (let current = this; current; current = current.parentElement) if (matches(current, selector)) return current; return null; },
       contains(other) { for (let current = other; current; current = current.parentNode) if (current === this) return true; return false; },
-      getRootNode: () => ({ getElementById: () => null }),
+      getRootNode() { return this.root; },
       get textContent() { return this.childNodes.map((child) => child.textContent).join(""); },
       checkVisibility() {
         if (this.style.display === "contents" || this.style.visibility === "hidden") return false;
@@ -52,22 +54,45 @@ function standInDocument(build, { url = "https://example.test/", title = "Stand-
       },
       assignedNodes: () => [],
       getClientRects() { return [box(this.rect)]; }, getBoundingClientRect() { return box(this.rect); },
-      scrollIntoView() {}, focus() { page.document.activeElement = this; },
+      scrollIntoView() {}, focus() { if (focusable) moveFocus(this); },
       scrollBy({ top = 0 }) { this.scrollTop = Math.max(0, Math.min(this.scrollTop + top, this.scrollHeight - this.clientHeight)); },
     };
     for (const child of node.childNodes) { child.parentNode = node; if (child.nodeType === 1) child.parentElement = node; }
+    if (shadow) node.shadowRoot = shadowRoot(node, shadow);
     return node;
+  };
+  const roots = [];
+  // An open shadow root: a tree of its own, which the host's does not contain.
+  const shadowRoot = (host, children) => {
+    const root = { host, childNodes: children, activeElement: null, getElementById: () => null,
+      elementFromPoint: (x, y) => children.flatMap((child) => [child, ...elementsBelow(child)]).filter((node) => holds(node.rect, x, y)).at(-1) ?? null };
+    for (const child of children) child.parentNode = root;
+    roots.push(root);
+    return root;
+  };
+  // Focus as the DOM reports it: each tree names its own focused element,
+  // and from outside a shadow tree that is the tree's host, never the field.
+  const moveFocus = (target) => {
+    for (const root of roots) root.activeElement = null;
+    for (let node = target; node; node = node.root.host) node.root.activeElement = node;
+  };
+  const adopt = (node, root) => {
+    node.ownerDocument = page.document; node.root = root;
+    for (const child of node.childNodes) if (child.nodeType === 1) adopt(child, root);
+    for (const child of node.shadowRoot?.childNodes ?? []) adopt(child, node.shadowRoot);
   };
   const body = build(element, text);
   const holds = (rect, x, y) => x >= rect.left && x < rect.left + rect.width && y >= rect.top && y < rect.top + rect.height;
   page.document = {
     body, title, activeElement: null, defaultView: view, documentElement: body, scrollingElement: body, readyState: "complete",
+    getElementById: () => null,
     getElementsByTagName: () => [body, ...elementsBelow(body)],
     elementFromPoint: (x, y) => [body, ...elementsBelow(body)].filter((node) => holds(node.rect, x, y)).at(-1) ?? null,
     // A range over one text node: its boxes are the text's.
     createRange: () => ({ node: null, selectNodeContents(node) { this.node = node; }, getClientRects() { return this.node.rect ? [box(this.node.rect)] : []; } }),
   };
-  for (const node of [body, ...elementsBelow(body)]) node.ownerDocument = page.document;
+  roots.push(page.document);
+  adopt(body, page.document);
   return page;
 }
 
@@ -646,4 +671,93 @@ test("the page agent is sent to a document's world once, then called by name", a
   // wait_for reads only what its condition needs.
   assert.deepEqual(Object.keys(agent(accountPage("x"), "waitState", {})).sort(), ["ready", "url"]);
   assert.deepEqual(Object.keys(agent(accountPage("x"), "waitState", { settled: true })).sort(), ["ready", "size", "url"]);
+});
+
+// --- Focus inside a shadow root, and a key for a ref (#660) ---------------------
+
+// The element the page's keys go to: through every shadow root that has one.
+function focusedElement(page) {
+  let active = page.document.activeElement;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  return active;
+}
+const typesIntoFocus = (tab) => (method, params) => { if (method === "Input.insertText") focusedElement(tab.page).value += params.text; };
+const refOf = (content, line) => new RegExp(`\\[(e\\d+)\\] ${line}`).exec(content)[1];
+
+const shadowFormPage = () => standInDocument((el) => el("body", {},
+  el("input", { "aria-label": "Search", rect: at(0) }),
+  el("my-field", { rect: at(30), shadow: [el("input", { placeholder: "Name", rect: at(30) })] }),
+  el("my-field", { rect: at(60), shadow: [el("my-inner", { rect: at(60), shadow: [el("input", { type: "password", "aria-label": "Passphrase", value: "hunter2", rect: at(60) })] })] })));
+
+test("a field inside a shadow root takes typed text and a fill, and shows as focused", async () => {
+  const tab = standInTab(shadowFormPage());
+  tab.onInput = typesIntoFocus(tab);
+  const name = refOf((await tab.driver.run("snapshot", {})).content, 'textbox "Name"');
+  const typed = await tab.driver.run("type", { ref: name, text: "Ada" });
+  assert.deepEqual([typed.ok, typed.field_holds], [true, "Ada"]);
+  assert.match(typed.typed_into, /textbox "Name"/);
+  // The document itself names only the host as focused.
+  assert.equal(tab.page.document.activeElement.tagName, "MY-FIELD");
+  const filled = await tab.driver.run("fill", { fields: [{ ref: name, text: " Lovelace", replace: false }], snapshot: true });
+  assert.deepEqual(filled.filled, [{ ref: name, field_holds: "Ada Lovelace" }]);
+  assert.match(filled.page.content, /textbox "Name" value="Ada Lovelace" focused/);
+  assert.doesNotMatch(filled.page.content, /"Search"[^\n]*focused/);
+});
+
+test("a password field inside a shadow root is typed into and never gives its value", async () => {
+  const tab = standInTab(shadowFormPage());
+  tab.onInput = typesIntoFocus(tab);
+  const first = await tab.driver.run("snapshot", {});
+  const ref = refOf(first.content, 'textbox "Passphrase"');
+  const typed = await tab.driver.run("type", { ref, text: "!", snapshot: true });
+  assert.equal(typed.field_holds, "8 hidden characters");
+  assert.match(typed.page.content, /textbox "Passphrase" value="\(hidden\)" focused/);
+  const read = await tab.driver.run("read", { ref });
+  assert.equal(read.text, "");
+  const fill = (await tab.driver.describeFill([{ ref, text: "1234" }])).fields[0];
+  assert.equal(fill.password, true);
+  assert.equal(/hunter2/.test(JSON.stringify([first, typed, read, fill])), false);
+});
+
+test("a field that does not take focus is still refused, in a shadow root too", async () => {
+  const page = standInDocument((el) => el("body", {},
+    el("input", { "aria-label": "Search", rect: at(0) }),
+    el("my-field", { rect: at(30), shadow: [el("input", { placeholder: "Name", focusable: false, rect: at(30) })] })));
+  const tab = standInTab(page);
+  tab.onInput = typesIntoFocus(tab);
+  const content = (await tab.driver.run("snapshot", {})).content;
+  await tab.driver.run("type", { ref: refOf(content, 'textbox "Search"'), text: "a" });
+  await assert.rejects(tab.driver.run("type", { ref: refOf(content, 'textbox "Name"'), text: "b" }), /textbox "Name"[^\n]* did not take focus/);
+  assert.equal(elementByLabel(tab, "Search").value, "a", "nothing was typed into the field that had focus");
+});
+
+test("press with a ref sends the key only when that control took focus", async () => {
+  const page = standInDocument((el) => el("body", {},
+    el("input", { "aria-label": "City", rect: at(0) }),
+    el("div", { role: "option", focusable: false, rect: at(30) }, "Berlin, Germany"),
+    el("button", { rect: at(60) }, "Search"),
+    el("my-list", { rect: at(90), shadow: [el("button", { rect: at(90) }, "More")] })));
+  const tab = standInTab(page);
+  tab.onInput = typesIntoFocus(tab);
+  const content = (await tab.driver.run("snapshot", {})).content;
+  await tab.driver.run("type", { ref: refOf(content, 'textbox "City"'), text: "Ber" });
+  const keysSent = () => tab.sent.filter((method) => method === "Input.dispatchKeyEvent").length;
+
+  // The option cannot be focused: Enter would go to the field and submit "Ber".
+  await assert.rejects(tab.driver.run("press", { ref: refOf(content, 'option "Berlin, Germany"'), key: "Enter" }),
+    (error) => error.sentToPage === undefined && /option "Berlin, Germany" did not take focus, so the key was not sent/.test(error.message));
+  assert.equal(keysSent(), 0);
+  assert.equal(focusedElement(tab.page), elementByLabel(tab, "City"), "focus is where it was");
+
+  // A control that takes focus gets the key, in a shadow root as well.
+  for (const label of ["Search", "More"]) {
+    const before = keysSent();
+    const pressed = await tab.driver.run("press", { ref: refOf(content, `button "${label}"`), key: "Enter" });
+    assert.equal(pressed.ok, true, label);
+    assert.match(pressed.on, new RegExp(`button "${label}"`));
+    assert.ok(keysSent() > before, label);
+    assert.equal(focusedElement(tab.page).textContent, label);
+  }
+  // Without a ref the key goes to whatever has focus, as before.
+  assert.equal((await tab.driver.run("press", { key: "Tab" })).ok, true);
 });

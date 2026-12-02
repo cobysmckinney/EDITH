@@ -486,9 +486,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (!disposed) { placeAll(); publish(); }
   }
 
+  const noTab = (id) => new PageRefusal(`There is no tab ${String(id).slice(0, 12)}. Use operation tabs to list the open tabs.`);
+
   function requireTab(id) {
     const tab = isTabId(id) ? tabs.get(id) : null;
-    if (!tab || tab.view.webContents.isDestroyed()) throw new PageRefusal(`There is no tab ${String(id).slice(0, 12)}. Use operation tabs to list the open tabs.`);
+    if (!tab || tab.view.webContents.isDestroyed()) throw noTab(id);
     return tab;
   }
 
@@ -616,7 +618,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   const agentTabs = (run) => [...tabs.values()].filter((tab) => !tab.view.webContents.isDestroyed() && visibleTo(tab, run));
   function agentTab(id, run) {
     const tab = requireTab(id);
-    if (!visibleTo(tab, run)) requireTab(null);
+    if (!visibleTo(tab, run)) throw noTab(id);
     return tab;
   }
 

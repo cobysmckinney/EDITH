@@ -542,8 +542,11 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     async press({ key, ref }, signal) {
       const before = location();
       let target;
-      if (ref !== undefined) ({ target } = await evaluate("focusRef", { ref }));
-      else if (dialog) throw dialogRefusal();
+      if (ref !== undefined) {
+        const focused = await evaluate("focusRef", { ref });
+        if (focused.refused) throw new PageRefusal(focused.refused);
+        ({ target } = focused);
+      } else if (dialog) throw dialogRefusal();
       await untilDialog(pressKey(parseKey(key)));
       return afterAction(before, signal, { pressed: key, ...(target ? { on: target } : {}) });
     },
