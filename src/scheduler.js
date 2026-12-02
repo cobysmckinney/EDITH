@@ -9,16 +9,16 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync
 import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
 import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, isBotJob } from "./schedule.js";
-import { writeRunRecord, runRecordSince } from "./run-records.js";
+import { writeRunRecord, runRecordSince, removeRunRecords } from "./run-records.js";
 import { isSuccess, isCompleted } from "./outcomes.js";
 import { readTunables } from "./config.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { reportIncident } from "./incidents.js";
 import { taskReceiptReport } from "./task-evidence.js";
-import { processAlive, PROCESS_STARTED_AT, heartbeatStopped, touchLock } from "./process-owner.js";
+import { processAlive, PROCESS_STARTED_AT, heartbeatStopped, beatStoppedTwice, touchLock } from "./process-owner.js";
 import { BROWSER_CHANNEL_ENV } from "./browser/run-channel.js";
 import { HOST_RESULT_PREFIX, startsWithMarker } from "./context.js";
 
@@ -50,9 +50,19 @@ function readLock(path) {
 // time still bounds the owner's start from below, which is all the boot check needs.
 // A holder that states beat_ms touches the lock on every tick; one whose
 // touches stopped is gone even when another program now has its PID.
+const ownerProcessExists = (lock) => processAlive(lock.pid, Number.isFinite(lock.process_started) ? lock.process_started : Date.parse(lock.started));
+
 function lockOwnerAlive(lock, path) {
   if (heartbeatStopped(path, lock.beat_ms)) return false;
-  return processAlive(lock.pid, Number.isFinite(lock.process_started) ? lock.process_started : Date.parse(lock.started));
+  return ownerProcessExists(lock);
+}
+
+// Whether a lock whose owner is not alive (lockOwnerAlive) may be reclaimed
+// on this check. An owner whose process is gone is not waited for. One whose
+// process exists but stopped beating may have slept with the computer: it is
+// given one more beat to show itself (beatStoppedTwice).
+function lockAbandoned(lock, path) {
+  return !ownerProcessExists(lock) || beatStoppedTwice(path, lock.beat_ms);
 }
 
 function runningJobs() {
@@ -83,9 +93,19 @@ function markInterruptedJobs() {
   interruptedRuns.push(...interrupted);
 }
 
+// Whether two reads of the lock show the same holding of it: one owner
+// taking it once. A scheduler keeps its owner token for as long as it runs
+// and may take the lock many times, so the token alone does not say which.
+function sameHolding(lock, other) {
+  return lock.owner === other.owner && lock.pid === other.pid && lock.started === other.started;
+}
+
+// The marker of one holding (sameHolding). Named after the owner alone, the
+// marker left by a first reclaim refused every later reclaim of that owner,
+// and with it every scheduler, for good (#629).
 function reclaimMarkerPath(path, lock) {
-  const identity = typeof lock.owner === "string" && lock.owner ? lock.owner : `pid${lock.pid}-${lock.started}`;
-  return `${path}.reclaimed-${String(identity).replace(/[^A-Za-z0-9-]/g, "_").slice(0, 80)}`;
+  const holding = JSON.stringify([lock.owner ?? null, lock.pid ?? null, lock.started ?? null]);
+  return `${path}.reclaimed-${createHash("sha256").update(holding).digest("hex").slice(0, 32)}`;
 }
 
 function pruneReclaimMarkers(path, now = Date.now()) {
@@ -100,15 +120,18 @@ function pruneReclaimMarkers(path, now = Date.now()) {
 
 // Reclaims a dead owner's lock. Deleting a pathname is not an atomic
 // compare-and-delete, so contenders first race to create a marker named after
-// the stale owner's unique token: exactly one wins, and no slower contender
-// can later delete the winner's new lock. Markers age out after a day.
+// the stale holding: exactly one wins, and no slower contender can later
+// delete the winner's new lock. Markers age out after a day; they are cleared
+// before a reclaim too, so one left by a contender that died between its
+// marker and its delete does not hold the lock for ever.
 function reclaimStaleLock(path, stale) {
   if (liveOrphanChild(runningJobs())) return false;
+  pruneReclaimMarkers(path);
   const marker = reclaimMarkerPath(path, stale);
   try { writeFileSync(marker, String(process.pid), { mode: 0o600, flag: "wx" }); } catch { return false; }
   try {
     const current = readLock(path);
-    if (current.owner !== stale.owner || current.pid !== stale.pid) { rmSync(marker, { force: true }); return false; }
+    if (!sameHolding(current, stale)) { rmSync(marker, { force: true }); return false; }
     markInterruptedJobs();
     unlinkSync(path);
   } catch (error) {
@@ -142,7 +165,7 @@ export function acquireSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER, ro
   catch (error) { if (error.code !== "ENOENT") return false; } // Unreadable or mid-write: not ours to touch.
   if (current) {
     if (current.pid === process.pid && current.owner === owner) return true;
-    if (lockOwnerAlive(current, path) || !reclaimStaleLock(path, current)) return false;
+    if (lockOwnerAlive(current, path) || !lockAbandoned(current, path) || !reclaimStaleLock(path, current)) return false;
   }
   const acquired = createLock(path, owner, role, beatMs);
   if (acquired) pruneReclaimMarkers(path);
@@ -279,10 +302,13 @@ export function stopJobRun(job, { kill = killProcessTree } = {}) {
 // Removes a job and stops its run when one is in progress, so a task or bot
 // the user deleted does not go on working. The job leaves the store first:
 // the scheduler and the run both check it before they record or announce
-// anything (runDue, runJobHere).
+// anything (runDue, runJobHere). The records of its runs go with it, for a
+// task as for a bot; the job is removed even when they cannot be deleted.
 export function removeScheduledJob(id) {
   const job = removeJob(id);
   stopJobRun(job);
+  try { removeRunRecords(job.id); }
+  catch (error) { recordDiagnostic("scheduled_run_records_not_removed", { job: job.id, phase: "scheduler", error }); }
   return job;
 }
 

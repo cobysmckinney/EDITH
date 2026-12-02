@@ -136,6 +136,78 @@ test("Run now on an active task keeps its schedule, and pausing by hand cancels 
   assert.throws(() => schedule.queueJobRun("nope"), /No scheduled task with id nope/);
 });
 
+// --- A one-off task after its run (#675) ---------------------------------------
+
+// "at 2026-12-01 20:35" for a time, as the tools and the Schedule page write it.
+function atSpec(time) {
+  const date = new Date(time);
+  const two = (value) => String(value).padStart(2, "0");
+  return `at ${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+const slotOf = (spec) => new Date(schedule.nextRunAfter(spec)).toISOString();
+
+// A one-off task whose time came and which the scheduler ran: turned off, with no next run.
+async function spentOneOff(name) {
+  const task = schedule.addJob({ name, schedule: atSpec(Date.now() + 3_600_000), prompt: "Remind me." });
+  const due = Date.now() - 3_600_000;
+  schedule.updateJobs((jobs) => jobs.map((job) => (job.id === task.id ? { ...job, schedule: atSpec(due), next_run_at: new Date(due).toISOString() } : job)));
+  await tickOnce(finishedRun);
+  const spent = schedule.findJob(task.id);
+  assert.deepEqual([spent.enabled, spent.next_run_at, spent.last_status], [false, null, "Finished"]);
+  return spent;
+}
+
+test("a one-off task that already ran is back on once it is given a new time, from the Schedule page and from chat", async () => {
+  const later = atSpec(Date.now() + 7 * 86_400_000);
+  const task = await spentOneOff("Reminder");
+  data.jobActionFromDesktop(task.id, "edit", { name: "Reminder", schedule: later, prompt: "Remind me.", allowComputer: false });
+  let moved = schedule.findJob(task.id);
+  assert.deepEqual([moved.enabled, moved.next_run_at], [true, slotOf(later)], "it waits for the new time");
+  // Resume, clicked as well, leaves it there; so does pausing and resuming.
+  assert.equal(schedule.setJobEnabled(task.id, true).next_run_at, slotOf(later));
+  assert.equal(schedule.setJobEnabled(task.id, false).next_run_at, null);
+  assert.equal(schedule.setJobEnabled(task.id, true).next_run_at, slotOf(later));
+  // It runs at the new time, once.
+  schedule.updateJobs((jobs) => jobs.map((job) => (job.id === task.id ? { ...job, next_run_at: new Date(Date.now() - 1000).toISOString() } : job)));
+  const ran = [];
+  await tickOnce(async (job) => { ran.push(job.id); return finishedRun(); });
+  assert.deepEqual(ran, [task.id]);
+  assert.deepEqual([schedule.findJob(task.id).enabled, schedule.findJob(task.id).runs], [false, 2]);
+  // From chat, where nothing can turn a task on: the result says it is on.
+  const other = await spentOneOff("Follow up");
+  const result = schedule.updateScheduledTaskTool({ id: other.id, schedule: later });
+  assert.deepEqual([result.action, result.enabled, result.next_run_at], ["task_updated", true, slotOf(later)]);
+  // Any new schedule does, not only another one-off.
+  const third = await spentOneOff("Now weekly");
+  assert.equal(schedule.updateJob(third.id, { schedule: "0 9 * * 1" }).enabled, true);
+});
+
+test("a paused task given a one-off time stays paused, and Resume then waits for that time", async () => {
+  const later = atSpec(Date.now() + 7 * 86_400_000);
+  // Never ran: paused by the user, so the edit leaves it paused.
+  const fresh = schedule.addJob({ name: "Fresh", schedule: atSpec(Date.now() + 3_600_000), prompt: "Remind me." });
+  schedule.setJobEnabled(fresh.id, false);
+  assert.deepEqual([schedule.updateJob(fresh.id, { schedule: later }).enabled, schedule.findJob(fresh.id).next_run_at], [false, null]);
+  assert.equal(schedule.setJobEnabled(fresh.id, true).next_run_at, slotOf(later));
+  // A repeating task that has run and was paused: its last run belongs to the old schedule.
+  const hourly = schedule.addJob({ name: "Hourly", schedule: "every 1h", prompt: "Check." });
+  schedule.updateJobs((jobs) => jobs.map((job) => (job.id === hourly.id ? { ...job, next_run_at: new Date(Date.now() - 1000).toISOString() } : job)));
+  await tickOnce(finishedRun);
+  schedule.setJobEnabled(hourly.id, false);
+  assert.deepEqual([schedule.updateJob(hourly.id, { schedule: later }).enabled, schedule.findJob(hourly.id).next_run_at], [false, null]);
+  assert.equal(schedule.setJobEnabled(hourly.id, true).next_run_at, slotOf(later));
+  // The same for a bot.
+  const bot = bots.createBot({ name: "Watcher", mission: "Watch.", schedule: "every 1h" });
+  schedule.updateJobs((jobs) => jobs.map((job) => (job.id === bot.id ? { ...job, next_run_at: new Date(Date.now() - 1000).toISOString() } : job)));
+  await tickOnce(finishedRun);
+  bots.updateBot(bot.id, { enabled: false });
+  assert.deepEqual([bots.updateBot(bot.id, { schedule: later }).enabled, bots.findBot(bot.id).next_run_at], [false, null]);
+  assert.equal(bots.updateBot(bot.id, { enabled: true }).next_run_at, slotOf(later));
+  // A one-off whose time has passed has nothing to wait for, resumed or not.
+  const spent = await spentOneOff("Done");
+  assert.equal(schedule.setJobEnabled(spent.id, true).next_run_at, null);
+});
+
 test("/schedule run on a paused task runs it once, and /schedule remove takes a bot's notebook with it", async () => {
   const { createHeadlessUI } = await import("../src/headless-ui.js");
   const ui = createHeadlessUI();
@@ -329,6 +401,37 @@ test("removing a scheduled task while it runs stops it too, from the Schedule pa
     assert.deepEqual(notifications, []);
     assert.equal(events.find((event) => event.type === "finished").removed, true);
   }
+});
+
+// #676: only deleting a bot removed its run records. A removed task left up
+// to 50 reports on disk that no page lists any more.
+test("removing a scheduled task removes its run records, from the Schedule page and from cancel_scheduled_task", () => {
+  const folder = (id) => join(SCHEDULE_RUNS_DIR, id);
+  const taskWithRun = (name) => {
+    const task = schedule.addJob({ name, schedule: "every 1h", prompt: "Check." });
+    const time = new Date().toISOString();
+    runRecordStore.writeRunRecord(task, { started: time, finished: time, outcome: "Finished", reply: "The whole report.", errors: [], sessionId: null });
+    assert.equal(runRecords(task.id).length, 1);
+    return task;
+  };
+  const kept = taskWithRun("Kept");
+  const fromPage = taskWithRun("From the page");
+  data.jobActionFromDesktop(fromPage.id, "seen");
+  data.jobActionFromDesktop(fromPage.id, "remove");
+  assert.equal(existsSync(folder(fromPage.id)), false);
+  const fromChat = taskWithRun("From chat");
+  assert.equal(botsFeature.handlers.cancel_scheduled_task({ id: fromChat.id }, {}).action, "task_cancelled");
+  assert.equal(existsSync(folder(fromChat.id)), false);
+  // A bot's go the same way.
+  const bot = bots.createBot({ name: "Bot", mission: "Do it." });
+  runRecordStore.writeRunRecord(bot, { started: "2026-11-27T08:00:00.000Z", finished: "2026-11-27T08:01:00.000Z", outcome: "Finished", reply: "Done.", errors: [], sessionId: null });
+  bots.deleteBot(bot.id);
+  assert.equal(existsSync(folder(bot.id)), false);
+  assert.equal(runRecords(kept.id).length, 1, "another task's records are not touched");
+  // Only a job id names a folder of records: nothing else is ever deleted.
+  for (const id of ["", ".", "..", `../${kept.id}`, `${kept.id}/..`, null]) runRecordStore.removeRunRecords(id);
+  assert.equal(runRecords(kept.id).length, 1);
+  assert.equal(existsSync(CONFIG_DIR), true);
 });
 
 test("only a live scheduler's record of a run's process is acted on", async () => {

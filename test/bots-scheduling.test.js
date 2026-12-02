@@ -115,6 +115,33 @@ test("a real bot run records the notebook it wrote as that run's", async () => {
   assert.equal(bots.notebookHistory(bot.id)[0].by, "chat");
 });
 
+// #676: the notebook from before history was kept becomes version 1. It was
+// dated from the notebook file after that file had been replaced, so it
+// carried the time of the change that replaced it.
+test("the notebook from before history was kept is dated when it was written, not when it was replaced", () => {
+  mkdirSync(BOTS_DIR, { recursive: true });
+  // Whole seconds: a file time's milliseconds can come back a nanosecond short.
+  const written = new Date(Math.floor(Date.now() / 1000) * 1000 - 2 * 86_400_000);
+  const oldNotebook = (bot) => {
+    const path = join(BOTS_DIR, `${bot.id}.md`);
+    writeFileSync(path, "- Old lesson\n");
+    utimesSync(path, written, written);
+  };
+  const replaced = bots.createBot({ name: "Replaced", mission: "Keep notes." });
+  oldNotebook(replaced);
+  bots.writeNotebook(replaced.id, "- New lesson", { by: "user" });
+  let [newest, earlier] = bots.notebookHistory(replaced.id);
+  assert.deepEqual([earlier.version, earlier.by, earlier.at], [1, "earlier", written.toISOString()]);
+  assert.ok(Date.now() - Date.parse(newest.at) < 60_000, "the change itself is dated now");
+  // The same when the first recorded change is Undo last change.
+  const undone = bots.createBot({ name: "Undone", mission: "Keep notes." });
+  oldNotebook(undone);
+  writeFileSync(join(BOTS_DIR, `${undone.id}.previous.md`), "- Older lesson\n");
+  bots.restorePreviousNotebook(undone.id);
+  [newest, earlier] = bots.notebookHistory(undone.id);
+  assert.deepEqual([newest.by, earlier.by, earlier.at], ["undo", "earlier", written.toISOString()]);
+});
+
 test("history keeps the newest 30 versions, records a notebook from before it existed, and goes with the bot", () => {
   const bot = bots.createBot({ name: "Keeper", mission: "Keep notes." });
   // A notebook written before history was kept.
@@ -174,6 +201,46 @@ test("a task's name, timing, instructions and computer switch change in place, k
   assert.equal(job.recentRuns[0].outcome, "Finished");
   assert.equal(job.recentRuns[0].session, "s-08");
   assert.throws(() => data.jobActionFromDesktop(task.id, "edit", { name: "x", schedule: 5 }), /Invalid scheduled task/);
+});
+
+// #671: the task and bot editors always send the schedule, spelled as their
+// When fields write it ("every 2 hours" comes back as "every 2h"). Main
+// compared the text, so a rename counted as a new schedule.
+test("an edit that only re-spells the schedule is not a schedule change, for tasks and bots", async () => {
+  const now = Date.parse("2026-11-27T10:00:00.000Z");
+  const soon = "2026-11-27T10:05:00.000Z";
+  const fromEditor = (spec) => view.scheduleFrom(view.whenFromSchedule(spec));
+  for (const [stored, sent] of [["every 2 hours", "every 2h"], ["every 30 min", "every 30m"], ["00 08 * * 1-5", "0 8 * * 1-5"], ["0 9 * * MON", "0 9 * * 1"]]) {
+    if (!/MON/.test(stored)) assert.equal(fromEditor(stored), sent, "what the editor sends for an untouched schedule");
+    const task = schedule.addJob({ name: "Poll", schedule: stored, prompt: "Check." });
+    schedule.updateJobs((jobs) => jobs.map((job) => (job.id === task.id ? { ...job, next_run_at: soon } : job)));
+    const renamed = schedule.updateJob(task.id, { name: "Poll mail", schedule: sent }, undefined, now);
+    assert.deepEqual([renamed.name, renamed.schedule, renamed.next_run_at], ["Poll mail", stored, soon], stored);
+    const bot = bots.createBot({ name: "Watcher", mission: "Watch.", schedule: stored });
+    schedule.updateJobs((jobs) => jobs.map((job) => (job.id === bot.id ? { ...job, next_run_at: soon } : job)));
+    const renamedBot = bots.updateBot(bot.id, { name: "Mail watcher", schedule: sent }, now);
+    assert.deepEqual([renamedBot.name, renamedBot.schedule, renamedBot.next_run_at], ["Mail watcher", stored, soon], `bot ${stored}`);
+    schedule.updateJobs(() => []);
+  }
+  // A one-off that has run, written with a T: renaming it must not be refused as "never runs in the future".
+  const once = schedule.addJob({ name: "Reminder", schedule: "at 2099-12-24T09:00", prompt: "Remind me." });
+  schedule.updateJobs((jobs) => jobs.map((job) => ({ ...job, schedule: "at 2026-11-24T09:00", enabled: false, next_run_at: null, last_run_at: "2026-11-24T14:00:00.000Z", last_status: "Finished" })));
+  assert.equal(fromEditor("at 2026-11-24T09:00"), "at 2026-11-24 09:00");
+  const renamed = schedule.updateJob(once.id, { name: "Old reminder", schedule: "at 2026-11-24 09:00" }, undefined, now);
+  assert.deepEqual([renamed.name, renamed.schedule, renamed.enabled, renamed.next_run_at], ["Old reminder", "at 2026-11-24T09:00", false, null]);
+  // An on-demand bot stays on demand, and a real change is still one.
+  const manual = bots.createBot({ name: "Manual", mission: "Wait." });
+  assert.deepEqual([bots.updateBot(manual.id, { name: "By hand", schedule: null }, now).schedule, bots.findBot(manual.id).next_run_at], [null, null]);
+  const moved = schedule.updateJob(once.id, { schedule: "every 3h" }, undefined, now);
+  assert.deepEqual([moved.schedule, moved.next_run_at], ["every 3h", new Date(now + 3 * 3_600_000).toISOString()]);
+  assert.equal(schedule.sameSchedule("*/15 * * * *", "0,15,30,45 * * * *"), true);
+  assert.equal(schedule.sameSchedule("0 8 1 * *", "0 8 1 */1 *"), true, "the same months however they are listed");
+  assert.equal(schedule.sameSchedule("0 8 * * 1", "0 8 1-31 * 1"), false, "a listed day of month is not a wildcard: either day field may then match");
+  assert.equal(schedule.sameSchedule("every 2h", "every 3h"), false);
+  assert.equal(schedule.sameSchedule("banana", "banana"), true);
+  assert.equal(schedule.sameSchedule("banana", "every 2h"), false);
+  assert.equal(schedule.sameSchedule(null, null), true);
+  assert.equal(schedule.sameSchedule(null, "every 2h"), false);
 });
 
 test("a health check changes only its name and timing; a bot is changed as a bot", () => {
@@ -551,6 +618,32 @@ test("only one background scheduler runs at a time", () => {
   assert.equal(daemon.beatDaemon(), true);
   assert.ok(Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs < 60_000);
   daemon.releaseDaemon();
+});
+
+// #625: the background scheduler claimed its place and never touched the
+// claim again, so two minutes later every other process took it for dead.
+test("the background scheduler keeps its claim fresh for as long as it holds it", async () => {
+  mkdirSync(CONFIG_DIR, { recursive: true });
+  const release = daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20);
+  assert.equal(typeof release, "function", "the place was free");
+  assert.equal(daemon.runningDaemon().pid, process.pid);
+  // Its last touch looks ten minutes old: the next beat makes it fresh again.
+  const old = new Date(Date.now() - 600_000);
+  utimesSync(daemon.DAEMON_LOCK_PATH, old, old);
+  const deadline = Date.now() + 10_000;
+  while (Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs > 60_000 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs < 60_000, "the claim was touched again");
+  release();
+  assert.equal(existsSync(daemon.DAEMON_LOCK_PATH), false, "giving the place up removes the claim");
+  // The beat stopped with it: a claim left there afterwards is not touched.
+  writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.pid, beat_ms: daemon.DAEMON_BEAT_MS }));
+  utimesSync(daemon.DAEMON_LOCK_PATH, old, old);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.ok(Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs > 60_000);
+  rmSync(daemon.DAEMON_LOCK_PATH);
+  // Another live one holds the place: nothing is claimed and nothing beats.
+  writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid }));
+  assert.equal(daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20), null);
 });
 
 const MAIN = fileURLToPath(new URL("../src/main.js", import.meta.url));

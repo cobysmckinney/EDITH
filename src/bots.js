@@ -20,8 +20,8 @@ import { readFileSync, rmSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
-import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, convertJobToBot, checkJobName, checkJobPrompt } from "./schedule.js";
+import { BOTS_DIR } from "./constants.js";
+import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, resumeSlot, sameSchedule, convertJobToBot, checkJobName, checkJobPrompt } from "./schedule.js";
 import { listRunStems, readRun as readRunRecord, runStartedOf, runStem } from "./run-records.js";
 import { removeScheduledJob } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
@@ -104,20 +104,25 @@ export function updateBot(id, changes = {}, now = Date.now()) {
     if (changes.mission !== undefined) next.prompt = checkJobPrompt(changes.mission, { field: "mission", max: MAX_MISSION_CHARS });
     if (changes.allowComputer !== undefined) next.allow_computer = changes.allowComputer === true;
     if (changes.enabled !== undefined) next.enabled = changes.enabled === true;
-    if (changes.schedule !== undefined) next.schedule = isOnDemand(changes.schedule) ? null : parseSchedule(changes.schedule).spec;
+    if (changes.schedule !== undefined) {
+      const spec = isOnDemand(changes.schedule) ? null : parseSchedule(changes.schedule).spec;
+      // The same schedule spelled another way stays as it was written.
+      if (!sameSchedule(spec, job.schedule)) next.schedule = spec;
+    }
     // Pausing or resuming by hand replaces "pause again after this run".
     if (changes.enabled !== undefined) delete next.pause_after_run;
-    // The edit form always sends the schedule; only a real change moves the
-    // next run (renaming an "every 1d" bot must not push it a day out).
+    // The edit form always sends the schedule, in its own spelling; only a
+    // real change moves the next run (renaming an "every 1d" bot must not
+    // push it a day out).
     const scheduleChanged = changes.schedule !== undefined && next.schedule !== job.schedule;
     const enabledChanged = changes.enabled !== undefined && next.enabled !== job.enabled;
     if (scheduleChanged || enabledChanged) {
       // A queued run (Run now) survives a schedule edit; otherwise the next
-      // slot follows the (new) schedule. An unchanged interval keeps counting
-      // from the last run, as resuming a scheduled task does.
+      // slot follows the (new) schedule. An unchanged schedule is resumed as
+      // a scheduled task's is (resumeSlot): an interval keeps counting from
+      // the last run.
       const queued = job.next_run_at && Date.parse(job.next_run_at) <= now && job.last_status !== "running";
-      const lastRun = !scheduleChanged && job.last_run_at ? Date.parse(job.last_run_at) : null;
-      const slot = next.enabled && next.schedule ? nextRunAfter(next.schedule, now, lastRun) : null;
+      const slot = !next.enabled || !next.schedule ? null : scheduleChanged ? nextRunAfter(next.schedule, now) : resumeSlot(next, now);
       next.next_run_at = queued && next.enabled ? job.next_run_at : slot ? new Date(slot).toISOString() : null;
     }
     updated = next;
@@ -135,7 +140,8 @@ export function queueBotRun(id, now = Date.now()) {
 }
 
 // Deletes the bot and everything it kept. A run it has in progress is stopped
-// (removeScheduledJob) and leaves no record or notification behind.
+// and leaves no record or notification behind; the records of its earlier
+// runs are removed with the job (removeScheduledJob).
 export function deleteBot(id) {
   requireBot(id);
   const removed = removeScheduledJob(id);
@@ -144,7 +150,6 @@ export function deleteBot(id) {
   rmSync(pendingChatPath(id), { force: true });
   rmSync(reportedPath(id), { force: true });
   rmSync(historyDirectory(id), { recursive: true, force: true });
-  rmSync(join(SCHEDULE_RUNS_DIR, id), { recursive: true, force: true });
   return removed;
 }
 
@@ -170,11 +175,14 @@ export function notebookVersion(id) {
   return createHash("sha256").update(`${written}\n${text}`).digest().readUIntBE(0, 6) || 1;
 }
 
+// When the stored notebook was written (an ISO time), or null: there is none.
+function notebookWrittenAt(id) {
+  try { return statSync(notebookPath(id)).mtime.toISOString(); } catch { return null; }
+}
+
 export function notebookInfo(id) {
   const text = readNotebook(id);
-  let updated = null;
-  try { updated = statSync(notebookPath(id)).mtime.toISOString(); } catch {}
-  return { text, updated, hasPrevious: Boolean(readText(previousNotebookPath(id)).trim()) };
+  return { text, updated: notebookWrittenAt(id), hasPrevious: Boolean(readText(previousNotebookPath(id)).trim()) };
 }
 
 function atomicWrite(path, text) {
@@ -259,16 +267,17 @@ function pruneVersions(id, numbers) {
   }
 }
 
-// Records the notebook a change produced. before: the text it replaced.
+// Records the notebook a change produced. before: the text it replaced, and
+// beforeWritten: when that text was written (notebookWrittenAt, read before
+// the change replaced the file). It dates version 1 when the replaced
+// notebook is from before history was kept.
 // History is a record beside the notebook: failing to write it never undoes
 // or fails the change itself (no notebook text reaches diagnostics).
-function recordNotebookVersion(id, before, after, author, now = Date.now()) {
+function recordNotebookVersion(id, before, after, author, beforeWritten = null, now = Date.now()) {
   try {
     const numbers = versionNumbers(id);
     if (!numbers.length && before) {
-      let at = new Date(now).toISOString();
-      try { at = statSync(notebookPath(id)).mtime.toISOString(); } catch { /* now, then */ }
-      writeVersion(id, 1, { by: "earlier" }, before, at);
+      writeVersion(id, 1, { by: "earlier" }, before, beforeWritten ?? new Date(now).toISOString());
       numbers.push(1);
     }
     const version = (numbers.at(-1) ?? 0) + 1;
@@ -319,9 +328,10 @@ export function writeNotebook(id, text, author = { by: "chat" }) {
   const notebook = validateNotebook(text);
   const current = readNotebook(id);
   if (current === notebook) return { changed: false, chars: notebook.length };
+  const written = notebookWrittenAt(id);
   keepPreviousNotebook(id, current);
   storeNotebook(notebookPath(id), notebook);
-  const version = recordNotebookVersion(id, current, notebook, author);
+  const version = recordNotebookVersion(id, current, notebook, author, written);
   return { changed: true, chars: notebook.length, ...(version ? { version } : {}) };
 }
 
@@ -351,9 +361,10 @@ export function restorePreviousNotebook(id, { expect = null } = {}) {
   const previous = readPreviousNotebook(id);
   if (previous === null) throw new Error("There is no earlier notebook version.");
   const current = readNotebook(id);
+  const written = notebookWrittenAt(id);
   storeNotebook(notebookPath(id), previous);
   keepPreviousNotebook(id, current);
-  if (previous !== current) recordNotebookVersion(id, current, previous, { by: "undo" });
+  if (previous !== current) recordNotebookVersion(id, current, previous, { by: "undo" }, written);
   return readNotebook(id);
 }
 
