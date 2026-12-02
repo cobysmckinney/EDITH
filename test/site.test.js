@@ -409,7 +409,11 @@ async function runRuntimeDownload(t, { pin = (archive) => archive, env: extra = 
   mkdirSync(join(directory, "Temp"));
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !["EDITH_ELECTRON_PATH", "EDITH_PER_USER"].includes(name.toUpperCase())));
   const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
+    // Windows sets ProgramFiles from ProgramW6432 when it starts a 64-bit
+    // process, so both point at the test's folder; otherwise the installer
+    // would use the real Program Files and ask for an administrator.
     { env: { ...env, EDITH_INSTALL_DIR: join(directory, "Wingman"), LOCALAPPDATA: join(directory, "Local"), ProgramFiles: join(directory, "Program Files"),
+      ProgramW6432: join(directory, "Program Files"),
       TEMP: join(directory, "Temp"), TMP: join(directory, "Temp"), ...extra }, windowsHide: true });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { output += text; });
