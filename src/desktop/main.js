@@ -840,10 +840,11 @@ function installDataHandlers() {
     return importPreviewForDesktop(filePaths[0]);
   });
   // Subagent overrides apply from each chat's next model round.
-  handle('subagents', () => subagents.subagentsView());
-  handle('subagents-save', settings => subagents.saveSubagentsFromDesktop(settings));
-  handle('subagent-create', fields => subagents.createSubagentFromDesktop(fields));
-  handle('subagent-delete', name => subagents.deleteSubagentFromDesktop(name));
+  // A personal subagent's access can depend on a custom tool it lists.
+  handle('subagents', async () => subagents.subagentsView(undefined, await data.loadedCustomToolDefinitions()));
+  handle('subagents-save', async settings => subagents.saveSubagentsFromDesktop(settings, undefined, await data.loadedCustomToolDefinitions()));
+  handle('subagent-create', async fields => subagents.createSubagentFromDesktop(fields, undefined, await data.loadedCustomToolDefinitions()));
+  handle('subagent-delete', async name => subagents.deleteSubagentFromDesktop(name, undefined, await data.loadedCustomToolDefinitions()));
 }
 
 // Text size (Ctrl+= / Ctrl+- / Ctrl+0): the window's zoom level, remembered

@@ -10,7 +10,7 @@ import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, update
 import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';
 import { recentRuns, botFromScheduledTask } from '../bots.js';
 import { schedulerStatus, removeScheduledJob } from '../scheduler.js';
-import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView } from '../extensions.js';
+import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView, customToolDefinitions } from '../extensions.js';
 import { readApprovalRules, addApprovalRule, removeApprovalRule, moveApprovalRule, parseRules, ruleNote } from '../approvals.js';
 import { TOOL_DEFINITIONS } from '../tool-definitions.js';
 import { PROPOSE_PLAN_NAME } from '../agent/modes.js';
@@ -291,6 +291,12 @@ export function usageReportView(period) {
 // effect, or why it did not load. Plain fields only; the modules stay here.
 export async function customToolsSettingsView() {
   return { tools: customToolsView(await loadCustomTools()), folder: TOOLS_DIR };
+}
+
+// The loaded custom tools' definitions, for what Settings, Subagents says
+// about a personal subagent that lists one (src/desktop/subagents-data.js).
+export async function loadedCustomToolDefinitions() {
+  return customToolDefinitions(await loadCustomTools());
 }
 
 export function diagnosticsView() {

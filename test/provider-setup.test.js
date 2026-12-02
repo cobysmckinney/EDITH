@@ -390,6 +390,41 @@ test("a provider keeps a context window per model; the form sets, keeps and clea
   assert.throws(() => providers.setProviderWindow(first.id, "qwen", 12), /between/);
 });
 
+test("at the limit of saved windows the newest are kept, and what is written is what is read (#651)", () => {
+  const address = "https://gateway.invalid/v1";
+  const gateway = addProvider({ name: "Gateway", apiUrl: address, model: "model-0" });
+  for (let index = 0; index < 50; index++) providers.setProviderWindow(gateway.id, `model-${index}`, 8_000 + index);
+  const saved = () => providers.readProviders().providers.find((provider) => provider.id === gateway.id);
+  const inFile = () => JSON.parse(readFileSync(PROVIDERS_PATH, "utf8")).providers.find((provider) => provider.id === gateway.id).windows;
+  assert.equal(Object.keys(saved().windows).length, 50);
+
+  // /context window, or a limit the server stated in an overflow error.
+  providers.setProviderWindow(gateway.id, "new-model", 200_000);
+  assert.equal(providers.providerWindow(saved(), "new-model"), 200_000);
+  assert.equal(providers.providerWindow(saved(), "model-0"), null, "the oldest made room");
+  assert.deepEqual(inFile(), saved().windows);
+  assert.equal(Object.keys(inFile()).length, 50);
+
+  // Setting a model's window again makes it the newest.
+  providers.setProviderWindow(gateway.id, "model-1", 9_999);
+  providers.setProviderWindow(gateway.id, "newer-model", 100_000);
+  assert.deepEqual(["model-1", "model-2", "newer-model"].map((model) => providers.providerWindow(saved(), model)), [9_999, null, 100_000]);
+
+  // Settings, Models: the form's window is saved too.
+  const edited = providers.saveProvider({ id: gateway.id, name: "Gateway", apiUrl: address, model: "form-model", contextTokens: "64000" });
+  assert.equal(edited.windows["form-model"], 64_000);
+  assert.deepEqual([providers.providerWindow(saved(), "form-model"), providers.providerWindow(saved(), "model-3")], [64_000, null]);
+  assert.equal(Object.keys(inFile()).length, 50);
+
+  // A file an earlier version wrote past the limit: its last entries are the newest.
+  const stored = JSON.parse(readFileSync(PROVIDERS_PATH, "utf8"));
+  const entry = stored.providers.find((provider) => provider.id === gateway.id);
+  entry.windows = { ...entry.windows, "written-last": 32_000 };
+  writeFileSync(PROVIDERS_PATH, JSON.stringify(stored));
+  assert.equal(providers.providerWindow(saved(), "written-last"), 32_000);
+  assert.equal(Object.keys(saved().windows).length, 50);
+});
+
 test("the saved window is used for the request's endpoint before CONTEXT_TOKENS, and /context names it", () => {
   const a = addProvider({ name: "A", apiUrl: "https://a.invalid/v1", model: "model-a", contextTokens: "16384" });
   const b = addProvider({ name: "B", apiUrl: "https://b.invalid/v1", model: "model-b" });

@@ -77,8 +77,10 @@ function bound(value, field, fallback, max) {
 }
 
 // "---" front matter of simple "key: value" lines, then the instructions.
+// A byte order mark before it (Windows PowerShell 5.1's UTF8, some editors)
+// is not part of the file's text.
 function splitFrontMatter(content) {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(content);
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(content.replace(/^\uFEFF/, ""));
   if (!match) throw new Error("Missing front matter: start the file with --- lines (description, tools, ...).");
   const fields = Object.create(null);
   for (const line of match[1].split(/\r?\n/)) {
