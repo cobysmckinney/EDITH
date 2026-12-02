@@ -139,6 +139,21 @@ test("the runtime it runs on and the edith command are removed after it exits", 
 });
 
 // #519: an all-users copy under Program Files, run without elevation.
+// #684: a folder whose name only begins with the runtime folder's name is another folder.
+test("a runtime in a folder beside the cache does not make the cache in use", async () => {
+  const fixture = installed();
+  const sibling = `${fixture.runtime}-dev`;
+  mkdirSync(sibling);
+  writeFileSync(join(sibling, "electron.exe"), "x");
+  const later = [];
+  const { code, output } = await run(fixture, ["--yes"], { platform: "win32", later: (path) => later.push(path), execPath: join(sibling, "electron.exe") });
+  assert.equal(code, 0, output);
+  assert.deepEqual(later, [], "nothing is left for after the command ends");
+  assert.equal(existsSync(fixture.runtime), false, "the cache is removed now");
+  assert.doesNotMatch(output, /in use by this command/);
+  assert.equal(existsSync(sibling), true);
+});
+
 test("an install folder this account cannot change is left for an administrator, not reported removed", async () => {
   const fixture = installed();
   const later = [], removed = [];

@@ -189,10 +189,13 @@ export function canChangeFolder(folder) {
 // { refusal } when it must not run; otherwise { remove: [...], admin: [...], kept: [...] }.
 // Whether path is inside folder, by their real paths where they exist (a
 // short 8.3 name and the long one are the same folder).
+// A folder whose name only begins with this folder's name is another folder.
 function within(path, folder, platform) {
   const normal = sameText(platform);
   const real = (value) => { try { return realpathSync.native(value); } catch { return resolve(value); } };
-  return normal(real(path)).startsWith(normal(join(real(folder), "")));
+  const separator = platform === "win32" ? "\\" : "/";
+  const inner = normal(real(path)), outer = normal(real(folder));
+  return inner === outer || inner.startsWith(outer.endsWith(separator) ? outer : outer + separator);
 }
 
 export function planUninstall({ root, home = homedir(), env = process.env, platform = process.platform, withData = false,

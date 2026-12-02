@@ -91,6 +91,26 @@ test("every window.edith method is described in PROTOCOL.md", () => {
   assert.deepEqual(undocumented, []);
 });
 
+// #684: a caller written from the document must not be refused by the preload.
+test("PROTOCOL.md gives the permission methods the arguments the preload requires", async () => {
+  for (const method of ["removePermission", "movePermission"]) {
+    const parameters = new RegExp(`\\b${method}: \\(([^)]*)\\) =>`).exec(preloadSource)?.[1];
+    assert.ok(parameters, `${method} is in the preload`);
+    assert.ok(protocol.includes(`\`${method}(${parameters})\``), `PROTOCOL.md lists ${method}(${parameters})`);
+  }
+  const bridge = exposedBridge();
+  await assert.rejects(bridge.removePermission(0), /Invalid rule removal/);
+  await assert.rejects(bridge.movePermission(0, "up"), /Invalid rule move/);
+});
+
+// #684: a chat's status is "error" for every outcome src/outcomes.js rates as failed.
+test("PROTOCOL.md describes status error as any failed outcome, not one of them", () => {
+  const text = protocol.replace(/\s+/g, " ");
+  assert.doesNotMatch(text, /`error` = outcome `Needs attention`/);
+  assert.match(text, /`error` = an outcome that failed or did not end properly \(`isFailure` in `src\/outcomes\.js`/);
+  assert.match(source("src/desktop/chats.js"), /chat\.lastOutcome && isFailure\(chat\.lastOutcome\) \? "error" : "done"/, "statusOf still decides it that way");
+});
+
 test("the older single-chat bridge is gone", () => {
   const bridge = exposedBridge();
   const { methods } = paths(bridge);

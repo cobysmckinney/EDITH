@@ -169,7 +169,7 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `openFolder(name)`, `overview()`, `memories()`,
 `saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
 `scheduleAction(id, action, payload)`, `autostart.status()`, `autostart.set(enabled)`, `skills()`, `permissions()`, `addPermission(rule)`,
-`removePermission(index)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `learning.*` (see Learning loop) and
+`removePermission(index, id)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `learning.*` (see Learning loop) and
 the script library methods below. `debugPack` takes a pack's `name` from
 `diagnostics().packs` (never a path) and `view` `contents` (the plain-text
 summary `node src/main.js debug --read` prints) or `file` (the pack file's
@@ -230,8 +230,9 @@ it), and each provider in `providers()` carries `windows`, `{ [modelId]: tokens 
 command an exact rule stands for, else `null`), and `tools` the tool names a rule
 can name today (an unknown name gets a warning, not a refusal). `movePermission`
 moves an allow or ask rule `'up'` or `'down'` past the next allow or ask rule;
-block rules apply wherever they are and are not moved. `id` must be the listed
-`details[index].id`, so a move from an out-of-date list is refused. Rules added
+block rules apply wherever they are and are not moved. `removePermission` and
+`movePermission` both need `id`, the listed `details[index].id`: a call without
+it is rejected, and so is a removal or a move from an out-of-date list. Rules added
 here get a dated `note` ("Added in Settings, YYYY-MM-DD"); "Always allow" adds
 "From an approval, YYYY-MM-DD". The renderer never writes a note itself.
 
@@ -573,8 +574,10 @@ batched per chat). Events without `chatId` are global.
   session (`run_shell_elevated`); the header shows "Admin session" with a close
   button (`closeAdmin`).
   `awaitingApproval` is the badge count. `done`/`error` are unseen results of a
-  chat that finished while not active (`error` = outcome `Needs attention` or a
-  failed start); `activate` returns it to `idle`, and so does becoming the
+  chat that finished while not active (`error` = an outcome that failed or did
+  not end properly (`isFailure` in `src/outcomes.js`: `Needs attention`,
+  `Failed`, `Timed out` and the others it rates as bad, and any word it does
+  not know), or a failed start); `activate` returns it to `idle`, and so does becoming the
   active chat because the one shown was settled or closed. `working` counts
   working + awaiting chats. `sessionId` is the chat's current recovery record
   (null until it has a conversation); for a chat not started since launch
