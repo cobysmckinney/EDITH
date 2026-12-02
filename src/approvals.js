@@ -190,9 +190,17 @@ export function loadApprovalRules(path = APPROVALS_PATH) {
   return cache;
 }
 
-function toolPaths(args = {}) {
-  return PATH_FIELDS.filter((field) => typeof args[field] === "string" && args[field])
-    .map((field) => toSlashes(canonicalPath(resolveAbsPath(args[field]))));
+// Local files a call reads under another name: what the graph tool uploads
+// or attaches, what the browser tool puts in a file input. A deny or ask rule
+// guards its folder against these too.
+const GUARDED_FILE_FIELDS = ["body_file", "attachment_file", "files"];
+
+// The canonical paths a call names. guarded: also the files it only reads.
+function toolPaths(args = {}, guarded = false) {
+  return (guarded ? [...PATH_FIELDS, ...GUARDED_FILE_FIELDS] : PATH_FIELDS)
+    .flatMap((field) => (guarded && Array.isArray(args[field]) ? args[field] : [args[field]]))
+    .filter((value) => typeof value === "string" && value)
+    .map((value) => toSlashes(canonicalPath(resolveAbsPath(value))));
 }
 
 // Where a call runs and which script files it runs, for the rules tied to
@@ -230,15 +238,23 @@ function scopeMatches(rule, tool, scope) {
   return scripts !== null && sameScripts(scripts, rule.scripts ?? {});
 }
 
+// An allow rule covers a call only when every path it names is inside the
+// rule's path: a copy with one end elsewhere is not what was allowed. A deny
+// or ask rule guards its path, so one path inside is enough: a move or copy
+// out of a blocked folder, or into it, is blocked like a read of it.
+function pathRuleMatches(rule, args) {
+  const guards = rule.decision !== "allow";
+  const paths = toolPaths(args, guards);
+  const inside = (path) => rule.path.test(path);
+  return paths.length > 0 && (guards ? paths.some(inside) : paths.every(inside));
+}
+
 export function ruleMatches(rule, tool, scope = callScope(tool)) {
   if (rule.tool !== "*" && rule.tool !== tool.name) return false;
   const args = tool.args ?? {};
   if (rule.command && !commandMatches(rule, args.command)) return false;
   if (rule.operation && args.operation !== rule.operation) return false;
-  if (rule.path) {
-    const paths = toolPaths(args);
-    if (!paths.length || !paths.every((path) => rule.path.test(path))) return false;
-  }
+  if (rule.path && !pathRuleMatches(rule, args)) return false;
   return scopeMatches(rule, tool, scope);
 }
 
