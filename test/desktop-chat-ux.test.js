@@ -98,6 +98,22 @@ test("Up in an empty box recalls this chat's sent messages; Down goes forward; o
   assert.equal(recallStep({ key: "ArrowUp", text: "", sent: [], position: null }), null);
 });
 
+test("Up and Down step past a recalled message of several lines; lines the user typed keep their arrows (#665)", () => {
+  const sent = ["first question", "second question", "two\nlines"];
+  const shown = recallStep({ key: "ArrowUp", text: "", sent, position: null });
+  assert.deepEqual(shown, { position: 2, text: "two\nlines" });
+  assert.deepEqual(recallStep({ key: "ArrowUp", text: shown.text, sent, position: shown.position }), { position: 1, text: "second question" });
+  assert.deepEqual(recallStep({ key: "ArrowDown", text: shown.text, sent, position: shown.position }), { position: null, text: "" });
+  assert.equal(recallStep({ key: "ArrowUp", text: "typed\nby hand", sent, position: null }), null, "the caret moves through the user's own lines");
+  assert.equal(recallStep({ key: "ArrowUp", text: "two\nlines, edited", sent, position: 2 }), null, "an edited recall is the user's text");
+  // The message box asks recallStep and adds no rule of its own about line
+  // breaks: one there also stopped the keys on the message recall had shown.
+  const composer = readFileSync(new URL("../src/desktop/renderer/Composer.jsx", import.meta.url), "utf8");
+  const recall = composer.slice(composer.indexOf("const recall = event =>"), composer.indexOf("const keyDown = event =>"));
+  assert.match(recall, /const step = recallStep\(\{ key: event\.key, text, sent: sentHistory\(\), position: recalled\.current \}\);\s+if \(!step\) return false;/);
+  assert.doesNotMatch(recall, /\\n/, "no line-break check in the box");
+});
+
 // --- #208 Keyboard shortcuts and text size ------------------------------------
 
 test("every shortcut needs Ctrl (Cmd on a Mac); single keys, Alt and IME composition never act", () => {
@@ -140,10 +156,13 @@ test("shortcut keys read as the platform says them, in tooltips and the list", (
   const topic = shortcutsTopic();
   for (const shortcut of SHORTCUTS) assert(topic.markdown.includes(`| ${shortcut.keys} | ${shortcut.label} |`), shortcut.id);
   assert(shortcutsTopic({ mac: true }).markdown.includes("| Cmd+N | New chat |"));
-  // While dictating only text size and the list act (switching would end the recording).
+  // While dictating only text size acts: leaving the chat page ends the
+  // recording and throws it away, and the list of shortcuts is a Help page (#665).
   assert.equal(allowedWhileDictating("zoom-in"), true);
   assert.equal(allowedWhileDictating("new-chat"), false);
   assert.equal(allowedWhileDictating("stop"), false);
+  assert.equal(allowedWhileDictating("shortcuts"), false);
+  assert.deepEqual(SHORTCUTS.map((shortcut) => shortcut.id).filter(allowedWhileDictating), ["zoom-in", "zoom-out", "zoom-reset"]);
 });
 
 test("chat shortcuts move through the chats in sidebar order and wrap around", () => {
