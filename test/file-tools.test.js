@@ -353,6 +353,32 @@ test("guidance in the folders above the chat's folder is protected too", () => {
   assert.equal(readFileSync(join(project, "AGENTS.md"), "utf8"), "Project rules.\n");
 });
 
+test("the total AGENTS.md limit leaves out a parent's file, by name, and keeps the chat folder's (#650)", () => {
+  const project = folder("project");
+  const packages = join(project, "packages");
+  const chosen = join(packages, "app");
+  mkdirSync(chosen, { recursive: true });
+  // Each file is within the limit for one file; together they pass the total.
+  writeFileSync(join(project, "AGENTS.md"), `Project rules.\n${"p".repeat(60_000)}\n`);
+  writeFileSync(join(packages, "AGENTS.md"), "Package rules.\n");
+  writeFileSync(join(chosen, "AGENTS.md"), `App rules.\n${"a".repeat(40_000)}\n`);
+  const guidance = readAgentsContext(chosen);
+  const sent = guidance.sections.map((section) => section.path).filter((path) => path.startsWith(project));
+  assert.deepEqual(sent, [join(packages, "AGENTS.md"), join(chosen, "AGENTS.md")], "closest files first to be kept, still outermost first");
+  assert.ok(guidance.text.includes("App rules.") && guidance.text.includes("Package rules.") && !guidance.text.includes("Project rules."));
+  assert.ok(guidance.text.includes(`From ${join(chosen, "AGENTS.md")} (workspace, applied last)`));
+  const warnings = guidance.warnings.filter((warning) => warning.includes(project));
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0].startsWith(`${join(project, "AGENTS.md")} was left out`), warnings[0]);
+  assert.match(warnings[0], /96,000/);
+
+  // Within the limit nothing is left out or reported.
+  writeFileSync(join(project, "AGENTS.md"), "Project rules.\n");
+  const all = readAgentsContext(chosen);
+  assert.equal(all.sections.filter((section) => section.path.startsWith(project)).length, 3);
+  assert.deepEqual(all.warnings.filter((warning) => warning.includes(project)), []);
+});
+
 test("the start directory's guidance stays protected in a chat with its own folder, and other folders are not", () => {
   const chosen = folder("chosen");
   const elsewhere = folder("elsewhere");

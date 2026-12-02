@@ -309,37 +309,42 @@ function readAgentsFileCached(path, mtimeMs) {
   return content;
 }
 
+// One AGENTS.md for a request: its text ("" when it says nothing), or the
+// warning for a file that cannot be included.
+function readAgentsSection(file) {
+  if (file.size > MAX_GUIDANCE_CHARS * 4) {
+    return { file, content: "", warning: `${file.path} is too large to include; the limit is ${MAX_GUIDANCE_CHARS.toLocaleString()} characters.` };
+  }
+  try {
+    const content = readAgentsFileCached(file.path, file.mtimeMs);
+    return { file, content: content.trim() ? content : "" };
+  } catch (err) {
+    return { file, content: "", warning: `${file.path} could not be read: ${err.message}` };
+  }
+}
+
+// Applies the total limit from the workspace upward: the closest file
+// refines the broader ones, so it is the last to be left out. A file that
+// does not fit is left out with a warning that names it. Outermost first, as given.
+function withinAgentsBudget(read) {
+  let totalChars = 0;
+  return read.toReversed().map((entry) => {
+    if (totalChars + entry.content.length <= MAX_AGENTS_TOTAL_CHARS) {
+      totalChars += entry.content.length;
+      return entry;
+    }
+    return { file: entry.file, content: "", warning: `${entry.file.path} was left out: with the AGENTS.md files closer to the workspace it passes the limit of ${MAX_AGENTS_TOTAL_CHARS.toLocaleString()} characters.` };
+  }).reverse();
+}
+
 // Returns the guidance text for a request: every AGENTS.md from the repository
 // root down to the workspace, labeled so the model can tell them apart, capped
 // so a huge file cannot consume the whole request budget.
 export function readAgentsContext(startDirectory = workspaceDirectory()) {
   const files = findAgentsFiles(startDirectory);
-  const warnings = [];
-  const sections = [];
-  let totalChars = 0;
-
-  for (const file of files) {
-    if (file.size > MAX_GUIDANCE_CHARS * 4) {
-      warnings.push(`${file.path} is too large to include; the limit is ${MAX_GUIDANCE_CHARS.toLocaleString()} characters.`);
-      continue;
-    }
-
-    let content;
-    try {
-      content = readAgentsFileCached(file.path, file.mtimeMs);
-    } catch (err) {
-      warnings.push(`${file.path} could not be read: ${err.message}`);
-      continue;
-    }
-    if (!content.trim()) continue;
-    if (totalChars + content.length > MAX_AGENTS_TOTAL_CHARS) {
-      warnings.push(`Additional AGENTS.md files were skipped after reaching ${MAX_AGENTS_TOTAL_CHARS.toLocaleString()} characters.`);
-      break;
-    }
-
-    totalChars += content.length;
-    sections.push({ path: file.path, content, ...file });
-  }
+  const read = withinAgentsBudget(files.map(readAgentsSection));
+  const warnings = read.filter((entry) => entry.warning).map((entry) => entry.warning);
+  const sections = read.filter((entry) => entry.content).map(({ file, content }) => ({ path: file.path, content, ...file }));
 
   const closest = sections.at(-1);
   const text = sections
