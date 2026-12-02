@@ -1,6 +1,6 @@
 // Read-only strict XLSX subset: cells of the workbook's worksheets. The
 // package (ZIP, XML, relationships, content types) is read by src/ooxml-package.js.
-import { zipParts, parseXml, readRelationships, readContentTypes, unreadParts, createWarnings, ExtractionLimit, grouped, firstFive,
+import { zipParts, parseXml, readRelationships, relationshipId, readContentTypes, unreadParts, createWarnings, ExtractionLimit, grouped, firstFive,
   PACKAGE_RELATIONSHIPS_NS, RELATIONSHIPS_NS as R, MAX_ITEMS, MAX_ITEM_CHARS } from './ooxml-package.js';
 import { columnNumber, MAX_COLUMNS } from './cell-reference.js';
 import { decodeCellText } from './spreadsheet-text.js';
@@ -199,7 +199,7 @@ export function parseXlsx(bytes, check) {
     // Defined names (print areas, named ranges) are not extracted and are harmless.
     if (n === 'externalReferences' || n === 'externalReference' || n === 'oleLink' || n === 'ddeLink') fail();
     if (n === 'sheet' && parent === 'sheets') {
-      const name = attr(tag, 'name'), id = tag.attributes[`${R}/id`]?.value ?? tag.attributes['r:id']?.value;
+      const name = attr(tag, 'name'), id = relationshipId(tag);
       if (!name || name.length > 128 || sheetNames.has(name) || !id) fail();
       if (sheets.length >= MAX_SHEETS) overLimit(`XLSX sheet limit exceeded: the workbook has more than ${MAX_SHEETS} sheets.`);
       sheetNames.add(name); sheets.push({ name, id });

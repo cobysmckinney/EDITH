@@ -220,3 +220,16 @@ test("text Excel stored with _xHHHH_ escapes is read as the characters it stands
     F: { formula: "A1", cached_value: "as _x0041_ written" },
   });
 });
+
+test("a sheet's relationship id is found by its namespace, whatever prefix the workbook uses (#659)", () => {
+  const workbook = (declaration, attribute) => ({ "xl/workbook.xml":
+    `<workbook xmlns="${XML}" ${declaration}><sheets><sheet name="First" sheetId="1" ${attribute}="rId1"/></sheets></workbook>` });
+  const read = (name, extra) => TOOL_REGISTRY.extract_document({ path: source(name, xlsxZip(undefined, extra)) });
+  const other = read("other-prefix.xlsx", workbook(`xmlns:rel="${REL}"`, "rel:id"));
+  assert.equal(other.error, undefined, JSON.stringify(other));
+  assert.deepEqual(other.items, [{ sheet: "First", row: 1, cells: { A: "Hello" } }]);
+  assert.deepEqual(read("usual-prefix.xlsx", workbook(`xmlns:r="${REL}"`, "r:id")).items, other.items);
+  // An attribute that is only named r:id, in another namespace or in none, is not a relationship id.
+  assert.match(read("unrelated-namespace.xlsx", workbook('xmlns:r="urn:example:not-relationships"', "r:id")).error, /Malformed or unsafe XLSX package/);
+  assert.match(read("no-namespace.xlsx", workbook("", "id")).error, /Malformed or unsafe XLSX package/);
+});

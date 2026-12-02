@@ -190,6 +190,11 @@ function readXml(xml, callbacks, check) {
 
 const attribute = (tag, name) => tag.attributes[name]?.value;
 
+// A tag's relationship id (usually written r:id): its id attribute in the
+// relationships namespace, whatever prefix the part gives that namespace.
+// The parser names attributes as written; each carries its uri and local name.
+export const relationshipId = (tag) => Object.values(tag.attributes).find((item) => item.uri === RELATIONSHIPS_NS && item.local === 'id')?.value;
+
 // --- Relationships --------------------------------------------------------------
 
 // A .rels part: id -> { type, target }. Every relationship has an id of its
