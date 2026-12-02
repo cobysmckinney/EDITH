@@ -442,12 +442,13 @@ test("install.ps1 refuses a desktop runtime Windows does not find validly signed
 // unpacked under Program Files, not kept in the user's own folders.
 test("install.ps1 puts the desktop runtime under Program Files, or with EDITH_PER_USER in the user's own folder", windowsOnly, async (t) => {
   const standard = await runRuntimeDownload(t);
-  assert.deepEqual(standard.machine, [], "unpacked under Program Files, where the signature check then refused it");
+  assert.match(standard.output, /digital signature is not valid/, standard.output);
+  assert.deepEqual(standard.machine, [], `unpacked under Program Files, where the signature check then refused it: ${standard.output}`);
   assert.equal(standard.user, null, "nothing is written to the user's own runtime folder");
   assert.deepEqual(standard.temp, [], "the download is removed from the temporary folder");
   const perUser = await runRuntimeDownload(t, { env: { EDITH_PER_USER: "1" } });
-  assert.match(perUser.output, /digital signature is not valid/);
-  assert.deepEqual(perUser.user, []);
+  assert.match(perUser.output, /digital signature is not valid/, perUser.output);
+  assert.deepEqual(perUser.user, [], perUser.output);
   assert.equal(perUser.machine, null, "EDITH_PER_USER leaves Program Files alone");
   assert.deepEqual(perUser.temp, []);
 });
