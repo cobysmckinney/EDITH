@@ -47,10 +47,19 @@ test("beta is cut from next, and stable is never rebuilt unsigned", () => {
   assert.ok(stable.indexOf("\n  fi\n", otherwise) < stable.indexOf("deploy_site"), "the website and the GitHub release follow either way");
 });
 
+// env: more environment for the command (a commit's dates).
 const git = (directory, ...args) => {
-  const result = spawnSync("git", ["-C", directory, "-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args], { encoding: "utf8" });
+  const env = typeof args.at(-1) === "object" ? args.pop() : {};
+  const result = spawnSync("git", ["-C", directory, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args],
+    { encoding: "utf8", env: { ...process.env, ...env } });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();
+};
+// A function the command defines on one line.
+const oneLine = (script, name) => {
+  const line = script.split("\n").find((text) => text.startsWith(`${name}() { `) && text.endsWith(" }"));
+  assert.ok(line, `function ${name}`);
+  return line;
 };
 
 // #631: a clone of a repository whose default branch is next has a local
@@ -80,6 +89,86 @@ test("a branch name given to beta or site means the branch on GitHub, not the ch
   assert.equal(resolve(cloned.slice(0, 12)).stdout.trim(), cloned, "a commit");
   assert.deepEqual([resolve("nowhere").status, resolve("nowhere").stdout], [1, ""]);
   for (const name of ["publish_beta", "deploy_site_ref"]) assert.match(body(script, name), /sha=\$\(resolve_ref "\$(ref|1)"\) \|\| fail "unknown ref/, name);
+});
+
+// #682 (a): beta copies run whichever of beta and stable was released later
+// (the commit's date), so the install check after uploading an older commit
+// installed stable and failed, with the release already live and unrecorded.
+test("a commit the live stable release is not older than is not published to beta", { skip: process.platform === "win32" }, (t) => {
+  const script = read("wingman-release");
+  const home = mkdtempSync(join(tmpdir(), "wingman-release-test-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const remote = join(home, "remote"), checkout = join(home, "EDITH");
+  git(home, "init", "--quiet", "--initial-branch=next", remote);
+  const at = "2026-12-01T10:00:00+00:00";
+  git(remote, "commit", "--quiet", "--allow-empty", "-m", "first", { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at });
+  git(remote, "branch", "master");
+  git(home, "clone", "--quiet", remote, checkout);
+  const sha = git(checkout, "rev-parse", "--short=12", "origin/next");
+  const harness = [
+    "set -euo pipefail",
+    `CHECKOUT='${checkout}'`,
+    "say() { printf '%s\\n' \"$*\"; }; fail() { say \"$*\" >&2; exit 1; }",
+    `node() { '${process.execPath}' "$@"; }`,
+    "require_secrets() { :; }; fetch() { :; }; checkout() { :; }; serving() { :; }",
+    "live_field() { case \"$1.$2\" in stable.commit) say \"$STABLE_COMMIT\";; stable.releasedAt) say \"$STABLE_DATE\";; esac; }",
+    "run_tests() { say tests; }; upload() { say \"upload $*\"; }; deploy_site() { say site; }; verify_install() { say \"verify $*\"; }; record() { say \"record $2\"; }",
+    ...["short", "remote_tag", "released_tags", "on_branch"].map((name) => oneLine(script, name)),
+    ...["resolve_ref", "stable_overtakes", "nightly_tag", "publish_beta"].map((name) => `${body(script, name)}\n}`),
+    'publish_beta "$@"',
+  ].join("\n");
+  const beta = (stable, ...args) => spawnSync("bash", ["-c", harness, "bash", ...args],
+    { encoding: "utf8", env: { ...process.env, STABLE_COMMIT: stable.commit ?? "", STABLE_DATE: stable.releasedAt ?? "" } });
+  const newerStable = { commit: "fedcba987654", releasedAt: "2026-12-01T03:00:00-08:00" };
+
+  const nightly = beta(newerStable, "origin/next", "nightly");
+  assert.equal(nightly.status, 0, nightly.stderr);
+  assert.match(nightly.stdout, new RegExp(`^Nothing published: ${sha} is from 2026-12-01T10:00:00(Z|\\+00:00), not later than the live stable release \\(2026-12-01T03:00:00-08:00\\)`));
+  assert.doesNotMatch(nightly.stdout, /tests|upload|record/, "the nightly has nothing to do, and does not fail");
+
+  const byHand = beta(newerStable, "next");
+  assert.equal(byHand.status, 1);
+  assert.match(byHand.stderr, /not later than the live stable release[^\n]*Publish a newer commit/);
+  assert.doesNotMatch(byHand.stdout, /tests|upload|record/, "nothing is tested or uploaded");
+
+  for (const [why, stable] of [["stable is older", { commit: "fedcba987654", releasedAt: "2026-12-01T09:59:59+00:00" }],
+    ["stable serves this commit", { commit: sha, releasedAt: at }], ["no stable release yet", {}]]) {
+    const published = beta(stable, "next");
+    assert.equal(published.status, 0, `${why}: ${published.stderr}`);
+    // master is this commit here, so the website is deployed too.
+    assert.match(published.stdout, /tests\nupload beta\nsite\nverify beta site\nrecord beta\n$/, why);
+  }
+});
+
+// #682 (b): docs/maintaining.md has the maintainer push a vendored-v* tag for
+// the vendored bundle, and "v*" matched it.
+test("a vendored-v* tag does not make the nightly treat a commit as released", { skip: process.platform === "win32" }, (t) => {
+  const script = read("wingman-release");
+  const checkout = mkdtempSync(join(tmpdir(), "wingman-release-test-"));
+  t.after(() => rmSync(checkout, { recursive: true, force: true }));
+  git(checkout, "init", "--quiet");
+  git(checkout, "commit", "--quiet", "--allow-empty", "-m", "first");
+  const released = () => spawnSync("bash", ["-c", `CHECKOUT='${checkout}'\n${oneLine(script, "released_tags")}\nreleased_tags HEAD`], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
+  git(checkout, "tag", "vendored-v6.3.0");
+  assert.deepEqual(released(), []);
+  git(checkout, "tag", "v6.3.0");
+  git(checkout, "tag", "nightly-20261201");
+  assert.deepEqual(released(), ["nightly-20261201", "v6.3.0"]);
+});
+
+// #682 (d): the usage text is the header's command list, and nothing before it.
+test("wingman-release without a command lists its commands", { skip: process.platform === "win32" }, () => {
+  const none = mkdtempSync(join(tmpdir(), "wingman-release-test-"));
+  try {
+    const result = spawnSync("bash", [join(root, "scripts", "release-server", "wingman-release")], { encoding: "utf8", env: { ...process.env, WINGMAN_RELEASE_CONFIG: none } });
+    assert.equal(result.status, 2);
+    const lines = result.stdout.split("\n");
+    assert.match(lines[0], /^ {2}wingman-release stable {2,}\S/);
+    assert.deepEqual(lines.filter((line) => /^ {2}wingman-release /.test(line)).map((line) => line.trim().split(/\s+/)[1]), ["stable", "beta", "nightly", "site", "status", "check"]);
+    assert.ok(lines.filter(Boolean).every((line) => /^ {2}(wingman-release | {10,})/.test(line)), result.stdout);
+    assert.equal(lines.at(-1), "");
+    assert.doesNotMatch(result.stdout, /README|signing key/);
+  } finally { rmSync(none, { recursive: true, force: true }); }
 });
 
 // Runs the command's own `logged` and `verify_install` around stand-in steps.
