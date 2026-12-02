@@ -623,6 +623,52 @@ test("/exit asks the app to close and leaves the chat working when the close is 
   assert.deepEqual([ui.closed, closes], [true, 1]);
 });
 
+test("Clear settled asked twice closes each settled chat once and neither call fails (#669)", async () => {
+  const { manager, first } = await managerWith(async () => final("done"));
+  const ids = [first, await newChat(manager), await newChat(manager)];
+  for (const id of ids) await manager.submit(id, "work to settle").done;
+  const open = await newChat(manager);
+  for (const id of ids) manager.settle(id);
+  const results = await Promise.allSettled([manager.clearSettled(), manager.clearSettled()]);
+  assert.deepEqual(results.map((result) => result.status), ["fulfilled", "fulfilled"]);
+  assert.equal(results[0].value + results[1].value, 3, "each call counts the chats it closed");
+  assert.deepEqual(manager.list().chats.map((chat) => chat.id), [open]);
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("opening one saved conversation twice at once opens one chat (#669)", async () => {
+  const { manager, first } = await managerWith(async () => final("kept reply"));
+  await manager.submit(first, "a conversation for History").done;
+  const keep = await newChat(manager);
+  const { sessionId } = await manager.close(first);
+  const [one, two] = await Promise.all([manager.openSession(sessionId), manager.openSession(sessionId)]);
+  assert.equal(one.id, two.id, "both calls answer with the same chat");
+  assert.deepEqual(manager.list().chats.map((chat) => chat.id), [keep, one.id]);
+  assert.equal(manager.activeChatId, one.id);
+  assert.ok(manager.get(one.id).agent.conversation.some((m) => m.content === "kept reply"));
+  // Once it is open, opening it again shows that chat, as before.
+  assert.equal((await manager.openSession(sessionId)).id, one.id);
+
+  // A session that cannot be resumed fails for both callers and leaves no chat behind.
+  const other = await newChat(manager);
+  await manager.submit(other, "a second conversation").done;
+  const gone = (await manager.close(other)).sessionId;
+  const { loadSession } = await import("../src/sessions.js");
+  const saved = loadSession(gone);
+  rmSync(join(SESSION_DIR, `${gone}.json`));
+  const refusing = createChatManager({
+    createAgent, send: () => {}, loadSession: () => saved,
+    agentDependencies: { executeLlmCall: async () => final("ok"), loadCustomTools: async () => [] },
+  });
+  const shown = refusing.start();
+  await until(() => refusing.configured && refusing.get(shown).agent.ready, "second manager start");
+  const failed = await Promise.allSettled([refusing.openSession(gone), refusing.openSession(gone)]);
+  assert.deepEqual(failed.map((result) => [result.status, result.reason?.message]), [["rejected", "The session was not resumed."], ["rejected", "The session was not resumed."]]);
+  assert.deepEqual(refusing.list().chats.map((chat) => chat.id), [shown]);
+  await refusing.quitAll({ timeoutMs: 2000 });
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
 test("the working-chat limit is read when a message is sent and after a settings change, not for every status event", async () => {
   let reads = 0, limit = 1;
   const { manager, first } = await managerWith(async () => final("ok"), { maxWorking: () => { reads++; return limit; } });

@@ -272,7 +272,7 @@ export function createChatManager(options) {
       lastOutcome: null, unseen: false, submitting: false, starting: false, startError: null, startPromise: null, admin: false,
       // A chat restored from the open-chat list keeps its times; a list saved
       // before they were kept gives none.
-      closing: null, createdAt: createdAt ?? now(), lastActivity: lastActivity ?? now(), replay: createReplayBuffer(replayLimits),
+      closing: null, opening: null, createdAt: createdAt ?? now(), lastActivity: lastActivity ?? now(), replay: createReplayBuffer(replayLimits),
       staged: new Map(), agent: null, background: backgroundOwner ? { pid: backgroundOwner } : null, backgroundNote: null, botId: null,
       // A bot's chat: runs that ended without a run record and are still to
       // be reported here, and the runs already reported in this chat.
@@ -581,12 +581,21 @@ export function createChatManager(options) {
     return { settled, activeChatId };
   }
 
+  // A settled chat Clear settled may close: open, and not working.
+  const clearable = (chat) => chats.get(chat.id) === chat && chat.settled && !chat.closing && !chat.background && !isWorking(chat) && !chat.ui.prompting;
+
   // Closes every settled chat that is not working; their conversations stay
-  // in History. Returns how many were closed.
+  // in History. Returns how many this call closed. Each close is awaited, so
+  // a chat is looked at again when its turn comes: one closed, reopened or
+  // set to work meanwhile (Clear settled asked twice, a message sent to it)
+  // is left alone.
   async function clearSettled() {
-    const settled = [...chats.values()].filter((chat) => chat.settled && !chat.closing && !chat.background && !isWorking(chat) && !chat.ui.prompting);
-    for (const chat of settled) await close(chat.id).catch(() => {});
-    return settled.length;
+    let closed = 0;
+    for (const chat of [...chats.values()].filter(clearable)) {
+      if (!clearable(chat)) continue;
+      try { await close(chat.id); closed++; } catch { /* the others are still closed */ }
+    }
+    return closed;
   }
 
   async function run(chat, work) {
@@ -767,6 +776,9 @@ export function createChatManager(options) {
   function chatWithSession(sessionId, saved) {
     return [...chats.values()].find((chat) => {
       if (chat.closing) return false;
+      // A chat openSession is still starting holds nothing yet; it matches
+      // by the session it was created for.
+      if (chat.opening) return chat.opening.sessionId === sessionId || Boolean(saved?.conversationId && chat.opening.conversationId === saved.conversationId);
       if (!chat.agent.conversation.length) {
         return Boolean(chat.restoreSessionId) && (chat.restoreSessionId === sessionId ||
           (Boolean(saved?.conversationId) && restoringConversationId(chat) === saved.conversationId));
@@ -811,10 +823,22 @@ export function createChatManager(options) {
     if (!configured) throw new Error("Finish setup first.");
     const saved = loadSession(sessionId);
     const route = resumeRoute(sessionId, saved, { here });
+    // Asked again while it is still opening: the same chat, or the same failure.
+    if (route.open?.opening) return route.open.opening.done;
     if (route.open) { activate(route.open.id); return summary(route.open); }
     // A conversation with a bot opens in that bot's chat.
     if (route.bot) return openBot(saved.botChat, { sessionId });
     const chat = createChat();
+    // Recorded before anything is awaited: until /resume has filled the
+    // chat's conversation nothing else says which session it is for, and a
+    // second request would open the conversation in a second chat.
+    chat.opening = { sessionId, conversationId: saved.conversationId ?? null, done: resumeInNewChat(chat, sessionId, here) };
+    return chat.opening.done;
+  }
+
+  // Starts the chat openSession created and resumes the session in it. The
+  // chat is closed again when that fails.
+  async function resumeInNewChat(chat, sessionId, here) {
     try {
       await ensureStarted(chat);
       await run(chat, () => chat.agent.submit(`/resume ${sessionId}${here ? " --here" : ""}`));
@@ -822,7 +846,7 @@ export function createChatManager(options) {
     } catch (error) {
       await close(chat.id).catch(() => {});
       throw error;
-    }
+    } finally { chat.opening = null; }
     activeChatId = chat.id;
     persistList();
     emitStatus();
