@@ -297,6 +297,14 @@ function factsTarget(name) {
   return { name: host.name, host };
 }
 
+// A host whose facts cannot be gathered (SSH for now): what is stored for
+// it, which is the notes host_note saved (#654), or the reason alone.
+function ungatheredFacts(host, stored) {
+  if (!stored) return { error: "Fact gathering supports WinRM (Windows) hosts for now; use run_remote for Linux hosts and record findings with host_note." };
+  return { ...factsView(stored), source: "stored",
+    note: `Facts cannot be gathered over ${host.transport} for now (WinRM hosts only), so this is what is stored: the notes saved with host_note. Use run_remote to look at the host.` };
+}
+
 async function hostFacts(args = {}, { signal } = {}) {
   let target;
   try { target = factsTarget(args.host); } catch (error) { return fail(error); }
@@ -305,7 +313,7 @@ async function hostFacts(args = {}, { signal } = {}) {
     const view = factsView(stored);
     return { ...view, source: "stored", ...(view.stale ? { note: `These facts are older than ${STALE_FACT_DAYS} days; call host_facts with refresh: true before relying on them.` } : {}) };
   }
-  if (target.host && target.host.transport !== "winrm") return { error: "Fact gathering supports WinRM (Windows) hosts for now; use run_remote for Linux hosts and record findings with host_note." };
+  if (target.host && target.host.transport !== "winrm") return ungatheredFacts(target.host, stored);
   let remote;
   try { remote = target.host ? { name: target.host.name, connect: connectScript(target.host) } : undefined; } catch (error) { return fail(error); }
   const collected = await collectFacts({ remote, signal });

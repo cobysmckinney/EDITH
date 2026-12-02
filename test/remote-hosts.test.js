@@ -948,6 +948,26 @@ test("host_facts gathers this machine for real and records notes", { skip: !wind
   assert.match(sshFacts.error, /WinRM/);
 });
 
+test("host_facts returns the notes of an SSH host, whose facts cannot be gathered (#654)", async () => {
+  hosts.addHost({ name: "lin654", address: "lin654.corp.example", transport: "ssh" });
+  try {
+    // Nothing stored yet: only the reason gathering is not possible.
+    assert.match((await feature.handlers.host_facts({ host: "lin654" }, {})).error, /Fact gathering supports WinRM/);
+    assert.deepEqual(feature.handlers.host_note({ host: "lin654", note: "nginx config lives in /srv/nginx" }), { action: "host_note_saved", host: "lin654", notes: 1 });
+    for (const args of [{ host: "lin654" }, { host: "lin654", refresh: true }]) {
+      const view = await feature.handlers.host_facts(args, {});
+      assert.equal(view.error, undefined, JSON.stringify(args));
+      assert.equal(view.source, "stored");
+      assert.deepEqual(view.notes.map((entry) => [entry.note, entry.provenance]), [["nginx config lives in /srv/nginx", "inferred"]]);
+      assert.deepEqual([view.observed_at, view.facts], [null, {}]);
+      assert.match(view.note, /cannot be gathered over ssh/);
+    }
+  } finally {
+    hosts.removeHost("lin654");
+    hosts.removeFacts("lin654");
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Environment index in the model context
 
