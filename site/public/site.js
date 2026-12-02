@@ -3,7 +3,7 @@
 
 const COMMANDS = {
   windows: { prompt: 'PS>', command: 'irm https://agent.ascii.computer/install.ps1 | iex',
-    note: 'Run in PowerShell. Needs Node.js 22.13 or newer. Windows asks for an administrator once, to put the desktop runtime under Program Files.' },
+    note: 'Run in PowerShell. Needs nothing else installed. Windows asks for an administrator once, to put the desktop runtime under Program Files.' },
   macos: { prompt: '$', command: 'curl -fsSL https://agent.ascii.computer/install.sh | bash',
     note: 'Run in Terminal. Needs Node.js 22.13 or newer. Adds the edith command for the terminal interface.' },
   linux: { prompt: '$', command: 'curl -fsSL https://agent.ascii.computer/install.sh | bash',
