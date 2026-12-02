@@ -420,7 +420,7 @@ async function runRuntimeDownload(t, { pin = (archive) => archive, env: extra = 
   const status = await new Promise((done) => child.once("close", done));
   const list = (path) => (existsSync(path) ? readdirSync(path) : null);
   // Where the runtime goes: under Program Files, or with EDITH_PER_USER for this user.
-  const machine = list(join(directory, "Program Files", "EDITH", "electron")), user = list(join(directory, "Local", "edith-electron"));
+  const machine = list(join(directory, "Program Files", "Wingman", "electron")), user = list(join(directory, "Local", "edith-electron"));
   return { status, output: output.replace(/\s+/g, " "), served, machine, user, unpacked: [...(machine ?? []), ...(user ?? [])], temp: list(join(directory, "Temp")) };
 }
 
@@ -474,7 +474,7 @@ test("the functions install.ps1 runs as an administrator use nothing else from i
 // compared with the one the installer computed.
 test("install.ps1 runs as an administrator only a copy under Program Files with the SHA-256 it expects", () => {
   const runner = /function Invoke-Elevated[\s\S]*?\n  \}\r?\n/.exec(installPs1)?.[0] ?? "";
-  assert.match(runner, /GetFolderPath\(''ProgramFiles''\)/, "Program Files is found through Windows, not the environment");
+  assert.match(runner, /Join-Path \(\[Environment\]::GetFolderPath\(''ProgramFiles''\)\) ''Wingman''/, "Program Files is found through Windows, not the environment");
   assert.match(runner, /Copy-Item -LiteralPath \$\(ConvertTo-Literal \$steps\) -Destination `\$elevatedStepsCopy/);
   assert.match(runner, /Get-FileHash -LiteralPath `\$elevatedStepsCopy -Algorithm SHA256\)\.Hash -ne '\$hash'\) \{ exit 87 \}; Get-Content -LiteralPath `\$elevatedStepsCopy -Raw \| Invoke-Expression/);
   assert.doesNotMatch(runner, /Invoke-Expression[^;]*\$steps/, "the file in the temporary folder is never run itself");
@@ -486,7 +486,11 @@ test("install.ps1 runs as an administrator only a copy under Program Files with 
 // reuse its variable, or that command would remove the wrong file after.
 test("install.ps1 installs under Program Files as an administrator, running only the install.mjs it checked", () => {
   const installer = /function Invoke-InstallerElevated[\s\S]*?\n  \}\r?\n/.exec(installPs1)?.[0] ?? "";
-  assert.match(installPs1, /\$default = if \(\$earlier\) \{ \$earlier \} elseif \(\$perUser\) \{ \$userCopy \} else \{ Join-Path \$env:ProgramFiles 'Wingman' \}/);
+  // All of Wingman in one folder: the copy in app, the runtime in electron, where the launcher looks.
+  assert.match(installPs1, /\$machineFolder = Join-Path \$env:ProgramFiles 'Wingman'/);
+  assert.match(installPs1, /\$default = if \(\$earlier\) \{ \$earlier \} elseif \(\$perUser\) \{ \$userCopy \} else \{ Join-Path \$machineFolder 'app' \}/);
+  assert.match(installPs1, /\$machineRuntimes = Join-Path \$machineFolder 'electron'/);
+  assert.match(installer, /Join-Path \(\[Environment\]::GetFolderPath\('ProgramFiles'\)\) 'Wingman'\) \('\.installer-'/);
   assert.match(installer, /Copy-Item -LiteralPath \$\(ConvertTo-Literal \$Installer\) -Destination `\$installerCopy/);
   assert.match(installer, /Get-FileHash -LiteralPath `\$installerCopy -Algorithm SHA256\)\.Hash -ne '\$hash'\)/);
   assert.match(installer, /Start-Process -FilePath \$\(ConvertTo-Literal \$runtime\.Path\) -ArgumentList \('`"' \+ `\$installerCopy/);

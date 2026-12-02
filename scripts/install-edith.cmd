@@ -1,6 +1,7 @@
 @echo off
-rem Double-click to set Wingman up for this user. For every user, run from an
-rem administrator prompt: scripts\install-edith.cmd -AllUsers
+rem Sets Wingman up for every user of this computer: run it from an
+rem administrator prompt. For yourself only, without one:
+rem scripts\install-edith.cmd -PerUser
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-edith.ps1" %*
 echo.
 pause
