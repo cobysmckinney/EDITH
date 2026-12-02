@@ -2,7 +2,7 @@ import React, { memo, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { PageHeader, Empty, ExpandableRow, SearchField, useLoader, LineDiff } from './ui.jsx';
-import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, editErrorText, filterSkills, LEARNING_MODE_LABELS } from './learning-view.js';
+import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, editErrorText, filterSkills, skippedSkillFiles, LEARNING_MODE_LABELS } from './learning-view.js';
 
 const api = window.edith;
 
@@ -149,6 +149,16 @@ function Learning({ view, onChanged, onError }) {
   </>;
 }
 
+// Files in the skills folder that Wingman left out, each with the reason. The
+// names and reasons are shown as text.
+function SkippedFiles({ files }) {
+  if (!files.length) return null;
+  return <div role="status" aria-label="Skipped files">
+    <p className="page-note">Skipped files: Wingman could not load {files.length === 1 ? 'this file' : 'these files'} from your skills folder.</p>
+    <dl className="row-facts">{files.map(({ file, reason }) => <React.Fragment key={file}><dt>{file}</dt><dd>{reason}</dd></React.Fragment>)}</dl>
+  </div>;
+}
+
 export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose }) {
   const [version, setVersion] = useState(0);
   const { data, error } = useLoader(api.skills, `${refresh}:${version}`);
@@ -174,6 +184,7 @@ export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose
     {data && searching && !shown.length && <Empty title="Nothing matches">Try other words.</Empty>}
     {data && (!searching || personal.length > 0) && <>
       <h2 className="section-title">Yours</h2>
+      <SkippedFiles files={skippedSkillFiles(learning)} />
       {personal.length
         ? <div className="rows">{personal.map(skill => <SkillRow key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
         : <Empty title="No skills of your own yet">Teach one by describing a task you repeat, have Wingman learn your SOPs from a folder or a web page, or let it learn from your work. Either way the steps are written down for next time.</Empty>}

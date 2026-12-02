@@ -779,3 +779,23 @@ test("Memory search keeps memories that hold every word typed, in any order (#67
   assert.deepEqual(names("finance"), ["rules"]);
   assert.deepEqual(names("  "), ["home-address", "rules"]);
 });
+
+// --- Skills page: files that did not load (#677) ------------------------------
+
+test("the Skills page lists the skill files that were skipped, as text, and nothing when there are none (#677)", async () => {
+  const { skippedSkillFiles } = await import("../src/desktop/renderer/learning-view.js");
+  const warnings = [{ file: "long-sop.md", reason: "The skill is longer than 32,000 characters." }, { file: "<b>odd</b>.md", reason: "Its edith-skill-metadata block is malformed." }];
+  assert.deepEqual(skippedSkillFiles({ mode: "auto", skillWarnings: warnings }), warnings);
+  // A view without the field (a main process that does not send it yet) shows nothing.
+  for (const view of [null, undefined, {}, { skillWarnings: [] }, { skillWarnings: "long-sop.md" }, { skillWarnings: null }]) assert.deepEqual(skippedSkillFiles(view), []);
+  // Only names and reasons are taken, and only entries that have both.
+  assert.deepEqual(skippedSkillFiles({ skillWarnings: [{ file: "a.md", reason: "Unreadable.", content: "secret steps" }, { file: "", reason: "x" }, { file: "b.md" }, null, "c.md"] }),
+    [{ file: "a.md", reason: "Unreadable." }]);
+  const page = await rendererSource("SkillsPage.jsx");
+  const list = componentBody(page, "SkippedFiles");
+  assert.match(list, /if \(!files\.length\) return null;/, "nothing is drawn without warnings");
+  assert.match(list, /<dt>\{file\}<\/dt><dd>\{reason\}<\/dd>/, "names and reasons are text nodes");
+  assert.doesNotMatch(page, /dangerouslySetInnerHTML/);
+  const yours = page.slice(page.indexOf('<h2 className="section-title">Yours</h2>'), page.indexOf('<h2 className="section-title">Built in</h2>'));
+  assert.match(yours, /^<h2 className="section-title">Yours<\/h2>\n\s*<SkippedFiles files=\{skippedSkillFiles\(learning\)\} \/>/);
+});
