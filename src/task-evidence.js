@@ -107,6 +107,11 @@ export function wasRetried(action, actions) {
   return actions.some(later => (later.state === 'submitted' || later.state === 'verified') &&
     later.name === action.name && later.target === action.target && serialOf(later) > serial);
 }
+// An edit that left the file as it was (edit_file answers "unchanged"): the
+// call settled, so it still retries a failed attempt, but it wrote nothing.
+// It replaces no earlier change, no read verifies it, and it leaves nothing
+// to check.
+const wroteNothing = action => action.unchanged === true;
 // A file change that a later successful change to the same file replaced
 // (an edit, then another edit): the file never holds its revision again, so
 // no read can verify it. The later change carries the obligation. Archived
@@ -116,7 +121,7 @@ export function wasSuperseded(action, actions, archived = []) {
   if (action.state !== 'submitted' || !FILE_MUTATIONS.has(action.name) || !action.target) return false;
   const serial = serialOf(action);
   return [...actions, ...archived].some(later => FILE_MUTATIONS.has(later.name) && later.target === action.target &&
-    LATER_SETTLED_STATES.has(later.state ?? 'verified') && serialOf(later) > serial);
+    LATER_SETTLED_STATES.has(later.state ?? 'verified') && !wroteNothing(later) && serialOf(later) > serial);
 }
 // The task's record and its subagents' records: a task is judged by all of
 // them; retries and replacements are matched within one record.
@@ -167,7 +172,7 @@ export function describeActions(actions, limit = 3) {
 export function taskReceiptReport(task) {
   const verified = [...(task.archived ?? []).map(item => item.id),
     ...task.actions.filter(item => item.state === 'verified').map(item => item.id)];
-  const unresolved = task.actions.filter(item => item.state !== 'verified' && !task.excludedActionIds?.includes(item.id));
+  const unresolved = task.actions.filter(item => item.state !== 'verified' && !wroteNothing(item) && !task.excludedActionIds?.includes(item.id));
   const legacy = (task.verifiedCount ?? 0) - (task.archived?.length ?? 0);
   const dropped = task.droppedUnresolved ?? 0;
   const own = `task ${task.taskId}; verified ${verified.length + Math.max(0, legacy)}${verified.length ? ` [verified ${verified.join(', ')}]` : ''}` +
@@ -191,6 +196,8 @@ export function validTaskEvidence(value) {
         (action.expectedPredicateHash !== undefined && (!revision(action.expectedPredicateHash) || action.name !== 'computer' ||
           !action.target?.startsWith('window:') || typeof action.operation !== 'string' || action.operation.length > 64)) ||
         (action.operationHash !== undefined && (!revision(action.operationHash) || action.target !== null)) ||
+        (action.unchanged !== undefined && (action.unchanged !== true || action.name !== 'edit_file' ||
+          action.state !== 'submitted' || action.expectedRevision !== null)) ||
         (action.inspectedAt !== undefined && (action.state !== 'outcome_unknown' || typeof action.inspectedAt !== 'string' ||
           action.inspectedAt.length > 40 || Number.isNaN(Date.parse(action.inspectedAt)))) ||
         (action.artifact !== undefined && (action.state !== 'submitted' && action.state !== 'verified' ||
@@ -200,6 +207,7 @@ export function validTaskEvidence(value) {
       ...(action.expectedPredicateHash ? { expectedPredicateHash: action.expectedPredicateHash, operation: action.operation } : {}),
       ...(action.operationHash ? { operationHash: action.operationHash } : {}),
       ...(action.inspectedAt ? { inspectedAt: action.inspectedAt } : {}),
+      ...(action.unchanged ? { unchanged: true } : {}),
       ...(action.artifact ? { artifact: copyArtifact(action.artifact) } : {}),
       ...(action.state === 'verified' && action.verification ? { verification: action.verification } : {}) });
   }
@@ -355,7 +363,10 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
     const [action] = actions.splice(index, 1);
     const excluded = excludedActionIds.indexOf(action.id);
     if (excluded >= 0) excludedActionIds.splice(excluded, 1);
-    else if (action.state !== 'verified') droppedUnresolved++;
+    // A verified action compact() could not archive (one verified after it
+    // was dropped from scope) is still a verified receipt.
+    if (action.state === 'verified') verifiedCount++;
+    else if (excluded < 0 && !wroteNothing(action)) droppedUnresolved++;
   }
   // The saved record holds at most 100 observations: plain screen states go
   // first, then observations no retained verification refers to.
@@ -472,7 +483,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
           if (target && observedRevision) {
             // A current value can attest only the latest eligible write to a target.
             // It cannot prove that earlier writes ever took effect.
-            const action = [...actions].reverse().find(item => item.target === target);
+            const action = [...actions].reverse().find(item => item.target === target && !wroteNothing(item));
             if (action?.state === 'submitted' && action.expectedRevision === observedRevision) {
               action.state = 'verified';
               action.verification = { observation, predicate: 'revision_equal' };
@@ -501,6 +512,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
       delete action.artifact;
       // Only an unknown action carries an inspection mark (validTaskEvidence).
       delete action.inspectedAt;
+      if (name === 'edit_file' && state === 'submitted' && result.action === 'unchanged' && !action.expectedRevision) action.unchanged = true;
       inFlight.delete(action.id);
       if (target !== null) delete action.operationHash;
       else action.operationHash ??= operationHash(name, args);
@@ -520,7 +532,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
       if (!existing) actions.push(action);
       return action;
     },
-    ownUnresolved() { return actions.filter(action => action.state !== 'verified' && !excludedActionIds.includes(action.id)); },
+    ownUnresolved() { return actions.filter(action => action.state !== 'verified' && !wroteNothing(action) && !excludedActionIds.includes(action.id)); },
     unresolved() { return ledger.records().flatMap(record => record.ownUnresolved()); },
     // An earlier matching action, in any record of the task, whose effect is
     // unknown. One still running (another subagent's call in flight) is not

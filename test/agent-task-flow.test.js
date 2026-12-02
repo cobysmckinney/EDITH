@@ -578,3 +578,27 @@ test("a changing call whose result is too large is not run again by an identical
   assert.deepEqual(agent.sessionSnapshot().taskEvidence.actions.map((action) => action.state), ["outcome_unknown"]);
   assert.deepEqual(endRuns(ui), ["Unknown"]);
 });
+
+// ------------------------------------------- an edit that changes nothing --
+
+test("repeating an edit that leaves the file as it is does not hide the real edit (#647)", async () => {
+  config("CONFIRM_TOOLS=0\n");
+  const path = join(workspace, "noop-647.txt");
+  const run = async (name, ...steps) => {
+    writeFileSync(path, "old text\n");
+    const ui = mockUi();
+    const replies = [...steps, final(), final()];
+    const { agent } = await agentWith(async () => replies.shift() ?? final(), { ui });
+    await agent.submit(name);
+    return { agent, ui };
+  };
+  const edit = () => call("edit_file", { path, old_str: "old", new_str: "new" });
+  const noop = () => call("edit_file", { path, old_str: "new", new_str: "new" });
+  const read = () => call("read_file", { path });
+  const unread = await run("Edit and repeat", edit(), noop());
+  assert.equal(toolResult(unread.agent).action, "unchanged");
+  assert.deepEqual(endRuns(unread.ui), ["Partial"]);
+  assert(unread.ui.events.some((event) => event[0] === "message" && /Not checked yet: edit_file on noop-647\.txt/.test(String(event[2]))));
+  const checked = await run("Edit, repeat and read back", edit(), noop(), read());
+  assert.deepEqual(endRuns(checked.ui), ["Verified"]);
+});

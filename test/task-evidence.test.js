@@ -15,7 +15,7 @@ test('host outcome distinguishes verified effects, partial submissions, blockers
   assert.equal(taskOutcome({ actions: [action('outcome_unknown')], unresolved: () => [action('outcome_unknown')] }), 'Unknown');
 });
 import assert from 'node:assert/strict';
-import { createTaskEvidence, validTaskEvidence, taskReceiptReport } from '../src/task-evidence.js';
+import { createTaskEvidence, validTaskEvidence, taskReceiptReport, openActions, uncheckedActions } from '../src/task-evidence.js';
 import { canonicalPath, resolveAbsPath } from '../src/paths.js';
 const fileTarget = value => typeof value === 'string' && value.length ? canonicalPath(resolveAbsPath(value)) : null;
 
@@ -510,4 +510,60 @@ test("an objective over the saved limit is cut, and a blank one is left out (#64
     assert(validTaskEvidence(evidence.snapshot()));
   }
   assert.equal(createTaskEvidence("task-objective", null, "Tidy the folder").objective, "Tidy the folder");
+});
+
+// 7. An edit that wrote nothing, and a verified action the record lets go (#647).
+test("an edit that changes nothing does not replace the real edit before it (#647)", () => {
+  const evidence = createTaskEvidence("task-noop");
+  const args = { path: "/tmp/noop-647" };
+  const edit = evidence.record("edit_file", args, { path: args.path, action: "modified", revision: revisionA }, "mutating");
+  const noop = evidence.record("edit_file", args, { path: args.path, action: "unchanged" }, "mutating");
+  assert.equal(noop.unchanged, true);
+  assert.deepEqual(openActions(evidence).map((action) => action.id), [edit.id], "the real edit is still to be checked");
+  assert.deepEqual(uncheckedActions(evidence), [], "an edit that wrote nothing leaves nothing to check");
+  assert.equal(taskOutcome(evidence), "Partial");
+  const restored = createTaskEvidence("task-noop", evidence.snapshot());
+  assert.equal(taskOutcome(restored), "Partial", "the saved record says the same");
+  for (const record of [evidence, restored]) {
+    record.record("read_file", args, { revision: revisionA }, "read-only");
+    assert.equal(record.actions[0].state, "verified", "the read verifies the latest edit that wrote something");
+    assert.equal(taskOutcome(record), "Verified");
+    assert.match(taskReceiptReport(record.snapshot()), /unresolved none/);
+  }
+});
+
+test("an edit that changes nothing still settles a failed attempt at the same file (#647)", () => {
+  const evidence = createTaskEvidence("task-noop-retry");
+  const args = { path: "/tmp/noop-retry-647" };
+  evidence.record("edit_file", args, { path: args.path, action: "old_str_not_found", error: "old_str was not found" }, "mutating");
+  assert.equal(taskOutcome(evidence), "Blocked");
+  evidence.record("edit_file", args, { path: args.path, action: "unchanged" }, "mutating");
+  assert.equal(taskOutcome(evidence), "Finished");
+  // Only an edit_file that ran and returned no revision can carry the mark.
+  const forged = evidence.snapshot();
+  forged.actions[0] = { ...forged.actions[0], unchanged: true };
+  assert.equal(validTaskEvidence(forged), null);
+});
+
+test("a verified action the rolling record lets go is still counted as verified (#647)", () => {
+  const evidence = createTaskEvidence("task-dropped-verified");
+  const args = { path: "/tmp/dropped-647" };
+  const edit = evidence.record("edit_file", args, { path: args.path, revision: revisionA }, "mutating");
+  // No longer counted as open (/scope-drop), then read back all the same.
+  assert.equal(evidence.exclude(edit.id), true);
+  evidence.record("read_file", args, { revision: revisionA }, "read-only");
+  assert.equal(edit.state, "verified");
+  // Nothing here can be archived, so the full record lets its oldest action go.
+  for (let i = 0; i < 100; i++) evidence.record("run_shell", { command: `step ${i}` }, { exit_code: 0 }, "mutating");
+  const saved = validTaskEvidence(evidence.snapshot());
+  assert(saved);
+  assert.equal(saved.actions.some((action) => action.id === edit.id), false, "the record rolled past it");
+  assert.equal(saved.verifiedCount, 1);
+  assert.equal(saved.droppedUnresolved, undefined);
+  assert.match(taskReceiptReport(saved), /; verified 1 \(1 older receipts no longer listed\)/);
+  // An edit that wrote nothing is not counted as unresolved when it is let go.
+  const noops = createTaskEvidence("task-dropped-noop");
+  noops.record("edit_file", args, { path: args.path, action: "unchanged" }, "mutating");
+  for (let i = 0; i < 100; i++) noops.record("run_shell", { command: `step ${i}` }, { exit_code: 0 }, "mutating");
+  assert.equal(noops.droppedUnresolved(), 0);
 });
