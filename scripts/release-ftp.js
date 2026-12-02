@@ -39,7 +39,7 @@ import { CHANNEL_FORMAT, MAX_NOTES_CHARS, parseChannelManifest } from "../src/up
 import { lockFingerprint, updateBaseUrl } from "../src/update/updater.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
-import { needsSignature, signingSetup, signScripts } from "./code-signing.js";
+import { needsSignature, signingIdentity, signingIdentityWarning, signingSetup, signScripts } from "./code-signing.js";
 import { zipFiles } from "./zip.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -103,7 +103,7 @@ export function signingMode(argv = process.argv) {
 }
 
 // The release's files with its PowerShell scripts signed, as the mode asks.
-export function signReleaseScripts(files, mode, { setup = signingSetup, sign = signScripts, log = console.log } = {}) {
+export function signReleaseScripts(files, mode, { setup = signingSetup, sign = signScripts, identity = signingIdentity, log = console.log } = {}) {
   const count = files.filter((file) => needsSignature(file.path)).length;
   if (mode === "off" || !count) {
     if (count) log(`Not signing ${count} PowerShell scripts (--no-sign).`);
@@ -115,6 +115,8 @@ export function signReleaseScripts(files, mode, { setup = signingSetup, sign = s
     log(`Warning: ${count} PowerShell scripts ship unsigned: ${tools.missing}. Pass --sign to require signatures.`);
     return files;
   }
+  const warning = signingIdentityWarning(identity());
+  if (warning) log(warning);
   const result = sign(files, tools, { cacheDirectory: signedScriptsCache });
   log(`Signed ${result.signed} PowerShell scripts with Artifact Signing (${result.reused} signature${result.reused === 1 ? "" : "s"} reused from release/cache/signed).`);
   return result.files;
