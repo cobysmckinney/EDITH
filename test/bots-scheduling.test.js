@@ -115,6 +115,33 @@ test("a real bot run records the notebook it wrote as that run's", async () => {
   assert.equal(bots.notebookHistory(bot.id)[0].by, "chat");
 });
 
+// #676: the notebook from before history was kept becomes version 1. It was
+// dated from the notebook file after that file had been replaced, so it
+// carried the time of the change that replaced it.
+test("the notebook from before history was kept is dated when it was written, not when it was replaced", () => {
+  mkdirSync(BOTS_DIR, { recursive: true });
+  // Whole seconds: a file time's milliseconds can come back a nanosecond short.
+  const written = new Date(Math.floor(Date.now() / 1000) * 1000 - 2 * 86_400_000);
+  const oldNotebook = (bot) => {
+    const path = join(BOTS_DIR, `${bot.id}.md`);
+    writeFileSync(path, "- Old lesson\n");
+    utimesSync(path, written, written);
+  };
+  const replaced = bots.createBot({ name: "Replaced", mission: "Keep notes." });
+  oldNotebook(replaced);
+  bots.writeNotebook(replaced.id, "- New lesson", { by: "user" });
+  let [newest, earlier] = bots.notebookHistory(replaced.id);
+  assert.deepEqual([earlier.version, earlier.by, earlier.at], [1, "earlier", written.toISOString()]);
+  assert.ok(Date.now() - Date.parse(newest.at) < 60_000, "the change itself is dated now");
+  // The same when the first recorded change is Undo last change.
+  const undone = bots.createBot({ name: "Undone", mission: "Keep notes." });
+  oldNotebook(undone);
+  writeFileSync(join(BOTS_DIR, `${undone.id}.previous.md`), "- Older lesson\n");
+  bots.restorePreviousNotebook(undone.id);
+  [newest, earlier] = bots.notebookHistory(undone.id);
+  assert.deepEqual([newest.by, earlier.by, earlier.at], ["undo", "earlier", written.toISOString()]);
+});
+
 test("history keeps the newest 30 versions, records a notebook from before it existed, and goes with the bot", () => {
   const bot = bots.createBot({ name: "Keeper", mission: "Keep notes." });
   // A notebook written before history was kept.

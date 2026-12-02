@@ -20,7 +20,7 @@ import { readFileSync, rmSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
-import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
+import { BOTS_DIR } from "./constants.js";
 import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, resumeSlot, sameSchedule, convertJobToBot, checkJobName, checkJobPrompt } from "./schedule.js";
 import { listRunStems, readRun as readRunRecord, runStartedOf, runStem } from "./run-records.js";
 import { removeScheduledJob } from "./scheduler.js";
@@ -140,7 +140,8 @@ export function queueBotRun(id, now = Date.now()) {
 }
 
 // Deletes the bot and everything it kept. A run it has in progress is stopped
-// (removeScheduledJob) and leaves no record or notification behind.
+// and leaves no record or notification behind; the records of its earlier
+// runs are removed with the job (removeScheduledJob).
 export function deleteBot(id) {
   requireBot(id);
   const removed = removeScheduledJob(id);
@@ -149,7 +150,6 @@ export function deleteBot(id) {
   rmSync(pendingChatPath(id), { force: true });
   rmSync(reportedPath(id), { force: true });
   rmSync(historyDirectory(id), { recursive: true, force: true });
-  rmSync(join(SCHEDULE_RUNS_DIR, id), { recursive: true, force: true });
   return removed;
 }
 
@@ -175,11 +175,14 @@ export function notebookVersion(id) {
   return createHash("sha256").update(`${written}\n${text}`).digest().readUIntBE(0, 6) || 1;
 }
 
+// When the stored notebook was written (an ISO time), or null: there is none.
+function notebookWrittenAt(id) {
+  try { return statSync(notebookPath(id)).mtime.toISOString(); } catch { return null; }
+}
+
 export function notebookInfo(id) {
   const text = readNotebook(id);
-  let updated = null;
-  try { updated = statSync(notebookPath(id)).mtime.toISOString(); } catch {}
-  return { text, updated, hasPrevious: Boolean(readText(previousNotebookPath(id)).trim()) };
+  return { text, updated: notebookWrittenAt(id), hasPrevious: Boolean(readText(previousNotebookPath(id)).trim()) };
 }
 
 function atomicWrite(path, text) {
@@ -264,16 +267,17 @@ function pruneVersions(id, numbers) {
   }
 }
 
-// Records the notebook a change produced. before: the text it replaced.
+// Records the notebook a change produced. before: the text it replaced, and
+// beforeWritten: when that text was written (notebookWrittenAt, read before
+// the change replaced the file). It dates version 1 when the replaced
+// notebook is from before history was kept.
 // History is a record beside the notebook: failing to write it never undoes
 // or fails the change itself (no notebook text reaches diagnostics).
-function recordNotebookVersion(id, before, after, author, now = Date.now()) {
+function recordNotebookVersion(id, before, after, author, beforeWritten = null, now = Date.now()) {
   try {
     const numbers = versionNumbers(id);
     if (!numbers.length && before) {
-      let at = new Date(now).toISOString();
-      try { at = statSync(notebookPath(id)).mtime.toISOString(); } catch { /* now, then */ }
-      writeVersion(id, 1, { by: "earlier" }, before, at);
+      writeVersion(id, 1, { by: "earlier" }, before, beforeWritten ?? new Date(now).toISOString());
       numbers.push(1);
     }
     const version = (numbers.at(-1) ?? 0) + 1;
@@ -324,9 +328,10 @@ export function writeNotebook(id, text, author = { by: "chat" }) {
   const notebook = validateNotebook(text);
   const current = readNotebook(id);
   if (current === notebook) return { changed: false, chars: notebook.length };
+  const written = notebookWrittenAt(id);
   keepPreviousNotebook(id, current);
   storeNotebook(notebookPath(id), notebook);
-  const version = recordNotebookVersion(id, current, notebook, author);
+  const version = recordNotebookVersion(id, current, notebook, author, written);
   return { changed: true, chars: notebook.length, ...(version ? { version } : {}) };
 }
 
@@ -356,9 +361,10 @@ export function restorePreviousNotebook(id, { expect = null } = {}) {
   const previous = readPreviousNotebook(id);
   if (previous === null) throw new Error("There is no earlier notebook version.");
   const current = readNotebook(id);
+  const written = notebookWrittenAt(id);
   storeNotebook(notebookPath(id), previous);
   keepPreviousNotebook(id, current);
-  if (previous !== current) recordNotebookVersion(id, current, previous, { by: "undo" });
+  if (previous !== current) recordNotebookVersion(id, current, previous, { by: "undo" }, written);
   return readNotebook(id);
 }
 

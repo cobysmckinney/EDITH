@@ -403,6 +403,37 @@ test("removing a scheduled task while it runs stops it too, from the Schedule pa
   }
 });
 
+// #676: only deleting a bot removed its run records. A removed task left up
+// to 50 reports on disk that no page lists any more.
+test("removing a scheduled task removes its run records, from the Schedule page and from cancel_scheduled_task", () => {
+  const folder = (id) => join(SCHEDULE_RUNS_DIR, id);
+  const taskWithRun = (name) => {
+    const task = schedule.addJob({ name, schedule: "every 1h", prompt: "Check." });
+    const time = new Date().toISOString();
+    runRecordStore.writeRunRecord(task, { started: time, finished: time, outcome: "Finished", reply: "The whole report.", errors: [], sessionId: null });
+    assert.equal(runRecords(task.id).length, 1);
+    return task;
+  };
+  const kept = taskWithRun("Kept");
+  const fromPage = taskWithRun("From the page");
+  data.jobActionFromDesktop(fromPage.id, "seen");
+  data.jobActionFromDesktop(fromPage.id, "remove");
+  assert.equal(existsSync(folder(fromPage.id)), false);
+  const fromChat = taskWithRun("From chat");
+  assert.equal(botsFeature.handlers.cancel_scheduled_task({ id: fromChat.id }, {}).action, "task_cancelled");
+  assert.equal(existsSync(folder(fromChat.id)), false);
+  // A bot's go the same way.
+  const bot = bots.createBot({ name: "Bot", mission: "Do it." });
+  runRecordStore.writeRunRecord(bot, { started: "2026-11-27T08:00:00.000Z", finished: "2026-11-27T08:01:00.000Z", outcome: "Finished", reply: "Done.", errors: [], sessionId: null });
+  bots.deleteBot(bot.id);
+  assert.equal(existsSync(folder(bot.id)), false);
+  assert.equal(runRecords(kept.id).length, 1, "another task's records are not touched");
+  // Only a job id names a folder of records: nothing else is ever deleted.
+  for (const id of ["", ".", "..", `../${kept.id}`, `${kept.id}/..`, null]) runRecordStore.removeRunRecords(id);
+  assert.equal(runRecords(kept.id).length, 1);
+  assert.equal(existsSync(CONFIG_DIR), true);
+});
+
 test("only a live scheduler's record of a run's process is acted on", async () => {
   const kills = [];
   const kill = async (pid) => { kills.push(pid); return true; };
