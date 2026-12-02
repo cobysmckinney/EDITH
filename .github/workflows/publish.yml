@@ -115,11 +115,17 @@ jobs:
       - run: npm ci
       - run: npm test
 
+      # Usually not needed: the release script reuses the archive a published
+      # manifest lists for the same lockfile (#543). The cache helps when none
+      # does. package-lock.json's hash changes with every version bump, so the
+      # restore key takes the newest older cache too: its files are named by
+      # the lockfile's fingerprint, which leaves the version out.
       - name: Restore the dependencies archive
         uses: actions/cache@v4
         with:
           path: release/cache/modules
           key: release-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: release-modules-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Write the signing key
         shell: pwsh
