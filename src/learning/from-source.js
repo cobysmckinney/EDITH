@@ -3,7 +3,8 @@
 // Wingman's own finished work. The command runs an ordinary turn; this module
 // holds what is specific to it: the standards the model follows while that
 // task runs, and the checks and storage behind save_skill for its skills.
-import { readBuiltInSkills, firstParagraph } from "../built-in-skills.js";
+import { readBuiltInSkills } from "../built-in-skills.js";
+import { oneLine, firstProseParagraph } from "../plain-text.js";
 import { parseSkillMetadata } from "../skill-metadata.js";
 import { LEARNED_NAME, MAX_SKILL_CHARS, skillTextProblems, approvalBypassExcerpt } from "./safety.js";
 import { MAX_SOURCE_CHARS } from "./skill-file.js";
@@ -11,8 +12,6 @@ import { readSkillFile, saveSkillText, skillPath } from "./skill-store.js";
 
 export const LEARN_NOTE_TITLE = "Learning skills";
 const MAX_SOURCE_NOTE_CHARS = 2_000;
-
-const oneLine = (value, limit) => String(value ?? "").replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, limit);
 
 // The standards for a /learn task. They go in WINGMAN TURN CONTEXT on every
 // step rather than in the conversation, so a long run over many documents
@@ -87,7 +86,7 @@ export function checkSourceSkill(args = {}, { source = "" } = {}) {
       "Tighten it, or split separate procedures into separate skills");
   }
   if (!/^#\s+\S/.test(content)) return refusal(name, 'the skill must start with a "# Title" line');
-  const description = firstParagraph(content).slice(0, 240);
+  const description = firstProseParagraph(content, 240);
   if (!description) return refusal(name, "the skill needs a paragraph under its title saying what it does and when to use it");
   const problems = skillTextProblems(content);
   if (problems.length) return refusal(name, problems.map((reason) => problemText(reason, content)).join("; "));

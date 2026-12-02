@@ -20,7 +20,7 @@
 // Time spent waiting for the answer does not count against the request's
 // deadline (src/agent/request.js).
 
-import { oneLine } from "../tool-presentation.js";
+import { oneLine } from "../plain-text.js";
 
 export const ASK_USER_NAME = "ask_user";
 export const MAX_QUESTION_CHARS = 2000;

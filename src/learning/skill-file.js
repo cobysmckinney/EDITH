@@ -23,6 +23,8 @@
 // previous is the version this one replaced (0: none, the skill was new).
 // Version numbers are never reused, so after an undo the version below is not
 // always the one before; files written before the field existed leave it empty.
+import { oneLine, firstProseParagraph } from "../plain-text.js";
+
 const ORIGINS = ["learned", "personal"];
 
 // The limits that define a valid skill, in characters. One definition for the
@@ -38,8 +40,6 @@ const OPTIONAL_FIELDS = ["source"];
 export const MAX_SOURCE_CHARS = 240;
 const COUNTERS = ["version", "uses", "successes", "failures"];
 const BLOCK = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
-
-const oneLine = (value, limit) => String(value ?? "").replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, limit);
 
 // Returns { meta, body } when the file carries learning front matter (an
 // origin field), otherwise { meta: null, body: text } unchanged.
@@ -114,12 +114,7 @@ export function changedLines(diff, context = 2) {
 // paragraph that is not a heading, which is where renderSkillBody puts it.
 export function bodyDescription(body) {
   const text = String(body ?? "").replace(/^\s*```edith-skill-metadata\r?\n[\s\S]*?\r?\n```/, "");
-  for (const paragraph of text.split(/\r?\n[ \t]*\r?\n/)) {
-    const prose = paragraph.split(/\r?\n/).filter((line) => !/^\s*#{1,6}\s/.test(line)).join(" ");
-    const description = oneLine(prose, SKILL_FIELD_LIMITS.description);
-    if (description) return description;
-  }
-  return "";
+  return firstProseParagraph(text, SKILL_FIELD_LIMITS.description);
 }
 
 // A plain line diff ("  " same, "- " removed, "+ " added) by longest common

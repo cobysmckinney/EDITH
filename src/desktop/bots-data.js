@@ -5,13 +5,12 @@ import { isRecord as record } from '../is-record.js';
 import {
   listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, writeNotebook, restorePreviousNotebook, restoreNotebookVersion, notebookHistory,
   notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReported, runReportPost,
-  MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS,
+  MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS, isBotId,
 } from '../bots.js';
 import { listSessions } from '../sessions.js';
 import { schedulerView, shortText } from './data.js';
-import { BOT_ID_PATTERN } from './ids.js';
 
-export const validBotId = id => typeof id === 'string' && BOT_ID_PATTERN.test(id);
+export const validBotId = isBotId;
 
 // The saved conversation a bot's chat reopens: the newest session recorded
 // from that chat (features/bots.js saves the bot's id with it), or null.

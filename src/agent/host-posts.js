@@ -9,7 +9,7 @@
 // and sent to the model like any other message.
 import { CLIENT_NOTE_PREFIX, isMarkerLine } from "../context.js";
 import { readTunables } from "../config.js";
-import { oneLine } from "../tool-presentation.js";
+import { oneLine } from "../plain-text.js";
 
 const POST_MARK = "MESSAGE PLACED BY WINGMAN, SHOWN AS: ";
 // Notes saved before the rename to Wingman carry this one.

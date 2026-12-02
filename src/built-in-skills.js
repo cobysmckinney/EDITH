@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { COMPUTER_SKILL_NAME, COMPUTER_SKILL_TEXT, COMPUTER_SKILL_SUMMARY } from "./computer-skill.js";
 import { hasOwnBrowser } from "./web-routing.js";
+import { firstProseParagraph } from "./plain-text.js";
 
 const workflows = [
   ["ticket-triage", "Set category, priority and owner for helpdesk or issue tickets with evidence and verified writes. Use to triage, prioritize or route a queue.", "Triage the unassigned support queue using our priority rubric."],
@@ -55,15 +56,8 @@ function mentionsSkill(request, name) {
     new RegExp(`(^|[^a-z0-9])${escapeRegExp(word)}([^a-z0-9]|$)`, "i").test(request));
 }
 
-// The first paragraph of a skill's Markdown that is not a heading.
-export function firstParagraph(content) {
-  return String(content ?? "").split(/\n\s*\n/).map((part) =>
-    part.replace(/^\s*#{1,6}\s+[^\n]*\n?/, "").replace(/\s+/g, " ").trim()
-  ).find((part) => part && !part.startsWith("#")) ?? "";
-}
-
 export function skillSummary(skill) {
-  return (skill.description || firstParagraph(skill.content) || "Personal workflow.").slice(0, 180);
+  return (skill.description || firstProseParagraph(skill.content, 180) || "Personal workflow.").slice(0, 180);
 }
 
 // Keep every workflow discoverable, but include full instructions only when

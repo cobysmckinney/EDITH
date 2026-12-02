@@ -19,6 +19,7 @@
 // presentation never sees more than the result the user's step already
 // holds, and none of this reaches diagnostics.
 import { toolResultDetail, MAX_TOOL_DETAIL_CHARS } from "./tool-results.js";
+import { oneLine } from "./plain-text.js";
 
 const presentations = new Map();
 
@@ -31,9 +32,6 @@ export function declareToolPresentations(entries = {}) {
 
 const count = (n, one, many) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const firstLine = (text) => String(text ?? "").split(/\r?\n/).find((line) => line.trim())?.trim().slice(0, 200) ?? "";
-// Text on one line: control characters and runs of white space become one
-// space. Cut to limit characters when one is given.
-export const oneLine = (text, limit) => String(text ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, limit);
 const textOf = (value) => (typeof value === "string" ? value : "");
 
 // The usual target of a call: what it reads, searches or opens. Features use
