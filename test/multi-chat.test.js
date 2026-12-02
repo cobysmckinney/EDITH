@@ -557,6 +557,39 @@ test("a restart keeps each chat's creation and last-activity times, and lists sa
   await older.manager.quitAll({ timeoutMs: 2000 });
 });
 
+test("the chat shown after the shown one is settled or closed is no longer unseen (#667)", async () => {
+  const gate = deferred();
+  const { manager, first } = await managerWith(async (messages) => {
+    // A request that does not stop when asked: closing its chat takes a while.
+    if (userSaid(messages, "stubborn task")) await gate.promise;
+    return final("done");
+  });
+  const view = (id) => { const { status, unseen, active } = manager.list().chats.find((chat) => chat.id === id); return { status, unseen, active }; };
+  await manager.submit(first, "something to settle").done;
+  const second = manager.create({ activate: false }).id;
+  await manager.whenStarted(second);
+  await manager.submit(second, "finishes while not shown").done;
+  assert.deepEqual(view(second), { status: "done", unseen: true, active: false });
+  manager.settle(first);
+  assert.deepEqual(view(second), { status: "idle", unseen: false, active: true }, "settling the shown chat shows the next one, which is then seen");
+
+  // Closing the only chat finds no successor at first. One that finishes
+  // unseen while the close is still under way is shown when it ends.
+  await manager.close(first);
+  const stubborn = manager.submit(second, "stubborn task").done;
+  await until(() => manager.get(second).agent.busy, "second busy");
+  const closing = manager.close(second, { timeoutMs: 300 });
+  assert.equal(manager.activeChatId, second, "no other chat to show yet");
+  const third = manager.create({ activate: false }).id;
+  await manager.whenStarted(third);
+  await manager.submit(third, "finishes while the close waits").done;
+  assert.equal(view(third).unseen, true);
+  assert.equal((await closing).activeChatId, third);
+  assert.deepEqual(view(third), { status: "idle", unseen: false, active: true });
+  gate.resolve(); await stubborn;
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
 test("the working-chat limit is read when a message is sent and after a settings change, not for every status event", async () => {
   let reads = 0, limit = 1;
   const { manager, first } = await managerWith(async () => final("ok"), { maxWorking: () => { reads++; return limit; } });

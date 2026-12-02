@@ -574,7 +574,8 @@ batched per chat). Events without `chatId` are global.
   button (`closeAdmin`).
   `awaitingApproval` is the badge count. `done`/`error` are unseen results of a
   chat that finished while not active (`error` = outcome `Needs attention` or a
-  failed start); `activate` returns it to `idle`. `working` counts
+  failed start); `activate` returns it to `idle`, and so does becoming the
+  active chat because the one shown was settled or closed. `working` counts
   working + awaiting chats. `sessionId` is the chat's current recovery record
   (null until it has a conversation); for a chat not started since launch
   (`ready: false`, `status: 'idle'`) it is the session it will reopen.

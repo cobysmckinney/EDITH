@@ -538,6 +538,16 @@ export function createChatManager(options) {
     return recent(open.filter((chat) => !chat.botId)) ?? recent(open) ?? (includeSettled ? recent(others) : null);
   }
 
+  // Shows a chat because the shown one was settled or closed. The renderer
+  // follows activeChatId without calling activate, so what activate does for
+  // a chat the user picks happens here: its result is seen, and it starts if
+  // it has not since launch.
+  function showChat(chat) {
+    activeChatId = chat.id;
+    chat.unseen = false;
+    startWhenNeeded(chat);
+  }
+
   // Settling marks a chat's work complete: its conversation is saved to
   // History, it moves to the Settled group, and when it was the active chat
   // Wingman shows the most recent open chat (or keeps showing this one).
@@ -558,7 +568,7 @@ export function createChatManager(options) {
     chat.settled = settled;
     chat.settledAt = settled ? now() : null;
     chat.unseen = false;
-    if (settled && activeChatId === chat.id) { activeChatId = nextActiveChat(chat) ?? chat.id; startWhenNeeded(chats.get(activeChatId)); }
+    if (settled && activeChatId === chat.id) showChat(chats.get(nextActiveChat(chat) ?? chat.id));
     recordChat(settled ? "settle" : "unsettle");
     persistList();
     emitStatus();
@@ -714,7 +724,7 @@ export function createChatManager(options) {
     // and until then the window would fall back to the oldest chat.
     if (activeChatId === chat.id) {
       const next = nextActiveChat(chat, { includeSettled: true });
-      if (next) { activeChatId = next; chats.get(next).unseen = false; startWhenNeeded(chats.get(next)); }
+      if (next) showChat(chats.get(next));
     }
     chat.closing = (async () => {
       await null;
@@ -732,9 +742,10 @@ export function createChatManager(options) {
       chats.delete(chat.id);
       recordChat("close");
       if (activeChatId === chat.id) {
-        activeChatId = nextActiveChat(chat, { includeSettled: true });
-        if (!activeChatId) activeChatId = create({ activate: true }).id;
-        else startWhenNeeded(chats.get(activeChatId));
+        // A chat opened while this one was closing.
+        const next = nextActiveChat(chat, { includeSettled: true });
+        if (next) showChat(chats.get(next));
+        else activeChatId = create({ activate: true }).id;
       }
       persistList();
       emitStatus();
