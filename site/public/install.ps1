@@ -7,13 +7,19 @@
 #   $env:EDITH_INSTALL_DIR = 'D:\Apps\Wingman'  default %LOCALAPPDATA%\Programs\Wingman, or
 #                                               Programs\EDITH where a copy installed before
 #                                               the rename to Wingman is
+#   $env:EDITH_PER_USER = '1'                   the desktop runtime goes in your own
+#                                               %LOCALAPPDATA%\edith-electron, not under
+#                                               Program Files: no administrator is needed
 #
 # What it does (Node.js is not needed, and never installed):
 #   1. downloads Wingman's desktop runtime (Electron, about 160 MB, with
 #      curl.exe, which ships with Windows; PowerShell's web client where that
-#      fails), unless it is already unpacked, and uses it only when its size
-#      and SHA-256 match the pin below and Windows finds its digital
-#      signature valid. It contains Node.js, which runs the next step;
+#      fails) to your temporary folder, unless it is already installed, and
+#      uses it only when its size and SHA-256 match the pin below and Windows
+#      finds its digital signature valid. It is unpacked under
+#      Program Files\EDITH\electron, so no program is kept in your user
+#      folder: Windows asks for an administrator for that step, and only that
+#      step runs as one. It contains Node.js, which runs the next step;
 #   2. downloads install.mjs from this site and runs it with that runtime: it
 #      checks the release's Ed25519 signature and every file's SHA-256 before
 #      anything is installed (read it at https://agent.ascii.computer/install.mjs);
@@ -23,8 +29,9 @@
 # Run again where Wingman is installed, it brings that copy up to date the way
 # Settings, Updates does: the newer release is downloaded beside the installed
 # one and starts the next time Wingman does.
-# Everything is per user; no administrator rights are needed. Remove Wingman
-# (it asks first, and keeps your data in ~.edith) with:
+# Wingman itself is installed for you only. An administrator is needed once,
+# to put the desktop runtime under Program Files; with EDITH_PER_USER, never.
+# Remove Wingman (it asks first, and keeps your data in ~.edith) with:
 #   edith uninstall
 
 function Install-Edith {
@@ -51,6 +58,8 @@ function Install-Edith {
   # A copy already there is brought up to date instead (install.mjs), and
   # keeps the channel it follows unless EDITH_CHANNEL names one.
   $existing = Test-Path -LiteralPath (Join-Path $directory 'src\main.js')
+  # The desktop runtime goes under Program Files unless this is set.
+  $perUser = "$env:EDITH_PER_USER" -match '^(1|true|yes)$'
 
   # What the installer prints: a heading, one line per finished step, closing
   # lines. install.mjs and scripts\install-edith.ps1 print their steps in the
@@ -120,16 +129,19 @@ function Install-Edith {
   # --- The desktop runtime -----------------------------------------------------
   # Unpacked where Wingman looks for it (src\desktop\launch.js), in the same
   # layout: <folder>\win32-x64-v<version>-<first 12 of its SHA-256>, with the
-  # SHA-256 electron.exe had when it was unpacked beside it.
+  # SHA-256 electron.exe had when it was unpacked beside it. Under Program
+  # Files, which Wingman looks in first; EDITH_PER_USER: for this user.
   $archiveName = $runtimePin.Url.Substring($runtimePin.Url.LastIndexOf('/') + 1)
   $runtimeName = "win32-x64-v$($runtimePin.Version)-$($runtimePin.Sha256.Substring(0, 12))"
   $machineRuntimes = Join-Path $env:ProgramFiles 'EDITH\electron'
   $userRuntimes = Join-Path $env:LOCALAPPDATA 'edith-electron'
+  $runtimes = if ($perUser) { $userRuntimes } else { $machineRuntimes }
 
-  # electron.exe unpacked earlier (by an administrator under Program Files,
-  # or for this user) that still has the SHA-256 recorded then, or $null.
+  # electron.exe unpacked earlier (under Program Files, or with
+  # EDITH_PER_USER for this user too) that still has the SHA-256 recorded
+  # then, or $null.
   function Find-PreparedRuntime {
-    foreach ($directory in @($machineRuntimes, $userRuntimes)) {
+    foreach ($directory in @($machineRuntimes, $runtimes | Select-Object -Unique)) {
       $folder = Join-Path $directory $runtimeName
       $exe = Join-Path $folder 'electron.exe'
       if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
@@ -189,14 +201,129 @@ function Install-Edith {
     return 'its publisher'
   }
 
-  # Downloads, checks and unpacks the pinned runtime for this user. Nothing
-  # is unpacked unless the archive's size and SHA-256 match the pin.
-  function Install-DesktopRuntime {
-    New-Item -ItemType Directory -Force -Path $userRuntimes | Out-Null
-    $staging = Join-Path $userRuntimes ".extract-$(Get-Random)"
-    New-Item -ItemType Directory -Force -Path $staging | Out-Null
+  # Puts the runtime in the archive at $Directory\$Name. Returns nothing, or
+  # why it could not. It uses nothing else from this file: where $Directory
+  # needs an administrator, this function's text is what the elevated
+  # PowerShell runs (Install-RuntimeElevated). The archive is copied into
+  # $Directory first and checked there, so what is unpacked is what was
+  # checked, where only those who may change $Directory can change it.
+  function Install-RuntimeArchive {
+    param([string]$Archive, [string]$Directory, [string]$Name, [string]$Version, [long]$Size, [string]$Sha256)
+    $ErrorActionPreference = 'Stop'
+    $staging = $null
     try {
-      $archive = Join-Path $staging $archiveName
+      New-Item -ItemType Directory -Force -Path $Directory | Out-Null
+      $staging = Join-Path $Directory ".extract-$(Get-Random)"
+      New-Item -ItemType Directory -Path $staging | Out-Null
+      $copy = Join-Path $staging 'runtime.zip'
+      Copy-Item -LiteralPath $Archive -Destination $copy
+      if ((Get-Item -LiteralPath $copy).Length -ne $Size -or (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash.ToLower() -ne $Sha256) {
+        return 'The desktop runtime archive does not match its pinned size and SHA-256, so it was not used.'
+      }
+      $contents = Join-Path $staging 'contents'
+      New-Item -ItemType Directory -Path $contents | Out-Null
+      $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+      $unpacked = $false
+      if (Test-Path -LiteralPath $tar) { & $tar -xf $copy -C $contents | Out-Null; $unpacked = $LASTEXITCODE -eq 0 }
+      if (-not $unpacked) {
+        Remove-Item -LiteralPath $contents -Recurse -Force -ErrorAction SilentlyContinue
+        Expand-Archive -LiteralPath $copy -DestinationPath $contents -Force
+      }
+      $exe = Join-Path $contents 'electron.exe'
+      $found = ''
+      try { $found = "$(Get-Content -LiteralPath (Join-Path $contents 'version') -TotalCount 1)".Trim() -replace '^v', '' } catch { }
+      if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or $found -ne $Version) { return 'The desktop runtime archive did not contain the expected program and version.' }
+      # Before it is put in place, so a runtime Windows would not trust is never left for the next run.
+      $status = ''
+      try { $status = "$((Get-AuthenticodeSignature -LiteralPath $exe).Status)" } catch { $status = "$($_.Exception.Message)" }
+      if ($status -ne 'Valid') { return "The desktop runtime's digital signature is not valid ($status), so it was not used." }
+      $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()
+      Set-Content -LiteralPath (Join-Path $contents 'electron.exe.sha256') -Value $hash -Encoding ASCII
+      $folder = Join-Path $Directory $Name
+      if (Test-Path -LiteralPath $folder) {
+        try { Remove-Item -LiteralPath $folder -Recurse -Force }
+        catch { return "Could not replace $folder. A running Wingman may be using it: close every Wingman window and run this again." }
+      }
+      Move-Item -LiteralPath $contents -Destination $folder
+      # What Wingman records once it has hashed electron.exe (src\desktop\launch.js,
+      # executableStamp: the hash, the size and the modification time in
+      # nanoseconds), so a start does not hash it again. Wingman cannot record
+      # it under Program Files itself, and would hash at every start.
+      $placed = Get-Item -LiteralPath (Join-Path $folder 'electron.exe')
+      $modified = ($placed.LastWriteTimeUtc.ToFileTimeUtc() - 116444736000000000) * 100
+      Set-Content -LiteralPath (Join-Path $folder 'electron.exe.verified') -Value "$hash $($placed.Length) $modified" -Encoding ASCII
+    } catch { return "Could not put the desktop runtime in ${Directory}: $($_.Exception.Message)" }
+    finally { if ($staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue } }
+  }
+
+  # Whether this PowerShell may create folders in $Directory (Program Files:
+  # only when it runs as an administrator).
+  function Test-CanChange([string]$Directory) {
+    $probe = Join-Path $Directory ".check-$PID-$(Get-Random)"
+    try {
+      New-Item -ItemType Directory -Force -Path $Directory -ErrorAction Stop | Out-Null
+      New-Item -ItemType Directory -Path $probe -ErrorAction Stop | Out-Null
+      Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+      return $true
+    } catch { return $false }
+  }
+
+  # $Text as a PowerShell string in single quotes. The typographic quotes
+  # end such a string too; they are named by code point so this file stays ASCII.
+  function ConvertTo-Literal([string]$Text) {
+    $quotes = "'" + [char]0x2018 + [char]0x2019 + [char]0x201A + [char]0x201B
+    return "'" + ($Text -replace "([$quotes])", '$1$1') + "'"
+  }
+
+  # Install-RuntimeArchive as an administrator: Windows asks for one, and an
+  # elevated Windows PowerShell runs only that function, with these values.
+  # Its text is saved beside the archive and read from there, not run as a
+  # script file, which a policy may refuse. Returns nothing, or why the
+  # runtime was not installed; a refused prompt ends the install.
+  function Install-RuntimeElevated([string]$Archive, [string]$Directory) {
+    $work = Split-Path -Parent $Archive
+    $steps = Join-Path $work 'install-runtime.ps1'
+    $outcome = Join-Path $work 'install-runtime.txt'
+    $call = "Install-RuntimeArchive -Archive $(ConvertTo-Literal $Archive) -Directory $(ConvertTo-Literal $Directory) -Name $(ConvertTo-Literal $runtimeName)" +
+      " -Version $(ConvertTo-Literal $runtimePin.Version) -Size $($runtimePin.Size) -Sha256 $(ConvertTo-Literal $runtimePin.Sha256)"
+    Set-Content -LiteralPath $steps -Encoding UTF8 -Value @(
+      "function Remove-PowerShell7ModulePaths {${function:Remove-PowerShell7ModulePaths}}",
+      "function Install-RuntimeArchive {${function:Install-RuntimeArchive}}",
+      'if ($env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }',
+      "`$reason = $call",
+      "Set-Content -LiteralPath $(ConvertTo-Literal $outcome) -Encoding UTF8 -Value `$(if (`$reason) { `$reason } else { 'installed' })")
+    Clear-Running
+    Write-Host "    Windows asks for an administrator: the desktop runtime goes in $Directory." -ForegroundColor DarkGray
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $command = "Get-Content -LiteralPath $(ConvertTo-Literal $steps) -Raw | Invoke-Expression"
+    try { $process = Start-Process -FilePath $powershell -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command `"$command`"" -Verb RunAs -WindowStyle Hidden -PassThru }
+    catch {
+      Stop-Install 'The desktop runtime was not installed: no administrator approved it.' @(
+        "It goes in $Directory, so that no program is kept in your user folder.",
+        "Without an administrator, set  `$env:EDITH_PER_USER = '1'  and run this again: it then goes in $userRuntimes.")
+    }
+    $null = $process.Handle
+    while ($true) {
+      # Windows may not let this PowerShell ask an elevated one whether it has ended.
+      try { if ($process.HasExited) { break } } catch { if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) { break } }
+      Write-Running 'Desktop runtime: unpacking as an administrator'
+      Start-Sleep -Milliseconds 250
+    }
+    $said = "$(Get-Content -LiteralPath $outcome -TotalCount 1 -ErrorAction SilentlyContinue)".Trim() -replace '[^\x20-\x7E]', '?'
+    if ($said -eq 'installed') { return }
+    if ($said.Length -gt 400) { $said = $said.Substring(0, 400) }
+    if ($said) { return $said }
+    return "The administrator's PowerShell ended before it had put the desktop runtime in $Directory."
+  }
+
+  # Downloads the pinned runtime to the temporary folder, checks it and puts
+  # it in $runtimes. Nothing is unpacked unless the archive's size and
+  # SHA-256 match the pin. Returns electron.exe.
+  function Install-DesktopRuntime {
+    $download = Join-Path ([IO.Path]::GetTempPath()) "wingman-runtime-$PID-$(Get-Random)"
+    New-Item -ItemType Directory -Force -Path $download | Out-Null
+    try {
+      $archive = Join-Path $download $archiveName
       $reason = Save-RuntimeArchive $runtimePin.Url $archive
       if ($reason) { Stop-Install "Could not download the desktop runtime from $(([uri]$runtimePin.Url).Host)." @($reason, "This network may be filtering the web: ask IT to allow $(([uri]$runtimePin.Url).Host), or try another network.") }
       Write-Running 'Desktop runtime: checking its SHA-256'
@@ -204,32 +331,13 @@ function Install-Edith {
       if ($size -ne $runtimePin.Size -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLower() -ne $runtimePin.Sha256) {
         Stop-Install 'The desktop runtime that arrived does not match its pinned size and SHA-256, so it was not used.' @("$size of $($runtimePin.Size) bytes arrived. Try again, or from another network.")
       }
-      Write-Running 'Desktop runtime: unpacking'
-      $contents = Join-Path $staging 'contents'
-      New-Item -ItemType Directory -Force -Path $contents | Out-Null
-      $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-      $unpacked = $false
-      if (Test-Path -LiteralPath $tar) { & $tar -xf $archive -C $contents; $unpacked = $LASTEXITCODE -eq 0 }
-      if (-not $unpacked) {
-        Remove-Item -LiteralPath $contents -Recurse -Force -ErrorAction SilentlyContinue
-        try { Expand-Archive -LiteralPath $archive -DestinationPath $contents -Force }
-        catch { Stop-Install 'Could not unpack the desktop runtime.' @("$($_.Exception.Message)") }
-      }
-      $exe = Join-Path $contents 'electron.exe'
-      $version = ''
-      try { $version = "$(Get-Content -LiteralPath (Join-Path $contents 'version') -TotalCount 1 -ErrorAction Stop)".Trim() -replace '^v', '' } catch { }
-      if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or $version -ne $runtimePin.Version) { Stop-Install 'The desktop runtime archive did not contain the expected program and version.' }
-      # Before it is put in place, so a runtime Windows would not trust is never left for the next run.
-      $null = Get-RuntimeSigner $exe
-      Set-Content -LiteralPath (Join-Path $contents 'electron.exe.sha256') -Value (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower() -Encoding ASCII
-      $folder = Join-Path $userRuntimes $runtimeName
-      if (Test-Path -LiteralPath $folder) {
-        try { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop }
-        catch { Stop-Install "Could not replace $folder. A running Wingman may be using it: close every Wingman window and run this again." }
-      }
-      Move-Item -LiteralPath $contents -Destination $folder
-      return (Join-Path $folder 'electron.exe')
-    } finally { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
+      if (Test-CanChange $runtimes) {
+        Write-Running 'Desktop runtime: unpacking'
+        $reason = Install-RuntimeArchive -Archive $archive -Directory $runtimes -Name $runtimeName -Version $runtimePin.Version -Size $runtimePin.Size -Sha256 $runtimePin.Sha256
+      } else { $reason = Install-RuntimeElevated $archive $runtimes }
+      if ($reason) { Stop-Install $reason }
+      return (Join-Path (Join-Path $runtimes $runtimeName) 'electron.exe')
+    } finally { Remove-Item -LiteralPath $download -Recurse -Force -ErrorAction SilentlyContinue }
   }
 
   # The runtime that runs the installer: EDITH_ELECTRON_PATH as it is, else
@@ -393,6 +501,27 @@ function Install-Edith {
     }
   } else { Write-StepLine $marks.Fail 'Red' "$setup is missing." }
 
+  # The copy of this runtime an earlier install unpacked for this user, once
+  # the shortcuts and the edith command run the one under Program Files.
+  # Renamed first, which Windows refuses while a Wingman runs from it, so a
+  # runtime in use is never left half removed; the launcher clears a leftover
+  # .extract- folder (src\desktop\launch.js).
+  function Remove-PerUserRuntime {
+    $earlierCopy = Join-Path $userRuntimes $runtimeName
+    if (-not (Test-Path -LiteralPath $earlierCopy)) { return }
+    $aside = ".extract-removed-$(Get-Random)"
+    try { Rename-Item -LiteralPath $earlierCopy -NewName $aside -ErrorAction Stop }
+    catch {
+      Write-StepLine '!' 'Yellow' 'An earlier copy of the desktop runtime is still in use' $earlierCopy
+      Write-Host '    Close Wingman and run this again to remove it.'
+      return
+    }
+    Remove-Item -LiteralPath (Join-Path $userRuntimes $aside) -Recurse -Force -ErrorAction SilentlyContinue
+    Write-StepLine $marks.Ok 'Green' 'Removed the earlier desktop runtime' $earlierCopy
+  }
+  $underProgramFiles = "$($runtime.Path)".ToLower().StartsWith("$machineRuntimes\".ToLower())
+  if ($setupCode -eq 0 -and -not $perUser -and $underProgramFiles) { Remove-PerUserRuntime }
+
   if ($setupCode -eq 0) {
     Write-Closing 'Green' "$outcome." @('Open it from the Start Menu or the Desktop shortcut.')
   } elseif ($setupCode -eq 2) {
@@ -412,8 +541,10 @@ function Install-Edith {
 # copies of its built-in modules, which fail to load: Get-FileHash and Get-Acl
 # disappear. pwsh drops these folders only when it starts powershell.exe
 # itself, so a window opened from pwsh another way, or a child of Wingman,
-# keeps them. The same folders as src\shell.js.
-function Remove-PowerShell7ModulePaths([string]$ModulePath) {
+# keeps them. The same folders as src\shell.js. The elevated step that puts
+# the desktop runtime under Program Files runs this function's text too.
+function Remove-PowerShell7ModulePaths {
+  param([string]$ModulePath)
   if (-not $ModulePath) { return $ModulePath }
   $kept = @($ModulePath -split ';' | Where-Object {
     $entry = $_.Trim()
