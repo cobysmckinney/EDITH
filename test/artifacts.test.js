@@ -31,7 +31,7 @@ const { renderWorkbookHtml, renderPresentationHtml, renderMessageHtml, chartSvg,
 const { checkCreateRequest, checkShowRequest, describeCreateRequest, externalReferences, fileNameFor, resolveTarget, ArtifactRefusal } = await import("../src/artifacts/create.js");
 const store = await import("../src/artifacts/store.js");
 const { artifactKindOf, CREATABLE_TYPES, ARTIFACT_TYPES, opensInOwnApp } = await import("../src/artifacts/kinds.js");
-const { pdfPageOptions, pdfPageCount, setArtifactHost, artifactHost } = await import("../src/artifacts/host.js");
+const { pdfPageOptions, pdfPageCount, setArtifactHost } = await import("../src/artifacts/host.js");
 const { printPdfWithRuntime } = await import("../src/artifacts/pdf-runtime.js");
 const { default: feature, createArtifactTool, showArtifactTool } = await import("../src/features/artifacts.js");
 const { default: documents } = await import("../src/features/documents.js");
@@ -262,7 +262,7 @@ test("a workbook preview shows each cell as Excel would, and never as markup", a
 test("overlapping merged ranges cost no more than the grid they are drawn on (#385)", () => {
   const cell = (column, text) => ({ column, text, kind: "text", bold: false, italic: false, color: null, fill: null, wrap: false, align: "left" });
   const sheet = (merges) => ({ name: "S", columns: [], rows: [{ index: 1, cells: [cell(1, "Top"), cell(3, "Side")] }, { index: 4, cells: [cell(1, "Low")] }],
-    merges, frozenRows: 0, frozenColumns: 0, lastRow: 2_000, lastColumn: 100, truncated: false, defaultWidth: null });
+    merges, frozenRows: 0, lastRow: 2_000, lastColumn: 100, truncated: false, defaultWidth: null });
   const started = Date.now();
   const html = renderWorkbookHtml({ sheets: [sheet(Array.from({ length: 5_000 }, () => ({ row: 1, column: 1, lastRow: 2_000, lastColumn: 100 })))], warnings: [] });
   assert.ok(Date.now() - started < 10_000, "5,000 full-sheet merges render quickly");
@@ -618,7 +618,6 @@ test("an interface without a panel is told so, and a PDF comes from whichever Ch
     const failed = await createArtifactTool({ type: "pdf", title: "Slow", path: folder, html: "<h1>x</h1>" }, { state, ui: {} });
     assert.deepEqual([failed.error, failed.not_executed, existsSync(join(folder, "Slow.pdf"))], ["The page took too long to print.", undefined, false]);
   } finally { setArtifactHost(null); }
-  assert.equal(artifactHost(), null);
   assert.equal(pdfPageCount(Buffer.from("no pages here")), 0);
 });
 

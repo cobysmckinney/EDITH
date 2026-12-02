@@ -8,12 +8,10 @@ import { extname } from "node:path";
 // Artifacts panel's locked-down session, never in the user's browser with
 // its network access (#398). It can still be shown in its folder or copied.
 export const ARTIFACT_KINDS = Object.freeze({
-  html: Object.freeze({ label: "HTML page", extension: ".html", extensions: [".html", ".htm"], mime: "text/html", opensInOwnApp: false }),
-  pdf: Object.freeze({ label: "PDF", extension: ".pdf", extensions: [".pdf"], mime: "application/pdf", opensInOwnApp: true }),
-  pptx: Object.freeze({ label: "PowerPoint presentation", extension: ".pptx", extensions: [".pptx"],
-    mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation", opensInOwnApp: true }),
-  xlsx: Object.freeze({ label: "Excel workbook", extension: ".xlsx", extensions: [".xlsx"],
-    mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", opensInOwnApp: true }),
+  html: Object.freeze({ label: "HTML page", extension: ".html", extensions: [".html", ".htm"], opensInOwnApp: false }),
+  pdf: Object.freeze({ label: "PDF", extension: ".pdf", extensions: [".pdf"], opensInOwnApp: true }),
+  pptx: Object.freeze({ label: "PowerPoint presentation", extension: ".pptx", extensions: [".pptx"], opensInOwnApp: true }),
+  xlsx: Object.freeze({ label: "Excel workbook", extension: ".xlsx", extensions: [".xlsx"], opensInOwnApp: true }),
 });
 
 export const ARTIFACT_TYPES = Object.freeze(Object.keys(ARTIFACT_KINDS));

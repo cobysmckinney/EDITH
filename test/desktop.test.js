@@ -4,7 +4,7 @@ import { createDesktopUI, APPEND_FLUSH_MS, riskFindings } from '../src/desktop/u
 import { diagnosticEvents } from '../src/diagnostics.js';
 import { createTelemetry } from '../src/telemetry.js';
 import { createResponseView } from '../src/ui-helpers.js';
-import tool from '../src/computer.js';
+import { computerDefinition, computerExecute } from '../src/computer.js';
 import { createProgressReporter, defaultManifestPath, downloadElectronArchive, hashFileSync, readRuntimeManifest, removeStaleStaging, resolveElectronExecutable,
   machineRuntimeDirectory, describeLaunchFailure, checkDesktopRuntime, unpackElectronArchive } from '../src/desktop/launch.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges } from '../src/desktop/settings.js';
@@ -407,9 +407,9 @@ test('a plain nonzero-exit shell failure shows its stderr, not a generic message
 });
 
 test('computer contract exposes Cua operations and rejects retired Windows actions', async () => {
-  assert.equal(tool.definition.function.parameters.properties.operation.type, 'string');
-  assert.equal(tool.definition.function.parameters.properties.action, undefined);
-  assert.match((await tool.execute({ action: 'tabs' })).error, /unsupported|unknown|invalid/i);
+  assert.equal(computerDefinition.function.parameters.properties.operation.type, 'string');
+  assert.equal(computerDefinition.function.parameters.properties.action, undefined);
+  assert.match((await computerExecute({ action: 'tabs' })).error, /unsupported|unknown|invalid/i);
 });
 
 test('tool diagnostics record the computer operation name', () => {

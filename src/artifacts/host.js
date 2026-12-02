@@ -15,10 +15,6 @@ export function setArtifactHost(next) {
   host = next;
 }
 
-export function artifactHost() {
-  return host;
-}
-
 export const PDF_PAGE_SIZES = Object.freeze(["Letter", "A4", "Legal", "Tabloid", "A3", "A5"]);
 const MAX_PDF_MARGIN_MM = 60;
 

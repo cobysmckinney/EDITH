@@ -210,12 +210,12 @@ test("the feature exists only where the browser does, and says so elsewhere", as
 test("the tool validates, then hands the call to the host", async () => {
   const calls = [];
   setBrowserHost({
-    run: async (operation, args, context) => { calls.push({ operation, args, agentId: context.agentId }); return { ok: true, tab: args.tab ?? "t1" }; },
+    run: async (operation, args) => { calls.push({ operation, args }); return { ok: true, tab: args.tab ?? "t1" }; },
     describe: async (operation, args) => `${operation} ${args.ref ?? args.url}`,
   });
   try {
-    assert.deepEqual(await browserTool({ operation: "click", tab: "t2", ref: "e9" }, { agentId: "agent-1" }), { ok: true, tab: "t2" });
-    assert.deepEqual(calls, [{ operation: "click", args: { tab: "t2", ref: "e9" }, agentId: "agent-1" }]);
+    assert.deepEqual(await browserTool({ operation: "click", tab: "t2", ref: "e9" }), { ok: true, tab: "t2" });
+    assert.deepEqual(calls, [{ operation: "click", args: { tab: "t2", ref: "e9" } }]);
     const refused = await browserTool({ operation: "click", tab: "t2" });
     assert.equal(refused.not_executed, true);
     assert.equal(calls.length, 1, "a malformed call never reaches the browser");

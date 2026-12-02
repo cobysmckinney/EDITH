@@ -10,7 +10,7 @@
 import { WebContentsView } from "electron";
 import { readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
-import { ARTIFACT_KINDS, MAX_VIEW_BYTES } from "../artifacts/kinds.js";
+import { MAX_VIEW_BYTES } from "../artifacts/kinds.js";
 import { ARTIFACT_ID } from "../artifacts/store.js";
 import { parsePresentation } from "../artifacts/pptx-preview.js";
 import { parseWorkbook } from "../artifacts/xlsx-preview.js";
@@ -23,6 +23,7 @@ const PREVIEW_TIME_MS = 20_000;
 const LINK_INTERVAL_MS = 800;
 const ZOOM_LIMITS = Object.freeze({ min: -3, max: 4 });
 const HTML_TYPE = "text/html; charset=utf-8";
+const PDF_TYPE = "application/pdf";
 
 function validBounds(bounds) {
   if (bounds === null) return true;
@@ -40,7 +41,6 @@ function deadline(ms) {
 // simplified view of the file. A file that cannot be shown gets a message
 // page; `problem` then says why.
 function artifactDocument(record) {
-  const kind = ARTIFACT_KINDS[record.kind];
   const message = (problem) => ({ body: renderMessageHtml(`${basename(record.path)} cannot be shown`, problem), type: HTML_TYPE, csp: PREVIEW_CSP, problem });
   let bytes;
   try {
@@ -52,17 +52,17 @@ function artifactDocument(record) {
     return message(error.code === "ENOENT" ? "The file is no longer there. It may have been moved or deleted." : `The file could not be read (${error.code ?? "error"}).`);
   }
   try {
-    if (record.kind === "html") return { body: bytes, type: HTML_TYPE, csp: HTML_ARTIFACT_CSP, bytes: bytes.length };
+    if (record.kind === "html") return { body: bytes, type: HTML_TYPE, csp: HTML_ARTIFACT_CSP };
     if (record.kind === "pdf") {
       if (bytes.subarray(0, 5).toString("latin1") !== "%PDF-") return message("It is not a PDF file.");
-      return { body: bytes, type: kind.mime, bytes: bytes.length };
+      return { body: bytes, type: PDF_TYPE };
     }
     const check = deadline(PREVIEW_TIME_MS);
     if (record.kind === "pptx") {
-      return { body: renderPresentationHtml(parsePresentation(bytes, { check }), { title: record.title }), type: HTML_TYPE, csp: PREVIEW_CSP, bytes: bytes.length,
+      return { body: renderPresentationHtml(parsePresentation(bytes, { check }), { title: record.title }), type: HTML_TYPE, csp: PREVIEW_CSP,
         note: "A simplified preview. Open the file in PowerPoint for its exact layout, animations and effects." };
     }
-    return { body: renderWorkbookHtml(parseWorkbook(bytes, { check }), { title: record.title }), type: HTML_TYPE, csp: PREVIEW_CSP, bytes: bytes.length,
+    return { body: renderWorkbookHtml(parseWorkbook(bytes, { check }), { title: record.title }), type: HTML_TYPE, csp: PREVIEW_CSP,
       note: "A preview. Formulas show the results stored in the file; open it in Excel to calculate and edit." };
   } catch (error) {
     recordDiagnostic("artifact_preview_failed", { kind: record.kind, error });
@@ -151,7 +151,6 @@ export function createArtifactManager({ send = () => {}, lookup }) {
   // --- The user's side (the Artifacts panel, over IPC) -------------------------
 
   const user = {
-    state: viewState,
     // Shows an artifact of a chat. Resolves the view's state.
     show: (chatId, id) => load(chatId, id),
     // Reads the shown artifact's file again.
@@ -185,8 +184,6 @@ export function createArtifactManager({ send = () => {}, lookup }) {
       for (const name of ["minimize", "restore", "hide", "show"]) window.on(name, place);
       window.once("closed", () => { if (mainWindow === window) { mainWindow = null; attached = false; } });
     },
-    // The view's page, for tests.
-    webContents: () => (view && !view.webContents.isDestroyed() ? view.webContents : null),
     dispose() {
       if (disposed) return;
       disposed = true;

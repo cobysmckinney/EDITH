@@ -902,7 +902,6 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       for (const name of ["minimize", "restore", "hide", "show"]) window.on(name, placeAll);
       window.once("closed", () => { if (mainWindow === window) { mainWindow = null; panelBounds = null; if (!disposed) placeAll(); } });
     },
-    tabCount: () => tabs.size,
     // A run ended (src/browser/run-channel.js): the tabs it opened close.
     endRun(run) {
       if (!run || disposed) return;
