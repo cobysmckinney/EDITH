@@ -232,6 +232,7 @@ export function availableFeatures(features) {
 
 const FEATURES = availableFeatures(featuresForPlatform(ALL_FEATURES));
 
+// For tests only: production code reaches features through the hooks below.
 export function featureList() { return FEATURES; }
 
 // Core wording about interactive web pages follows the feature that owns them.

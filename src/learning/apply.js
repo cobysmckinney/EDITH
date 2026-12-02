@@ -95,7 +95,7 @@ function writeSkill({ mode, skill }, sessionId) {
 // reflection never saw (see resolveTarget), or of one learned with /learn, is
 // always queued for review. reviewed: the user approved this very proposal.
 // Returns a result with a notice text, or { status: "rejected"|"skipped", reasons }.
-export function applyProposal(proposal, { mode, sessionId = "", skills = [], reason = "", seenSkills = null, reviewed = false }) {
+export function applyProposal(proposal, { mode, sessionId = "", skills = [], seenSkills = null, reviewed = false }) {
   if (!proposal || proposal.action === "none") return { status: "skipped", reasons: ["none"] };
   if (proposal.action === "save_memory") {
     const safety = checkMemorySafety(proposal.memory);
@@ -103,7 +103,7 @@ export function applyProposal(proposal, { mode, sessionId = "", skills = [], rea
     const target = memoryToSave(proposal.memory);
     if (target.rejected) return { status: "rejected", kind: "memory", reasons: [target.rejected] };
     if (mode === "suggest") {
-      const queued = queueSuggestion({ kind: "memory", memory: proposal.memory, sessionId, reason });
+      const queued = queueSuggestion({ kind: "memory", memory: proposal.memory, sessionId, reason: "" });
       const result = { status: "queued", kind: "memory", name: proposal.memory.name, suggestionId: queued.id };
       return { ...result, text: `Wingman suggests remembering: ${proposal.memory.description}. Review it on the Memory page.` };
     }
@@ -127,7 +127,7 @@ export function applyProposal(proposal, { mode, sessionId = "", skills = [], rea
   const fromSource = !reviewed && target.mode === "update" && Boolean(readSkillFile(target.skill.name)?.meta?.source);
   if (mode === "suggest" || target.unseen || fromSource) {
     const queued = queueSuggestion({ kind: "skill", mode: target.mode, skill: target.skill, sessionId,
-      reason: proposal.patch_reason || reason });
+      reason: proposal.patch_reason || "" });
     const result = { status: "queued", kind: "skill", mode: target.mode, name: target.skill.name, suggestionId: queued.id };
     return { ...result, text: noticeText(result) };
   }

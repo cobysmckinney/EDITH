@@ -38,7 +38,7 @@ const MAX_LIVE_PLAN = 8;
 const plain = (value) => terminalText(stripVTControlCharacters(String(value ?? "")));
 const roleName = (role) => terminalText(role).toUpperCase();
 
-export function createTuiController({ now = Date.now, columns = () => 80 } = {}) {
+export function createTuiController({ now = Date.now } = {}) {
   const color = createColorizer({ isTTY: true });
   const listeners = new Set();
   let snapshot = null;
@@ -853,6 +853,5 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       if (suspend) suspendTerminal = suspend;
       if (close) onClose = close;
     },
-    columns,
   };
 }
