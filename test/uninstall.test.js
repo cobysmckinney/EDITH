@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runUninstall, runsThisCopy, scannedEdithProcesses, sizeLabel } from "../src/update/uninstall.js";
@@ -163,7 +163,7 @@ test("an install folder this account cannot change is left for an administrator,
   assert.equal(existsSync(fixture.root), true);
   assert.ok(!removed.includes(fixture.root));
   assert.deepEqual(later, []);
-  assert.match(output, /need an administrator and are left in place:\n\s+Install folder \(installed by an administrator\): /);
+  assert.match(output, /need an administrator and are left in place:\n\s+Install folder \(installed by an administrator; shared by every user of this computer\): /);
   assert.match(output, /Wingman was partly removed; its install folder needs an administrator/);
   assert.doesNotMatch(output, /Wingman was removed/);
 });
@@ -204,4 +204,49 @@ test("a real Windows .lnk that runs this copy is found through the shortcut obje
   assert.equal(make("Wingman.lnk", join(fixture.root, "src", "main.js")).status, 0);
   assert.equal(make("EDITH.lnk", join(fixture.root, "src", "main.js")).status, 0);
   assert.deepEqual(findShortcuts(fixture.root, { folders: [{ folder, admin: false }] }).map((entry) => entry.path), [join(folder, "Wingman.lnk"), join(folder, "EDITH.lnk")]);
+});
+
+// Installed under Program Files by the website installer: the install folder
+// and the runtime there are removed as an administrator once this ends.
+function programFilesCopy() {
+  const fixture = installed();
+  const programFiles = join(fixture.base, "PF");
+  mkdirSync(join(programFiles, "EDITH", "electron", "win32-x64-v1"), { recursive: true });
+  const root = join(programFiles, "Wingman");
+  renameSync(fixture.root, root);
+  return { ...fixture, root, programFiles, env: { ...fixture.env, ProgramFiles: programFiles } };
+}
+
+test("an install under Program Files is removed as an administrator once the uninstall ends", async () => {
+  const fixture = programFilesCopy();
+  const asked = [];
+  const { code, output } = await run(fixture, ["--yes"], { platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {},
+    elevate: async (options) => { asked.push(options); return { approved: true }; } });
+  assert.equal(code, 0, output);
+  assert.match(output, /And, as an administrator \(Windows asks first; other users of this computer lose them too\):\n\s+Desktop runtime under Program Files[^\n]*\n\s+Install folder \(installed by an administrator/);
+  assert.match(output, /They are removed a few seconds after this ends\.\nWingman was removed\. Your data is kept\./);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].wait, false, "it waits for this process, so this one must not wait for it");
+  assert.match(asked[0].script, new RegExp(`Wait-Process -Id ${process.pid} `));
+  assert.ok(asked[0].script.includes(`'${join(fixture.programFiles, "EDITH")}'`) && asked[0].script.includes(`'${fixture.root}'`));
+  assert.equal(existsSync(fixture.root), true, "the administrator removes it, not this process");
+});
+
+test("when nobody approves, the Program Files parts are left and the uninstall says how to remove them", async () => {
+  const fixture = programFilesCopy();
+  const { code, output } = await run(fixture, ["--yes"], { platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {},
+    elevate: async () => ({ approved: false }) });
+  assert.equal(code, 1, output);
+  assert.match(output, /Nobody approved it, so these are left in place:\n\s+\S*EDITH\n\s+\S*Wingman\n\s+Remove them from an administrator PowerShell/);
+  assert.match(output, /Wingman was partly removed; its install folder needs an administrator/);
+});
+
+test("the administrator's removal checks every path again against the folders Windows names", async () => {
+  const { adminRemovalScript } = await import("../src/update/uninstall.js");
+  const script = adminRemovalScript(["C:\\Program Files\\EDITH", "C:\\Users\\o'neil\\Desktop\\Wingman.lnk"], 4321);
+  assert.match(script, /\$programFiles = \[Environment\]::GetFolderPath\('ProgramFiles'\)/);
+  assert.match(script, /CommonDesktopDirectory.*CommonPrograms/);
+  assert.match(script, /Test-Path -LiteralPath \(Join-Path \$full 'release\.json'\)\) -and \(Test-Path -LiteralPath \(Join-Path \$full 'src\\main\.js'\)\)/);
+  assert.match(script, /Wait-Process -Id 4321 -Timeout 120/);
+  assert.match(script, /foreach \(\$path in @\('C:\\Program Files\\EDITH', 'C:\\Users\\o''neil\\Desktop\\Wingman\.lnk'\)\) \{ if \(Test-Removable \$path\) \{ Remove-Item/);
 });

@@ -55,7 +55,7 @@
             <span class="prompt" data-prompt aria-hidden="true">PS&gt;</span>
             <code data-command>irm https://agent.ascii.computer/install.ps1 | iex</code>
           </div>
-          <p class="command-note"><span data-note>Run in PowerShell. Needs Node.js 22.13 or newer. Installs for you only; no administrator rights.</span> <a href="#install">What the installer does</a></p>
+          <p class="command-note"><span data-note>Run in PowerShell. Needs nothing else installed. Wingman goes in Program Files, so Windows asks for an administrator once.</span> <a href="#install">What the installer does</a></p>
         </div>
       </div>
     </section>
@@ -189,18 +189,19 @@
           <span class="prompt" data-prompt aria-hidden="true">PS&gt;</span>
           <code data-command>irm https://agent.ascii.computer/install.ps1 | iex</code>
         </div>
-        <p class="command-note"><span data-note>Run in PowerShell. Needs Node.js 22.13 or newer. Installs for you only; no administrator rights.</span></p>
+        <p class="command-note"><span data-note>Run in PowerShell. Needs nothing else installed. Wingman goes in Program Files, so Windows asks for an administrator once.</span></p>
       </div>
       <div class="cells two details">
         <div>
           <h3>What the installer does</h3>
           <ol>
-            <li>Finds Node.js 22.13 or newer. It never installs Node.js for you; if it&rsquo;s missing, it stops and tells you where to get it.</li>
+            <li data-os-only="macos linux" hidden>Finds Node.js 22.13 or newer. It never installs Node.js for you; if it&rsquo;s missing, it stops and tells you where to get it.</li>
+            <li data-os-only="windows">Needs no Node.js: Wingman runs on the Node.js inside its own signed desktop runtime.</li>
             <li>Downloads the newest release and checks its Ed25519 signature and every file&rsquo;s SHA-256. Any mismatch stops it, and nothing is left behind.</li>
-            <li data-os-only="windows">Downloads and verifies the desktop runtime, test-starts it, and adds Wingman to the Start Menu and Desktop.</li>
+            <li data-os-only="windows">Downloads and verifies the desktop runtime and puts it and Wingman under Program Files (Windows asks for an administrator once, for that step only), then test-starts it and adds Wingman to your Start Menu and Desktop.</li>
             <li data-os-only="macos linux" hidden>Adds an <code>edith</code> command to <code>~/.local/bin</code>.</li>
           </ol>
-          <p class="fine">Read it first: <a href="install.ps1">install.ps1</a>, <a href="install.sh">install.sh</a> and <a href="install.mjs">install.mjs</a>, which does the verifying. For the beta channel, set <code>EDITH_CHANNEL=beta</code> before running it.</p>
+          <p class="fine">Read it first: <a href="install.ps1">install.ps1</a>, <a href="install.sh">install.sh</a> and <a href="install.mjs">install.mjs</a>, which does the verifying. For the beta channel, set <code>EDITH_CHANNEL=beta</code> before running it.<span data-os-only="windows"> Without an administrator, set <code>$env:EDITH_PER_USER = '1'</code> first: Wingman then goes in your own folder.</span></p>
         </div>
         <div>
           <h3>Platforms</h3>
@@ -209,7 +210,7 @@
             <dt>macOS and Linux</dt><dd>The terminal interface. The desktop app runs with an Electron you provide (<code>EDITH_ELECTRON_PATH</code>).</dd>
             <dt>Models</dt><dd>Any OpenAI-compatible API, or your Codex or Claude Code sign-in.</dd>
           </dl>
-          <p class="fine">Updates arrive in the desktop app under Settings, Updates. If you use Wingman from the terminal, run the install command again to update. Wingman was called EDITH before: an existing install updates in place and keeps its data. To remove Wingman, run <code>edith uninstall</code> (on Windows, <code>node "$env:LOCALAPPDATA\Programs\Wingman\src\main.js" uninstall</code> in PowerShell). It lists what it removes and asks first; your data in <code>~/.edith</code> stays unless you add <code>--data</code>, and Node.js stays installed.</p>
+          <p class="fine">Updates arrive in the desktop app under Settings, Updates. If you use Wingman from the terminal, run the install command again to update. Wingman was called EDITH before: an existing install updates in place and keeps its data. To remove Wingman, run <code>edith uninstall</code> (on Windows too, in a new PowerShell window). It lists what it removes and asks first; your data in <code>~/.edith</code> stays unless you add <code>--data</code>, and Node.js is never touched.</p>
         </div>
       </div>
     </section>

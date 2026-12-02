@@ -348,11 +348,24 @@ installers changed.
 `install.sh` (macOS, Linux) finds Node.js 22.13 or newer and stops with
 instructions if it is missing. `install.ps1` (Windows) needs no Node.js: it
 first gets Wingman's desktop runtime in PowerShell (an unpacked copy whose
-electron.exe still has its recorded SHA-256, or the archive downloaded and
-checked against the size and SHA-256 pinned in `install.ps1`, which must be
-the pin in `src/desktop/electron-runtime.json`; `test/site.test.js` fails
-when they differ), requires a valid Authenticode signature on electron.exe,
-and runs `install.mjs` with that runtime as Node (`ELECTRON_RUN_AS_NODE=1`).
+electron.exe still has its recorded SHA-256, or the archive downloaded to the
+temporary folder and checked against the size and SHA-256 pinned in
+`install.ps1`, which must be the pin in `src/desktop/electron-runtime.json`;
+`test/site.test.js` fails when they differ), requires a valid Authenticode
+signature on electron.exe, and runs `install.mjs` with that runtime as Node
+(`ELECTRON_RUN_AS_NODE=1`). The runtime is unpacked under
+`Program Files\EDITH\electron` and Wingman installed in
+`Program Files\Wingman`, so no program is kept in the user's own folders.
+Where that needs an administrator, Windows asks once, and one elevated
+PowerShell (`Invoke-Elevated`) runs the text of `Install-RuntimeArchive` (it
+copies the archive in, checks it again and unpacks it), so that function must
+use nothing else from the file, then `install.mjs` from a copy under Program
+Files with the SHA-256 it had when downloaded; its output is shown as it
+works. What `Invoke-Elevated` runs is itself copied under Program Files and
+checked the same way, since programs running as the user can change the
+temporary folder. Setup (shortcuts, the `edith` command) runs as the user.
+`EDITH_PER_USER=1` installs both in the user's own folder and asks for
+nobody; a copy already in the user's own folder is updated there.
 Neither ever installs Node.js. A release from before #565 still sets itself
 up with Node.js; for one of those, `install.ps1` looks for Node.js for that
 step only, so the same `install.ps1` serves a stable channel that predates
@@ -378,8 +391,8 @@ dependencies archive continues where a dropped connection stopped). A refusal
 is reported in a few lines, never as the filter's page. On Windows the
 installed copy's `scripts/install-edith.ps1` then verifies and test-starts the
 desktop runtime and creates the shortcuts. Options are environment variables:
-`EDITH_CHANNEL=beta`, `EDITH_INSTALL_DIR`, and on macOS and Linux
-`EDITH_BIN_DIR`. `test/site.test.js` covers signatures, tampering, unsafe
+`EDITH_CHANNEL=beta`, `EDITH_INSTALL_DIR`, on Windows `EDITH_PER_USER=1`, and
+on macOS and Linux `EDITH_BIN_DIR`. `test/site.test.js` covers signatures, tampering, unsafe
 paths, expiry, channels and the dependencies archive.
 
 Run again where Wingman is installed, the same command updates that copy. The

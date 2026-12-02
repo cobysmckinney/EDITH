@@ -184,9 +184,11 @@ function renameDirectoryWithRetry(source, destination) {
   }
 }
 
-// An administrator can unpack the runtime under Program Files
-// (scripts/install-edith.ps1 -AllUsers). Organizations that only allow
-// programs from Program Files (AppLocker's default rules) can then run it.
+// The runtime under Program Files, where an administrator unpacked it: the
+// website's install.ps1 puts it there (it asks for one), as does
+// scripts/install-edith.ps1 -AllUsers. No program is then kept in the user's
+// own folders, and organizations that only allow programs from Program Files
+// (AppLocker's default rules) can run it.
 export function machineRuntimeDirectory(env = process.env) {
   const programFiles = env.ProgramFiles?.trim();
   return programFiles ? join(programFiles, 'EDITH', 'electron') : null;

@@ -31,7 +31,7 @@ Each pack is gzip-compressed JSON, base64 between BEGIN and END markers: version
 
 ## The desktop does not start
 
-"spawn UNKNOWN" when starting the desktop means Windows refused to start the runtime, usually because of an application-control policy (AppLocker, WDAC, Smart App Control) or antivirus. Wingman reports the runtime's path and the reason Windows gave. To check a computer without opening the app, run `node src/main.js check`. The runtime is signed: where policy allows only approved programs, IT can allow it by publisher, path or file hash, or install with `-AllUsers` so it lives under Program Files (see [Installing and updating](installing.md#windows)).
+"spawn UNKNOWN" when starting the desktop means Windows refused to start the runtime, usually because of an application-control policy (AppLocker, WDAC, Smart App Control) or antivirus. Wingman reports the runtime's path and the reason Windows gave. To check a computer without opening the app, run `node src/main.js check`. The runtime is signed: where policy allows only approved programs, IT can allow it by publisher, path or file hash. The website installer puts the runtime under Program Files, which such policies usually allow; a copy installed with `EDITH_PER_USER=1` gets it there by running the install command again without that option, and a checkout with `scripts\install-edith.ps1 -AllUsers` as an administrator (see [Installing and updating](installing.md#windows)).
 
 A shortcut started with `--detach` writes why the desktop could not start to `~/.edith/logs/desktop-launch-failed.txt` and opens it.
 

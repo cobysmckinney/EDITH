@@ -190,6 +190,9 @@ const MODES = {
   import: (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("import", argv.slice(3))).catch(failed),
   // node src/main.js uninstall [--data] [--yes] (installed copies only)
   uninstall: (argv) => import("./update/uninstall.js").then(({ runUninstallCli }) => runUninstallCli(argv.slice(3))).catch(failed),
+  // node src/main.js update [--channel stable|beta] [--runtime-dir <folder>] [--keep <commit>]
+  // (installed copies; the desktop runs it as an administrator under Program Files)
+  update: (argv) => import("./update/update-cli.js").then(({ runUpdateCli }) => runUpdateCli(argv.slice(3))).catch(failed),
   version: printVersion, "--version": printVersion, "-v": printVersion,
   help: printHelp, "--help": printHelp, "-h": printHelp,
 };
