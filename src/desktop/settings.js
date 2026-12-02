@@ -1,5 +1,6 @@
 import { normalizeConfigValue, readTunables } from '../config.js';
 import { SETTINGS, readSettings, validateSettingText } from '../settings-registry.js';
+import { searchKeyConfigured } from '../search-key.js';
 
 const text = value => value === null || value === undefined ? '' : String(value);
 
@@ -22,7 +23,8 @@ export function desktopSettingsSnapshot(saved, env, agentsEnabled) {
     model: env.MODEL || saved.MODEL || '',
     toolMode: env.TOOL_MODE || saved.TOOL_MODE || 'bridge',
     keyConfigured: Boolean(env.API_KEY || saved.API_KEY),
-    searchKeyConfigured: Boolean(saved.SEARCH_API_KEY),
+    // For the provider in use only: a key entered for another one does not count.
+    searchKeyConfigured: searchKeyConfigured(saved),
     searchUrl: saved.SEARCH_URL || '',
   };
   for (const entry of [...BOOLEAN_FIELDS, ...CHOICE_FIELDS, ...WHOLE_NUMBER_FIELDS]) snapshot[entry.field] = values[entry.key];

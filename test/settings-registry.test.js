@@ -200,6 +200,16 @@ test("/config KEY value checks and saves through the config file; default remove
   assert.equal(readSavedConfig().SEARCH_API_KEY, undefined);
 });
 
+test("/config SEARCH_PROVIDER leaves a saved key with the provider it was used with (#640)", () => {
+  config("SEARCH_PROVIDER=brave\nSEARCH_API_KEY=fixture-brave-key\n");
+  assert.match(configCommandText("SEARCH_PROVIDER tavily"), /^SEARCH_PROVIDER saved: tavily\./);
+  const saved = readSavedConfig();
+  assert.deepEqual([saved.SEARCH_PROVIDER, saved.SEARCH_KEY_PROVIDER, saved.SEARCH_API_KEY], ["tavily", "brave", "fixture-brave-key"]);
+  assert.equal(readTunables().warnings.length, 0, "the record is a known setting");
+  assert.match(configCommandText("SEARCH_PROVIDER brave"), /saved: brave/);
+  assert.equal(readSavedConfig().SEARCH_KEY_PROVIDER, "brave");
+});
+
 test("desktop Settings checks its fields against the registry", () => {
   assert.throws(() => desktopSettingsChanges({ contextTokens: "12" }), /CONTEXT_TOKENS\) must be a whole number from 4000 to 2000000/);
   assert.throws(() => desktopSettingsChanges({ priceInput: "20000" }), /PRICE_INPUT_PER_MTOK\) must be a number from 0 to 10000/);

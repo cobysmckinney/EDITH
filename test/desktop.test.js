@@ -8,6 +8,7 @@ import tool from '../src/computer.js';
 import { createProgressReporter, defaultManifestPath, downloadElectronArchive, hashFileSync, readRuntimeManifest, removeStaleStaging, resolveElectronExecutable,
   machineRuntimeDirectory, describeLaunchFailure, checkDesktopRuntime, unpackElectronArchive } from '../src/desktop/launch.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges } from '../src/desktop/settings.js';
+import { withSearchKeyOwner } from '../src/search-key.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -40,6 +41,26 @@ test('desktop settings expose key presence only and reject invalid writes', () =
   assert.throws(() => desktopSettingsChanges({ searchProvider: 'google' }), /search provider/);
   assert.throws(() => desktopSettingsChanges({ contextTokens: '12' }), /CONTEXT_TOKENS/);
   assert.throws(() => desktopSettingsChanges({ searchUrl: 'file:///x' }), /http/);
+});
+
+test('the search key is configured only for the provider it was saved for (#640)', () => {
+  const configured = saved => desktopSettingsSnapshot(saved, {}, true).searchKeyConfigured;
+  const braveKey = { SEARCH_API_KEY: 'brave-key', SEARCH_KEY_PROVIDER: 'brave' };
+  assert.equal(configured({ ...braveKey, SEARCH_PROVIDER: 'brave' }), true);
+  assert.equal(configured({ ...braveKey, SEARCH_PROVIDER: 'tavily' }), false, 'Tavily shows the empty key field');
+  assert.equal(configured({ SEARCH_PROVIDER: 'tavily', SEARCH_API_KEY: 'old-key' }), true, 'a key from before the record keeps working where it is');
+  // A new key is recorded for the provider the same save leaves in use.
+  assert.deepEqual(withSearchKeyOwner({ SEARCH_API_KEY: 'k' }, { SEARCH_PROVIDER: 'tavily' }), { SEARCH_API_KEY: 'k', SEARCH_KEY_PROVIDER: 'tavily' });
+  assert.deepEqual(withSearchKeyOwner({ SEARCH_API_KEY: 'k', SEARCH_PROVIDER: 'brave' }, { SEARCH_PROVIDER: 'tavily', ...braveKey }),
+    { SEARCH_API_KEY: 'k', SEARCH_PROVIDER: 'brave', SEARCH_KEY_PROVIDER: 'brave' });
+  // Changing the provider gives an unrecorded key to the provider it was used with.
+  const switched = withSearchKeyOwner({ SEARCH_PROVIDER: 'tavily' }, { SEARCH_PROVIDER: 'brave', SEARCH_API_KEY: 'old-key' });
+  assert.deepEqual(switched, { SEARCH_PROVIDER: 'tavily', SEARCH_KEY_PROVIDER: 'brave' });
+  assert.equal(configured({ SEARCH_API_KEY: 'old-key', ...switched }), false);
+  // A recorded key keeps its record, and other changes add nothing.
+  assert.deepEqual(withSearchKeyOwner({ SEARCH_PROVIDER: 'tavily' }, { SEARCH_PROVIDER: 'brave', ...braveKey }), { SEARCH_PROVIDER: 'tavily' });
+  assert.deepEqual(withSearchKeyOwner({ SEARCH_PROVIDER: 'brave' }, {}), { SEARCH_PROVIDER: 'brave' });
+  assert.deepEqual(withSearchKeyOwner({ MAX_TOOL_ROUNDS: '9' }, { SEARCH_PROVIDER: 'brave', SEARCH_API_KEY: 'old-key' }), { MAX_TOOL_ROUNDS: '9' });
 });
 
 test('desktop launcher uses a local Electron executable without importing the download entrypoint', async () => {
