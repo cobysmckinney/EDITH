@@ -38,7 +38,7 @@ const MAX_LIVE_PLAN = 8;
 const plain = (value) => terminalText(stripVTControlCharacters(String(value ?? "")));
 const roleName = (role) => terminalText(role).toUpperCase();
 
-export function createTuiController({ now = Date.now, columns = () => 80 } = {}) {
+export function createTuiController({ now = Date.now } = {}) {
   const color = createColorizer({ isTTY: true });
   const listeners = new Set();
   let snapshot = null;
@@ -108,10 +108,14 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
     };
   }
 
+  // The renderer stays on the entry, so a message sealed by a line printed
+  // while it streams goes on rendering when its next addition arrives.
   function startStream(entry, renderer, tone) {
     sealStream();
     stream = { entry, renderer, tone };
     entry.streamer = stream;
+    entry.renderer = renderer;
+    entry.tone = tone;
   }
 
   // Ends the current stream's live line: what was previewed is committed.
@@ -165,6 +169,10 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
     if (waiter.stash) {
       draft = waiter.stash;
       waiter.stash = null;
+    } else if (index === 0 && (waiter.label || waiter.secret)) {
+      // What was typed into a cancelled question is its answer, never the
+      // next message: a secret would be drawn in clear and sent on Enter.
+      draft = editor.emptyDraft();
     }
     if (line !== null) echo(line, waiter);
     changed();
@@ -654,7 +662,14 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       if (entry.streamer) { entry.streamer.renderer.write(String(text)); changed(); return; }
       const name = roleName(entry.role);
       if (name === "THINKING" && collapsed) return;
-      // A message that is no longer the live one: its addition shows on its own.
+      // Sealed by a notice, a command or a prompt: the stream starts again.
+      if (entry.renderer) {
+        startStream(entry, entry.renderer, entry.tone);
+        entry.renderer.write(String(text));
+        changed();
+        return;
+      }
+      // A message that was never streamed: its addition shows on its own.
       if (String(text).trim()) out(plain(text));
     },
 
@@ -828,6 +843,5 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       if (suspend) suspendTerminal = suspend;
       if (close) onClose = close;
     },
-    columns,
   };
 }

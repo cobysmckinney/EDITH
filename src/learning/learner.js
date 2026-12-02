@@ -16,8 +16,9 @@ import { isCompleted, isFailure } from "../outcomes.js";
 export const REFLECTION_MAX_TOKENS = 2_000;
 const WEEK_MS = 7 * 86_400_000;
 
-// Every reflection or curator pass in this process, so tests and shutdown
-// can wait for background work.
+// Every reflection or curator pass in this process. learningIdle is for
+// tests only: shutdown waits for a chat's own learner (the learning
+// feature's `settle` hook) or ends it (`disposeState`).
 const inflight = new Set();
 export function learningIdle() { return Promise.allSettled([...inflight]).then(() => undefined); }
 function track(promise) {
@@ -64,7 +65,7 @@ function focusLines(info, reason) {
 export function createLearner({ readConfig = readLearningConfig } = {}) {
   const state = { running: null, controller: null, turnsSinceMemory: 0, nudged: false, closed: false };
 
-  async function reflect(event, info, reason, config) {
+  async function reflect(event, info, reason) {
     const controller = new AbortController();
     state.controller = controller;
     const started = Date.now();
@@ -137,7 +138,7 @@ export function createLearner({ readConfig = readLearningConfig } = {}) {
     if (!takeReflectionSlot(config.dailyLimit)) { recordDiagnostic("learning_skipped", { kind: "daily_limit" }); return { started: false, reason: "daily_limit" }; }
     const run = (async () => {
       try {
-        await reflect(event, info, reason, config);
+        await reflect(event, info, reason);
         if (!state.closed) await maybeCurate(event, config);
       } finally { state.running = null; }
     })();

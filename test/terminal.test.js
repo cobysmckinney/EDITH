@@ -176,6 +176,46 @@ test("a password prompt does not take a line or a half-typed line entered before
   } finally { t.ui.close(); }
 });
 
+// #637: Ctrl+C at a prompt discards what was typed into it. Left in the line,
+// a secret would be drawn in clear at the next prompt and sent on Enter.
+for (const [name, options] of [["line mode", {}], ["the full screen", { rows: 24 }]]) {
+  test(`Ctrl+C at a secret prompt leaves nothing typed behind (${name})`, async () => {
+    const t = terminal(options);
+    try {
+      const secret = t.ui.ask("API key", true);
+      await turn();
+      // Left arrow: the cursor is not at the end of the line when it is cancelled.
+      t.stdin.write("hunter2\x1b[D");
+      await turn();
+      t.stdin.write("\x03");
+      await assert.rejects(secret, /Cancelled/);
+      const next = t.ui.readLine();
+      await turn();
+      t.stdin.write("\r");
+      assert.equal(await next, "");
+      assert.doesNotMatch(t.text(), /hunter2|r2/);
+    } finally { t.ui.close(); }
+  });
+}
+
+test("a secret prompt cancelled by its signal leaves nothing typed behind", async () => {
+  const t = terminal();
+  try {
+    const abort = new AbortController();
+    const secret = t.ui.readLine("  Password: ", { signal: abort.signal, secret: true, fresh: true });
+    await turn();
+    t.stdin.write("hunter2\x1b[D\x1b[D");
+    await turn();
+    abort.abort();
+    assert.equal(await secret, null);
+    const next = t.ui.readLine();
+    await turn();
+    t.stdin.write("\r");
+    assert.equal(await next, "");
+    assert.doesNotMatch(t.text(), /hunter2|r2/);
+  } finally { t.ui.close(); }
+});
+
 test("piped input still answers prompts in order, with no delay", async () => {
   const t = terminal({ tty: false });
   try {
@@ -403,6 +443,51 @@ test("cached transcript rows match a full wrap after every append and on width c
   cache.reset();
   const rows = cache.rows("fresh\n", "", 17);
   assert.deepEqual([...rows.committed, ...rows.tail], terminalRows("fresh\n", 17).slice(0, -1));
+});
+
+// #679: a two-cell character counted as one overflows its row, and the
+// overflow is erased when the next row is drawn.
+test("two-cell characters outside the basic plane wrap at half the width", () => {
+  const WIDE = {
+    "CJK Extension B (U+20BB7)": "\u{20BB7}",
+    "CJK Extension G (U+30000)": "\u{30000}",
+    "a vertical form (U+FE10)": "\uFE10",
+    "a CJK compatibility form (U+FE30)": "\uFE30",
+    "a small form variant (U+FE50)": "\uFE50",
+    "Hangul Jamo Extended-A (U+A960)": "\uA960",
+    "a historic kana (U+1B000)": "\u{1B000}",
+    "a fullwidth sign (U+FFE5)": "\uFFE5",
+    "a basic-plane ideograph (U+5409)": "\u5409",
+  };
+  const plain = (rows) => rows.map((row) => stripVTControlCharacters(row));
+  for (const [name, character] of Object.entries(WIDE)) {
+    assert.deepEqual(plain(terminalRows(character.repeat(12), 8)), Array(3).fill(character.repeat(4)), name);
+  }
+  // One cell each: Latin, box drawing, a halfwidth katakana.
+  for (const character of ["a", "\u2500", "\uFF76"]) {
+    assert.deepEqual(plain(terminalRows(character.repeat(12), 8)), [character.repeat(8), character.repeat(4)]);
+  }
+});
+
+test("the screen's input row keeps wide characters inside the terminal's width", async () => {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  stdin.isTTY = true; stdout.isTTY = true; stdout.columns = 21; stdout.rows = 24;
+  let output = "";
+  stdout.on("data", (chunk) => { output += chunk.toString(); });
+  const ui = createReplUI({ stdin, stdout, host: fakeHost() });
+  try {
+    ui.readLine();
+    await turn();
+    output = "";
+    stdin.write("\u{20BB7}".repeat(30));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const inputRows = stripVTControlCharacters(output).split("\n").filter((row) => row.includes("\u{20BB7}"));
+    const lastRow = output.slice(output.lastIndexOf("\x1b[24;1H"));
+    const drawn = [...stripVTControlCharacters(lastRow)].filter((character) => character === "\u{20BB7}").length;
+    assert(inputRows.length > 0 && drawn > 0);
+    assert(4 + drawn * 2 <= 20, `${drawn} two-cell characters after a 4-cell prompt in 20 columns`);
+  } finally { ui.close(); }
 });
 
 test("screen text keeps trusted colors and drops bare control characters", () => {

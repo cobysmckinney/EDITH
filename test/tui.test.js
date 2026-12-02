@@ -177,6 +177,59 @@ test("secret questions are masked, kept out of history and restore the draft", a
   assert.equal(t.snapshot().composer.text, "my draft");
 });
 
+// #637: what was typed into a prompt is not left in the composer when the
+// prompt is cancelled, where it would be drawn in clear and sent on Enter.
+for (const [how, cancel] of [
+  ["Esc", (t) => t.press("escape")],
+  ["Ctrl+C", (t) => t.controller.handleKey("c", { ctrl: true })],
+  ["the turn's signal", (t, abort) => abort.abort()],
+]) {
+  test(`a secret prompt cancelled by ${how} leaves nothing typed behind`, async () => {
+    const t = harness();
+    const abort = new AbortController();
+    const secret = t.ui.readLine("Password", { signal: abort.signal, secret: true, fresh: true });
+    t.type("hunter2");
+    assert.equal(t.snapshot().composer.secret, true);
+    cancel(t, abort);
+    assert.equal(await secret, null);
+    assert.deepEqual(t.snapshot().composer, { ...t.snapshot().composer, text: "", cursor: 0, secret: false });
+    t.press("return");
+    assert.equal(t.ui.pendingInput(), 0);
+    t.press("upArrow");
+    assert.equal(t.snapshot().composer.text, "");
+    assert(!t.texts().some((text) => text.includes("hunter2")));
+  });
+}
+
+test("a cancelled secret prompt gives back the draft typed before it", async () => {
+  const t = harness();
+  t.type("my draft");
+  const secret = t.ui.ask("API key", true);
+  t.type("hunter2");
+  t.press("escape");
+  await assert.rejects(secret, /Cancelled/);
+  assert.equal(t.snapshot().composer.text, "my draft");
+});
+
+test("a cancelled labelled prompt clears its answer; one waiting behind the main prompt keeps the draft", async () => {
+  const t = harness();
+  const name = t.ui.readLine("User name", { fresh: true, commands: false });
+  t.type("CORP\\admin");
+  t.press("escape");
+  assert.equal(await name, null);
+  assert.equal(t.snapshot().composer.text, "");
+
+  const main = t.ui.readLine();
+  const abort = new AbortController();
+  const queued = t.ui.readLine("Password", { signal: abort.signal, secret: true });
+  t.type("a message");
+  abort.abort();
+  assert.equal(await queued, null);
+  assert.equal(t.snapshot().composer.text, "a message");
+  t.press("return");
+  assert.equal(await main, "a message");
+});
+
 test("the model picker filters as you type", async () => {
   const t = harness();
   const picked = t.ui.pickModel(["gpt-a", "claude-b", "claude-c"], 3);
@@ -214,6 +267,50 @@ test("a streamed reply commits whole lines and previews the unfinished one", asy
   t.ui.endRun("Finished");
   assert.equal(t.snapshot().partial, "");
   assert(t.texts().some((text) => text === "stream:second"));
+});
+
+// #678: a line printed while a reply streams ends its live line, not its
+// rendering: the rest still arrives as one formatted stream.
+const REPLY_DELTAS = ["St", "eps", ":\n", "1. ", "Read the ", "**file**", ".\n", "\n", "```\n", "a  b\n", "```\n", "2. ", "Write", " it", " back.\n"];
+const SEALERS = {
+  "Ctrl+T": (t) => t.controller.handleKey("t", { ctrl: true }),
+  "Ctrl+O": (t) => t.controller.handleKey("o", { ctrl: true }),
+  "/status": (t) => t.ui.showStatus(),
+  "a learning notice": (t) => t.ui.learned({ kind: "skill", name: "x" }),
+  "a warning activity": (t) => t.ui.activity("Retry 2 after a network error"),
+  "an approval": (t) => { t.ui.confirmTool({ name: "write_file", args: {} }); t.press("escape"); },
+};
+for (const [name, seal] of Object.entries(SEALERS)) {
+  test(`${name} during a streaming reply does not break up the rest of it`, async () => {
+    const t = harness();
+    const reply = t.ui.message("EDITH", "");
+    REPLY_DELTAS.forEach((delta, index) => {
+      if (index === 1) seal(t);
+      t.ui.append(reply, delta);
+    });
+    await flush();
+    assert.equal(stripVTControlCharacters(t.snapshot().partial), "");
+    t.ui.message("SYSTEM", "end");
+    const streamed = t.items().filter((item) => item.kind === "stream").map((item) => stripVTControlCharacters(item.text));
+    assert.deepEqual(streamed, ["St", "eps:\n1. Read the file.\n\n    a  b\n2. Write it back."]);
+    assert.equal(t.items().filter((item) => item.kind === "text" && /Read the|Write|back/.test(item.text)).length, 0);
+  });
+}
+
+test("reasoning hidden while it streams stays hidden, and shown again goes on streaming", async () => {
+  const t = harness();
+  t.controller.handleKey("t", { ctrl: true });
+  const thinking = t.ui.message("THINKING", "");
+  t.ui.append(thinking, "first thought\n");
+  t.controller.handleKey("t", { ctrl: true });
+  t.ui.append(thinking, "hidden thought\n");
+  await flush();
+  assert(!t.texts().some((text) => text.includes("hidden thought")));
+  t.controller.handleKey("t", { ctrl: true });
+  t.ui.append(thinking, "third ");
+  t.ui.append(thinking, "thought\n");
+  await flush();
+  assert(t.texts().some((text) => text === "stream:third thought"));
 });
 
 test("steps show live, fold into the outcome, and errors stay visible", () => {
