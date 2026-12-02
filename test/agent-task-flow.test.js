@@ -26,6 +26,7 @@ const { normalizeQuestion, ASK_USER_NAME } = await import("../src/agent/ask-user
 const { createRequestDeadline } = await import("../src/agent/request.js");
 const { createTaskEvidence, taskOutcome, openActions, uncheckedActions, describeAction } = await import("../src/task-evidence.js");
 const { validOpenTask } = await import("../src/agent/continuation.js");
+const { isFailure } = await import("../src/outcomes.js");
 const { createDesktopUI } = await import("../src/desktop/ui.js");
 const { createHeadlessUI } = await import("../src/headless-ui.js");
 const { saveSession, loadSession } = await import("../src/sessions.js");
@@ -429,8 +430,35 @@ test("a step that never returns is still ended by the hard backstop", async () =
     mock.timers.tick(60_000);
     await running;
   } finally { mock.timers.reset(); }
-  assert.deepEqual(endRuns(ui), ["Stopped"]);
+  // Nobody stopped it: the run failed, and is shown and counted as failed (#645).
+  assert.deepEqual(endRuns(ui), ["Needs attention"]);
+  assert.equal(isFailure(endRuns(ui)[0]), true);
   assert(ui.events.some((event) => event[0] === "message" && event[1] === "ERROR" && /deadline \(REQUEST_DEADLINE_MS\)/.test(String(event[2]))));
+  assert(!ui.events.some((event) => event[0] === "message" && event[1] === "CANCELLED"));
+  assert.deepEqual(ui.events.filter((event) => event[0] === "continuation").at(-1)[1]?.outcome, "Needs attention", "the next message continues the task");
+});
+
+test("a request the user stops still ends Stopped, also once its deadline has passed (#645)", async () => {
+  config("REQUEST_DEADLINE_MS=60000\n");
+  const ui = mockUi();
+  let started = false;
+  const tools = [custom("stuck", () => { started = true; return new Promise(() => {}); }, "read-only")];
+  const { agent } = await agentWith(async () => call("stuck"), { tools, ui });
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const running = agent.submit("Do the stuck thing");
+    while (!started) await new Promise((resolve) => setImmediate(resolve));
+    // Past the budget, inside the grace: the user stops it before the backstop does.
+    mock.timers.tick(60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    await agent.submit("/stop");
+    await running;
+    mock.timers.tick(60_000);
+  } finally { mock.timers.reset(); }
+  assert.deepEqual(endRuns(ui), ["Stopped"]);
+  assert.equal(isFailure("Stopped"), false);
+  assert(ui.events.some((event) => event[0] === "message" && event[1] === "CANCELLED"));
+  assert(!ui.events.some((event) => event[0] === "message" && event[1] === "ERROR"));
 });
 
 test("/update during a request that is not a task turn is refused, not queued and dropped (#393)", async () => {
@@ -515,7 +543,7 @@ test("an open ask_user does not stop the clock while a subagent beside it keeps 
     await running;
   } finally { mock.timers.reset(); }
   assert.equal(aborted, true, "the subagent's hung step is ended by the backstop");
-  assert.deepEqual(endRuns(ui), ["Stopped"]);
+  assert.deepEqual(endRuns(ui), ["Needs attention"]);
 });
 
 test("a config that cannot be read when a request starts fails that request and leaves the chat ready (#390)", async () => {

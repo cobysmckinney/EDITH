@@ -68,6 +68,10 @@ export function createRequestDeadline(controller, deadlineMs, { graceMs = Math.m
   };
 }
 
+// Whether the deadline, not a person, aborted the request (fire, above): a
+// step never returned. Nobody stopped that run, so it does not end "Stopped".
+const endedByDeadline = (signal) => signal.reason?.name === "TimeoutError";
+
 // A task whose record is full (every change in it still running) could not
 // take its next step: never Finished.
 function capacityOutcome(evidence) {
@@ -183,8 +187,8 @@ export function installRequests(ctx) {
       // Out of quota everywhere with a known reset: the task pauses and
       // continues by itself then, instead of needing attention.
       const pausedUntil = !controller.signal.aborted && isCurrent(current) ? ctx.pauseForQuota(err, request) ?? null : null;
-      outcome = controller.signal.aborted ? "Stopped" : pausedUntil ? "Paused" : err instanceof TaskEvidenceCapacityError && ctx.activeTaskEvidence
-        ? capacityOutcome(ctx.activeTaskEvidence) : "Needs attention";
+      outcome = controller.signal.aborted && !endedByDeadline(controller.signal) ? "Stopped" : pausedUntil ? "Paused"
+        : err instanceof TaskEvidenceCapacityError && ctx.activeTaskEvidence ? capacityOutcome(ctx.activeTaskEvidence) : "Needs attention";
       failure = err;
       if (isCurrent(current)) await reportFailure(current, err, request, pausedUntil);
     } finally {
