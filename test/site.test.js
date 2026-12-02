@@ -409,7 +409,11 @@ async function runRuntimeDownload(t, { pin = (archive) => archive, env: extra = 
   mkdirSync(join(directory, "Temp"));
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !["EDITH_ELECTRON_PATH", "EDITH_PER_USER"].includes(name.toUpperCase())));
   const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
+    // Windows sets ProgramFiles from ProgramW6432 when it starts a 64-bit
+    // process, so both point at the test's folder; otherwise the installer
+    // would use the real Program Files and ask for an administrator.
     { env: { ...env, EDITH_INSTALL_DIR: join(directory, "Wingman"), LOCALAPPDATA: join(directory, "Local"), ProgramFiles: join(directory, "Program Files"),
+      ProgramW6432: join(directory, "Program Files"),
       TEMP: join(directory, "Temp"), TMP: join(directory, "Temp"), ...extra }, windowsHide: true });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { output += text; });
@@ -442,12 +446,13 @@ test("install.ps1 refuses a desktop runtime Windows does not find validly signed
 // unpacked under Program Files, not kept in the user's own folders.
 test("install.ps1 puts the desktop runtime under Program Files, or with EDITH_PER_USER in the user's own folder", windowsOnly, async (t) => {
   const standard = await runRuntimeDownload(t);
-  assert.deepEqual(standard.machine, [], "unpacked under Program Files, where the signature check then refused it");
+  assert.match(standard.output, /digital signature is not valid/, standard.output);
+  assert.deepEqual(standard.machine, [], `unpacked under Program Files, where the signature check then refused it: ${standard.output}`);
   assert.equal(standard.user, null, "nothing is written to the user's own runtime folder");
   assert.deepEqual(standard.temp, [], "the download is removed from the temporary folder");
   const perUser = await runRuntimeDownload(t, { env: { EDITH_PER_USER: "1" } });
-  assert.match(perUser.output, /digital signature is not valid/);
-  assert.deepEqual(perUser.user, []);
+  assert.match(perUser.output, /digital signature is not valid/, perUser.output);
+  assert.deepEqual(perUser.user, [], perUser.output);
   assert.equal(perUser.machine, null, "EDITH_PER_USER leaves Program Files alone");
   assert.deepEqual(perUser.temp, []);
 });
