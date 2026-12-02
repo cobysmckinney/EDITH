@@ -248,7 +248,8 @@ the secrets alone.
 `.github/workflows/publish.yml` is the fallback for when the release server is
 down. It runs only by hand, so it never publishes again what the release
 server already published; tags the server creates do not start it. It runs
-the release script on a Windows runner after `npm test`, and records the
+`npm test` on Linux, then the release script on a Windows runner (the script
+needs no npm packages, so that runner skips `npm ci`), and records the
 release on GitHub:
 
 - **beta**: `gh workflow run publish.yml` cuts `nightly-YYYYMMDD` from
