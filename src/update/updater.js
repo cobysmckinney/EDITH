@@ -14,6 +14,7 @@ import { CONFIG_DIR } from "../constants.js";
 import { windowsPowerShell } from "../windows-system.js";
 import { asNodeEnvironment } from "../launcher-executable.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { renameWithRetry } from "../store-file.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
 import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
 import { currentRelease, isExpired, isNewer, parseChannelManifest, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
@@ -441,7 +442,7 @@ async function prepareModules(manifest, staging, { root, baseUrl, retrieve, down
       source = await addModules(manifest, fingerprint, building, { baseUrl, retrieve, downloadFile, onProgress, signal, extract, install, node, platformKey });
       writeFileSync(join(building, COMPLETE_MARKER), `${fingerprint}\n`);
       removeTree(shared);
-      renameSync(building, shared);
+      renameWithRetry(building, shared);
     } catch (error) {
       removeTree(building);
       throw error;
@@ -497,7 +498,7 @@ export async function stageVersion(manifest, { root, trees = [], sourceArchive =
     writeReleaseStamp(staging, manifest);
     writeFileSync(join(staging, COMPLETE_MARKER), `${JSON.stringify({ commit, staged: new Date().toISOString(), modules: modules.source })}\n`);
     removeTree(directory);
-    renameSync(staging, directory);
+    renameWithRetry(staging, directory);
     return { directory, reused: false, modules: modules.source };
   } catch (error) {
     // The error that stopped the update is the one to report, also when the

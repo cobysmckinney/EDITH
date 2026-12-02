@@ -11,7 +11,7 @@
 //
 // Imports Node.js built-ins and Wingman's own files only: the release has no
 // node_modules yet when this runs (test/installer-update.test.js checks).
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { currentRelease, isNewer } from "./release.js";
 import { activateVersion, addModules, channelRoot, latestForChannel, lockFingerprint, pruneVersions, selectChannel, stageVersion,
@@ -19,6 +19,7 @@ import { activateVersion, addModules, channelRoot, latestForChannel, lockFingerp
 import { lockStaging, readActive, writeActive, CHANNELS } from "./versions.js";
 import { downloadBuffer, retrieve } from "./transport.js";
 import { curlDownload, curlDownloadBuffer, findCurl } from "./curl.js";
+import { renameWithRetry } from "../store-file.js";
 
 export const INSTALLER_CONTRACT = 1;
 
@@ -114,7 +115,8 @@ async function installNew(target, channel, common) {
     // The updater and the launcher follow the chosen channel.
     writeActive(staging, { channel, stable: null, beta: null });
     if (existsSync(target)) rmSync(target, { recursive: true, force: true });
-    renameSync(staging, target);
+    // Windows can briefly refuse to rename a folder it is still scanning.
+    renameWithRetry(staging, target);
     return { status: "installed", directory: target, version: latest.version, commit: latest.commit, dependencies: modules };
   } catch (error) {
     rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
