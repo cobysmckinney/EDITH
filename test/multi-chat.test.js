@@ -256,6 +256,10 @@ test("closing a working chat stops only it, and the open-chat list is restored o
   const restarted = await managerWith(async () => final("after restart"), { store });
   const view = restarted.manager.list();
   assert.deepEqual(view.chats.map((chat) => chat.id), [first, second]);
+  // Only the shown chat starts at launch. Which one is shown depends on
+  // whether the first chat's reply and the second's creation fell in the same
+  // millisecond, so the first is opened as the user would.
+  restarted.manager.activate(first);
   await until(() => restarted.manager.get(first).agent.conversation.length > 0 && !restarted.manager.list().chats.some((chat) => chat.status === "working"), "restored conversation");
   assert.ok(restarted.manager.get(first).agent.conversation.some((m) => m.content === "remember this conversation"));
   assert.equal(view.chats[1].title, "Errands");
