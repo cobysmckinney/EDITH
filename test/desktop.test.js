@@ -267,7 +267,7 @@ test('a refused desktop runtime is explained with the reason Windows gave and wh
   assert.match(policy.message, /Runtime: .*electron\.exe/);
   assert.match(policy.message, /Windows says: This program is blocked by group policy\. \(error 1260\)/);
   assert.match(policy.message, /AppLocker/);
-  assert.match(policy.message, /install-edith\.ps1 -AllUsers/);
+  assert.match(policy.message, /install-edith\.ps1 as an administrator/);
   assert.equal(policy.windowsCode, 1260);
   // Constrained Language Mode gives a message without a code.
   const constrained = describeLaunchFailure(exe, unknown, { platform: 'win32',

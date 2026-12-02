@@ -21,18 +21,27 @@ src\main.js desktop (#565). The script
      edith command (the terminal interface, a maintenance tool) in
      %LOCALAPPDATA%\Microsoft\WindowsApps, which is on PATH.
 
-Run it from PowerShell:
+It sets Wingman up for every user of the computer: the desktop runtime goes
+under "Program Files\EDITH\electron" (where organizations that only allow
+programs from Program Files can run it) and the shortcuts are everyone's.
+That needs an administrator, and a Wingman folder only administrators can
+change. -PerUser sets it up for you alone, with neither.
+
+Run it from an administrator PowerShell:
   powershell -ExecutionPolicy Bypass -File scripts\install-edith.ps1
-or double-click scripts\install-edith.cmd.
 
 Each finished step prints one line. In a console window the running step is
 a line that redraws (what it is doing, download progress, seconds so far);
 redirected output gets the finished steps only.
 
+.PARAMETER PerUser
+Sets Wingman up for you alone, without an administrator: the desktop runtime
+goes in %LOCALAPPDATA%\edith-electron (unless one is already under Program
+Files) and the shortcuts are yours. With -Remove: removes only your own
+shortcuts.
+
 .PARAMETER AllUsers
-Run as administrator. Unpacks the desktop runtime under
-"Program Files\EDITH\electron" (where organizations that only allow programs
-from Program Files can run it) and creates shortcuts for every user.
+What the script does without it; accepted so earlier commands keep working.
 
 .PARAMETER Remove
 Deletes the shortcuts and the edith command this script created. In an
@@ -63,6 +72,7 @@ Folders for the shortcuts, separated by ";" (default: Desktop and Start Menu).
 #>
 [CmdletBinding()]
 param(
+  [switch]$PerUser,
   [switch]$AllUsers,
   [switch]$Remove,
   [switch]$Data,
@@ -97,6 +107,11 @@ $ShortcutNames = @('Wingman.lnk', 'Wingman.cmd', 'EDITH.lnk', 'EDITH.cmd')
 # lines itself and has already shown the desktop runtime, so this script adds
 # only steps.
 $Nested = [bool]$env:EDITH_SETUP_NESTED
+# For every user unless -PerUser. Run by the website's install.ps1, which has
+# already put the runtime where it belongs and runs this as the user, the
+# shortcuts are that user's.
+if ($PerUser -and $AllUsers) { Write-Host '  Give -PerUser or -AllUsers, not both.'; exit 1 }
+$ForAllUsers = [bool]$AllUsers -or -not ($PerUser -or $Nested)
 $BarCells = 20
 $script:SpinnerFrame = 0
 
@@ -258,7 +273,7 @@ function Test-Elevated {
   return [bool]((whoami /groups) -match 'S-1-16-12288')
 }
 
-# -AllUsers: every user's shortcut runs the desktop runtime and this folder's
+# For every user: each user's shortcut runs the desktop runtime and this folder's
 # code as whoever opens it, so nobody but administrators may be able to change them
 # (#382). The folders' security descriptors (SDDL) name principals by SID,
 # in any language and in Constrained Language Mode. Administrators, SYSTEM,
@@ -270,6 +285,7 @@ $AdminSids = @('BA', 'S-1-5-32-544', 'SY', 'S-1-5-18', 'S-1-5-80-956008885-34185
 # DeleteChild, Delete, WriteDAC, WriteOwner, GenericAll, GenericWrite.
 $WriteRightMask = 0x500D0046
 $WriteRightCodes = @('FA', 'FW', 'GA', 'GW', 'DC', 'LC', 'DT', 'SD', 'WD', 'WO')
+$PerUserAdvice = 'To set it up for you alone instead (the runtime then goes in your own folder): run this with -PerUser.'
 $SidNames = @{ BU = 'Users'; AU = 'Authenticated Users'; WD = 'Everyone'; IU = 'INTERACTIVE'; DU = 'Domain Users'; BG = 'Guests' }
 
 function Get-CurrentUserSid {
@@ -313,24 +329,24 @@ function Assert-AdminOnlyFolders([string[]]$Folders) {
   if ($self) { $allowed += $self }
   foreach ($folder in $Folders) {
     try { $others = @(Get-OtherWriters $folder $allowed) }
-    catch { Stop-Setup "-AllUsers could not read who may change $folder." @("$($_.Exception.Message)") }
+    catch { Stop-Setup "Could not read who may change $folder." @("$($_.Exception.Message)", $PerUserAdvice) }
     if ($others.Count) {
-      Stop-Setup "-AllUsers needs a folder only administrators can change, but $folder can be changed by $($others -join ', ')." @(
+      Stop-Setup "Setting Wingman up for every user needs a folder only administrators can change, but $folder can be changed by $($others -join ', ')." @(
         "Every user's shortcut would run what is there. Put Wingman in a folder only administrators can change,",
-        "such as one under $env:ProgramFiles, and run -AllUsers from there.")
+        "such as one under $env:ProgramFiles, and run this from there.", $PerUserAdvice)
     }
   }
 }
 
-function Get-ShortcutFolders {
+function Get-ShortcutFolders([bool]$Everyone = $ForAllUsers) {
   if ($ShortcutDirectories) { return @($ShortcutDirectories -split ';' | Where-Object { $_ }) }
   # [Environment] follows folder redirection (OneDrive Desktop); Constrained
   # Language Mode may refuse it, so the standard locations are the fallback.
   try {
-    if ($AllUsers) { return @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('CommonPrograms')) }
+    if ($Everyone) { return @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('CommonPrograms')) }
     return @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))
   } catch {
-    if ($AllUsers) { return @("$env:PUBLIC\Desktop", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs") }
+    if ($Everyone) { return @("$env:PUBLIC\Desktop", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs") }
     return @("$env:USERPROFILE\Desktop", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs")
   }
 }
@@ -342,7 +358,7 @@ function Get-ShortcutFolders {
 # the desktop finds it ready.
 
 $MachineRuntimeDirectory = Join-Path $env:ProgramFiles 'EDITH\electron'
-$RuntimeBlockedAdvice = 'If your organization limits which programs run, ask IT to allow this file by its publisher (Properties, Digital Signatures) or its hash; or, as an administrator, run this script with -AllUsers to put the runtime under Program Files.'
+$RuntimeBlockedAdvice = 'If your organization limits which programs run, ask IT to allow this file by its publisher (Properties, Digital Signatures) or its hash; or run this script as an administrator without -PerUser, which puts the runtime under Program Files.'
 
 # The runtime this copy pins: src\desktop\electron-runtime.json.
 function Read-RuntimeManifest([string]$Repo) {
@@ -496,9 +512,12 @@ function Get-DesktopRuntime([string]$Repo) {
     return @{ Path = (Resolve-Path -LiteralPath $given[1]).Path; Detail = "from $($given[0])" }
   }
   $manifest = Read-RuntimeManifest $Repo
-  $directory = if ($AllUsers) { $MachineRuntimeDirectory } else { Join-Path $env:LOCALAPPDATA 'edith-electron' }
-  $exe = Find-PreparedRuntime @($MachineRuntimeDirectory, $directory | Select-Object -Unique) $manifest
-  if (-not $exe) { $exe = Install-DesktopRuntime $manifest $directory (Join-Path $Repo "vendor\electron\$($manifest.archive)") }
+  # Setup for every user runs only the runtime under Program Files; -PerUser
+  # and -Remove run whichever is there, and unpack one in the user's folder.
+  $directories = @($MachineRuntimeDirectory)
+  if ($Remove -or -not $ForAllUsers) { $directories += Join-Path $env:LOCALAPPDATA 'edith-electron' }
+  $exe = Find-PreparedRuntime $directories $manifest
+  if (-not $exe) { $exe = Install-DesktopRuntime $manifest $directories[-1] (Join-Path $Repo "vendor\electron\$($manifest.archive)") }
   $signer = Assert-RuntimeSignature $exe
   return @{ Path = $exe; Detail = "Electron $($manifest.version), signed by $signer" }
 }
@@ -536,7 +555,7 @@ function Test-Dependencies([string]$Root) {
 # starts, and the electron.exe it checked; otherwise prints the reason.
 function Test-DesktopRuntime([string]$Root, [string]$Program) {
   $arguments = @((Join-Path $Root 'src\main.js'), 'check', '--every-percent')
-  if ($AllUsers) { $arguments += @('--runtime-dir', $MachineRuntimeDirectory) }
+  if ($ForAllUsers) { $arguments += @('--runtime-dir', $MachineRuntimeDirectory) }
   try { $result = Invoke-Node 'Desktop runtime' 'checking (an update may download and unpack about 160 MB)' $Program $arguments $Root -Follow -Omit ' the desktop runtime' }
   catch {
     Clear-RunningLine
@@ -569,7 +588,7 @@ function New-EdithShortcut([string]$Folder, [string]$Executable, [string]$MainJs
   # Replaces a shortcut from before the rename to Wingman, as setup always
   # replaced its own shortcut, instead of leaving two.
   foreach ($old in @('EDITH.lnk', 'EDITH.cmd')) { Remove-Item -LiteralPath (Join-Path $Folder $old) -Force -ErrorAction SilentlyContinue }
-  $workingDirectory = if ($AllUsers) { '%USERPROFILE%' } else { $HOME }
+  $workingDirectory = if ($ForAllUsers) { '%USERPROFILE%' } else { $HOME }
   try {
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut((Join-Path $Folder 'Wingman.lnk'))
@@ -618,12 +637,22 @@ function New-TerminalCommand([string]$Executable, [string]$MainJs) {
   return $path
 }
 
+# Where -Remove looks: your own shortcuts and, unless -PerUser, everyone's,
+# so it finds what either kind of setup made.
+function Get-RemovalFolders {
+  if ($ShortcutDirectories -or -not $ForAllUsers) { return @(Get-ShortcutFolders) }
+  return @(Get-ShortcutFolders $false) + @(Get-ShortcutFolders $true)
+}
+
+# Exits with 1 when a shortcut is left: everyone's need an administrator.
 function Remove-EdithShortcuts([string]$Root) {
-  $removed = 0
-  foreach ($folder in Get-ShortcutFolders) {
+  $removed = 0; $left = 0
+  foreach ($folder in Get-RemovalFolders) {
     foreach ($name in $ShortcutNames) {
       $path = Join-Path $folder $name
-      if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force; Write-Done 'Removed' $path; $removed++ }
+      if (-not (Test-Path -LiteralPath $path)) { continue }
+      try { Remove-Item -LiteralPath $path -Force -ErrorAction Stop; Write-Done 'Removed' $path; $removed++ }
+      catch { Write-Failed 'Not removed' "$path  $(if (Test-Elevated) { $_.Exception.Message } else { 'run this from an administrator PowerShell' })"; $left++ }
     }
   }
   # A test run with its own shortcut folders leaves the real command alone.
@@ -632,7 +661,8 @@ function Remove-EdithShortcuts([string]$Root) {
   if ($command -and (Test-Path -LiteralPath $command) -and "$(Get-Content -LiteralPath $command -Raw -ErrorAction SilentlyContinue)".ToLower().Contains("`"$mainJs`"".ToLower())) {
     Remove-Item -LiteralPath $command -Force; Write-Done 'Removed' $command; $removed++
   }
-  if (-not $removed) { Write-Host '  No Wingman shortcuts were found.' -ForegroundColor DarkGray }
+  if (-not ($removed + $left)) { Write-Host '  No Wingman shortcuts were found.' -ForegroundColor DarkGray }
+  if ($left) { exit 1 }
 }
 
 # A copy the website installed; a git checkout only ever loses its shortcuts.
@@ -660,14 +690,16 @@ function Invoke-Uninstall([string]$Repo, [string]$Root) {
 $Style = Get-ConsoleStyle
 $repo = Get-RepoFolder
 $root = Get-InstallRoot $repo
-if ($AllUsers -and -not (Test-Elevated)) { Stop-Setup '-AllUsers needs an administrator PowerShell (Run as administrator).' }
 if ($Remove) {
   if ((Test-InstalledCopy $root) -and -not $ShortcutDirectories) { Invoke-Uninstall $repo $root }
   Remove-EdithShortcuts $root; exit 0
 }
+if ($ForAllUsers -and -not (Test-Elevated)) {
+  Stop-Setup 'Setting Wingman up for every user needs an administrator PowerShell (Run as administrator).' @($PerUserAdvice)
+}
 
 if (-not $Nested) { Write-Heading 'Setting up Wingman to run from this folder' $root }
-if ($AllUsers) { Assert-AdminOnlyFolders @($root) }
+if ($ForAllUsers) { Assert-AdminOnlyFolders @($root) }
 Clear-CopiedFileMark $root
 # The runtime of the copy this script belongs to: the active release when
 # the website's install.ps1 runs it.
@@ -682,7 +714,7 @@ if (-not $SkipRuntimeCheck) {
   $runtimeReady = $check.Ok
   if ($check.Executable) { $launcher = $check.Executable }
 }
-if ($AllUsers) { Assert-AdminOnlyFolders @((Split-Path -Parent $setupRuntime.Path), (Split-Path -Parent $launcher) | Select-Object -Unique) }
+if ($ForAllUsers) { Assert-AdminOnlyFolders @((Split-Path -Parent $setupRuntime.Path), (Split-Path -Parent $launcher) | Select-Object -Unique) }
 
 $mainJs = Join-Path $root 'src\main.js'
 $iconPath = Join-Path $root 'src\desktop\icons\edith.ico'

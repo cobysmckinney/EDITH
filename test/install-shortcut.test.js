@@ -133,7 +133,7 @@ test('the Windows installer creates and removes the shortcuts and the edith comm
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dirs = [join(root, 'desktop'), join(root, 'menu')];
   const bin = join(root, 'bin');
-  const created = runPowerShell(['-SkipRuntimeCheck', '-ShortcutDirectories', dirs.join(';')], { EDITH_BIN_DIR: bin });
+  const created = runPowerShell(['-PerUser', '-SkipRuntimeCheck', '-ShortcutDirectories', dirs.join(';')], { EDITH_BIN_DIR: bin });
   assert.equal(created.status, 0, created.stdout + created.stderr);
   for (const dir of dirs) assert.ok(existsSync(join(dir, 'Wingman.lnk')), `missing Wingman.lnk in ${dir}`);
   const link = readWindowsShortcut(join(dirs[0], 'Wingman.lnk'));
@@ -172,7 +172,7 @@ test('the Windows installer says why the desktop runtime did not start, and stil
   // A runtime that is not there: the check fails at once, with nothing downloaded.
   const env = { ...process.env, EDITH_ELECTRON_PATH: join(root, 'missing', 'electron.exe') };
   const run = (extra = {}) => spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Runtime', process.execPath,
-    '-ShortcutDirectories', join(root, 'desktop')], { encoding: 'utf8', env: { ...env, ...extra } });
+    '-PerUser', '-ShortcutDirectories', join(root, 'desktop')], { encoding: 'utf8', env: { ...env, ...extra } });
   const result = run();
   assert.equal(result.status, 2, result.stdout + result.stderr);
   assert.match(result.stdout, /^ {2}x Desktop runtime {2}could not start\r?\n {4}EDITH_ELECTRON_PATH does not point to an Electron executable/m);
@@ -193,7 +193,7 @@ test('the Windows installer says when Windows will not start the desktop runtime
   const runtime = join(root, 'electron.exe');
   writeFileSync(runtime, 'not a program');
   const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Runtime', runtime,
-    '-ShortcutDirectories', join(root, 'desktop')], { encoding: 'utf8' });
+    '-PerUser', '-ShortcutDirectories', join(root, 'desktop')], { encoding: 'utf8' });
   assert.equal(result.status, 2, result.stdout + result.stderr);
   assert.match(result.stdout, /x Desktop runtime {2}Windows would not start it/);
   assert.match(result.stdout, /Runtime: .*electron\.exe/);
@@ -201,19 +201,24 @@ test('the Windows installer says when Windows will not start the desktop runtime
   assert.ok(existsSync(join(root, 'desktop', 'Wingman.lnk')), 'the shortcuts are still made');
 });
 
-test('the Windows installer refuses an all-users install without administrator rights', { skip: process.platform !== 'win32' }, (t) => {
+// Setup is for every user unless -PerUser: the runtime then goes under
+// Program Files, which needs an administrator.
+test('the Windows installer sets up for every user by default, and refuses without administrator rights', { skip: process.platform !== 'win32' }, (t) => {
   const elevated = /S-1-16-12288/.test(spawnSync('whoami', ['/groups'], { encoding: 'utf8' }).stdout ?? '');
   if (elevated) return t.skip('running elevated');
-  const result = runPowerShell(['-AllUsers', '-SkipRuntimeCheck', '-ShortcutDirectories', join(tmpdir(), 'edith-never-created')]);
-  assert.doesNotMatch(result.stdout, /Desktop runtime/, 'nothing is downloaded or unpacked first');
-  assert.equal(result.status, 1);
-  assert.match(result.stdout, /administrator/);
-  assert.ok(!existsSync(join(tmpdir(), 'edith-never-created')));
+  for (const scope of [[], ['-AllUsers']]) {
+    const result = runPowerShell([...scope, '-SkipRuntimeCheck', '-ShortcutDirectories', join(tmpdir(), 'edith-never-created')]);
+    assert.doesNotMatch(result.stdout, /Desktop runtime/, 'nothing is downloaded or unpacked first');
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /every user needs an administrator PowerShell/);
+    assert.match(result.stdout, /-PerUser/, 'it says how to set up without one');
+    assert.ok(!existsSync(join(tmpdir(), 'edith-never-created')));
+  }
 });
 
 // Every user's shortcut would run code from the folder: a folder other users
 // can change is refused before anything is created (#382). Needs an
-// administrator, as -AllUsers does.
+// administrator, as setup for every user does.
 test('an all-users install refuses a folder that other users can change', { skip: process.platform !== 'win32' }, (t) => {
   const elevated = /S-1-16-12288/.test(spawnSync('whoami', ['/groups'], { encoding: 'utf8' }).stdout ?? '');
   if (!elevated) return t.skip('needs an administrator');
@@ -223,9 +228,10 @@ test('an all-users install refuses a folder that other users can change', { skip
   assert.equal(granted.status, 0, granted.stdout + granted.stderr);
   const shortcuts = join(root, 'shortcuts');
   const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
-    '-Runtime', process.execPath, '-AllUsers', '-SkipRuntimeCheck', '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root });
+    '-Runtime', process.execPath, '-SkipRuntimeCheck', '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root });
   assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.match(result.stdout, /-AllUsers needs a folder only administrators can change, but .* can be changed by .*Users/);
+  assert.match(result.stdout, /every user needs a folder only administrators can change, but .* can be changed by .*Users/);
+  assert.match(result.stdout, /-PerUser/, 'it says how to set up from this folder');
   // tmpdir() may be the 8.3 short name (C:\Users\RUNNER~1); the script names
   // the folder by its long name.
   const named = [root, realpathSync.native(root)];
@@ -280,7 +286,7 @@ test('setup checks the runtime through src/main.js check and clears the copied-f
   if (!marked(own)) return t.skip('this file system has no alternate data streams');
   const shortcuts = join(root, 'shortcuts');
   const setup = (env = {}) => spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
-    '-Runtime', process.execPath, '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root, env: { ...process.env, ...env } });
+    '-Runtime', process.execPath, '-PerUser', '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root, env: { ...process.env, ...env } });
   const result = setup();
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'started.json'), 'utf8')).args, ['check', '--every-percent']);

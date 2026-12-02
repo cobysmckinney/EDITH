@@ -72,7 +72,7 @@ export function runsThisCopy(text, root, platform = process.platform) {
 }
 
 // Folders the installers put shortcuts in: [{ folder, admin }]. admin marks
-// the all-users folders (install-edith.ps1 -AllUsers).
+// the all-users folders (install-edith.ps1, unless -PerUser).
 function windowsShortcutFolders(env) {
   const script = "[Environment]::GetFolderPath('Desktop'); [Environment]::GetFolderPath('Programs'); " +
     "[Environment]::GetFolderPath('CommonDesktopDirectory'); [Environment]::GetFolderPath('CommonPrograms')";
@@ -175,7 +175,7 @@ export function isInstalledCopy(root) {
 }
 
 // Whether this account may change folder: writes a probe file and removes it.
-// A copy an administrator installed for every user (-AllUsers, under Program
+// A copy an administrator installed for every user (under Program
 // Files) cannot be removed from an ordinary prompt; access checks alone do
 // not say so on Windows, where they only read the read-only attribute.
 export function canChangeFolder(folder) {
@@ -221,7 +221,7 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
       ...(platform === "win32" && within(execPath, runtime, platform) ? { afterExit: true } : {}) });
   }
   // Program Files\EDITH keeps its name: an administrator put it there (the website's install.ps1 asks
-  // for one, as does -AllUsers), and the launcher looks for it.
+  // for one, as does install-edith.ps1), and the launcher looks for it.
   const machine = platform === "win32" && env.ProgramFiles ? join(env.ProgramFiles, "EDITH") : null;
   if (machine && existsSync(machine)) admin.push({ label: "Desktop runtime under Program Files (shared by every user of this computer)", path: machine, bytes: pathSize(machine), machineRuntime: true });
   const data = join(home, ".edith");

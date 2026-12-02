@@ -118,7 +118,9 @@ the release file names. Everything people read says Wingman.
   Wingman runs from
   source: no packaged installer or .exe. On Windows it runs on the Node.js
   inside the pinned, signed desktop runtime and needs no Node.js (#565):
-  scripts/install-edith.ps1 (also checks the runtime starts) creates
+  scripts/install-edith.ps1 (also checks the runtime starts; for every user
+  unless -PerUser, so it needs an administrator and puts the runtime under
+  Program Files\EDITH\electron) creates
   shortcuts that run `electron.exe src\main.js desktop` (the launcher then
   runs in Electron's main process, src/desktop/electron-launcher.js) and the
   `edith` command, which runs it with ELECTRON_RUN_AS_NODE=1; site/public/

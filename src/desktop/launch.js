@@ -186,7 +186,7 @@ function renameDirectoryWithRetry(source, destination) {
 
 // The runtime under Program Files, where an administrator unpacked it: the
 // website's install.ps1 puts it there (it asks for one), as does
-// scripts/install-edith.ps1 -AllUsers. No program is then kept in the user's
+// scripts/install-edith.ps1 unless -PerUser. No program is then kept in the user's
 // own folders, and organizations that only allow programs from Program Files
 // (AppLocker's default rules) can run it.
 export function machineRuntimeDirectory(env = process.env) {
@@ -437,7 +437,7 @@ export async function resolveElectronExecutable({
 const LAUNCH_BLOCKS = {
   1260: 'Your organization\'s AppLocker or Software Restriction policy does not allow programs to run from this folder. ' +
     'Ask IT to allow this file by its publisher (Properties, Digital Signatures), path or file hash. ' +
-    'Or, as an administrator, run scripts\\install-edith.ps1 -AllUsers to install the runtime under Program Files.',
+    'Or run scripts\\install-edith.ps1 as an administrator: it installs the runtime under Program Files.',
   4551: 'Windows Defender Application Control or Smart App Control blocks this program. ' +
     'Ask IT to allow it by its publisher or file hash. Smart App Control cannot allow single programs; it can only be turned off in Windows Security.',
   225: 'Antivirus software blocked this program. Ask IT to review the detection or exclude the folder.',
