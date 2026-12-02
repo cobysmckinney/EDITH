@@ -528,8 +528,8 @@ export function classifyPreviewCommand(item) {
 // the native commands among them, and the commands that honor -WhatIf.
 // change_plan stores the verdict and change_preview decides on it again
 // before it runs anything.
-function previewAnalysis(parsed, script, { whatIf = true } = {}) {
-  const classified = previewItems(parsed, script).map((item) => ({ ...item, ...classifyPreviewCommand(whatIf ? item : { ...item, whatif: false }) }));
+function previewAnalysis(parsed, script) {
+  const classified = previewItems(parsed, script).map((item) => ({ ...item, ...classifyPreviewCommand(item) }));
   const item = (command) => ({ line: command.line, command: command.text, reason: command.reason });
   const blocking = classified.filter((command) => command.blocking);
   return {
@@ -537,15 +537,6 @@ function previewAnalysis(parsed, script, { whatIf = true } = {}) {
     nativeCommands: [...new Set(blocking.filter((command) => command.native).map((command) => command.name))],
     whatIfCapable: classified.filter((command) => command.whatif).map(item),
   };
-}
-
-// The dry-run verdict of a script as change_plan and change_preview reach
-// it. whatIf: false judges it as if no command honored -WhatIf, which is the
-// read-only verdict run_remote and the health checks give (tests compare them).
-export async function analyzePreview(script, { signal, whatIf = true } = {}) {
-  const analysis = await analyzeScripts({ apply: script }, ["apply"], signal);
-  if (analysis.error) return { error: analysis.error };
-  return previewAnalysis(analysis.result.apply.parsed, script, { whatIf });
 }
 
 // The verdict kept in the record (record.analysis). Records planned before

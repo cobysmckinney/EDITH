@@ -285,7 +285,7 @@ export function evaluateDiskHealth(data) {
 
 // ---------------------------------------------------------------------------
 // Catalog: PowerShell data collection per check. Scripts see $isAdmin and
-// $params.thresholds, and return one hashtable.
+// return one hashtable; thresholds are applied here, by the evaluate functions.
 // ---------------------------------------------------------------------------
 
 const DOMAIN_ROLE = "[int](Get-CimInstance Win32_ComputerSystem).DomainRole";
@@ -673,7 +673,7 @@ export async function runHealthChecks({ checks, thresholds: overrides, signal, r
   const runners = selected.builtin.filter((check) => check.run);
   const options = { ...(run ? { run } : {}), ...(remote ? { remote } : {}) };
   const batch = scripted.length
-    ? runPowerShellJson(batchScript(scripted), { params: { thresholds }, timeoutMs: BATCH_TIMEOUT_MS, signal, ...options })
+    ? runPowerShellJson(batchScript(scripted), { timeoutMs: BATCH_TIMEOUT_MS, signal, ...options })
     : Promise.resolve({ value: { checks: {} } });
   const ran = Promise.all(runners.map((check) => check.run({ thresholds, signal, run, remote }).catch((error) => ({ error: error.message }))));
   const customRun = selected.custom.length ? runCustomChecks(selected.custom, { signal, run, remote, parse }) : Promise.resolve([]);
