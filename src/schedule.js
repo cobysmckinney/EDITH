@@ -48,6 +48,17 @@ function parseField(text, index) {
   return { values, any: text === "*" };
 }
 
+// The shortest time between two runs of a cron schedule, in minutes, as its
+// minute and hour fields give it: between the closest two minutes it lists,
+// and from its last minute to its first across the hour when it runs in two
+// hours that follow each other (23 and 0 do, from one day to the next).
+function cronShortestGap(minute, hour) {
+  const minutes = [...minute.values].sort((a, b) => a - b);
+  const gaps = minutes.slice(1).map((value, index) => value - minutes[index]);
+  if ([...hour.values].some((value) => hour.values.has((value + 1) % 24))) gaps.push(60 - minutes.at(-1) + minutes[0]);
+  return Math.min(...gaps);
+}
+
 export function parseSchedule(text) {
   const spec = String(text ?? "").trim().replace(/\s+/g, " ");
   const every = /^every (\d+) ?(m|min|minutes?|h|hours?|d|days?)$/i.exec(spec);
@@ -72,6 +83,8 @@ export function parseSchedule(text) {
     throw new Error('Use a cron expression like "0 8 * * 1-5", "every 2h", or "at 2026-09-26 09:00".');
   }
   const [minute, hour, dayOfMonth, month, dayOfWeek] = fields.map(parseField);
+  // The same floor as an interval's: each run is a whole unattended conversation.
+  if (cronShortestGap(minute, hour) < MIN_INTERVAL_MINUTES) throw new Error(`A cron schedule must leave at least ${MIN_INTERVAL_MINUTES} minutes between runs.`);
   return { kind: "cron", minute, hour, dayOfMonth, month, dayOfWeek, spec };
 }
 
