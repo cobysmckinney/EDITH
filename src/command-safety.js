@@ -72,6 +72,8 @@ const MAX_DEPTH = 4;
 const MAX_COMMAND_CHARS = 200_000;
 // A command the classifier could not read to its end is not a safe command.
 export const UNREAD_LABEL = "Could not be fully checked";
+// What runs is not written in the command: built, fetched or read at run time.
+const DYNAMIC_LABEL = "Runs dynamically built code";
 
 export function defaultShell(platform = process.platform) {
   return platform === "win32" ? "powershell" : "bash";
@@ -466,18 +468,24 @@ function stripPrefixes(tokens, shell) {
   if (list[0]?.value.startsWith("$") && list[1]?.value === "=") list = list.slice(2);
   else if (/^\$[\w:]+=$/.test(list[0]?.value ?? "")) list = list.slice(1);
   else if (glued && shell === "powershell") list = [{ value: glued[1], quoted: false }, ...list.slice(1)];
-  while (list.length && (list[0].value === "." || list[0].value === "" || /^[A-Za-z_]\w*=/.test(list[0].value) && !list[0].quoted)) list = list.slice(1);
-  return stripControlWords(list, shell);
+  let sourced = false;
+  while (list.length && (list[0].value === "." || list[0].value === "" || /^[A-Za-z_]\w*=/.test(list[0].value) && !list[0].quoted)) {
+    sourced ||= list[0].value === "." && !list[0].quoted;
+    list = list.slice(1);
+  }
+  return { list: stripControlWords(list, shell), sourced };
 }
 
 // A scanned command the way the rules read it: control words and assignments
-// stripped, the name normalised, the arguments lowercased.
+// stripped, the name normalised, the arguments lowercased. sourced: the
+// command word came after ". ", so it names a file to run, not a program.
 function readCommand(tokens, shell) {
-  const list = splitColonParameters(stripPrefixes(tokens, shell), shell);
+  const stripped = stripPrefixes(tokens, shell);
+  const list = splitColonParameters(stripped.list, shell);
   if (!list.length) return null;
   const rawArgs = list.slice(1).map((token) => token.value);
   const args = rawArgs.map((value) => value.toLowerCase().replace(/[`^]/g, (m) => (shell === "bash" ? m : "")));
-  return { list, name: commandName(list[0].value), rawArgs, args };
+  return { list, name: commandName(list[0].value), rawArgs, args, sourced: stripped.sourced };
 }
 
 // "-Path:C:\x" is the parameter -Path with the value C:\x. As two tokens it
@@ -871,7 +879,7 @@ const SEGMENT_RULES = [
     test: (a) => (paramValue(a, "verb", 1) ?? "").replace(/['"]/g, "") === "runas" && "Start-Process -Verb RunAs prompts for elevation" },
 
   // Download and execute, obfuscation
-  { category: "remote_code", commands: ["invoke-expression", "iex"], label: "Runs dynamically built code",
+  { category: "remote_code", commands: ["invoke-expression", "iex"], label: DYNAMIC_LABEL,
     test: (_a, ctx) => !ctx.literalFirstArg && "Invoke-Expression runs text that is not visible in the command" },
   { category: "remote_code", commands: ["powershell", "pwsh"], label: "Runs an encoded (hidden) command",
     test: (a) => a.some((arg) => ENCODED_PARAM.test(arg)) && "-EncodedCommand hides what the command does" },
@@ -1053,10 +1061,10 @@ const TEXT_RULES = [
     test: (flat) => inOrder(flat, /frombase64string/g, /\biex\b|invoke-expression|scriptblock|\.invoke\(|assembly\]::load|\binvoke\b/g)
       || inOrder(flat, /\biex\b|invoke-expression|scriptblock\]::create/g, /frombase64string/g),
     reason: "decodes hidden base64 content and runs it" },
-  { category: "remote_code", label: "Runs dynamically built code",
+  { category: "remote_code", label: DYNAMIC_LABEL,
     pattern: /scriptblock\]::create\s*\(|reflection\.assembly\]::(load|loadfrom|loadfile)\s*\(|executioncontext\.invokecommand|\$executioncontext\b[^\n]*invoke/,
     reason: "builds and runs code at run time" },
-  { category: "remote_code", label: "Runs dynamically built code",
+  { category: "remote_code", label: DYNAMIC_LABEL,
     pattern: /[&.]\s*\(\s*(gcm|get-command|get-alias|gal)\b[^)]*[*?]/, reason: "resolves a hidden command name with wildcards" },
   { category: "remote_code", label: WMI_PROCESS_LABEL,
     pattern: /\bwin32_process\b[^\n]*\bcreate\b|\bcreate\b[^\n]*\bwin32_process\b/, reason: WMI_PROCESS_REASON },
@@ -1148,29 +1156,82 @@ function nestedShellCommand(name, args, rawArgs) {
   return null;
 }
 
-// xargs options that take their value as the next argument (as written:
-// -P takes one, -p does not).
-const XARGS_VALUE_FLAGS = new Set(["-n", "-P", "-L", "-I", "-s", "-a", "-d", "-E", "-J", "-R", "-S",
-  "--max-args", "--max-procs", "--max-lines", "--max-chars", "--arg-file", "--delimiter", "--eof", "--replace"]);
+const PREFIX_COMMANDS = new Set(["env", "xargs", "timeout", "watch", "nice", "ionice", "strace"]);
 
-// Commands that run another command given in their arguments.
-function innerCommand(name, args, tokens) {
-  if (ELEVATORS.has(name) || PASSTHROUGH.has(name) || ["env", "xargs", "timeout", "watch", "nice", "ionice", "strace"].includes(name)) {
-    let i = 0;
-    while (i < args.length && (args[i].startsWith("-") || /^\w+=/.test(args[i]) || (name === "timeout" && /^\d/.test(args[i])))) {
-      if (name === "su" && args[i] === "-c") return tokens.slice(i + 1);
-      i += name === "xargs" && XARGS_VALUE_FLAGS.has(tokens[i].value) ? 2 : 1;
-    }
-    if (name === "runas") i = args.findIndex((arg) => !arg.startsWith("/"));
-    return i >= 0 && i < tokens.length ? tokens.slice(i) : null;
+// Options of the prefix commands whose value is the next word, as written
+// (-P takes one for xargs, -p does not): "sudo -u deploy <command>",
+// "nice -n 10 <command>". A value written onto its option (-udeploy,
+// --user=deploy) is one word and needs no entry.
+const PREFIX_VALUE_FLAGS = {
+  sudo: ["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-r", "-T", "-t", "-U", "--user", "--group", "--host", "--prompt", "--close-from",
+    "--chdir", "--chroot", "--role", "--command-timeout", "--type", "--other-user"],
+  doas: ["-u", "-C"],
+  gsudo: ["-u", "--user", "-i", "--integrity", "--loglevel", "--chdir"],
+  pkexec: ["--user"],
+  env: ["-u", "--unset", "-C", "--chdir"],
+  timeout: ["-s", "--signal", "-k", "--kill-after"],
+  nice: ["-n", "--adjustment"],
+  ionice: ["-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"],
+  stdbuf: ["-i", "-o", "-e", "--input", "--output", "--error"],
+  strace: ["-a", "-b", "-e", "-E", "-I", "-o", "-O", "-p", "-P", "-s", "-S", "-u", "-U", "-X"],
+  watch: ["-n", "--interval", "-q", "--equexit"],
+  exec: ["-a"],
+  time: ["-o", "-f", "--output", "--format"],
+  caffeinate: ["-t", "-w"],
+  xargs: ["-n", "-P", "-L", "-I", "-s", "-a", "-d", "-E", "-J", "-R", "-S",
+    "--max-args", "--max-procs", "--max-lines", "--max-chars", "--arg-file", "--delimiter", "--eof", "--replace"],
+};
+
+// In a group of short options only the last can take the next word
+// ("-nu deploy"); after an earlier one the rest is its value ("-uroot").
+function takesNextWord(name, option) {
+  const flags = PREFIX_VALUE_FLAGS[name];
+  if (!flags) return false;
+  if (flags.includes(option)) return true;
+  if (!/^-[A-Za-z]{2,}$/.test(option)) return false;
+  return [...option.slice(1)].findIndex((letter) => flags.includes(`-${letter}`)) === option.length - 2;
+}
+
+const FIND_EXEC = ["-exec", "-execdir", "-ok", "-okdir"];
+
+// find ... -exec <command> ; -exec <command> + : each command it runs.
+function findExecCommands(args, tokens) {
+  const found = [];
+  for (let index = 0; index < args.length; index++) {
+    if (!FIND_EXEC.includes(args[index])) continue;
+    let end = args.findIndex((arg, position) => position > index && (arg === ";" || arg === "+"));
+    if (end < 0) end = args.length;
+    if (end > index + 1) found.push(tokens.slice(index + 1, end));
+    index = end;
   }
-  if (name === "find") {
-    const index = args.findIndex((arg) => ["-exec", "-execdir", "-ok", "-okdir"].includes(arg));
-    if (index < 0) return null;
-    const end = args.findIndex((arg, position) => position > index && (arg === ";" || arg === "+"));
-    return tokens.slice(index + 1, end < 0 ? undefined : end);
+  return found;
+}
+
+// su [options] [user] -c <command line>: the command line, wherever it stands.
+function suCommand(args, tokens) {
+  const index = args.findIndex((arg) => arg === "-c" || arg === "--command" || arg.startsWith("--command="));
+  if (index < 0) return [];
+  if (args[index].startsWith("--command=")) return [[{ value: tokens[index].value.slice("--command=".length), quoted: true }]];
+  return index + 1 < tokens.length ? [[tokens[index + 1]]] : [];
+}
+
+// The commands a command runs from its own arguments: what follows a prefix
+// (sudo, timeout 60, nice -n 10, xargs) and each -exec of find. Each is a
+// list of tokens; one quoted token is a whole command line.
+function innerCommands(name, args, tokens) {
+  if (name === "find") return findExecCommands(args, tokens);
+  if (name === "su") return suCommand(args, tokens);
+  if (!ELEVATORS.has(name) && !PASSTHROUGH.has(name) && !PREFIX_COMMANDS.has(name)) return [];
+  let i = 0;
+  while (i < args.length && (args[i].startsWith("-") || /^\w+=/.test(args[i]))) {
+    // env -S 'command line'
+    if (name === "env" && ["-S", "--split-string"].includes(tokens[i].value)) return tokens[i + 1] ? [[{ ...tokens[i + 1], quoted: true }]] : [];
+    i += takesNextWord(name, tokens[i].value) ? 2 : 1;
   }
-  return null;
+  // timeout [options] <duration> <command>
+  if (name === "timeout") i++;
+  if (name === "runas") i = args.findIndex((arg) => !arg.startsWith("/"));
+  return i >= 0 && i < tokens.length ? [tokens.slice(i)] : [];
 }
 
 // Start-Process parameters whose value is the next argument and is not part
@@ -1287,7 +1348,7 @@ function classifyStandardInput(language, name, ctx, depth, add) {
   const printed = stdin.feeder ? printedText(stdin.feeder, stdin.shell) : "";
   if (printed !== null) texts.push(printed);
   if (printed === null || texts.some((text) => OPAQUE_TEXT.test(text))) {
-    add("remote_code", "Runs dynamically built code", `${name} runs what it reads from standard input, and that input is not written in the command`);
+    add("remote_code", DYNAMIC_LABEL, `${name} runs what it reads from standard input, and that input is not written in the command`);
   }
   if (language === "code") return;
   for (const text of texts) classifyInto(text, { ...ctx, shell: language, stdin: undefined }, depth + 1, add);
@@ -1297,12 +1358,12 @@ function classifyStandardInput(language, name, ctx, depth, add) {
 function classifyLaunched({ list, name, rawArgs, args }, ctx, depth, add) {
   if (START_PROCESS.includes(name)) {
     const started = ctx.shell === "cmd" ? cmdStartCommand(list.slice(1)) : [];
-    if (started.length) classifySegment(started, ctx, depth + 1, add);
+    if (started.length) classifySegment(started, ctx, depth + 1, add, true);
     if (ctx.shell !== "cmd") for (const line of startProcessCommandLines(list.slice(1))) classifyInto(line, ctx, depth + 1, add);
   }
   if (name === "eval" && rawArgs.length) {
     const text = rawArgs.join(" ");
-    if (OPAQUE_TEXT.test(text)) add("remote_code", "Runs dynamically built code", "eval runs text that is not visible in the command");
+    if (OPAQUE_TEXT.test(text)) add("remote_code", DYNAMIC_LABEL, "eval runs text that is not visible in the command");
     classifyInto(text, ctx, depth + 1, add);
   }
   if (name === "wmic" && createsWmiProcess(args)) {
@@ -1318,10 +1379,14 @@ function classifyLaunched({ list, name, rawArgs, args }, ctx, depth, add) {
   if (language) classifyStandardInput(language, name, ctx, depth, add);
 }
 
-function classifySegment(tokens, ctx, depth, add) {
+// handedOn: the tokens are what another command runs (sudo <command>,
+// find -exec <command>), not a command the shell read itself.
+function classifySegment(tokens, ctx, depth, add, handedOn = false) {
   const command = readCommand(tokens, ctx.shell);
   if (!command) return;
+  if (tooDeep(depth, add)) return;
   const { list, name, rawArgs, args } = command;
+  ctx.visit?.({ ...command, launched: handedOn || command.sourced || ctx.source?.called === true }, ctx);
   const source = DELETE.includes(name) ? deleteInputSource(args, ctx) : null;
   const ruleCtx = { ...ctx, name, raw: rawArgs, literalFirstArg: Boolean(list[1]?.quoted) && !/\(\.\.\.\)|\$/.test(list[1]?.value ?? ""),
     piped: source && pipedTargets(source, ctx.shell) };
@@ -1334,19 +1399,27 @@ function classifySegment(tokens, ctx, depth, add) {
   if (ctx.redirects?.some((target) => !DEVICE_SINK.test(target) && isSystemPath(resolvedWriteTarget(target, ctx)))) {
     add("destructive", "Modifies files in a system location", "redirects output into a system folder");
   }
-  if (depth >= MAX_DEPTH) return;
   const nested = nestedShellCommand(name, args, rawArgs);
   if (nested?.text) classifyInto(nested.text, { ...ctx, shell: nested.shell }, depth + 1, add);
   if (["invoke-expression", "iex"].includes(name) && ruleCtx.literalFirstArg) {
     classifyInto(rawArgs[0], ctx, depth + 1, add);
   }
-  const inner = innerCommand(name, args, list.slice(1));
   // What xargs runs takes its arguments from xargs's input.
   const innerCtx = name === "xargs" ? { ...ctx, xargsInput: ctx.source?.upstream ?? [] } : ctx;
-  // sudo sh -c ..., runas "cmd /c ...": a single quoted argument is a command line.
-  if (inner?.length === 1 && inner[0].quoted && /\s/.test(inner[0].value)) classifyInto(inner[0].value, innerCtx, depth + 1, add);
-  else if (inner?.length) classifySegment(inner, innerCtx, depth + 1, add);
+  for (const inner of innerCommands(name, args, list.slice(1))) {
+    // sudo sh -c ..., runas "cmd /c ...": a single quoted argument is a command line.
+    if (inner.length === 1 && inner[0].quoted && /\s/.test(inner[0].value)) classifyInto(inner[0].value, innerCtx, depth + 1, add);
+    else classifySegment(inner, innerCtx, depth + 1, add, true);
+  }
   classifyLaunched(command, ctx, depth, add);
+}
+
+// Commands nested deeper than MAX_DEPTH are not read: say so, never pass
+// them as checked ("nice nice nice nice nice rm -rf ~").
+function tooDeep(depth, add) {
+  if (depth <= MAX_DEPTH) return false;
+  add("remote_code", UNREAD_LABEL, "commands are nested too deeply to be checked");
+  return true;
 }
 
 // Commands that change the working directory, and their parameters that
@@ -1385,6 +1458,7 @@ function folderChangeTarget({ list, args }) {
 }
 
 function classifyInto(text, ctx, depth, add) {
+  if (tooDeep(depth, add)) return;
   const shell = ctx.shell;
   const commands = scanCommands(text, shell);
   let cwd = ctx.cwd;
@@ -1402,7 +1476,7 @@ function classifyInto(text, ctx, depth, add) {
   // computed expression ("& (...)", ". (...)") is flagged here. "& $exe" is
   // left alone: it is the normal way to run a path held in a variable.
   if (shell === "powershell" && /(^|[;|\n{(])\s*[&.]\s*\(/.test(text)) {
-    add("remote_code", "Runs dynamically built code", "runs a command whose name is computed at run time");
+    add("remote_code", DYNAMIC_LABEL, "runs a command whose name is computed at run time");
   }
   const flat = flatten(text, shell);
   for (const rule of TEXT_RULES) {
@@ -1450,6 +1524,31 @@ export function classifyCommand(command, { shell = defaultShell(), cwd, workspac
     add("remote_code", UNREAD_LABEL, `only the first ${MAX_COMMAND_CHARS.toLocaleString("en-US")} characters of this command were checked`);
   }
   return { risky: findings.length > 0, findings };
+}
+
+// Every command a command line runs on this computer, as the classifier reads
+// it: each simple command with its control words stripped, the command behind
+// a prefix (sudo -u deploy, timeout 60, xargs, find -exec), the command line
+// of a nested shell (bash -c, cmd /c, eval, Start-Process) and what a shell
+// reads from a here-document or from the text piped into it. For readers that
+// need the programs rather than the risks (src/command-scripts.js): one walk,
+// so a command the classifier finds is a command they see.
+// Each is { list, name, shell, launched, sourced }: list is the command's
+// tokens, the command word first; launched says another command or operator
+// runs that word ("& x", ". x", sudo x), so it is run whatever it looks
+// like, and sourced that it came after ". ".
+// null when part of what runs is not written in the command or could not be
+// read: an unclosed quote, input from another command's output, eval of a
+// variable, a computed command name, nesting deeper than is followed.
+export function commandsRun(command, { shell = defaultShell(), cwd } = {}) {
+  if (typeof command !== "string" || command.length > MAX_COMMAND_CHARS) return null;
+  const commands = [];
+  let unknown = false;
+  const add = (_category, label) => { unknown ||= label === UNREAD_LABEL || label === DYNAMIC_LABEL; };
+  const visit = (read, ctx) => { if (!ctx.remote) commands.push({ list: read.list, name: read.name, shell: ctx.shell, launched: read.launched, sourced: read.sourced }); };
+  const root = cwd || workspaceDirectory();
+  classifyInto(command, { shell, cwd: root, workspace: root, visit }, 0, add);
+  return unknown ? null : commands;
 }
 
 // ---------------------------------------------------------------------------
@@ -1515,7 +1614,7 @@ export function classifyParsedCommands(parsed, { cwd, workspace } = {}) {
     // Same tradeoff as the scanner: "& $exe" and iex 'literal' are not flagged.
     if (item.kind === "call-operator" && item.variable) continue;
     if (item.kind === "invoke-expression" && item.constant) continue;
-    if (DYNAMIC_REASONS[item.kind]) add("remote_code", "Runs dynamically built code", DYNAMIC_REASONS[item.kind]);
+    if (DYNAMIC_REASONS[item.kind]) add("remote_code", DYNAMIC_LABEL, DYNAMIC_REASONS[item.kind]);
   }
   // .NET usage ([System.Windows.Forms.SendKeys]::SendWait...) against the
   // API-name text rules, one type reference at a time.

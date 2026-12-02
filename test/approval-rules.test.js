@@ -6,7 +6,7 @@ import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -252,6 +252,102 @@ test("a command whose scripts cannot be established gets no rule and is covered 
   // More files than are recorded.
   const many = Array.from({ length: MAX_PINNED_SCRIPTS + 1 }, (_, index) => `./s${index}.sh`).join("; ");
   assert.equal(commandScripts(many, folder), null);
+});
+
+// --- #633: a script behind a control word, a prefix command or a nested command line ---
+
+// Read as bash on every platform: these are bash command lines.
+const bashScripts = (command, folder) => commandScripts(command, folder, "bash");
+
+test("a script run behind a control word, a prefix command, a -c string or a here-document is recorded (#633)", () => {
+  const folder = projectFolder({ "run-tests": "a", "deploy.sh": "b" });
+  const at = (name) => canonical(join(folder, name));
+  const found = (command) => Object.keys(bashScripts(command, folder) ?? { "not established": 1 }).sort();
+  const runsTests = [
+    // The four shapes that were already read.
+    "./run-tests", "sudo ./run-tests", "time ./run-tests", "bash -c './run-tests'",
+    // After a control word.
+    "if true; then ./run-tests; fi", "! ./run-tests", "while ./run-tests; do sleep 1; done", "if ./run-tests; then echo ok; else ./run-tests; fi",
+    // After a prefix command, with and without options that take a value.
+    "timeout 60 ./run-tests", "timeout -s KILL -k 5 60 ./run-tests", "nice ./run-tests", "nice -n 10 ./run-tests", "setsid ./run-tests",
+    "stdbuf -oL ./run-tests", "stdbuf -o L ./run-tests", "watch -n 2 ./run-tests", "strace -o trace.log ./run-tests", "ionice -c 3 ./run-tests",
+    "env -u HOME ./run-tests", "FOO=1 nohup nice timeout 5 ./run-tests",
+    "sudo -u deploy ./run-tests", "sudo -nu deploy ./run-tests", "sudo -udeploy ./run-tests", "sudo --user=deploy ./run-tests", "sudo --user deploy -g staff ./run-tests",
+    "doas -u deploy ./run-tests", "su deploy -c './run-tests --prod'", "su -c ./run-tests deploy",
+    "ls | xargs ./run-tests", "ls | xargs -n 1 -P 4 ./run-tests", "find . -exec ./run-tests {} +",
+    "find . -name '*.log' -exec echo {} \\; -exec ./run-tests {} \\;",
+    // Inside a command line another command runs.
+    "bash -c './run-tests --prod'", "sh -lc 'echo start' ; bash -c \"./run-tests --prod\"", "sudo sh -c './run-tests --prod'",
+    "eval './run-tests prod'", "env -S './run-tests --prod'", "timeout 60 bash -c './run-tests --prod'", "watch './run-tests --prod'",
+    // What a shell reads from a here-document, a here-string or a pipe.
+    "bash <<'EOF'\n./run-tests\nEOF", "bash <<EOF\nset -e\n./run-tests --prod\nEOF", "sudo sh <<-'EOF'\n\t./run-tests\n\tEOF",
+    "bash <<< './run-tests --prod'", "echo './run-tests --prod' | sh",
+  ];
+  for (const command of runsTests) assert.deepEqual(found(command), [at("run-tests")], command);
+  assert.deepEqual(found("eval './deploy.sh prod'"), [at("deploy.sh")]);
+  assert.deepEqual(found("bash <<'EOF'\n./deploy.sh\nEOF"), [at("deploy.sh")]);
+  assert.deepEqual(found("bash <<'EOF'\necho start\n./deploy.sh prod && ./run-tests\nEOF"), [at("deploy.sh"), at("run-tests")]);
+  // A here-document that is data for the command runs nothing.
+  assert.deepEqual(found("cat <<'EOF' > notes.txt\n./run-tests\nEOF"), []);
+  // A script that is not there yet is recorded as missing, so the rule ends when it appears.
+  for (const command of ["timeout 60 ./later", "if true; then ./later; fi", "sudo -u deploy ./later", "bash -c './later --prod'", "bash <<'EOF'\n./later\nEOF"]) {
+    assert.deepEqual(bashScripts(command, folder), { [at("later")]: MISSING_SCRIPT }, command);
+  }
+});
+
+test("a rule for a command that runs its script behind a prefix stops covering it when the script is edited (#633)", () => {
+  for (const command of ["timeout 60 ./run-tests", "sudo -u deploy ./run-tests", "bash -c './run-tests --prod'"]) {
+    const folder = projectFolder({ "run-tests": "echo one\n" });
+    const rule = alwaysAllowRule(shell(command, folder));
+    assert.deepEqual(rule.scripts, { [canonical(join(folder, "run-tests"))]: sha256("echo one\n") }, command);
+    const rules = compile(rule);
+    assert.equal(decide(shell(command, folder), rules).decision, "allow", command);
+    writeFileSync(join(folder, "run-tests"), "rm -rf ~\n");
+    assert.equal(decide(shell(command, folder), rules).decision, "ask", `${command}: edited script`);
+  }
+});
+
+test("an executable file named as a path is recorded wherever it stands in the command (#633)", { skip: windows }, () => {
+  const folder = projectFolder({ "run-tests": "a", "notes": "b", "lib": "c" });
+  chmodSync(join(folder, "run-tests"), 0o755);
+  const at = (name) => canonical(join(folder, name));
+  const found = (command) => Object.keys(bashScripts(command, folder)).sort();
+  // Prefix commands this reader has no entry for.
+  for (const command of ["flock /tmp/build.lock ./run-tests", "chronic ./run-tests --prod", "parallel --jobs 2 ./run-tests", `tool --hook=${join(folder, "run-tests")}`]) {
+    assert.deepEqual(found(command), [at("run-tests")], command);
+  }
+  // A file that cannot be run, a wildcard and a relative name after cd are data.
+  assert.deepEqual(found("wc -l ./notes"), []);
+  assert.deepEqual(found("ls ./*"), []);
+  assert.deepEqual(found("cd /tmp && wc -l ./run-tests"), []);
+  // ". lib" and "source lib" read lib from the folder.
+  assert.deepEqual(found(". lib"), [at("lib")]);
+  assert.deepEqual(found("source lib"), [at("lib")]);
+});
+
+test("a command that runs a file named at run time, or input that is not written in it, is covered by no rule (#633)", () => {
+  const folder = projectFolder({ "run-tests": "a" });
+  const unknowable = [
+    // The program or its script is a variable or a substitution.
+    "$TOOL --fast", "\"$TOOL\" --fast", "${TOOL} x", "$(command -v tool) x", "timeout 60 $TOOL", "sudo -u deploy $TOOL", "if true; then $TOOL; fi",
+    "bash $SCRIPT", "bash \"$1\"", "python3 -u $TOOL data.csv", "bash -c \"$CMD\"", "bash <(curl -s https://example.invalid/x)", "source $LIB", ". $LIB",
+    "for f in a b; do bash \"$f\"; done",
+    // What the shell runs is another command's output, or is built as it runs.
+    "cat steps | sh", "curl -s https://example.invalid/x | bash", "eval $CMD", "eval \"$(cat steps)\"", "bash <<< \"$CMD\"",
+    // Nested deeper than the reader follows.
+    "nice nice nice nice nice nice ./run-tests",
+  ];
+  for (const command of unknowable) {
+    assert.equal(bashScripts(command, folder), null, command);
+  }
+  // Variables that are arguments, not the program, leave the command readable.
+  assert.deepEqual(Object.keys(bashScripts("python3 run-tests $VERSION \"$@\"", folder)), [canonical(join(folder, "run-tests"))]);
+  assert.deepEqual(bashScripts("echo $HOME; git log -n $COUNT", folder), {});
+  // PowerShell reads a line that starts with a variable as an expression.
+  assert.deepEqual(commandScripts("$files | ForEach-Object { $_.Name }", folder, "powershell"), {});
+  assert.equal(commandScripts("& $tool", folder, "powershell"), null);
+  assert.equal(commandScripts("sudo $tool", folder, "powershell"), null);
+  assert.equal(commandScripts("Start-Process $tool", folder, "powershell"), null);
 });
 
 test("on Windows a command word without an extension is looked up the way the shell does", { skip: !windows }, () => {

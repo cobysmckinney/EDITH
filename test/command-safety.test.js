@@ -561,6 +561,34 @@ test("a command after a shell keyword is classified like the command alone", () 
   ]) assert.deepEqual(labels(command, options), [], command);
 });
 
+test("the command behind a prefix is found past the prefix's own options and values (#633)", () => {
+  const recursive = "Deletes files recursively";
+  for (const command of [
+    "sudo -u deploy rm -rf ~/Documents", "sudo -nu deploy rm -rf ~/Documents", "sudo -udeploy rm -rf ~/Documents", "sudo --user deploy -g staff rm -rf ~/Documents",
+    "doas -u deploy rm -rf ~/Documents", "su deploy -c 'rm -rf ~/Documents'", "su -c 'rm -rf ~/Documents' deploy", "su - deploy --command='rm -rf ~/Documents'",
+    "timeout 60 rm -rf ~/Documents", "timeout -s KILL 60 rm -rf ~/Documents", "timeout -k 5 --signal=TERM 1m rm -rf ~/Documents",
+    "nice -n 10 rm -rf ~/Documents", "ionice -c 3 rm -rf ~/Documents", "stdbuf -o L rm -rf ~/Documents", "strace -o trace.log rm -rf ~/Documents",
+    "watch -n 2 rm -rf ~/Documents", "env -u HOME rm -rf ~/Documents", "env -S 'rm -rf ~/Documents'", "exec -a name rm -rf ~/Documents",
+    "ls | xargs -n 1 -P 4 rm -rf ~/Documents",
+    // Every -exec of a find, not only the first.
+    "find . -name '*.log' -exec echo {} \\; -exec rm -rf ~/Documents \\;", "find . -exec echo {} + -execdir rm -rf ~/Documents {} +",
+  ]) assert.ok(labels(command, BASH).includes(recursive), `${command} => ${labels(command, BASH).join(" | ") || "nothing"}`);
+  // The duration of timeout is one word: a program whose name starts with a digit is still the command.
+  assert.deepEqual(labels("timeout 5 7z x archive.7z", BASH), []);
+  for (const command of ["timeout 60 npm test", "nice -n 10 make", "sudo -u deploy true", "find . -name '*.log' -exec grep -l error {} +", "stdbuf -oL npm test"]) {
+    assert.deepEqual(labels(command, BASH).filter((label) => label !== "Requests administrator rights"), [], command);
+  }
+});
+
+test("commands nested deeper than the classifier follows are reported as not checked (#633)", () => {
+  const unread = "Could not be fully checked";
+  assert.ok(labels("nice nice nice nice nice rm -rf ~/Documents", BASH).includes(unread));
+  assert.ok(labels("sudo sh -c \"nice timeout 5 sh -c 'env ls'\"", BASH).includes(unread));
+  // Four levels are read.
+  assert.deepEqual(labels("nice nice nice nice rm -rf ~/Documents", BASH), ["Deletes files recursively", "Deletes outside the workspace"]);
+  assert.deepEqual(labels("env nohup nice timeout 5 npm test", BASH), []);
+});
+
 test("here-documents, here-strings and $'…' are data, and what follows them is still read", () => {
   for (const [command, options, expected] of [
     ["cat > README.md <<'EOF'\n# Project\nDon't edit generated files.\nEOF\ngit push --force origin main", BASH, "git_data_loss"],
