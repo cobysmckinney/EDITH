@@ -25,6 +25,8 @@
 //                         files already on the server); default the public server
 // Uploads send only files the server does not have yet, and the manifests last,
 // so a client never sees a manifest whose files are missing.
+// A dependencies archive a published manifest lists for the same lockfile
+// and platform is reused, not built again (publishedModules).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
@@ -136,14 +138,29 @@ export function releaseNotes(previousCommit, limit = MAX_NOTES_CHARS) {
   return subjects.length === 1 ? subjects[0].slice(0, limit) : lines.join("\n");
 }
 
-// The channel's manifest as currently published, or null.
-async function publishedManifest(channel) {
-  const base = updateBaseUrl();
-  try {
-    const bytes = await downloadBuffer(`${base}channels/${channel}.json`, { maxBytes: 4_000_000 });
-    const signature = await downloadBuffer(`${base}channels/${channel}.json.sig`, { maxBytes: 512 });
-    return verifyRelease(bytes, signature.toString("utf8")) ? parseChannelManifest(bytes, channel) : null;
-  } catch { return null; }
+// The channel's manifest as currently published: null only when the server
+// has none (error.notFound). A manifest the release key did not sign, or one
+// this script cannot read, is not trusted and counts as absent (publishing
+// replaces it). Anything else, such as an unreachable server, stops the
+// release: treated as "never published" it would upload every file again,
+// shrink the notes to one commit and miss the dependencies to reuse.
+export async function publishedManifest(channel, { base = updateBaseUrl(), download = downloadBuffer, publicKeys, log = console.log } = {}) {
+  const url = `${base}channels/${channel}.json`;
+  const fetchOrStop = async (address, maxBytes) => {
+    try { return await download(address, { maxBytes }); }
+    catch (error) {
+      if (error.notFound) return null;
+      throw new Error(`Could not read the published ${channel} manifest (${error.message}). Nothing was uploaded.`, { cause: error });
+    }
+  };
+  const bytes = await fetchOrStop(url, 4_000_000);
+  if (!bytes) return null;
+  const signature = await fetchOrStop(`${url}.sig`, 512);
+  const untrusted = (why) => { log(`Warning: ignoring the published ${channel} manifest: ${why}.`); return null; };
+  if (!signature) return untrusted("it has no signature");
+  if (!verifyRelease(bytes, signature.toString("utf8"), publicKeys)) return untrusted("the release key did not sign it");
+  try { return parseChannelManifest(bytes, channel); }
+  catch (error) { return untrusted(error.message); }
 }
 
 // "win32-x64" and friends: the keys of a manifest's modules.builds.
@@ -185,15 +202,24 @@ function zipDirectory(parent, name, archive, exclude = []) {
   if (result.status !== 0) throw new Error(`Could not zip ${name}: ${result.stderr || result.error?.message}`);
 }
 
+// The fingerprint of HEAD's lockfile (lockFingerprint: its version left out).
+function modulesFingerprint(files) {
+  const lock = files.find((file) => file.path === "package-lock.json");
+  const work = mkdtempSync(join(tmpdir(), "edith-lock-"));
+  try {
+    writeFileSync(join(work, "package-lock.json"), lock.content);
+    return lockFingerprint(join(work, "package-lock.json"));
+  } finally { rmSync(work, { recursive: true, force: true }); }
+}
+
 // node_modules for HEAD's lockfile on one platform, cached by fingerprint.
-function buildModules(files, platform) {
+function buildModules(files, fingerprint, platform) {
   const lock = files.find((file) => file.path === "package-lock.json");
   const manifest = files.find((file) => file.path === "package.json");
   const work = mkdtempSync(join(tmpdir(), "edith-modules-"));
   try {
     writeFileSync(join(work, "package-lock.json"), lock.content);
     writeFileSync(join(work, "package.json"), manifest.content);
-    const fingerprint = lockFingerprint(join(work, "package-lock.json"));
     const name = `${fingerprint}-${platform}.zip`;
     const cached = join(modulesCache, name);
     if (!existsSync(cached)) {
@@ -259,6 +285,48 @@ export async function assertRuntimePublished(runtime, { head = headRequest } = {
   if (Number(length) !== runtime.size) throw missing(`is ${length} bytes, not the ${runtime.size} the manifest says`);
 }
 
+// A dependencies archive a signed, published manifest already lists for this
+// lockfile and platform, still on the server whole, or null. Two builds of
+// one lockfile differ byte for byte, so building again would publish a second
+// copy under another name (#543); the published one is reused as it is.
+// previous: the published manifests (publishedManifest), any of them null.
+export async function publishedModules(previous, fingerprint, platform, { base = updateBaseUrl(), head = headRequest, log = console.log } = {}) {
+  const candidates = new Map();
+  for (const manifest of previous) {
+    const build = manifest?.modules?.fingerprint === fingerprint ? manifest.modules.builds?.[platform] : null;
+    if (build && !candidates.has(build.file)) candidates.set(build.file, build);
+  }
+  for (const build of candidates.values()) {
+    let response;
+    try { response = await head(`${base}${build.file}`); }
+    catch (error) { throw new Error(`Could not check that ${build.file} is on the server (${error.message}). Nothing was uploaded.`, { cause: error }); }
+    const length = response.headers.get("content-length");
+    if (response.ok && length !== null && Number(length) === build.size) return { file: build.file, size: build.size, sha256: build.sha256 };
+    log(`Not reusing ${build.file}: the server answered HTTP ${response.status}${response.ok ? ` with ${length ?? "no"} bytes, not ${build.size}` : ""}.`);
+  }
+  return null;
+}
+
+// modules.builds for the release: a published archive where one fits
+// (publishedModules), else one built here (build(platform) resolves to
+// { path, size, sha256 } of a local zip). local: where each new file is.
+export async function modulesBuilds(previous, fingerprint, platforms, { build, log = console.log, ...options }) {
+  const builds = {}, local = {};
+  for (const platform of platforms) {
+    const reused = await publishedModules(previous, fingerprint, platform, { log, ...options });
+    if (reused) {
+      log(`Reusing the published dependencies for ${platform}: ${reused.file}.`);
+      builds[platform] = reused;
+      continue;
+    }
+    const made = await build(platform);
+    const file = `modules/${modulesFileName({ fingerprint, platform }, made.sha256)}`;
+    builds[platform] = { file, size: made.size, sha256: made.sha256 };
+    local[file] = made.path;
+  }
+  return { builds, local };
+}
+
 async function buildRelease(channel, platforms, signing, { head } = {}) {
   assertCommittedTree();
   await assertRuntimePublished(committedElectronManifest(), { head });
@@ -270,18 +338,18 @@ async function buildRelease(channel, platforms, signing, { head } = {}) {
     const path = join(outputDirectory, "objects", sha256(file.content));
     if (!existsSync(path)) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, file.content); }
   }
-  mkdirSync(join(outputDirectory, "modules"), { recursive: true });
-  const builds = {};
-  let fingerprint = null;
-  for (const platform of platforms) {
-    const modules = buildModules(files, platform);
-    const modulesSha256 = await sha256File(modules.path);
-    const file = `modules/${modulesFileName(modules, modulesSha256)}`;
-    copyFileSync(modules.path, join(outputDirectory, file));
-    builds[platform] = { file, size: statSync(modules.path).size, sha256: modulesSha256 };
-    fingerprint = modules.fingerprint;
-  }
+  // Before the dependencies: a published archive for this lockfile is reused.
   const previous = Object.fromEntries(await Promise.all(CHANNELS.map(async (name) => [name, await publishedManifest(name)])));
+  const fingerprint = modulesFingerprint(files);
+  const { builds, local } = await modulesBuilds(Object.values(previous), fingerprint, platforms, {
+    ...(head ? { head } : {}),
+    build: async (platform) => {
+      const modules = buildModules(files, fingerprint, platform);
+      return { path: modules.path, size: statSync(modules.path).size, sha256: await sha256File(modules.path) };
+    },
+  });
+  mkdirSync(join(outputDirectory, "modules"), { recursive: true });
+  for (const [file, path] of Object.entries(local)) copyFileSync(path, join(outputDirectory, file));
   const releasedAt = stamp.releasedAt;
   const source = sourceArchive(files, releasedAt);
   mkdirSync(join(outputDirectory, "source"), { recursive: true });
