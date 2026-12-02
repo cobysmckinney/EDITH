@@ -440,7 +440,7 @@ Settings, Updates (`src/desktop/updates.js`). Every method resolves the same
 changes.
 
 ```
-UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'error', available, blocker, progress, error, checkedAt,
+UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'installing' | 'error', available, needsAdmin, blocker, progress, error, checkedAt,
                channel, channels, current: { version, commit, releasedAt, checkout },
                latest: { version, commit, releasedAt, channel, notes } | null,
                ready: { version, commit, releasedAt } | null, server, last }
@@ -451,10 +451,15 @@ UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'error', available, 
 | `status()` | The current view. |
 | `check()` | Checks the chosen channel now and resolves at once. A newer release is downloaded in the background (`phase: 'downloading'`, `progress`); follow `update-status`. While a check or download runs it only resolves the view. |
 | `setChannel(channel)` | `'stable'` or `'beta'`; anything else is rejected in the preload. Rejects while a check or download runs, or with `blocker`. A channel whose release is already on disk is `ready` at once. |
+| `install()` | Only while `available` and `needsAdmin` are set; rejects otherwise. Runs the install folder's `src/main.js update` as an administrator (Windows asks first; `phase: 'installing'`) and resolves when it ends: then `ready`, or `error` (also when nobody approved). |
 | `restart()` | Rejects unless `ready` is set. Otherwise closes this window as a user would (see Closing the window) and starts the new release. |
 
 `blocker` is a sentence when this copy cannot update itself (a git checkout,
-for example): show it instead of the controls. `ready` is the release the
+for example): show it instead of the controls. `needsAdmin` is
+`'install-folder'` when only administrators can change the install folder
+(Wingman under Program Files) and a newer release is available: nothing
+downloads by itself, so offer `install()`; `setChannel` there also runs as an
+administrator. `ready` is the release the
 launcher will start next when it differs from the one running. `error` is a
 sentence for the user; `last` is the result of the previous update attempt.
 

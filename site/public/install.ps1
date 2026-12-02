@@ -4,11 +4,13 @@
 #   curl.exe -fsSL https://agent.ascii.computer/install.ps1 | Out-String | iex
 # Options, as environment variables set before running it:
 #   $env:EDITH_CHANNEL = 'beta'                 stable (default) or beta
-#   $env:EDITH_INSTALL_DIR = 'D:\Apps\Wingman'  default %LOCALAPPDATA%\Programs\Wingman, or
-#                                               Programs\EDITH where a copy installed before
-#                                               the rename to Wingman is
-#   $env:EDITH_PER_USER = '1'                   the desktop runtime goes in your own
-#                                               %LOCALAPPDATA%\edith-electron, not under
+#   $env:EDITH_INSTALL_DIR = 'D:\Apps\Wingman'  default %ProgramFiles%\Wingman, or where
+#                                               Wingman already is in your own folder
+#                                               (%LOCALAPPDATA%\Programs\Wingman, or
+#                                               Programs\EDITH from before the rename)
+#   $env:EDITH_PER_USER = '1'                   Wingman and its desktop runtime go in your
+#                                               own folder (%LOCALAPPDATA%\Programs\Wingman
+#                                               and %LOCALAPPDATA%\edith-electron), not under
 #                                               Program Files: no administrator is needed
 #
 # What it does (Node.js is not needed, and never installed):
@@ -17,20 +19,22 @@
 #      fails) to your temporary folder, unless it is already installed, and
 #      uses it only when its size and SHA-256 match the pin below and Windows
 #      finds its digital signature valid. It is unpacked under
-#      Program Files\EDITH\electron, so no program is kept in your user
-#      folder: Windows asks for an administrator for that step, and only that
-#      step runs as one. It contains Node.js, which runs the next step;
+#      Program Files\EDITH\electron. It contains Node.js, which runs the next
+#      step;
 #   2. downloads install.mjs from this site and runs it with that runtime: it
 #      checks the release's Ed25519 signature and every file's SHA-256 before
-#      anything is installed (read it at https://agent.ascii.computer/install.mjs);
-#   3. runs the release's scripts\install-edith.ps1, which test-starts the
-#      runtime and creates the Desktop and Start Menu shortcuts and the edith
-#      command (the terminal interface).
+#      anything is installed (read it at https://agent.ascii.computer/install.mjs)
+#      in Program Files\Wingman;
+#   3. runs the release's scripts\install-edith.ps1, as you, which test-starts
+#      the runtime and creates your Desktop and Start Menu shortcuts and the
+#      edith command (the terminal interface).
+# So no program is kept in your user folder. Windows asks for an
+# administrator once, and only steps 1 and 2 run as one.
 # Run again where Wingman is installed, it brings that copy up to date the way
 # Settings, Updates does: the newer release is downloaded beside the installed
 # one and starts the next time Wingman does.
-# Wingman itself is installed for you only. An administrator is needed once,
-# to put the desktop runtime under Program Files; with EDITH_PER_USER, never.
+# Your data stays yours, in ~\.edith. Updates under Program Files are
+# installed from Settings, Updates, which asks for an administrator too.
 # Remove Wingman (it asks first, and keeps your data in ~.edith) with:
 #   edith uninstall
 
@@ -46,10 +50,14 @@ function Install-Edith {
     Sha256 = '8ea7670d94e57c064a9fca38a83c4c58d4de72003518f8b70fd15d3f7fcc67f5'
   }
   $channel = if ($env:EDITH_CHANNEL) { $env:EDITH_CHANNEL } else { 'stable' }
-  # Wingman was called EDITH before 5.5: a copy installed under that name is
-  # brought up to date where it is, not installed a second time.
-  $earlier = Join-Path $env:LOCALAPPDATA 'Programs\EDITH'
-  $default = if (Test-Path -LiteralPath (Join-Path $earlier 'src\main.js')) { $earlier } else { Join-Path $env:LOCALAPPDATA 'Programs\Wingman' }
+  # Wingman and its desktop runtime go under Program Files unless this is set.
+  $perUser = "$env:EDITH_PER_USER" -match '^(1|true|yes)$'
+  # A copy already in this user's own folder (Programs\EDITH: Wingman was
+  # called EDITH before 5.5) is brought up to date where it is, not
+  # installed a second time.
+  $userCopy = Join-Path $env:LOCALAPPDATA 'Programs\Wingman'
+  $earlier = @((Join-Path $env:LOCALAPPDATA 'Programs\EDITH'), $userCopy) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'src\main.js') } | Select-Object -First 1
+  $default = if ($earlier) { $earlier } elseif ($perUser) { $userCopy } else { Join-Path $env:ProgramFiles 'Wingman' }
   $directory = if ($env:EDITH_INSTALL_DIR) { $env:EDITH_INSTALL_DIR } else { $default }
   # A trailing backslash would escape the closing quote Windows PowerShell puts
   # around an argument with spaces, joining it with the arguments after it.
@@ -58,8 +66,6 @@ function Install-Edith {
   # A copy already there is brought up to date instead (install.mjs), and
   # keeps the channel it follows unless EDITH_CHANNEL names one.
   $existing = Test-Path -LiteralPath (Join-Path $directory 'src\main.js')
-  # The desktop runtime goes under Program Files unless this is set.
-  $perUser = "$env:EDITH_PER_USER" -match '^(1|true|yes)$'
 
   # What the installer prints: a heading, one line per finished step, closing
   # lines. install.mjs and scripts\install-edith.ps1 print their steps in the
@@ -258,14 +264,18 @@ function Install-Edith {
 
   # Whether this PowerShell may create folders in $Directory (Program Files:
   # only when it runs as an administrator).
+  # A folder it had to make is removed again: install.mjs moves a new copy
+  # into place, which Windows refuses over an existing folder.
   function Test-CanChange([string]$Directory) {
     $probe = Join-Path $Directory ".check-$PID-$(Get-Random)"
+    $made = -not (Test-Path -LiteralPath $Directory)
     try {
       New-Item -ItemType Directory -Force -Path $Directory -ErrorAction Stop | Out-Null
       New-Item -ItemType Directory -Path $probe -ErrorAction Stop | Out-Null
       Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
       return $true
     } catch { return $false }
+    finally { if ($made) { Remove-Item -LiteralPath $Directory -Force -ErrorAction SilentlyContinue } }
   }
 
   # $Text as a PowerShell string in single quotes. The typographic quotes
@@ -279,9 +289,10 @@ function Install-Edith {
   # are saved in the temporary folder, which programs running as this user
   # can change, so the elevated PowerShell first copies them under Program
   # Files (found through Windows, not an environment variable) and runs that
-  # copy only if it has the SHA-256 they had here. Waits, redrawing $Doing.
-  # Returns $false when nobody approved it.
-  function Invoke-Elevated([string[]]$Lines, [string]$Work, [string]$Doing) {
+  # copy only if it has the SHA-256 they had here. Waits, redrawing $Doing
+  # and showing each new line of $Follow (what the elevated program prints,
+  # which no console shows). Returns $false when nobody approved it.
+  function Invoke-Elevated([string[]]$Lines, [string]$Work, [string]$Doing, [string]$Follow) {
     $steps = Join-Path $Work "elevated-$(Get-Random).ps1"
     Set-Content -LiteralPath $steps -Encoding UTF8 -Value $Lines
     $hash = (Get-FileHash -LiteralPath $steps -Algorithm SHA256).Hash
@@ -289,22 +300,43 @@ function Install-Edith {
     $command = '$ErrorActionPreference = ''Stop''; ' +
       '$folder = Join-Path ([Environment]::GetFolderPath(''ProgramFiles'')) ''EDITH''; ' +
       'New-Item -ItemType Directory -Force -Path $folder | Out-Null; ' +
-      '$copy = Join-Path $folder (''.elevated-'' + [guid]::NewGuid() + ''.ps1''); ' +
-      "Copy-Item -LiteralPath $(ConvertTo-Literal $steps) -Destination `$copy; " +
-      "try { if ((Get-FileHash -LiteralPath `$copy -Algorithm SHA256).Hash -ne '$hash') { exit 87 }; Get-Content -LiteralPath `$copy -Raw | Invoke-Expression } " +
-      'finally { Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue }'
+      '$elevatedStepsCopy = Join-Path $folder (''.elevated-'' + [guid]::NewGuid() + ''.ps1''); ' +
+      "Copy-Item -LiteralPath $(ConvertTo-Literal $steps) -Destination `$elevatedStepsCopy; " +
+      "try { if ((Get-FileHash -LiteralPath `$elevatedStepsCopy -Algorithm SHA256).Hash -ne '$hash') { exit 87 }; Get-Content -LiteralPath `$elevatedStepsCopy -Raw | Invoke-Expression } " +
+      'finally { Remove-Item -LiteralPath $elevatedStepsCopy -Force -ErrorAction SilentlyContinue }'
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     Clear-Running
     try { $process = Start-Process -FilePath $powershell -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command `"$command`"" -Verb RunAs -WindowStyle Hidden -PassThru }
     catch { return $false }
     $null = $process.Handle
+    $shown = 0
     while ($true) {
       # Windows may not let this PowerShell ask an elevated one whether it has ended.
-      try { if ($process.HasExited) { break } } catch { if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) { break } }
+      $ended = $false
+      try { $ended = $process.HasExited } catch { $ended = -not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue) }
+      if ($Follow) { $shown = Show-NewLines $Follow $shown $ended }
+      if ($ended) { break }
       Write-Running $Doing
       Start-Sleep -Milliseconds 250
     }
     return $true
+  }
+
+  # Prints the lines of $Path after the first $Shown that are complete (all
+  # of them once $All), and returns how many have been printed.
+  function Show-NewLines([string]$Path, [int]$Shown, [bool]$All) {
+    $text = ''
+    try {
+      $stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+      try { $text = (New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)).ReadToEnd() } finally { $stream.Dispose() }
+    } catch { try { $text = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop } catch { return $Shown } }
+    $lines = @("$text" -split "`r?`n")
+    # The last piece is a line still being written, unless the program has ended.
+    $complete = if ($All) { $lines.Count } else { $lines.Count - 1 }
+    for ($index = $Shown; $index -lt $complete; $index++) {
+      if ($lines[$index].Trim()) { Clear-Running; Write-Host ($lines[$index] -replace '[^\x20-\x7E]', '?') }
+    }
+    return [Math]::Max($Shown, $complete)
   }
 
   # Install-RuntimeArchive as an administrator (Invoke-Elevated), with these
@@ -349,13 +381,18 @@ function Install-Edith {
       if ($size -ne $runtimePin.Size -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLower() -ne $runtimePin.Sha256) {
         Stop-Install 'The desktop runtime that arrived does not match its pinned size and SHA-256, so it was not used.' @("$size of $($runtimePin.Size) bytes arrived. Try again, or from another network.")
       }
+      $exe = Join-Path (Join-Path $runtimes $runtimeName) 'electron.exe'
       if (Test-CanChange $runtimes) {
         Write-Running 'Desktop runtime: unpacking'
         $reason = Install-RuntimeArchive -Archive $archive -Directory $runtimes -Name $runtimeName -Version $runtimePin.Version -Size $runtimePin.Size -Sha256 $runtimePin.Sha256
+      } elseif ($installNeedsAdmin) {
+        # Installed with Wingman, as an administrator, so Windows asks once.
+        $pending.Archive = $archive; $pending.Download = $download; $download = $null
+        return $exe
       } else { $reason = Install-RuntimeElevated $archive $runtimes }
       if ($reason) { Stop-Install $reason }
-      return (Join-Path (Join-Path $runtimes $runtimeName) 'electron.exe')
-    } finally { Remove-Item -LiteralPath $download -Recurse -Force -ErrorAction SilentlyContinue }
+      return $exe
+    } finally { if ($download) { Remove-Item -LiteralPath $download -Recurse -Force -ErrorAction SilentlyContinue } }
   }
 
   # The runtime that runs the installer: EDITH_ELECTRON_PATH as it is, else
@@ -367,6 +404,7 @@ function Install-Edith {
     }
     $exe = Find-PreparedRuntime
     if (-not $exe) { $exe = Install-DesktopRuntime }
+    if ($pending.Archive) { return @{ Path = $exe; Detail = "Electron $($runtimePin.Version)" } }
     return @{ Path = $exe; Detail = "Electron $($runtimePin.Version), signed by $(Get-RuntimeSigner $exe)" }
   }
 
@@ -385,8 +423,13 @@ function Install-Edith {
     return $process.ExitCode
   }
 
+  # Only an administrator can install into Program Files: install.mjs then
+  # runs as one, with the desktop runtime if that is not there yet, and
+  # Windows asks once. $pending holds that runtime's checked archive.
+  $installNeedsAdmin = -not (Test-CanChange $directory)
+  $pending = @{ Archive = $null; Download = $null }
   $runtime = Get-DesktopRuntime
-  Write-StepLine $marks.Ok 'Green' 'Desktop runtime' $runtime.Detail
+  if (-not $pending.Archive) { Write-StepLine $marks.Ok 'Green' 'Desktop runtime' $runtime.Detail }
 
   # install.mjs starts with this line; a web filter's block page does not.
   $installerMark = '// EDITH installer'
@@ -445,17 +488,83 @@ function Install-Edith {
     Stop-Install "Could not download $Url" ($failures + "This network may be filtering the web: ask IT to allow $(([uri]$Url).Host), or try another network.")
   }
 
+  # install.mjs (and the desktop runtime, when it waits in $pending) as an
+  # administrator, through Invoke-Elevated. install.mjs is in the temporary
+  # folder too, so it is copied under Program Files and run only with the
+  # SHA-256 it had here. Returns install.mjs's exit code; a refused prompt
+  # ends the install.
+  function Invoke-InstallerElevated([string]$Installer, [string[]]$Arguments) {
+    $work = Join-Path ([IO.Path]::GetTempPath()) "wingman-install-$PID-$(Get-Random)"
+    New-Item -ItemType Directory -Force -Path $work | Out-Null
+    try {
+      $files = @{ Output = (Join-Path $work 'output.txt'); Errors = (Join-Path $work 'errors.txt'); Code = (Join-Path $work 'exit-code.txt'); Runtime = (Join-Path $work 'runtime.txt') }
+      $hash = (Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash
+      # Arguments as Windows reads them; a trailing backslash would escape the closing quote.
+      $quoted = ($Arguments | ForEach-Object { "`"$($_ -replace '(\\+)$', '$1$1')`"" }) -join ' '
+      $lines = @(
+        "function Remove-PowerShell7ModulePaths {${function:Remove-PowerShell7ModulePaths}}",
+        "function Install-RuntimeArchive {${function:Install-RuntimeArchive}}",
+        'if ($env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }',
+        '$reason = $null')
+      if ($pending.Archive) {
+        $lines += "`$reason = Install-RuntimeArchive -Archive $(ConvertTo-Literal $pending.Archive) -Directory $(ConvertTo-Literal $runtimes) -Name $(ConvertTo-Literal $runtimeName)" +
+          " -Version $(ConvertTo-Literal $runtimePin.Version) -Size $($runtimePin.Size) -Sha256 $(ConvertTo-Literal $runtimePin.Sha256)"
+        $lines += "Set-Content -LiteralPath $(ConvertTo-Literal $files.Runtime) -Encoding UTF8 -Value `$(if (`$reason) { `$reason } else { 'installed' })"
+      }
+      $lines += @(
+        'if (-not $reason) {',
+        "  `$installerCopy = Join-Path (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'EDITH') ('.installer-' + [guid]::NewGuid() + '.mjs')",
+        "  Copy-Item -LiteralPath $(ConvertTo-Literal $Installer) -Destination `$installerCopy",
+        '  try {',
+        "    if ((Get-FileHash -LiteralPath `$installerCopy -Algorithm SHA256).Hash -ne '$hash') { Set-Content -LiteralPath $(ConvertTo-Literal $files.Errors) -Value 'The installer changed before it ran, so it was not run.'; return }",
+        "    `$env:ELECTRON_RUN_AS_NODE = '1'")
+      if ($env:EDITH_UPDATE_URL) { $lines += "    `$env:EDITH_UPDATE_URL = $(ConvertTo-Literal $env:EDITH_UPDATE_URL)" }
+      $lines += @(
+        "    `$process = Start-Process -FilePath $(ConvertTo-Literal $runtime.Path) -ArgumentList ('`"' + `$installerCopy + '`" ' + $(ConvertTo-Literal $quoted)) -NoNewWindow -PassThru -RedirectStandardOutput $(ConvertTo-Literal $files.Output) -RedirectStandardError $(ConvertTo-Literal $files.Errors)",
+        '    $null = $process.Handle',
+        '    $process.WaitForExit()',
+        # Every user records the release they run there, so no update removes it (src\update\update-cli.js).
+        "    `$running = Join-Path $(ConvertTo-Literal $directory) 'versions\running'",
+        '    if ($process.ExitCode -eq 0 -or $process.ExitCode -eq 3) { try { New-Item -ItemType Directory -Force -Path $running | Out-Null; & (Join-Path $env:SystemRoot ''System32\icacls.exe'') $running /grant ''*S-1-5-32-545:(OI)(CI)M'' | Out-Null } catch { } }',
+        "    Set-Content -LiteralPath $(ConvertTo-Literal $files.Code) -Encoding ASCII -Value `$process.ExitCode",
+        '  } finally { Remove-Item -LiteralPath $installerCopy -Force -ErrorAction SilentlyContinue }',
+        '}')
+      $what = if ($existing) { 'the update goes' } elseif ($pending.Archive) { 'Wingman and its desktop runtime go' } else { 'Wingman goes' }
+      Write-Host "    Windows asks for an administrator: $what in Program Files." -ForegroundColor DarkGray
+      if (-not (Invoke-Elevated $lines $work 'Installing as an administrator' $files.Output)) {
+        Stop-Install "Wingman was not $(if ($existing) { 'updated' } else { 'installed' }): no administrator approved it." @(
+          "It goes in $directory, so that no program is kept in your user folder.",
+          "Without an administrator, set  `$env:EDITH_PER_USER = '1'  and run this again: it then goes in $userCopy.")
+      }
+      if ($pending.Archive) {
+        $said = "$(Get-Content -LiteralPath $files.Runtime -TotalCount 1 -ErrorAction SilentlyContinue)".Trim() -replace '[^\x20-\x7E]', '?'
+        if ($said -ne 'installed') { Stop-Install $(if ($said) { $said } else { "The administrator's PowerShell ended before it had put the desktop runtime in $runtimes." }) }
+        Write-StepLine $marks.Ok 'Green' 'Desktop runtime' "Electron $($runtimePin.Version), signed by $(Get-RuntimeSigner $runtime.Path)"
+      }
+      $code = "$(Get-Content -LiteralPath $files.Code -TotalCount 1 -ErrorAction SilentlyContinue)".Trim()
+      if ($code -match '^-?\d+$') { return [int]$code }
+      foreach ($line in @(Get-Content -LiteralPath $files.Errors -ErrorAction SilentlyContinue | Select-Object -Last 5)) { if ("$line".Trim()) { Write-Host "    $line" } }
+      return 1
+    } finally {
+      Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+      if ($pending.Download) { Remove-Item -LiteralPath $pending.Download -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+  }
+
   $installer = Join-Path ([IO.Path]::GetTempPath()) "edith-install-$PID.mjs"
   try {
     Save-Installer "$site/install.mjs" $installer
     # The channel is passed only when it was asked for: an installed copy
     # otherwise keeps the one it follows.
-    $arguments = @($installer, '--dir', $directory)
+    $arguments = @('--dir', $directory)
     if ($env:EDITH_CHANNEL) { $arguments += @('--channel', $channel) }
-    try { $code = Invoke-AsNode $runtime.Path $arguments }
-    catch {
-      Stop-Install 'Windows would not start the desktop runtime.' @("$($_.Exception.Message)", "Runtime: $($runtime.Path)",
-        'If your organization limits which programs run, ask IT to allow it by its publisher (Properties, Digital Signatures) or its hash.')
+    if ($installNeedsAdmin) { $code = Invoke-InstallerElevated $installer $arguments }
+    else {
+      try { $code = Invoke-AsNode $runtime.Path (@($installer) + $arguments) }
+      catch {
+        Stop-Install 'Windows would not start the desktop runtime.' @("$($_.Exception.Message)", "Runtime: $($runtime.Path)",
+          'If your organization limits which programs run, ask IT to allow it by its publisher (Properties, Digital Signatures) or its hash.')
+      }
     }
   } finally {
     Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
@@ -540,8 +649,13 @@ function Install-Edith {
   $underProgramFiles = "$($runtime.Path)".ToLower().StartsWith("$machineRuntimes\".ToLower())
   if ($setupCode -eq 0 -and -not $perUser -and $underProgramFiles) { Remove-PerUserRuntime }
 
+  # A copy this user installed in their own folder before Wingman went under
+  # Program Files stays where it is: moving it would break what refers to it.
+  $leftInUserFolder = $earlier -and -not $perUser -and -not $env:EDITH_INSTALL_DIR -and $directory -eq $earlier
+  $closing = @('Open it from the Start Menu or the Desktop shortcut.')
+  if ($leftInUserFolder) { $closing += "It stays in $directory. To put it under Program Files instead: edith uninstall, then run this command again." }
   if ($setupCode -eq 0) {
-    Write-Closing 'Green' "$outcome." @('Open it from the Start Menu or the Desktop shortcut.')
+    Write-Closing 'Green' "$outcome." $closing
   } elseif ($setupCode -eq 2) {
     Write-Closing 'Yellow' "$outcome, but Windows would not start its desktop runtime (the reason is above)." @(
       'The shortcuts are in place and will work once that is resolved.')

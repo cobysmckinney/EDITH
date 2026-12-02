@@ -26,7 +26,7 @@ import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
 import { installRoot, registerThisRelease } from '../update/versions.js';
 import { createBackgroundRegistry } from './background.js';
-import { prepareElectronRuntime, pruneElectronRuntimes, relaunchCommand } from './launch.js';
+import { machineRuntimeDirectory, prepareElectronRuntime, pruneElectronRuntimes, relaunchCommand } from './launch.js';
 import { loadModelSdk } from '../api.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges, changesNeedIdleChats } from './settings.js';
 import { withSearchKeyOwner } from '../search-key.js';
@@ -528,11 +528,14 @@ function installUpdateHandlers() {
   updates = createUpdateController({ restart: restartIntoUpdate, downloads,
     onChange: view => sendEvent({ type: 'update-status', view }),
     prepareRuntime: (manifestPath, options) => prepareElectronRuntime(manifestPath, { ...options, downloads }),
-    pruneRuntimes: manifestPaths => pruneElectronRuntimes(manifestPaths) });
+    pruneRuntimes: manifestPaths => pruneElectronRuntimes(manifestPaths),
+    // Where a new runtime goes when Wingman is installed under Program Files.
+    machineRuntime: machineRuntimeDirectory() });
   handle('update-status', () => updates.view());
   handle('update-check', () => updates.checkNow());
   handle('update-channel', channel => updates.setChannel(channel));
   handle('update-restart', () => updates.restart());
+  handle('update-install', () => updates.install());
   // The feature tour: which release's tour was seen; marking records the installed one.
   const tour = createTourStore(join(CONFIG_DIR, 'desktop-tour.json'), updates.view().current.version);
   handle('tour-status', () => tour.view());

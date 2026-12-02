@@ -354,13 +354,18 @@ temporary folder and checked against the size and SHA-256 pinned in
 `test/site.test.js` fails when they differ), requires a valid Authenticode
 signature on electron.exe, and runs `install.mjs` with that runtime as Node
 (`ELECTRON_RUN_AS_NODE=1`). The runtime is unpacked under
-`Program Files\EDITH\electron`, so no program is kept in the user's own
-folders. Where that needs an administrator, Windows asks for one and an
-elevated PowerShell runs the text of `Install-RuntimeArchive` only (it copies
-the archive in, checks it again and unpacks it), so that function must use
-nothing else from the file; everything else runs as the user.
-`EDITH_PER_USER=1` keeps the runtime in `%LOCALAPPDATA%\edith-electron` and
-asks for nobody.
+`Program Files\EDITH\electron` and Wingman installed in
+`Program Files\Wingman`, so no program is kept in the user's own folders.
+Where that needs an administrator, Windows asks once, and one elevated
+PowerShell (`Invoke-Elevated`) runs the text of `Install-RuntimeArchive` (it
+copies the archive in, checks it again and unpacks it), so that function must
+use nothing else from the file, then `install.mjs` from a copy under Program
+Files with the SHA-256 it had when downloaded; its output is shown as it
+works. What `Invoke-Elevated` runs is itself copied under Program Files and
+checked the same way, since programs running as the user can change the
+temporary folder. Setup (shortcuts, the `edith` command) runs as the user.
+`EDITH_PER_USER=1` installs both in the user's own folder and asks for
+nobody; a copy already in the user's own folder is updated there.
 Neither ever installs Node.js. A release from before #565 still sets itself
 up with Node.js; for one of those, `install.ps1` looks for Node.js for that
 step only, so the same `install.ps1` serves a stable channel that predates

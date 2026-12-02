@@ -27,7 +27,7 @@ function ProgressMeter({ progress }) {
 }
 
 // The top of the tab: where Wingman stands now, and the one thing to do next.
-function StatusCard({ view, working, onCheck, onRestart, restarting }) {
+function StatusCard({ view, working, onCheck, onRestart, onInstall, restarting }) {
   const status = updateStatus(view);
   const { current } = view;
   const notes = status.notes;
@@ -50,12 +50,15 @@ function StatusCard({ view, working, onCheck, onRestart, restarting }) {
         {status.state === 'ready'
           ? <button type="button" className="primary-button" onClick={onRestart} disabled={restarting}>
             <Icon name="reload" size={14} /> {restarting ? 'Restarting…' : 'Restart to update'}</button>
+          : ['needs-admin', 'installing'].includes(status.state)
+          ? <button type="button" className="primary-button" onClick={onInstall} disabled={working}>
+            <Icon name="shield" size={14} /> {view.phase === 'installing' ? 'Installing…' : 'Install update'}</button>
           : <button type="button" className="outline-button small-button" onClick={onCheck} disabled={working}>
             {view.phase === 'checking' ? 'Checking…' : <><Icon name="reload" size={14} /> Check now</>}</button>}
         {view.checkedAt && <small>Checked {time(view.checkedAt)}</small>}
       </div>
     </div>
-    {view.phase === 'downloading' && <ProgressMeter progress={view.progress} />}
+    {['downloading', 'installing'].includes(view.phase) && <ProgressMeter progress={view.progress} />}
     {notes && <div className="update-notes-block">
       <strong>What's new in {notes.version}</strong>
       <p className="update-notes">{notes.text}</p>
@@ -119,14 +122,15 @@ export function UpdatesSettings({ status, onStatus, onError, onStartTour }) {
   useEffect(() => { if (!status) api.updates.status().then(onStatus, onError); }, []);
   const view = status && pending ? { ...status, ...pending } : status;
   if (!view) return <p className="page-note">Loading updates…</p>;
-  const working = ['checking', 'downloading'].includes(view.phase);
+  const working = ['checking', 'downloading', 'installing'].includes(view.phase);
   const failed = error => { setPending(null); onError(error); };
   const check = () => { setPending({ phase: 'checking', error: '' }); api.updates.check().then(onStatus, failed); };
   const choose = channel => { setPending({ channel, phase: 'checking', error: '' }); api.updates.setChannel(channel).then(onStatus, failed); };
+  const install = () => { setPending({ phase: 'installing', error: '', progress: { phase: 'installing' } }); api.updates.install().then(onStatus, failed); };
   const restart = () => { setRestarting(true); api.updates.restart().catch(error => { setRestarting(false); onError(error); }); };
 
   return <>
-    <StatusCard view={view} working={working} onCheck={check} onRestart={restart} restarting={restarting} />
+    <StatusCard view={view} working={working} onCheck={check} onRestart={restart} onInstall={install} restarting={restarting} />
     {!view.blocker && <ChannelChoice view={view} disabled={working} onChoose={choose} />}
     <UpdateDetails view={view} />
     {onStartTour && <TourButtons version={view.current.version} onStart={onStartTour} />}

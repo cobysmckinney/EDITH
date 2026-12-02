@@ -228,6 +228,8 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     check: () => invoke('update-check'),
     setChannel: channel => (channel === 'stable' || channel === 'beta' ? invoke('update-channel', channel) : Promise.reject(new Error('Invalid channel.'))),
     restart: () => invoke('update-restart'),
+    // Installs a release that needs an administrator: Windows asks first.
+    install: () => invoke('update-install'),
   }),
   // Settings, Connections: the Microsoft 365 sign-in. signIn starts it and
   // resolves at once; poll status() while its phase is 'signing-in'. Every

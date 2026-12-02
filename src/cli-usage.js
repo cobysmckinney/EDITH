@@ -20,6 +20,7 @@ export const USAGE = [
   "  export <folder>        copy your data (no API keys unless --with-keys) to move it to another computer",
   "  import <folder>        bring an export into this computer's Wingman (--replace for existing data)",
   "  uninstall [--data]     remove this installed copy; --data also deletes ~/.edith",
+  "  update [--channel X]   bring this installed copy up to date now (stable or beta)",
   "  --version              the version, commit, channel and kind of copy",
   "  --help                 this text",
 ].join("\n");

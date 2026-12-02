@@ -61,3 +61,18 @@ test("download progress: a percentage when the size is known", () => {
   assert.equal(progressText({ phase: "unpacking" }), "Unpacking…");
   assert.equal(progressText(null), "Preparing…");
 });
+
+// Installed under Program Files: nothing downloads by itself, and the user
+// is told why installing asks for an administrator.
+test("a release that needs an administrator waits for Install update, then installs", () => {
+  const waiting = updateStatus(view({ latest, available: true, needsAdmin: "install-folder" }));
+  assert.equal(waiting.state, "needs-admin");
+  assert.equal(waiting.title, "Wingman 6.2.0 is available");
+  assert.match(waiting.detail, /installed under Program Files.*Windows asks first/);
+  assert.equal(waiting.notes.version, "6.2.0");
+  const installing = updateStatus(view({ phase: "installing", latest, available: true, needsAdmin: "install-folder" }));
+  assert.equal(installing.state, "installing");
+  assert.equal(installing.title, "Installing Wingman 6.2.0");
+  assert.match(installing.detail, /administrator prompt/);
+  assert.equal(progressText({ phase: "installing" }), "Installing as an administrator…");
+});
