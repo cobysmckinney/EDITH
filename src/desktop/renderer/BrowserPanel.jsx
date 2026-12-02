@@ -188,10 +188,23 @@ export function WaitingBar({ waiting, onShowChat }) {
   </div>;
 }
 
+// The window's toast (a problem, the new text size) while a side pane has
+// the whole place: the toast's own spot is in the main pane, which is not
+// displayed then. A bar in the flow of the panel, above the page: the page
+// is a native view and would cover anything drawn over it.
+export function ToastBar({ text, onDismiss }) {
+  if (!text) return null;
+  return <div className="browser-toast-bar" role="alert">
+    <span>{text}</span>
+    <button type="button" className="icon-button" onClick={onDismiss} aria-label="Dismiss">×</button>
+  </div>;
+}
+
 // solo: the browser has the whole pane (the chat is hidden behind it).
 // waiting: { chatId, text } while a chat hidden that way waits on the user;
 // onShowChat(chatId) brings that chat back into view.
-export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], solo, canSplit, wide, focusAddress, waiting = null, onShowChat, onWide, onClose, onError }) {
+// toast, onDismissToast: the window's toast while solo (ToastBar).
+export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], solo, canSplit, wide, focusAddress, waiting = null, toast = '', onDismissToast, onShowChat, onWide, onClose, onError }) {
   const stage = useRef(null);
   // What is open under the toolbar: 'bookmarks', 'more' (the options) or nothing.
   const [drawer, setDrawer] = useState(null);
@@ -229,6 +242,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
       <p>Sign-ins are kept in Wingman's own browser profile on this computer. Wingman works in these tabs with you: the model sees a page's content when Wingman reads that page, and is never given your cookies or what a password field holds. Clearing browsing data keeps your bookmarks.</p>
       <ConfirmButton confirmLabel="Sign out of every site?" onConfirm={() => api.browser.clearData().then(() => setDrawer(null), onError)}>Clear browsing data</ConfirmButton>
     </div>}
+    <ToastBar text={toast} onDismiss={onDismissToast} />
     <WaitingBar waiting={waiting} onShowChat={onShowChat} />
     {tab?.dialog && <PageDialog key={`${tab.id}:${tab.dialog.message}`} tab={tab} onError={onError} />}
     {tab?.certificate && <CertificatePrompt key={`${tab.id}:${tab.certificate.id}`} tab={tab} onError={onError} />}

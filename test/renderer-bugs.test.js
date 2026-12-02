@@ -565,6 +565,42 @@ test("the address bar takes the keyboard for a Ctrl+L pressed while it is shown,
   assert.doesNotMatch(address, /if \(focusRequest\) \{ field\.current\?\.focus\(\)/);
 });
 
+test("a problem is shown while the browser or an artifact has the whole pane (#664)", async () => {
+  const { createStore, receiveEvent, hydrate, errorNeedsToast } = await import("../src/desktop/renderer/chat-store.js");
+  let store = receiveEvent(createStore(), { type: "chats:status", activeChatId: "chat-a",
+    chats: [{ id: "chat-a", title: "A", status: "idle" }, { id: "chat-b", title: "B", status: "idle" }] });
+  store = hydrate({ ...store, selectedChatId: "chat-a" }, "chat-a", { chatId: "chat-a", seq: 0, events: [], truncated: false });
+  // On screen in its own conversation: the entry there is enough.
+  assert.equal(errorNeedsToast(store, "chat-a", { page: "chat", solo: false }), false);
+  assert.equal(errorNeedsToast(store, "chat-a", { page: "chat" }), false);
+  // The side pane has the place of the chat: the conversation is not displayed.
+  assert.equal(errorNeedsToast(store, "chat-a", { page: "chat", solo: true }), true);
+  // As before: another page, another chat, or a run writing its reply.
+  assert.equal(errorNeedsToast(store, "chat-a", { page: "settings", solo: false }), true);
+  assert.equal(errorNeedsToast(store, "chat-b", { page: "chat", solo: false }), true);
+  const running = receiveEvent(store, { type: "run-start", chatId: "chat-a", seq: 1 });
+  assert.equal(errorNeedsToast(running, "chat-a", { page: "chat", solo: false }), true);
+
+  const app = await rendererSource("App.jsx");
+  const css = (await import("node:fs")).readFileSync(new URL("../src/desktop/style.css", import.meta.url), "utf8");
+  // Solo hides the main pane, where the toast is drawn...
+  assert.match(css, /\.browser-solo \.main-pane \{ display: none; \}/);
+  assert.match(app, /soloRef\.current = browserSolo;/);
+  assert.match(app, /if \(errorNeedsToast\(storeRef\.current, target, \{ page: pageRef\.current, solo: soloRef\.current \}\)\) setToast\(text\);/);
+  assert.match(app, /\{toast && !browserSolo && <div className="toast" role="alert">/);
+  // ...so the pane that has the place shows it, in its flow above the page
+  // (the page is a native view over the app's own content).
+  const element = (name) => app.slice(app.indexOf(`<${name} `), app.indexOf("/>}", app.indexOf(`<${name} `)));
+  for (const name of ["ArtifactPanel", "BrowserPanel"]) assert.match(element(name), /toast=\{browserSolo \? toast : ''\} onDismissToast=\{dismissToast\}/, name);
+  const browserPanel = await rendererSource("BrowserPanel.jsx");
+  for (const panel of [browserPanel, await rendererSource("ArtifactPanel.jsx")]) {
+    assert.match(panel, /<ToastBar text=\{toast\} onDismiss=\{onDismissToast\} \/>\n    <WaitingBar /);
+  }
+  const bar = componentBody(browserPanel, "ToastBar");
+  assert.match(bar, /if \(!text\) return null;\n  return <div className="browser-toast-bar" role="alert">\n    <span>\{text\}<\/span>/);
+  assert.match(css, /\.browser-toast-bar \{ flex: none; /, "a row of the panel, not an overlay");
+});
+
 test("focus comes back after a prompt is answered, a rename ends, Escape closes a menu and Activity closes (#503)", async () => {
   const chatView = await rendererSource("ChatView.jsx");
   assert.match(chatView, /useChange\(Boolean\(chat\.prompt\), shown => \{ if \(!shown && mayTakeFocus\(document\.activeElement, \{ ownField: input\.current \}\)\) input\.current\?\.focus\(\); \}\);/);

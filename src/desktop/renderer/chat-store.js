@@ -460,6 +460,14 @@ export function localError(store, chatId, text, now = Date.now()) {
     : withGroups(chat, [...chat.entries, { id, role: 'ERROR', text: String(text), at: now }])));
 }
 
+// Whether a problem reported for a chat is also raised as a toast: when its
+// conversation is not on screen (another page or chat is shown, or the side
+// pane has the whole place: solo), or a run is writing its reply there
+// (localError keeps it out of the conversation then).
+export function errorNeedsToast(store, chatId, { page, solo = false }) {
+  return solo || page !== 'chat' || chatId !== store.selectedChatId || runInProgress(store.chats[chatId]);
+}
+
 // The side panel was closed. id: only when it still shows that question.
 export function dismissSide(store, chatId, id) {
   if (!store.chats[chatId]) return store;
