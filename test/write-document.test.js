@@ -201,6 +201,20 @@ test("a table's separator row is recognised exactly as before", () => {
   assert.deepEqual(parseMarkdown("a | b\n:-- | :-:\n1 | 2")[0].align, ["left", "center"]);
 });
 
+test("many [ before one link target that is not an address are read in linear time", () => {
+  // Every "[" shares the next "](...)": its target is read once, not once for each.
+  const line = `${"[".repeat(3_990)}](${"x ".repeat(1_995)})`;
+  const document = Array.from({ length: 124 }, () => line).join("\n");
+  const started = Date.now();
+  const blocks = parseMarkdown(document);
+  assert.ok(Date.now() - started < 5_000, `took ${Date.now() - started} ms`);
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].lines[0].map((run) => run.text).join(""), line, "nothing in it is a link");
+  const runs = (text) => parseInline(text).map((run) => [run.text, run.link]);
+  assert.deepEqual(runs("[[a](https://e.test/x \"title\") [b](nope) [](https://e.test/y) [c] (https://e.test/z)"),
+    [["[a", "https://e.test/x"], [" [b](nope) [](https://e.test/y) [c] (https://e.test/z)", null]]);
+});
+
 test("an existing file is replaced only with overwrite, and never one with several hard links", () => {
   const path = target(".docx");
   writeFileSync(path, "keep me");

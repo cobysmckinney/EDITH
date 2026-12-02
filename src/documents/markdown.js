@@ -76,6 +76,18 @@ function scanner(text) {
       from = found + width;
     }
   };
+  // The (url) after the "]" at `close`, as { url, end }, or null. Every "["
+  // before one "]" shares it, so it is read once for all of them.
+  const targets = new Map();
+  const targetAfter = (close) => {
+    if (targets.has(close)) return targets.get(close);
+    const end = text[close + 1] === "(" ? nextOf(")", close + 2) : -1;
+    // An optional "title" after the address is dropped.
+    const url = end < 0 ? "" : text.slice(close + 2, end).trim().split(/\s+/)[0] ?? "";
+    const target = usableLink(url) ? { url, end: end + 1 } : null;
+    targets.set(close, target);
+    return target;
+  };
   // [label](url) or <url> at `at`, or null.
   const linkAt = (at) => {
     if (text[at] === "<") {
@@ -84,13 +96,9 @@ function scanner(text) {
       return url && usableLink(url) && /^https?:/i.test(url) ? { label: url, url, end: end + 1 } : null;
     }
     const close = nextOf("]", at + 1);
-    if (close < 0 || text[close + 1] !== "(") return null;
-    const end = nextOf(")", close + 2);
-    if (end < 0) return null;
-    // An optional "title" after the address is dropped.
-    const url = text.slice(close + 2, end).trim().split(/\s+/)[0] ?? "";
-    const label = text.slice(at + 1, close);
-    return label && usableLink(url) ? { label, url, end: end + 1 } : null;
+    const target = close < 0 ? null : targetAfter(close);
+    const label = target ? text.slice(at + 1, close) : "";
+    return label ? { label, ...target } : null;
   };
   return { closingEmphasis, linkAt };
 }
