@@ -726,3 +726,54 @@ test("a streamed frame re-renders only what shows it (#528)", async () => {
   assert.match(chatView, /const sentHistory = useCallback\(\(\) => sentMessages\(entries\.current\), \[\]\);/);
   assert.doesNotMatch(chatView, /useMemo\(\(\) => sentMessages/);
 });
+
+// --- Pages: five small defects (#672) -----------------------------------------
+
+test("Microsoft 365 sign-in options outlive a failed or cancelled attempt (#672a)", async () => {
+  const { SIGN_IN_DEFAULTS, signInRequest, signInOptionsChanged } = await import("../src/desktop/renderer/connections-view.js");
+  assert.deepEqual(SIGN_IN_DEFAULTS, { tenant: "", grantedOnly: true });
+  assert.deepEqual(signInRequest("USGov", "browser", SIGN_IN_DEFAULTS), { cloud: "USGov", method: "browser", grantedOnly: true });
+  assert.deepEqual(signInRequest("Global", "device_code", { tenant: " contoso.example ", grantedOnly: false }),
+    { cloud: "Global", method: "device_code", grantedOnly: false, tenant: "contoso.example" });
+  assert.equal(signInOptionsChanged(SIGN_IN_DEFAULTS), false);
+  assert.equal(signInOptionsChanged({ tenant: "contoso.example", grantedOnly: true }), true);
+  assert.equal(signInOptionsChanged({ tenant: " ", grantedOnly: false }), true);
+  // The form unmounts while a sign-in waits, so the page holds what was chosen.
+  const source = await rendererSource("ConnectionsSettings.jsx");
+  const form = componentBody(source, "SignInForm");
+  assert.doesNotMatch(form, /useState\((?:''|true)\)/, "tenant and the toggle are not the form's own state");
+  assert.match(form, /open=\{optionsOpen\}/, "More options reopens when an option was changed");
+  assert.match(componentBody(source, "ConnectionsSettings"), /useState\(SIGN_IN_DEFAULTS\)/);
+});
+
+test("the background offer appears as soon as there is a task or bot to run (#672c)", async () => {
+  const line = componentBody(await rendererSource("ScheduleParts.jsx"), "SchedulerLine");
+  // Only the dismissal is state: whether there is something to offer is read on each render.
+  assert.doesNotMatch(line, /useState\(\(\) => offerBackground/);
+  assert.match(line, /const \[dismissed, setDismissed\] = useState\(\(\) => backgroundOfferDismissed\(\)\);/);
+  assert.match(line, /\{!dismissed && offerBackground\(background, count\) && </);
+});
+
+test("a failed search inside conversations says so instead of reading as no match (#672d)", async () => {
+  const { contentSearchNote } = await import("../src/desktop/renderer/history-view.js");
+  assert.equal(contentSearchNote("vpn", { query: "vpn", results: [], pending: 0, failed: true }), "Could not search inside conversations; showing title matches only.");
+  assert.equal(contentSearchNote("vpn", { query: "vpn", results: [], pending: 3 }), "Older conversations are still being indexed (3 left); results will fill in.");
+  assert.equal(contentSearchNote("vpn", { query: "vpn", results: [], pending: 0 }), "");
+  assert.equal(contentSearchNote("vpn client", { query: "vpn", results: [], pending: 0, failed: true }), "", "an answer for an earlier query says nothing");
+  assert.equal(contentSearchNote("vpn", null), "");
+  assert.equal(contentSearchNote("  ", { query: "  ", results: [], pending: 0, failed: true }), "");
+  assert.match(await rendererSource("HistoryPage.jsx"), /contentSearchNote\(query, content\)/);
+});
+
+test("Memory search keeps memories that hold every word typed, in any order (#672e)", async () => {
+  const { filterMemories } = await import("../src/desktop/renderer/memory-view.js");
+  const home = { name: "home-address", description: "Home address", content: "12 Rue de Lyon, Paris.", project: null, application: null };
+  const rules = { name: "rules", description: "Mail rules", content: "Server side.", project: "finance", application: "outlook" };
+  const names = (query) => filterMemories([home, rules], query).map((memory) => memory.name);
+  assert.deepEqual(names("home paris"), ["home-address"]);
+  assert.deepEqual(names("Paris HOME"), ["home-address"]);
+  assert.deepEqual(names("home tea"), []);
+  assert.deepEqual(names("outlook rules"), ["rules"], "where a memory applies is searched too");
+  assert.deepEqual(names("finance"), ["rules"]);
+  assert.deepEqual(names("  "), ["home-address", "rules"]);
+});

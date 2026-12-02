@@ -1,33 +1,37 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { SettingsGroup, SettingRow, ConfirmButton, Toggle, CopyButton, useLatest, usePoll } from './ui.jsx';
-import { CLOUD_LABELS, abilitiesNote, accountLabel, cloudLabel, connectionState, isBusy, refreshNote, storageNote, waitingText } from './connections-view.js';
+import { CLOUD_LABELS, SIGN_IN_DEFAULTS, abilitiesNote, accountLabel, cloudLabel, connectionState, isBusy, refreshNote, signInOptionsChanged, signInRequest, storageNote, waitingText } from './connections-view.js';
 
 const api = window.edith;
 const POLL_MS = 700;
 
 // The choices for a new sign-in: which cloud, and the rarely needed extras.
-function SignInForm({ view, expired, onSignIn }) {
+// options ({ tenant, grantedOnly }) are the page's: this form is not shown
+// while a sign-in waits, and a failed or cancelled attempt must find them
+// as they were left. "Only permissions already approved" is on by default:
+// asking only for what the organization already approved avoids the
+// "administrator must approve" page most work accounts show.
+function SignInForm({ view, expired, options, onOptions, onSignIn }) {
   const [cloud, setCloud] = useState(view.cloud);
-  const [tenant, setTenant] = useState('');
-  // On by default: asking only for what the organization already approved
-  // avoids the "administrator must approve" page most work accounts show.
-  const [grantedOnly, setGrantedOnly] = useState(true);
+  // Open again when the form comes back with a changed option.
+  const [optionsOpen] = useState(() => signInOptionsChanged(options));
   useEffect(() => { setCloud(view.cloud); }, [view.cloud]);
-  const start = method => onSignIn({ cloud, method, grantedOnly, ...(tenant.trim() ? { tenant: tenant.trim() } : {}) });
+  const change = (key, value) => onOptions(previous => ({ ...previous, [key]: value }));
+  const start = method => onSignIn(signInRequest(cloud, method, options));
   return <>
     <SettingRow label="Cloud" description="Where your organization's Microsoft 365 lives. A government account cannot sign in to the commercial cloud.">
       <select value={cloud} onChange={event => setCloud(event.target.value)} aria-label="Cloud">
         {view.clouds.map(name => <option key={name} value={name}>{CLOUD_LABELS[name] ?? name}</option>)}
       </select>
     </SettingRow>
-    <details className="connection-options">
+    <details className="connection-options" open={optionsOpen}>
       <summary>More options</summary>
       <SettingRow label="Tenant" description="Only for a guest account in another organization: its tenant ID or domain.">
-        <input value={tenant} onChange={event => setTenant(event.target.value)} maxLength={253} placeholder="contoso.onmicrosoft.com" aria-label="Tenant" autoComplete="off" />
+        <input value={options.tenant} onChange={event => change('tenant', event.target.value)} maxLength={253} placeholder="contoso.onmicrosoft.com" aria-label="Tenant" autoComplete="off" />
       </SettingRow>
       <Toggle label="Only permissions already approved" description="Asks only for permissions your organization has already approved, so no administrator approval is needed. Turn it off to ask for everything Wingman can use."
-        checked={grantedOnly} onChange={setGrantedOnly} />
+        checked={options.grantedOnly} onChange={value => change('grantedOnly', value)} />
     </details>
     <div className="connection-block">
       <div className="update-row">
@@ -87,6 +91,7 @@ function Connected({ view, onRefresh, onSignOut }) {
 // the connection is being kept fresh.
 export function ConnectionsSettings({ onError }) {
   const [view, setView] = useState(null);
+  const [signInOptions, setSignInOptions] = useState(SIGN_IN_DEFAULTS);
   const show = useCallback(next => setView(next.microsoft), []);
   const reportError = useLatest(onError);
   const load = useCallback(() => api.connections.status().then(show, error => reportError.current(error)), [show]);
@@ -109,7 +114,7 @@ export function ConnectionsSettings({ onError }) {
       {view.problem && <p className="settings-empty">{view.problem}</p>}
     </div>}
     {state === 'none' && view.problem && <p className="settings-empty">{view.problem}</p>}
-    {(state === 'none' || state === 'expired') && <SignInForm view={view} expired={state === 'expired'} onSignIn={options => act(api.connections.signIn(options))} />}
+    {(state === 'none' || state === 'expired') && <SignInForm view={view} expired={state === 'expired'} options={signInOptions} onOptions={setSignInOptions} onSignIn={options => act(api.connections.signIn(options))} />}
     {state === 'expired' && <div className="update-row">
       <ConfirmButton className="text-button small-button" confirmLabel="Confirm sign out" onConfirm={() => act(api.connections.signOut())}>Remove this sign-in</ConfirmButton>
     </div>}
