@@ -4,7 +4,7 @@
 #   curl.exe -fsSL https://agent.ascii.computer/install.ps1 | Out-String | iex
 # Options, as environment variables set before running it:
 #   $env:EDITH_CHANNEL = 'beta'                 stable (default) or beta
-#   $env:EDITH_INSTALL_DIR = 'D:\Apps\Wingman'  default %ProgramFiles%\Wingman, or where
+#   $env:EDITH_INSTALL_DIR = 'D:\Apps\Wingman'  default %ProgramFiles%\Wingman\app, or where
 #                                               Wingman already is in your own folder
 #                                               (%LOCALAPPDATA%\Programs\Wingman, or
 #                                               Programs\EDITH from before the rename)
@@ -19,17 +19,18 @@
 #      fails) to your temporary folder, unless it is already installed, and
 #      uses it only when its size and SHA-256 match the pin below and Windows
 #      finds its digital signature valid. It is unpacked under
-#      Program Files\EDITH\electron. It contains Node.js, which runs the next
+#      Program Files\Wingman\electron. It contains Node.js, which runs the next
 #      step;
 #   2. downloads install.mjs from this site and runs it with that runtime: it
 #      checks the release's Ed25519 signature and every file's SHA-256 before
 #      anything is installed (read it at https://agent.ascii.computer/install.mjs)
-#      in Program Files\Wingman;
+#      in Program Files\Wingman\app;
 #   3. runs the release's scripts\install-edith.ps1, as you, which test-starts
 #      the runtime and creates your Desktop and Start Menu shortcuts and the
 #      edith command (the terminal interface).
-# So no program is kept in your user folder. Windows asks for an
-# administrator once, and only steps 1 and 2 run as one.
+# So all of Wingman is in Program Files\Wingman and no program is kept in
+# your user folder. Windows asks for an administrator once, and only steps 1
+# and 2 run as one.
 # Run again where Wingman is installed, it brings that copy up to date the way
 # Settings, Updates does: the newer release is downloaded beside the installed
 # one and starts the next time Wingman does.
@@ -50,14 +51,16 @@ function Install-Edith {
     Sha256 = '8ea7670d94e57c064a9fca38a83c4c58d4de72003518f8b70fd15d3f7fcc67f5'
   }
   $channel = if ($env:EDITH_CHANNEL) { $env:EDITH_CHANNEL } else { 'stable' }
-  # Wingman and its desktop runtime go under Program Files unless this is set.
+  # Wingman and its desktop runtime go in Program Files\Wingman (app and
+  # electron) unless this is set.
+  $machineFolder = Join-Path $env:ProgramFiles 'Wingman'
   $perUser = "$env:EDITH_PER_USER" -match '^(1|true|yes)$'
   # A copy already in this user's own folder (Programs\EDITH: Wingman was
   # called EDITH before 5.5) is brought up to date where it is, not
   # installed a second time.
   $userCopy = Join-Path $env:LOCALAPPDATA 'Programs\Wingman'
   $earlier = @((Join-Path $env:LOCALAPPDATA 'Programs\EDITH'), $userCopy) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'src\main.js') } | Select-Object -First 1
-  $default = if ($earlier) { $earlier } elseif ($perUser) { $userCopy } else { Join-Path $env:ProgramFiles 'Wingman' }
+  $default = if ($earlier) { $earlier } elseif ($perUser) { $userCopy } else { Join-Path $machineFolder 'app' }
   $directory = if ($env:EDITH_INSTALL_DIR) { $env:EDITH_INSTALL_DIR } else { $default }
   # A trailing backslash would escape the closing quote Windows PowerShell puts
   # around an argument with spaces, joining it with the arguments after it.
@@ -139,7 +142,7 @@ function Install-Edith {
   # Files, which Wingman looks in first; EDITH_PER_USER: for this user.
   $archiveName = $runtimePin.Url.Substring($runtimePin.Url.LastIndexOf('/') + 1)
   $runtimeName = "win32-x64-v$($runtimePin.Version)-$($runtimePin.Sha256.Substring(0, 12))"
-  $machineRuntimes = Join-Path $env:ProgramFiles 'EDITH\electron'
+  $machineRuntimes = Join-Path $machineFolder 'electron'
   $userRuntimes = Join-Path $env:LOCALAPPDATA 'edith-electron'
   $runtimes = if ($perUser) { $userRuntimes } else { $machineRuntimes }
 
@@ -287,8 +290,8 @@ function Install-Edith {
 
   # Runs $Lines (PowerShell) as an administrator: Windows asks for one. They
   # are saved in the temporary folder, which programs running as this user
-  # can change, so the elevated PowerShell first copies them under Program
-  # Files (found through Windows, not an environment variable) and runs that
+  # can change, so the elevated PowerShell first copies them into Program
+  # Files\Wingman (found through Windows, not an environment variable) and runs that
   # copy only if it has the SHA-256 they had here. Waits, redrawing $Doing
   # and showing each new line of $Follow (what the elevated program prints,
   # which no console shows). Returns $false when nobody approved it.
@@ -298,7 +301,7 @@ function Install-Edith {
     $hash = (Get-FileHash -LiteralPath $steps -Algorithm SHA256).Hash
     # No double quotes: this is one argument of the command line.
     $command = '$ErrorActionPreference = ''Stop''; ' +
-      '$folder = Join-Path ([Environment]::GetFolderPath(''ProgramFiles'')) ''EDITH''; ' +
+      '$folder = Join-Path ([Environment]::GetFolderPath(''ProgramFiles'')) ''Wingman''; ' +
       'New-Item -ItemType Directory -Force -Path $folder | Out-Null; ' +
       '$elevatedStepsCopy = Join-Path $folder (''.elevated-'' + [guid]::NewGuid() + ''.ps1''); ' +
       "Copy-Item -LiteralPath $(ConvertTo-Literal $steps) -Destination `$elevatedStepsCopy; " +
@@ -490,7 +493,7 @@ function Install-Edith {
 
   # install.mjs (and the desktop runtime, when it waits in $pending) as an
   # administrator, through Invoke-Elevated. install.mjs is in the temporary
-  # folder too, so it is copied under Program Files and run only with the
+  # folder too, so it is copied into Program Files\Wingman and run only with the
   # SHA-256 it had here. Returns install.mjs's exit code; a refused prompt
   # ends the install.
   function Invoke-InstallerElevated([string]$Installer, [string[]]$Arguments) {
@@ -513,7 +516,7 @@ function Install-Edith {
       }
       $lines += @(
         'if (-not $reason) {',
-        "  `$installerCopy = Join-Path (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'EDITH') ('.installer-' + [guid]::NewGuid() + '.mjs')",
+        "  `$installerCopy = Join-Path (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman') ('.installer-' + [guid]::NewGuid() + '.mjs')",
         "  Copy-Item -LiteralPath $(ConvertTo-Literal $Installer) -Destination `$installerCopy",
         '  try {',
         "    if ((Get-FileHash -LiteralPath `$installerCopy -Algorithm SHA256).Hash -ne '$hash') { Set-Content -LiteralPath $(ConvertTo-Literal $files.Errors) -Value 'The installer changed before it ran, so it was not run.'; return }",

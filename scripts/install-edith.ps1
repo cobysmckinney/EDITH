@@ -22,7 +22,7 @@ src\main.js desktop (#565). The script
      %LOCALAPPDATA%\Microsoft\WindowsApps, which is on PATH.
 
 It sets Wingman up for every user of the computer: the desktop runtime goes
-under "Program Files\EDITH\electron" (where organizations that only allow
+under "Program Files\Wingman\electron" (where organizations that only allow
 programs from Program Files can run it) and the shortcuts are everyone's.
 That needs an administrator, and a Wingman folder only administrators can
 change. -PerUser sets it up for you alone, with neither.
@@ -357,7 +357,7 @@ function Get-ShortcutFolders([bool]$Everyone = $ForAllUsers) {
 # unpacked where src\desktop\launch.js looks for it, in the same layout, so
 # the desktop finds it ready.
 
-$MachineRuntimeDirectory = Join-Path $env:ProgramFiles 'EDITH\electron'
+$MachineRuntimeDirectory = Join-Path $env:ProgramFiles 'Wingman\electron'
 $RuntimeBlockedAdvice = 'If your organization limits which programs run, ask IT to allow this file by its publisher (Properties, Digital Signatures) or its hash; or run this script as an administrator without -PerUser, which puts the runtime under Program Files.'
 
 # The runtime this copy pins: src\desktop\electron-runtime.json.

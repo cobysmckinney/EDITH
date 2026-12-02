@@ -621,8 +621,8 @@ test("an update that needs an administrator waits for Install update and runs up
   const elevations = [];
   let answer = { approved: true, exitCode: 0, output: "", errors: "" };
   const { root, latest, staged, controller, settle } = controllerFor(t, {
-    platform: "win32", canChange: () => false, machineRuntime: "C:\\Program Files\\EDITH\\electron",
-    env: { EDITH_NODE: "C:\\Program Files\\EDITH\\electron\\win32-x64-v1\\electron.exe", EDITH_UPDATE_URL: "https://example.test/content/" },
+    platform: "win32", canChange: () => false, machineRuntime: "C:\\Program Files\\Wingman\\electron",
+    env: { EDITH_NODE: "C:\\Program Files\\Wingman\\electron\\win32-x64-v1\\electron.exe", EDITH_UPDATE_URL: "https://example.test/content/" },
     elevate: async (options) => { elevations.push(options); return answer; } });
   await controller.checkNow();
   await settle();
@@ -631,7 +631,7 @@ test("an update that needs an administrator waits for Install update and runs up
   assert.deepEqual(elevations, [], "and nothing asks for an administrator by itself");
   await controller.install();
   assert.equal(elevations.length, 1);
-  assert.deepEqual(elevations[0].args, [join(root, "src", "main.js"), "update", "--channel", "stable", "--runtime-dir", "C:\\Program Files\\EDITH\\electron"]);
+  assert.deepEqual(elevations[0].args, [join(root, "src", "main.js"), "update", "--channel", "stable", "--runtime-dir", "C:\\Program Files\\Wingman\\electron"]);
   assert.deepEqual(elevations[0].env, { ELECTRON_RUN_AS_NODE: "1", EDITH_UPDATE_URL: "https://example.test/content/" });
   assert.equal(controller.view().phase, "idle");
   assert.equal(controller.view().available, false);
@@ -659,7 +659,7 @@ test("an update that needs an administrator waits for Install update and runs up
 // outside Program Files is refused, not run as an administrator.
 test("Install update runs elevated only on the runtime under Program Files", async (t) => {
   const elevations = [];
-  const { controller, settle } = controllerFor(t, { platform: "win32", canChange: () => false, machineRuntime: "C:\\Program Files\\EDITH\\electron",
+  const { controller, settle } = controllerFor(t, { platform: "win32", canChange: () => false, machineRuntime: "C:\\Program Files\\Wingman\\electron",
     env: { EDITH_NODE: "C:\\Users\\me\\AppData\\Local\\edith-electron\\v1\\electron.exe" },
     elevate: async (options) => { elevations.push(options); return { approved: true, exitCode: 0 }; } });
   await controller.checkNow(); await settle();

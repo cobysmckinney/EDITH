@@ -188,10 +188,12 @@ function renameDirectoryWithRetry(source, destination) {
 // website's install.ps1 puts it there (it asks for one), as does
 // scripts/install-edith.ps1 unless -PerUser. No program is then kept in the user's
 // own folders, and organizations that only allow programs from Program Files
-// (AppLocker's default rules) can run it.
+// (AppLocker's default rules) can run it. It is beside the copy that
+// installer installs (Program Files\Wingman\app), so all of Wingman is in
+// one folder.
 export function machineRuntimeDirectory(env = process.env) {
   const programFiles = env.ProgramFiles?.trim();
-  return programFiles ? join(programFiles, 'EDITH', 'electron') : null;
+  return programFiles ? join(programFiles, 'Wingman', 'electron') : null;
 }
 
 function runtimeFolder(directory, manifest) {

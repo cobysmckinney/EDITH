@@ -17,10 +17,10 @@ test("PowerShell strings and Windows arguments are quoted so a path cannot end t
 });
 
 test("the elevated steps run the program with its environment and report its exit code", () => {
-  const steps = elevatedSteps({ program: "C:\\Program Files\\EDITH\\electron\\x\\electron.exe", args: ["C:\\Program Files\\Wingman\\src\\main.js", "update", "--channel", "stable"],
+  const steps = elevatedSteps({ program: "C:\\Program Files\\Wingman\\electron\\x\\electron.exe", args: ["C:\\Program Files\\Wingman\\app\\src\\main.js", "update", "--channel", "stable"],
     env: { ELECTRON_RUN_AS_NODE: "1" }, output: "C:\\T\\o.txt", errors: "C:\\T\\e.txt", result: "C:\\T\\r.txt" });
   assert.match(steps, /^\$ErrorActionPreference = 'Stop'\r\n\$env:ELECTRON_RUN_AS_NODE = '1'\r\n/);
-  assert.ok(steps.includes(`-ArgumentList '"C:\\Program Files\\Wingman\\src\\main.js" "update" "--channel" "stable"'`), steps);
+  assert.ok(steps.includes(`-ArgumentList '"C:\\Program Files\\Wingman\\app\\src\\main.js" "update" "--channel" "stable"'`), steps);
   assert.match(steps, /-RedirectStandardOutput 'C:\\T\\o\.txt' -RedirectStandardError 'C:\\T\\e\.txt'/);
   assert.match(steps, /Set-Content -LiteralPath 'C:\\T\\r\.txt' -Encoding ASCII -Value \$process\.ExitCode$/);
   assert.throws(() => elevatedSteps({ program: "x", env: { "A;B": "1" }, output: "o", errors: "e", result: "r" }), /Not an environment variable name/);
@@ -29,7 +29,7 @@ test("the elevated steps run the program with its environment and report its exi
 test("the administrator runs only a copy under Program Files that has the SHA-256 written here", () => {
   const command = elevatedCommand("C:\\Users\\o'neil\\AppData\\Local\\Temp\\w\\steps.ps1", "ab".repeat(32));
   assert.doesNotMatch(command, /"/, "one argument of the command line");
-  assert.match(command, /GetFolderPath\('ProgramFiles'\)/);
+  assert.match(command, /\$folder = Join-Path \(\[Environment\]::GetFolderPath\('ProgramFiles'\)\) 'Wingman'; /, "Wingman's own folder, found through Windows");
   assert.match(command, /Copy-Item -LiteralPath 'C:\\Users\\o''neil\\AppData\\Local\\Temp\\w\\steps\.ps1' -Destination \$elevatedStepsCopy/);
   assert.match(command, new RegExp(`Hash -ne '${"AB".repeat(32)}'\\) \\{ exit 87 \\}; Get-Content -LiteralPath \\$elevatedStepsCopy -Raw \\| Invoke-Expression`));
   const request = requestScript("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", command);
@@ -85,10 +85,10 @@ test("update takes a channel, a runtime folder and releases to keep, and says wh
   assert.throws(() => parseUpdateArguments(["--force"]), /Unknown option/);
   const calls = [], lines = [];
   const install = async (options) => { calls.push(options); return { status: "updated", version: "6.3.0", from: "6.2.0", channel: "stable" }; };
-  assert.equal(await runUpdate(["--runtime-dir", "/pf/EDITH/electron", "--keep", "abcdef1234"], { root: "/pf/Wingman", write: (line) => lines.push(line), install, platform: "linux" }), 0);
+  assert.equal(await runUpdate(["--runtime-dir", "/pf/Wingman/electron", "--keep", "abcdef1234"], { root: "/pf/Wingman", write: (line) => lines.push(line), install, platform: "linux" }), 0);
   assert.equal(calls[0].directory, "/pf/Wingman");
   assert.equal(calls[0].installed, true);
-  assert.equal(calls[0].runtimeDirectory, resolve("/pf/EDITH/electron"), "made absolute");
+  assert.equal(calls[0].runtimeDirectory, resolve("/pf/Wingman/electron"), "made absolute");
   assert.deepEqual(calls[0].keep, ["abcdef1234"]);
   assert.deepEqual(lines, ["Updated Wingman 6.2.0 to 6.3.0  stable channel"]);
   const current = async () => ({ status: "up-to-date", version: "6.2.0", channel: "beta" });

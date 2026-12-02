@@ -120,17 +120,18 @@ the release file names. Everything people read says Wingman.
   inside the pinned, signed desktop runtime and needs no Node.js (#565):
   scripts/install-edith.ps1 (also checks the runtime starts; for every user
   unless -PerUser, so it needs an administrator and puts the runtime under
-  Program Files\EDITH\electron) creates
+  Program Files\Wingman\electron) creates
   shortcuts that run `electron.exe src\main.js desktop` (the launcher then
   runs in Electron's main process, src/desktop/electron-launcher.js) and the
   `edith` command, which runs it with ELECTRON_RUN_AS_NODE=1; site/public/
   install.ps1 verifies that runtime in PowerShell (its pin must match
   src/desktop/electron-runtime.json; a test checks) before any JavaScript
   runs. It downloads the runtime to the temporary folder, unpacks it under
-  Program Files\EDITH\electron and installs Wingman in Program
-  Files\Wingman, so no program is kept in the user's own folders: only those
+  Program Files\Wingman\electron and installs Wingman beside it in Program
+  Files\Wingman\app, so all of Wingman is in Program Files\Wingman and no
+  program is kept in the user's own folders: only those
   steps run elevated (one prompt), and what they run must stand on its own
-  and be checked by hash after it is copied under Program Files
+  and be checked by hash after it is copied into Program Files\Wingman
   (EDITH_PER_USER=1 keeps both per user, with no administrator). Updates
   there run `src/main.js update` elevated (src/update/elevate.js) from
   Settings, Updates; never elevate code from a folder the user can change.

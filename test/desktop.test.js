@@ -249,9 +249,11 @@ test('the launcher prefers a runtime an administrator unpacked under Program Fil
   const { env, options } = runtimeFixture(t);
   const perUser = await resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') });
   assert.equal(await resolveElectronExecutable(options), perUser, 'without a machine copy, the per-user runtime is used');
-  const machine = await resolveElectronExecutable({ ...options, cacheDirectory: join(env.ProgramFiles, 'EDITH', 'electron') });
+  const machine = await resolveElectronExecutable({ ...options, cacheDirectory: join(env.ProgramFiles, 'Wingman', 'electron') });
   assert.equal(await resolveElectronExecutable(options), machine);
-  assert.equal(machineRuntimeDirectory(env), join(env.ProgramFiles, 'EDITH', 'electron'));
+  assert.equal(machineRuntimeDirectory(env), join(env.ProgramFiles, 'Wingman', 'electron'));
+  // scripts/install-edith.ps1 unpacks it in the same folder.
+  assert.match(readFileSync(new URL('../scripts/install-edith.ps1', import.meta.url), 'utf8'), /\$MachineRuntimeDirectory = Join-Path \$env:ProgramFiles 'Wingman\\electron'/);
   assert.equal(await resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') }), perUser,
     'an explicit runtime folder is the only one used');
   // A machine copy whose electron.exe no longer matches its recorded hash is skipped.

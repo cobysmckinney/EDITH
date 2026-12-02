@@ -22,7 +22,7 @@ On the first `npm start desktop` (or `scripts/install-edith.ps1`), Wingman:
 2. checks its exact size and SHA-256 against the manifest. A mismatch stops
    the launch; a bad download is deleted;
 3. unpacks it with Windows' `tar.exe` (Expand-Archive if tar is unavailable or
-   fails) into `Program Files\EDITH\electron` when `install-edith.ps1` does it (the
+   fails) into `Program Files\Wingman\electron` when `install-edith.ps1` does it (the
    website's `install.ps1` unpacks it there itself), or into
    `%LOCALAPPDATA%\edith-electron` on a first launch without setup or with
    `install-edith.ps1 -PerUser`, and records the SHA-256 of
