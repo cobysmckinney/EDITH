@@ -557,7 +557,9 @@ function wordProblem(source, expanded) {
 // of the words (the caller refuses writing ones). Returns { segments,
 // expanded, redirects } (the names of the variables expanded, the files
 // output goes to), or { problem } for what the check does not follow; the
-// first such problem in the text is the one reported.
+// first such problem in the text is the one reported. A segment is the
+// words of one command; its `expansion` is the first of them, as written,
+// that has a $ expansion in it.
 function readBashCommands(text) {
   const commands = scanCommands(text, "bash");
   const expanded = new Set();
@@ -567,12 +569,18 @@ function readBashCommands(text) {
   for (const command of commands) {
     redirects.push(...command.redirects);
     if (command.inputs) problems.push({ at: command.tokens[0]?.start ?? 0, problem: "a here-document" });
-    for (const { start, end } of [...command.tokens, ...command.redirectSpans]) {
-      const problem = wordProblem(text.slice(start, end), expanded);
-      if (problem) problems.push({ at: start, problem });
+    const isWord = (token) => !token.source && !token.descriptor;
+    let expansion;
+    for (const token of [...command.tokens, ...command.redirectSpans]) {
+      const source = text.slice(token.start, token.end);
+      const names = new Set();
+      const problem = wordProblem(source, names);
+      if (problem) problems.push({ at: token.start, problem });
+      for (const name of names) expanded.add(name);
+      if (names.size && command.tokens.includes(token) && isWord(token)) expansion ??= source;
     }
-    const words = command.tokens.filter((token) => !token.source && !token.descriptor).map((token) => token.value);
-    if (words.length) segments.push(words);
+    const words = command.tokens.filter(isWord).map((token) => token.value);
+    if (words.length) segments.push(Object.assign(words, { expansion }));
   }
   if (problems.length) return { problem: problems.reduce((first, entry) => (entry.at < first.at ? entry : first)).problem };
   if (commands.incomplete) return { problem: "an unclosed quote" };
@@ -728,6 +736,61 @@ function dateProblem(args) {
   return null;
 }
 
+// Programs of BASH_READ_ONLY that have a writing or code-running mode, and
+// what is wrong with a use of one (args are the words after its name), or
+// null. A program that is not here only reports whatever it is given.
+const BASH_ARGUMENT_CHECKS = {
+  // env with arguments runs another program; alone it only lists variables.
+  env: (args) => (args.length ? "env running a command" : null),
+  // -o writes its output, -T and --compress-program write temporary files
+  // and run a program on them.
+  sort: (args) => (args.some((word) => /^-[a-zA-Z]*[oT]/.test(word) || longOption(word, ["output", "compress-program", "temporary-directory"]))
+    ? "sort writing a file or running a program" : null),
+  sed: sedProblem,
+  awk: awkProblem,
+  // "hostname NAME" renames the computer; "uniq IN OUT" writes OUT.
+  hostname: (args) => (args.some((word) => !HOSTNAME_READ_FLAG.test(word)) ? "hostname changes" : null),
+  uniq: (args) => (args.filter((word) => !word.startsWith("-")).length > 1 ? "uniq writing a file" : null),
+  ss: (args) => (args.some((word) => /^-[a-zA-Z]*[KD]/.test(word) || longOption(word, ["kill", "diag"])) ? "ss --kill" : null),
+  dmesg: (args) => (args.some((word) => /^-[a-zA-Z]*[cCnDE]/.test(word) || longOption(word, ["clear", "read-clear", "console-level", "console-off", "console-on"]))
+    ? "dmesg changes" : null),
+  find: (args) => (/(^|\s)-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/.test(args.join(" ")) ? "find with actions" : null),
+  systemctl: systemctlProblem,
+  journalctl: (args) => (args.some((word) => longOption(word, ["vacuum-size", "vacuum-time", "vacuum-files", "rotate", "flush", "sync",
+    "relinquish-var", "smart-relinquish-var", "update-catalog", "setup-keys", "cursor-file"])) ? "journalctl maintenance" : null),
+  date: dateProblem,
+  // -v and -R evaluate an array subscript, which can run a command.
+  test: (args) => (args.some((word) => word === "-v" || word === "-R") ? "test -v" : null),
+  // -C compiles a magic file, writing it.
+  file: (args) => (args.some((word) => /^-[a-zA-Z]*C/.test(word) || longOption(word, ["compile"])) ? "file --compile" : null),
+  hostnamectl: (args) => (/^(status)?$/.test(args.join(" ").trim()) ? null : "hostnamectl changes"),
+  // The subcommand must be one of these, or absent: an optional group
+  // followed by \b matched "set-time" too.
+  timedatectl: (args) => (/^(status|show|list-timezones|timesync-status|show-timesync)?(\s|$)/.test(args.join(" ").trim()) ? null : "timedatectl changes"),
+  // Package tools: only their query and verify modes. rpm's macros run
+  // shell commands (%(…), %{lua:…}) and --pipe runs one on the output.
+  rpm: (args) => (!/^(-[a-zA-Z]*[qV][a-zA-Z]*|--(query|verify|version))(\s|$)/.test(args.join(" ").trim())
+    || args.some((word) => /%\(|lua:/.test(word) || /^-[a-zA-Z]*[DE]/.test(word)
+      || longOption(word, ["define", "eval", "pipe", "macros", "rcfile", "load", "setperms", "setugids", "setcaps", "restore"])) ? "rpm changes" : null),
+  dpkg: (args) => (/^(-[lLsSpC]|--(list|listfiles|status|search|print-avail|audit|get-selections|print-architecture|version))(\s|$)/.test(args.join(" ").trim())
+    ? null : "dpkg changes"),
+  // Only an object's show, list and get ("ip netns exec" runs a program,
+  // -batch reads commands from a file, and iproute2 accepts prefixes).
+  ip: (args) => (ipCommandProblem(args) ? "ip changes" : null),
+};
+
+// What is wrong with the arguments of one command, or null. The checks read
+// the words as they are written, and bash gives the program what they expand
+// to: an unset variable leaves nothing ("find . $u-delete" is find -delete,
+// "sed $u '1e id'" makes the second word the script), $IFS splits a word in
+// two and a line break from it ends a sed comment. So a program whose
+// arguments decide takes no $ expansion in them at all.
+function bashArgumentProblem(program, words) {
+  if (!Object.hasOwn(BASH_ARGUMENT_CHECKS, program)) return null;
+  if (words.expansion !== undefined) return `${program} ${words.expansion.slice(0, 40)} (an expansion in an argument; write the value out)`;
+  return BASH_ARGUMENT_CHECKS[program](words.slice(1));
+}
+
 // A conservative read-only check for bash commands: every simple command
 // starts with a known read-only program, no redirection to files, no
 // writing modes of programs that have one, and no expansion that can run
@@ -753,43 +816,9 @@ export function bashReadOnlyProblem(command, suffix = "The command must be read-
     if (!words.length) continue;
     if (words[0].includes("/") && !BASH_SYSTEM_PROGRAM.test(words[0])) { blocked.push(`${words[0]} (a program outside the system folders)`); continue; }
     const program = words[0].replace(/^.*\//, "");
-    const args = words.slice(1);
-    const rest = args.join(" ");
     if (!BASH_READ_ONLY.has(program)) { blocked.push(program); continue; }
-    // env with arguments runs another program; alone it only lists variables.
-    if (program === "env" && args.length) blocked.push("env running a command");
-    // -o writes its output, -T and --compress-program write temporary files
-    // and run a program on them.
-    if (program === "sort" && args.some((word) => /^-[a-zA-Z]*[oT]/.test(word) || longOption(word, ["output", "compress-program", "temporary-directory"]))) blocked.push("sort writing a file or running a program");
-    if (program === "sed") { const problem = sedProblem(args); if (problem) blocked.push(problem); }
-    if (program === "awk") { const problem = awkProblem(args); if (problem) blocked.push(problem); }
-    // "hostname NAME" renames the computer; "uniq IN OUT" writes OUT.
-    if (program === "hostname" && args.some((word) => !HOSTNAME_READ_FLAG.test(word))) blocked.push("hostname changes");
-    if (program === "uniq" && args.filter((word) => !word.startsWith("-")).length > 1) blocked.push("uniq writing a file");
-    if (program === "ss" && args.some((word) => /^-[a-zA-Z]*[KD]/.test(word) || longOption(word, ["kill", "diag"]))) blocked.push("ss --kill");
-    if (program === "dmesg" && args.some((word) => /^-[a-zA-Z]*[cCnDE]/.test(word) || longOption(word, ["clear", "read-clear", "console-level", "console-off", "console-on"]))) blocked.push("dmesg changes");
-    if (program === "find" && /(^|\s)-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/.test(rest)) blocked.push("find with actions");
-    if (program === "systemctl") { const problem = systemctlProblem(args); if (problem) blocked.push(problem); }
-    if (program === "journalctl" && args.some((word) => longOption(word, ["vacuum-size", "vacuum-time", "vacuum-files", "rotate", "flush", "sync",
-      "relinquish-var", "smart-relinquish-var", "update-catalog", "setup-keys", "cursor-file"]))) blocked.push("journalctl maintenance");
-    if (program === "date") { const problem = dateProblem(args); if (problem) blocked.push(problem); }
-    // -v and -R evaluate an array subscript, which can run a command.
-    if (program === "test" && args.some((word) => word === "-v" || word === "-R")) blocked.push("test -v");
-    // -C compiles a magic file, writing it.
-    if (program === "file" && args.some((word) => /^-[a-zA-Z]*C/.test(word) || longOption(word, ["compile"]))) blocked.push("file --compile");
-    if (program === "hostnamectl" && !/^(status)?$/.test(rest.trim())) blocked.push("hostnamectl changes");
-    // The subcommand must be one of these, or absent: an optional group
-    // followed by \b matched "set-time" too.
-    if (program === "timedatectl" && !/^(status|show|list-timezones|timesync-status|show-timesync)?(\s|$)/.test(rest.trim())) blocked.push("timedatectl changes");
-    // Package tools: only their query and verify modes. rpm's macros run
-    // shell commands (%(…), %{lua:…}) and --pipe runs one on the output.
-    if (program === "rpm" && (!/^(-[a-zA-Z]*[qV][a-zA-Z]*|--(query|verify|version))(\s|$)/.test(rest.trim())
-      || args.some((word) => /%\(|lua:/.test(word) || /^-[a-zA-Z]*[DE]/.test(word)
-        || longOption(word, ["define", "eval", "pipe", "macros", "rcfile", "load", "setperms", "setugids", "setcaps", "restore"])))) blocked.push("rpm changes");
-    if (program === "dpkg" && !/^(-[lLsSpC]|--(list|listfiles|status|search|print-avail|audit|get-selections|print-architecture|version))(\s|$)/.test(rest.trim())) blocked.push("dpkg changes");
-    // Only an object's show, list and get ("ip netns exec" runs a program,
-    // -batch reads commands from a file, and iproute2 accepts prefixes).
-    if (program === "ip" && ipCommandProblem(args)) blocked.push("ip changes");
+    const problem = bashArgumentProblem(program, words);
+    if (problem) blocked.push(problem);
   }
   // A variable the command sets itself, or $_ (the last argument of the
   // command before), carries text the checks above never saw as written.

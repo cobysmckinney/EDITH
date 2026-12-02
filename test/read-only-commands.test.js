@@ -342,3 +342,29 @@ test("the read-only gate for remote bash reads words with the classifier's scann
   assert.match(bashReadOnlyProblem("cat <<<x"), /a here-document/);
   assert.match(bashReadOnlyProblem("ls {a,b}"), /brace expansion/);
 });
+
+test("the read-only gate for remote bash takes no $ expansion in the arguments of a program it checks (#627)", () => {
+  for (const refused of [
+    // An unset variable expands to nothing and leaves the bare option.
+    "find /var/www $u-delete", 'find /var/www "$u"-delete', "find /var/www ${u}-delete", "find /var/www $@-delete", "find /var/www ${IFS}-delete",
+    "sort $u-o /etc/motd /etc/hostname", "dmesg $u-C", "journalctl $u--rotate", "journalctl $u--vacuum-time=1s", "ss $u-K dst 10.0.0.1",
+    "awk $u-e 'BEGIN{system(\"touch /tmp/x\")}'", "find . -name x $u-exec rm '{}' +",
+    // ... or completes one, or a function's name.
+    "sort --outp$u=/tmp/x f", "rpm -q $u--setperms pkg", "file $u-C -m x", "test $u-v 'a[x]'", 'awk "BEGIN{sys${u}tem(\\"id\\")}"',
+    // $IFS splits one word into several.
+    "find . -name${IFS}x${IFS}-delete",
+    // A word that vanishes makes the next one the script or the verb.
+    "sed $x '1e id' /etc/hostname", "sed -n $x '1e id' /etc/hostname", "awk $x 'BEGIN{system(\"id\")}'", "systemctl $x --property status isolate rescue.target",
+    // Inside a sed script: delimiters that vanish, and a line break that ends a comment.
+    'sed "s$u/a/b/e$u$g" f', 'sed "p#$IFS e id" f', 'sed -n "$p" f', 'sed -n "$!p" f',
+    // A value the check cannot see is not read as harmless either.
+    'find "$HOME" -name x', "sort $HOME/names.txt", "env $u", "date -d $when", "uniq $a", "ip $x addr",
+  ]) assert.match(bashReadOnlyProblem(refused) ?? "accepted", /^Refused/, refused);
+  assert.match(bashReadOnlyProblem("find /var/www $u-delete"), /find \$u-delete \(an expansion in an argument; write the value out\)/);
+  for (const allowed of [
+    // Programs that only report, whatever they are given.
+    "echo $HOME", "ls $HOME/logs", 'cat "$HOME/.profile"', "ls -l $u-x", "grep $USER /etc/passwd", "du -sh $HOME | sort -h", "ps -u $USER", "cat < $HOME/x | sort",
+    // Not an expansion: single quotes, an escaped $, and a $ no name follows.
+    "awk '{print $1}' /etc/passwd", "sed -n '$p' f", "sed -n '$!p' f", 'sed -n "\\$p" f', 'sed "s/x$/y/" f', "find . -name 'a$b'", "find ~ -name '*.log'",
+  ]) assert.equal(bashReadOnlyProblem(allowed), null, allowed);
+});
