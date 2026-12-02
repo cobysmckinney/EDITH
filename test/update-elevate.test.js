@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { DECLINED, elevatedCommand, elevatedSteps, lastLine, powerShellLiteral, requestScript, runElevated, windowsArgument } from "../src/update/elevate.js";
 import { parseUpdateArguments, runUpdate, UP_TO_DATE } from "../src/update/update-cli.js";
 
@@ -87,7 +88,7 @@ test("update takes a channel, a runtime folder and releases to keep, and says wh
   assert.equal(await runUpdate(["--runtime-dir", "/pf/EDITH/electron", "--keep", "abcdef1234"], { root: "/pf/Wingman", write: (line) => lines.push(line), install, platform: "linux" }), 0);
   assert.equal(calls[0].directory, "/pf/Wingman");
   assert.equal(calls[0].installed, true);
-  assert.equal(calls[0].runtimeDirectory, "/pf/EDITH/electron");
+  assert.equal(calls[0].runtimeDirectory, resolve("/pf/EDITH/electron"), "made absolute");
   assert.deepEqual(calls[0].keep, ["abcdef1234"]);
   assert.deepEqual(lines, ["Updated Wingman 6.2.0 to 6.3.0  stable channel"]);
   const current = async () => ({ status: "up-to-date", version: "6.2.0", channel: "beta" });
