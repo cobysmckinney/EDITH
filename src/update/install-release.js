@@ -87,6 +87,11 @@ function reportStaged(report, manifest, modules, platformKey) {
   if (modules) report.done("Dependencies", MODULES_SAID[modules]?.(platformKey) ?? modules);
 }
 
+// The first of the release's files that folder does not hold, or null.
+function missingReleaseFile(folder, manifest) {
+  return manifest.files.find((file) => !existsSync(join(folder, ...file.path.split("/"))))?.path ?? null;
+}
+
 // A new copy at target: the release's files, its node_modules (not shared:
 // the install folder's own), release.json and versions/active.json, put in
 // place in one step. Nothing is left behind when anything fails.
@@ -101,6 +106,9 @@ async function installNew(target, channel, common) {
     await writeReleaseFiles(latest, staging, common);
     const fingerprint = lockFingerprint(join(staging, "package-lock.json"));
     const modules = fingerprint ? await addModules(latest, fingerprint, staging, common) : "none";
+    // Adding the dependencies must not have cost the release a file (#630).
+    const missing = missingReleaseFile(staging, latest);
+    if (missing) throw new Error(`The release lost ${missing} while its dependencies were added, so nothing was installed. Try again.`);
     reportStaged(report, latest, modules, platformKey);
     writeReleaseStamp(staging, latest);
     // The updater and the launcher follow the chosen channel.

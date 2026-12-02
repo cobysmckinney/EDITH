@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,7 +10,7 @@ import { downloadBuffer } from "../src/update/transport.js";
 import { generateReleaseKeyPair, signRelease, verifyRelease } from "../src/update/signing.js";
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
 import { currentRelease, isNewer, parseChannelManifest, safeReleasePath, sameCommit } from "../src/update/release.js";
-import { activateVersion, channelManifest, checkChannel, downloadRelease, installBlocker, lockFingerprint, pruneVersions, removeTree, selectChannel, stageVersion } from "../src/update/updater.js";
+import { activateVersion, channelManifest, checkChannel, downloadRelease, extractZip, installBlocker, lockFingerprint, pruneVersions, removeTree, selectChannel, stageVersion } from "../src/update/updater.js";
 import { activeVersionEntry, channelCommit, installRoot, lockStaging, readActive, registerRunningVersion, registerThisRelease, releaseCommitOf, runningCommits, versionPath, writeActive } from "../src/update/versions.js";
 import { createUpdateController } from "../src/desktop/updates.js";
 import { zipFiles } from "../scripts/zip.js";
@@ -268,6 +268,28 @@ test("staging downloads only changed files, reuses dependencies and prepares the
   await assert.rejects(stageVersion(parseChannelManifest(tampered.bytes, "stable"), options), /did not match its signed checksum/);
   assert.equal(existsSync(versionPath(root, "bad0bad01234")), false);
   assert.equal(existsSync(join(root, "versions", ".staging-bad0bad01234")), false);
+});
+
+// #630: the dependencies archive is unpacked into the folder that already
+// holds the checked release. Windows' programs stand in as `run`.
+test("when tar.exe fails, the fallback unpack keeps what the folder already held", (t) => {
+  const staging = mkdtempSync(join(tmpdir(), "edith-update-unpack-"));
+  t.after(() => rmSync(staging, { recursive: true, force: true }));
+  mkdirSync(join(staging, "src"));
+  writeFileSync(join(staging, "src", "main.js"), "// Wingman");
+  const windows = { env: { SystemRoot: String.raw`C:\Windows` }, platform: "win32", exists: () => true };
+  const failingTar = (leaves) => (command, args) => {
+    if (!command.endsWith("tar.exe")) return { status: 0 };
+    writeFileSync(join(args.at(-1), leaves), "half");
+    return { status: 1, stderr: "tar.exe: Can't unlink already-existing object" };
+  };
+  assert.equal(extractZip("modules.zip", staging, { ...windows, run: failingTar("half-unpacked") }), "Expand-Archive");
+  assert.equal(readFileSync(join(staging, "src", "main.js"), "utf8"), "// Wingman");
+
+  // A folder that was empty is still cleared of what tar.exe left.
+  const empty = join(staging, "empty");
+  assert.equal(extractZip("source.zip", empty, { ...windows, run: failingTar("half-unpacked") }), "Expand-Archive");
+  assert.deepEqual(readdirSync(empty), []);
 });
 
 test("one failed download stops the others, and staging fails with its error once they have ended", async (t) => {

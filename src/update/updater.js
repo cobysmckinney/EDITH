@@ -95,9 +95,13 @@ export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(
 }
 
 // Unpacks a zip with Windows' own tar.exe (much faster than Expand-Archive),
-// falling back to Expand-Archive; unzip elsewhere.
+// falling back to Expand-Archive; unzip elsewhere. What a failed tar.exe left
+// is cleared before the fallback only from a folder that was empty: files
+// already there (the release, when its dependencies are unpacked beside it)
+// are not this function's to remove, and Expand-Archive overwrites (#630).
 export function extractZip(archive, destination, { run = spawnSync, env = process.env, platform = process.platform, exists = existsSync } = {}) {
   mkdirSync(destination, { recursive: true });
+  const wasEmpty = readdirSync(destination).length === 0;
   const options = { encoding: "utf8", windowsHide: true, timeout: 600_000, maxBuffer: 4_000_000 };
   const failure = (result) => (result.error?.message || result.stderr || `exit ${result.status}`).trim();
   if (platform !== "win32") {
@@ -111,8 +115,10 @@ export function extractZip(archive, destination, { run = spawnSync, env = proces
     const result = run(tar, ["-xf", archive, "-C", destination], options);
     if (!result.error && result.status === 0) return "tar";
     tarFailure = `tar.exe: ${failure(result)}`;
-    rmSync(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    mkdirSync(destination, { recursive: true });
+    if (wasEmpty) {
+      rmSync(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      mkdirSync(destination, { recursive: true });
+    }
   }
   const result = run(windowsPowerShell(env), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
     "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:EDITH_ZIP -DestinationPath $env:EDITH_DEST -Force"],
