@@ -4,7 +4,7 @@
 // names.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync, truncateSync } from "node:fs";
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync, truncateSync, chmodSync, statSync, lstatSync, symlinkSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
@@ -391,6 +391,56 @@ test("the guidance editor loads and saves the file of the chat's folder", () => 
   });
   assert.equal(readFileSync(guidance, "utf8"), "chosen guidance, revised\n");
   assert.equal(existsSync(join(workspace, "AGENTS.md")), false, "the start directory's file was not created");
+});
+
+// AGENTS.md is a project file: saving it is not a save of one of Wingman's
+// own private files in ~/.edith.
+test("saving guidance keeps the file's mode instead of making it owner-only (#649)", (t) => {
+  if (windows) { t.skip("POSIX file modes"); return; }
+  const chosen = folder("chosen");
+  const guidance = join(chosen, "AGENTS.md");
+  writeFileSync(guidance, "shared rules\n");
+  chmodSync(guidance, 0o664);
+  saveGuidance("shared rules, revised\n", "shared rules\n", guidance);
+  assert.equal(readFileSync(guidance, "utf8"), "shared rules, revised\n");
+  assert.equal(statSync(guidance).mode & 0o777, 0o664);
+  // A new one is an ordinary file, as an editor would create it.
+  const created = join(folder("new"), "AGENTS.md");
+  saveGuidance("new rules\n", "", created);
+  assert.equal(statSync(created).mode & 0o777, 0o666 & ~process.umask());
+  assert.deepEqual(readdirSync(chosen), ["AGENTS.md"], "no temporary file is left");
+});
+
+test("saving guidance through a link changes the file it leads to and keeps the link (#649)", (t) => {
+  const chosen = folder("chosen");
+  const shared = join(chosen, "CLAUDE.md");
+  const guidance = join(chosen, "AGENTS.md");
+  writeFileSync(shared, "shared rules\n");
+  try { symlinkSync("CLAUDE.md", guidance); } catch (err) { t.skip(`symbolic links unavailable: ${err.code}`); return; }
+  saveGuidance("shared rules, revised\n", "shared rules\n", guidance);
+  assert.equal(lstatSync(guidance).isSymbolicLink(), true);
+  assert.equal(readFileSync(shared, "utf8"), "shared rules, revised\n");
+  assert.equal(readWorkspaceGuidance(guidance), "shared rules, revised\n");
+
+  // A link to nothing is reported, not replaced with a file.
+  const dangling = join(folder("dangling"), "AGENTS.md");
+  symlinkSync("missing.md", dangling);
+  assert.throws(() => saveGuidance("rules\n", "", dangling), /link to a file that does not exist/);
+  assert.equal(lstatSync(dangling).isSymbolicLink(), true);
+});
+
+test("saving guidance never replaces a file that appeared meanwhile or one with a second name (#649)", (t) => {
+  const chosen = folder("chosen");
+  const guidance = join(chosen, "AGENTS.md");
+  // The editor opened with no file; one was created before the save.
+  const restore = mockFs(t, "linkSync", () => { throw Object.assign(new Error("EEXIST: file already exists"), { code: "EEXIST" }); });
+  try { assert.throws(() => saveGuidance("mine\n", "", guidance), /changed on disk/); } finally { restore(); }
+  assert.deepEqual(readdirSync(chosen), []);
+
+  writeFileSync(guidance, "rules\n");
+  try { linkSync(guidance, join(chosen, "alias.md")); } catch (err) { t.skip(`hard links unavailable: ${err.code}`); return; }
+  assert.throws(() => saveGuidance("revised\n", "rules\n", guidance), /several hard links/);
+  assert.equal(readFileSync(join(chosen, "alias.md"), "utf8"), "rules\n");
 });
 
 // --- Attachment names ------------------------------------------------------------

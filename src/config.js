@@ -1,6 +1,6 @@
 import { runtimeKind } from "./model-runtimes/common.js";
 import {
-  readFileSync, existsSync, mkdirSync, statSync, realpathSync,
+  readFileSync, existsSync, mkdirSync, statSync, lstatSync, realpathSync,
 } from "node:fs";
 import { join, dirname, relative, resolve as _resolve } from "node:path";
 import {
@@ -10,7 +10,9 @@ import {
 } from "./constants.js";
 import { readSettings, readSetting, isOpenAiEndpoint } from "./settings-registry.js";
 import { agentsPathChain, workspaceAgentsPath } from "./paths.js";
-import { replaceStoreFile } from "./store-file.js";
+import { replaceStoreFile, retryWhileBusy } from "./store-file.js";
+import { atomicWriteFile } from "./file-writes.js";
+import { replaceableFile } from "./file-destination.js";
 import { workspaceDirectory } from "./workspace.js";
 
 export function ensureExtensionDirs() {
@@ -351,9 +353,41 @@ export function readAgentsContext(startDirectory = workspaceDirectory()) {
   return { sections, text, warnings, files };
 }
 
+// AGENTS.md is the project's file, usually checked in and readable by
+// others, and often a link to a shared file; it is not one of Wingman's
+// private files in ~/.edith. An existing one is checked like any file a tool
+// replaces (src/file-destination.js): nothing protects it from its own editor.
+const AGENTS_DESTINATION = {
+  protectionOf: () => "", isKind: () => true, extension: ".md",
+  refuse: (reason) => { throw new Error(`AGENTS.md was not saved. ${reason}`); },
+};
+
+// The file a save replaces (the one a link leads to) with what the writer
+// needs to keep its mode and owner, or null when there is no file yet.
+function existingAgentsFile(filePath) {
+  try { return replaceableFile(filePath, AGENTS_DESTINATION); }
+  catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    if (lstatSync(filePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(`${filePath} is a link to a file that does not exist. Create that file or remove the link, then save again.`);
+    }
+    return null;
+  }
+}
+
+// Saved with the writer for the user's files (src/file-writes.js): through a
+// link, keeping the file's mode and owner; a new file gets an ordinary mode
+// and is never written over one that appeared meanwhile.
 export function writeAgentsFile(filePath, text) {
   const normalized = normalizeGuidance(text);
-  replaceFile(filePath, normalized);
+  const existing = existingAgentsFile(filePath);
+  if (!existing) mkdirSync(dirname(filePath), { recursive: true });
+  try {
+    retryWhileBusy(() => atomicWriteFile(existing?.writePath ?? filePath, normalized, existing?.previous ?? null));
+  } catch (error) {
+    if (error.code === "EEXIST") throw new Error("AGENTS.md changed on disk. Reopen Settings before saving.");
+    throw error;
+  }
   return normalized;
 }
 
