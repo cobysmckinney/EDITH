@@ -23,6 +23,9 @@ export function createChat(id) {
   return {
     id, seq: 0, hydrated: false, queue: [],
     entries: [], groups: [], turns: {}, currentTurn: null,
+    // Messages outside the runs that arrived while a step of the running
+    // reply was still running: they join `entries` when it ends (addOutsideRun).
+    held: [],
     phase: 'Starting', phaseSince: 0, busy: false,
     prompt: null, plan: [], sessionUsage: '', commands: [], meta: null, model: '',
     activity: [], reasoning: false,
@@ -77,8 +80,35 @@ function addActivity(chat, entry) {
   return { ...chat, activity: appendCapped(chat.activity, entry, ACTIVITY_LIMIT) };
 }
 
+const stepRunning = (chat) => Boolean(chat.currentTurn) &&
+  chat.entries.some((entry) => entry.role === 'STEP' && entry.status === 'running' && entry.turnId === chat.currentTurn);
+
+// A message outside the runs (a notice, an error, the user's own). One that
+// arrives between the steps of a run splits its reply in two there. While a
+// step is still running it waits instead (chat.held) and follows that step:
+// placed at once it would fold the running step away as finished work and
+// leave the steps a subagent takes next without the row they nest under.
+function addOutsideRun(chat, entry) {
+  if (stepRunning(chat)) return { ...chat, held: [...chat.held, entry] };
+  return withGroups(chat, [...chat.entries, entry]);
+}
+
+// The messages that waited for the running steps, once none is running.
+function releaseHeld(chat) {
+  if (!chat.held.length || stepRunning(chat)) return chat;
+  return withGroups({ ...chat, held: [] }, [...chat.entries, ...chat.held]);
+}
+
+function appendToHeld(chat, id, text) {
+  const index = entryIndex(chat.held, id);
+  if (index === -1) return chat;
+  const held = chat.held.slice();
+  held[index] = { ...held[index], text: held[index].text + text };
+  return { ...chat, held };
+}
+
 function appendText(chat, id, text) {
-  let next = chat;
+  let next = appendToHeld(chat, id, text);
   const index = entryIndex(chat.entries, id);
   if (index !== -1) next = replaceEntry(chat, index, { ...chat.entries[index], text: chat.entries[index].text + text });
   const activityIndex = entryIndex(chat.activity, id);
@@ -95,7 +125,7 @@ function addMessage(chat, event, now) {
   const entry = { id: source.id, role: String(source.role ?? 'SYSTEM'), text: String(source.text ?? ''), at: now };
   if (chat.currentTurn && TURN_ROLES.has(entry.role)) return withGroups(chat, [...chat.entries, { ...entry, turnId: chat.currentTurn }]);
   if (/THINKING|TOOL/.test(entry.role)) return addActivity(chat, entry);
-  return withGroups(chat, [...chat.entries, entry]);
+  return addOutsideRun(chat, entry);
 }
 
 // A notice from the learning loop ("Wingman learned a new skill: X"), shown as
@@ -114,8 +144,8 @@ function learnedEntry(notice, now) {
 
 function addLearned(chat, event, now) {
   const entry = learnedEntry(event.notice, now);
-  if (entryIndex(chat.entries, entry.id) !== -1) return chat;
-  return withGroups(chat, [...chat.entries, entry]);
+  if (entryIndex(chat.entries, entry.id) !== -1 || entryIndex(chat.held, entry.id) !== -1) return chat;
+  return addOutsideRun(chat, entry);
 }
 
 // A document Wingman created or showed. It joins the chat's artifacts (a new
@@ -170,7 +200,7 @@ function finishStep(chat, event, now) {
   const done = { live: undefined, status: event.ok ? 'done' : 'failed', summary: String(event.summary ?? ''), detail: String(event.detail ?? ''),
     duration_ms: Number.isFinite(event.duration_ms) ? event.duration_ms : undefined };
   const index = entryIndex(chat.entries, id);
-  if (index !== -1) return replaceEntry(chat, index, { ...chat.entries[index], ...done });
+  if (index !== -1) return releaseHeld(replaceEntry(chat, index, { ...chat.entries[index], ...done }));
   return withGroups(chat, [...chat.entries, { id, role: 'STEP', label: String(event.label ?? 'Tool'), at: now, turnId: chat.currentTurn, ...done }]);
 }
 
@@ -186,7 +216,7 @@ function finishTurn(chat, event, now) {
   next.turns = { ...chat.turns, [id]: { ...chat.turns[id], finishedAt: now, outcome: event.outcome ? String(event.outcome) : 'Finished' } };
   // Steps whose result never arrived (a stop) must not keep spinning.
   const settled = settleRunningSteps(chat.entries, id);
-  return settled === chat.entries ? next : withGroups(next, settled);
+  return releaseHeld(settled === chat.entries ? next : withGroups(next, settled));
 }
 
 // A queued follow-up that will not be read (the task stopped or ended first)

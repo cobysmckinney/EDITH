@@ -17,6 +17,7 @@ const {
   applyChatEvent, chatStatusView, chatTitle, relativeTime, foldSummary, outcomeView, turnDuration, stepParts,
   outputPreview, approvalView, liveLabel, RISK_CATEGORIES,
 } = await import("../src/desktop/renderer/chat-store.js");
+const { childSteps, replyFlow, splitTurn } = await import("../src/desktop/renderer/turns.js");
 const { createDesktopUI } = await import("../src/desktop/ui.js");
 const { RISK_CATEGORIES: CLASSIFIER_RISK_CATEGORIES, classifyCommand } = await import("../src/command-safety.js");
 const { formatToolApproval, declareApprovalFormats } = await import("../src/ui-helpers.js");
@@ -320,6 +321,91 @@ test("a renderer error during a run goes to the Activity log and leaves the repl
   store = localError(store, A, "Later problem", 6);
   assert.deepEqual([store.chats[A].entries.at(-1).role, store.chats[A].entries.at(-1).text], ["ERROR", "Later problem"]);
   assert.equal(runInProgress(null), false);
+});
+
+// The step rows the conversation draws (WorkList in Turn.jsx): a subagent's
+// step is drawn only nested under its delegate_task row, in the same part of
+// the reply.
+function drawnSteps(chat) {
+  const drawn = [];
+  for (const group of chat.groups) {
+    if (!group.turnId) continue;
+    const entries = replyFlow(group.entries);
+    const nested = childSteps(entries);
+    for (const entry of splitTurn(entries).work) {
+      if (entry.role !== "STEP" || entry.parent) continue;
+      drawn.push(entry.label, ...(nested.get(entry.id) ?? []).map((child) => child.label));
+    }
+  }
+  return drawn;
+}
+const parts = (chat) => chat.groups.map((group) => (group.turnId ? "reply" : group.entry.role));
+
+test("a notice that arrives while a step is running follows it: the reply stays whole and a subagent's later steps are shown (#662)", () => {
+  const rule = { entry: { id: 10, role: "SYSTEM", text: "Saved an approval rule: this prompt is skipped from now on for curl." } };
+  const learned = { notice: { id: 4, kind: "skill", name: "price-check", text: "Wingman learned a new skill: price-check" } };
+  let store = twoChats();
+  store = receiveEvents(store, [
+    ev(A, "run-start"),
+    ev(A, "step-start", { id: 2, label: "Subagent researcher · find prices" }),
+    ev(A, "step-start", { id: 3, parent: 2, agent: "researcher", label: "Fetching · example.com" }),
+    ev(A, "step-finish", { id: 3, ok: true, summary: "200" }),
+    // The subagent's next call asked for approval and the user chose Always
+    // allow; the last task's background reflection reported as well.
+    ev(A, "message", rule), ev(A, "learned", learned), ev(A, "learned", learned),
+  ]);
+  let chat = store.chats[A];
+  assert.deepEqual(parts(chat), ["reply"], "the running reply is not split");
+  assert.deepEqual(chat.held.map((entry) => entry.role), ["SYSTEM", "LEARNED"], "each notice waits once");
+
+  store = receiveEvents(store, [
+    ev(A, "step-start", { id: 6, parent: 2, agent: "researcher", label: "Running · curl" }),
+    ev(A, "step-finish", { id: 6, ok: true, summary: "ok" }),
+    ev(A, "step-start", { id: 7, parent: 2, agent: "researcher", label: "Writing · notes.md" }),
+    ev(A, "step-finish", { id: 7, ok: false, summary: "denied" }),
+  ]);
+  chat = store.chats[A];
+  assert.deepEqual(parts(chat), ["reply"], "a subagent's step ending does not end the wait: its row is still running");
+  assert.equal(chat.held.length, 2);
+
+  store = receiveEvent(store, ev(A, "step-finish", { id: 2, ok: true, summary: "report" }));
+  chat = store.chats[A];
+  assert.deepEqual(parts(chat), ["reply", "SYSTEM", "LEARNED"], "the notices follow the step, in the order they came");
+  assert.deepEqual(chat.held, []);
+  assert.equal(chat.entries.find((entry) => entry.role === "LEARNED").learned.name, "price-check");
+
+  store = receiveEvents(store, [ev(A, "message", { entry: { id: 11, role: "EDITH", text: "Done." } }), ev(A, "finished", { outcome: "Finished" })]);
+  chat = store.chats[A];
+  assert.deepEqual(parts(chat), ["reply", "SYSTEM", "LEARNED", "reply"]);
+  assert.deepEqual(drawnSteps(chat), ["Subagent researcher · find prices", "Fetching · example.com", "Running · curl", "Writing · notes.md"],
+    "every step is drawn, the failed one too");
+  assert.equal(chat.entries.filter((entry) => entry.role === "STEP").length, 4);
+
+  // Between steps nothing is running: a notice splits the reply there, as before.
+  store = receiveEvents(store, [
+    ev(A, "run-start"), ev(A, "step-start", { id: 20, label: "Reading · a.md" }), ev(A, "step-finish", { id: 20, ok: true, summary: "" }),
+    ev(A, "message", { entry: { id: 21, role: "YOU", text: "Also check b.md" } }),
+  ]);
+  assert.deepEqual(parts(store.chats[A]).slice(-2), ["reply", "YOU"]);
+  assert.deepEqual(store.chats[A].held, []);
+
+  // A notice still waiting when the run stops follows the stopped step; text
+  // added to it meanwhile is kept.
+  store = receiveEvents(store, [
+    ev(A, "step-start", { id: 22, label: "Running · sleep 600" }),
+    ev(A, "message", { entry: { id: 23, role: "SYSTEM", text: "Mode: " } }), ev(A, "append", { id: 23, text: "ask" }),
+  ]);
+  assert.equal(store.chats[A].entries.some((entry) => entry.id === 23), false);
+  store = receiveEvent(store, ev(A, "finished", { outcome: "Stopped" }));
+  chat = store.chats[A];
+  assert.deepEqual(chat.entries.slice(-2).map((entry) => [entry.role, entry.status ?? entry.text]), [["STEP", "stopped"], ["SYSTEM", "Mode: ask"]]);
+  assert.deepEqual(chat.held, []);
+
+  // A snapshot of the same events rebuilds the same conversation.
+  const events = [ev(B, "run-start"), ev(B, "step-start", { id: 2, label: "Subagent researcher · x" }), ev(B, "message", rule),
+    ev(B, "step-start", { id: 3, parent: 2, label: "Fetching · example.com" }), ev(B, "step-finish", { id: 3, ok: true, summary: "" })];
+  const rebuilt = hydrate(store, B, { chatId: B, seq: 5, truncated: false, events }).chats[B];
+  assert.deepEqual([parts(rebuilt), rebuilt.held.length, drawnSteps(rebuilt)], [["reply"], 1, ["Subagent researcher · x", "Fetching · example.com"]]);
 });
 
 test("an activity line keeps its level and the time it happened, also when replayed", () => {
