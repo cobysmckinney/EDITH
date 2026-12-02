@@ -83,6 +83,7 @@ export function defaultShell(platform = process.platform) {
 // Scanner
 
 const ESCAPE = { powershell: "`", bash: "\\", cmd: "^" };
+const POWERSHELL_DASHES = "\u2013\u2014\u2015";
 
 // Splits text into simple commands. Each command is { tokens: [{ value,
 // quoted }], redirects: [target] }. Bracketed bodies become commands of
@@ -99,6 +100,8 @@ const ESCAPE = { powershell: "`", bash: "\\", cmd: "^" };
 // readers that look at how a word was written, src/read-only-commands.js).
 // A token after "<" has source: true (a file the command reads), digits
 // right before ">" or "<" have descriptor: true (2>file names stream 2).
+// A quoted token has quotedFrom: how much of its value was written before
+// its first quote (13 for -LiteralPath:'C:\x').
 // A command after a single "&" (PowerShell's call operator) has called: true.
 //
 // This is the one shell tokenizer: the read-only check (readBashCommands)
@@ -137,13 +140,19 @@ export function scanCommands(text, shell = defaultShell()) {
       else {
         const token = f.bodies.length ? { value: f.tok, quoted: f.quoted, bodies: f.bodies } : { value: f.tok, quoted: f.quoted };
         Object.defineProperties(token, { start: { value: f.tokStart }, end: { value: i } });
+        if (f.quoted) Object.defineProperty(token, "quotedFrom", { value: f.quotedFrom });
         if (f.sourceNext) Object.defineProperty(token, "source", { value: true });
         if (descriptor) Object.defineProperty(token, "descriptor", { value: true });
         f.tokens.push(token);
       }
       f.sourceNext = false;
     }
-    f.tok = ""; f.started = false; f.quoted = false; f.bodies = [];
+    f.tok = ""; f.started = false; f.quoted = false; f.quotedFrom = 0; f.bodies = [];
+  };
+  // The token being read has a quoted part from here on.
+  const quoteToken = (f) => {
+    if (!f.quoted) f.quotedFrom = f.tok.length;
+    f.started = true; f.quoted = true;
   };
   // piped: the command ends at a "|" and feeds the next one. A line that ends
   // with "|" continues on the next line (keepPipeline).
@@ -222,18 +231,19 @@ export function scanCommands(text, shell = defaultShell()) {
         const body = text.slice(lineEnd + 1, end < 0 ? text.length : end);
         if (next === '"') scanSubstitutions(body);
         if (end < 0) incomplete = true;
-        f.tok += body; f.started = true; f.quoted = true;
+        quoteToken(f); f.tok += body;
         i = end < 0 ? text.length : end + closer.length; continue;
       }
     }
     // $'it\'s' : backslash escapes, so \' does not end the string.
     if (shell === "bash" && c === "$" && next === "'") {
+      quoteToken(f);
       let j = i + 2;
       while (j < text.length && text[j] !== "'") {
         if (text[j] === "\\" && j + 1 < text.length) { f.tok += text[j + 1]; j += 2; } else f.tok += text[j++];
       }
       if (j >= text.length) incomplete = true;
-      f.started = true; f.quoted = true; i = j + 1; continue;
+      i = j + 1; continue;
     }
     // cmd <<< word : the word is the command's input.
     if (shell === "bash" && c === "<" && next === "<" && text[i + 2] === "<") { endToken(); f.inputNext = true; i += 3; continue; }
@@ -264,8 +274,8 @@ export function scanCommands(text, shell = defaultShell()) {
       if (next === "\n" || next === "\r") { if (shell === "powershell") endToken(); i += lineBreakLength(text, i + 1) + 1; continue; }
       f.tok += next; f.started = true; i += 2; continue;
     }
-    if (c === "'" && shell !== "cmd") { quote = "'"; f.started = true; f.quoted = true; i++; continue; }
-    if (c === '"') { quote = '"'; f.started = true; f.quoted = true; i++; continue; }
+    if (c === "'" && shell !== "cmd") { quote = "'"; quoteToken(f); i++; continue; }
+    if (c === '"') { quote = '"'; quoteToken(f); i++; continue; }
     if (c === "#" && !f.started && shell !== "cmd") { while (i < text.length && text[i] !== "\n") i++; continue; }
     if (c === "<" && next === "#" && shell === "powershell") {
       const end = text.indexOf("#>", i + 2);
@@ -332,7 +342,10 @@ export function scanCommands(text, shell = defaultShell()) {
       if (frame().closer === "`") close(); else open("`");
       i++; continue;
     }
-    f.tok += c; f.started = true; i++;
+    // PowerShell reads an en dash, em dash or horizontal bar at the start of a
+    // word as the dash of a parameter: "–Recurse" is -Recurse.
+    f.tok += shell === "powershell" && !f.started && POWERSHELL_DASHES.includes(c) ? "-" : c;
+    f.started = true; i++;
   }
   while (frames.length > 1) close();
   endCommand();
@@ -356,7 +369,7 @@ function pipelineCommands(link) {
 }
 
 function newFrame(closer) {
-  return { closer, tokens: [], redirects: [], tok: "", started: false, quoted: false, redirectNext: false, pipeline: null, blockInput: null,
+  return { closer, tokens: [], redirects: [], tok: "", started: false, quoted: false, quotedFrom: 0, redirectNext: false, pipeline: null, blockInput: null,
     inputs: [], inputNext: false, bodies: [], start: 0, tokStart: 0, redirectSpans: [], sourceNext: false, called: false };
 }
 
@@ -552,13 +565,16 @@ function readCommand(tokens, shell) {
 
 // "-Path:C:\x" is the parameter -Path with the value C:\x. As two tokens it
 // is read by the same rules as "-Path C:\x". Drive letters and switches with
-// a boolean (-Recurse:$true, -Confirm:$false) are left as they are.
+// a boolean (-Recurse:$true, -Confirm:$false) are left as they are. The
+// value may be quoted (-Path:'C:\x y'); a name inside quotes is no parameter
+// ('-Path:C:\x' is a string).
 function splitColonParameters(list, shell) {
   if (shell !== "powershell") return list;
   return list.flatMap((token, index) => {
-    const match = index > 0 && !token.quoted ? /^(-[A-Za-z][\w-]*):(.+)$/.exec(token.value) : null;
-    if (!match || /^\$(true|false)$/i.test(match[2])) return [token];
-    return [{ value: match[1], quoted: false }, { value: match[2], quoted: false }];
+    const match = index > 0 ? /^(-[A-Za-z][\w-]*):(.+)$/.exec(token.value) : null;
+    const nameQuoted = token.quoted && !(token.quotedFrom > (match?.[1].length ?? 0));
+    if (!match || nameQuoted || /^\$(true|false)$/i.test(match[2])) return [token];
+    return [{ value: match[1], quoted: false }, { value: match[2], quoted: token.quoted }];
   });
 }
 
@@ -807,6 +823,11 @@ const WMI_PROCESS_LABEL = "Starts a process through WMI";
 const WMI_PROCESS_REASON = "starts a program outside this shell, where its command line is not checked and its output is not seen";
 const createsWmiProcess = (args) => ["process", "call", "create"].every((word) => args.includes(word));
 
+const DISK_ERASERS = ["format", "format-volume", "clear-disk", "initialize-disk", "remove-partition", "diskpart", "mke2fs", "mkswap",
+  "mkdosfs", "mkntfs", "wipefs", "fdisk", "parted", "shred", "srm", "wipe", "clear-recyclebin"];
+// mkfs and newfs have one program per file system: mkfs.ext4, mkfs.xfs, newfs_hfs.
+const erasesDisks = (name) => DISK_ERASERS.includes(name) || /^(?:mkfs|newfs)(?:[._]|$)/.test(name);
+
 const gitArgs = (args) => {
   let i = 0;
   while (i < args.length && args[i].startsWith("-")) i += ["-c", "-C", "--git-dir", "--work-tree", "--namespace"].includes(args[i]) ? 2 : 1;
@@ -829,8 +850,7 @@ const SEGMENT_RULES = [
     test: (_a, ctx) => ctx.piped?.unknown && "the files to delete come from another command's output, so they could not be checked" },
   { category: "destructive", commands: ["find"], label: "Deletes files recursively",
     test: (a) => a.includes("-delete") && "find -delete removes every match under the search path" },
-  { category: "destructive", commands: ["format", "format-volume", "clear-disk", "initialize-disk", "remove-partition", "diskpart", "mkfs", "wipefs", "fdisk", "parted", "shred", "srm", "wipe", "clear-recyclebin"],
-    label: "Erases disks, volumes or data permanently",
+  { category: "destructive", match: erasesDisks, label: "Erases disks, volumes or data permanently",
     test: (a, ctx) => (ctx.name !== "format" || a.length > 0) && `${ctx.name} can permanently erase data` },
   { category: "destructive", commands: ["cipher"], label: "Erases disks, volumes or data permanently",
     test: (a) => a.some((arg) => arg.startsWith("/w")) && "cipher /w overwrites free disk space" },
@@ -869,6 +889,8 @@ const SEGMENT_RULES = [
     test: (a) => a.some((arg) => !["/enum", "/v", "all", "/?"].includes(arg)) && "boot settings can make Windows unbootable" },
   { category: "system_config", commands: ["sc"], label: "Changes Windows services",
     test: (a) => ["config", "create", "delete", "failure", "sdset", "privs", "stop", "pause", "triggerinfo"].includes(a[0]) && `sc ${a[0]} changes a service` },
+  { category: "system_config", commands: ["net", "net1"], label: "Changes Windows services",
+    test: (a) => ["stop", "pause"].includes(a[0]) && `net ${a[0]} stops or pauses a service` },
   { category: "system_config", commands: ["set-service", "new-service", "remove-service", "stop-service", "spsv", "suspend-service", "restart-service"],
     label: "Changes Windows services", test: () => "changes or stops a system service" },
   { category: "system_config", commands: ["systemctl", "service", "launchctl", "update-rc.d", "chkconfig"], label: "Changes system services",
@@ -1061,15 +1083,25 @@ const FILE_DOWNLOADER = /downloadfile|invoke-webrequest|\biwr\b|\bcurl\b|\bwget\
 // wget and DownloadFile save to a file without being told to.
 const SAVING_DOWNLOADER = /\bwget\b|downloadfile/g;
 // -OutFile, -Destination, and curl's -o or -O alone or in a group (-fsSLo, -LO).
-const OUTPUT_OPTION = /-outfile|(?<![\w-])-[a-z]*o\b|downloadfile|destination/g;
+// Also output sent to a file: "> name" (not a stream, not the error stream,
+// not a discard) and a pipe into tee, Out-File or Set-Content.
+const OUTPUT_OPTION = /-outfile|(?<![\w-])-[a-z]*o\b|downloadfile|destination|(?<![2>])>{1,2}\s*(?!\/dev\/null\b|\$null\b|nul\b)[\w.~\/\\$%-]|\|\s*(?:tee|tee-object|out-file|set-content)\b/g;
 const RUNS_FILE = new RegExp([
   "start-process", "\\bsaps\\b", "msiexec", "invoke-item", "chmod\\s+\\+x",
   "&\\s*\\S+\\.(?:exe|msi|ps1|bat|cmd|vbs|scr)\\b",
-  "\\.[\\\\/]\\S+\\.(?:exe|msi|ps1|bat|cmd|sh)\\b",
-  "\\b(?:bash|sh|source)\\s+\\S+\\.sh\\b", "(?:^|[\\s;&|(])\\.\\s+\\S+\\.(?:sh|ps1)\\b",
+  "\\.[\\\\/]\\S+\\.(?:exe|msi|ps1|bat|cmd|sh|py|pl|rb|js)\\b",
+  "\\b(?:bash|sh|zsh|dash|ksh|source)\\s+(?:-\\S+\\s+)*\\S+\\.sh\\b", "(?:^|[\\s;&|(])\\.\\s+\\S+\\.(?:sh|ps1)\\b",
+  // A script handed to its interpreter: python3 x.py, node -r esm x.mjs.
+  "\\b(?:python[\\d.]*|py|node|perl|ruby|php)\\s+(?:-\\S+\\s+)*\\S+\\.(?:pyw?|[cm]?js|pl|rb|php)\\b",
   "\\b(?:powershell|pwsh)(?:\\.exe)?(?:\\s+-(?!f)\\S+(?:\\s+(?!-)\\S+)?)*\\s+-f\\w*\\s",
   "(?:^|[;&|\\n(])\\s*(?!curl|wget)[\\w.-]+\\.(?:exe|msi|ps1|bat|cmd)\\b",
 ].join("|"), "g");
+
+// An interpreter of another language, and the program it is given when that
+// is fetched as the command runs: after -c, -e, -r or --eval, or as a file
+// made by <( ).
+const CODE_INTERPRETER_WORD = /\b(?:python[\d.]*|py|node|perl|ruby|php)\b/g;
+const FETCHED_PROGRAM = /(?<=\s)-(?:[cer]|-eval)\s+\$\(\s*(?:curl|wget)\b|<\s*\(\s*(?:curl|wget)\b/g;
 
 // The first match of a global pattern at or after `from`, or null.
 function searchFrom(text, pattern, from) {
@@ -1119,6 +1151,9 @@ const TEXT_RULES = [
   { category: "remote_code", label: "Downloads and runs code",
     test: (flat) => onOneLine(flat, /\b(?:bash|sh|zsh|source)\b|(?:^|[\s;&|(])\.(?=\s)/g, /(?:<\s*\(\s*|\$\(\s*)(?:curl|wget)\b/g),
     reason: "runs a script fetched from the network" },
+  // python3 -c "$(curl ...)", node -e "$(wget -qO- ...)", python3 <(curl ...)
+  { category: "remote_code", label: "Downloads and runs code",
+    test: (flat) => onOneLine(flat, CODE_INTERPRETER_WORD, FETCHED_PROGRAM), reason: "runs a script fetched from the network" },
   { category: "remote_code", label: "Runs obfuscated code",
     test: (flat) => inOrder(flat, /frombase64string/g, /\biex\b|invoke-expression|scriptblock|\.invoke\(|assembly\]::load|\binvoke\b/g)
       || inOrder(flat, /\biex\b|invoke-expression|scriptblock\]::create/g, /frombase64string/g),
@@ -1175,7 +1210,7 @@ const TEXT_RULES = [
 
 function flatten(text, shell) {
   let flat = text.toLowerCase();
-  if (shell === "powershell") flat = flat.replace(/`(\r?\n)/g, " ").replace(/`/g, "");
+  if (shell === "powershell") flat = flat.replace(/`(\r?\n)/g, " ").replace(/`/g, "").replace(/(^|\s)[\u2013\u2014\u2015](?=[a-z?])/g, "$1-");
   if (shell === "bash") flat = flat.replace(/\\\r?\n/g, "");
   if (shell === "cmd") flat = flat.replace(/\^\r?\n/g, "").replace(/\^(.)/g, "$1");
   // Join string concatenation ('Send'+'Keys', "a""b") and drop quote marks.
