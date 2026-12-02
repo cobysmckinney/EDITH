@@ -176,6 +176,46 @@ test("a task's name, timing, instructions and computer switch change in place, k
   assert.throws(() => data.jobActionFromDesktop(task.id, "edit", { name: "x", schedule: 5 }), /Invalid scheduled task/);
 });
 
+// #671: the task and bot editors always send the schedule, spelled as their
+// When fields write it ("every 2 hours" comes back as "every 2h"). Main
+// compared the text, so a rename counted as a new schedule.
+test("an edit that only re-spells the schedule is not a schedule change, for tasks and bots", async () => {
+  const now = Date.parse("2026-11-27T10:00:00.000Z");
+  const soon = "2026-11-27T10:05:00.000Z";
+  const fromEditor = (spec) => view.scheduleFrom(view.whenFromSchedule(spec));
+  for (const [stored, sent] of [["every 2 hours", "every 2h"], ["every 30 min", "every 30m"], ["00 08 * * 1-5", "0 8 * * 1-5"], ["0 9 * * MON", "0 9 * * 1"]]) {
+    if (!/MON/.test(stored)) assert.equal(fromEditor(stored), sent, "what the editor sends for an untouched schedule");
+    const task = schedule.addJob({ name: "Poll", schedule: stored, prompt: "Check." });
+    schedule.updateJobs((jobs) => jobs.map((job) => (job.id === task.id ? { ...job, next_run_at: soon } : job)));
+    const renamed = schedule.updateJob(task.id, { name: "Poll mail", schedule: sent }, undefined, now);
+    assert.deepEqual([renamed.name, renamed.schedule, renamed.next_run_at], ["Poll mail", stored, soon], stored);
+    const bot = bots.createBot({ name: "Watcher", mission: "Watch.", schedule: stored });
+    schedule.updateJobs((jobs) => jobs.map((job) => (job.id === bot.id ? { ...job, next_run_at: soon } : job)));
+    const renamedBot = bots.updateBot(bot.id, { name: "Mail watcher", schedule: sent }, now);
+    assert.deepEqual([renamedBot.name, renamedBot.schedule, renamedBot.next_run_at], ["Mail watcher", stored, soon], `bot ${stored}`);
+    schedule.updateJobs(() => []);
+  }
+  // A one-off that has run, written with a T: renaming it must not be refused as "never runs in the future".
+  const once = schedule.addJob({ name: "Reminder", schedule: "at 2099-12-24T09:00", prompt: "Remind me." });
+  schedule.updateJobs((jobs) => jobs.map((job) => ({ ...job, schedule: "at 2026-11-24T09:00", enabled: false, next_run_at: null, last_run_at: "2026-11-24T14:00:00.000Z", last_status: "Finished" })));
+  assert.equal(fromEditor("at 2026-11-24T09:00"), "at 2026-11-24 09:00");
+  const renamed = schedule.updateJob(once.id, { name: "Old reminder", schedule: "at 2026-11-24 09:00" }, undefined, now);
+  assert.deepEqual([renamed.name, renamed.schedule, renamed.enabled, renamed.next_run_at], ["Old reminder", "at 2026-11-24T09:00", false, null]);
+  // An on-demand bot stays on demand, and a real change is still one.
+  const manual = bots.createBot({ name: "Manual", mission: "Wait." });
+  assert.deepEqual([bots.updateBot(manual.id, { name: "By hand", schedule: null }, now).schedule, bots.findBot(manual.id).next_run_at], [null, null]);
+  const moved = schedule.updateJob(once.id, { schedule: "every 3h" }, undefined, now);
+  assert.deepEqual([moved.schedule, moved.next_run_at], ["every 3h", new Date(now + 3 * 3_600_000).toISOString()]);
+  assert.equal(schedule.sameSchedule("*/15 * * * *", "0,15,30,45 * * * *"), true);
+  assert.equal(schedule.sameSchedule("0 8 1 * *", "0 8 1 */1 *"), true, "the same months however they are listed");
+  assert.equal(schedule.sameSchedule("0 8 * * 1", "0 8 1-31 * 1"), false, "a listed day of month is not a wildcard: either day field may then match");
+  assert.equal(schedule.sameSchedule("every 2h", "every 3h"), false);
+  assert.equal(schedule.sameSchedule("banana", "banana"), true);
+  assert.equal(schedule.sameSchedule("banana", "every 2h"), false);
+  assert.equal(schedule.sameSchedule(null, null), true);
+  assert.equal(schedule.sameSchedule(null, "every 2h"), false);
+});
+
 test("a health check changes only its name and timing; a bot is changed as a bot", () => {
   const health = schedule.addJob({ kind: "health", health: { checks: null, notify: "changes" }, name: "Health", schedule: "every 1d", prompt: "Health checks." });
   const after = data.jobActionFromDesktop(health.id, "edit", { name: "Daily health", schedule: "every 2d" }).jobs.find((job) => job.id === health.id);

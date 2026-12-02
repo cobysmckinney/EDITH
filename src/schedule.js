@@ -75,6 +75,29 @@ export function parseSchedule(text) {
   return { kind: "cron", minute, hour, dayOfMonth, month, dayOfWeek, spec };
 }
 
+// What a parsed schedule comes to, whatever its spelling. A cron field is
+// the values it lists; for the fields where a wildcard means more than its
+// values (the hour, and the two day fields, of which either may match once
+// both are listed) the wildcard is part of it.
+const CRON_FIELDS = ["minute", "hour", "dayOfMonth", "month", "dayOfWeek"];
+const WILDCARD_COUNTS = new Set(["hour", "dayOfMonth", "dayOfWeek"]);
+
+function scheduleMeaning(schedule) {
+  if (schedule.kind === "interval") return `every ${schedule.minutes}`;
+  if (schedule.kind === "once") return `at ${schedule.at}`;
+  return CRON_FIELDS.map((field) => `${WILDCARD_COUNTS.has(field) && schedule[field].any ? "*" : ""}${[...schedule[field].values].sort((a, b) => a - b).join(",")}`).join(" ");
+}
+
+// Whether two schedule texts mean the same runs: "every 2 hours" and
+// "every 2h", "00 08 * * 1-5" and "0 8 * * 1-5", "at ...T09:00" and
+// "at ... 09:00". The editors send a schedule back in their own spelling,
+// and that is not a change of schedule (#671). null: no schedule (a bot run
+// on demand). A text that cannot be read only equals itself.
+export function sameSchedule(spec, other) {
+  if (spec === other) return true;
+  try { return scheduleMeaning(parseSchedule(spec)) === scheduleMeaning(parseSchedule(other)); } catch { return false; }
+}
+
 function cronDayMatches(schedule, date) {
   const dom = schedule.dayOfMonth.values.has(date.getDate());
   const dow = schedule.dayOfWeek.values.has(date.getDay());
@@ -260,8 +283,9 @@ function oneOffRan(job) {
 // changes: { name?, schedule?, prompt?, allowComputer? }, checked as on
 // creation. A direct job kind takes only name and schedule (what it runs
 // is its options). Only a real schedule change moves the next run, so renaming a
-// task does not push it out and a queued Run now survives. Bots are changed
-// through updateBot (src/bots.js).
+// task does not push it out and a queued Run now survives; the same schedule
+// spelled another way is not a change, and stays as it was written
+// (sameSchedule). Bots are changed through updateBot (src/bots.js).
 export function updateJob(id, changes = {}, path = SCHEDULE_PATH, now = Date.now()) {
   let updated = null;
   updateJobs((jobs) => jobs.map((job) => {
@@ -273,7 +297,7 @@ export function updateJob(id, changes = {}, path = SCHEDULE_PATH, now = Date.now
     if (changes.allowComputer !== undefined && !isDirectKind(job.kind)) next.allow_computer = changes.allowComputer === true;
     if (changes.schedule !== undefined) {
       const parsed = parseSchedule(changes.schedule);
-      if (parsed.spec !== job.schedule) {
+      if (!sameSchedule(parsed.spec, job.schedule)) {
         const slot = nextRunAfter(parsed, now);
         if (!slot) throw new Error("That schedule never runs in the future.");
         next.schedule = parsed.spec;

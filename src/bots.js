@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, resumeSlot, convertJobToBot, checkJobName, checkJobPrompt } from "./schedule.js";
+import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, resumeSlot, sameSchedule, convertJobToBot, checkJobName, checkJobPrompt } from "./schedule.js";
 import { listRunStems, readRun as readRunRecord, runStartedOf, runStem } from "./run-records.js";
 import { removeScheduledJob } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
@@ -104,11 +104,16 @@ export function updateBot(id, changes = {}, now = Date.now()) {
     if (changes.mission !== undefined) next.prompt = checkJobPrompt(changes.mission, { field: "mission", max: MAX_MISSION_CHARS });
     if (changes.allowComputer !== undefined) next.allow_computer = changes.allowComputer === true;
     if (changes.enabled !== undefined) next.enabled = changes.enabled === true;
-    if (changes.schedule !== undefined) next.schedule = isOnDemand(changes.schedule) ? null : parseSchedule(changes.schedule).spec;
+    if (changes.schedule !== undefined) {
+      const spec = isOnDemand(changes.schedule) ? null : parseSchedule(changes.schedule).spec;
+      // The same schedule spelled another way stays as it was written.
+      if (!sameSchedule(spec, job.schedule)) next.schedule = spec;
+    }
     // Pausing or resuming by hand replaces "pause again after this run".
     if (changes.enabled !== undefined) delete next.pause_after_run;
-    // The edit form always sends the schedule; only a real change moves the
-    // next run (renaming an "every 1d" bot must not push it a day out).
+    // The edit form always sends the schedule, in its own spelling; only a
+    // real change moves the next run (renaming an "every 1d" bot must not
+    // push it a day out).
     const scheduleChanged = changes.schedule !== undefined && next.schedule !== job.schedule;
     const enabledChanged = changes.enabled !== undefined && next.enabled !== job.enabled;
     if (scheduleChanged || enabledChanged) {
