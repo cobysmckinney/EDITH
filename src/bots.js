@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, convertJobToBot, checkJobName, checkJobPrompt } from "./schedule.js";
+import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, resumeSlot, convertJobToBot, checkJobName, checkJobPrompt } from "./schedule.js";
 import { listRunStems, readRun as readRunRecord, runStartedOf, runStem } from "./run-records.js";
 import { removeScheduledJob } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
@@ -113,11 +113,11 @@ export function updateBot(id, changes = {}, now = Date.now()) {
     const enabledChanged = changes.enabled !== undefined && next.enabled !== job.enabled;
     if (scheduleChanged || enabledChanged) {
       // A queued run (Run now) survives a schedule edit; otherwise the next
-      // slot follows the (new) schedule. An unchanged interval keeps counting
-      // from the last run, as resuming a scheduled task does.
+      // slot follows the (new) schedule. An unchanged schedule is resumed as
+      // a scheduled task's is (resumeSlot): an interval keeps counting from
+      // the last run.
       const queued = job.next_run_at && Date.parse(job.next_run_at) <= now && job.last_status !== "running";
-      const lastRun = !scheduleChanged && job.last_run_at ? Date.parse(job.last_run_at) : null;
-      const slot = next.enabled && next.schedule ? nextRunAfter(next.schedule, now, lastRun) : null;
+      const slot = !next.enabled || !next.schedule ? null : scheduleChanged ? nextRunAfter(next.schedule, now) : resumeSlot(next, now);
       next.next_run_at = queued && next.enabled ? job.next_run_at : slot ? new Date(slot).toISOString() : null;
     }
     updated = next;

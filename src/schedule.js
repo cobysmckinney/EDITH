@@ -248,6 +248,14 @@ export function removeJob(id, path = SCHEDULE_PATH) {
   return removed;
 }
 
+// Whether the job is off because its one-off run is behind it: the scheduler
+// turned it off as that run started (markStarted in src/scheduler.js). A task
+// the user paused before its run has no last run.
+function oneOffRan(job) {
+  if (job.enabled || !job.last_run_at) return false;
+  try { return parseSchedule(job.schedule).kind === "once"; } catch { return false; }
+}
+
 // Changes a scheduled task in place: its id, run count and run history stay.
 // changes: { name?, schedule?, prompt?, allowComputer? }, checked as on
 // creation. A direct job kind takes only name and schedule (what it runs
@@ -269,10 +277,13 @@ export function updateJob(id, changes = {}, path = SCHEDULE_PATH, now = Date.now
         const slot = nextRunAfter(parsed, now);
         if (!slot) throw new Error("That schedule never runs in the future.");
         next.schedule = parsed.spec;
+        // A one-off that has had its run was turned off by the scheduler, not
+        // paused by the user: a new schedule puts it back on (#675).
+        if (oneOffRan(job)) next.enabled = true;
         // A queued run (Run now) is kept; otherwise the next run follows the
         // new schedule. A paused task stays paused.
         const queued = job.next_run_at && Date.parse(job.next_run_at) <= now && job.last_status !== "running";
-        if (!queued) next.next_run_at = job.enabled ? new Date(slot).toISOString() : null;
+        if (!queued) next.next_run_at = next.enabled ? new Date(slot).toISOString() : null;
       }
     }
     updated = next;
@@ -303,11 +314,22 @@ export function convertJobToBot(id, { maxBots = Infinity } = {}, path = SCHEDULE
   return converted;
 }
 
+// The slot a job waits for when it is turned on at `now`, or null when its
+// schedule has none. An interval keeps counting from the last run. A one-off
+// whose time is still ahead runs at it whatever ran before: that run was an
+// earlier schedule's (the job was given this time since) or a Run now.
+export function resumeSlot(job, now = Date.now()) {
+  if (!job.schedule) return null;
+  const schedule = parseSchedule(job.schedule);
+  const lastRun = schedule.kind !== "once" && job.last_run_at ? Date.parse(job.last_run_at) : null;
+  return nextRunAfter(schedule, now, lastRun);
+}
+
 export function setJobEnabled(id, enabled, path = SCHEDULE_PATH, now = Date.now()) {
   let found = null;
   updateJobs((jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
-    const next = enabled && job.schedule ? nextRunAfter(job.schedule, now, job.last_run_at ? Date.parse(job.last_run_at) : null) : null;
+    const next = enabled ? resumeSlot(job, now) : null;
     const { pause_after_run: _queuedRun, ...rest } = job;
     found = { ...rest, enabled, next_run_at: next ? new Date(next).toISOString() : null };
     return found;
