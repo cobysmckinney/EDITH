@@ -181,9 +181,10 @@ load); `openFolder('tools')` opens that folder. The renderer never writes it.
 `Wingman export <date>` folder there: `{ folder, keysIncluded, removedKeys,
 categories: [{ label, files }], notMoved }`, or `null` when cancelled.
 `dataImportPreview()` shows a folder dialog and returns `{ folder, createdAt,
-edith, keysIncluded, categories: [{ label, conflict }], command, notMoved }`:
-import itself refuses while Wingman runs, so the page shows `command` to run
-after closing Wingman. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
+edith, keysIncluded, categories: [{ label, conflict }], command, terminal,
+notMoved }`: import itself refuses while Wingman runs, so the page shows
+`command` to run in `terminal` ("PowerShell" on Windows, where the command
+runs the desktop runtime as Node; "a terminal" elsewhere) after closing Wingman. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
 own provider and model, and only that chat must be idle; without one it changes
 the process-wide default. `edith.chats.routing(chatId)` and
 `edith.chats.context(chatId)` return the providers a chat's requests use and
