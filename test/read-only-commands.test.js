@@ -368,3 +368,31 @@ test("the read-only gate for remote bash takes no $ expansion in the arguments o
     "awk '{print $1}' /etc/passwd", "sed -n '$p' f", "sed -n '$!p' f", 'sed -n "\\$p" f', 'sed "s/x$/y/" f', "find . -name 'a$b'", "find ~ -name '*.log'",
   ]) assert.equal(bashReadOnlyProblem(allowed), null, allowed);
 });
+
+test("the read-only gate accepts only sed brackets every sed reads alike, and no awk line continuation (#628)", () => {
+  for (const refused of [
+    // GNU sed reads the delimiter inside [...] as text: its s command has the e (or w) flag.
+    "sed 's/[/]/p;s/e;p;/x/p' /etc/hostname", "sed 's/[/]/p;s/w;p;/x/p' /etc/hostname", "sed 's/[]/]/p;s/e;p;/x/p' f", "sed 's/[^/]/p;s/e;p;/x/p' f",
+    "sed 's/[[:alpha:]/]/p;s/e;p;/x/p' f", "sed 's,[,],p;s,e;p;,x,p' f", "sed -e 's/[/]/p;s/e;p;/x/p' f",
+    // ... and its address ends after the bracket, so a command follows what looked like a comment.
+    "sed '/[/p;#]/e id' f", "sed '\\,[,p;#],e id' f", "sed -n '/x/,/[/p;#]/e id' f",
+    // busybox does not read [:alpha:] whole, so its bracket closes earlier and the next one swallows the delimiter.
+    "sed 's/[[:a:][]/]/p;s/e;p;/x/p' f",
+    // toybox closes "[^]" at once and reads brackets in y: its y ends later, and a w command follows.
+    "sed 's/[^][]/]/p;s/w out/x/' f", "sed 'y/[/]/;p;/w out/p' f", "sed 'y/[]/()/' f",
+    // A "[" or "]" as the delimiter, a bracket that never closes, and the forms the seds read differently.
+    "sed 's[a[b[' f", "sed 's]a]b]' f", "sed 's/[a/b/' f", "sed 's/^/[/' f", "sed 's/[^/]*$//' f", "sed 's/[]x]/y/' f", "sed 's/[a\\]]/y/' f",
+    "sed 's/[[.a.]]/y/' f", "sed 's/[a[]/y/' f", "sed -n '/[]/p' f", "sed 's/[\\\\/]/_/g' f",
+    // awk: a backslash and a line break between system and its parenthesis.
+    "awk 'BEGIN{system\\\n(\"touch /tmp/x\")}'", "awk 'BEGIN{system\\\r\n(\"touch /tmp/x\")}'", "awk 'BEGIN{system \\\n (\"touch /tmp/x\")}'",
+    "awk 'BEGIN{sys\\\ntem(\"touch /tmp/x\")}'", "awk 'BEGIN{x = system}'", "awk '{print $1 \\\n}' f",
+  ]) assert.match(bashReadOnlyProblem(refused) ?? "accepted", /^Refused/, refused);
+  for (const allowed of [
+    // Brackets every sed ends at the same delimiter.
+    "sed -n '/[Ee]rror/p' app.log", "sed 's/[0-9]*//g' f", "sed 's/[\\/]/_/g' f", "sed 's/[[:space:]]*$//' f", "sed 's|[^/]*$||' f", "sed -n '/^[^#]/p' f",
+    "sed 's/a/[b]/' f", "sed 's/\\[/(/' f", "sed 's/[^[:alnum:]_.-]//g' f", "sed 's/[[:alpha:][:digit:]]/x/' f", "sed 's/x]/y/' f",
+    "sed -n '/[a-z]/,/[0-9]/p' f", "sed -n '\\,[a-z],p' f", "sed 'y/abc/xyz/' f",
+    // awk: the letters inside another word, and a line break without a backslash.
+    "awk '/systemd/ {print $5}' /var/log/syslog", "awk '{ n++ }\nEND { print n }' f",
+  ]) assert.equal(bashReadOnlyProblem(allowed), null, allowed);
+});

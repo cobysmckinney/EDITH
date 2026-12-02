@@ -681,24 +681,67 @@ function sedAddress(reader) {
 }
 
 // Reads a delimiter and `parts` texts each closed by it, as sed does: a
-// backslash takes the next character. False when the text does not close.
+// backslash takes the next character. False when the text does not close,
+// when a bracket is the delimiter, or when a "[" in it can be read in more
+// than one way (sedBracketEnd).
 function sedDelimited(reader, parts) {
   const { script } = reader;
   const delimiter = script[reader.at];
-  if (delimiter === undefined || delimiter === "\n" || delimiter === "\\") return false;
+  if (delimiter === undefined || delimiter === "\n" || delimiter === "\\" || delimiter === "[" || delimiter === "]") return false;
   reader.at += 1;
   for (let part = 0; part < parts; part++) {
-    while (reader.at < script.length && script[reader.at] !== delimiter) reader.at += script[reader.at] === "\\" ? 2 : 1;
-    if (reader.at >= script.length) return false;
-    reader.at += 1;
+    const end = sedPartEnd(script, reader.at, delimiter);
+    if (end < 0) return false;
+    reader.at = end + 1;
   }
   return true;
+}
+
+// The index of the delimiter that closes the text starting at `at`, or -1
+// when it does not close or has a "[" the seds may read differently.
+function sedPartEnd(script, at, delimiter) {
+  let index = at;
+  while (index < script.length && script[index] !== delimiter) {
+    if (script[index] === "[") index = sedBracketEnd(script, index, delimiter);
+    else index += script[index] === "\\" ? 2 : 1;
+    if (index < 0) return -1;
+  }
+  return index < script.length ? index : -1;
+}
+
+// The index after the bracket expression at script[at], or -1. GNU and BSD
+// sed take a delimiter inside [...] as text ("s/[/]/x/" replaces a slash,
+// so "s/[/]/p;s/e;p;/x/p" has the e flag), other seds end the text there,
+// and they differ on a "]" right after the "[", on [:alpha:] and on a
+// backslash before "]" (toybox reads brackets in y too). So only what all of
+// them end at the same "]" is accepted: an optional "^", then characters
+// that are not the delimiter, "[" or "]", a backslash with the character
+// after it, and [:name:] classes.
+function sedBracketEnd(script, at, delimiter) {
+  const first = script[at + 1] === "^" ? at + 2 : at + 1;
+  let index = first;
+  for (;;) {
+    const char = script[index];
+    if (char === undefined || char === "\n" || char === delimiter) return -1;
+    if (char === "]") return index > first ? index + 1 : -1;
+    if (char === "\\") {
+      if (/^[[\]\n]?$/.test(script[index + 1] ?? "")) return -1;
+      index += 2;
+    } else if (char === "[") {
+      const named = /^\[:[a-z]+:\]/.exec(script.slice(index, index + 16));
+      if (!named) return -1;
+      index += named[0].length;
+    } else index += 1;
+  }
 }
 
 // awk: only -F and -v are accepted (-f, -i, -l and -E load a program Wingman
 // cannot see; gawk's -p, -o and -d write files). In the program, system(),
 // a pipe ("cmd" | getline, print | "sh"), ">" and @load run or write, and
 // gawk's @name() calls whatever function a variable names (f="system").
+// awk joins a line that ends in a backslash to the next, also between
+// "system" and its "(": the name is refused wherever it stands, and so is
+// a backslash before a line break.
 function awkProblem(args) {
   for (let index = 0; index < args.length; index++) {
     const word = args[index];
@@ -711,7 +754,7 @@ function awkProblem(args) {
   return null;
 }
 
-const awkProgramProblem = (program) => (/system\s*\(|close\s*\(|[|>@]/.test(program) ? "awk with side effects" : null);
+const awkProgramProblem = (program) => (/system\s*\(|\bsystem\b|close\s*\(|[|>@]|\\[\r\n]/.test(program) ? "awk with side effects" : null);
 
 // systemctl: only the verbs that report, with every option before the verb
 // unable to take the verb as its value (--property status isolate x).
