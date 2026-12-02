@@ -164,6 +164,43 @@ test("headings with long runs of blanks are read in linear time, with the closin
   assert.deepEqual(["# Title ##", "# C#", "## ##", "#\tTabbed\t", "# a # b #"].map(heading), ["Title", "C#", "", "Tabbed", "a # b"]);
 });
 
+test("a long line that is almost a table separator is read in linear time (#655)", () => {
+  // Blanks, a dash, more blanks and one other character under a line with "|":
+  // one such pair took the pattern this replaced about a minute.
+  const almost = `a | b\n${" ".repeat(2_600)}-${" ".repeat(5_390)}x`;
+  let started = Date.now();
+  assert.deepEqual(parseMarkdown(almost).map((block) => block.type), ["paragraph", "item"]);
+  assert.ok(Date.now() - started < 2_000, `one pair took ${Date.now() - started} ms`);
+  // A document of the largest size write_document takes, in three shapes.
+  const tabs = `a | b\n${"\t".repeat(2_600)}:-:${" ".repeat(5_380)}|x`;
+  const cells = `a | b\n${"- | ".repeat(1_990)}x`;
+  const document = Array.from({ length: 40 }, () => [almost, tabs, cells]).flat().join("\n");
+  assert.ok(document.length > 950_000 && document.length <= 1_000_000);
+  started = Date.now();
+  assert.ok(parseMarkdown(document).every((block) => block.type !== "table"));
+  assert.ok(Date.now() - started < 2_000, `the document took ${Date.now() - started} ms`);
+  // The feature's own checks, which run before any approval is asked.
+  started = Date.now();
+  const refused = write({ path: join(workspace, "missing", "slow.docx"), markdown: almost });
+  assert.match(refused.error, /does not exist/);
+  assert.equal(write({ path: target(".docx"), markdown: almost }).action, "document_created");
+  assert.ok(Date.now() - started < 2_000, `write_document took ${Date.now() - started} ms`);
+});
+
+test("a table's separator row is recognised exactly as before", () => {
+  const isTable = (separator, header = "a | b") => parseMarkdown(`${header}\n${separator}\n1 | 2`)[0].type === "table";
+  for (const separator of ["---|---", "-|-", "| --- | --- |", "|:--|--:|", " \t| :-: |\t:-:\t| ", ":-|-:", "---|---|", "|---|---"]) {
+    assert.equal(isTable(separator), true, JSON.stringify(separator));
+  }
+  for (const separator of ["---", "---|---|---", "|", "||", "--- | -x-", "---\\|---", "- -|---", ": -|---", "::-|---", "---|", "|---|", "---||---",
+    "---|---|\\", "\u00a0---|---", "---|---\u00a0", "", "a|b"]) {
+    assert.equal(isTable(separator), false, JSON.stringify(separator));
+  }
+  assert.equal(isTable("---", "a |"), true, "one column");
+  assert.equal(isTable("|-|-|-|", "| a | b | c |"), true);
+  assert.deepEqual(parseMarkdown("a | b\n:-- | :-:\n1 | 2")[0].align, ["left", "center"]);
+});
+
 test("an existing file is replaced only with overwrite, and never one with several hard links", () => {
   const path = target(".docx");
   writeFileSync(path, "keep me");

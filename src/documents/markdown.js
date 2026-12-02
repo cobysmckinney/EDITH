@@ -22,7 +22,11 @@ const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
 const QUOTE = /^ {0,3}>[ \t]?(.*)$/;
-const TABLE_SEPARATOR = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+// A table's separator row is checked cell by cell (startsTable): one pattern
+// for the whole row has adjacent runs of optional blanks, which backtrack
+// cubically on a long line that is almost a separator.
+const SEPARATOR_CHARACTERS = /^[ \t|:-]*$/;
+const SEPARATOR_CELL = /^:?-+:?$/;
 
 function sameStyle(a, b) {
   return a.bold === b.bold && a.italic === b.italic && a.code === b.code && a.link === b.link;
@@ -171,8 +175,9 @@ const indentWidth = (space) => space.replace(/\t/g, "    ").length;
 // A pipe-table header: a line with "|" over a separator row with as many
 // cells ("a | b" over "---" is a paragraph and a rule).
 function startsTable(line, next) {
-  return line.includes("|") && next !== undefined && next.includes("-") && TABLE_SEPARATOR.test(next) &&
-    tableCells(next).length === tableCells(line).length;
+  if (!line.includes("|") || next === undefined || !SEPARATOR_CHARACTERS.test(next)) return false;
+  const cells = tableCells(next);
+  return cells.every((cell) => SEPARATOR_CELL.test(cell)) && cells.length === tableCells(line).length;
 }
 
 function startsBlock(line, next) {
