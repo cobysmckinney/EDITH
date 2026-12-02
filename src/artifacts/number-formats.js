@@ -28,6 +28,17 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const pad = (value, width = 2) => String(value).padStart(width, "0");
 
+// An elapsed-time token, [h], [mm] or [ss]: the whole duration in that unit,
+// as { unit, text }, or null for any other bracketed part.
+const UNIT_MS = { h: 3_600_000, m: 60_000, s: 1_000 };
+function elapsed(token, serial) {
+  const letters = /^\[(h+|m+|s+)\]$/i.exec(token)?.[1].toLowerCase();
+  if (!letters) return null;
+  // Rounded as the clock parts are, so 36:00 is never 35 hours and 00 minutes.
+  const whole = Math.floor(Math.round(serial * 86_400_000) / UNIT_MS[letters[0]]);
+  return { unit: letters[0], text: pad(whole, letters.length) };
+}
+
 function formatDate(serial, code) {
   if (!Number.isFinite(serial) || serial < 0 || serial > 2_958_465) return String(serial);
   const date = dateFromSerial(serial);
@@ -45,7 +56,11 @@ function formatDate(serial, code) {
     const lower = token.toLowerCase();
     if (token.startsWith("\"")) out += token.slice(1, -1);
     else if (token.startsWith("\\")) out += token.slice(1);
-    else if (token.startsWith("[")) { if (/^\[h+\]$/i.test(token)) out += String(Math.floor(serial * 24)); }
+    else if (token.startsWith("[")) {
+      // After [h] an "m" is minutes, as after "h".
+      const duration = elapsed(token, serial);
+      if (duration) { out += duration.text; previous = duration.unit; }
+    }
     else if (lower === "am/pm" || lower === "a/p") out += hours < 12 ? (lower === "a/p" ? "A" : "AM") : (lower === "a/p" ? "P" : "PM");
     else if (/^y+$/.test(lower)) out += lower.length <= 2 ? pad(date.getUTCFullYear() % 100) : String(date.getUTCFullYear());
     else if (/^m+$/.test(lower)) {
@@ -107,11 +122,17 @@ function formatSection(value, section) {
   let [whole, fraction = ""] = Math.abs(number).toFixed(Math.min(decimals, 20)).split(".");
   while (fraction.length > required && fraction.endsWith("0")) fraction = fraction.slice(0, -1);
   const minimumDigits = (integerPart.match(/0/g) ?? []).length;
-  if (whole === "0" && minimumDigits === 0 && (fraction || decimals)) whole = "";
+  if (whole === "0" && minimumDigits === 0) whole = "";
   whole = whole.padStart(minimumDigits, "0");
   if (/[0#?],[0#?]/.test(integerPart)) whole = withThousands(whole);
-  const shown = `${whole}${fraction ? `.${fraction}` : ""}` || "0";
-  return restore(pattern.slice(0, core.index) + shown + pattern.slice(core.index + core[0].length));
+  const digits = `${whole}${fraction ? `.${fraction}` : ""}`;
+  const around = (shown) => restore(pattern.slice(0, core.index) + shown + pattern.slice(core.index + core[0].length));
+  if (digits || decimals) return around(digits || "0");
+  // Only "#" and "?" places and a value that rounds to zero: Excel shows no
+  // digit, so the zero of its Accounting formats, "-"??, is only the dash.
+  // A section with nothing else to show keeps its 0: a cell is never emptied.
+  const bare = around("");
+  return bare.trim() ? bare : around("0");
 }
 
 // Excel refuses a format code longer than this.

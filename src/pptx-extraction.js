@@ -1,7 +1,7 @@
 // Strict read-only PPTX subset: exact slide relationships, bounded text and
 // notes. The package (ZIP, XML, relationships, content types) is read by
 // src/ooxml-package.js.
-import { zipParts, parseXml, readRelationships, relationshipsPartOf, resolveRelationshipTarget, readContentTypes, unreadParts, createWarnings, grouped, firstFive,
+import { zipParts, parseXml, readRelationships, relationshipId, relationshipsPartOf, resolveRelationshipTarget, readContentTypes, unreadParts, createWarnings, grouped, firstFive,
   PACKAGE_RELATIONSHIPS_NS as PR, RELATIONSHIPS_NS as R, MAX_ITEMS, MAX_ITEM_CHARS as MAX_TEXT } from './ooxml-package.js';
 // Going over one of these is reported by name; it does not mean the deck is damaged.
 const MAX_SLIDES = 256;
@@ -38,7 +38,6 @@ const isExtensionList = ([uri, name]) => name === 'extLst' && (uri === P || uri 
 const isChoice = ([uri, name]) => uri === MC && name === 'Choice';
 const notRead = element => isExtensionList(element) || isChoice(element);
 const attr = (tag, name) => tag.attributes[name]?.value;
-const relId = tag => tag.attributes[`${R}/id`]?.value ?? tag.attributes['r:id']?.value;
 function walk(xml, check, open, text, close) {
   const stack = [];
   parseXml(xml, {
@@ -247,7 +246,7 @@ export function parsePptx(bytes, check) {
     if (tag.uri === P && tag.local === 'sldIdLst') { if (list || stack.at(-1)?.[1] !== 'presentation') fail(); list = true; }
     if (tag.uri === P && tag.local === 'sldId') {
       if (stack.at(-1)?.[1] !== 'sldIdLst') fail();
-      const id = attr(tag, 'id'), rid = relId(tag);
+      const id = attr(tag, 'id'), rid = relationshipId(tag);
       if (!/^(?:[1-9]\d*)$/.test(id ?? '') || !rid || ids.has(id)) fail();
       if (slides.length >= MAX_SLIDES) throw new Error(`PPTX slide limit exceeded: the presentation has more than ${MAX_SLIDES} slides.`);
       ids.add(id); slides.push({ id, rid });

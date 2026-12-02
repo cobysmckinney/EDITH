@@ -117,6 +117,29 @@ test("a long or repetitive number format costs little and still reads as before 
   assert.equal(formatNumber(46352, "mm/dd"), "11/26");
 });
 
+test("elapsed-time formats show minutes, not the month, and count whole hours, minutes or seconds (#657)", () => {
+  const eightThirty = 8.5 / 24;
+  const cases = [[eightThirty, "[h]:mm", "8:30"], [eightThirty, "[hh]:mm", "08:30"], [1.5, "[h]:mm", "36:00"], [1.5, "[hh]:mm", "36:00"],
+    [1.5, "[h]:mm:ss", "36:00:00"], [1.5, "[Red][h]:mm", "36:00"], [1.5, "[h] \"h\" mm \"min\"", "36 h 00 min"],
+    [61 / 1440, "[mm]:ss", "61:00"], [61.5 / 1440, "[m]:ss", "61:30"], [1.5, "[m]", "2160"], [5 / 86_400, "[ss]", "05"], [1.5, "[s]", "129600"],
+    // A value a hair under 36 hours is 36:00, as its minutes already said.
+    [1.5 - 1e-10, "[h]:mm", "36:00"],
+    // Outside an elapsed format "m" is read as before.
+    [eightThirty, "h:mm", "8:30"], [46352, "mm/dd", "11/26"], [46352, "[$-409]mmmm d", "November 26"], [46352.75, "[h]:mm:ss", "1112466:00:00"]];
+  for (const [value, code, shown] of cases) assert.equal(formatNumber(value, code), shown, `${value} as ${code}`);
+});
+
+test("a zero in an Accounting format is its dash, without a digit after it (#657)", () => {
+  const accounting = "_(\"$\"* #,##0.00_);_(\"$\"* \\(#,##0.00\\);_(\"$\"* \"-\"??_);_(@_)";
+  const comma = "_(* #,##0.00_);_(* \\(#,##0.00\\);_(* \"-\"??_);_(@_)";
+  const euro = "_-* #,##0.00\\ \"€\"_-;\\-* #,##0.00\\ \"€\"_-;_-* \"-\"??\\ \"€\"_-;_-@_-";
+  const cases = [[0, accounting, "$-"], [0, comma, "-"], [0, euro, "- €"], [1234.5, accounting, "$1,234.50"], [-1234.5, accounting, "$(1,234.50)"],
+    [1234.5, euro, "1,234.50 €"], [0, "#,##0.00;-#,##0.00;\"-\"", "-"], [0, "\"n/a\"#", "n/a"], [5, "\"-\"??", "-5"],
+    // With nothing else to show, a zero stays a 0: the preview reads an empty text as a cell without a value.
+    [0, "#", "0"], [0, "??", "0"], [0, "#,###", "0"], [0.4, "#", "0"], [0, "#,##0", "0"], [0, "#.##", "0"], [0, "#.00", ".00"], [0, "0.0#", "0.0"]];
+  for (const [value, code, shown] of cases) assert.equal(formatNumber(value, code), shown, `${value} as ${code}`);
+});
+
 // --- The presentation writer ---------------------------------------------------------------
 
 const DECK = { theme: { accent: "#0F766E" }, slides: [
@@ -257,6 +280,13 @@ test("a workbook preview shows each cell as Excel would, and never as markup", a
   assert.deepEqual(written.sheets.map((sheet) => [sheet.name, sheet.lastRow, sheet.frozenRows]), [["Data", 3, 1], ["Empty", 0, 0]]);
   assert.deepEqual(written.sheets[0].rows.map((row) => row.cells.map((cell) => cell.text)), [["Item", "Count"], ["00123", "4"], [HOSTILE, "TRUE"]]);
   assert.match(renderWorkbookHtml(written), /This sheet is empty\./);
+});
+
+test("a workbook preview shows text stored with _xHHHH_ escapes as Excel does (#658)", async () => {
+  const book = parseWorkbook(await styledWorkbook({ text: "one_x000D_\ntwo _x0041_ _x005F_x0041_ _x0007_" }));
+  assert.equal(book.sheets[0].rows[1].cells[0].text, "one\r\ntwo A _x0041_ _x0007_", "a shared string");
+  const written = parseWorkbook(buildXlsx(normalizeSheets([{ rows: [["_x0041_ part", "a_b"]] }])));
+  assert.deepEqual(written.sheets[0].rows[0].cells.map((cell) => cell.text), ["_x0041_ part", "a_b"], "an inline string write_document saved");
 });
 
 test("overlapping merged ranges cost no more than the grid they are drawn on (#385)", () => {
