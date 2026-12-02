@@ -351,8 +351,10 @@ if ($text -match 'Last Successful Sync Time:\\s*(.+)') { try { $last = ([datetim
     script: `if (${DOMAIN_ROLE} -ge 4) { @{ not_applicable = 'Domain controllers have no local Administrators group; check Domain Admins instead.' } } else {
   @{ members = ${LOCAL_ADMIN_MEMBERS} }
 }` },
+  // ActiveStore is the state in effect, Group Policy included; the cmdlet's
+  // default (PersistentStore) is the local setting a GPO may override (#683).
   { name: "firewall", description: "Windows Firewall profile state.", evaluate: evaluateFirewall,
-    script: `@{ profiles = @(Get-NetFirewallProfile | ForEach-Object { @{ name = [string]$_.Name; enabled = [string]$_.Enabled; inbound = [string]$_.DefaultInboundAction; outbound = [string]$_.DefaultOutboundAction } }) }` },
+    script: `@{ profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore | ForEach-Object { @{ name = [string]$_.Name; enabled = [string]$_.Enabled; inbound = [string]$_.DefaultInboundAction; outbound = [string]$_.DefaultOutboundAction } }) }` },
   { name: "defender", description: "Microsoft Defender antivirus, real-time protection and signature age.", evaluate: evaluateDefender,
     script: `if (-not (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue)) { @{ not_applicable = 'Microsoft Defender cmdlets are not available.' } } else {
   try { $s = Get-MpComputerStatus -ErrorAction Stop } catch { if ($_.Exception.Message -match '0x800106ba|service') { return @{ not_applicable = 'Microsoft Defender is not running (another antivirus may be active).' } }; throw }

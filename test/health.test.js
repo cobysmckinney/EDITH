@@ -52,6 +52,16 @@ test("built-in checks return well-formed results on this machine", { skip: !wind
   const total = Object.values(run.summary).reduce((sum, count) => sum + count, 0);
   assert.equal(total, run.results.length);
   if (!run.is_admin) assert.equal(run.results.find((result) => result.name === "bitlocker").needs_admin, true);
+  // The firewall check reads the store in effect (#683): it must still answer with profiles.
+  const firewall = run.results.find((result) => result.name === "firewall");
+  assert.ok(["ok", "fail"].includes(firewall.status), `firewall ${firewall.status}: ${firewall.message}`);
+  assert.ok(firewall.metrics.profiles.length > 0);
+});
+
+test("the firewall check asks for the state in effect, not the local policy store (#683)", () => {
+  const { script } = health.BUILTIN_CHECKS.find((check) => check.name === "firewall");
+  assert.match(script, /Get-NetFirewallProfile -PolicyStore ActiveStore \|/);
+  assert.equal(script.match(/Get-NetFirewallProfile/g).length, 1);
 });
 
 test("disk thresholds use percent and, on large volumes, GB floors", () => {
