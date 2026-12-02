@@ -9,6 +9,7 @@ import { CONTENT_TYPES_NS as CONTENT_TYPES, PACKAGE_RELATIONSHIPS_NS as PACKAGE_
   MAX_ITEMS, MAX_ITEM_CHARS } from "../ooxml-package.js";
 import { MAX_SHEETS as READER_SHEETS } from "../xlsx-extraction.js";
 import { columnLetters, MAX_COLUMNS } from "../cell-reference.js";
+import { encodeCellText } from "../spreadsheet-text.js";
 
 const SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const SHEET_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml";
@@ -19,7 +20,8 @@ export const MAX_SHEETS = READER_SHEETS;
 export const MAX_CELLS = MAX_ITEMS;
 export const MAX_CELL_CHARS = MAX_ITEM_CHARS;
 const MAX_ROWS = 100_000;
-const NAME_FORBIDDEN = /[:\\/?*[\]]/;
+// A tab or line break in a name="..." attribute is read back as a space.
+const NAME_FORBIDDEN = /[:\\/?*[\]\t\n\r]/;
 const SHEET_FIELDS = new Set(["name", "rows", "header"]);
 // Cell formats: 0 plain, 1 bold, 2 text, 3 bold text.
 const STYLE = { plain: 0, bold: 1, text: 2, boldText: 3 };
@@ -32,7 +34,7 @@ function sheetName(value, index, seen) {
   const name = value === undefined ? `Sheet${index + 1}` : value;
   if (typeof name !== "string" || !name.trim() || name.length > 31 || NAME_FORBIDDEN.test(name) ||
       name.startsWith("'") || name.endsWith("'") || name.toLowerCase() === "history" || unsupportedCharacter(name)) {
-    throw new Error(`Sheet ${index + 1} needs a name of 1 to 31 characters without : \\ / ? * [ ] or a leading or trailing apostrophe (and not "History").`);
+    throw new Error(`Sheet ${index + 1} needs a name of 1 to 31 characters on one line, without tabs, : \\ / ? * [ ] or a leading or trailing apostrophe (and not "History").`);
   }
   if (seen.has(name.toLowerCase())) throw new Error(`Two sheets are named "${name}"; Excel needs different names.`);
   seen.add(name.toLowerCase());
@@ -51,6 +53,10 @@ function cellValue(value, where) {
   // Excel keeps a line break in a cell as "\n".
   const text = value.replace(/\r\n?/g, "\n");
   if (text.length > MAX_CELL_CHARS) throw new Error(`Cell ${where} holds more than ${MAX_CELL_CHARS} characters.`);
+  // The reader counts the text as stored, where each "_xHHHH_" in it is six characters longer.
+  if (encodeCellText(text).length > MAX_CELL_CHARS) {
+    throw new Error(`Cell ${where} holds more than ${MAX_CELL_CHARS} characters as a workbook stores it (each "_xHHHH_" in the text takes six more).`);
+  }
   const bad = unsupportedCharacter(text);
   if (bad) throw new Error(`Cell ${where} contains ${bad}, a control character a workbook cannot hold.`);
   return { kind: "text", value: text };
@@ -89,7 +95,7 @@ function cellXml(cell, address, bold) {
   if (cell.kind === "boolean") return `<c r="${address}" t="b"${bold ? ` s="${STYLE.bold}"` : ""}><v>${cell.value ? 1 : 0}</v></c>`;
   const asText = LOOKS_NUMERIC.test(cell.value);
   const style = bold ? (asText ? STYLE.boldText : STYLE.bold) : (asText ? STYLE.text : STYLE.plain);
-  return `<c r="${address}" t="inlineStr"${style ? ` s="${style}"` : ""}><is><t xml:space="preserve">${xmlText(cell.value)}</t></is></c>`;
+  return `<c r="${address}" t="inlineStr"${style ? ` s="${style}"` : ""}><is><t xml:space="preserve">${xmlText(encodeCellText(cell.value))}</t></is></c>`;
 }
 
 const displayLength = (cell) => !cell ? 0 : cell.kind === "text" ? Math.max(...cell.value.split("\n").map((line) => line.length)) : String(cell.value).length;

@@ -102,10 +102,14 @@ function blockXml(block, context) {
 const SECTION = '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>' +
   '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>';
 
+// Word shows two tables with nothing between them as one table, and ends a
+// document with a paragraph: a table followed by a table or by nothing gets
+// an empty paragraph after it.
+const needsParagraphAfter = (block, next) => block.type === "table" && (!next || next.type === "table");
+
 function documentXml(blocks, context) {
-  let body = blocks.map((block) => blockXml(block, context)).join("");
-  // Word ends a document with a paragraph; a table may not be last.
-  if (!blocks.length || blocks.at(-1).type === "table") body += "<w:p/>";
+  const body = blocks.map((block, index) => blockXml(block, context) + (needsParagraphAfter(block, blocks[index + 1]) ? "<w:p/>" : "")).join("") ||
+    "<w:p/>";
   return `${HEADER}<w:document xmlns:w="${WORD}" xmlns:r="${RELATIONSHIPS}"><w:body>${body}${SECTION}</w:body></w:document>`;
 }
 

@@ -3,6 +3,7 @@
 import { zipParts, parseXml, readRelationships, readContentTypes, unreadParts, createWarnings, ExtractionLimit, grouped, firstFive,
   PACKAGE_RELATIONSHIPS_NS, RELATIONSHIPS_NS as R, MAX_ITEMS, MAX_ITEM_CHARS } from './ooxml-package.js';
 import { columnNumber, MAX_COLUMNS } from './cell-reference.js';
+import { decodeCellText } from './spreadsheet-text.js';
 const S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const M = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml';
 const W = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
@@ -51,7 +52,8 @@ function xmlRead(xml, open, text, close, check) {
 }
 function sharedStrings(xml, check) {
   // phonetic: inside <rPh>, a reading aid (furigana) that is not cell text.
-  const strings = []; let current = null, root = false, phonetic = false;
+  // piece: the text of the <t> being read, decoded when it closes (an _xHHHH_ escape never spans two).
+  const strings = []; let current = null, piece = '', root = false, phonetic = false;
   xmlRead(xml, (tag, parent, depth) => {
     const name = local(tag, S);
     if (depth === 1) { if (name !== 'sst') fail(); root = true; }
@@ -63,11 +65,12 @@ function sharedStrings(xml, check) {
     if (name === 'rPh') phonetic = true;
   }, (value, name) => {
     if (name === 't' && current !== null && !phonetic) {
-      current += value;
-      if (current.length > MAX_TEXT) overLimit(`XLSX text limit exceeded: shared string ${strings.length + 1} is longer than ${grouped(MAX_TEXT)} characters.`);
+      piece += value;
+      if (current.length + piece.length > MAX_TEXT) overLimit(`XLSX text limit exceeded: shared string ${strings.length + 1} is longer than ${grouped(MAX_TEXT)} characters.`);
     }
   }, (tag, name, depth) => {
     if (name === 'rPh') phonetic = false;
+    if (name === 't' && current !== null) { current += decodeCellText(piece); piece = ''; }
     if (depth === 2 && name === 'si') { strings.push(current); current = null; }
   }, check);
   if (!root) fail();
@@ -120,7 +123,7 @@ function parseSheet(xml, name, index, shared, items, warnings, check) {
         }
       }
     }
-    if (n === 't' && captureText) { cell.value = (cell.value ?? '') + capture; if (cell.value.length > MAX_TEXT) tooLong(); cell.hasValue = true; captureText = false; }
+    if (n === 't' && captureText) { cell.value = (cell.value ?? '') + decodeCellText(capture); if (cell.value.length > MAX_TEXT) tooLong(); cell.hasValue = true; captureText = false; }
     if (n !== 'c') return;
     if (cell.formula !== null && cell.formula.length > MAX_TEXT) tooLong();
     const { type, formula, value, hasValue, sharedIndex: _sharedIndex, ...location } = cell;

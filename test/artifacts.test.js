@@ -282,6 +282,13 @@ test("a workbook preview shows each cell as Excel would, and never as markup", a
   assert.match(renderWorkbookHtml(written), /This sheet is empty\./);
 });
 
+test("a workbook preview shows text stored with _xHHHH_ escapes as Excel does (#658)", async () => {
+  const book = parseWorkbook(await styledWorkbook({ text: "one_x000D_\ntwo _x0041_ _x005F_x0041_ _x0007_" }));
+  assert.equal(book.sheets[0].rows[1].cells[0].text, "one\r\ntwo A _x0041_ _x0007_", "a shared string");
+  const written = parseWorkbook(buildXlsx(normalizeSheets([{ rows: [["_x0041_ part", "a_b"]] }])));
+  assert.deepEqual(written.sheets[0].rows[0].cells.map((cell) => cell.text), ["_x0041_ part", "a_b"], "an inline string write_document saved");
+});
+
 test("overlapping merged ranges cost no more than the grid they are drawn on (#385)", () => {
   const cell = (column, text) => ({ column, text, kind: "text", bold: false, italic: false, color: null, fill: null, wrap: false, align: "left" });
   const sheet = (merges) => ({ name: "S", columns: [], rows: [{ index: 1, cells: [cell(1, "Top"), cell(3, "Side")] }, { index: 4, cells: [cell(1, "Low")] }],
