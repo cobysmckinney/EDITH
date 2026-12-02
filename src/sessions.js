@@ -207,6 +207,8 @@ export function serializeSession({ messages, summary = "", model = "", toolMode 
       !["bridge", "native"].includes(toolMode)) throw new Error("Invalid session metadata or tool mode.");
   const safeMessages = validateSessionMessages(messages);
   const evidence = validTaskEvidence(taskEvidence);
+  // Said as what it is, not as a fault of the workspace bound to the record.
+  if (!evidence && taskEvidence != null && taskWorkspace != null) throw new Error('Invalid task evidence metadata: the task record cannot be saved.');
   const bound = validTaskWorkspace(taskWorkspace, evidence);
   const featureFields = validateFeatureSessionFields(rest, evidence?.taskId);
   // customTitle: the title is a name the user gave the conversation (renamed

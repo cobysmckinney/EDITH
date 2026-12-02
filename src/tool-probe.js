@@ -25,17 +25,15 @@ export function probeRequestOptions(mode, step) {
 //   send(history, step): the reply to the conversation so far; step is
 //     "call" or "result" (see probeRequestOptions).
 //   execute(call): the tool's result ({ error } when it failed).
-//   onCalled(): the call came back as requested (for a progress note).
 // Returns { ok: true, reply, answer, result } or { ok: false, step, reply?,
 // answer?, error? } where step names what failed: "call" (no requested call
 // came back), "execute" (the local tool failed) or "result" (the round trip
 // gave no final text).
-export async function probeToolCalls({ mode, send, execute, onCalled = () => {} }) {
+export async function probeToolCalls({ mode, send, execute }) {
   const history = [{ role: "user", content: PROBE_PROMPT }];
   const reply = await send(history, "call");
   const calls = prepareToolCalls(reply, mode);
   if (calls.length !== 1 || calls[0].name !== PROBE_TOOL || calls[0].args.path !== ".") return { ok: false, step: "call", reply };
-  onCalled();
   const result = await execute(calls[0]);
   if (result?.error) return { ok: false, step: "execute", reply, error: result.error };
   history.push(reply.message, toolResultMessage(calls[0], result, mode));

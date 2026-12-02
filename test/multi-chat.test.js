@@ -19,7 +19,7 @@ const { CONFIG_PATH, CONFIG_DIR, SESSION_DIR, SCHEDULE_RUNS_DIR } = await import
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { createChatManager, normalizeMaxWorking, CHAT_ID_PATTERN } = await import("../src/desktop/chats.js");
-const { withComputerLease, authorizeComputerRequest, computerLeaseHolder } = await import("../src/agent/computer-lease.js");
+const { withComputerLease, authorizeComputerRequest } = await import("../src/agent/computer-lease.js");
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 const config = (extra = "") => writeFileSync(CONFIG_PATH, baseConfig + extra);
@@ -325,12 +325,10 @@ test("computer calls from different chats never overlap, and Cua authorization r
   });
   const second = withComputerLease(b, undefined, async () => {
     order.push("b start");
-    assert.equal(computerLeaseHolder(), b);
     await authorizeComputerRequest("click in b", undefined);
     order.push("b end");
   });
   await until(() => order.length === 1, "first call");
-  assert.equal(computerLeaseHolder(), a);
   release.resolve();
   await Promise.all([first, second]);
   assert.deepEqual(order, ["a start", "a end", "b start", "b end"]);

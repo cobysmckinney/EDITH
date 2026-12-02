@@ -3,7 +3,7 @@
 // a plain message (#222), and the request's time budget (#224).
 import test, { after, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -26,6 +26,7 @@ const { normalizeQuestion, ASK_USER_NAME } = await import("../src/agent/ask-user
 const { createRequestDeadline } = await import("../src/agent/request.js");
 const { createTaskEvidence, taskOutcome, openActions, uncheckedActions, describeAction } = await import("../src/task-evidence.js");
 const { validOpenTask } = await import("../src/agent/continuation.js");
+const { isFailure } = await import("../src/outcomes.js");
 const { createDesktopUI } = await import("../src/desktop/ui.js");
 const { createHeadlessUI } = await import("../src/headless-ui.js");
 const { saveSession, loadSession } = await import("../src/sessions.js");
@@ -462,8 +463,35 @@ test("a step that never returns is still ended by the hard backstop", async () =
     mock.timers.tick(60_000);
     await running;
   } finally { mock.timers.reset(); }
-  assert.deepEqual(endRuns(ui), ["Stopped"]);
+  // Nobody stopped it: the run failed, and is shown and counted as failed (#645).
+  assert.deepEqual(endRuns(ui), ["Needs attention"]);
+  assert.equal(isFailure(endRuns(ui)[0]), true);
   assert(ui.events.some((event) => event[0] === "message" && event[1] === "ERROR" && /deadline \(REQUEST_DEADLINE_MS\)/.test(String(event[2]))));
+  assert(!ui.events.some((event) => event[0] === "message" && event[1] === "CANCELLED"));
+  assert.deepEqual(ui.events.filter((event) => event[0] === "continuation").at(-1)[1]?.outcome, "Needs attention", "the next message continues the task");
+});
+
+test("a request the user stops still ends Stopped, also once its deadline has passed (#645)", async () => {
+  config("REQUEST_DEADLINE_MS=60000\n");
+  const ui = mockUi();
+  let started = false;
+  const tools = [custom("stuck", () => { started = true; return new Promise(() => {}); }, "read-only")];
+  const { agent } = await agentWith(async () => call("stuck"), { tools, ui });
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const running = agent.submit("Do the stuck thing");
+    while (!started) await new Promise((resolve) => setImmediate(resolve));
+    // Past the budget, inside the grace: the user stops it before the backstop does.
+    mock.timers.tick(60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    await agent.submit("/stop");
+    await running;
+    mock.timers.tick(60_000);
+  } finally { mock.timers.reset(); }
+  assert.deepEqual(endRuns(ui), ["Stopped"]);
+  assert.equal(isFailure("Stopped"), false);
+  assert(ui.events.some((event) => event[0] === "message" && event[1] === "CANCELLED"));
+  assert(!ui.events.some((event) => event[0] === "message" && event[1] === "ERROR"));
 });
 
 test("/update during a request that is not a task turn is refused, not queued and dropped (#393)", async () => {
@@ -548,7 +576,7 @@ test("an open ask_user does not stop the clock while a subagent beside it keeps 
     await running;
   } finally { mock.timers.reset(); }
   assert.equal(aborted, true, "the subagent's hung step is ended by the backstop");
-  assert.deepEqual(endRuns(ui), ["Stopped"]);
+  assert.deepEqual(endRuns(ui), ["Needs attention"]);
 });
 
 test("a config that cannot be read when a request starts fails that request and leaves the chat ready (#390)", async () => {
@@ -565,4 +593,73 @@ test("a config that cannot be read when a request starts fails that request and 
   assert.equal(rounds, 1);
   assert(!ui.events.some((event) => event[0] === "message" && event[1] === "Busy"));
   assert.equal(endRuns(ui).at(-1), "Finished");
+});
+
+// ------------------------------------------- a record that stays saveable --
+
+test("a call with an over-long path does not make the rest of the task unsaveable (#644)", async () => {
+  config("RECOVERY_ENABLED=1\nCONFIRM_TOOLS=0\n");
+  const ui = mockUi();
+  const replies = [call("edit_file", { path: "a".repeat(5000), old_str: "", new_str: "text" }), call("make_directory", { path: "made-644" }), final(),
+    call("make_directory", { path: "made-644-next" }), final()];
+  const { agent } = await agentWith(async () => replies.shift(), { ui });
+  await agent.submit("Write the file and make the folder");
+  assert.equal(toolResult(agent).not_executed, undefined, JSON.stringify(toolResult(agent)));
+  assert.equal(existsSync(join(workspace, "made-644")), true);
+  await agent.submit("One more folder");
+  assert.equal(existsSync(join(workspace, "made-644-next")), true);
+  assert(!ui.events.some((event) => event[0] === "message" && /RECOVERY ERROR/i.test(String(event[1]))), "no checkpoint failed");
+  assert(!JSON.stringify(agent.conversation).includes("pre-dispatch recovery checkpoint failed"));
+  agent.quit();
+});
+
+test("/author-skill with a very long description still lets the task change things (#644)", async () => {
+  config("RECOVERY_ENABLED=1\nCONFIRM_TOOLS=0\nMAX_CONTEXT_CHARS=400000\n");
+  const ui = mockUi();
+  const replies = [call("make_directory", { path: "made-644-skill" }), final()];
+  const { agent } = await agentWith(async () => replies.shift(), { ui });
+  await agent.submit(`/author-skill weekly-report ${"d".repeat(49400)}`);
+  assert.equal(existsSync(join(workspace, "made-644-skill")), true, JSON.stringify(toolResult(agent)));
+  assert.equal(agent.sessionSnapshot().taskEvidence.objective.length, 50000);
+  agent.quit();
+});
+
+// ---------------------------------------- a result too large to return --
+
+test("a changing call whose result is too large is not run again by an identical retry (#646)", async () => {
+  const ui = mockUi();
+  let sent = 0;
+  const invoices = custom("send_invoices", () => { sent++; return { ok: true, receipts: Array.from({ length: 2000 }, (_, id) => ({ id, sent: true, note: "x".repeat(40) })) }; });
+  const replies = [call("send_invoices"), call("send_invoices"), final()];
+  const { agent } = await agentWith(async () => replies.shift(), { ui, tools: [invoices] });
+  await agent.submit("Send the invoices");
+  assert.equal(sent, 1, "the retry is held back until the effect has been looked at");
+  assert.equal(toolResult(agent, 0).outcome_unknown, true);
+  assert.equal(toolResult(agent, 1).blocked_by_unknown, true);
+  assert.deepEqual(agent.sessionSnapshot().taskEvidence.actions.map((action) => action.state), ["outcome_unknown"]);
+  assert.deepEqual(endRuns(ui), ["Unknown"]);
+});
+
+// ------------------------------------------- an edit that changes nothing --
+
+test("repeating an edit that leaves the file as it is does not hide the real edit (#647)", async () => {
+  config("CONFIRM_TOOLS=0\n");
+  const path = join(workspace, "noop-647.txt");
+  const run = async (name, ...steps) => {
+    writeFileSync(path, "old text\n");
+    const ui = mockUi();
+    const replies = [...steps, final(), final()];
+    const { agent } = await agentWith(async () => replies.shift() ?? final(), { ui });
+    await agent.submit(name);
+    return { agent, ui };
+  };
+  const edit = () => call("edit_file", { path, old_str: "old", new_str: "new" });
+  const noop = () => call("edit_file", { path, old_str: "new", new_str: "new" });
+  const read = () => call("read_file", { path });
+  const unread = await run("Edit and repeat", edit(), noop());
+  assert.equal(toolResult(unread.agent).action, "unchanged");
+  assert.deepEqual(endRuns(unread.ui), ["Partial"]);
+  assert(unread.ui.events.some((event) => event[0] === "message" && /Not checked yet: edit_file on noop-647\.txt/.test(String(event[2]))));
+  const checked = await run("Edit, repeat and read back", edit(), noop(), read());
+  assert.deepEqual(endRuns(checked.ui), ["Verified"]);
 });

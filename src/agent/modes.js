@@ -82,12 +82,12 @@ export function installModes(ctx) {
   const stopForegroundUpdates = onCuaForegroundChange(() => { if (!ctx.closed && !ui.closed) publishMeta(); });
 
   // Returns an error message, or "" when the mode was set.
-  function setApprovalMode(mode, { announce = true } = {}) {
+  function setApprovalMode(mode) {
     const wanted = String(mode ?? "").trim().toLowerCase();
     if (!APPROVAL_MODES.includes(wanted)) return `Unknown mode ${JSON.stringify(mode)}. Use ask, auto or plan.`;
     ctx.approvalMode = wanted;
     publishMeta();
-    if (announce) ui.activity(`Approval mode: ${wanted}`);
+    ui.activity(`Approval mode: ${wanted}`);
     return "";
   }
 

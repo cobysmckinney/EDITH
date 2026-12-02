@@ -437,7 +437,7 @@ test("/new closes the chat's helper", { skip: !windows }, async () => {
   const { result, agent } = await runTool("run_shell_elevated", { command: "Write-Output $PID" }, mockUi(true), {}, { quit: false });
   const pid = Number(result.stdout.trim());
   assert.ok(isAlive(pid));
-  await agent.newConversation();
+  await agent.submit("/new");
   assert.ok(await waitUntil(() => !isAlive(pid)), "helper process ended on /new");
   await agent.quit();
 });

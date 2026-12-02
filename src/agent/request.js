@@ -2,7 +2,7 @@
 // /models or /tools test): the operation record, its whole-request
 // deadline, telemetry and usage, error reporting, and the final checkpoint.
 import { readTunables } from "../config.js";
-import { taskOutcome, TaskEvidenceCapacityError } from "../task-evidence.js";
+import { taskOutcome } from "../task-evidence.js";
 import { reportIncident } from "../incidents.js";
 import { partialOutcome } from "../outcomes.js";
 
@@ -68,11 +68,9 @@ export function createRequestDeadline(controller, deadlineMs, { graceMs = Math.m
   };
 }
 
-// A task whose record is full (every change in it still running) could not
-// take its next step: never Finished.
-function capacityOutcome(evidence) {
-  return partialOutcome(taskOutcome(evidence));
-}
+// Whether the deadline, not a person, aborted the request (fire, above): a
+// step never returned. Nobody stopped that run, so it does not end "Stopped".
+const endedByDeadline = (signal) => signal.reason?.name === "TimeoutError";
 
 // How a task turn ended, from its evidence. A subagent that did not report
 // complete leaves part of the task undone (src/agent/root-frame.js). This is
@@ -146,14 +144,6 @@ export function installRequests(ctx) {
     catch (err) { ui.activity(`Request ${current.id}: recovery checkpoint not saved: ${err.message}`, "warning"); }
   }
 
-  // A task whose record is full (every change in it still running) cannot
-  // take another step, so the next plain message starts a new task instead
-  // of failing the same way; /continue still reaches this one.
-  function noteOutcome(outcome, failure) {
-    ctx.noteTaskOutcome(outcome);
-    if (failure instanceof TaskEvidenceCapacityError) ctx.closeOpenTask();
-  }
-
   // request: { kind, state, run(current), taskTurn, checkpointAfter, userMessage }
   //   kind: telemetry/incident label ("turn", "models", "tool_test", "author_skill", "learn").
   //   taskTurn: the outcome comes from the task's evidence.
@@ -183,8 +173,7 @@ export function installRequests(ctx) {
       // Out of quota everywhere with a known reset: the task pauses and
       // continues by itself then, instead of needing attention.
       const pausedUntil = !controller.signal.aborted && isCurrent(current) ? ctx.pauseForQuota(err, request) ?? null : null;
-      outcome = controller.signal.aborted ? "Stopped" : pausedUntil ? "Paused" : err instanceof TaskEvidenceCapacityError && ctx.activeTaskEvidence
-        ? capacityOutcome(ctx.activeTaskEvidence) : "Needs attention";
+      outcome = controller.signal.aborted && !endedByDeadline(controller.signal) ? "Stopped" : pausedUntil ? "Paused" : "Needs attention";
       failure = err;
       if (isCurrent(current)) await reportFailure(current, err, request, pausedUntil);
     } finally {
@@ -192,7 +181,7 @@ export function installRequests(ctx) {
       telemetry.requestFinished(outcome, failure);
       if (isCurrent(current)) {
         // Whether the chat's next plain message continues this task.
-        if (request.taskTurn || current.turn) noteOutcome(outcome, failure);
+        if (request.taskTurn || current.turn) ctx.noteTaskOutcome(outcome);
         if (request.checkpointAfter) checkpointAfter(current);
         ctx.operation = null;
         ui.setState("Ready");

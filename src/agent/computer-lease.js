@@ -85,8 +85,3 @@ export function leaseComputerTools(ctx, registry) {
   }
   return registry;
 }
-
-// For tests and diagnostics: which agent holds the lease, if any.
-export function computerLeaseHolder() {
-  return holder?.ctx ?? null;
-}

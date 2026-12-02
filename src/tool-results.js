@@ -120,13 +120,15 @@ function shortenField(bounded, field, length) {
 const PAYLOAD_FIELDS = ["content", "stdout", "stderr", "text", "files", "matches", "results", "items", "item_json", "memories", "lines", "entries"];
 // Always an object (or an array): a custom tool may return null or a plain
 // value, which is kept under `result` so callers can read fields safely.
+// A result that cannot be returned at all says nothing about what the call
+// did: its outcome is unknown, so a changing call is not repeated blindly.
 export function boundToolResult(result, limit = MAX_TOOL_RESULT_CHARS) {
   if (result === null || ["string", "number", "boolean"].includes(typeof result)) result = { result };
   let text;
   try { text = JSON.stringify(result); } catch {
-    return { error: "Tool returned a non-JSON-serializable result. It may already have performed its operation." };
+    return outcomeUnknown("Tool returned a non-JSON-serializable result. It may already have performed its operation.");
   }
-  if (text === undefined) return { error: "Tool returned no JSON result. It may already have performed its operation." };
+  if (text === undefined) return outcomeUnknown("Tool returned no JSON result. It may already have performed its operation.");
   if (text.length <= limit) return JSON.parse(text);
   const bounded = result && typeof result === "object" && !Array.isArray(result) ? JSON.parse(text) : {};
   bounded.truncated = true;
@@ -142,10 +144,8 @@ export function boundToolResult(result, limit = MAX_TOOL_RESULT_CHARS) {
     }
   }
   if (JSON.stringify(bounded).length <= limit && typeof result === "object" && !Array.isArray(result)) return bounded;
-  return {
-    error: "Tool result omitted: required metadata or custom payload exceeds the result budget. The operation may have completed; do not repeat mutations blindly. Inspect state with a smaller read-only request.",
-    result_omitted: true,
-  };
+  return outcomeUnknown("Tool result omitted: required metadata or custom payload exceeds the result budget. The operation may have completed; do not repeat mutations blindly. Inspect state with a smaller read-only request.",
+    { result_omitted: true });
 }
 
 // JSON with every object's keys sorted, so equal values give equal text.
