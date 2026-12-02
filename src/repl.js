@@ -163,7 +163,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
         resolve(value);
       }
       function cancelRead() {
-        if (interactive) rl.write(null, { ctrl: true, name: "u" });
+        discardTypedLine();
         finish(null);
       }
       waiters.push(finish);
@@ -173,6 +173,15 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       // true: the cursor stays at the end of a line typed before the prompt.
       if (interactive) rl.prompt(true);
     });
+  }
+
+  // What was typed into a cancelled prompt is not the next line: a secret
+  // would be drawn in clear at the next prompt and sent on Enter. Ctrl+U
+  // only deletes up to the cursor, so the cursor goes to the end first.
+  function discardTypedLine() {
+    if (!interactive) return;
+    rl.write(null, { ctrl: true, name: "e" });
+    rl.write(null, { ctrl: true, name: "u" });
   }
 
   // A line still being typed when a fresh prompt opens is not its answer
@@ -256,7 +265,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     // Ctrl+C cancels the active request, or quits when idle. The pending read
     // resolves to null so no prompt is left dangling; the main loop re-prompts.
     const waiter = waiters.shift();
-    if (waiter) waiter(null);
+    if (waiter) { discardTypedLine(); waiter(null); }
     try { ui.onCancel(true, "Ctrl+C"); } catch {}
   });
 

@@ -167,6 +167,10 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
     if (waiter.stash) {
       draft = waiter.stash;
       waiter.stash = null;
+    } else if (index === 0 && (waiter.label || waiter.secret)) {
+      // What was typed into a cancelled question is its answer, never the
+      // next message: a secret would be drawn in clear and sent on Enter.
+      draft = editor.emptyDraft();
     }
     if (line !== null) echo(line, waiter);
     changed();

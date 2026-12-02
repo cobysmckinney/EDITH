@@ -176,6 +176,46 @@ test("a password prompt does not take a line or a half-typed line entered before
   } finally { t.ui.close(); }
 });
 
+// #637: Ctrl+C at a prompt discards what was typed into it. Left in the line,
+// a secret would be drawn in clear at the next prompt and sent on Enter.
+for (const [name, options] of [["line mode", {}], ["the full screen", { rows: 24 }]]) {
+  test(`Ctrl+C at a secret prompt leaves nothing typed behind (${name})`, async () => {
+    const t = terminal(options);
+    try {
+      const secret = t.ui.ask("API key", true);
+      await turn();
+      // Left arrow: the cursor is not at the end of the line when it is cancelled.
+      t.stdin.write("hunter2\x1b[D");
+      await turn();
+      t.stdin.write("\x03");
+      await assert.rejects(secret, /Cancelled/);
+      const next = t.ui.readLine();
+      await turn();
+      t.stdin.write("\r");
+      assert.equal(await next, "");
+      assert.doesNotMatch(t.text(), /hunter2|r2/);
+    } finally { t.ui.close(); }
+  });
+}
+
+test("a secret prompt cancelled by its signal leaves nothing typed behind", async () => {
+  const t = terminal();
+  try {
+    const abort = new AbortController();
+    const secret = t.ui.readLine("  Password: ", { signal: abort.signal, secret: true, fresh: true });
+    await turn();
+    t.stdin.write("hunter2\x1b[D\x1b[D");
+    await turn();
+    abort.abort();
+    assert.equal(await secret, null);
+    const next = t.ui.readLine();
+    await turn();
+    t.stdin.write("\r");
+    assert.equal(await next, "");
+    assert.doesNotMatch(t.text(), /hunter2|r2/);
+  } finally { t.ui.close(); }
+});
+
 test("piped input still answers prompts in order, with no delay", async () => {
   const t = terminal({ tty: false });
   try {

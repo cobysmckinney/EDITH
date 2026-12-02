@@ -177,6 +177,59 @@ test("secret questions are masked, kept out of history and restore the draft", a
   assert.equal(t.snapshot().composer.text, "my draft");
 });
 
+// #637: what was typed into a prompt is not left in the composer when the
+// prompt is cancelled, where it would be drawn in clear and sent on Enter.
+for (const [how, cancel] of [
+  ["Esc", (t) => t.press("escape")],
+  ["Ctrl+C", (t) => t.controller.handleKey("c", { ctrl: true })],
+  ["the turn's signal", (t, abort) => abort.abort()],
+]) {
+  test(`a secret prompt cancelled by ${how} leaves nothing typed behind`, async () => {
+    const t = harness();
+    const abort = new AbortController();
+    const secret = t.ui.readLine("Password", { signal: abort.signal, secret: true, fresh: true });
+    t.type("hunter2");
+    assert.equal(t.snapshot().composer.secret, true);
+    cancel(t, abort);
+    assert.equal(await secret, null);
+    assert.deepEqual(t.snapshot().composer, { ...t.snapshot().composer, text: "", cursor: 0, secret: false });
+    t.press("return");
+    assert.equal(t.ui.pendingInput(), 0);
+    t.press("upArrow");
+    assert.equal(t.snapshot().composer.text, "");
+    assert(!t.texts().some((text) => text.includes("hunter2")));
+  });
+}
+
+test("a cancelled secret prompt gives back the draft typed before it", async () => {
+  const t = harness();
+  t.type("my draft");
+  const secret = t.ui.ask("API key", true);
+  t.type("hunter2");
+  t.press("escape");
+  await assert.rejects(secret, /Cancelled/);
+  assert.equal(t.snapshot().composer.text, "my draft");
+});
+
+test("a cancelled labelled prompt clears its answer; one waiting behind the main prompt keeps the draft", async () => {
+  const t = harness();
+  const name = t.ui.readLine("User name", { fresh: true, commands: false });
+  t.type("CORP\\admin");
+  t.press("escape");
+  assert.equal(await name, null);
+  assert.equal(t.snapshot().composer.text, "");
+
+  const main = t.ui.readLine();
+  const abort = new AbortController();
+  const queued = t.ui.readLine("Password", { signal: abort.signal, secret: true });
+  t.type("a message");
+  abort.abort();
+  assert.equal(await queued, null);
+  assert.equal(t.snapshot().composer.text, "a message");
+  t.press("return");
+  assert.equal(await main, "a message");
+});
+
 test("the model picker filters as you type", async () => {
   const t = harness();
   const picked = t.ui.pickModel(["gpt-a", "claude-b", "claude-c"], 3);
