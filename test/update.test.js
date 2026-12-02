@@ -613,3 +613,58 @@ test("download progress reaches the window a few times a second, as the last vie
   assert.equal(views.length, count + 1);
   controller.dispose();
 });
+
+// Installed under Program Files (or on the runtime there, for an update that
+// brings a new one): nothing downloads by itself; "Install update" runs
+// `src/main.js update` as an administrator.
+test("an update that needs an administrator waits for Install update and runs update elevated", async (t) => {
+  const elevations = [];
+  let answer = { approved: true, exitCode: 0, output: "", errors: "" };
+  const { root, latest, staged, controller, settle } = controllerFor(t, {
+    platform: "win32", canChange: () => false, machineRuntime: "C:\\Program Files\\EDITH\\electron",
+    env: { EDITH_NODE: "C:\\Program Files\\EDITH\\electron\\win32-x64-v1\\electron.exe", EDITH_UPDATE_URL: "https://example.test/content/" },
+    elevate: async (options) => { elevations.push(options); return answer; } });
+  await controller.checkNow();
+  await settle();
+  assert.equal(controller.view().needsAdmin, "install-folder");
+  assert.deepEqual(staged, [], "nothing downloads by itself");
+  assert.deepEqual(elevations, [], "and nothing asks for an administrator by itself");
+  await controller.install();
+  assert.equal(elevations.length, 1);
+  assert.deepEqual(elevations[0].args, [join(root, "src", "main.js"), "update", "--channel", "stable", "--runtime-dir", "C:\\Program Files\\EDITH\\electron"]);
+  assert.deepEqual(elevations[0].env, { ELECTRON_RUN_AS_NODE: "1", EDITH_UPDATE_URL: "https://example.test/content/" });
+  assert.equal(controller.view().phase, "idle");
+  assert.equal(controller.view().available, false);
+  assert.throws(() => controller.install(), /No update is waiting/);
+
+  // Refused, or failed: said in a sentence.
+  await controller.checkNow(); await settle();
+  answer = { approved: false, exitCode: null, output: "", errors: "" };
+  await controller.install();
+  assert.match(controller.view().error, /No administrator approved it/);
+  await controller.checkNow(); await settle();
+  answer = { approved: true, exitCode: 1, output: "", errors: "Wingman: The release on the update server is not signed\n" };
+  await controller.install();
+  assert.equal(controller.view().error, "It did not install: The release on the update server is not signed");
+
+  // Switching channel there is done as an administrator too.
+  await controller.setChannel("beta");
+  assert.deepEqual(elevations.at(-1).args.slice(1, 4), ["update", "--channel", "beta"]);
+  assert.equal(readActive(root).channel, "stable", "active.json is left to the elevated update");
+  controller.dispose();
+  void latest;
+});
+
+// Only code in folders the user cannot change runs elevated: a runtime
+// outside Program Files is refused, not run as an administrator.
+test("Install update runs elevated only on the runtime under Program Files", async (t) => {
+  const elevations = [];
+  const { controller, settle } = controllerFor(t, { platform: "win32", canChange: () => false, machineRuntime: "C:\\Program Files\\EDITH\\electron",
+    env: { EDITH_NODE: "C:\\Users\\me\\AppData\\Local\\edith-electron\\v1\\electron.exe" },
+    elevate: async (options) => { elevations.push(options); return { approved: true, exitCode: 0 }; } });
+  await controller.checkNow(); await settle();
+  await controller.install();
+  assert.deepEqual(elevations, []);
+  assert.match(controller.view().error, /not under Program Files/);
+  controller.dispose();
+});

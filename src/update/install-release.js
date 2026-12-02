@@ -130,7 +130,7 @@ async function installNew(target, channel, common) {
 // releases nothing uses removed. channel: the one asked for, which the copy
 // then follows; null keeps its own.
 async function updateInstalled(root, channel, common) {
-  const { report, platformKey, prepareRuntime, pruneRuntimes } = common;
+  const { report, platformKey, prepareRuntime, pruneRuntimes, keep = [] } = common;
   const unlock = lockStaging(root);
   if (!unlock) throw new Error("Wingman is downloading an update into this folder right now. Run this again when it has finished.");
   try {
@@ -145,7 +145,7 @@ async function updateInstalled(root, channel, common) {
     if (!staged.reused) reportStaged(report, latest, staged.modules, platformKey);
     selectChannel(root, followed);
     activateVersion(root, followed, latest, common.resultPath ? { resultPath: common.resultPath } : {});
-    const remaining = pruneVersions(root);
+    const remaining = pruneVersions(root, { keep });
     try { pruneRuntimes?.([...remaining, root].map((directory) => join(directory, "src", "desktop", "electron-runtime.json"))); } catch { /* next time */ }
     return { status: "updated", directory: root, channel: followed, version: latest.version, commit: latest.commit, from: current.version ?? null,
       dependencies: staged.reused ? "on disk" : staged.modules };
@@ -153,10 +153,13 @@ async function updateInstalled(root, channel, common) {
 }
 
 // The desktop runtime a staged release names, prepared as the desktop
-// app's updater does (Windows x64; nothing elsewhere).
-async function desktopRuntime() {
+// app's updater does (Windows x64; nothing elsewhere): in this user's own
+// folder, or in runtimeDirectory (the one under Program Files).
+async function desktopRuntime(runtimeDirectory = null) {
   const { prepareElectronRuntime, pruneElectronRuntimes } = await import("../desktop/launch.js");
-  return { prepareRuntime: prepareElectronRuntime, pruneRuntimes: pruneElectronRuntimes };
+  if (!runtimeDirectory) return { prepareRuntime: prepareElectronRuntime, pruneRuntimes: pruneElectronRuntimes };
+  return { prepareRuntime: (manifestPath, options) => prepareElectronRuntime(manifestPath, { ...options, cacheDirectory: runtimeDirectory }),
+    pruneRuntimes: (manifestPaths) => pruneElectronRuntimes(manifestPaths, { cacheDirectory: runtimeDirectory }) };
 }
 
 // Installs the newest release of the channel into directory, or brings the
@@ -170,19 +173,21 @@ async function desktopRuntime() {
 //   sourceArchive  path of the source archive the bootstrap checked (not removed)
 //   report       { start, update, done, fail, note, stop }
 //   node         the Node.js that runs npm ci (default: this one)
+//   runtimeDirectory  where a new desktop runtime goes (default: this user's own folder)
+//   keep         commits of releases to keep although no channel names them
 // Tests also pass platformKey, install (npm ci), downloads, prepareRuntime,
 // pruneRuntimes, resultPath and now.
 // Returns { status: "installed" | "updated" | "up-to-date", directory,
 // channel?, version, commit, from?, dependencies? }.
 export async function installRelease({ directory, installed, channel = null, base, publicKeys, cached, sourceArchive = null, report = quiet,
   node = process.execPath, platformKey = `${process.platform}-${process.arch}`, install = installModules, downloads = installerDownloads({ cached }),
-  prepareRuntime, pruneRuntimes, resultPath, now } = {}) {
+  prepareRuntime, pruneRuntimes, resultPath, now, runtimeDirectory = null, keep = [] } = {}) {
   if (channel !== null && !CHANNELS.includes(channel)) throw new Error("--channel must be stable or beta.");
   const target = resolve(directory);
-  const runtime = installed && prepareRuntime === undefined ? await desktopRuntime() : { prepareRuntime, pruneRuntimes };
+  const runtime = installed && prepareRuntime === undefined ? await desktopRuntime(runtimeDirectory) : { prepareRuntime, pruneRuntimes };
   const common = { baseUrl: base, publicKeys, download: downloads.download, downloadFile: downloads.downloadFile, retrieve: downloads.retrieve,
     sourceArchive, report, platformKey, install, node, env: { ...process.env, EDITH_NODE: node }, onProgress: progressReporter(report),
-    prepareRuntime: runtime.prepareRuntime ?? null, pruneRuntimes: runtime.pruneRuntimes ?? null, resultPath, ...(now ? { now: now() } : {}) };
+    prepareRuntime: runtime.prepareRuntime ?? null, pruneRuntimes: runtime.pruneRuntimes ?? null, resultPath, keep, ...(now ? { now: now() } : {}) };
   try {
     return installed ? await updateInstalled(target, channel, common) : await installNew(target, channel ?? "stable", common);
   } finally { report.stop(); }

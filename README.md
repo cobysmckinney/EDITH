@@ -8,7 +8,7 @@ Wingman works with any OpenAI-compatible model API, or with your Codex or Claude
 
 Windows needs nothing else: the installer downloads Wingman's signed desktop runtime, which contains Node.js. macOS and Linux need Node.js 22.13 or newer (https://nodejs.org). The installers never install Node.js for you.
 
-Windows (PowerShell; installs for you only, no administrator rights):
+Windows (PowerShell; Wingman goes in Program Files, so Windows asks for an administrator once):
 
 ```
 irm https://agent.ascii.computer/install.ps1 | iex
@@ -20,7 +20,7 @@ macOS and Linux (adds the `edith` command for the terminal interface):
 curl -fsSL https://agent.ascii.computer/install.sh | bash
 ```
 
-The installer verifies the signed release and every file's checksum before installing. On Windows it then downloads and checks the desktop runtime and creates Wingman shortcuts on the Desktop and in the Start Menu. For the beta channel, set `EDITH_CHANNEL=beta` first. On macOS and Linux the desktop app needs an Electron you provide (`EDITH_ELECTRON_PATH`).
+The installer verifies the signed release and every file's checksum before installing. On Windows it then downloads and checks the desktop runtime and creates Wingman shortcuts on the Desktop and in the Start Menu. For the beta channel, set `EDITH_CHANNEL=beta` first; to install on Windows without an administrator, set `EDITH_PER_USER=1` (Wingman then goes in your own folder). On macOS and Linux the desktop app needs an Electron you provide (`EDITH_ELECTRON_PATH`).
 
 From a git checkout instead: `npm ci`, then `npm start desktop`. More in [Installing and updating](docs/installing.md).
 

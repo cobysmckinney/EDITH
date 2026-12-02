@@ -21,6 +21,7 @@ These are read from the environment only:
 | `EDITH_UPDATE_URL` | Another update server (https:// or http://). |
 | `EDITH_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
 | `EDITH_INSTALL_DIR`, `EDITH_BIN_DIR` | Where the website installer puts Wingman, and the `edith` command (Windows: `%LOCALAPPDATA%\Microsoft\WindowsApps` by default). |
+| `EDITH_PER_USER` | Windows: `1` has the website installer put Wingman and its desktop runtime in your own folder (`%LOCALAPPDATA%\Programs\Wingman`, `%LOCALAPPDATA%\edith-electron`) instead of under Program Files, so it needs no administrator. |
 | `NO_COLOR` | No colors in the terminal and the installers. |
 | `TERM=dumb` | No interactive rendering in the terminal. |
 
