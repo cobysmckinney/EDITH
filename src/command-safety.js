@@ -744,7 +744,8 @@ function startProcessTakesOver(args, ctx) {
   return !(hasParam(args, ["nonewwindow"], 2) || /^hid/.test(paramValue(args, "windowstyle", 2) ?? ""));
 }
 
-const recursiveDelete = (args) => hasParam(args, ["recurse"], 1) || shortFlags(args, "rRfvidI", "r") || shortFlags(args, "rRfvidI", "R")
+// The arguments are lowercased, so "-R" arrives as "-r".
+const recursiveDelete = (args) => hasParam(args, ["recurse"], 1) || shortFlags(args, "rRfvidI", "r")
   || args.includes("--recursive") || slashFlag(args, "/s");
 const forcedDelete = (args) => hasParam(args, ["force"], 2) || shortFlags(args, "rRfvidI", "f") || args.includes("--force")
   || slashFlag(args, "/q", "/f");
@@ -828,6 +829,8 @@ const DISK_ERASERS = ["format", "format-volume", "clear-disk", "initialize-disk"
 // mkfs and newfs have one program per file system: mkfs.ext4, mkfs.xfs, newfs_hfs.
 const erasesDisks = (name) => DISK_ERASERS.includes(name) || /^(?:mkfs|newfs)(?:[._]|$)/.test(name);
 
+// Called with the lowercased arguments and with the arguments as written
+// (ctx.raw), so both -c and -C are listed.
 const gitArgs = (args) => {
   let i = 0;
   while (i < args.length && args[i].startsWith("-")) i += ["-c", "-C", "--git-dir", "--work-tree", "--namespace"].includes(args[i]) ? 2 : 1;
@@ -980,8 +983,9 @@ const SEGMENT_RULES = [
   // Credentials and secrets
   { category: "credentials", commands: ["cmdkey", "vaultcmd", "mimikatz", "procdump", "procdump64", "lazagne", "secretsdump", "pypykatz", "createdump"],
     label: "Accesses saved credentials or secrets", test: (a, ctx) => (!["procdump", "procdump64", "createdump"].includes(ctx.name) || a.some((arg) => arg.includes("lsass"))) && `${ctx.name} reads or dumps stored credentials` },
-  { category: "credentials", commands: ["convertfrom-securestring", "export-pfxcertificate", "export-certificate"], label: "Accesses saved credentials or secrets",
-    test: (_a, ctx) => ctx.name !== "export-certificate" && "exports a secret or private key" },
+  // Export-Certificate writes the public certificate only, and is not listed.
+  { category: "credentials", commands: ["convertfrom-securestring", "export-pfxcertificate"], label: "Accesses saved credentials or secrets",
+    test: () => "exports a secret or private key" },
   { category: "credentials", commands: ["reg"], label: "Accesses saved credentials or secrets",
     test: (a) => a[0] === "save" && a.some((arg) => /^hk(lm|ey_local_machine)\\(sam|system|security)\b/.test(arg)) && "saves the SAM/SYSTEM/SECURITY hive (password hashes)" },
   { category: "credentials", commands: ["netsh"], label: "Accesses saved credentials or secrets",

@@ -706,6 +706,8 @@ test("readAgentsContext caches AGENTS.md content by mtime and picks up edits", (
   writeFileSync(AGENTS_PATH, "fixture guidance, revised");
   const third = readAgentsContext();
   assert.match(third.text, /fixture guidance, revised/);
+  // What its caller reads, and nothing else (#687).
+  assert.deepEqual(Object.keys(third).sort(), ["text", "warnings"]);
 });
 
 // 21. Effects come from one source; schemas validate once; images read once.

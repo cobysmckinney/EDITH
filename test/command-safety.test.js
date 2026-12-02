@@ -920,6 +920,19 @@ test("-Name:'quoted value' is read like -Name value, and PowerShell's other dash
   assert.deepEqual(scanCommands("rm x \u2013rf", "bash")[0].tokens.map((token) => token.value), ["rm", "x", "\u2013rf"]);
 });
 
+test("rule entries that could never match are gone, and what they stood beside reads as before (#687)", () => {
+  // Arguments are lowercased before the rules see them: -R is matched as -r.
+  for (const command of ["rm -R ./dist", "rm -Rf ./dist", "rm -fR ./dist"]) assert.ok(labels(command, BASH).includes("Deletes files recursively"), command);
+  // A public certificate is not a secret; a .pfx holds the private key.
+  assert.deepEqual(labels("Export-Certificate -Cert $cert -FilePath .\\site.cer", WIN), []);
+  assert.deepEqual(labels("Export-PfxCertificate -Cert $cert -FilePath .\\site.pfx -Password $p", WIN), ["Accesses saved credentials or secrets"]);
+  // git's -C <folder> is skipped in the arguments as written too, where the options are read by their case.
+  assert.deepEqual(labels("git -C repo branch -D feature", BASH), ["Force-deletes a branch or rewrites history"]);
+  assert.deepEqual(labels("git -C repo branch -d feature", BASH), []);
+  assert.deepEqual(labels("git -C repo restore --staged notes.md", BASH), []);
+  assert.deepEqual(labels("git -C repo restore notes.md", BASH), ["Discards uncommitted changes"]);
+});
+
 test("the text rules and the scanner stay fast on long input (#462)", () => {
   const timed = (text, shell) => {
     const started = Date.now();

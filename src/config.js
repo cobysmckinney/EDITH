@@ -2,7 +2,7 @@ import { runtimeKind } from "./model-runtimes/common.js";
 import {
   readFileSync, existsSync, mkdirSync, statSync, realpathSync,
 } from "node:fs";
-import { join, dirname, relative, resolve as _resolve } from "node:path";
+import { join, dirname, relative } from "node:path";
 import {
   CONFIG_DIR, CONFIG_PATH, SESSION_DIR,
   SKILLS_DIR, TOOLS_DIR, SUBAGENTS_DIR, MAX_GUIDANCE_CHARS,
@@ -264,7 +264,7 @@ export function readTunables(config = readSavedConfig()) {
   // endpoint it is sent to, which may not be the default endpoint.
   tunables.streamUsageAuto = !["0", "1"].includes(String(config.STREAM_USAGE ?? "").trim());
 
-  return { tunables, warnings, raw: config };
+  return { tunables, warnings };
 }
 
 // The warnings of this read that the last one did not have: a problem in the
@@ -288,7 +288,7 @@ export function findAgentsFiles(startDirectory = workspaceDirectory()) {
     .slice(-MAX_AGENTS_FILES)
     .map((candidate) => {
       const stats = statSync(candidate);
-      return { path: candidate, size: stats.size, mtimeMs: stats.mtimeMs, isWorkspaceFile: dirname(candidate) === _resolve(startDirectory) };
+      return { path: candidate, size: stats.size, mtimeMs: stats.mtimeMs };
     });
 }
 
@@ -336,7 +336,7 @@ export function readAgentsContext(startDirectory = workspaceDirectory()) {
     }
 
     totalChars += content.length;
-    sections.push({ path: file.path, content, ...file });
+    sections.push({ path: file.path, content });
   }
 
   const closest = sections.at(-1);
@@ -348,7 +348,7 @@ export function readAgentsContext(startDirectory = workspaceDirectory()) {
     })
     .join("\n\n");
 
-  return { sections, text, warnings, files };
+  return { text, warnings };
 }
 
 export function writeAgentsFile(filePath, text) {
