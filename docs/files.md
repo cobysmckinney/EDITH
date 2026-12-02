@@ -33,7 +33,6 @@ Everything Wingman stores for you is in `~/.edith` (on Windows, `%USERPROFILE%\.
 Outside `~/.edith`:
 
 - `AGENTS.md` in a workspace (and the folders above it): project guidance; see [Skills and subagents](skills-and-subagents.md#project-guidance-agentsmd).
-- `%ProgramFiles%/Wingman`: the program, where the website installer puts it (it asks for an administrator once), shared by every user of the computer.
-- `%ProgramFiles%/EDITH/electron`: the unpacked desktop runtime, there too.
-- `%LOCALAPPDATA%/Programs/Wingman` and `%LOCALAPPDATA%/edith-electron`: the program and the runtime where they were installed for you only: an install with `EDITH_PER_USER=1`, a copy installed before Wingman went under Program Files, or (the runtime) a checkout.
+- `%ProgramFiles%/Wingman`: all of Wingman, shared by every user of the computer. `app` is the program, where the website installer puts it (it asks for an administrator once); `electron` is the unpacked desktop runtime.
+- `%LOCALAPPDATA%/Programs/Wingman` and `%LOCALAPPDATA%/edith-electron`: the program and the runtime where they were installed for you only: an install with `EDITH_PER_USER=1`, a copy installed before Wingman went under Program Files, or (the runtime) a checkout set up with `-PerUser` or started without setup.
 - The install folder: the program itself, with each release under `versions/` (see [Installing and updating](installing.md#install-layout)).
