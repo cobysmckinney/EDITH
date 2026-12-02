@@ -616,3 +616,55 @@ test("approval path rules compare canonical paths", () => {
   const short = shortPath(join(workspace, "approved"));
   if (short) assert.equal(decide(join(short, "notes.md")), "allow");
 });
+
+// --- #634: a deny or ask path rule guards its folder from either end of a copy or move ---
+
+test("a deny or ask path rule applies when any path the call names is inside it (#634)", () => {
+  const guarded = join(fixture, "private");
+  const glob = `${canonical(guarded)}/**`;
+  const inside = join(guarded, "a.txt");
+  const outside = join(workspace, "a.txt");
+  const calls = [
+    ["read_file", { path: inside }],
+    ["delete_path", { path: inside }],
+    ["copy_path", { source: inside, destination: outside }],
+    ["move_path", { source: inside, destination: outside }],
+    ["move_path", { source: outside, destination: inside }],
+    ["copy_path", { source: outside, destination: join(guarded, "sub", "b.txt") }],
+    // Files a call only reads, under their own argument names.
+    ["graph", { method: "POST", path: "/me/messages/1/attachments", attachment_file: inside }],
+    ["graph", { method: "PUT", path: "/me/drive/root:/a.txt:/content", body_file: inside }],
+    ["browser", { operation: "upload", files: [outside, inside] }],
+  ];
+  for (const decision of ["deny", "ask"]) {
+    const rules = compile({ tool: "*", path: glob, decision });
+    // CONFIRM_TOOLS=0: without the rule every one of these would run unasked.
+    for (const [name, args] of calls) {
+      assert.deepEqual(decide({ name, args }, rules, { confirmTools: false }), { decision, source: "rule" }, `${decision} ${name} ${JSON.stringify(args)}`);
+    }
+    if (decision === "deny") for (const [name, args] of calls) assert.equal(deniedEverywhere(rules, { name, args }), true, `${name} ${JSON.stringify(args)}`);
+    // A call that names no path inside is left to the default.
+    for (const [name, args] of [
+      ["move_path", { source: outside, destination: join(workspace, "b.txt") }],
+      ["read_file", { path: join(fixture, "private-notes.txt") }],
+      ["browser", { operation: "upload", files: [outside] }],
+      ["graph", { method: "GET", path: "/me/messages" }],
+    ]) assert.deepEqual(decide({ name, args }, rules, { confirmTools: false }), { decision: "allow", source: "default" }, `${name} ${JSON.stringify(args)}`);
+  }
+  // An ask rule ahead of an allow rule keeps asking for a move out of its folder.
+  const ordered = compile({ tool: "*", path: glob, decision: "ask" }, { tool: "move_path", decision: "allow" });
+  assert.equal(decide({ name: "move_path", args: { source: inside, destination: outside } }, ordered).source, "rule");
+  assert.equal(decide({ name: "move_path", args: { source: inside, destination: outside } }, ordered).decision, "ask");
+});
+
+test("an allow path rule still needs every path the call names to be inside it (#634)", () => {
+  const allowed = join(workspace, "allowed");
+  const rules = compile({ tool: "*", path: `${canonical(allowed)}/**`, decision: "allow" });
+  const inside = join(allowed, "a.txt");
+  const outside = join(elsewhere, "a.txt");
+  assert.equal(decide({ name: "move_path", args: { source: inside, destination: join(allowed, "b.txt") } }, rules).decision, "allow");
+  assert.equal(decide({ name: "move_path", args: { source: inside, destination: outside } }, rules).decision, "ask");
+  assert.equal(decide({ name: "copy_path", args: { source: outside, destination: inside } }, rules).decision, "ask");
+  // A file a call only reads is not a path an allow rule is about: the rule does not start to cover uploads.
+  assert.equal(decide({ name: "browser", args: { operation: "upload", files: [inside] } }, rules).decision, "ask");
+});
