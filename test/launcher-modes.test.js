@@ -74,7 +74,7 @@ test("a first argument that names no mode prints the usage and exits with 2", (t
 test("no argument starts the terminal interface, which runs until its input ends", (t) => {
   const home = folder(t);
   const result = run(home, mainJs, [], { API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native",
-    WINGMAN_CLASSIC_CLI: "1", EDITH_LOG: "0" });
+    WINGMAN_CLASSIC_CLI: "1" });
   assert.equal(result.status, 0, result.stderr);
   assert.doesNotMatch(result.stderr, /^Wingman: /m, "no start or shutdown failure");
   // The splash, shown once the agent has started, names the model in use.
