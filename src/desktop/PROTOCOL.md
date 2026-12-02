@@ -646,7 +646,10 @@ apply buffered events with `seq > snapshot.seq` (the renderer's chat store does 
   (`src/agent/computer-lease.js`); Cua authorization prompts appear in the chat
   whose call is running.
 - `/new` or `/resume` resets the Cua session only when no other chat is working.
-- `/exit` in any chat closes the app; `forceQuit()` stops every chat and exits.
+- `/exit` in any chat closes the window as its close button does (see Closing
+  the window): the chat is not ended before that is decided, so it goes on
+  working when the question is answered Cancel. `forceQuit()` stops every chat
+  and exits.
 
 ## Telling the user
 

@@ -58,7 +58,8 @@ async function waitUntil(condition, ms, interval = 25) {
 //   agentDependencies              merged into every agent's dependencies
 //   resetComputer / shutdownComputer   the process-wide Cua session
 //   setForeground(allowed)         allows or forbids foreground Cua control
-//   onExitRequest()                /exit in any chat (closes the app)
+//   onExitRequest()                /exit in any chat: close the app, or ask first;
+//                                  the chat stays as it is until quitAll or drain
 //   onSessionsChanged()            saved sessions may have changed
 //   onStatus(summary)              after every chats:status event
 //   onRun(event)                   a chat's task started or ended (src/desktop/attention.js):
@@ -279,9 +280,13 @@ export function createChatManager(options) {
       // From the open-chat list (a path or null); undefined once applied.
       savedDirectory: directory,
     };
-    chat.ui = createUI((event) => forward(chat, event), () => { if (!chat.closing && !quitting) onExitRequest(); });
+    // /exit asks the app to close. The chat goes on until that is decided:
+    // the close may be cancelled (another chat is working), and the agents
+    // quit in quitAll or the drain once it is not.
+    const requestExit = () => { if (!chat.closing && !quitting) onExitRequest(); };
+    chat.ui = createUI((event) => forward(chat, event), requestExit);
     chat.agent = createAgent(chat.ui, {
-      ...agentDependencies, processHooks: false, computerSession: computerSessionFor(chat),
+      ...agentDependencies, processHooks: false, computerSession: computerSessionFor(chat), requestExit,
       otherWorkActive: () => othersWorking(chat), onSettingsChanged: () => syncSettings(chat),
     });
     if (botId && !botChat(botId)) bindBot(chat, botId);

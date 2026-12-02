@@ -590,6 +590,39 @@ test("the chat shown after the shown one is settled or closed is no longer unsee
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
+test("/exit asks the app to close and leaves the chat working when the close is cancelled (#668)", async () => {
+  const gate = deferred();
+  let exitRequests = 0;
+  // The app's answer here is the close question's Cancel: nothing happens.
+  const { manager, events, first } = await managerWith(async (messages, signal) => {
+    if (userSaid(messages, "long task")) { await abortable(gate.promise, signal); return final("long done"); }
+    return final("still here");
+  }, { onExitRequest: () => { exitRequests++; } });
+  const second = await newChat(manager);
+  const long = manager.submit(second, "long task").done;
+  await until(() => statusOf(manager, second) === "working", "second chat working");
+  await manager.submit(first, "/exit").done;
+  assert.equal(exitRequests, 1, "the app is asked to close");
+  assert.equal(manager.get(first).ui.closed, false, "the chat is not ended before the close is decided");
+  const before = chatEvents(events, first).length;
+  await manager.submit(first, "are you there").done;
+  assert.ok(manager.get(first).agent.conversation.some((m) => m.content === "still here"), "the next message is answered");
+  assert.ok(chatEvents(events, first).length > before, "and its events reach the window");
+  assert.equal(statusOf(manager, second), "working", "the other chat's task is untouched");
+  gate.resolve(); await long;
+  // The close going ahead ends every chat, as before.
+  await manager.quitAll({ timeoutMs: 2000 });
+  assert.equal(manager.get(first).ui.closed, true);
+
+  // An agent by itself (the terminal) still ends on /exit.
+  const { createDesktopUI } = await import("../src/desktop/ui.js");
+  let closes = 0;
+  const ui = createDesktopUI(() => {}, () => { closes++; });
+  const agent = createAgent(ui, { processHooks: false, computerSession: { reset: async () => {}, shutdown: async () => {} } });
+  await agent.submit("/exit");
+  assert.deepEqual([ui.closed, closes], [true, 1]);
+});
+
 test("the working-chat limit is read when a message is sent and after a settings change, not for every status event", async () => {
   let reads = 0, limit = 1;
   const { manager, first } = await managerWith(async () => final("ok"), { maxWorking: () => { reads++; return limit; } });
