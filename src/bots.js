@@ -21,20 +21,25 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, convertJobToBot } from "./schedule.js";
+import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, convertJobToBot, checkJobName, checkJobPrompt } from "./schedule.js";
 import { listRunStems, readRun as readRunRecord, runStartedOf, runStem } from "./run-records.js";
 import { removeScheduledJob } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
 import { lineDiff } from "./learning/skill-file.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { replaceStoreFile, withStoreLock } from "./store-file.js";
+import { clipLine } from "./plain-text.js";
 
 export const MAX_NOTEBOOK_CHARS = 8_000;
 export const MAX_MISSION_CHARS = 8_000;
 const MAX_BOTS = 40;
 const RECENT_RUNS_IN_PROMPT = 3;
 const RUN_SUMMARY_CHARS = 240;
-const ID_PATTERN = /^[a-f0-9]{8}$/;
+// A bot's id: its scheduled job's id. The one definition for the bots
+// feature and the desktop (src/desktop/ids.js); the sandboxed preload keeps
+// a copy that test/desktop-ipc-parity.test.js pins to this.
+export const BOT_ID_PATTERN = /^[a-f0-9]{8}$/;
+export const isBotId = (id) => typeof id === "string" && BOT_ID_PATTERN.test(id);
 
 // The bot this process is running unattended, if any (one job per process),
 // and when that run started (its run record's name): the notebook it writes
@@ -49,7 +54,7 @@ export function getActiveBotRun() { return activeBotRun; }
 export function activeBotRunStarted() { return activeRunStarted; }
 
 function checkId(id) {
-  if (typeof id !== "string" || !ID_PATTERN.test(id)) throw new Error("Invalid bot id.");
+  if (!isBotId(id)) throw new Error("Invalid bot id.");
   return id;
 }
 
@@ -95,17 +100,8 @@ export function updateBot(id, changes = {}, now = Date.now()) {
   updateJobs((jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
     const next = { ...job };
-    if (changes.name !== undefined) {
-      const name = typeof changes.name === "string" ? changes.name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
-      if (!name) throw new Error("name must not be empty.");
-      next.name = name;
-    }
-    if (changes.mission !== undefined) {
-      if (typeof changes.mission !== "string" || !changes.mission.trim() || changes.mission.length > MAX_MISSION_CHARS) {
-        throw new Error(`mission must be 1-${MAX_MISSION_CHARS} characters.`);
-      }
-      next.prompt = changes.mission.trim();
-    }
+    if (changes.name !== undefined) next.name = checkJobName(changes.name, "name must not be empty.");
+    if (changes.mission !== undefined) next.prompt = checkJobPrompt(changes.mission, { field: "mission", max: MAX_MISSION_CHARS });
     if (changes.allowComputer !== undefined) next.allow_computer = changes.allowComputer === true;
     if (changes.enabled !== undefined) next.enabled = changes.enabled === true;
     if (changes.schedule !== undefined) next.schedule = isOnDemand(changes.schedule) ? null : parseSchedule(changes.schedule).spec;
@@ -363,7 +359,7 @@ export function restorePreviousNotebook(id, { expect = null } = {}) {
 
 const RUN_VIEW_REPORT_CHARS = 2_000;
 // An id that cannot be a job has no runs (read as none, as before).
-const runsOf = (id) => (typeof id === "string" && ID_PATTERN.test(id) ? id : null);
+const runsOf = (id) => (isBotId(id) ? id : null);
 
 // One run as the Bots and Schedule pages show it (src/run-records.js reads
 // the record), or null when it cannot be read.
@@ -389,17 +385,12 @@ function withNotebookVersion(run, written) {
   return { ...run, notebookVersion: version ?? null };
 }
 
-const oneLine = (text, limit) => {
-  const line = String(text ?? "").replace(/\s+/g, " ").trim();
-  return line.length > limit ? `${line.slice(0, limit - 1)}…` : line;
-};
-
 function recentRunLines(id) {
   const runs = recentRuns(id, RECENT_RUNS_IN_PROMPT);
   if (!runs.length) return "(none yet)";
   return runs.map((run) => {
     const when = run.started ? new Date(run.started).toLocaleString() : "unknown time";
-    return `- ${when} · ${run.outcome}${run.report ? ` · ${oneLine(run.report, RUN_SUMMARY_CHARS)}` : ""}`;
+    return `- ${when} · ${run.outcome}${run.report ? ` · ${clipLine(run.report, RUN_SUMMARY_CHARS)}` : ""}`;
   }).join("\n");
 }
 
@@ -554,7 +545,7 @@ export function markChatReviewed(id, through) {
 
 export function chatExchangeLines(exchanges) {
   return exchanges.map((entry) => `[${new Date(entry.at).toLocaleString()}] USER: ${entry.user}` +
-    (entry.reply ? `\n  BOT: ${oneLine(entry.reply, EXCHANGE_CHARS)}` : "")).join("\n");
+    (entry.reply ? `\n  BOT: ${clipLine(entry.reply, EXCHANGE_CHARS)}` : "")).join("\n");
 }
 
 // An unattended run is shown the queue (botRunPrompt). Returns done(), to
@@ -641,7 +632,7 @@ function chatRunLines(id) {
   return runs.map((run, index) => {
     const head = `- ${run.started ? localTime(run.started) : "unknown time"} · ${run.outcome}`;
     if (!run.report) return head;
-    return index === 0 ? `${head}\n${run.report.slice(0, LATEST_REPORT_CHARS)}` : `${head} · ${oneLine(run.report, RUN_SUMMARY_CHARS)}`;
+    return index === 0 ? `${head}\n${run.report.slice(0, LATEST_REPORT_CHARS)}` : `${head} · ${clipLine(run.report, RUN_SUMMARY_CHARS)}`;
   }).join("\n");
 }
 

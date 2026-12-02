@@ -10,11 +10,13 @@ import { randomUUID } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { SCHEDULE_PATH } from "./constants.js";
 import { replaceStoreFile, withStoreLock } from "./store-file.js";
+import { oneLine } from "./plain-text.js";
 
 const MAX_JOBS = 100;
 const MIN_INTERVAL_MINUTES = 5;
 const MAX_INTERVAL_DAYS = 366;
 const MAX_PROMPT_CHARS = 8_000;
+const MAX_NAME_CHARS = 80;
 const FIELD_RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
 const DAY_NAMES = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 const MONTH_NAMES = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
@@ -172,6 +174,22 @@ export function updateJobs(change, path = SCHEDULE_PATH) {
 
 const sameJobs = (before, after) => before.length === after.length && before.every((job, index) => job === after[index]);
 
+// A job's name as stored: one line of at most MAX_NAME_CHARS. Throws
+// emptyMessage when nothing is left. Scheduled tasks and bots (updateBot,
+// src/bots.js) both name their jobs through this.
+export function checkJobName(value, emptyMessage = "name is required.") {
+  const name = typeof value === "string" ? oneLine(value, MAX_NAME_CHARS) : "";
+  if (!name) throw new Error(emptyMessage);
+  return name;
+}
+
+// A job's instruction as stored, trimmed: 1 to max characters before
+// trimming. field names it in the error ("prompt", or a bot's "mission").
+export function checkJobPrompt(value, { field = "prompt", max = MAX_PROMPT_CHARS } = {}) {
+  if (typeof value !== "string" || !value.trim() || value.length > max) throw new Error(`${field} must be 1-${max} characters.`);
+  return value.trim();
+}
+
 // kind "bot" jobs are persistent task bots (src/bots.js): `prompt` is the
 // bot's mission, and their schedule is optional (null: runs on demand).
 // Any other kind is a direct job kind a feature declares (jobKinds in
@@ -180,9 +198,8 @@ const sameJobs = (before, after) => before.length === after.length && before.eve
 // (fields[kind]), and `prompt` describes them.
 function createJob(fields, now = Date.now()) {
   const { name, schedule, prompt, allowComputer = false, workspace = workspaceDirectory(), kind } = fields;
-  const title = typeof name === "string" ? name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
-  if (!title) throw new Error("name is required.");
-  if (typeof prompt !== "string" || !prompt.trim() || prompt.length > MAX_PROMPT_CHARS) throw new Error(`prompt must be 1-${MAX_PROMPT_CHARS} characters.`);
+  const title = checkJobName(name);
+  const instruction = checkJobPrompt(prompt);
   if (kind !== undefined && (typeof kind !== "string" || !JOB_KIND.test(kind) || JOB_FIELDS.has(kind))) throw new Error(`Unknown job kind ${kind}.`);
   const options = isDirectKind(kind) ? fields[kind] : undefined;
   if (isDirectKind(kind) && (!options || typeof options !== "object" || Array.isArray(options))) throw new Error(`Jobs of kind ${kind} need their options.`);
@@ -191,7 +208,7 @@ function createJob(fields, now = Date.now()) {
   if (parsed && !next) throw new Error("That schedule never runs in the future.");
   return {
     id: randomUUID().slice(0, 8), name: title, ...(kind ? { kind } : {}), ...(options ? { [kind]: options } : {}),
-    schedule: parsed ? parsed.spec : null, prompt: prompt.trim(), workspace,
+    schedule: parsed ? parsed.spec : null, prompt: instruction, workspace,
     allow_computer: allowComputer === true, enabled: true, created_at: new Date(now).toISOString(),
     next_run_at: next ? new Date(next).toISOString() : null, last_run_at: null, last_status: null, runs: 0,
   };
@@ -243,15 +260,8 @@ export function updateJob(id, changes = {}, path = SCHEDULE_PATH, now = Date.now
     if (job.id !== id) return job;
     if (isBotJob(job)) throw new Error(`${id} is a bot; change it with bot_update.`);
     const next = { ...job };
-    if (changes.name !== undefined) {
-      const title = typeof changes.name === "string" ? changes.name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
-      if (!title) throw new Error("name is required.");
-      next.name = title;
-    }
-    if (changes.prompt !== undefined && !isDirectKind(job.kind)) {
-      if (typeof changes.prompt !== "string" || !changes.prompt.trim() || changes.prompt.length > MAX_PROMPT_CHARS) throw new Error(`prompt must be 1-${MAX_PROMPT_CHARS} characters.`);
-      next.prompt = changes.prompt.trim();
-    }
+    if (changes.name !== undefined) next.name = checkJobName(changes.name);
+    if (changes.prompt !== undefined && !isDirectKind(job.kind)) next.prompt = checkJobPrompt(changes.prompt);
     if (changes.allowComputer !== undefined && !isDirectKind(job.kind)) next.allow_computer = changes.allowComputer === true;
     if (changes.schedule !== undefined) {
       const parsed = parseSchedule(changes.schedule);

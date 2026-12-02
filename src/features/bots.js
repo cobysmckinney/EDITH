@@ -13,7 +13,7 @@
 // queued and, once the chat goes quiet, reviewed into the bot's notebook.
 import {
   listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, readNotebook, writeNotebook,
-  recentRuns, getActiveBotRun, activeBotRunStarted, botChatBrief, recordChatExchange, pendingChat, MAX_NOTEBOOK_CHARS,
+  recentRuns, getActiveBotRun, activeBotRunStarted, botChatBrief, recordChatExchange, pendingChat, MAX_NOTEBOOK_CHARS, isBotId,
 } from "../bots.js";
 import { createChatReviewer } from "../bot-chat-review.js";
 import { SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool, updateScheduledTaskTool } from "../schedule.js";
@@ -164,8 +164,6 @@ function botsContext() {
 
 // --- A bot's chat -----------------------------------------------------------
 
-const BOT_ID = /^[a-f0-9]{8}$/;
-
 // The bot this chat is bound to, while that bot still exists.
 function chatBot(state) {
   if (!state?.botId) return null;
@@ -174,7 +172,7 @@ function chatBot(state) {
 
 // Binds this chat to a bot, or unbinds it (null). Returns the bound id.
 function bindBotChat(state, id) {
-  if (id !== null && (typeof id !== "string" || !BOT_ID.test(id))) throw new Error("Invalid bot id.");
+  if (id !== null && !isBotId(id)) throw new Error("Invalid bot id.");
   state.botId = id;
   return state.botId;
 }
@@ -224,7 +222,7 @@ export default {
     field: "botChat",
     // A pointer, not history: a malformed one is dropped, and the
     // conversation still loads.
-    validate: (value) => (typeof value === "string" && BOT_ID.test(value) ? value : null),
+    validate: (value) => (isBotId(value) ? value : null),
     save: (state) => state?.botId ?? null,
     restore() {},
     // The newest conversation of an existing bot's chat is never pruned.

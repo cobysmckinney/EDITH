@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { replaceStoreFile } from "./store-file.js";
 import { MEMORY_DIR, SESSION_ID_PATTERN as CONVERSATION_PATTERN } from "./constants.js";
 import { tokenize, rankDocuments } from "./search-terms.js";
+import { oneLine } from "./plain-text.js";
 
 export const MEMORY_TYPES = ["user", "preference", "project", "reference", "fact"];
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -130,10 +131,6 @@ export function listMemories() {
 
 export function readMemory(name) {
   return listMemories().find((memory) => memory.name === name) ?? null;
-}
-
-function oneLine(value, limit) {
-  return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
 }
 
 // origin.learnedFrom: the conversation the learning loop took this memory
