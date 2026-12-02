@@ -124,7 +124,7 @@ export function scanCommands(text, shell = defaultShell()) {
   // with an unquoted delimiter, $( ) in a double-quoted here-string.
   const scanInner = (inner) => {
     const commands = scanCommands(inner, shell);
-    incomplete ||= commands.incomplete;
+    incomplete ||= commands.incomplete || endsInsideCase(inner, shell);
     out.push(...commands);
   };
   const scanSubstitutions = (body) => { for (const inner of substitutions(body, shell)) scanInner(inner); };
@@ -172,11 +172,14 @@ export function scanCommands(text, shell = defaultShell()) {
     inner.start = i + 1;
     frames.push(inner);
   };
+  // A backtick body is a substitution like $( ), and its placeholder says so:
+  // "`which tool` x" runs what the substitution prints, "(cd x; ls)" does not.
   const close = () => {
     endCommand();
-    const body = text.slice(frames.pop().start, i);
+    const closed = frames.pop();
+    const body = text.slice(closed.start, i);
     const f = frame();
-    f.tok += "(...)"; f.started = true; f.bodies.push(body);
+    f.tok += closed.closer === "`" ? "$(...)" : "(...)"; f.started = true; f.bodies.push(body);
   };
   while (i < text.length) {
     const c = text[i];
@@ -199,6 +202,13 @@ export function scanCommands(text, shell = defaultShell()) {
       if (shell !== "cmd" && c === "$" && next === "(") {
         const end = matchingParen(text, i + 1);
         scanInner(text.slice(i + 2, end));
+        f.tok += "(...)"; i = end + 1; continue;
+      }
+      // So does a bash backtick substitution.
+      if (shell === "bash" && c === "`") {
+        const end = closingBacktick(text, i + 1);
+        scanInner(backtickBody(text.slice(i + 1, end)));
+        if (end >= text.length) incomplete = true;
         f.tok += "(...)"; i = end + 1; continue;
       }
       f.tok += c; i++; continue;
@@ -269,6 +279,13 @@ export function scanCommands(text, shell = defaultShell()) {
       continue;
     }
     if (c === "\n" || c === "\r") { endCommand(false, true); i++; continue; }
+    // bash: "&>file" and "&>>file" send both streams of this command to a file.
+    if (c === "&" && next === ">" && shell === "bash") {
+      endToken();
+      i += text[i + 2] === ">" ? 3 : 2;
+      frame().redirectNext = true;
+      continue;
+    }
     if (c === ";" || c === "&") {
       endCommand();
       // A single "&" before a command: PowerShell's call operator.
@@ -278,9 +295,15 @@ export function scanCommands(text, shell = defaultShell()) {
     if (c === ">" || (c === "<" && next !== "(")) {
       endToken(f.started && !f.quoted && /^\d+$/.test(f.tok));
       i++;
+      // ">>" appends; "<>" opens the file for reading and writing.
+      const writes = c === ">" || text[i] === ">";
       if (text[i] === ">") i++;
+      // bash: ">|" writes the file even under noclobber.
+      if (text[i] === "|" && shell === "bash") i++;
       if (text[i] === "&") {
         i++;
+        // bash: ">& file" with spaces is still the file both streams go to.
+        while (shell === "bash" && (text[i] === " " || text[i] === "\t")) i++;
         let end = i;
         while (/\d/.test(text[end] ?? "")) end++;
         if (end === i && text[end] === "-") end++;
@@ -289,14 +312,17 @@ export function scanCommands(text, shell = defaultShell()) {
         // a redirect target. PowerShell ends the operator at the digits.
         if (shell !== "bash" || end >= text.length || /[\s;|&<>()]/.test(text[end])) { i = end; continue; }
       }
-      frame().redirectNext = c === ">";
-      frame().sourceNext = c === "<";
+      frame().redirectNext = writes;
+      frame().sourceNext = !writes;
       continue;
     }
     if (c === "$" && next === "{" && shell !== "cmd") {
-      // ${HOME}, ${env:USERPROFILE}: a variable name, not a block.
-      const end = text.indexOf("}", i);
+      // ${HOME}, ${env:USERPROFILE}: a variable name, not a block. In bash it
+      // can hold a default that runs: ${x:-$(command)}, ${x:-`command`}.
+      const end = shell === "bash" ? closingBrace(text, i + 2) : text.indexOf("}", i);
       const name = text.slice(i + 2, end < 0 ? text.length : end);
+      if (shell === "bash") scanSubstitutions(name);
+      if (end < 0) incomplete = true;
       f.tok += `$${name}`; f.started = true; i = end < 0 ? text.length : end + 1; continue;
     }
     if (shell !== "cmd" && (c === "(" || c === "{")) { open(c === "(" ? ")" : "}"); i++; continue; }
@@ -382,13 +408,49 @@ function substitutions(body, shell) {
       found.push(body.slice(i + 2, end));
       i = end;
     } else if (body[i] === "`" && shell === "bash") {
-      const end = body.indexOf("`", i + 1);
-      if (end < 0) break;
-      found.push(body.slice(i + 1, end));
+      const end = closingBacktick(body, i + 1);
+      found.push(backtickBody(body.slice(i + 1, end)));
       i = end;
     }
   }
   return found;
+}
+
+// The index of the backtick that closes a substitution opened before
+// `start`, or text.length when there is none. \` is a nested one's.
+function closingBacktick(text, start) {
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === "\\") i++;
+    else if (text[i] === "`") return i;
+  }
+  return text.length;
+}
+
+// Inside backticks a backslash is dropped before $ ` and \, so \` opens a
+// nested substitution.
+const backtickBody = (body) => body.replace(/\\([$`\\])/g, "$1");
+
+// The index of the "}" that closes a ${ whose text starts at `start`, or -1.
+// Only ${ nests; substitutions and quoted text are passed over, so a "}" in
+// them does not end the expansion early.
+function closingBrace(text, start) {
+  let depth = 1;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (c === "$" && text[i + 1] === "(") i = matchingParen(text, i + 1);
+    else if (c === "$" && text[i + 1] === "{") { depth++; i++; }
+    else if (c === "`") i = closingBacktick(text, i + 1);
+    else if (c === "'" || c === '"') { const close = text.indexOf(c, i + 1); if (close < 0) return -1; i = close; }
+    else if (c === "}" && --depth === 0) return i;
+  }
+  return -1;
+}
+
+// True when a substitution body opens a bash "case" it does not close: its
+// end was taken at the ")" of a case pattern, and the rest was not read.
+function endsInsideCase(body, shell) {
+  return shell === "bash" && /(?:^|[;&|(\n])\s*case\s/.test(body) && !/\besac\b/.test(body);
 }
 
 function matchingParen(text, start) {
@@ -1382,6 +1444,11 @@ function classifyLaunched({ list, name, rawArgs, args }, ctx, depth, add) {
 // handedOn: the tokens are what another command runs (sudo <command>,
 // find -exec <command>), not a command the shell read itself.
 function classifySegment(tokens, ctx, depth, add, handedOn = false) {
+  // Writes to system locations through redirection. "> /etc/hosts" alone,
+  // a command with no words, still empties the file.
+  if (ctx.redirects?.some((target) => !DEVICE_SINK.test(target) && isSystemPath(resolvedWriteTarget(target, ctx)))) {
+    add("destructive", "Modifies files in a system location", "redirects output into a system folder");
+  }
   const command = readCommand(tokens, ctx.shell);
   if (!command) return;
   if (tooDeep(depth, add)) return;
@@ -1394,10 +1461,6 @@ function classifySegment(tokens, ctx, depth, add, handedOn = false) {
     if (rule.commands ? !rule.commands.includes(name) : !rule.match(name)) continue;
     const reason = rule.test(args, ruleCtx);
     if (reason) add(rule.category, rule.label, typeof reason === "string" ? reason : rule.label);
-  }
-  // Writes to system locations through redirection.
-  if (ctx.redirects?.some((target) => !DEVICE_SINK.test(target) && isSystemPath(resolvedWriteTarget(target, ctx)))) {
-    add("destructive", "Modifies files in a system location", "redirects output into a system folder");
   }
   const nested = nestedShellCommand(name, args, rawArgs);
   if (nested?.text) classifyInto(nested.text, { ...ctx, shell: nested.shell }, depth + 1, add);

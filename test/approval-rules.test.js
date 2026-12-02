@@ -350,6 +350,18 @@ test("a command that runs a file named at run time, or input that is not written
   assert.equal(commandScripts("Start-Process $tool", folder, "powershell"), null);
 });
 
+test("a script run from a substitution in double quotes or in ${...} is recorded (#641)", () => {
+  const folder = projectFolder({ "run-tests": "a" });
+  const script = canonical(join(folder, "run-tests"));
+  for (const command of ['echo "`./run-tests`"', 'echo "$(./run-tests)"', "echo ${x:-$(./run-tests)}", "echo ${x:-`./run-tests`}", "./run-tests &> out.log", "./run-tests >| out.log"]) {
+    assert.deepEqual(Object.keys(bashScripts(command, folder) ?? {}), [script], command);
+  }
+  // A program named by a substitution is named at run time.
+  for (const command of ["`command -v tool` --fast", '"`command -v tool`" --fast', "echo ${x; ./run-tests"]) assert.equal(bashScripts(command, folder), null, command);
+  // A group in parentheses is not a substitution.
+  assert.deepEqual(Object.keys(bashScripts("(./run-tests)", folder)), [script]);
+});
+
 test("on Windows a command word without an extension is looked up the way the shell does", { skip: !windows }, () => {
   const folder = projectFolder({ "build.ps1": "one", "build.cmd": "two" });
   const rule = alwaysAllowRule(shell(".\\build", folder));

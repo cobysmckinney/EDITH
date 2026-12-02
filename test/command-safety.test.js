@@ -589,6 +589,69 @@ test("commands nested deeper than the classifier follows are reported as not che
   assert.deepEqual(labels("env nohup nice timeout 5 npm test", BASH), []);
 });
 
+test("every bash spelling of a redirect to a file is read as one (#641)", () => {
+  const system = "Modifies files in a system location";
+  for (const command of [
+    // The two that were already read.
+    "echo x > /etc/hosts", "echo x 2> /etc/hosts",
+    // Both streams: &> and &>>, and >& with or without a space.
+    "echo x &> /etc/hosts", "make &> /usr/local/build.log", "echo x &>> /etc/hosts", "echo x &>/etc/hosts", "echo x >& /etc/hosts", "echo x >&/etc/hosts",
+    "echo x 2>&1 &> /etc/hosts",
+    // Past noclobber, and opened for reading and writing.
+    "echo x >| /etc/hosts", "echo x 2>| /etc/hosts", "echo x <> /etc/hosts",
+    // A redirect with no command still creates or empties the file.
+    "> /etc/hosts", "true; >> /etc/hosts", "X=1 > /etc/hosts",
+  ]) assert.deepEqual(labels(command, BASH), [system], command);
+  // The target belongs to the command that writes it, not to a command of its own.
+  assert.deepEqual(scanCommands("echo x &> out.log; ls", "bash").map((command) => [command.tokens.map((token) => token.value), command.redirects]),
+    [[["echo", "x"], ["out.log"]], [["ls"], []]]);
+  assert.deepEqual(scanCommands("echo x >& out.log", "bash")[0].redirects, ["out.log"]);
+  assert.deepEqual(scanCommands("echo x >| out.log", "bash")[0].redirects, ["out.log"]);
+  // A stream is still a stream, a background "&" still ends the command, and none of these is a system write.
+  for (const command of ["echo x >&2", "echo x >& 2", "echo x 2>& 1", "echo x >&-", "make &> /dev/null", "make &>/dev/null &", "sleep 5 & echo done",
+    "echo x &> build.log", "echo x >| build.log", "echo x 2>&1 | tee build.log"]) {
+    assert.deepEqual(labels(command, BASH), [], command);
+  }
+  assert.deepEqual(scanCommands("echo x >&2 y", "bash")[0].redirects, []);
+  assert.equal(scanCommands("sleep 5 & echo done", "bash").length, 2);
+  // "&>" is bash's: in PowerShell and cmd "&" stays a separator.
+  assert.equal(scanCommands("echo x &> out.log", "cmd").length, 2);
+});
+
+test("a substitution inside double quotes or inside ${...} is read as the command it runs (#641)", () => {
+  const recursive = "Deletes files recursively";
+  for (const command of [
+    'out="$(rm -rf ~/Documents)"',
+    // Backticks inside double quotes.
+    'out="`rm -rf ~/Documents`"', 'echo "started `rm -rf ~/Documents` done"', 'echo "`echo \\`rm -rf ~/Documents\\``"',
+    // A default, alternative or replacement inside ${...}.
+    "echo ${x:-$(rm -rf ~/Documents)}", "echo ${x:-`rm -rf ~/Documents`}", "echo ${x:+$(rm -rf ~/Documents)}", "echo ${x/a/$(rm -rf ~/Documents)}",
+    "echo ${x:-${y:-$(rm -rf ~/Documents)}}", 'echo "${x:-`rm -rf ~/Documents`}"',
+    // A "}" inside quotes or a substitution does not end the expansion, and what follows is still read.
+    'echo ${x:-"}"}; rm -rf ~/Documents', "echo ${x:-$(echo '}')}; rm -rf ~/Documents",
+  ]) assert.ok(labels(command, BASH).includes(recursive), `${command} => ${labels(command, BASH).join(" | ") || "nothing"}`);
+  assert.deepEqual(labels('echo "`sudo reboot`"', BASH), ["Requests administrator rights", "Shuts down, restarts or logs off"]);
+  // Text that only looks like one is not a finding.
+  for (const command of ['echo "a \\`rm -rf ~/Documents\\` b"', "echo 'a `rm -rf ~/Documents` b'", 'echo "${HOME}" ${#items[@]} ${name:-default} ${a:-${b}} done',
+    'echo "`date`" "$(grep -c case notes.txt)"']) {
+    assert.deepEqual(labels(command, BASH), [], command);
+  }
+  // PowerShell: a backtick is the escape character and ${name} a variable name.
+  assert.deepEqual(labels('Write-Output "a`tb" ${env:USERPROFILE}', WIN), []);
+});
+
+test("a substitution or expansion the scanner cannot read to its end is reported, not passed (#641)", () => {
+  const unread = "Could not be fully checked";
+  // Never closed: the rest of the line was read as part of it.
+  assert.ok(labels("echo ${x; rm -rf ~/Documents", BASH).includes(unread));
+  assert.ok(labels('echo "never closed `date"; rm -rf ~/Documents', BASH).includes(unread));
+  // The ")" of a case pattern is not the end of a quoted $( ).
+  assert.ok(labels('echo "$(case x in x) rm -rf ~/Documents;; esac)"', BASH).includes(unread));
+  assert.deepEqual(labels('echo "$(case $1 in a) echo one;; esac)"', BASH), [unread]);
+  assert.equal(scanCommands("echo ${x", "bash").incomplete, true);
+  assert.equal(scanCommands("echo ${x}", "bash").incomplete, false);
+});
+
 test("here-documents, here-strings and $'…' are data, and what follows them is still read", () => {
   for (const [command, options, expected] of [
     ["cat > README.md <<'EOF'\n# Project\nDon't edit generated files.\nEOF\ngit push --force origin main", BASH, "git_data_loss"],
