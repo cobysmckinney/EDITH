@@ -275,39 +275,57 @@ function Install-Edith {
     return "'" + ($Text -replace "([$quotes])", '$1$1') + "'"
   }
 
-  # Install-RuntimeArchive as an administrator: Windows asks for one, and an
-  # elevated Windows PowerShell runs only that function, with these values.
-  # Its text is saved beside the archive and read from there, not run as a
-  # script file, which a policy may refuse. Returns nothing, or why the
-  # runtime was not installed; a refused prompt ends the install.
-  function Install-RuntimeElevated([string]$Archive, [string]$Directory) {
-    $work = Split-Path -Parent $Archive
-    $steps = Join-Path $work 'install-runtime.ps1'
-    $outcome = Join-Path $work 'install-runtime.txt'
-    $call = "Install-RuntimeArchive -Archive $(ConvertTo-Literal $Archive) -Directory $(ConvertTo-Literal $Directory) -Name $(ConvertTo-Literal $runtimeName)" +
-      " -Version $(ConvertTo-Literal $runtimePin.Version) -Size $($runtimePin.Size) -Sha256 $(ConvertTo-Literal $runtimePin.Sha256)"
-    Set-Content -LiteralPath $steps -Encoding UTF8 -Value @(
-      "function Remove-PowerShell7ModulePaths {${function:Remove-PowerShell7ModulePaths}}",
-      "function Install-RuntimeArchive {${function:Install-RuntimeArchive}}",
-      'if ($env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }',
-      "`$reason = $call",
-      "Set-Content -LiteralPath $(ConvertTo-Literal $outcome) -Encoding UTF8 -Value `$(if (`$reason) { `$reason } else { 'installed' })")
-    Clear-Running
-    Write-Host "    Windows asks for an administrator: the desktop runtime goes in $Directory." -ForegroundColor DarkGray
+  # Runs $Lines (PowerShell) as an administrator: Windows asks for one. They
+  # are saved in the temporary folder, which programs running as this user
+  # can change, so the elevated PowerShell first copies them under Program
+  # Files (found through Windows, not an environment variable) and runs that
+  # copy only if it has the SHA-256 they had here. Waits, redrawing $Doing.
+  # Returns $false when nobody approved it.
+  function Invoke-Elevated([string[]]$Lines, [string]$Work, [string]$Doing) {
+    $steps = Join-Path $Work "elevated-$(Get-Random).ps1"
+    Set-Content -LiteralPath $steps -Encoding UTF8 -Value $Lines
+    $hash = (Get-FileHash -LiteralPath $steps -Algorithm SHA256).Hash
+    # No double quotes: this is one argument of the command line.
+    $command = '$ErrorActionPreference = ''Stop''; ' +
+      '$folder = Join-Path ([Environment]::GetFolderPath(''ProgramFiles'')) ''EDITH''; ' +
+      'New-Item -ItemType Directory -Force -Path $folder | Out-Null; ' +
+      '$copy = Join-Path $folder (''.elevated-'' + [guid]::NewGuid() + ''.ps1''); ' +
+      "Copy-Item -LiteralPath $(ConvertTo-Literal $steps) -Destination `$copy; " +
+      "try { if ((Get-FileHash -LiteralPath `$copy -Algorithm SHA256).Hash -ne '$hash') { exit 87 }; Get-Content -LiteralPath `$copy -Raw | Invoke-Expression } " +
+      'finally { Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue }'
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $command = "Get-Content -LiteralPath $(ConvertTo-Literal $steps) -Raw | Invoke-Expression"
+    Clear-Running
     try { $process = Start-Process -FilePath $powershell -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command `"$command`"" -Verb RunAs -WindowStyle Hidden -PassThru }
-    catch {
-      Stop-Install 'The desktop runtime was not installed: no administrator approved it.' @(
-        "It goes in $Directory, so that no program is kept in your user folder.",
-        "Without an administrator, set  `$env:EDITH_PER_USER = '1'  and run this again: it then goes in $userRuntimes.")
-    }
+    catch { return $false }
     $null = $process.Handle
     while ($true) {
       # Windows may not let this PowerShell ask an elevated one whether it has ended.
       try { if ($process.HasExited) { break } } catch { if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) { break } }
-      Write-Running 'Desktop runtime: unpacking as an administrator'
+      Write-Running $Doing
       Start-Sleep -Milliseconds 250
+    }
+    return $true
+  }
+
+  # Install-RuntimeArchive as an administrator (Invoke-Elevated), with these
+  # values. Returns nothing, or why the runtime was not installed; a refused
+  # prompt ends the install.
+  function Install-RuntimeElevated([string]$Archive, [string]$Directory) {
+    $work = Split-Path -Parent $Archive
+    $outcome = Join-Path $work 'install-runtime.txt'
+    $call = "Install-RuntimeArchive -Archive $(ConvertTo-Literal $Archive) -Directory $(ConvertTo-Literal $Directory) -Name $(ConvertTo-Literal $runtimeName)" +
+      " -Version $(ConvertTo-Literal $runtimePin.Version) -Size $($runtimePin.Size) -Sha256 $(ConvertTo-Literal $runtimePin.Sha256)"
+    Write-Host "    Windows asks for an administrator: the desktop runtime goes in $Directory." -ForegroundColor DarkGray
+    $approved = Invoke-Elevated @(
+      "function Remove-PowerShell7ModulePaths {${function:Remove-PowerShell7ModulePaths}}",
+      "function Install-RuntimeArchive {${function:Install-RuntimeArchive}}",
+      'if ($env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }',
+      "`$reason = $call",
+      "Set-Content -LiteralPath $(ConvertTo-Literal $outcome) -Encoding UTF8 -Value `$(if (`$reason) { `$reason } else { 'installed' })") $work 'Desktop runtime: unpacking as an administrator'
+    if (-not $approved) {
+      Stop-Install 'The desktop runtime was not installed: no administrator approved it.' @(
+        "It goes in $Directory, so that no program is kept in your user folder.",
+        "Without an administrator, set  `$env:EDITH_PER_USER = '1'  and run this again: it then goes in $userRuntimes.")
     }
     $said = "$(Get-Content -LiteralPath $outcome -TotalCount 1 -ErrorAction SilentlyContinue)".Trim() -replace '[^\x20-\x7E]', '?'
     if ($said -eq 'installed') { return }

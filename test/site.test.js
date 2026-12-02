@@ -464,6 +464,17 @@ test("the functions install.ps1 runs as an administrator use nothing else from i
   assert.doesNotMatch(archive, /Stop-Install|Write-Running|Write-StepLine|\$runtimePin|\$marks|\$runtimes\b|\$userRuntimes|\$machineRuntimes/);
 });
 
+// Programs running as the user can change the temporary folder, so what the
+// elevated PowerShell runs is first copied where they cannot and its SHA-256
+// compared with the one the installer computed.
+test("install.ps1 runs as an administrator only a copy under Program Files with the SHA-256 it expects", () => {
+  const runner = /function Invoke-Elevated[\s\S]*?\n  \}\r?\n/.exec(installPs1)?.[0] ?? "";
+  assert.match(runner, /GetFolderPath\(''ProgramFiles''\)/, "Program Files is found through Windows, not the environment");
+  assert.match(runner, /Copy-Item -LiteralPath \$\(ConvertTo-Literal \$steps\) -Destination `\$copy/);
+  assert.match(runner, /Get-FileHash -LiteralPath `\$copy -Algorithm SHA256\)\.Hash -ne '\$hash'\) \{ exit 87 \}; Get-Content -LiteralPath `\$copy -Raw \| Invoke-Expression/);
+  assert.doesNotMatch(runner, /Invoke-Expression[^;]*\$steps/, "the file in the temporary folder is never run itself");
+});
+
 // install.sh with stand-ins for node and curl on PATH: nothing is downloaded
 // or installed, and the launcher it writes is what is checked.
 const unixOnly = { skip: !["linux", "darwin"].includes(process.platform) && "install.sh runs on macOS and Linux" };
