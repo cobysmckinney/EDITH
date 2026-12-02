@@ -956,7 +956,8 @@ function unattendedScriptRefusal(name, record, findings) {
 //   elevated: true; snapshot/preview/verify are made to ask (policy), since
 //   they would otherwise run as Administrator without a prompt. Simple and
 //   safe: every elevated call is approved, even when the session is open
-//   (then no UAC prompt appears). Unattended runs never elevate.
+//   (then no UAC prompt appears). Unattended runs never elevate, and the
+//   dispatcher refuses a subagent's call that comes back elevated.
 // - remote change: read_only hosts refuse apply and rollback; preview and
 //   verify scripts and custom snapshot read_commands get run_remote's checks
 //   (read_only hosts and unattended runs refuse what is not read-only,

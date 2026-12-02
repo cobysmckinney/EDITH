@@ -14,6 +14,8 @@
 //                alwaysConfirm: true  every call asks the user, whatever CONFIRM_TOOLS
 //                                     or allow rules say; refused when unattended.
 //                elevated: true       the approval prompt says it runs as Administrator.
+//                                     A subagent's call is refused (an assessment that
+//                                     returns elevated: true marks one call the same way).
 //                approval: "always"   every call asks (no Always allow); only a deny
 //                                     rule wins. "never": allowed unless a rule or a
 //                                     risk finding says otherwise. Or (args) => one
@@ -44,10 +46,13 @@
 //                notebook), so they never leave a task with an unverified action.
 //   readOnly:   names of its tools that never change anything (may run in parallel)
 //   handlers:    { toolName: (args, context) => result } where context has
-//                { signal, state, featureStates, agentId, ui, headless, prompt, holdDeadline };
+//                { signal, state, featureStates, agentId, ui, headless, prompt, holdDeadline, subagent };
 //                state is this chat's feature state, featureStates every
 //                feature's state, ui the chat's UI (for secure prompts),
-//                headless() is true in scheduled runs, and
+//                headless() is true in scheduled runs, subagent is true when
+//                a subagent's frame makes the call (it runs nothing
+//                elevated: the dispatcher refuses a call that is marked
+//                elevated, and a handler must not elevate one either), and
 //                prompt(show, { signal }) shows a ui prompt through the chat's
 //                prompt queue with the request's deadline held (never call a
 //                ui prompt method directly); holdDeadline() holds the

@@ -944,6 +944,8 @@ function hideNativePanels() {
 
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
+  // Before the window exists: no other Wingman process may list or operate it (the renderer's pid is added once the page loaded).
+  setCuaExcludedPids([]);
   Menu.setApplicationMenu(null);
   app.dock?.setIcon(appIcon);
   // The size and place it had when it last closed, if still on a display.

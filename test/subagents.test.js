@@ -366,6 +366,35 @@ test("subagents never get delegation, conversation tools or Wingman's own config
   assert.ok(!verifierNames.includes("edit_file") && !verifierNames.includes("run_shell"));
 });
 
+test("a subagent's call that would run as Administrator is refused before anyone is asked; the conversation's own still asks (#638)", async () => {
+  // A stand-in for a call marked elevated: run_shell_elevated's definition says so, a change_* call's assessment does.
+  let ran = 0;
+  const raise = { name: "raise_rights", definition: { type: "function", elevated: true, alwaysConfirm: true,
+    function: { name: "raise_rights", description: "Stand-in for a tool that runs as Administrator.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+    execute: async () => { ran++; return { ok: true }; } };
+  const { api } = router({
+    root: (messages) => {
+      const results = messages.filter((message) => message.role === "tool").length;
+      if (results === 0) return callsWith(["delegate_task", { agent: "worker", task: "Raise rights" }]);
+      return results === 1 ? callsWith(["raise_rights", {}]) : final("All done.");
+    },
+    child: (sub) => sub.rounds === 0 ? callsWith(["raise_rights", {}]) : report({ summary: "Could not raise rights.", gaps: ["Needs Administrator."] }),
+  });
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [raise] });
+  await agent.start();
+  await agent.submit("Raise rights");
+  // The worker was given the tool (nothing marks this stand-in subagents: false), so only the dispatcher stood in the way.
+  const refusal = ui.events.find((event) => event[0] === "toolFinished" && event[1] === "raise_rights" && event[2] === "worker")?.[3];
+  assert.match(refusal.error, /would run as Administrator, and a subagent runs nothing elevated[\s\S]*worker subagent cannot/);
+  assert.deepEqual([refusal.denied, refusal.not_executed, refusal.needs_admin], [true, true, true]);
+  // One prompt only, for the conversation's own call, and it ran once.
+  assert.deepEqual(ui.events.filter((event) => event[0] === "approval"), [["approval", "raise_rights", null, null]]);
+  assert.equal(ran, 1);
+  assert.equal(ui.events.find((event) => event[0] === "toolFinished" && event[1] === "raise_rights" && event[2] === null)?.[3].ok, true);
+  agent.quit();
+});
+
 // ------------------------------------------------- parallel and cancelling --
 
 test("several delegations in one reply run at the same time, and their reports come back in order", async () => {

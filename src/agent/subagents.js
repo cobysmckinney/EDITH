@@ -44,7 +44,8 @@ const MAX_TASK_CHARS = 20_000;
 // conversation's plan and workflows; nothing elevated; no further delegation;
 // no batch ledger (it belongs to the conversation's task). A built-in or
 // feature tool is left out with subagents: false on its definition
-// (src/features/index.js); these are their names.
+// (src/features/index.js); these are their names. A tool that elevates only
+// some of its calls (change_*) stays, and the dispatcher refuses those calls.
 export const SUBAGENT_EXCLUDED_TOOLS = new Set([...TOOL_DEFINITIONS, PROPOSE_PLAN_DEFINITION]
   .filter((definition) => definition.subagents === false).map((definition) => definition.function.name));
 
