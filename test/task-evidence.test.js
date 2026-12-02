@@ -567,3 +567,79 @@ test("a verified action the rolling record lets go is still counted as verified 
   for (let i = 0; i < 100; i++) noops.record("run_shell", { command: `step ${i}` }, { exit_code: 0 }, "mutating");
   assert.equal(noops.droppedUnresolved(), 0);
 });
+
+// 8. Retries and replacements across the records of one task (#643).
+test("a retry or a replacement counts in whichever record of the task it was made (#643)", () => {
+  const args = { path: "/tmp/family-643" };
+  const failed = { path: args.path, error: "old_str was not found" };
+  const written = (revision) => ({ path: args.path, action: "modified", revision });
+  // The task's own failed edit, then a subagent's edit of the same file.
+  const handedOver = createTaskEvidence("task-handed-over");
+  handedOver.record("edit_file", args, failed, "mutating");
+  assert.equal(taskOutcome(handedOver), "Blocked");
+  const worker = handedOver.startChild();
+  worker.record("edit_file", args, written(revisionA), "mutating");
+  assert.equal(taskOutcome(handedOver), "Partial", "only the subagent's edit is still to be checked");
+  worker.record("read_file", args, { revision: revisionA }, "read-only");
+  assert.equal(taskOutcome(handedOver), "Verified");
+  assert.equal(taskOutcome(createTaskEvidence("task-handed-over", handedOver.snapshot())), "Verified", "the saved record says the same");
+  // A subagent's failed edit, then the task's own.
+  const takenBack = createTaskEvidence("task-taken-back");
+  takenBack.startChild().record("edit_file", args, failed, "mutating");
+  assert.equal(taskOutcome(takenBack), "Blocked");
+  takenBack.record("edit_file", args, written(revisionA), "mutating");
+  takenBack.record("read_file", args, { revision: revisionA }, "read-only");
+  assert.equal(taskOutcome(takenBack), "Verified");
+  // The task's edit, replaced by a subagent's: only the later one can be read back.
+  const replaced = createTaskEvidence("task-replaced");
+  replaced.record("edit_file", args, written(revisionA), "mutating");
+  const second = replaced.startChild();
+  second.record("edit_file", args, written(revisionB), "mutating");
+  second.record("read_file", args, { revision: revisionB }, "read-only");
+  assert.equal(taskOutcome(replaced), "Verified");
+  assert.deepEqual(openActions(replaced), []);
+});
+
+test("an earlier success in another record settles nothing that failed after it (#643)", () => {
+  const args = { path: "/tmp/family-order-643" };
+  const evidence = createTaskEvidence("task-order");
+  const worker = evidence.startChild();
+  worker.record("edit_file", args, { path: args.path, action: "modified", revision: revisionA }, "mutating");
+  worker.record("read_file", args, { revision: revisionA }, "read-only");
+  evidence.record("edit_file", args, { path: args.path, error: "old_str was not found" }, "mutating");
+  assert.equal(taskOutcome(evidence), "Blocked");
+  // Another file, or another tool, settles nothing either.
+  const other = evidence.startChild();
+  other.record("edit_file", { path: "/tmp/family-other-643" }, { revision: revisionB }, "mutating");
+  other.record("run_shell", { command: "true" }, { exit_code: 0 }, "mutating");
+  assert.equal(taskOutcome(evidence), "Blocked");
+  // Results recorded one after another in different records never share a time.
+  const times = [...evidence.actions, ...worker.actions, ...other.actions].map((action) => action.observedAt);
+  assert.equal(new Set(times).size, times.length);
+});
+
+test("a retry that was verified and archived still settles the attempt before it (#643)", () => {
+  const args = { path: "/tmp/archived-retry-643" };
+  const verifiedEdit = (record, path, revision) => {
+    record.record("edit_file", { path }, { path, action: "modified", revision }, "mutating");
+    record.record("read_file", { path }, { revision }, "read-only");
+  };
+  const evidence = createTaskEvidence("task-archived-retry");
+  evidence.record("edit_file", args, { path: args.path, error: "old_str was not found" }, "mutating");
+  // The retry is a subagent's; a second failed attempt is retried in the task's own record.
+  const worker = evidence.startChild();
+  verifiedEdit(worker, args.path, revisionA);
+  const own = { path: "/tmp/archived-own-643" };
+  evidence.record("edit_file", own, { path: own.path, error: "old_str was not found" }, "mutating");
+  verifiedEdit(evidence, own.path, revisionA);
+  assert.equal(taskOutcome(evidence), "Verified");
+  // Long tasks archive their verified actions.
+  for (const record of [evidence, worker]) {
+    for (let i = 0; i < 95; i++) verifiedEdit(record, `/tmp/archived-643-${i}`, revisionB);
+    record.snapshot();
+    assert(record.archived.length > 90 && record.actions.every((action) => action.state !== "verified"));
+  }
+  assert.deepEqual(openActions(evidence), []);
+  assert.equal(taskOutcome(evidence), "Verified");
+  assert.equal(taskOutcome(createTaskEvidence("task-archived-retry", evidence.snapshot())), "Verified");
+});

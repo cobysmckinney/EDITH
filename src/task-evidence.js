@@ -100,12 +100,21 @@ export const isUnchecked = action => action.state === 'submitted' && action.name
 // open. Untargeted tools (run_shell, custom tools) match by tool alone, since
 // a corrected command never repeats the failed one's exact text.
 const serialOf = action => Number(String(action.id).slice(String(action.id).lastIndexOf(':') + 1));
+// Whether `later` was recorded after `action`. Within one record the serial
+// says so. Between two records of one task (the task's own and a subagent's)
+// the time each result was recorded does: those times never repeat within a
+// task (stamp, in createTaskEvidence). An archived action has only the time
+// it was verified.
+const cameAfter = (later, action, sameRecord) => sameRecord ? serialOf(later) > serialOf(action)
+  : (later.observedAt ?? later.verifiedAt) > action.observedAt;
 const RETRIED_STATES = new Set(['failed', 'not_executed']);
-export function wasRetried(action, actions) {
+const LATER_SETTLED_STATES = new Set(['submitted', 'verified']);
+// archived: the record's verified actions no longer in `actions`. A retry
+// that was verified and archived still settles the attempt before it.
+export function wasRetried(action, actions, archived = [], sameRecord = true) {
   if (!RETRIED_STATES.has(action.state)) return false;
-  const serial = serialOf(action);
-  return actions.some(later => (later.state === 'submitted' || later.state === 'verified') &&
-    later.name === action.name && later.target === action.target && serialOf(later) > serial);
+  return [...actions, ...archived].some(later => LATER_SETTLED_STATES.has(later.state ?? 'verified') &&
+    later.name === action.name && later.target === action.target && cameAfter(later, action, sameRecord));
 }
 // An edit that left the file as it was (edit_file answers "unchanged"): the
 // call settled, so it still retries a failed attempt, but it wrote nothing.
@@ -116,19 +125,24 @@ const wroteNothing = action => action.unchanged === true;
 // (an edit, then another edit): the file never holds its revision again, so
 // no read can verify it. The later change carries the obligation. Archived
 // actions were verified.
-const LATER_SETTLED_STATES = new Set(['submitted', 'verified']);
-export function wasSuperseded(action, actions, archived = []) {
+export function wasSuperseded(action, actions, archived = [], sameRecord = true) {
   if (action.state !== 'submitted' || !FILE_MUTATIONS.has(action.name) || !action.target) return false;
-  const serial = serialOf(action);
   return [...actions, ...archived].some(later => FILE_MUTATIONS.has(later.name) && later.target === action.target &&
-    LATER_SETTLED_STATES.has(later.state ?? 'verified') && !wroteNothing(later) && serialOf(later) > serial);
+    LATER_SETTLED_STATES.has(later.state ?? 'verified') && !wroteNothing(later) && cameAfter(later, action, sameRecord));
 }
 // The task's record and its subagents' records: a task is judged by all of
-// them; retries and replacements are matched within one record.
+// them. A retry or a replacement counts in whichever of them it was made:
+// the task's failed edit is settled by a subagent's later edit of the same
+// file, and the other way round.
 const recordsOf = evidence => evidence.records?.() ?? [evidence];
 const ownUnresolved = record => record.ownUnresolved?.() ?? record.unresolved();
-export const openActions = evidence => recordsOf(evidence).flatMap(record => ownUnresolved(record).filter(action => !isUnchecked(action) &&
-  !wasRetried(action, record.actions) && !wasSuperseded(action, record.actions, record.archived)));
+export function openActions(evidence) {
+  const records = recordsOf(evidence);
+  const settledIn = (action, record, sameRecord) => wasRetried(action, record.actions, record.archived, sameRecord) ||
+    wasSuperseded(action, record.actions, record.archived, sameRecord);
+  return records.flatMap(record => ownUnresolved(record).filter(action => !isUnchecked(action) &&
+    !records.some(other => settledIn(action, other, other === record))));
+}
 export const uncheckedActions = evidence => recordsOf(evidence).flatMap(record => ownUnresolved(record).filter(isUnchecked));
 
 export function taskOutcome(evidence) {
@@ -310,8 +324,11 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
   const taskObjective = own?.objective ?? storedObjective(objective);
   const excludedActionIds = own?.excludedActionIds ?? [];
   const isRoot = family === null;
-  family ??= { children: [], live: new Set(), nextChild: own?.nextChild ?? 0 };
+  family ??= { children: [], live: new Set(), nextChild: own?.nextChild ?? 0, clock: 0 };
   const familyRecords = () => [family.root, ...family.children];
+  // The time a result is recorded. Never the same twice within one task, so
+  // results in different records of it can be put in order (cameAfter).
+  const stamp = () => new Date(family.clock = Math.max(Date.now(), family.clock + 1)).toISOString();
   function compact() {
     // Retain unresolved obligations, not unbounded completed history. A count
     // records retired verified receipts without pretending they can be replayed.
@@ -434,7 +451,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
       reserve();
       const target = actionTarget(name, args);
       const action = { id: `${taskId}:${++serial}`, name, target,
-        state: 'outcome_unknown', expectedRevision: null, observedAt: new Date().toISOString(),
+        state: 'outcome_unknown', expectedRevision: null, observedAt: stamp(),
         ...(target === null ? { operationHash: operationHash(name, args) } : {}),
         ...(name === 'computer' && args.expect !== undefined ? {
           operation: args.operation, expectedPredicateHash: predicateHash(args.expect) } : {}) };
@@ -444,7 +461,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
     },
     // A look, recorded in every record of the task: a subagent's read can
     // verify the task's change, and the other way round.
-    observe(name, args = {}, result = {}, observedAt = new Date().toISOString()) {
+    observe(name, args = {}, result = {}, observedAt = stamp()) {
       {
         if (name === 'computer' && CUA_OBSERVING_OPERATIONS.has(args.operation) &&
             !NON_TARGET_OBSERVATIONS.has(args.operation) && result.ok === true && result.complete !== false) {
@@ -496,7 +513,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
       }
     },
     record(name, args = {}, result = {}, effect = 'read-only', actionId = null) {
-      const observedAt = new Date().toISOString();
+      const observedAt = stamp();
       if (effect === 'read-only') {
         for (const record of familyRecords()) record.observe(name, args, result, observedAt);
         return null;
