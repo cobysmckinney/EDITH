@@ -15,7 +15,7 @@ export function tuiSupported({ stdin = process.stdin, stdout = process.stdout, e
 }
 
 export function createTuiUI({ stdin = process.stdin, stdout = process.stdout, host = process } = {}) {
-  const controller = createTuiController({ columns: () => stdout.columns || 80 });
+  const controller = createTuiController();
   const instance = render(React.createElement(App, { controller }), {
     stdin, stdout,
     // Ctrl+C is the controller's: it stops work before it quits.

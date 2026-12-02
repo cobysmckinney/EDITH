@@ -55,8 +55,10 @@ say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
 fail() { printf 'wingman-release: %s\n' "$*" >&2; exit 1; }
 
+# The command list of the header above: from its first command to the blank
+# comment line after the last.
 usage() {
-  sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '/^#   wingman-release /,/^#$/p' "$0" | sed -e '/^#$/d' -e 's/^# \{0,1\}//'
   exit 2
 }
 
@@ -99,14 +101,36 @@ checkout() {
   git -C "$CHECKOUT" clean -qfdx -e /release/cache/
 }
 
+# The commit a ref names. A branch name means the branch on GitHub: fetch
+# updates only origin/*, and the checkout's own branches stay where the first
+# clone left them (#631). Anything else (a commit, a tag) is read as typed.
+resolve_ref() {
+  git -C "$CHECKOUT" rev-parse --verify -q "origin/${1#origin/}^{commit}" || git -C "$CHECKOUT" rev-parse --verify -q "$1^{commit}"
+}
+
 short() { git -C "$CHECKOUT" rev-parse --short=12 "$1"; }
 version_at() { git -C "$CHECKOUT" show "$1:package.json" | node -p "JSON.parse(require('fs').readFileSync(0)).version"; }
 remote_tag() { git -C "$CHECKOUT" rev-parse -q --verify "refs/tags/$1^{commit}" 2>/dev/null || true; }
-released_tags() { git -C "$CHECKOUT" tag --points-at "$1" --list 'v*' 'nightly-*'; }
+# v<version> and nightly-* only: a vendored-v* tag (the vendored bundle's
+# workflow) is not a release.
+released_tags() { git -C "$CHECKOUT" tag --points-at "$1" --list 'v[0-9]*' 'nightly-*'; }
 on_branch() { git -C "$CHECKOUT" merge-base --is-ancestor "$1" "origin/$2"; }
 
 live_field() {
   curl -fsS "${CONTENT_URL}channels/$1.json" 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s)['$2']??'')}catch{console.log('')}})" || true
+}
+
+# Whether the live stable release is another commit and not older than this
+# one. Beta copies run whichever of beta and stable was released later (the
+# commit's date; latestForChannel in src/update/updater.js), so such a commit
+# would reach nobody as a beta, and the install check after the upload would
+# install stable and fail.
+stable_overtakes() {
+  local stable
+  stable=$(live_field stable commit)
+  [ -n "$stable" ] && [ "$stable" != "$(short "$1")" ] || return 1
+  node -e 'process.exit(Date.parse(process.argv[1]) >= Date.parse(process.argv[2]) ? 0 : 1)' \
+    "$(live_field stable releasedAt)" "$(git -C "$CHECKOUT" log -1 --format=%cI "$1")"
 }
 
 run_tests() {
@@ -223,13 +247,20 @@ publish_beta() {
   require_secrets release-key.pem ftp-password github-token site-key
   fetch
   local sha tag released
-  sha=$(git -C "$CHECKOUT" rev-parse --verify -q "$ref^{commit}") || fail "unknown ref: $ref"
+  sha=$(resolve_ref "$ref") || fail "unknown ref: $ref"
   # Beta comes from next, or from master for a fix made there.
   on_branch "$sha" next || on_branch "$sha" master || fail "$ref ($(git -C "$CHECKOUT" rev-parse --short "$sha")) is on neither next nor master."
   released="$(released_tags "$sha" | tr '\n' ' ')$(serving "$sha")"
   if [ -n "$nightly" ] && [ -n "$released" ]; then
     say "next ($(git -C "$CHECKOUT" rev-parse --short "$sha")) is already released: $released"
     return 0
+  fi
+  if stable_overtakes "$sha"; then
+    local overtaken
+    overtaken="$(short "$sha") is from $(git -C "$CHECKOUT" log -1 --format=%cI "$sha"), not later than the live stable release ($(live_field stable releasedAt)): beta copies already run stable, so it would reach nobody as a beta"
+    # The nightly has nothing to do until next has a newer commit.
+    if [ -n "$nightly" ]; then say "Nothing published: $overtaken."; return 0; fi
+    fail "$overtaken. Publish a newer commit (merge master into next first)."
   fi
   tag=$(nightly_tag "$sha")
   checkout "$sha"
@@ -316,7 +347,7 @@ deploy_site_ref() {
   require_secrets site-key
   fetch
   local sha
-  sha=$(git -C "$CHECKOUT" rev-parse --verify -q "origin/${1#origin/}^{commit}" || git -C "$CHECKOUT" rev-parse --verify -q "$1^{commit}") || fail "unknown ref: $1"
+  sha=$(resolve_ref "$1") || fail "unknown ref: $1"
   deploy_site "$sha"
 }
 

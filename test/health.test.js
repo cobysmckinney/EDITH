@@ -52,6 +52,16 @@ test("built-in checks return well-formed results on this machine", { skip: !wind
   const total = Object.values(run.summary).reduce((sum, count) => sum + count, 0);
   assert.equal(total, run.results.length);
   if (!run.is_admin) assert.equal(run.results.find((result) => result.name === "bitlocker").needs_admin, true);
+  // The firewall check reads the store in effect (#683): it must still answer with profiles.
+  const firewall = run.results.find((result) => result.name === "firewall");
+  assert.ok(["ok", "fail"].includes(firewall.status), `firewall ${firewall.status}: ${firewall.message}`);
+  assert.ok(firewall.metrics.profiles.length > 0);
+});
+
+test("the firewall check asks for the state in effect, not the local policy store (#683)", () => {
+  const { script } = health.BUILTIN_CHECKS.find((check) => check.name === "firewall");
+  assert.match(script, /Get-NetFirewallProfile -PolicyStore ActiveStore \|/);
+  assert.equal(script.match(/Get-NetFirewallProfile/g).length, 1);
 });
 
 test("disk thresholds use percent and, on large volumes, GB floors", () => {
@@ -103,11 +113,12 @@ test("stopped automatic services exclude delayed, trigger-start and noise servic
 
 test("certificates, firewall, defender, time sync, bitlocker, disks and AD replication", () => {
   const cert = (days, subject) => ({ store: "LocalMachine\\My", subject, thumbprint: `${subject}0000000000`, not_after: new Date(NOW + days * 86_400_000).toISOString() });
-  const certs = health.evaluateCertificates({ certs: [cert(200, "CN=far"), cert(20, "CN=soon"), cert(-5, "CN=old")] }, T, NOW);
+  const certs = health.evaluateCertificates({ certs: [cert(200, "CN=far"), cert(20, "CN=soon"), cert(-400, "CN=old")] }, T, NOW);
   assert.equal(certs.status, "warn");
   assert.equal(certs.items.length, 1);
   assert.match(certs.items[0], /CN=soon/);
   assert.equal(certs.metrics.expired, 1);
+  assert.equal(certs.message, "1 certificate(s) expire within 30 days: CN=soon in 20d; 1 expired more than 30 days ago");
   assert.equal(health.evaluateCertificates({ certs: [cert(3, "CN=urgent")] }, T, NOW).status, "fail");
 
   assert.equal(health.evaluateFirewall({ profiles: [{ name: "Domain", enabled: "True" }, { name: "Public", enabled: "False" }] }).status, "fail");
@@ -209,6 +220,45 @@ test("baseline diff reports only changes: failures, recoveries and drift", () =>
   assert.equal(find("disk_space", "new_failure").from, "ok");
   const worsened = health.diffResults({ a: { status: "warn", message: "" } }, { a: { status: "fail", message: "" } });
   assert.equal(worsened[0].type, "worsened");
+});
+
+test("a check that was skipped last time and has a problem now is a new failure (#653)", () => {
+  const skipped = { defender: { status: "skipped", message: "Microsoft Defender is not running" } };
+  for (const status of ["fail", "warn"]) {
+    const now = { defender: { status, message: "real-time protection off" } };
+    assert.deepEqual(health.diffResults(skipped, now), health.diffResults({}, now).map((change) => ({ ...change, from: "skipped" })));
+    assert.deepEqual(health.diffResults(skipped, now).map((change) => [change.type, change.from, change.to]), [["new_failure", "skipped", status]]);
+    assert.equal(health.shouldNotify("changes", { summary: {}, changes: health.diffResults(skipped, now) }), true);
+  }
+  assert.equal(health.diffResults(skipped, { defender: { status: "error", message: "timed out" } })[0].type, "check_error");
+  // Nothing to say when it works again, stays skipped, or is skipped now.
+  assert.deepEqual(health.diffResults(skipped, { defender: { status: "ok", message: "" } }), []);
+  assert.deepEqual(health.diffResults(skipped, skipped), []);
+  assert.deepEqual(health.diffResults({ defender: { status: "fail", message: "" } }, skipped), []);
+});
+
+test("a certificate that expires unrenewed keeps failing; it does not recover (#653)", () => {
+  const expiry = NOW + 2 * 86_400_000;
+  const certs = { certs: [{ store: "LocalMachine\\My", subject: "CN=web", thumbprint: "ABCD12345678", not_after: new Date(expiry).toISOString() }] };
+  const at = (days) => health.evaluateCertificates(certs, T, expiry + days * 86_400_000);
+  const before = at(-2);
+  assert.equal(before.status, "fail");
+  const after = at(1);
+  assert.equal(after.status, "fail");
+  assert.equal(after.message, "1 certificate(s) expired in the last 30 days: CN=web 1d ago");
+  assert.deepEqual(after.items, before.items, "the same certificate, so no drift");
+  assert.deepEqual([after.metrics.expiring, after.metrics.expired, after.metrics.recently_expired], [0, 1, 1]);
+  assert.deepEqual(health.diffResults({ certificates: before }, { certificates: after }), []);
+  assert.equal(health.shouldNotify("failures", { summary: health.summarize([after]), changes: [] }), true);
+  assert.equal(at(T.cert_warn_days).status, "fail");
+  // Stores keep expired certificates for years: past the window they are only counted.
+  const old = at(T.cert_warn_days + 1);
+  assert.equal(old.status, "ok");
+  assert.deepEqual(old.items, []);
+  assert.equal(old.message, "no certificates expire within 30 days; 1 expired more than 30 days ago");
+  // Renewed (a later end date) or removed: the status clears.
+  assert.equal(health.evaluateCertificates({ certs: [{ ...certs.certs[0], not_after: new Date(expiry + 365 * 86_400_000).toISOString() }] }, T, expiry + 86_400_000).status, "ok");
+  assert.equal(health.evaluateCertificates({ certs: [] }, T, expiry + 86_400_000).status, "ok");
 });
 
 test("baseline save merges partial runs", () => {

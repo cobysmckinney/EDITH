@@ -95,36 +95,77 @@ export function normalizeHost(input = {}) {
   };
 }
 
-export function readHosts(path = HOSTS_PATH) {
+// One stored entry: the host it describes, or why it cannot be read.
+function readEntry(raw, index) {
+  if (index >= MAX_HOSTS) return { raw, reason: `The inventory holds more than ${MAX_HOSTS} hosts.` };
+  try { return { raw, host: normalizeHost(raw) }; }
+  catch (error) { return { raw, reason: error.message }; }
+}
+
+// Every entry of hosts.json in file order, readable or not.
+function readEntries(path) {
   let data;
   try { data = JSON.parse(readFileSync(path, "utf8")); }
   catch (error) {
     if (error.code === "ENOENT") return [];
     throw new Error(`hosts.json could not be read: ${error.message}`);
   }
-  const list = Array.isArray(data?.hosts) ? data.hosts : [];
-  const hosts = [];
-  for (const entry of list.slice(0, MAX_HOSTS)) {
-    try { hosts.push(normalizeHost(entry)); } catch { /* skip a damaged entry */ }
-  }
-  return hosts;
+  return (Array.isArray(data?.hosts) ? data.hosts : []).map(readEntry);
 }
 
-function writeHosts(hosts, path = HOSTS_PATH) {
-  replaceJsonStoreFile(path, { hosts });
+const storedText = (value) => (typeof value === "string" ? value.trim().slice(0, 253) : "");
+const entryName = (raw) => storedText(raw?.name).toLowerCase();
+
+// What can be said of an entry that failed validation: its name, why, and
+// the fields the protection checks compare. Never used as a host record.
+function skippedEntry({ raw, reason }, index) {
+  return {
+    name: entryName(raw) || `entry ${index + 1}`, reason: reason.slice(0, 300), address: storedText(raw?.address),
+    read_only: Boolean(raw?.read_only), production: Boolean(raw?.production),
+    ...(storedText(raw?.credential_ref) ? { credential_ref: storedText(raw.credential_ref) } : {}),
+  };
+}
+
+// The inventory: `hosts` are the valid records; `skipped` lists the entries
+// that failed validation (a field of a newer build, a hand edit). Those stay
+// in the file: a write replaces only the entry it touches (#652).
+export function readInventory(path = HOSTS_PATH) {
+  const entries = readEntries(path);
+  return {
+    hosts: entries.flatMap((entry) => (entry.host ? [entry.host] : [])),
+    skipped: entries.flatMap((entry, index) => (entry.host ? [] : [skippedEntry(entry, index)])),
+  };
+}
+
+export function readHosts(path = HOSTS_PATH) {
+  return readInventory(path).hosts;
+}
+
+function writeEntries(entries, path) {
+  replaceJsonStoreFile(path, { hosts: entries.map((entry) => entry.host ?? entry.raw) });
+}
+
+const hostKey = (name) => String(name ?? "").trim().toLowerCase();
+const indexOfHost = (entries, key) => entries.findIndex((entry) => entry.host?.name === key);
+
+// Refuses to act on a name whose stored entry cannot be read: adding it
+// again would shadow that entry and whatever protection it carries.
+function refuseUnreadable(entries, key, path) {
+  const entry = entries.find((candidate) => !candidate.host && entryName(candidate.raw) === key);
+  if (entry) fail(`${key} is in hosts.json but its entry cannot be read (${entry.reason.slice(0, 300)}) It is kept as it is; correct it in ${path} first.`);
 }
 
 export function getHost(name, hosts = readHosts()) {
-  const key = String(name ?? "").trim().toLowerCase();
-  return hosts.find((host) => host.name === key) ?? null;
+  return hosts.find((host) => host.name === hostKey(name)) ?? null;
 }
 
 export function addHost(input, path = HOSTS_PATH) {
   const host = normalizeHost(input);
-  const hosts = readHosts(path);
-  if (hosts.some((existing) => existing.name === host.name)) fail(`A host named ${host.name} already exists; use host_update.`);
-  if (hosts.length >= MAX_HOSTS) fail(`The inventory is full (${MAX_HOSTS} hosts).`);
-  writeHosts([...hosts, host], path);
+  const entries = readEntries(path);
+  if (indexOfHost(entries, host.name) >= 0) fail(`A host named ${host.name} already exists; use host_update.`);
+  refuseUnreadable(entries, host.name, path);
+  if (entries.length >= MAX_HOSTS) fail(`The inventory is full (${MAX_HOSTS} hosts).`);
+  writeEntries([...entries, { host }], path);
   return host;
 }
 
@@ -144,22 +185,27 @@ export function applyHostChanges(host, changes = {}) {
 export function updateHost(name, changes = {}, path = HOSTS_PATH) {
   if (!changes || typeof changes !== "object" || Array.isArray(changes)) fail("changes must be an object.");
   if ("name" in changes) fail("A host cannot be renamed; remove it and add it again.");
-  const hosts = readHosts(path);
-  const index = hosts.findIndex((host) => host.name === String(name ?? "").trim().toLowerCase());
-  if (index < 0) fail(`No host named ${name}. Use host_list to see the inventory.`);
-  const host = applyHostChanges(hosts[index], changes);
-  hosts[index] = host;
-  writeHosts(hosts, path);
+  const entries = readEntries(path);
+  const index = indexOfHost(entries, hostKey(name));
+  if (index < 0) {
+    refuseUnreadable(entries, hostKey(name), path);
+    fail(`No host named ${name}. Use host_list to see the inventory.`);
+  }
+  const host = applyHostChanges(entries[index].host, changes);
+  entries[index] = { host };
+  writeEntries(entries, path);
   return host;
 }
 
 export function removeHost(name, path = HOSTS_PATH) {
-  const hosts = readHosts(path);
-  const key = String(name ?? "").trim().toLowerCase();
-  const host = hosts.find((entry) => entry.name === key);
-  if (!host) fail(`No host named ${name}.`);
-  writeHosts(hosts.filter((entry) => entry !== host), path);
-  return host;
+  const entries = readEntries(path);
+  const index = indexOfHost(entries, hostKey(name));
+  if (index < 0) {
+    refuseUnreadable(entries, hostKey(name), path);
+    fail(`No host named ${name}.`);
+  }
+  writeEntries(entries.filter((_, at) => at !== index), path);
+  return entries[index].host;
 }
 
 // Expands ["web01", "tag:iis"] into distinct host records, in order.

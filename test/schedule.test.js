@@ -106,8 +106,9 @@ test('a wildcard-hour cron runs in both passes of the hour repeated when clocks 
   assert.equal(schedule.nextRunAfter('*/15 * * * *', utc(5, 45)), utc(6));
   assert.equal(schedule.nextRunAfter('*/15 * * * *', utc(6, 30)), utc(6, 45));
   assert.equal(schedule.nextRunAfter('*/15 * * * *', utc(6, 45)), utc(7));
-  // Every minute, across the change: one minute apart, seconds dropped.
-  assert.equal(schedule.nextRunAfter('* * * * *', utc(5, 59) + 30_000), utc(6));
+  // Every five minutes, across the change: the next slot, seconds dropped.
+  assert.equal(schedule.nextRunAfter('*/5 * * * *', utc(5, 59) + 30_000), utc(6));
+  assert.equal(schedule.nextRunAfter('*/5 * * * *', utc(6) + 30_000), utc(6, 5));
   // A fixed time in the repeated hour still runs once, on its first pass.
   assert.equal(schedule.nextRunAfter('30 1 * * *', utc(4)), utc(5, 30));
   assert.equal(schedule.nextRunAfter('30 1 * * *', utc(5, 30)), local(2026, 10, 2, 1, 30));
@@ -118,6 +119,22 @@ test('a wildcard-hour cron runs in both passes of the hour repeated when clocks 
   // An hourly job at a non-zero minute gets no extra run at 03:00 for the missing 02:30.
   assert.equal(schedule.nextRunAfter('30 * * * *', local(2026, 2, 8, 1, 30)), local(2026, 2, 8, 3, 30));
   assert.equal(schedule.nextRunAfter('30 * * * *', local(2026, 2, 8, 3, 30)), local(2026, 2, 8, 4, 30));
+});
+
+// #676: "every 1m" was refused, but the same schedule written as a cron was
+// taken, so a full unattended run could be scheduled every minute.
+test('a cron schedule keeps the 5-minute minimum that intervals have', () => {
+  assert.throws(() => schedule.parseSchedule('every 1m'), /at least 5 minutes/);
+  for (const spec of ['* * * * *', '*/2 * * * *', '*/4 9-17 * * 1-5', '0,3 8 * * *', '0-10 9 * * *', '58,0 * * * *', '0,58 8,9 * * *', '0,58 0,23 * * *']) {
+    assert.throws(() => schedule.parseSchedule(spec), /at least 5 minutes between runs/, spec);
+  }
+  for (const spec of ['*/5 * * * *', '5,10 * * * *', '0 * * * *', '57 8,9 * * *', '0,58 8 * * *', '0,58 8,10 * * *', '0 8 * * 1-5', '*/15 9-17 * * *', '30 2 1 1 *']) {
+    assert.equal(schedule.parseSchedule(spec).kind, 'cron', spec);
+  }
+  // Refused wherever a schedule is taken, and a stored one is read as broken.
+  assert.match(schedule.scheduleTaskTool({ name: 'Too often', schedule: '* * * * *', prompt: 'Check.' }).error, /at least 5 minutes between runs/);
+  assert.deepEqual(schedule.readJobs(), []);
+  assert.throws(() => schedule.nextRunAfter('* * * * *', Date.now()), /at least 5 minutes between runs/);
 });
 
 test('intervals are bounded so every slot is a valid time', () => {

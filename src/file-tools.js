@@ -518,8 +518,8 @@ export function movePathTool(args = {}) {
   if (protection) return { source, destination, error: protection };
 
   try {
-    if (!existsSync(source)) return { source, destination, error: `Source does not exist: ${source}` };
-    // lstat: a dangling link at the destination is still something there.
+    // lstat: a link whose target is gone is still an entry, to move or to find in the way.
+    if (!lstatSync(source, { throwIfNoEntry: false })) return { source, destination, error: `Source does not exist: ${source}` };
     if (lstatSync(destination, { throwIfNoEntry: false }) && !isCaseOnlyRename(source, destination)) {
       return { source, destination, error: `Destination already exists: ${destination}. Wingman never overwrites on move.` };
     }

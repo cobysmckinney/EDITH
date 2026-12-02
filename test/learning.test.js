@@ -1115,7 +1115,7 @@ test("learned notices are sanitized, become a chat row, and can be marked undone
 });
 
 test("Memory page view helpers: origin tag, scope, replaced memories and the facts of a memory", async () => {
-  const { provenanceTag, scopeTags, splitMemories, memoryFacts, matchesMemory } = await import("../src/desktop/renderer/memory-view.js");
+  const { provenanceTag, scopeTags, splitMemories, memoryFacts, filterMemories } = await import("../src/desktop/renderer/memory-view.js");
   const stated = { name: "lives-in-lyon", description: "Lives in Lyon", content: "Lives in Lyon.", provenance: "user-explicit", status: "active", learnedFrom: null };
   const old = { name: "rules", description: "Old rules", content: "Server side.", provenance: "inferred", project: "finance", application: "outlook", status: "replaced", replacedBy: "rules-2", learnedFrom: { sessionId: "s1", title: "Set up the rules" }, observedAt: "2026-11-02T09:15:00.000Z" };
   const current = { name: "rules-2", description: "New rules", content: "In the web app.", provenance: "inferred", status: "active", replaces: "rules", learnedFrom: { sessionId: null, title: "" } };
@@ -1134,8 +1134,8 @@ test("Memory page view helpers: origin tag, scope, replaced memories and the fac
   assert.deepEqual(memoryFacts(current, all), [["Source", "Wingman inferred this; it may be wrong."], ["Learned in", "A conversation that is no longer saved"],
     ["Replaces", "Old rules. Forgetting this memory makes that one current again."]]);
   assert.deepEqual(memoryFacts(legacy, all), []);
-  assert.equal(matchesMemory(old, "server"), true);
-  assert.equal(matchesMemory(old, "tea"), false);
+  assert.deepEqual(filterMemories(all, "server"), [old]);
+  assert.deepEqual(filterMemories(all, "tea"), []);
 });
 
 test("skill badges, stats text and the learning setting", () => {

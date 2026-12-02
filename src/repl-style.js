@@ -2,11 +2,8 @@ import { stripVTControlCharacters } from "node:util";
 import { COMMAND_DETAILS } from "./agent/command-catalog.js";
 import { toolStepLabel } from "./tool-presentation.js";
 
-// The command list lives in the agent command catalog; re-exported for the
-// REPL picker and the desktop menu.
-export { COMMAND_DETAILS };
-
-export const REPL_COMMANDS = COMMAND_DETAILS.map(({ command }) => command);
+// The command list lives in the agent command catalog.
+const REPL_COMMANDS = COMMAND_DETAILS.map(({ command }) => command);
 
 export function commandSuggestions(line) {
   if (!line.startsWith("/")) return [];

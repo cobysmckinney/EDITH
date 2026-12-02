@@ -134,6 +134,15 @@ test("task workspace refuses mismatched task and forged method receipt; legacy u
   assert.deepEqual(legacy.activeSkills, []);
 });
 
+test("a task record that cannot be saved is refused as that, not as a workspace fault (#644)", () => {
+  const unsaveable = { version: 1, taskId: 'task-1', observations: [], actions: [{ id: 'task-1:1', name: 'edit_file',
+    target: `/${'a'.repeat(5000)}`, state: 'failed', expectedRevision: null, observedAt: new Date().toISOString() }] };
+  assert.throws(() => sessions.serializeSession({ ...state(), taskEvidence: unsaveable,
+    taskWorkspace: { taskId: 'task-1', plan: [], methods: [] } }), /Invalid task evidence metadata/);
+  // Without a workspace bound to it, a malformed record is still left out.
+  assert.equal(sessions.serializeSession({ ...state(), taskEvidence: unsaveable }).taskEvidence, null);
+});
+
 test("task evidence round-trips without promoting legacy sessions to verified", () => {
   const evidence = { version: 1, taskId: 'task-1', actions: [{ id: 'task-1:1', name: 'edit_file', target: '/fixture/A', state: 'submitted', expectedRevision: 'a'.repeat(64), observedAt: new Date().toISOString() }], observations: [] };
   const saved = sessions.saveSession({ ...state(), taskEvidence: evidence });
@@ -430,7 +439,7 @@ test("bridge recovery marks uncertainty without executing stored host directives
   })]);
   await agent.submit("bridge fixture");
   const saved = sessions.listSessions()[0];
-  agent.newConversation();
+  agent.submit("/new");
   await agent.submit(`/resume ${saved.id}`);
   // Two requests: the tool call and the final reply. fixture_tool is a custom
   // mutating tool with no host verification path, so no read-only
@@ -448,7 +457,7 @@ test("a resumed conversation lists once and deletes as a whole", async () => {
   await agent.submit("first task");
   await agent.submit("/save");
   const manual = sessions.listSessions().find((entry) => !entry.recovery);
-  agent.newConversation();
+  agent.submit("/new");
   await agent.submit(`/resume ${manual.id}`);
   await agent.submit("continue the task");
   const records = sessions.listSessions().filter((entry) => entry.conversationId === manual.conversationId);
@@ -495,7 +504,7 @@ test("session commands guard active requests and reset prevents stale recovery w
   for (const command of ["/save", "/sessions", `/resume ${saved.id}`, `/sessions delete ${saved.id}`]) await agent.submit(command);
   assert.equal(ui.events.filter((e) => String(e[2]).includes("A request is active")).length, 4);
   const recoveryBefore = sessions.loadSession(id).messages;
-  agent.newConversation(); await turn;
+  agent.submit("/new"); await turn;
   done.resolve({ action: "late completion" }); await new Promise(setImmediate);
   assert.deepEqual(agent.conversation, []);
   assert.deepEqual(sessions.loadSession(id).messages, recoveryBefore);

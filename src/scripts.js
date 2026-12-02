@@ -666,7 +666,6 @@ export function bindScriptParameters(declared = [], given = {}) {
 
 // Only paths Wingman chose are quoted (psQuote); parameter values never enter
 // the command text.
-export { psQuote };
 
 // The command that runs a saved script with parameters read from a JSON file.
 export function buildRunCommand(scriptPath, paramsPath) {

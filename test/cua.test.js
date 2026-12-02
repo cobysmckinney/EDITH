@@ -87,3 +87,106 @@ test('stale edith-cua-* temp folders are removed; fresh and differently named on
   cua.pruneStaleImageDirectories(directory);
   assert.deepEqual(fs.readdirSync(directory).sort(), ['edith-cua-fresh1', 'edith-cua-keep-me', 'other-abc123']);
 });
+
+// ---------------------------------------------------------------------------
+// Wingman's own windows (#639). Here this process stands for a scheduled run
+// (or the terminal) and its parent's pid for the desktop app's main process:
+// another, running, Wingman process.
+const ownWindows = await import('../src/computer/own-windows.js');
+const desktopPid = process.ppid;
+const rendererPid = 3_999_001;
+const desktopWindows = (calls = []) => cuaFake(async (name) => { calls.push(name); return { structuredJson: '{}', text: '', images: [], isError: false }; }, {
+  listWindows: async () => ({ windows: [
+    { windowId: 1n, pid: 42, appName: 'Fixture', title: 'Editor', bounds: { x: 0, y: 0, width: 10, height: 10 }, isOnScreen: true },
+    { windowId: 2n, pid: desktopPid, appName: 'Wingman', title: 'Wingman', bounds: { x: 0, y: 0, width: 10, height: 10 }, isOnScreen: true },
+    { windowId: 3n, pid: rendererPid, appName: 'Wingman', title: 'Approval', bounds: { x: 0, y: 0, width: 10, height: 10 }, isOnScreen: true },
+  ] }),
+});
+const listedPids = async () => (await cua.runCuaOperation('list_windows', {})).data.windows.map(window => window.pid);
+const forgetRecords = () => fs.rmSync(ownWindows.OWN_WINDOWS_DIR, { recursive: true, force: true });
+
+test("another Wingman process's windows are never listed: the desktop app records them and every process reads the record (#639)", async () => {
+  forgetRecords();
+  cua.installCuaTestDriver(desktopWindows());
+  // Without a record this process cannot know the window is Wingman's (the finding).
+  assert.deepEqual(await listedPids(), [42, desktopPid, rendererPid]);
+  // The desktop app records its main and renderer pids; the run stops listing both.
+  ownWindows.recordOwnWindowPids([rendererPid], { pid: desktopPid });
+  assert.deepEqual(await listedPids(), [42]);
+  assert.deepEqual([...ownWindows.recordedOwnWindowPids()].sort(), [desktopPid, rendererPid].sort());
+  await cua.shutdownCua();
+});
+
+test('a handle listed before its window was known as Wingman\'s is dropped when used, and nothing reaches the driver (#639)', async () => {
+  forgetRecords();
+  const calls = [];
+  cua.installCuaTestDriver(desktopWindows(calls));
+  const listed = (await cua.runCuaOperation('list_windows', {})).data.windows;
+  const handleOf = (pid) => listed.find(window => window.pid === pid).handle;
+  ownWindows.recordOwnWindowPids([rendererPid], { pid: desktopPid });
+  for (const pid of [desktopPid, rendererPid]) {
+    for (const [operation, args] of [['click', { x: 1, y: 1 }], ['type_text', { text: 'y' }], ['get_window_state', {}]]) {
+      const refused = await cua.runCuaOperation(operation, { window: handleOf(pid), ...args });
+      assert.deepEqual([refused.not_executed, refused.diagnostic], [true, 'stale_reference'], `${operation} on ${pid}`);
+      assert.match(refused.error, /Unknown or expired window handle/);
+    }
+  }
+  assert.deepEqual(calls, []);
+  // Another application's window still works.
+  assert.equal((await cua.runCuaOperation('click', { window: handleOf(42), x: 1, y: 1 })).ok, true);
+  assert.deepEqual(calls, ['click']);
+  await cua.shutdownCua();
+});
+
+test('own-window records: an exited owner is forgotten, an unreadable record still hides its owner, unreadable records refuse (#639)', async () => {
+  forgetRecords();
+  const directory = ownWindows.OWN_WINDOWS_DIR;
+  fs.mkdirSync(directory, { recursive: true });
+  const exited = 3_999_002;
+  fs.writeFileSync(join(directory, `${exited}.json`), JSON.stringify({ pid: exited, startedAt: Date.now(), pids: [exited, 42] }));
+  // Half-written record of a running owner, and files that are not records.
+  fs.writeFileSync(join(directory, `${desktopPid}.json`), '{"pid":');
+  fs.writeFileSync(join(directory, 'notes.txt'), '42');
+  fs.writeFileSync(join(directory, '0.json'), JSON.stringify({ pids: [42] }));
+  const alive = (pid) => pid === desktopPid;
+  assert.deepEqual([...ownWindows.recordedOwnWindowPids({ alive })], [desktopPid]);
+  assert.equal(fs.existsSync(join(directory, `${exited}.json`)), false, 'the exited owner\'s record is removed');
+  // Pids that are not process ids are ignored; the owner itself is always included.
+  ownWindows.recordOwnWindowPids([rendererPid, -1, 1.5, 'x', null], { pid: desktopPid });
+  assert.deepEqual(JSON.parse(fs.readFileSync(join(directory, `${desktopPid}.json`), 'utf8')).pids, [desktopPid, rendererPid]);
+  // The real liveness check agrees for this run: the parent is alive, the made-up pid is not listed.
+  cua.installCuaTestDriver(desktopWindows());
+  assert.deepEqual(await listedPids(), [42]);
+  // Records that cannot be listed: nothing is listed or operated.
+  const handle = (await cua.runCuaOperation('list_windows', {})).data.windows[0].handle;
+  forgetRecords();
+  fs.writeFileSync(directory, 'not a folder');
+  try {
+    assert.throws(() => ownWindows.recordedOwnWindowPids(), { code: 'ENOTDIR' });
+    for (const [operation, args] of [['list_windows', {}], ['click', { window: handle, x: 1, y: 1 }]]) {
+      const refused = await cua.runCuaOperation(operation, args);
+      assert.equal(refused.not_executed, true, operation);
+      assert.match(refused.error, /could not read which windows are its own/, operation);
+    }
+  } finally { fs.rmSync(directory, { force: true }); }
+  assert.deepEqual([...ownWindows.recordedOwnWindowPids()], [], 'no record folder: no Wingman window is open');
+  await cua.shutdownCua();
+});
+
+test('the desktop app records its own pids when it excludes them, and keeps the record current (#639)', () => {
+  forgetRecords();
+  const record = () => JSON.parse(fs.readFileSync(join(ownWindows.OWN_WINDOWS_DIR, `${process.pid}.json`), 'utf8'));
+  cua.setCuaExcludedPids([]);
+  assert.deepEqual(record().pids, [process.pid]);
+  cua.setCuaExcludedPids([rendererPid]);
+  assert.deepEqual(record().pids, [process.pid, rendererPid]);
+  assert.equal(record().pid, process.pid);
+  // What any other Wingman process now reads.
+  assert.deepEqual([...ownWindows.recordedOwnWindowPids()].sort(), [process.pid, rendererPid].sort());
+  // A reloaded page has a new renderer: the old pid is no longer recorded.
+  cua.setCuaExcludedPids([rendererPid + 1]);
+  assert.deepEqual(record().pids, [process.pid, rendererPid + 1]);
+  forgetRecords();
+  cua.setCuaExcludedPids([]);
+  forgetRecords();
+});

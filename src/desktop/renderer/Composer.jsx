@@ -213,10 +213,10 @@ export function Composer({ chatId, busy, waiting, commands, sentHistory = () => 
     });
   };
   // Up in an empty box shows the previous message sent in this chat, Down the
-  // next; not while the box holds other text or more than one line.
+  // next; not while the box holds other text (recallStep), where the arrows
+  // move the caret. A recalled message of several lines steps like any other.
   const recall = event => {
     if (suggestions.length || dictating || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
-    if (text.includes('\n')) return false;
     const step = recallStep({ key: event.key, text, sent: sentHistory(), position: recalled.current });
     if (!step) return false;
     event.preventDefault();

@@ -27,7 +27,6 @@
 import { registerComputerUser } from "./agent/computer-lease.js";
 import { onIncidentSaved } from "./incidents.js";
 import { setDebugStateProvider } from "./debug.js";
-import { interactiveSetup } from "./agent/setup.js";
 import { createAgentContext } from "./agent/agent-state.js";
 import { installDirectory } from "./agent/directory.js";
 import { installRecovery } from "./agent/recovery.js";
@@ -53,8 +52,6 @@ import { installLearningHook } from "./agent/learning-hook.js";
 import { installSideQuestion } from "./agent/side-question.js";
 import { installAgentModules } from "./agent/agent-contract.js";
 import { runFeatureAction } from "./features/index.js";
-
-export { interactiveSetup };
 
 // The agent modules by name. Each install returns the functions the module
 // shares, which installAgentModules (src/agent/agent-contract.js) puts on
@@ -117,6 +114,9 @@ function connectDiagnostics(ctx) {
 //   otherWorkActive()       true while another agent in this process is working;
 //                           global model/provider/tool-mode changes are refused
 //   onSettingsChanged()     called after this agent changed global settings
+//   requestExit()           /exit calls this instead of quitting the agent: the
+//                           host decides whether Wingman closes (the desktop may
+//                           ask first) and quits its agents once it does
 export function createAgent(ui, dependencies = {}) {
   const ctx = createAgentContext(ui, dependencies);
   // A module that shares nothing, or a name shared twice, fails here.
@@ -138,7 +138,6 @@ export function createAgent(ui, dependencies = {}) {
     // work that quitting would cancel (the learning review). Resolves whether
     // it finished in time.
     settleBackground: (timeoutMs) => ctx.settleBackground(timeoutMs),
-    newConversation: ctx.newConversation,
     get conversation() { return ctx.conversation; },
     get toolMode() { return ctx.toolMode; },
     // ask | auto | plan for this chat; setApprovalMode returns "" or an error.
@@ -155,7 +154,6 @@ export function createAgent(ui, dependencies = {}) {
     setDirectory: (value) => ctx.setDirectory(value),
     get busy() { return ctx.operation !== null; },
     get ready() { return ctx.ready; },
-    get closed() { return ctx.closed; },
     get recoveryId() { return ctx.recoveryId; },
     // The saved session this conversation reopens from (src/agent/recovery.js).
     get reopenSessionId() { return ctx.reopenSessionId(); },

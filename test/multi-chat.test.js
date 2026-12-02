@@ -2,7 +2,7 @@
 // runs them: no Electron, real agents, mock model clients.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,7 +19,7 @@ const { CONFIG_PATH, CONFIG_DIR, SESSION_DIR, SCHEDULE_RUNS_DIR } = await import
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { createChatManager, normalizeMaxWorking, CHAT_ID_PATTERN } = await import("../src/desktop/chats.js");
-const { withComputerLease, authorizeComputerRequest, computerLeaseHolder } = await import("../src/agent/computer-lease.js");
+const { withComputerLease, authorizeComputerRequest } = await import("../src/agent/computer-lease.js");
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 const config = (extra = "") => writeFileSync(CONFIG_PATH, baseConfig + extra);
@@ -60,10 +60,11 @@ async function until(condition, label = "condition", timeoutMs = 10_000) {
 
 // A manager whose model replies through `reply(messages, signal)`; every
 // event the renderer would receive is kept in `events`.
-async function managerWith(reply, { tools = [], maxWorking = 4, store = null, resetComputer = async () => {}, bots = null } = {}) {
+// `more` is passed to the manager as it is (now, onExitRequest, ...).
+async function managerWith(reply, { tools = [], maxWorking = 4, store = null, resetComputer = async () => {}, bots = null, ...more } = {}) {
   const events = [];
   const manager = createChatManager({
-    createAgent, send: (event) => events.push(event), store, maxWorking, resetComputer, bots,
+    createAgent, send: (event) => events.push(event), store, maxWorking, resetComputer, bots, ...more,
     agentDependencies: { executeLlmCall: (messages, _onText, signal) => reply(messages, signal), loadCustomTools: async () => tools },
   });
   const first = manager.start();
@@ -325,12 +326,10 @@ test("computer calls from different chats never overlap, and Cua authorization r
   });
   const second = withComputerLease(b, undefined, async () => {
     order.push("b start");
-    assert.equal(computerLeaseHolder(), b);
     await authorizeComputerRequest("click in b", undefined);
     order.push("b end");
   });
   await until(() => order.length === 1, "first call");
-  assert.equal(computerLeaseHolder(), a);
   release.resolve();
   await Promise.all([first, second]);
   assert.deepEqual(order, ["a start", "a end", "b start", "b end"]);
@@ -516,6 +515,156 @@ test("a restarted chat list restores settled chats", async () => {
   const loaded = store.load();
   assert.deepEqual(loaded.chats.map((chat) => [chat.id, chat.settled, chat.settledAt]),
     [["chat-aaaaaaaaaaaa", false, null], ["chat-bbbbbbbbbbbb", true, 1234]]);
+});
+
+test("a restart keeps each chat's creation and last-activity times, and lists saved without them still load (#666)", async () => {
+  const { createChatListStore } = await import("../src/desktop/chats.js");
+  const path = join(fixture, "open-chats-times.json");
+  const store = createChatListStore(path);
+  const minute = 60_000;
+  let clock = Date.UTC(2026, 10, 1);
+  const now = () => clock;
+  const times = (manager) => manager.list().chats.map((chat) => [chat.id, chat.createdAt, chat.lastActivity]);
+  const { manager, first } = await managerWith(async () => final("ok"), { store, now });
+  clock += minute; const second = await newChat(manager);
+  clock += minute; const third = await newChat(manager);
+  clock += minute; await manager.submit(second, "the chat used last").done;
+  manager.activate(third);
+  const before = times(manager);
+  assert.equal(new Set(before.map(([, createdAt]) => createdAt)).size, 3, "the chats were created minutes apart");
+  await manager.quitAll({ timeoutMs: 2000 });
+
+  // Three days later, in a new process.
+  clock += 3 * 24 * 60 * minute;
+  const restarted = await managerWith(async () => final("ok"), { store, now });
+  assert.equal(restarted.manager.activeChatId, third);
+  assert.deepEqual(times(restarted.manager), before, "the sidebar's order and each row's age survive the restart");
+  const closed = await restarted.manager.close(third);
+  assert.equal(closed.activeChatId, second, "the most recently used chat is shown, as before the restart");
+  await restarted.manager.quitAll({ timeoutMs: 2000 });
+
+  // A list saved before the times were kept, or with times that are not numbers.
+  const raw = JSON.parse(readFileSync(path, "utf8"));
+  delete raw.chats[0].createdAt; delete raw.chats[0].lastActivity;
+  Object.assign(raw.chats[1], { createdAt: "yesterday", lastActivity: null });
+  writeFileSync(path, JSON.stringify(raw));
+  assert.deepEqual(store.load().chats.map((chat) => [chat.createdAt, chat.lastActivity]), [[null, null], [null, null]]);
+  clock += minute;
+  const older = await managerWith(async () => final("ok"), { store, now });
+  assert.deepEqual(times(older.manager), [[first, clock, clock], [second, clock, clock]], "a chat without saved times counts from this start");
+  await older.manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("the chat shown after the shown one is settled or closed is no longer unseen (#667)", async () => {
+  const gate = deferred();
+  const { manager, first } = await managerWith(async (messages) => {
+    // A request that does not stop when asked: closing its chat takes a while.
+    if (userSaid(messages, "stubborn task")) await gate.promise;
+    return final("done");
+  });
+  const view = (id) => { const { status, unseen, active } = manager.list().chats.find((chat) => chat.id === id); return { status, unseen, active }; };
+  await manager.submit(first, "something to settle").done;
+  const second = manager.create({ activate: false }).id;
+  await manager.whenStarted(second);
+  await manager.submit(second, "finishes while not shown").done;
+  assert.deepEqual(view(second), { status: "done", unseen: true, active: false });
+  manager.settle(first);
+  assert.deepEqual(view(second), { status: "idle", unseen: false, active: true }, "settling the shown chat shows the next one, which is then seen");
+
+  // Closing the only chat finds no successor at first. One that finishes
+  // unseen while the close is still under way is shown when it ends.
+  await manager.close(first);
+  const stubborn = manager.submit(second, "stubborn task").done;
+  await until(() => manager.get(second).agent.busy, "second busy");
+  const closing = manager.close(second, { timeoutMs: 300 });
+  assert.equal(manager.activeChatId, second, "no other chat to show yet");
+  const third = manager.create({ activate: false }).id;
+  await manager.whenStarted(third);
+  await manager.submit(third, "finishes while the close waits").done;
+  assert.equal(view(third).unseen, true);
+  assert.equal((await closing).activeChatId, third);
+  assert.deepEqual(view(third), { status: "idle", unseen: false, active: true });
+  gate.resolve(); await stubborn;
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("/exit asks the app to close and leaves the chat working when the close is cancelled (#668)", async () => {
+  const gate = deferred();
+  let exitRequests = 0;
+  // The app's answer here is the close question's Cancel: nothing happens.
+  const { manager, events, first } = await managerWith(async (messages, signal) => {
+    if (userSaid(messages, "long task")) { await abortable(gate.promise, signal); return final("long done"); }
+    return final("still here");
+  }, { onExitRequest: () => { exitRequests++; } });
+  const second = await newChat(manager);
+  const long = manager.submit(second, "long task").done;
+  await until(() => statusOf(manager, second) === "working", "second chat working");
+  await manager.submit(first, "/exit").done;
+  assert.equal(exitRequests, 1, "the app is asked to close");
+  assert.equal(manager.get(first).ui.closed, false, "the chat is not ended before the close is decided");
+  const before = chatEvents(events, first).length;
+  await manager.submit(first, "are you there").done;
+  assert.ok(manager.get(first).agent.conversation.some((m) => m.content === "still here"), "the next message is answered");
+  assert.ok(chatEvents(events, first).length > before, "and its events reach the window");
+  assert.equal(statusOf(manager, second), "working", "the other chat's task is untouched");
+  gate.resolve(); await long;
+  // The close going ahead ends every chat, as before.
+  await manager.quitAll({ timeoutMs: 2000 });
+  assert.equal(manager.get(first).ui.closed, true);
+
+  // An agent by itself (the terminal) still ends on /exit.
+  const { createDesktopUI } = await import("../src/desktop/ui.js");
+  let closes = 0;
+  const ui = createDesktopUI(() => {}, () => { closes++; });
+  const agent = createAgent(ui, { processHooks: false, computerSession: { reset: async () => {}, shutdown: async () => {} } });
+  await agent.submit("/exit");
+  assert.deepEqual([ui.closed, closes], [true, 1]);
+});
+
+test("Clear settled asked twice closes each settled chat once and neither call fails (#669)", async () => {
+  const { manager, first } = await managerWith(async () => final("done"));
+  const ids = [first, await newChat(manager), await newChat(manager)];
+  for (const id of ids) await manager.submit(id, "work to settle").done;
+  const open = await newChat(manager);
+  for (const id of ids) manager.settle(id);
+  const results = await Promise.allSettled([manager.clearSettled(), manager.clearSettled()]);
+  assert.deepEqual(results.map((result) => result.status), ["fulfilled", "fulfilled"]);
+  assert.equal(results[0].value + results[1].value, 3, "each call counts the chats it closed");
+  assert.deepEqual(manager.list().chats.map((chat) => chat.id), [open]);
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("opening one saved conversation twice at once opens one chat (#669)", async () => {
+  const { manager, first } = await managerWith(async () => final("kept reply"));
+  await manager.submit(first, "a conversation for History").done;
+  const keep = await newChat(manager);
+  const { sessionId } = await manager.close(first);
+  const [one, two] = await Promise.all([manager.openSession(sessionId), manager.openSession(sessionId)]);
+  assert.equal(one.id, two.id, "both calls answer with the same chat");
+  assert.deepEqual(manager.list().chats.map((chat) => chat.id), [keep, one.id]);
+  assert.equal(manager.activeChatId, one.id);
+  assert.ok(manager.get(one.id).agent.conversation.some((m) => m.content === "kept reply"));
+  // Once it is open, opening it again shows that chat, as before.
+  assert.equal((await manager.openSession(sessionId)).id, one.id);
+
+  // A session that cannot be resumed fails for both callers and leaves no chat behind.
+  const other = await newChat(manager);
+  await manager.submit(other, "a second conversation").done;
+  const gone = (await manager.close(other)).sessionId;
+  const { loadSession } = await import("../src/sessions.js");
+  const saved = loadSession(gone);
+  rmSync(join(SESSION_DIR, `${gone}.json`));
+  const refusing = createChatManager({
+    createAgent, send: () => {}, loadSession: () => saved,
+    agentDependencies: { executeLlmCall: async () => final("ok"), loadCustomTools: async () => [] },
+  });
+  const shown = refusing.start();
+  await until(() => refusing.configured && refusing.get(shown).agent.ready, "second manager start");
+  const failed = await Promise.allSettled([refusing.openSession(gone), refusing.openSession(gone)]);
+  assert.deepEqual(failed.map((result) => [result.status, result.reason?.message]), [["rejected", "The session was not resumed."], ["rejected", "The session was not resumed."]]);
+  assert.deepEqual(refusing.list().chats.map((chat) => chat.id), [shown]);
+  await refusing.quitAll({ timeoutMs: 2000 });
+  await manager.quitAll({ timeoutMs: 2000 });
 });
 
 test("the working-chat limit is read when a message is sent and after a settings change, not for every status event", async () => {

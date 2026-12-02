@@ -48,7 +48,6 @@ async function main() {
   const scheduler = startScheduler({ notify: sendRunNotification, role: "terminal", onEvent: ({ type, job, result }) => ui.activity(type === "started"
     ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}${result.sessionId ? ` (session ${result.sessionId})` : ""}`) });
   // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
-  setInterval(() => daemon.beatDaemon(), daemon.DAEMON_BEAT_MS);
   const stopBackground = (await import("./features/index.js")).startFeatureBackground();
   // A signal handler has no caller to hand a failure to, so it is reported here.
   const terminate = () => agent.quit().catch((error) => {
@@ -124,7 +123,9 @@ async function runSchedulerDaemon(options = []) {
   const daemon = await import("./scheduler-daemon.js");
   // The switch was turned off since this entry was written: nothing to run.
   if (signIn && !daemon.backgroundWanted()) { log("Run when Wingman is closed is off; exiting."); return; }
-  if (!daemon.claimDaemon()) {
+  // The claim is kept fresh from here on, so other processes see this one running.
+  const releaseDaemon = daemon.holdDaemon();
+  if (!releaseDaemon) {
     log(`Another Wingman background scheduler (pid ${daemon.runningDaemon()?.pid}) is already running; exiting.`);
     return;
   }
@@ -137,7 +138,7 @@ async function runSchedulerDaemon(options = []) {
     ? `Wingman scheduler blocked: ${status.reason} Keeps checking; Ctrl+C stops it.`
     : `Another Wingman process (pid ${status.pid}) runs scheduled tasks; this daemon takes over if that process exits.`);
   const stopBackground = (await import("./features/index.js")).startFeatureBackground();
-  const stop = () => { scheduler.stop(); stopBackground(); daemon.releaseDaemon(); process.exit(0); };
+  const stop = () => { scheduler.stop(); stopBackground(); releaseDaemon(); process.exit(0); };
   // Turned off from Settings: stop between runs, never in the middle of one.
   if (signIn) {
     setInterval(() => {

@@ -46,13 +46,15 @@ export function WhenFields({ form, change, allowManual = false }) {
 // The scheduler line under the Schedule and Bots lists (Bots renames it).
 export function SchedulerLine({ scheduler, background, count = 0, rename = text => text }) {
   const notice = schedulerNotice(scheduler, background);
-  const [offered, setOffered] = useState(() => offerBackground(background, count) && !backgroundOfferDismissed());
+  // Only the dismissal is state: the first task or bot may be created while
+  // this line is shown.
+  const [dismissed, setDismissed] = useState(() => backgroundOfferDismissed());
   const [error, setError] = useState('');
-  const close = () => { dismissBackgroundOffer(); setOffered(false); };
+  const close = () => { dismissBackgroundOffer(); setDismissed(true); };
   const turnOn = () => api.autostart.set(true).then(close, problem => setError(problem.message));
   return <>
     {notice.tone === 'warning' ? <p className="page-warning" role="status">{rename(notice.text)}</p> : <p className="page-note">{rename(notice.text)}</p>}
-    {offered && offerBackground(background, count) && <div className="background-offer" role="status">
+    {!dismissed && offerBackground(background, count) && <div className="background-offer" role="status">
       <span>{rename('Run scheduled tasks when Wingman is closed? Wingman then starts a background scheduler when you sign in.')}</span>
       <button type="button" className="primary-button small-button" onClick={turnOn}>Turn on</button>
       <button type="button" className="outline-button small-button" onClick={close}>Not now</button>

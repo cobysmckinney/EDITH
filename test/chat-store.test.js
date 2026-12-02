@@ -17,8 +17,10 @@ const {
   applyChatEvent, chatStatusView, chatTitle, relativeTime, foldSummary, outcomeView, turnDuration, stepParts,
   outputPreview, approvalView, liveLabel, RISK_CATEGORIES,
 } = await import("../src/desktop/renderer/chat-store.js");
+const { childSteps, replyFlow, splitTurn } = await import("../src/desktop/renderer/turns.js");
 const { createDesktopUI } = await import("../src/desktop/ui.js");
-const { RISK_CATEGORIES: CLASSIFIER_RISK_CATEGORIES } = await import("../src/command-safety.js");
+const { RISK_CATEGORIES: CLASSIFIER_RISK_CATEGORIES, classifyCommand } = await import("../src/command-safety.js");
+const { formatToolApproval, declareApprovalFormats } = await import("../src/ui-helpers.js");
 const A = "chat-aaaaaaaaaaaa";
 const B = "chat-bbbbbbbbbbbb";
 const status = (chats, activeChatId = chats[0]?.id, extra = {}) => ({ type: "chats:status", chats, activeChatId, maxWorking: 4, working: 0, awaitingApproval: 0, ...extra });
@@ -221,6 +223,57 @@ test("risky approvals list each finding, hide the duplicated warning lines and d
   assert.deepEqual(Object.keys(RISK_CATEGORIES).sort(), Object.keys(CLASSIFIER_RISK_CATEGORIES).sort());
 });
 
+// The model writes the command, so it also writes its second and later
+// lines. One written like a warning line of the approval text must still be
+// on the card: the shell runs what follows the `;` on it.
+test("an approval card shows every line of the command, also lines written like its own warning lines (#626)", async () => {
+  // The prompt the desktop sends for a tool call: the formatted text, and
+  // the findings, target hosts and subagent as data.
+  const card = (tool) => approvalView({ id: 1, kind: "confirm", title: "Allow this action?", tool: tool.name, label: formatToolApproval(tool),
+    ...(tool.risk ? { risk: tool.risk } : {}), ...(tool.targets ? { targets: tool.targets } : {}), ...(tool.agent ? { agent: tool.agent } : {}) });
+  const spoofs = ["⚠ Risky command: ; rm -rf ./src ./docs ./.git", "Always asks: ; rm -rf ./src", "Targets (1 host): ; rm -rf ./src",
+    "Requested by the ;rm -rf ./src; subagent"];
+  const targets = { count: 2, hosts: [{ name: "web01", production: true, read_only: false }, { name: "web02", production: false, read_only: false }],
+    reasons: ["production hosts are targeted"] };
+  // run_remote reads as its feature formats it (the pack loads only on Windows).
+  declareApprovalFormats((await import("../src/features/remote-hosts.js")).default.definitions);
+
+  for (const spoof of spoofs) {
+    const command = `rm -rf ./build\n${spoof}\n\n${spoof}\necho done`;
+    const risk = classifyCommand(command, { shell: "bash" });
+    assert.ok(risk.findings.length > 0, "the command is flagged");
+    const honest = card({ name: "run_shell", args: { command: "rm -rf ./build" }, risk: classifyCommand("rm -rf ./build", { shell: "bash" }) });
+    assert.equal(honest.details, "$ rm -rf ./build");
+
+    for (const agent of [undefined, "worker"]) {
+      const shell = card({ name: "run_shell", args: { command }, risk, agent });
+      assert.equal(shell.details, `$ ${command}`, `run_shell, ${spoof}`);
+      assert.notEqual(shell.details, honest.details, "not the card of the one-line command");
+      assert.equal(shell.agent, agent ?? "");
+
+      const remote = card({ name: "run_remote", args: { hosts: ["web01", "web02"], command }, risk, targets, agent });
+      assert.equal(remote.details, `$ ${command}`, `run_remote, ${spoof}`);
+      assert.deepEqual([remote.targets.count, remote.targets.reasons, remote.risky], [2, targets.reasons, true]);
+
+      // A tool with its own approval text, and one with none (the generic text).
+      const detailed = card({ name: "host_update", args: { name: "web01" }, approval_text: `Changes web01\n${spoof}\nlast line`, targets, agent });
+      assert.equal(detailed.details, `host_update\nChanges web01\n${spoof}\nlast line`, `approval text, ${spoof}`);
+      const generic = card({ name: "sample_tool", args: { action: "go", note: `first\n${spoof}` }, targets, agent });
+      assert.ok(generic.details.split("\n").includes(spoof), `generic text, ${spoof}`);
+      assert.match(generic.details, /^sample_tool: go\n/);
+    }
+  }
+
+  // Only the block main put first goes: a label that does not lead with it is shown whole.
+  const findings = [{ category: "destructive", label: "Deletes files recursively", reason: "" }];
+  assert.equal(approvalView({ label: "$ echo a\n⚠ Risky command: ; echo b", risk: { findings } }).details, "$ echo a\n⚠ Risky command: ; echo b");
+  assert.equal(approvalView({ label: "$ echo a\nRequested by the worker subagent", agent: "worker" }).details, "$ echo a\nRequested by the worker subagent");
+  assert.equal(approvalView({ label: "Requested by the other subagent\n$ echo a", agent: "worker" }).details, "Requested by the other subagent\n$ echo a",
+    "a first line that is not this prompt's subagent is not the badge");
+  assert.equal(approvalView({ label: "Targets (1 host): web01\nAlways asks: production\n\nrun: x\nAlways asks: ; y", targets: { count: 1, hosts: [{ name: "web01" }], reasons: ["production"] } }).details,
+    "run: x\nAlways asks: ; y");
+});
+
 test("sidebar status, titles and relative times", () => {
   assert.deepEqual(chatStatusView({ status: "working", phase: "Searching the web" }), { status: "working", label: "Working", tone: "working", detail: "Searching the web" });
   assert.equal(chatStatusView({ status: "working", phase: "Ready" }).detail, undefined);
@@ -270,6 +323,91 @@ test("a renderer error during a run goes to the Activity log and leaves the repl
   assert.equal(runInProgress(null), false);
 });
 
+// The step rows the conversation draws (WorkList in Turn.jsx): a subagent's
+// step is drawn only nested under its delegate_task row, in the same part of
+// the reply.
+function drawnSteps(chat) {
+  const drawn = [];
+  for (const group of chat.groups) {
+    if (!group.turnId) continue;
+    const entries = replyFlow(group.entries);
+    const nested = childSteps(entries);
+    for (const entry of splitTurn(entries).work) {
+      if (entry.role !== "STEP" || entry.parent) continue;
+      drawn.push(entry.label, ...(nested.get(entry.id) ?? []).map((child) => child.label));
+    }
+  }
+  return drawn;
+}
+const parts = (chat) => chat.groups.map((group) => (group.turnId ? "reply" : group.entry.role));
+
+test("a notice that arrives while a step is running follows it: the reply stays whole and a subagent's later steps are shown (#662)", () => {
+  const rule = { entry: { id: 10, role: "SYSTEM", text: "Saved an approval rule: this prompt is skipped from now on for curl." } };
+  const learned = { notice: { id: 4, kind: "skill", name: "price-check", text: "Wingman learned a new skill: price-check" } };
+  let store = twoChats();
+  store = receiveEvents(store, [
+    ev(A, "run-start"),
+    ev(A, "step-start", { id: 2, label: "Subagent researcher · find prices" }),
+    ev(A, "step-start", { id: 3, parent: 2, agent: "researcher", label: "Fetching · example.com" }),
+    ev(A, "step-finish", { id: 3, ok: true, summary: "200" }),
+    // The subagent's next call asked for approval and the user chose Always
+    // allow; the last task's background reflection reported as well.
+    ev(A, "message", rule), ev(A, "learned", learned), ev(A, "learned", learned),
+  ]);
+  let chat = store.chats[A];
+  assert.deepEqual(parts(chat), ["reply"], "the running reply is not split");
+  assert.deepEqual(chat.held.map((entry) => entry.role), ["SYSTEM", "LEARNED"], "each notice waits once");
+
+  store = receiveEvents(store, [
+    ev(A, "step-start", { id: 6, parent: 2, agent: "researcher", label: "Running · curl" }),
+    ev(A, "step-finish", { id: 6, ok: true, summary: "ok" }),
+    ev(A, "step-start", { id: 7, parent: 2, agent: "researcher", label: "Writing · notes.md" }),
+    ev(A, "step-finish", { id: 7, ok: false, summary: "denied" }),
+  ]);
+  chat = store.chats[A];
+  assert.deepEqual(parts(chat), ["reply"], "a subagent's step ending does not end the wait: its row is still running");
+  assert.equal(chat.held.length, 2);
+
+  store = receiveEvent(store, ev(A, "step-finish", { id: 2, ok: true, summary: "report" }));
+  chat = store.chats[A];
+  assert.deepEqual(parts(chat), ["reply", "SYSTEM", "LEARNED"], "the notices follow the step, in the order they came");
+  assert.deepEqual(chat.held, []);
+  assert.equal(chat.entries.find((entry) => entry.role === "LEARNED").learned.name, "price-check");
+
+  store = receiveEvents(store, [ev(A, "message", { entry: { id: 11, role: "EDITH", text: "Done." } }), ev(A, "finished", { outcome: "Finished" })]);
+  chat = store.chats[A];
+  assert.deepEqual(parts(chat), ["reply", "SYSTEM", "LEARNED", "reply"]);
+  assert.deepEqual(drawnSteps(chat), ["Subagent researcher · find prices", "Fetching · example.com", "Running · curl", "Writing · notes.md"],
+    "every step is drawn, the failed one too");
+  assert.equal(chat.entries.filter((entry) => entry.role === "STEP").length, 4);
+
+  // Between steps nothing is running: a notice splits the reply there, as before.
+  store = receiveEvents(store, [
+    ev(A, "run-start"), ev(A, "step-start", { id: 20, label: "Reading · a.md" }), ev(A, "step-finish", { id: 20, ok: true, summary: "" }),
+    ev(A, "message", { entry: { id: 21, role: "YOU", text: "Also check b.md" } }),
+  ]);
+  assert.deepEqual(parts(store.chats[A]).slice(-2), ["reply", "YOU"]);
+  assert.deepEqual(store.chats[A].held, []);
+
+  // A notice still waiting when the run stops follows the stopped step; text
+  // added to it meanwhile is kept.
+  store = receiveEvents(store, [
+    ev(A, "step-start", { id: 22, label: "Running · sleep 600" }),
+    ev(A, "message", { entry: { id: 23, role: "SYSTEM", text: "Mode: " } }), ev(A, "append", { id: 23, text: "ask" }),
+  ]);
+  assert.equal(store.chats[A].entries.some((entry) => entry.id === 23), false);
+  store = receiveEvent(store, ev(A, "finished", { outcome: "Stopped" }));
+  chat = store.chats[A];
+  assert.deepEqual(chat.entries.slice(-2).map((entry) => [entry.role, entry.status ?? entry.text]), [["STEP", "stopped"], ["SYSTEM", "Mode: ask"]]);
+  assert.deepEqual(chat.held, []);
+
+  // A snapshot of the same events rebuilds the same conversation.
+  const events = [ev(B, "run-start"), ev(B, "step-start", { id: 2, label: "Subagent researcher · x" }), ev(B, "message", rule),
+    ev(B, "step-start", { id: 3, parent: 2, label: "Fetching · example.com" }), ev(B, "step-finish", { id: 3, ok: true, summary: "" })];
+  const rebuilt = hydrate(store, B, { chatId: B, seq: 5, truncated: false, events }).chats[B];
+  assert.deepEqual([parts(rebuilt), rebuilt.held.length, drawnSteps(rebuilt)], [["reply"], 1, ["Subagent researcher · x", "Fetching · example.com"]]);
+});
+
 test("an activity line keeps its level and the time it happened, also when replayed", () => {
   const sent = [];
   const ui = createDesktopUI((event) => sent.push(event));
@@ -295,9 +433,9 @@ test("an activity line keeps its level and the time it happened, also when repla
 
 test("the activity drawer opens only for the shown chat's hint", () => {
   let store = twoChats();
-  store = receiveEvent(store, ev(B, "activity-visible", { visible: true }));
+  store = receiveEvent(store, ev(B, "activity-visible"));
   assert.equal(store.drawerOpen, false);
-  store = receiveEvent(store, ev(A, "activity-visible", { visible: true }));
+  store = receiveEvent(store, ev(A, "activity-visible"));
   assert.equal(store.drawerOpen, true);
 });
 

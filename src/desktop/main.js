@@ -29,6 +29,7 @@ import { createBackgroundRegistry } from './background.js';
 import { prepareElectronRuntime, pruneElectronRuntimes, relaunchCommand } from './launch.js';
 import { loadModelSdk } from '../api.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges, changesNeedIdleChats } from './settings.js';
+import { withSearchKeyOwner } from '../search-key.js';
 import { validateTaskCorrection, combineFollowUps, validateSideQuestion } from './task-update.js';
 import { setCuaExcludedPids, resetCuaSession, shutdownCua, setCuaForegroundAllowed } from '../computer/cua.js';
 import { readProviders } from '../providers.js';
@@ -60,7 +61,7 @@ import { contextMenuTemplate } from './context-menu.js';
 import { createAttentionNotifier } from './attention.js';
 import { closePromptOptions, closePromptAnswer, onCloseSetting } from './close-prompt.js';
 import { createWindowStateStore } from './window-state.js';
-import { APP_USER_MODEL_ID, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, refreshTerminalCommand, relaunchCommandLine, terminalCommandPath } from './app-identity.js';
+import { APP_USER_MODEL_ID, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, refreshLauncherCommands, refreshTerminalCommand, relaunchCommandLine, terminalCommandPath } from './app-identity.js';
 import { isElectronExecutable } from '../launcher-executable.js';
 import { notifyExecute } from '../notify.js';
 import { createQuitTeardown } from './quit-teardown.js';
@@ -264,7 +265,7 @@ function createChats() {
     onExitRequest: () => { if (!closing && window && !window.isDestroyed()) window.close(); },
     onSessionsChanged: () => sendSessions(),
     // Save and Delete find their conversations here (History's grouping).
-    conversations: { all: () => everySession(), history: () => sessionList() },
+    conversations: { history: () => sessionList() },
     onStatus: view => attention.status(view),
     onRun: event => attention.run(event),
     // A report placed in a bot's chat no longer waits: the bots view changed.
@@ -290,7 +291,6 @@ const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({
 // History. A bot's chat and the sessions of its runs are left out: they are
 // reached from the bot.
 const sessionList = () => groupedSessions(bots.withoutBotSessions(listSessions()));
-const everySession = () => groupedSessions(listSessions());
 // Once per turn of the event loop, however many changes asked for it (#527).
 const sendSessions = coalesced(() => sendEvent({ type: 'sessions', sessions: sessionList() }));
 const checkSessionId = id => {
@@ -485,7 +485,7 @@ function installSettingsHandlers() {
     // chat that was refused starts.
     if (changesNeedIdleChats(changes)) assertIdle({ requireReady: false });
     if (!Object.keys(changes).length) return settingsSnapshot();
-    saveConfig(changes);
+    saveConfig(withSearchKeyOwner(changes, readSavedConfig()));
     if (changes.MODEL && chats.configured) await chats.command(settingsChat().id, `/model ${changes.MODEL}`);
     else if (changes.MODEL) process.env.MODEL = changes.MODEL;
     chats.afterSettingsChange();
@@ -724,7 +724,7 @@ function installDataHandlers() {
   });
   handle('help:topic', id => helpTopic(id));
   // since: when the renderer last showed the welcome brief (data.overviewView checks it).
-  handle('overview', async since => ({ ...data.overviewView(since), ...(windowsAdminAvailable() ? (await scriptsData()).scriptsOverview() : {}) }));
+  handle('overview', since => data.overviewView(since));
   // "Run when Wingman is closed": the renderer sends only a boolean.
   handle('autostart', () => backgroundStatus({ fresh: true }));
   handle('autostart-set', async enabled => {
@@ -840,10 +840,11 @@ function installDataHandlers() {
     return importPreviewForDesktop(filePaths[0]);
   });
   // Subagent overrides apply from each chat's next model round.
-  handle('subagents', () => subagents.subagentsView());
-  handle('subagents-save', settings => subagents.saveSubagentsFromDesktop(settings));
-  handle('subagent-create', fields => subagents.createSubagentFromDesktop(fields));
-  handle('subagent-delete', name => subagents.deleteSubagentFromDesktop(name));
+  // A personal subagent's access can depend on a custom tool it lists.
+  handle('subagents', async () => subagents.subagentsView(undefined, await data.loadedCustomToolDefinitions()));
+  handle('subagents-save', async settings => subagents.saveSubagentsFromDesktop(settings, undefined, await data.loadedCustomToolDefinitions()));
+  handle('subagent-create', async fields => subagents.createSubagentFromDesktop(fields, undefined, await data.loadedCustomToolDefinitions()));
+  handle('subagent-delete', async name => subagents.deleteSubagentFromDesktop(name, undefined, await data.loadedCustomToolDefinitions()));
 }
 
 // Text size (Ctrl+= / Ctrl+- / Ctrl+0): the window's zoom level, remembered
@@ -886,9 +887,9 @@ function refreshLinuxMenuEntry() {
 // Windows: the taskbar pin starts Wingman again (this install's launcher,
 // run by the desktop runtime), with Wingman's icon; the current user's
 // shortcuts get the ID and icon (so Windows shows Wingman's notifications),
-// those an earlier version named EDITH.lnk are renamed, and those and the
-// edith command that start node.exe or an older runtime are pointed at this
-// one (#565). Best effort.
+// those an earlier version named EDITH.lnk are renamed, and those, a pin, the
+// edith command and the installer's .cmd launchers that start node.exe or an
+// older runtime are pointed at this one (#565, #680). Best effort.
 function installAppIdentity() {
   if (process.platform === 'linux') return refreshLinuxMenuEntry();
   if (process.platform !== 'win32') return;
@@ -905,10 +906,13 @@ function installAppIdentity() {
   const launcher = isElectronExecutable(process.execPath) ? process.execPath : null;
   try {
     const startMenu = roaming ? [roaming] : [];
-    const { registered, updated } = refreshShortcuts({ shell, folders: [app.getPath('desktop'), ...startMenu], startMenuFolders: startMenu,
+    const folders = [app.getPath('desktop'), ...startMenu];
+    const { registered, updated } = refreshShortcuts({ shell, folders, startMenuFolders: startMenu,
       otherFolders: common ? [common] : [], pinFolders: pinned ? [pinned] : [], launcherRoot, icon, launcher });
     nativeNotifications = registered;
-    recordDiagnostic('desktop_identity', { outcome: registered ? 'registered' : 'unregistered', count: updated });
+    // The .cmd launchers the installer wrote where it could not make a shortcut.
+    const launchers = launcher ? refreshLauncherCommands({ folders, launcherRoot, executable: launcher }) : 0;
+    recordDiagnostic('desktop_identity', { outcome: registered ? 'registered' : 'unregistered', count: updated + launchers });
   } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'shortcuts', error }); }
   const command = terminalCommandPath();
   if (launcher && command && refreshTerminalCommand({ path: command, launcherRoot, executable: launcher })) {
@@ -941,6 +945,8 @@ function hideNativePanels() {
 
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
+  // Before the window exists: no other Wingman process may list or operate it (the renderer's pid is added once the page loaded).
+  setCuaExcludedPids([]);
   Menu.setApplicationMenu(null);
   app.dock?.setIcon(appIcon);
   // The size and place it had when it last closed, if still on a display.

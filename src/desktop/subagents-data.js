@@ -13,10 +13,14 @@ import {
 import { readSubagentSettings, saveSubagentSettings, normalizeSubagentSettings } from '../subagents/settings.js';
 import { recordDiagnostic } from '../diagnostics.js';
 
-const readOnlyTool = name => isReadOnlyTool(name, TOOL_DEFINITIONS);
+// customTools: the definitions of the loaded custom tools
+// (customToolDefinitions, src/extensions.js). One that declares itself
+// read-only counts as read-only here as it does for the agent, so Settings
+// shows the access and default budget a personal subagent really gets.
+const readOnlyTool = customTools => name => isReadOnlyTool(name, [...TOOL_DEFINITIONS, ...customTools]);
 
-function readProfiles(directory) {
-  return readSubagentProfiles({ directory, isReadOnlyTool: readOnlyTool });
+function readProfiles(directory, customTools) {
+  return readSubagentProfiles({ directory, isReadOnlyTool: readOnlyTool(customTools) });
 }
 
 function toolsLabel(tools) {
@@ -42,8 +46,8 @@ function profileView(profile, override = {}) {
   };
 }
 
-export function subagentsView(directory = SUBAGENTS_DIR) {
-  const { profiles, warnings } = readProfiles(directory);
+export function subagentsView(directory = SUBAGENTS_DIR, customTools = []) {
+  const { profiles, warnings } = readProfiles(directory, customTools);
   const { settings, warning } = readSubagentSettings(directory);
   return {
     enabled: settings.enabled,
@@ -66,9 +70,9 @@ function withoutDefaults(override, profile) {
 
 // Saves the whole settings object from the renderer. Overrides for a
 // subagent whose file is missing or broken right now are kept as they were.
-export function saveSubagentsFromDesktop(value, directory = SUBAGENTS_DIR) {
+export function saveSubagentsFromDesktop(value, directory = SUBAGENTS_DIR, customTools = []) {
   const incoming = normalizeSubagentSettings(value);
-  const { profiles } = readProfiles(directory);
+  const { profiles } = readProfiles(directory, customTools);
   const { settings: previous } = readSubagentSettings(directory);
   const known = new Map(profiles.map(profile => [profile.name, profile]));
   const merged = {};
@@ -80,7 +84,7 @@ export function saveSubagentsFromDesktop(value, directory = SUBAGENTS_DIR) {
   }
   saveSubagentSettings({ enabled: incoming.enabled, profiles: merged }, directory);
   recordDiagnostic('subagent_settings_saved', { mode: incoming.enabled ? 'enabled' : 'disabled', count: Object.keys(merged).length });
-  return subagentsView(directory);
+  return subagentsView(directory, customTools);
 }
 
 const TOOL_CHOICES = new Set(['read-only', 'all', 'list']);
@@ -91,7 +95,7 @@ function subagentFile({ description, access, tools, toolList, instructions }) {
   return `---\ndescription: ${description.replace(/\s+/g, ' ').trim()}\ntools: ${toolsLine}\naccess: ${access}\n---\n${instructions.trim()}\n`;
 }
 
-export function createSubagentFromDesktop(fields, directory = SUBAGENTS_DIR) {
+export function createSubagentFromDesktop(fields, directory = SUBAGENTS_DIR, customTools = []) {
   if (!record(fields)) throw new Error('Invalid subagent.');
   const { name, description, access, tools, toolList = '', instructions } = fields;
   if (![name, description, instructions, toolList].every(value => typeof value === 'string' && value.length <= 10_000)) throw new Error('Invalid subagent.');
@@ -101,7 +105,7 @@ export function createSubagentFromDesktop(fields, directory = SUBAGENTS_DIR) {
   if (BUILT_IN_SUBAGENTS.some(profile => profile.name === id)) throw new Error(`${id} is a built-in subagent. Choose another name.`);
   if (tools === 'list' && !toolList.trim()) throw new Error('List the tools this subagent may use.');
   const content = subagentFile({ description, access, tools, toolList, instructions });
-  const profile = parseSubagentFile(id, content, { isReadOnlyTool: readOnlyTool });
+  const profile = parseSubagentFile(id, content, { isReadOnlyTool: readOnlyTool(customTools) });
   if (Array.isArray(profile.tools)) {
     const unknown = profile.tools.filter(tool => !TOOL_DEFINITIONS.some(definition => definition.function.name === tool));
     if (unknown.length) throw new Error(`Unknown tool: ${unknown.join(', ')}.`);
@@ -111,14 +115,14 @@ export function createSubagentFromDesktop(fields, directory = SUBAGENTS_DIR) {
   if (existsSync(path)) throw new Error(`A subagent named ${id} already exists.`);
   writeFileSync(path, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
   recordDiagnostic('subagent_created', { mode: access, kind: tools });
-  return subagentsView(directory);
+  return subagentsView(directory, customTools);
 }
 
 // Deletes a personal subagent's file and its overrides. Built-in ones can
 // only be switched off.
-export function deleteSubagentFromDesktop(name, directory = SUBAGENTS_DIR) {
+export function deleteSubagentFromDesktop(name, directory = SUBAGENTS_DIR, customTools = []) {
   if (typeof name !== 'string' || !SUBAGENT_NAME_PATTERN.test(name)) throw new Error('Invalid subagent.');
-  const profile = readProfiles(directory).profiles.find(entry => entry.name === name);
+  const profile = readProfiles(directory, customTools).profiles.find(entry => entry.name === name);
   if (!profile) throw new Error(`No subagent named ${name}.`);
   if (profile.builtIn || !profile.path) throw new Error('Built-in subagents cannot be deleted. Switch them off instead.');
   rmSync(profile.path);
@@ -128,5 +132,5 @@ export function deleteSubagentFromDesktop(name, directory = SUBAGENTS_DIR) {
     saveSubagentSettings({ enabled: settings.enabled, profiles: rest }, directory);
   }
   recordDiagnostic('subagent_deleted', {});
-  return subagentsView(directory);
+  return subagentsView(directory, customTools);
 }

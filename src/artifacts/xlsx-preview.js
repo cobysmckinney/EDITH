@@ -8,6 +8,7 @@ import { zipParts, parseXml } from "../ooxml-package.js";
 import { xmlTree, child, children, path, relationshipsOf, integer } from "./xml-tree.js";
 import { OFFICE_THEME_COLORS } from "./office-colors.js";
 import { columnNumber } from "../cell-reference.js";
+import { decodeCellText } from "../spreadsheet-text.js";
 import { BUILTIN_FORMATS, formatNumber, formatGeneral } from "./number-formats.js";
 
 const MAX_PREVIEW_ROWS = 2_000;
@@ -72,16 +73,17 @@ function stylesOf(zip, check) {
 function sharedStringsOf(zip, check) {
   if (!zip.names.includes("xl/sharedStrings.xml")) return [];
   const strings = [];
-  let current = null, capture = false, phonetic = 0;
+  // from: where the <t> being read starts in current; its _xHHHH_ escapes are decoded when it closes.
+  let current = null, capture = false, phonetic = 0, from = 0;
   parseXml(zip.read("xl/sharedStrings.xml"), {
     open(tag) {
       if (tag.local === "si") current = "";
       else if (tag.local === "rPh") phonetic++;
-      else if (tag.local === "t") capture = current !== null && !phonetic;
+      else if (tag.local === "t") { capture = current !== null && !phonetic; from = current?.length ?? 0; }
     },
     text(value) { if (capture && current.length < MAX_CELL_CHARS) current += value; },
     close(tag) {
-      if (tag.local === "t") capture = false;
+      if (tag.local === "t") { if (capture) current = current.slice(0, from) + decodeCellText(current.slice(from)); capture = false; }
       else if (tag.local === "rPh") phonetic--;
       else if (tag.local === "si") { if (strings.length < MAX_SHARED_STRINGS) strings.push(current.slice(0, MAX_CELL_CHARS)); current = null; }
     },
@@ -116,7 +118,7 @@ function cellView(cell, styles, shared) {
 }
 
 function sheetOf(xml, styles, shared, check) {
-  const sheet = { columns: [], rows: [], merges: [], frozenRows: 0, frozenColumns: 0, lastRow: 0, lastColumn: 0, truncated: false, defaultWidth: null };
+  const sheet = { columns: [], rows: [], merges: [], frozenRows: 0, lastRow: 0, lastColumn: 0, truncated: false, defaultWidth: null };
   let row = null, cell = null, capture = null, rowNumber = 0;
   try {
     parseXml(xml, {
@@ -135,7 +137,6 @@ function sheetOf(xml, styles, shared, check) {
           if (Number.isFinite(width) && width > 0) sheet.defaultWidth = width;
         } else if (name === "pane" && /frozen/i.test(attribute("state") ?? "")) {
           sheet.frozenRows = Math.min(integer(attribute("ySplit")), 20);
-          sheet.frozenColumns = Math.min(integer(attribute("xSplit")), 10);
         } else if (name === "mergeCell") {
           const [from, to] = String(attribute("ref") ?? "").split(":").map(parseReference);
           if (from && to && sheet.merges.length < 5_000) sheet.merges.push({ row: from.row, column: from.column, lastRow: to.row, lastColumn: to.column });
@@ -148,7 +149,7 @@ function sheetOf(xml, styles, shared, check) {
           const column = reference?.column ?? row.next;
           row.next = column + 1;
           cell = { column, type: attribute("t") ?? "n", style: integer(attribute("s")), value: "", inline: "", formula: "" };
-        } else if (cell && (name === "v" || name === "f" || name === "t")) capture = name;
+        } else if (cell && (name === "v" || name === "f" || name === "t")) { capture = name; cell.textFrom = cell.inline.length; }
       },
       text(value) {
         if (!cell || !capture) return;
@@ -157,6 +158,8 @@ function sheetOf(xml, styles, shared, check) {
       },
       close(tag) {
         const name = tag.local;
+        // An inline string's _xHHHH_ escapes, one <t> at a time.
+        if (name === "t" && cell && capture === "t") cell.inline = cell.inline.slice(0, cell.textFrom) + decodeCellText(cell.inline.slice(cell.textFrom));
         if (name === "v" || name === "f" || name === "t") capture = null;
         else if (name === "c" && cell) {
           if (cell.column <= MAX_PREVIEW_COLUMNS) {
@@ -193,7 +196,7 @@ export function parseWorkbook(bytes, { check = () => {} } = {}) {
     const name = String(entry.attrs.name ?? `Sheet${sheets.length + 1}`).slice(0, 80);
     if (entry.attrs.state === "hidden" || entry.attrs.state === "veryHidden") continue;
     if (!relationship || relationship.type !== "worksheet" || !zip.names.includes(relationship.target)) {
-      sheets.push({ name, note: "This sheet is a chart or dialog sheet; it has no cells to show.", columns: [], rows: [], merges: [], frozenRows: 0, frozenColumns: 0, lastRow: 0, lastColumn: 0, truncated: false, defaultWidth: null });
+      sheets.push({ name, note: "This sheet is a chart or dialog sheet; it has no cells to show.", columns: [], rows: [], merges: [], frozenRows: 0, lastRow: 0, lastColumn: 0, truncated: false, defaultWidth: null });
       continue;
     }
     sheets.push({ name, ...sheetOf(zip.read(relationship.target), styles, shared, check) });

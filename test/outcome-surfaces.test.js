@@ -34,7 +34,7 @@ const { runJobHere } = await import("../src/scheduler.js");
 const { lastRun, listRunStems } = await import("../src/run-records.js");
 const { runReportPost } = await import("../src/bots.js");
 const { createChatManager } = await import("../src/desktop/chats.js");
-const { OUTCOME_NAMES, outcomeTone } = await import("../src/outcomes.js");
+const { outcomeTone } = await import("../src/outcomes.js");
 
 after(() => {
   process.chdir(originalCwd);
@@ -145,8 +145,6 @@ TASKS.forEach((task, index) => {
     const terminal = await inTerminal(task);
     const desktop = await inDesktopChat(task);
     const scheduled = await asScheduledRun(task, index);
-    assert.ok(OUTCOME_NAMES.includes(task.expected));
-
     assert.equal(terminal, task.expected, "terminal summary line");
     assert.equal(desktop.outcome, task.expected, "desktop chat");
     assert.equal(scheduled.run.outcome, task.expected, "scheduled run record");

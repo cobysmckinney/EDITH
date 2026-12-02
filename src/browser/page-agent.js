@@ -205,6 +205,17 @@ export function pageAgent(request) {
     } catch { return ""; }
   }
 
+  // The focused element of the tree an element is in. Inside a shadow tree
+  // that is its shadow root's: the document's activeElement is then the
+  // shadow host, never the element.
+  const activeBeside = (element) => element.getRootNode().activeElement;
+
+  // Whether keys go to the element now, or to something inside it.
+  function hasFocus(element) {
+    const active = activeBeside(element);
+    return active === element || element.contains(active);
+  }
+
   function describe(element) {
     const role = roleOf(element);
     const parts = [`[${refFor(element)}]`, role];
@@ -226,7 +237,7 @@ export function pageAgent(request) {
       const options = [...element.options].slice(0, 12).map((option) => clip(clean(option.label || option.textContent), 40));
       parts.push(`options=${quote(options.join(" | ") + (element.options.length > 12 ? ` | … ${element.options.length - 12} more` : ""))}`);
     }
-    if (element === element.ownerDocument.activeElement) parts.push("focused");
+    if (element === activeBeside(element)) parts.push("focused");
     return parts.join(" ");
   }
 
@@ -665,18 +676,23 @@ export function pageAgent(request) {
     if (refused) return { refused };
     element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
     element.focus();
-    const active = element.ownerDocument.activeElement;
-    if (active !== element && !element.contains(active)) return { refused: `${describe(element)} did not take focus. Click it first.` };
+    if (!hasFocus(element)) return { refused: `${describe(element)} did not take focus. Click it first.` };
     const current = tag === "INPUT" || tag === "TEXTAREA" ? element.value : element.innerText;
     if (replace) selectAll(element);
     else if (tag === "INPUT" || tag === "TEXTAREA") { try { element.setSelectionRange(current.length, current.length); } catch { /* no caret for this type */ } }
     return { target: describe(element), had_text: current.length > 0, password: isSecret(element) };
   }
 
+  // Focuses a control for a key press. One that cannot be focused (an option
+  // of a list, a clickable row) is refused: the key would go to whatever has
+  // focus instead.
   function focusRef({ ref }) {
     const element = resolve(ref);
     element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
     element.focus();
+    if (!hasFocus(element)) {
+      return { refused: `${describe(element)} did not take focus, so the key was not sent: it would have gone to whatever has focus now. Click it instead, or press without ref to send the key to the focused control.` };
+    }
     return { target: describe(element) };
   }
 

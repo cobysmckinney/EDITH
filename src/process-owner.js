@@ -42,6 +42,21 @@ export function heartbeatStopped(path, beatMs, now = Date.now()) {
   return now - touched > Math.max(STALE_BEATS * Math.min(beatMs, MAX_BEAT_MS), MIN_STALE_MS);
 }
 
+// A holder whose beats stopped may only have stood still: the computer slept,
+// or the clock was set forward. It beats again within one beat of running.
+// So a holder whose process still exists is taken for dead only when this
+// process has seen its beats stopped twice, at least one beat apart, with no
+// touch in between. Returns whether this sighting is such a second one.
+const stoppedSightings = new Map();
+
+export function beatStoppedTwice(path, beatMs, now = Date.now()) {
+  let touched;
+  try { touched = statSync(path).mtimeMs; } catch { return false; }
+  const first = stoppedSightings.get(path);
+  if (first?.touched !== touched) { stoppedSightings.set(path, { touched, at: now }); return false; }
+  return now - first.at >= Math.min(beatMs, MAX_BEAT_MS);
+}
+
 // The holder's beat. A lock that is gone or unwritable is left alone.
 export function touchLock(path, now = new Date()) {
   try { utimesSync(path, now, now); return true; } catch { return false; }

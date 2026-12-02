@@ -40,10 +40,10 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or, with recovery off, an automatic save that a later one of the same conversation replaces), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
 | `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
 | `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the chat's work complete (saved to History, shown under Settled) or reopens it. Settling the active chat activates the most recently used open chat (or keeps it active when there is none); no chat is created. Rejects while the chat works or has no conversation. Sending a message reopens a settled chat. |
-| `clearSettled()` | number | Closes every idle settled chat; their conversations stay in History. |
+| `clearSettled()` | number | Closes every idle settled chat; their conversations stay in History. Resolves the number this call closed: a chat another call is already closing is left to it. |
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
 | `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
-| `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
+| `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. Asked again while that chat is still opening, it resolves (or rejects) with the first call. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
 | `submit(chatId, text, attachmentIds = [])` | `undefined` | Starts a turn or slash command in that chat; resolves once accepted (not when finished; watch events). Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working: `N chats are already working, the most allowed at once...`. |
 | `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
 | `setForeground(allowed)` (on `edith.chats`) | boolean | Foreground Cua control for the whole app (boolean only, validated in the preload and main). Every chat's `meta.foreground` follows. Allowed while chats work. |
@@ -154,7 +154,7 @@ run; `recentRuns` the runs of tasks and bots that started after `since` (an
 ISO time the renderer keeps: when the window last lost focus; without it the
 last day), newest first, at most five, each `{ jobId, name, bot, outcome,
 started, session }`; `newResults` how many scheduled tasks have runs not
-looked at. `nextJob` (tasks only) is still sent for older renderers.
+looked at.
 
 While the desktop app runs the scheduler, it raises each run's notification
 itself; clicking one sends the global event `open-run` `{ jobId, botId,
@@ -169,7 +169,7 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `openFolder(name)`, `overview()`, `memories()`,
 `saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
 `scheduleAction(id, action, payload)`, `autostart.status()`, `autostart.set(enabled)`, `skills()`, `permissions()`, `addPermission(rule)`,
-`removePermission(index)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `learning.*` (see Learning loop) and
+`removePermission(index, id)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `learning.*` (see Learning loop) and
 the script library methods below. `debugPack` takes a pack's `name` from
 `diagnostics().packs` (never a path) and `view` `contents` (the plain-text
 summary `node src/main.js debug --read` prints) or `file` (the pack file's
@@ -181,9 +181,10 @@ load); `openFolder('tools')` opens that folder. The renderer never writes it.
 `Wingman export <date>` folder there: `{ folder, keysIncluded, removedKeys,
 categories: [{ label, files }], notMoved }`, or `null` when cancelled.
 `dataImportPreview()` shows a folder dialog and returns `{ folder, createdAt,
-edith, keysIncluded, categories: [{ label, conflict }], command, notMoved }`:
-import itself refuses while Wingman runs, so the page shows `command` to run
-after closing Wingman. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
+edith, keysIncluded, categories: [{ label, conflict }], command, terminal,
+notMoved }`: import itself refuses while Wingman runs, so the page shows
+`command` to run in `terminal` ("PowerShell" on Windows, where the command
+runs the desktop runtime as Node; "a terminal" elsewhere) after closing Wingman. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
 own provider and model, and only that chat must be idle; without one it changes
 the process-wide default. `edith.chats.routing(chatId)` and
 `edith.chats.context(chatId)` return the providers a chat's requests use and
@@ -230,8 +231,9 @@ it), and each provider in `providers()` carries `windows`, `{ [modelId]: tokens 
 command an exact rule stands for, else `null`), and `tools` the tool names a rule
 can name today (an unknown name gets a warning, not a refusal). `movePermission`
 moves an allow or ask rule `'up'` or `'down'` past the next allow or ask rule;
-block rules apply wherever they are and are not moved. `id` must be the listed
-`details[index].id`, so a move from an out-of-date list is refused. Rules added
+block rules apply wherever they are and are not moved. `removePermission` and
+`movePermission` both need `id`, the listed `details[index].id`: a call without
+it is rejected, and so is a removal or a move from an out-of-date list. Rules added
 here get a dated `note` ("Added in Settings, YYYY-MM-DD"); "Always allow" adds
 "From an approval, YYYY-MM-DD". The renderer never writes a note itself.
 
@@ -239,7 +241,9 @@ here get a dated `note` ("Added in Settings, YYYY-MM-DD"); "Always allow" adds
 `{ name, description, type, updated, content, provenance, project, application,
 observedAt, status, replaces, replacedBy, learnedFrom }`. `provenance` is
 `user-explicit` (the user said or typed it), `inferred` (Wingman's guess) or
-`legacy` (not recorded); `saveMemory` always stores `user-explicit`. `status` is
+`legacy` (not recorded); `saveMemory` always stores `user-explicit`, and with
+`create: true` (the Add form) refuses a name that is taken instead of replacing
+that memory. `status` is
 `active` or `replaced` (a newer memory, `replacedBy`, took its place; show these
 apart, folded). `learnedFrom` is `null` or `{ sessionId, title }`, the
 conversation the learning loop took the memory from; `sessionId` is `null` when
@@ -408,8 +412,7 @@ runs a script: "Ask Wingman to run" only prefills the composer with a
 | `importScript(token, { name, description, overwrite })` | `script_save` result | Saves the chosen file under that name; `token` is a 32-hex string from the preview, valid once. A taken name without `overwrite` resolves `{ exists: true }` and keeps the token. A file changed since the preview is not saved. |
 | `restoreScript(name, version)` | script detail | Saves stored version `version` (earlier than the current one) as the next version; nothing is removed. |
 
-`openFolder('scripts')` opens the library folder. `overview()` also reports
-`scripts` (the number of saved scripts).
+`openFolder('scripts')` opens the library folder.
 
 ### Recorded changes (`window.edith`)
 
@@ -573,11 +576,16 @@ batched per chat). Events without `chatId` are global.
   session (`run_shell_elevated`); the header shows "Admin session" with a close
   button (`closeAdmin`).
   `awaitingApproval` is the badge count. `done`/`error` are unseen results of a
-  chat that finished while not active (`error` = outcome `Needs attention` or a
-  failed start); `activate` returns it to `idle`. `working` counts
+  chat that finished while not active (`error` = an outcome that failed or did
+  not end properly (`isFailure` in `src/outcomes.js`: `Needs attention`,
+  `Failed`, `Timed out` and the others it rates as bad, and any word it does
+  not know), or a failed start); `activate` returns it to `idle`, and so does becoming the
+  active chat because the one shown was settled or closed. `working` counts
   working + awaiting chats. `sessionId` is the chat's current recovery record
   (null until it has a conversation); for a chat not started since launch
   (`ready: false`, `status: 'idle'`) it is the session it will reopen.
+  `createdAt` and `lastActivity` (ms since the epoch) are saved with the
+  open-chat list, so the order of the chats and their ages survive a restart.
   Renaming a chat names its conversation too: History lists it under that name
   after the chat closes and after a restart. See Telling the user for the taskbar
   flash and notifications.
@@ -602,21 +610,21 @@ batched per chat). Events without `chatId` are global.
 | `follow-up` | `{ status, text }` a follow-up sent while the task runs (`updateTask`). `queued`: show `text` as waiting; a newer `queued` replaces it. `applied`: Wingman read it; remove the waiting copy (the same text follows as a `YOU` message). `cancelled`: the task stopped first; remove it and put `text` back in the message box if that is empty. A `finished` with one still waiting does the same, except for outcome `Paused` (the task continues by itself and still reads it). Replayed with the chat; a replayed `cancelled` must not refill the message box. |
 | `side` | `{ id, phase, question?, text? }` the answer to a side question (`sideQuestion`). `start` (`question`) opens the answer panel, `delta` (`text`, batched like `append`) adds to it, `done` ends it, `error` (`text`) ends it with a message. `id` is unique within the chat; ignore events whose `id` is not the question shown. Render as safe Markdown in a panel over the message box, never in the conversation. Not replayed (see Replay). |
 | `append` | `{ id, text }` streamed text for a message entry |
-| `step-start` / `step-finish` | `{ id, label, parent?, agent? }` / `{ id, ok, summary, detail, duration_ms }`. A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
+| `step-start` / `step-finish` | `{ id, label, parent?, agent? }` / `{ id, ok, summary, detail, duration_ms }`. A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A message outside the run (`SYSTEM`, `ERROR`, a `learned` notice) can arrive while a step is running, for example a subagent's approval saved as a rule: place it after the running steps have finished, so the reply is not cut in two between a step and the steps nested under it. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
 | `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `script_run`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
 | `plan` | `{ plan: [{ text, status }] }` |
 | `continuation` | `{ continuation: { objective, outcome } }` or `{ continuation: null }`: the unfinished task the chat's next message continues (`objective` at most 200 characters; `outcome` such as `Stopped`, `Needs attention`, `Partial`), or none when the next message starts a new task. While the chat is idle, show `Continuing: <objective>` above the message box with "Start a new task instead", which submits `/task new`. Replayed with the chat. |
 | `usage` | `{ text, sessionText }` |
 | `turn-files` | `{ files: [{ id, name, folder, kind }], more }` just before a run's `finished`, when its tools reported files they wrote. `kind`: `created`, `changed`, `moved`, `copied` or `saved` (a document `web_fetch` or Graph downloaded). At most 20 files; `more` counts the rest. List them under the finished reply as plain text with "Show in folder" (`revealFile(chatId, id)`); the paths stay in the main process. |
 | `open-help` | `{ topic, query }` `/help` or `/docs [topic]` was typed: show the Help page on `topic` (an id from `help.topics()`, or `null`) and search for `query` (`''` when a topic matched). Nothing is added to the conversation. Not replayed. |
-| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential'|'question', title, label?, items?, secret?, initial?, allowAlways?, alwaysScope?, alwaysUnavailable?, ... }`. A `question` is Wingman asking the user mid-task (`ask_user`): `label` is the question (at most 2,000 characters) and `items` up to 6 choices `{ key, label }`. Show the choices and a line for a typed answer; answer with `answer(chatId, id, text)` (a choice's `key`, or the typed text) or `null` to skip. The task goes on either way. With `allowAlways`, `alwaysScope` (at most 2,000 characters) says what the rule "Always allow" saves covers, completing "skips this prompt from now on for ...": show it next to the button before the click. Without it, `alwaysUnavailable` (at most 500 characters) may say why no rule can be saved for this call. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run`, `health_check_run` and `health_baseline` with a host; `health_schedule` with hosts; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
+| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential'|'question', title, label?, items?, secret?, initial?, allowAlways?, alwaysScope?, alwaysUnavailable?, ... }`. A `question` is Wingman asking the user mid-task (`ask_user`): `label` is the question (at most 2,000 characters) and `items` up to 6 choices `{ key, label }`. Show the choices and a line for a typed answer; answer with `answer(chatId, id, text)` (a choice's `key`, or the typed text) or `null` to skip. The task goes on either way. With `allowAlways`, `alwaysScope` (at most 2,000 characters) says what the rule "Always allow" saves covers, completing "skips this prompt from now on for ...": show it next to the button before the click. Without it, `alwaysUnavailable` (at most 500 characters) may say why no rule can be saved for this call. An approval's `label` is the text to approve: first the lines that say `agent`, `targets` and `risk` in words, then a blank line, then the request itself (a command starts `$ `). A card that shows those three from their fields may drop that leading block only; every line after it is the request, which the model wrote, and must be shown even when it reads like one of them. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run`, `health_check_run` and `health_baseline` with a host; `health_schedule` with hosts; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
 | `dismiss-prompt` | `{ id }` |
 | `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, `version` identifies the notebook the update produced, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook', version)`, which rejects once the notebook has changed again; the Bots page's own Undo last change sends no version and always undoes the last change); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). For `memory`, View opens the Memory page on `name` (a queued one is in its Suggested section), `action` is `created` or `updated`, and a `created` one carries a `version` for Undo (`undoMemory(name, version)`); a memory the loop rewrote in place has no Undo. |
 | `artifact` | `{ artifact, show, card }` a document the chat created or showed (`Artifact`, see Artifacts). Keep the chat's list of artifacts by `id` (a later event for the same `id` is its new version). `card: true`: add its card to the reply in progress, shown under the answer; one card per artifact in a reply, with its newest version. `show: true`: open the Artifacts panel on it, for a live event only (not one from a snapshot). After a `/resume`, the conversation's artifacts arrive again with `show` and `card` false. A `reset` empties the list. |
 | `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
 | `reset` | conversation replaced (`/new`, `/resume`); clear the chat view |
 | `activity` | `{ text, level, at }` a line of the Activity log (`activity-event.js`). `level`: `detail` (startup paths, tool calls, raw usage: folded away), `info`, `warning` or `error` (the last two are counted as problems); anything else reads as `info`. `at`: when it happened, in milliseconds since the epoch; a line without it takes its arrival time. Render `text` as plain text. |
-| `clear-activity`, `activity-visible`, `reasoning-visible`, `restore-input`, `focus`, `follow` | view hints, as before. `restore-input` `{ text }` replaces the message box's text. |
+| `activity-visible`, `reasoning-visible`, `restore-input`, `focus`, `follow` | view hints, as before. `restore-input` `{ text }` replaces the message box's text. |
 
 ## Replay
 
@@ -643,7 +651,10 @@ apply buffered events with `seq > snapshot.seq` (the renderer's chat store does 
   (`src/agent/computer-lease.js`); Cua authorization prompts appear in the chat
   whose call is running.
 - `/new` or `/resume` resets the Cua session only when no other chat is working.
-- `/exit` in any chat closes the app; `forceQuit()` stops every chat and exits.
+- `/exit` in any chat closes the window as its close button does (see Closing
+  the window): the chat is not ended before that is decided, so it goes on
+  working when the question is answered Cancel. `forceQuit()` stops every chat
+  and exits.
 
 ## Telling the user
 

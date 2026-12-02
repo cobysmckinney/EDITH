@@ -10,7 +10,7 @@ import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, update
 import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';
 import { recentRuns, botFromScheduledTask } from '../bots.js';
 import { schedulerStatus, removeScheduledJob } from '../scheduler.js';
-import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView } from '../extensions.js';
+import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView, customToolDefinitions } from '../extensions.js';
 import { readApprovalRules, addApprovalRule, removeApprovalRule, moveApprovalRule, parseRules, ruleNote } from '../approvals.js';
 import { TOOL_DEFINITIONS } from '../tool-definitions.js';
 import { PROPOSE_PLAN_NAME } from '../agent/modes.js';
@@ -66,14 +66,22 @@ export function undoLearnedMemoryFromDesktop(name, version) {
   return result;
 }
 
+// fields.create: the page's Add form, whose name is made from what was typed.
+// A name that is taken is refused here, since the page's list can be stale;
+// without it the save is an edit of that memory.
 export function saveMemoryFromDesktop(fields, sessions) {
-  if (!record(fields) || !['name', 'description', 'type', 'content'].every(key => shortText(fields[key], 10_000))) {
+  if (!record(fields) || !['name', 'description', 'type', 'content'].every(key => shortText(fields[key], 10_000)) ||
+      !['undefined', 'boolean'].includes(typeof fields.create)) {
     throw new Error('Invalid memory.');
   }
   if (!MEMORY_TYPES.includes(fields.type)) throw new Error('Choose a memory type.');
+  const name = fields.name.trim();
+  if (fields.create && listMemories().some(memory => memory.name === name)) {
+    throw new Error(`A memory named ${name} already exists. Edit it, or choose another short name.`);
+  }
   // What the user types or corrects on the Memory page is their own statement:
   // it may edit a memory they stated, and a later inference cannot overwrite it.
-  saveMemory({ name: fields.name.trim(), description: fields.description, type: fields.type, content: fields.content, provenance: 'user-explicit' });
+  saveMemory({ name, description: fields.description, type: fields.type, content: fields.content, provenance: 'user-explicit' });
   return memoriesView(sessions);
 }
 
@@ -285,6 +293,12 @@ export async function customToolsSettingsView() {
   return { tools: customToolsView(await loadCustomTools()), folder: TOOLS_DIR };
 }
 
+// The loaded custom tools' definitions, for what Settings, Subagents says
+// about a personal subagent that lists one (src/desktop/subagents-data.js).
+export async function loadedCustomToolDefinitions() {
+  return customToolDefinitions(await loadCustomTools());
+}
+
 export function diagnosticsView() {
   return { packs: listDebugPacks().slice(0, 12), logs: eventLogSummary(), folders: { debug: DEBUG_DIR, logs: LOG_DIR } };
 }
@@ -313,7 +327,6 @@ export function overviewView(since = null, now = Date.now()) {
   // page reports the error itself.
   let stored = [];
   try { stored = readJobs(); } catch {}
-  const jobs = stored.filter(job => !isBotJob(job) && job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
   // Next up: a task or a bot, whichever runs first.
   const upcoming = stored.filter(job => job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
   const after = typeof since === 'string' && STARTED.test(since) ? since : new Date(now - 86_400_000).toISOString();
@@ -321,14 +334,10 @@ export function overviewView(since = null, now = Date.now()) {
     next: upcoming[0] ? { name: upcoming[0].name, at: upcoming[0].next_run_at, bot: isBotJob(upcoming[0]), id: upcoming[0].id } : null,
     recentRuns: runsSince(stored, after),
     newResults: stored.filter(job => !isBotJob(job)).reduce((count, job) => count + (newResultCount(job.id) > 0 ? 1 : 0), 0),
-    bots: stored.filter(isBotJob).length,
     memories: listMemories().length,
     skills: readBuiltInSkills().length + readUserSkills().length,
     // Optional packs this platform has; the renderer shows their pages
-    // (Scripts) only when present. The script count comes from
-    // scripts-data.js, loaded only with the pack.
+    // (Scripts, Changes) only when present.
     featurePacks: { windowsAdmin: windowsAdminAvailable() },
-    nextJob: jobs[0] ? { name: jobs[0].name, at: jobs[0].next_run_at } : null,
-    jobs: jobs.length,
   };
 }

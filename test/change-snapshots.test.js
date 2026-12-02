@@ -62,8 +62,8 @@ const readJson = (path) => JSON.parse(readFileSync(path, "utf8").replace(/^﻿/,
 
 // ---------------------------------------------------------------------------
 // Stand-ins. A generated program is run with extra PowerShell placed after
-// its own helpers and before its body, so a function defined there replaces
-// the cmdlet (or helper) of the same name. The stand-ins keep their objects
+// its own helpers and before its target loop, so a function defined there
+// replaces the cmdlet (or helper) of the same name. The stand-ins keep their objects
 // in memory and write one JSON line per changing call to a log.
 
 const psString = (value) => `'${String(value).replace(/'/g, "''")}'`;
@@ -82,8 +82,8 @@ function runWithStandIns(build, args, standIns, { elevated } = {}) {
   const callLog = join(fixture, `calls-${tag}.log`);
   const statePath = join(fixture, `state-${tag}.json`);
   const program = build({ ...args, state_path: statePath, artifact: join(fixture, `artifact-${tag}`) });
-  const body = program.lastIndexOf("\ntry {\n  $Result = & {");
-  assert.ok(body > 0, "the program's body was found");
+  const body = program.lastIndexOf("\nforeach ($__item in @($A.items)) {");
+  assert.ok(body > 0, "the program's target loop was found");
   const setup = `\n$CallLog = ${psString(callLog)}\n${elevated === undefined ? "" : `$Elevated = $${elevated}\n`}${STAND_IN_BASE}${standIns}\n`;
   const file = join(fixture, `program-${tag}.ps1`);
   writeFileSync(file, `﻿${program.slice(0, body)}${setup}${program.slice(body)}`);
@@ -93,7 +93,10 @@ function runWithStandIns(build, args, standIns, { elevated } = {}) {
   let calls = [], state = null;
   try { calls = readFileSync(callLog, "utf8").replace(/^﻿/, "").split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line)); } catch { /* nothing logged */ }
   try { state = readJson(statePath); } catch { /* restore programs write none */ }
-  return { reply: reply.value, calls, state };
+  // One target, so one reply line: { index: 0, ok, result | error }.
+  const { index, ...answer } = reply.value;
+  assert.equal(index, 0, `the reply is the target's: ${result.stdout}`);
+  return { reply: answer, calls, state };
 }
 
 // A before state for a restore program.
@@ -103,9 +106,11 @@ function beforeFile(state) {
   return path;
 }
 
-const { snapshotProgram, restoreProgram } = await import("../src/changes-powershell.js");
-const snapshotOf = (type) => (args) => snapshotProgram(type, args);
-const restoreOf = (type) => (args) => restoreProgram(type, args);
+// The program a change sends (targetsProgram, one per phase), with one target.
+const { targetsProgram } = await import("../src/changes-powershell.js");
+const programOf = (kind) => (type) => (args) => targetsProgram(kind, [{ index: 0, type, args }]);
+const snapshotOf = programOf("snapshot");
+const restoreOf = programOf("restore");
 
 // Firewall rules: -Name and -DisplayName match as wildcard patterns (-like),
 // as the real cmdlets do.

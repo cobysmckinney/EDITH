@@ -58,14 +58,80 @@ const SENSITIVE_PLACES = new Map([
   ["subscriptions", "sends change notifications about your data to another address"],
 ]);
 
-const ROUTINE_AREAS = new Set(["messages", "mailfolders", "contacts", "contactfolders", "todo", "drive", "onenote"]);
 const CALENDAR_AREAS = new Set(["events", "calendar", "calendars", "calendargroups", "calendarview"]);
-// Writes below an existing event that do not change the meeting itself.
-const ROUTINE_UNDER_EVENT = new Set(["attachments", "extensions", "snoozereminder", "dismissreminder"]);
 // Stands for an item key written in parentheses: events('AAMk…').
 const ITEM_KEY = "(key)";
 const EXISTING_EVENT = "changes an existing event, which can notify its attendees";
 const OTHER_CALENDAR = "writes to a calendar other than your default one, which may be someone else's calendar shared with you";
+const UNRECOGNISED = "uses an action or address that Wingman does not recognise as a routine change to your own data";
+
+// --- Routine shapes ---------------------------------------------------------
+// An area is not routine all the way down: only the addresses drawn here are.
+// A collection takes POST (a new item) and the actions named for it. An item
+// takes PATCH (or the verbs named for it), its named actions (POST, always
+// the last segment) and its named parts, each judged the same way. Any other
+// segment always asks: an action Graph adds later, a misspelt one ("send."),
+// a navigation that is not listed. Names are in lower case, as segmentName
+// gives them; the segment after a collection is an item's id, whatever it says.
+const item = (parts = {}, actions = [], verbs = ["PATCH"]) => ({ parts: new Map(Object.entries(parts)), actions: new Set(actions), verbs });
+const collection = (of, actions = []) => ({ of, actions: new Set(actions) });
+// A place that only holds others (/me/todo, /me/drive): nothing is written to it.
+const holder = (parts) => item(parts, [], []);
+
+const PLAIN = item();
+const EXTENSIONS = collection(PLAIN);
+const ATTACHMENTS = collection(PLAIN, ["createuploadsession"]);
+// File or page content, and a photo's bytes.
+const CONTENT = item({}, [], ["PUT", "PATCH"]);
+
+const MESSAGE = item({ attachments: ATTACHMENTS, extensions: EXTENSIONS }, ["createreply", "createreplyall", "createforward", "move", "copy"]);
+const MESSAGES = collection(MESSAGE);
+const MAIL_FOLDER = item({ messages: MESSAGES }, ["move", "copy"]);
+MAIL_FOLDER.parts.set("childfolders", collection(MAIL_FOLDER));
+
+const CONTACTS = collection(item({ extensions: EXTENSIONS, photo: holder({ $value: CONTENT }) }));
+const CONTACT_FOLDER = item({ contacts: CONTACTS });
+CONTACT_FOLDER.parts.set("childfolders", collection(CONTACT_FOLDER));
+
+const TASK = item({ checklistitems: collection(PLAIN), linkedresources: collection(PLAIN), attachments: ATTACHMENTS, extensions: EXTENSIONS });
+const TODO = holder({ lists: collection(item({ tasks: collection(TASK), extensions: EXTENSIONS })) });
+
+const DRIVE_ITEM = item({ content: CONTENT }, ["copy", "createuploadsession", "checkin", "checkout", "follow", "unfollow", "restore"]);
+DRIVE_ITEM.parts.set("children", collection(DRIVE_ITEM));
+// "root:" is the root in path addressing (/me/drive/root:/Folder/File.docx:/content).
+const DRIVE = holder({ root: DRIVE_ITEM, "root:": DRIVE_ITEM, items: collection(DRIVE_ITEM), special: collection(DRIVE_ITEM) });
+
+const PAGES = collection(item({ content: CONTENT }, ["copytosection", "onenotepatchcontent"]));
+const SECTIONS = collection(item({ pages: PAGES }, ["copytonotebook", "copytosectiongroup"]));
+const SECTION_GROUP = item({ sections: SECTIONS });
+SECTION_GROUP.parts.set("sectiongroups", collection(SECTION_GROUP));
+const NOTEBOOK = item({ sections: SECTIONS, sectiongroups: collection(SECTION_GROUP) }, ["copynotebook"]);
+const ONENOTE = holder({ notebooks: collection(NOTEBOOK, ["getnotebookfromweburl"]), sections: SECTIONS, sectiongroups: collection(SECTION_GROUP), pages: PAGES });
+
+// The areas below /me whose writes can be routine, each with its shape.
+const ROUTINE_AREAS = new Map([
+  ["messages", MESSAGES], ["mailfolders", collection(MAIL_FOLDER)], ["contacts", CONTACTS], ["contactfolders", collection(CONTACT_FOLDER)],
+  ["todo", TODO], ["drive", DRIVE], ["onenote", ONENOTE], ["outlook", holder({ mastercategories: collection(PLAIN) })],
+]);
+
+// A calendar or calendar group itself: POST adds one, PATCH renames one.
+const CALENDARS = collection(PLAIN);
+const CALENDAR_PLACES = holder({ calendar: PLAIN, calendars: CALENDARS, calendargroups: collection(item({ calendars: CALENDARS })) });
+// Writes below an existing event that do not change the meeting itself.
+const UNDER_EVENT = item({ attachments: ATTACHMENTS, extensions: EXTENSIONS }, ["snoozereminder", "dismissreminder"], []);
+
+// Whether `rest` (the names below `place`) and the verb are drawn in its shape.
+function isRoutineShape(place, rest, verb) {
+  if (place.of) {
+    if (!rest.length || (rest.length === 1 && place.actions.has(rest[0]))) return verb === "POST";
+    return isRoutineShape(place.of, rest.slice(1), verb);
+  }
+  if (!rest.length) return place.verbs.includes(verb);
+  const [name, ...below] = rest;
+  if (place.actions.has(name)) return !below.length && verb === "POST";
+  const part = place.parts.get(name);
+  return part !== undefined && isRoutineShape(part, below, verb);
+}
 
 export function normalizeMethod(value = "GET") {
   const method = String(value).trim().toUpperCase();
@@ -245,14 +311,6 @@ function withoutDriveFilePath(segments) {
   return [...segments.slice(0, start + 1), ...(end < 0 ? [] : segments.slice(end + 1))];
 }
 
-// A calendar or calendar group itself, as the names below /me: /calendar,
-// /calendars[/id], /calendarGroups[/id[/calendars[/id]]].
-function isCalendarItself(place) {
-  if (place[0] === "calendar") return place.length === 1;
-  if (place[0] === "calendars") return place.length <= 2;
-  return place[0] === "calendargroups" && (place.length <= 2 || (place[2] === "calendars" && place.length <= 4));
-}
-
 function classifyCalendarWrite(verb, names, body) {
   const place = names.slice(1);
   // The first "events" is the collection; everything after it is judged as
@@ -260,8 +318,9 @@ function classifyCalendarWrite(verb, names, body) {
   const eventsAt = place.indexOf("events");
   if (eventsAt < 0) {
     if (place.includes("calendarview")) return outward(EXISTING_EVENT);
-    // Create or rename a calendar or group. Anything else below one is not routine.
-    if (isCalendarItself(place) && (verb === "POST" || verb === "PATCH")) return write();
+    // Create or rename a calendar or group (/calendar, /calendars[/id],
+    // /calendarGroups[/id[/calendars[/id]]]). Anything else below one is not routine.
+    if (isRoutineShape(CALENDAR_PLACES, place, verb)) return write();
     return outward("changes a part of your calendar that Wingman does not treat as routine");
   }
   const below = place.slice(eventsAt + 1);
@@ -276,7 +335,7 @@ function classifyCalendarWrite(verb, names, body) {
   }
   // Reminders, attachments and extensions of one event. The event itself, its
   // instances and anything else below it can notify attendees.
-  if (below.length >= 2 && below.length <= 3 && ROUTINE_UNDER_EVENT.has(below[1])) return routine;
+  if (isRoutineShape(UNDER_EVENT, below.slice(1), verb)) return routine;
   return outward(EXISTING_EVENT);
 }
 
@@ -310,15 +369,68 @@ function sharedPlaceRisk(verb, names, body) {
   return namesForeignPlace(body) ? FOREIGN_PLACE : undefined;
 }
 
-function classifyBatch(body) {
-  const requests = body?.requests;
+// Request headers Wingman passes on, by lower-case name. No other header is
+// sent, at the top level or inside a $batch.
+export const HEADER_NAMES = new Map([["prefer", "Prefer"], ["if-match", "If-Match"], ["if-none-match", "If-None-Match"],
+  ["consistencylevel", "ConsistencyLevel"], ["content-type", "Content-Type"], ["accept", "Accept"]]);
+
+// A $batch body is sent to Graph exactly as given, and Graph binds JSON
+// property names without regard to case. The envelope and each request may
+// therefore carry only the names read here, spelled exactly like this:
+// "Requests" beside "requests", or "Method" for "method", is refused, never
+// ignored.
+const BATCH_REQUEST_KEYS = new Set(["id", "method", "url", "headers", "body", "dependsOn", "atomicityGroup"]);
+const quoted = (name) => JSON.stringify(String(name).slice(0, 40));
+
+function unknownKey(object, allowed) {
+  return Object.keys(object).find((key) => !allowed.has(key));
+}
+
+// Inside a $batch nothing is assumed: a request without a method is not a GET.
+function checkBatchMethod(method) {
+  if (typeof method !== "string" || !GRAPH_METHODS.includes(method.toUpperCase())) {
+    throw new Error(`Every $batch request needs "method": one of ${GRAPH_METHODS.join(", ")}.`);
+  }
+}
+
+function checkBatchHeaders(headers) {
+  if (headers === undefined) return;
+  if (!isRecord(headers)) throw new Error("headers of a $batch request must be an object.");
+  for (const [name, value] of Object.entries(headers)) {
+    if (!HEADER_NAMES.has(name.toLowerCase())) throw new Error(`Header ${quoted(name)} is not supported in a $batch request. Supported: ${[...HEADER_NAMES.values()].join(", ")}.`);
+    if (typeof value !== "string") throw new Error(`Header ${quoted(name)} of a $batch request needs a text value.`);
+  }
+}
+
+function checkBatchRequest(request) {
+  if (!isRecord(request)) throw new Error("Every $batch request must be an object with id, method and url.");
+  const unknown = unknownKey(request, BATCH_REQUEST_KEYS);
+  if (unknown !== undefined) {
+    throw new Error(`A $batch request cannot carry ${quoted(unknown)}. Its properties are, spelled exactly: ${[...BATCH_REQUEST_KEYS].join(", ")}.`);
+  }
+  checkBatchMethod(request.method);
+  if (typeof request.url !== "string") throw new Error('Every $batch request needs "url": a relative path such as /me/messages.');
+  checkBatchHeaders(request.headers);
+}
+
+// The requests of a $batch body, once every name in it is one the rules read.
+// The policy and the approval text both take them from here, so neither can
+// describe a batch the other did not check. Throws on anything else.
+export function batchRequests(body) {
+  const requests = isRecord(body) ? body.requests : undefined;
   if (!Array.isArray(requests) || !requests.length || requests.length > MAX_BATCH_REQUESTS) {
     throw new Error(`A $batch body needs "requests" with 1 to ${MAX_BATCH_REQUESTS} entries.`);
   }
+  const unknown = unknownKey(body, new Set(["requests"]));
+  if (unknown !== undefined) throw new Error(`A $batch body carries only "requests" (spelled exactly so); ${quoted(unknown)} cannot be sent with it.`);
+  requests.forEach(checkBatchRequest);
+  return requests;
+}
+
+function classifyBatch(body) {
   let effect = "read";
   const reasons = [];
-  for (const request of requests) {
-    if (!request || typeof request !== "object") throw new Error("Every $batch request must be an object with id, method and url.");
+  for (const request of batchRequests(body)) {
     const inner = classifyGraphRequest({ method: request.method, path: request.url, body: request.body }, { nested: true });
     if (RANK[inner.effect] > RANK[effect]) effect = inner.effect;
     for (const reason of inner.reasons) if (!reasons.includes(reason)) reasons.push(reason);
@@ -357,7 +469,7 @@ export function classifyGraphRequest(args = {}, { nested = false } = {}) {
   if (moveRisk) return outward(moveRisk);
   const placeRisk = sharedPlaceRisk(verb, names, body);
   if (placeRisk) return outward(placeRisk);
-  if (ROUTINE_AREAS.has(names[1])) return write();
-  if (names[1] === "outlook" && names[2] === "mastercategories") return write();
-  return outward("changes a part of your account that Wingman does not treat as routine");
+  const area = ROUTINE_AREAS.get(names[1]);
+  if (!area) return outward("changes a part of your account that Wingman does not treat as routine");
+  return isRoutineShape(area, names.slice(2), verb) ? write() : outward(UNRECOGNISED);
 }

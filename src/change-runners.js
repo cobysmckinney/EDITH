@@ -13,8 +13,8 @@
 //   Wingman is not elevated, the change_* call runs in the chat's elevated
 //   session (src/elevation.js runElevated, owner = the handler context) --
 //   only for calls the user approved as "Runs as Administrator"
-//   (approveElevation, from the approval-time assessment). Unattended runs
-//   and direct calls without that approval never elevate.
+//   (approveElevation, from the approval-time assessment). Unattended runs,
+//   subagents and direct calls without that approval never elevate.
 // - an inventory host (WinRM, Windows): every program and script runs there
 //   through the chat's cached PSSession (src/remote.js runRemoteChild), in a
 //   private temp folder.
@@ -174,6 +174,10 @@ function remoteRunner(host, context = {}) {
 const elevationApproved = new WeakSet();
 export const approveElevation = (args) => { elevationApproved.add(args); };
 
+// Unattended runs have no one to approve Administrator, and a subagent runs
+// nothing elevated (the dispatcher refuses such a call before it gets here).
+const mayElevate = (context) => context.headless?.() !== true && context.subagent !== true;
+
 // The runner for one change_* call: the record's remote host, else the
 // chat's elevated session when the change needs admin, Wingman is not
 // elevated and the user approved this call to run elevated, else local.
@@ -181,7 +185,7 @@ export async function runnerFor(record, { signal, args, context } = {}) {
   if (isRemoteRecord(record)) return { runner: remoteRunner(winRmTarget(record.host), context), elevated: null, via: "remote" };
   const elevated = await isElevated(signal);
   if (!record.requires_admin || elevated) return { runner: localRunner, elevated, via: "local" };
-  if (context && args && elevationApproved.has(args) && context.headless?.() !== true) {
+  if (context && args && elevationApproved.has(args) && mayElevate(context)) {
     return { runner: elevatedSessionRunner(context), elevated, via: "elevated-session" };
   }
   return { runner: localRunner, elevated, via: "local" };

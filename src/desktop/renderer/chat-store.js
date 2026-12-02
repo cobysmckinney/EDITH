@@ -23,6 +23,9 @@ export function createChat(id) {
   return {
     id, seq: 0, hydrated: false, queue: [],
     entries: [], groups: [], turns: {}, currentTurn: null,
+    // Messages outside the runs that arrived while a step of the running
+    // reply was still running: they join `entries` when it ends (addOutsideRun).
+    held: [],
     phase: 'Starting', phaseSince: 0, busy: false,
     prompt: null, plan: [], sessionUsage: '', commands: [], meta: null, model: '',
     activity: [], reasoning: false,
@@ -77,8 +80,35 @@ function addActivity(chat, entry) {
   return { ...chat, activity: appendCapped(chat.activity, entry, ACTIVITY_LIMIT) };
 }
 
+const stepRunning = (chat) => Boolean(chat.currentTurn) &&
+  chat.entries.some((entry) => entry.role === 'STEP' && entry.status === 'running' && entry.turnId === chat.currentTurn);
+
+// A message outside the runs (a notice, an error, the user's own). One that
+// arrives between the steps of a run splits its reply in two there. While a
+// step is still running it waits instead (chat.held) and follows that step:
+// placed at once it would fold the running step away as finished work and
+// leave the steps a subagent takes next without the row they nest under.
+function addOutsideRun(chat, entry) {
+  if (stepRunning(chat)) return { ...chat, held: [...chat.held, entry] };
+  return withGroups(chat, [...chat.entries, entry]);
+}
+
+// The messages that waited for the running steps, once none is running.
+function releaseHeld(chat) {
+  if (!chat.held.length || stepRunning(chat)) return chat;
+  return withGroups({ ...chat, held: [] }, [...chat.entries, ...chat.held]);
+}
+
+function appendToHeld(chat, id, text) {
+  const index = entryIndex(chat.held, id);
+  if (index === -1) return chat;
+  const held = chat.held.slice();
+  held[index] = { ...held[index], text: held[index].text + text };
+  return { ...chat, held };
+}
+
 function appendText(chat, id, text) {
-  let next = chat;
+  let next = appendToHeld(chat, id, text);
   const index = entryIndex(chat.entries, id);
   if (index !== -1) next = replaceEntry(chat, index, { ...chat.entries[index], text: chat.entries[index].text + text });
   const activityIndex = entryIndex(chat.activity, id);
@@ -95,7 +125,7 @@ function addMessage(chat, event, now) {
   const entry = { id: source.id, role: String(source.role ?? 'SYSTEM'), text: String(source.text ?? ''), at: now };
   if (chat.currentTurn && TURN_ROLES.has(entry.role)) return withGroups(chat, [...chat.entries, { ...entry, turnId: chat.currentTurn }]);
   if (/THINKING|TOOL/.test(entry.role)) return addActivity(chat, entry);
-  return withGroups(chat, [...chat.entries, entry]);
+  return addOutsideRun(chat, entry);
 }
 
 // A notice from the learning loop ("Wingman learned a new skill: X"), shown as
@@ -114,8 +144,8 @@ function learnedEntry(notice, now) {
 
 function addLearned(chat, event, now) {
   const entry = learnedEntry(event.notice, now);
-  if (entryIndex(chat.entries, entry.id) !== -1) return chat;
-  return withGroups(chat, [...chat.entries, entry]);
+  if (entryIndex(chat.entries, entry.id) !== -1 || entryIndex(chat.held, entry.id) !== -1) return chat;
+  return addOutsideRun(chat, entry);
 }
 
 // A document Wingman created or showed. It joins the chat's artifacts (a new
@@ -170,7 +200,7 @@ function finishStep(chat, event, now) {
   const done = { live: undefined, status: event.ok ? 'done' : 'failed', summary: String(event.summary ?? ''), detail: String(event.detail ?? ''),
     duration_ms: Number.isFinite(event.duration_ms) ? event.duration_ms : undefined };
   const index = entryIndex(chat.entries, id);
-  if (index !== -1) return replaceEntry(chat, index, { ...chat.entries[index], ...done });
+  if (index !== -1) return releaseHeld(replaceEntry(chat, index, { ...chat.entries[index], ...done }));
   return withGroups(chat, [...chat.entries, { id, role: 'STEP', label: String(event.label ?? 'Tool'), at: now, turnId: chat.currentTurn, ...done }]);
 }
 
@@ -186,7 +216,7 @@ function finishTurn(chat, event, now) {
   next.turns = { ...chat.turns, [id]: { ...chat.turns[id], finishedAt: now, outcome: event.outcome ? String(event.outcome) : 'Finished' } };
   // Steps whose result never arrived (a stop) must not keep spinning.
   const settled = settleRunningSteps(chat.entries, id);
-  return settled === chat.entries ? next : withGroups(next, settled);
+  return releaseHeld(settled === chat.entries ? next : withGroups(next, settled));
 }
 
 // A queued follow-up that will not be read (the task stopped or ended first)
@@ -284,7 +314,6 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
     case 'usage': return { ...setTurnUsage(chat, event.text), sessionUsage: String(event.sessionText ?? '') };
     case 'turn-files': return setTurnFiles(chat, event);
     case 'activity': return addActivity(chat, activityEntry(`activity-${chat.id}-${event.seq ?? now}`, event, now));
-    case 'clear-activity': return { ...chat, activity: [] };
     case 'reasoning-visible': return { ...chat, reasoning: Boolean(event.visible) };
     case 'prompt': return { ...chat, prompt: event };
     case 'dismiss-prompt': return chat.prompt?.id === event.id ? { ...chat, prompt: null } : chat;
@@ -381,7 +410,7 @@ export function receiveEvent(store, event, now = Date.now()) {
     if (event.type === 'finished' && next !== store) next = { ...next, runsFinished: store.runsFinished + 1 };
     // The drawer is shared: only the shown chat may open or close it.
     if (event.type === 'activity-visible' && event.chatId === store.selectedChatId) {
-      next = { ...next, drawerOpen: event.visible ?? !store.drawerOpen };
+      next = { ...next, drawerOpen: !store.drawerOpen };
     }
     return next;
   }
@@ -428,6 +457,14 @@ export function localError(store, chatId, text, now = Date.now()) {
   return updateChat({ ...store, activitySerial: serial }, chatId, (chat) => (runInProgress(chat)
     ? addActivity(chat, activityEntry(id, { text: String(text), level: 'error' }, now))
     : withGroups(chat, [...chat.entries, { id, role: 'ERROR', text: String(text), at: now }])));
+}
+
+// Whether a problem reported for a chat is also raised as a toast: when its
+// conversation is not on screen (another page or chat is shown, or the side
+// pane has the whole place: solo), or a run is writing its reply there
+// (localError keeps it out of the conversation then).
+export function errorNeedsToast(store, chatId, { page, solo = false }) {
+  return solo || page !== 'chat' || chatId !== store.selectedChatId || runInProgress(store.chats[chatId]);
 }
 
 // The side panel was closed. id: only when it still shows that question.
@@ -580,7 +617,6 @@ const RISK_LINE = /^⚠ Risky command: /;
 const text = boundedText;
 
 const TARGET_LINE = /^(Targets \(\d+ hosts?\): |Always asks: )/;
-const AGENT_LINE = /^Requested by the .{1,40} subagent$/;
 
 // run_remote target hosts for the approval card: { count, hosts, reasons,
 // production } or null.
@@ -593,8 +629,23 @@ function targetsView(targets) {
   return { count, hosts, reasons, production: hosts.filter((host) => host.production).length };
 }
 
+// The request itself, from an approval's label. Main leads the label with
+// the lines the card shows from the prompt's data instead (the subagent that
+// asked, the target hosts, the findings), then a blank line. Only that
+// leading block is dropped. A later line that reads like one of them is part
+// of the command or text being approved, written by the model, and stays in
+// sight (#626).
+function approvalDetails(label, { agent, risky, targets }) {
+  const lines = label.split('\n');
+  let start = agent && lines[0] === `Requested by the ${agent} subagent` ? 1 : 0;
+  while (start < lines.length && ((targets && TARGET_LINE.test(lines[start])) || (risky && RISK_LINE.test(lines[start])))) start++;
+  if (start === 0) return label;
+  while (lines[start] === '') start++;
+  return lines.slice(start).join('\n');
+}
+
 // What an approval card shows: the tool, a description, the details without
-// the warning lines (shown as findings instead), and the findings.
+// the leading warning lines (shown as findings instead), and the findings.
 export function approvalView(prompt) {
   const findings = (Array.isArray(prompt?.risk?.findings) ? prompt.risk.findings : []).slice(0, 20)
     .filter((finding) => finding && typeof finding === 'object')
@@ -606,12 +657,9 @@ export function approvalView(prompt) {
   // "Always allow", and Deny is the default like for risky actions.
   const elevated = prompt?.elevated === true;
   const targets = targetsView(prompt?.targets);
-  let details = text(prompt?.label, 100_000);
-  if (risky) details = details.split('\n').filter((line) => !RISK_LINE.test(line)).join('\n').replace(/^\n+/, '');
-  if (targets) details = details.split('\n').filter((line) => !TARGET_LINE.test(line)).join('\n').replace(/^\n+/, '');
   // The card shows the requesting subagent as a badge.
   const agent = text(prompt?.agent, 40);
-  if (agent) details = details.split('\n').filter((line) => !AGENT_LINE.test(line)).join('\n').replace(/^\n+/, '');
+  const details = approvalDetails(text(prompt?.label, 100_000), { agent, risky, targets });
   const careful = risky || Boolean(targets?.reasons.length);
   return {
     tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings, elevated, targets,

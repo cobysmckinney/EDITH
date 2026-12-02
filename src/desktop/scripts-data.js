@@ -90,8 +90,3 @@ export async function restoreScriptFromDesktop(name, version) {
   if (result.error) throw new Error(result.error);
   return scriptView(name);
 }
-
-// The welcome screen's and sidebar's script count.
-export function scriptsOverview() {
-  return { scripts: listScripts().total };
-}

@@ -52,7 +52,9 @@ function cleanModels(models) {
 }
 
 // Context windows the user set (or a server stated in an overflow error)
-// for this provider's models, in tokens: { [modelId]: tokens }.
+// for this provider's models, in tokens: { [modelId]: tokens }, the newest
+// last. At most MAX_WINDOWS are kept: the newest ones, so a window just
+// saved is always read back.
 const MAX_WINDOWS = 50;
 export { validWindowTokens, MIN_WINDOW_TOKENS, MAX_WINDOW_TOKENS };
 
@@ -61,8 +63,15 @@ function cleanWindows(windows) {
   const entries = Object.entries(windows)
     .filter(([model, tokens]) => model.length > 0 && model.length <= 200 && !/[\s\x00-\x1f\x7f]/.test(model) && Number.isInteger(validWindowTokens(tokens)))
     .map(([model, tokens]) => [model, validWindowTokens(tokens)])
-    .slice(0, MAX_WINDOWS);
+    .slice(-MAX_WINDOWS);
   return Object.fromEntries(entries);
+}
+
+// The windows with one model's set as the newest (null removes it); the
+// oldest make room once there are MAX_WINDOWS.
+function withWindow(windows, model, tokens) {
+  const others = Object.entries(windows).filter(([id]) => id !== model);
+  return Object.fromEntries((tokens === null ? others : [...others, [model, tokens]]).slice(-MAX_WINDOWS));
 }
 
 function cleanCatalog(models) {
@@ -266,10 +275,10 @@ function editedWindows(fields, existing, kind, apiUrl) {
   if (typeof fields.contextTokens !== "string") return windows;
   const model = String(fields.model ?? "").trim() || existing?.models[0] || "";
   if (!model) return windows;
-  if (!fields.contextTokens.trim()) { delete windows[model]; return windows; }
+  if (!fields.contextTokens.trim()) return withWindow(windows, model, null);
   const tokens = validWindowTokens(fields.contextTokens);
   if (!tokens) throw new Error(`Enter the context window in tokens, between ${MIN_WINDOW_TOKENS.toLocaleString("en-US")} and ${MAX_WINDOW_TOKENS.toLocaleString("en-US")}, or leave it blank.`);
-  return cleanWindows({ ...windows, [model]: tokens });
+  return cleanWindows(withWindow(windows, model, tokens));
 }
 
 // Adds a provider, or updates one by id. A blank key keeps the saved key
@@ -400,9 +409,7 @@ export function setProviderWindow(id, model, tokens, path = PROVIDERS_PATH) {
   const modelId = normalizeConfigValue("MODEL", String(model ?? "").trim());
   return updateProvider(id, (provider) => {
     if ((provider.kind ?? "api") !== "api") throw new Error("A local sign-in runtime keeps its own context window.");
-    const windows = { ...provider.windows };
-    if (value === null) delete windows[modelId]; else windows[modelId] = value;
-    return { ...provider, windows };
+    return { ...provider, windows: withWindow(provider.windows, modelId, value) };
   }, path);
 }
 

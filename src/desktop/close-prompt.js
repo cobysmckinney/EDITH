@@ -5,9 +5,7 @@
 //   stop        stop them and quit
 // "Restart to update" never asks: its chats always finish in the background.
 
-import { ON_CLOSE_CHOICES, readSetting } from "../settings-registry.js";
-
-export { ON_CLOSE_CHOICES };
+import { readSetting } from "../settings-registry.js";
 
 export function onCloseSetting(saved = {}) {
   return readSetting("ON_CLOSE", saved);

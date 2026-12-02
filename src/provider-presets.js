@@ -43,6 +43,18 @@ export function sameAddress(a, b) {
   } catch { return false; }
 }
 
+// The key a provider form sends for what was typed. Blank keeps the saved
+// key, which Wingman only does while the address is the one it was saved for
+// (src/providers.js); a keyless local server is sent the placeholder unless a
+// saved key is kept.
+//   provider: the saved provider being edited ({ apiUrl, keyConfigured }), or null.
+export function formKey(entered, { preset, provider, apiUrl }) {
+  const typed = entered.trim();
+  if (typed) return typed;
+  const keepsSaved = Boolean(provider?.keyConfigured) && sameAddress(provider.apiUrl, apiUrl);
+  return preset?.keyless && !keepsSaved ? PLACEHOLDER_KEY : "";
+}
+
 // The preset a saved address belongs to, or OTHER_PRESET.
 export function presetForUrl(apiUrl) {
   return PROVIDER_PRESETS.find((preset) => sameAddress(preset.apiUrl, apiUrl))?.id ?? OTHER_PRESET;

@@ -114,7 +114,7 @@ export async function browserTool(args = {}, context = {}) {
   // request's time budget (src/agent/request.js).
   const handoff = call.operation === "show" && call.args.wait === true;
   const release = handoff ? context.holdDeadline?.() : null;
-  try { return await host.run(call.operation, call.args, { signal: context.signal, agentId: context.agentId, unattended: context.headless?.() === true }); }
+  try { return await host.run(call.operation, call.args, { signal: context.signal, unattended: context.headless?.() === true }); }
   finally { release?.(); }
 }
 

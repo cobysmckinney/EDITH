@@ -52,7 +52,7 @@ A subagent finishes with `submit_report`: status (complete, partial or blocked),
 
 What Wingman enforces for every subagent:
 
-- its toolset: never `delegate_task`, `update_plan`, `task_notes`, `use_skill`, `ask_user`, memory writes, schedules, saved hosts, scripts, skills, the elevated shell or the batch ledger; `run_shell` runs one-off processes and never touches the chat's persistent session;
+- its toolset: never `delegate_task`, `update_plan`, `task_notes`, `use_skill`, `ask_user`, memory writes, schedules, saved hosts, scripts, skills, the elevated shell or the batch ledger; `run_shell` runs one-off processes and never touches the chat's persistent session; a call that would run as Administrator (a `change_*` step of a change that needs admin while Wingman is not elevated) is refused without asking, and the subagent reports it for the main conversation to do;
 - read-only access: a change is refused before anyone is asked;
 - its budget of replies and tool calls;
 - the desktop: one subagent at a time per request may use the computer and clipboard tools;

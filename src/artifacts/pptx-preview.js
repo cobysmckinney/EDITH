@@ -522,5 +522,5 @@ export function parsePresentation(bytes, { check = () => {} } = {}) {
     return { background: backgroundOf(tree, parent.look) ?? layoutEntry.background ?? parent.background, hidden: tree.attrs.show === "0", elements, notes };
   });
   if (!slides.length) throw new Error("The presentation has no slides.");
-  return { width, height, slides, total: slideParts.length, warnings: [...warnings] };
+  return { width, height, slides, warnings: [...warnings] };
 }

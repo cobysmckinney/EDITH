@@ -46,7 +46,7 @@ globalThis.document ??= {
   createTextNode: (text) => new FakeText(text),
 };
 
-const { renderMarkdown, createMarkdownView, linkDestination, siteNamedBy, namesAnotherSite } = await import("../src/desktop/markdown.js");
+const { renderMarkdown, createMarkdownView, linkDestination, namesAnotherSite } = await import("../src/desktop/markdown.js");
 
 function fullRender(text) {
   const target = new FakeElement("div");
@@ -114,8 +114,10 @@ test("link text that names the site it opens, or no site at all, is an ordinary 
     ["Log in at paypal.com.", "https://www.paypal.com/signin"],
     ["e.g. the docs", "https://example.com/docs"],
   ]) assert.equal(namesAnotherSite(label, href), false, `${label} -> ${href}`);
-  assert.equal(siteNamedBy("https://Accounts.Example.com/login"), "accounts.example.com");
-  assert.equal(siteNamedBy("plain words"), "");
+  // The site an address in the text names, whatever its case; plain words name none.
+  assert.equal(namesAnotherSite("https://Accounts.Example.com/login", "https://accounts.example.com/"), false);
+  assert.equal(namesAnotherSite("https://Accounts.Example.com/login", "https://evil.example/"), true);
+  assert.equal(namesAnotherSite("plain words", "https://evil.example/"), false);
 });
 
 test("an address in link text is found through punctuation, emphasis and other words (#400)", () => {
@@ -124,7 +126,7 @@ test("an address in link text is found through punctuation, emphasis and other w
     "Log in at paypal.com", "Ask paypal.com about it", "Sign in: https://paypal.com/login.",
   ]) assert.equal(namesAnotherSite(label, "https://evil.example/"), true, label);
   assert.equal(namesAnotherSite("paypal.com or evil.example", "https://evil.example/"), true, "any other site named counts");
-  assert.equal(siteNamedBy("Log in at **PayPal.com**!"), "paypal.com");
+  assert.equal(namesAnotherSite("Log in at **PayPal.com**!", "https://www.paypal.com/signin"), false, "the site named is paypal.com");
   assert.equal(fullRender("[Log in at paypal.com.](https://evil.example/)"),
     '<div><p>Log in at paypal.com. (<a href="https://evil.example/" rel="noopener noreferrer" title="Opens evil.example">https://evil.example/</a>)</p></div>');
 });
@@ -134,7 +136,7 @@ test("invisible characters, look-alike dots and any country ending do not hide a
     "paypal\u200b.com", "pay\u00adpal.com", "paypal\u2060.com", "paypal\uff0ecom", "paypal\u3002com", "paypal\uff61com",
     "amazon.co.jp", "paypal.me", "login.microsoftonline.cn", "mybank.ch", "accounts.google.es", "Log\u00a0in\u00a0at\u00a0mybank.ch",
   ]) assert.equal(namesAnotherSite(label, "https://evil.example/login"), true, JSON.stringify(label));
-  assert.equal(siteNamedBy("paypal\u200b.com"), "paypal.com");
+  assert.equal(namesAnotherSite("paypal\u200b.com", "https://paypal.com/"), false, "the site named is paypal.com");
   assert.equal(namesAnotherSite("mybank.ch", "https://www.mybank.ch/login"), false, "the site the link opens");
   for (const label of ["notes.md", "Node.js", "v1.2", "e.g. the docs", "report.pdf", "setup.py", "i.e. this"]) {
     assert.equal(namesAnotherSite(label, "https://evil.example/"), false, label);
@@ -552,6 +554,55 @@ test("the browser panel does not take the keyboard from someone typing, nor answ
   assert.match(componentBody(panel, "CertificatePrompt"), /onClick=\{\(\) => answer\(null\)\}>Continue without one/);
 });
 
+test("the address bar takes the keyboard for a Ctrl+L pressed while it is shown, not again each time the panel is mounted (#663)", async () => {
+  // The app counts the Ctrl+L presses and never resets the count, and the
+  // panel is mounted anew each time it is shown.
+  const app = await rendererSource("App.jsx");
+  assert.match(app, /else if \(event\?\.type === 'browser-focus-address'\) setFocusAddress\(value => value \+ 1\);/);
+  assert.match(app, /\{browserShown && <BrowserPanel [^>]*focusAddress=\{browser\.focusAddress\}/);
+  // So the count the bar mounts with is an old request: only a change takes focus.
+  const address = componentBody(await rendererSource("BrowserPanel.jsx"), "AddressBar");
+  assert.match(address, /const shownFocusRequest = useRef\(focusRequest\);\n  useEffect\(\(\) => \{\n    if \(focusRequest === shownFocusRequest\.current\) return;\n    shownFocusRequest\.current = focusRequest;\n    field\.current\?\.focus\(\);\n    field\.current\?\.select\(\);\n  \}, \[focusRequest\]\);/);
+  assert.equal(address.match(/field\.current\?\.select\(\)/g).length, 1, "nothing else selects the address by itself");
+  assert.doesNotMatch(address, /if \(focusRequest\) \{ field\.current\?\.focus\(\)/);
+});
+
+test("a problem is shown while the browser or an artifact has the whole pane (#664)", async () => {
+  const { createStore, receiveEvent, hydrate, errorNeedsToast } = await import("../src/desktop/renderer/chat-store.js");
+  let store = receiveEvent(createStore(), { type: "chats:status", activeChatId: "chat-a",
+    chats: [{ id: "chat-a", title: "A", status: "idle" }, { id: "chat-b", title: "B", status: "idle" }] });
+  store = hydrate({ ...store, selectedChatId: "chat-a" }, "chat-a", { chatId: "chat-a", seq: 0, events: [], truncated: false });
+  // On screen in its own conversation: the entry there is enough.
+  assert.equal(errorNeedsToast(store, "chat-a", { page: "chat", solo: false }), false);
+  assert.equal(errorNeedsToast(store, "chat-a", { page: "chat" }), false);
+  // The side pane has the place of the chat: the conversation is not displayed.
+  assert.equal(errorNeedsToast(store, "chat-a", { page: "chat", solo: true }), true);
+  // As before: another page, another chat, or a run writing its reply.
+  assert.equal(errorNeedsToast(store, "chat-a", { page: "settings", solo: false }), true);
+  assert.equal(errorNeedsToast(store, "chat-b", { page: "chat", solo: false }), true);
+  const running = receiveEvent(store, { type: "run-start", chatId: "chat-a", seq: 1 });
+  assert.equal(errorNeedsToast(running, "chat-a", { page: "chat", solo: false }), true);
+
+  const app = await rendererSource("App.jsx");
+  const css = (await import("node:fs")).readFileSync(new URL("../src/desktop/style.css", import.meta.url), "utf8");
+  // Solo hides the main pane, where the toast is drawn...
+  assert.match(css, /\.browser-solo \.main-pane \{ display: none; \}/);
+  assert.match(app, /soloRef\.current = browserSolo;/);
+  assert.match(app, /if \(errorNeedsToast\(storeRef\.current, target, \{ page: pageRef\.current, solo: soloRef\.current \}\)\) setToast\(text\);/);
+  assert.match(app, /\{toast && !browserSolo && <div className="toast" role="alert">/);
+  // ...so the pane that has the place shows it, in its flow above the page
+  // (the page is a native view over the app's own content).
+  const element = (name) => app.slice(app.indexOf(`<${name} `), app.indexOf("/>}", app.indexOf(`<${name} `)));
+  for (const name of ["ArtifactPanel", "BrowserPanel"]) assert.match(element(name), /toast=\{browserSolo \? toast : ''\} onDismissToast=\{dismissToast\}/, name);
+  const browserPanel = await rendererSource("BrowserPanel.jsx");
+  for (const panel of [browserPanel, await rendererSource("ArtifactPanel.jsx")]) {
+    assert.match(panel, /<ToastBar text=\{toast\} onDismiss=\{onDismissToast\} \/>\n    <WaitingBar /);
+  }
+  const bar = componentBody(browserPanel, "ToastBar");
+  assert.match(bar, /if \(!text\) return null;\n  return <div className="browser-toast-bar" role="alert">\n    <span>\{text\}<\/span>/);
+  assert.match(css, /\.browser-toast-bar \{ flex: none; /, "a row of the panel, not an overlay");
+});
+
 test("focus comes back after a prompt is answered, a rename ends, Escape closes a menu and Activity closes (#503)", async () => {
   const chatView = await rendererSource("ChatView.jsx");
   assert.match(chatView, /useChange\(Boolean\(chat\.prompt\), shown => \{ if \(!shown && mayTakeFocus\(document\.activeElement, \{ ownField: input\.current \}\)\) input\.current\?\.focus\(\); \}\);/);
@@ -676,4 +727,75 @@ test("a streamed frame re-renders only what shows it (#528)", async () => {
   const chatView = await rendererSource("ChatView.jsx");
   assert.match(chatView, /const sentHistory = useCallback\(\(\) => sentMessages\(entries\.current\), \[\]\);/);
   assert.doesNotMatch(chatView, /useMemo\(\(\) => sentMessages/);
+});
+
+// --- Pages: five small defects (#672) -----------------------------------------
+
+test("Microsoft 365 sign-in options outlive a failed or cancelled attempt (#672a)", async () => {
+  const { SIGN_IN_DEFAULTS, signInRequest, signInOptionsChanged } = await import("../src/desktop/renderer/connections-view.js");
+  assert.deepEqual(SIGN_IN_DEFAULTS, { tenant: "", grantedOnly: true });
+  assert.deepEqual(signInRequest("USGov", "browser", SIGN_IN_DEFAULTS), { cloud: "USGov", method: "browser", grantedOnly: true });
+  assert.deepEqual(signInRequest("Global", "device_code", { tenant: " contoso.example ", grantedOnly: false }),
+    { cloud: "Global", method: "device_code", grantedOnly: false, tenant: "contoso.example" });
+  assert.equal(signInOptionsChanged(SIGN_IN_DEFAULTS), false);
+  assert.equal(signInOptionsChanged({ tenant: "contoso.example", grantedOnly: true }), true);
+  assert.equal(signInOptionsChanged({ tenant: " ", grantedOnly: false }), true);
+  // The form unmounts while a sign-in waits, so the page holds what was chosen.
+  const source = await rendererSource("ConnectionsSettings.jsx");
+  const form = componentBody(source, "SignInForm");
+  assert.doesNotMatch(form, /useState\((?:''|true)\)/, "tenant and the toggle are not the form's own state");
+  assert.match(form, /open=\{optionsOpen\}/, "More options reopens when an option was changed");
+  assert.match(componentBody(source, "ConnectionsSettings"), /useState\(SIGN_IN_DEFAULTS\)/);
+});
+
+test("the background offer appears as soon as there is a task or bot to run (#672c)", async () => {
+  const line = componentBody(await rendererSource("ScheduleParts.jsx"), "SchedulerLine");
+  // Only the dismissal is state: whether there is something to offer is read on each render.
+  assert.doesNotMatch(line, /useState\(\(\) => offerBackground/);
+  assert.match(line, /const \[dismissed, setDismissed\] = useState\(\(\) => backgroundOfferDismissed\(\)\);/);
+  assert.match(line, /\{!dismissed && offerBackground\(background, count\) && </);
+});
+
+test("a failed search inside conversations says so instead of reading as no match (#672d)", async () => {
+  const { contentSearchNote } = await import("../src/desktop/renderer/history-view.js");
+  assert.equal(contentSearchNote("vpn", { query: "vpn", results: [], pending: 0, failed: true }), "Could not search inside conversations; showing title matches only.");
+  assert.equal(contentSearchNote("vpn", { query: "vpn", results: [], pending: 3 }), "Older conversations are still being indexed (3 left); results will fill in.");
+  assert.equal(contentSearchNote("vpn", { query: "vpn", results: [], pending: 0 }), "");
+  assert.equal(contentSearchNote("vpn client", { query: "vpn", results: [], pending: 0, failed: true }), "", "an answer for an earlier query says nothing");
+  assert.equal(contentSearchNote("vpn", null), "");
+  assert.equal(contentSearchNote("  ", { query: "  ", results: [], pending: 0, failed: true }), "");
+  assert.match(await rendererSource("HistoryPage.jsx"), /contentSearchNote\(query, content\)/);
+});
+
+test("Memory search keeps memories that hold every word typed, in any order (#672e)", async () => {
+  const { filterMemories } = await import("../src/desktop/renderer/memory-view.js");
+  const home = { name: "home-address", description: "Home address", content: "12 Rue de Lyon, Paris.", project: null, application: null };
+  const rules = { name: "rules", description: "Mail rules", content: "Server side.", project: "finance", application: "outlook" };
+  const names = (query) => filterMemories([home, rules], query).map((memory) => memory.name);
+  assert.deepEqual(names("home paris"), ["home-address"]);
+  assert.deepEqual(names("Paris HOME"), ["home-address"]);
+  assert.deepEqual(names("home tea"), []);
+  assert.deepEqual(names("outlook rules"), ["rules"], "where a memory applies is searched too");
+  assert.deepEqual(names("finance"), ["rules"]);
+  assert.deepEqual(names("  "), ["home-address", "rules"]);
+});
+
+// --- Skills page: files that did not load (#677) ------------------------------
+
+test("the Skills page lists the skill files that were skipped, as text, and nothing when there are none (#677)", async () => {
+  const { skippedSkillFiles } = await import("../src/desktop/renderer/learning-view.js");
+  const warnings = [{ file: "long-sop.md", reason: "The skill is longer than 32,000 characters." }, { file: "<b>odd</b>.md", reason: "Its edith-skill-metadata block is malformed." }];
+  assert.deepEqual(skippedSkillFiles({ mode: "auto", skillWarnings: warnings }), warnings);
+  // A view without the field (a main process that does not send it yet) shows nothing.
+  for (const view of [null, undefined, {}, { skillWarnings: [] }, { skillWarnings: "long-sop.md" }, { skillWarnings: null }]) assert.deepEqual(skippedSkillFiles(view), []);
+  // Only names and reasons are taken, and only entries that have both.
+  assert.deepEqual(skippedSkillFiles({ skillWarnings: [{ file: "a.md", reason: "Unreadable.", content: "secret steps" }, { file: "", reason: "x" }, { file: "b.md" }, null, "c.md"] }),
+    [{ file: "a.md", reason: "Unreadable." }]);
+  const page = await rendererSource("SkillsPage.jsx");
+  const list = componentBody(page, "SkippedFiles");
+  assert.match(list, /if \(!files\.length\) return null;/, "nothing is drawn without warnings");
+  assert.match(list, /<dt>\{file\}<\/dt><dd>\{reason\}<\/dd>/, "names and reasons are text nodes");
+  assert.doesNotMatch(page, /dangerouslySetInnerHTML/);
+  const yours = page.slice(page.indexOf('<h2 className="section-title">Yours</h2>'), page.indexOf('<h2 className="section-title">Built in</h2>'));
+  assert.match(yours, /^<h2 className="section-title">Yours<\/h2>\n\s*<SkippedFiles files=\{skippedSkillFiles\(learning\)\} \/>/);
 });

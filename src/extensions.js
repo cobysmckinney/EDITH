@@ -205,6 +205,11 @@ export async function loadCustomTools() {
   return customTools;
 }
 
+// The definitions of the tool files that loaded, each with its declared effect.
+export function customToolDefinitions(tools = []) {
+  return tools.filter((tool) => !tool.error).map((tool) => tool.definition);
+}
+
 // One warning line per tool file that failed to load ("" when none). The
 // caller shows the lines again only when this text changes, so a typo saved
 // mid-conversation is reported once, and again once it is fixed and broken.

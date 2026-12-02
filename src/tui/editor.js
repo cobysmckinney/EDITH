@@ -117,6 +117,5 @@ export function createHistory(limit = 100) {
       }
       return { text: entries[index], cursor: entries[index].length };
     },
-    reset() { index = -1; saved = null; },
   };
 }

@@ -16,8 +16,9 @@
 //                                    resolved, native programs checked against
 //                                    what is known to only report), each .NET
 //                                    method call (memberCallProblem), each
-//                                    conversion to a type (typeConversionProblem)
-//                                    and each file redirection (redirectionProblem)
+//                                    conversion to a type (typeConversionProblem),
+//                                    each file redirection (redirectionProblem)
+//                                    and each assignment (assignmentProblem)
 //   powerShellReadOnlyProblem(text)  both, for one command
 import { classifyCommand, classifyParsedCommands, describeRisk, scanCommands } from "./command-safety.js";
 import { parsePowerShell, formatParseErrors } from "./script-check.js";
@@ -43,6 +44,11 @@ const MUTATING_METHOD = /::(Write|Append|Delete|Move|Copy|Create|Replace|Encrypt
 // unless a path follows it ($env:COMPUTERNAME>C:\out.txt).
 const FILE_REDIRECT = /(?:^|[^\w-])\d?>>?(?!\s*(?:&\d|\$null\b))|>>?\s*(?:[a-z]:[\\/]|\\\\|\.{1,2}[\\/]|~[\\/]|\$env:|\$home\b)/i;
 
+// $PSDefaultParameterValues gives the commands after it parameters that are
+// not written on them ('Test-ComputerSecureChannel:Repair' = $true), so a
+// command that names it is not read as written.
+const DEFAULT_PARAMETERS = /psdefaultparametervalues/i;
+
 // The conservative read-only test of a command's text: the safety
 // classifier, state-changing verbs, .NET write methods and file redirection.
 // Returns null or the reason, ending in suffix. redirection: false leaves
@@ -54,6 +60,7 @@ export function readOnlyCommandProblem(command, suffix = "The command must be re
   if (verbs.length) return `Refused: ${verbs.join(", ")} can change the system. ${suffix}`;
   if (MUTATING_METHOD.test(command)) return `Refused: the command calls a .NET method that can change files or processes. ${suffix}`;
   if (redirection && FILE_REDIRECT.test(command)) return `Refused: the command redirects output to a file. ${suffix}`;
+  if (DEFAULT_PARAMETERS.test(command)) return `Refused: the command names $PSDefaultParameterValues, which adds parameters to other commands. ${suffix}`;
   return null;
 }
 
@@ -205,14 +212,30 @@ const READING_VERBS = new Set(["get", "test", "measure", "select", "where", "sor
   "resolve", "find", "search"]);
 
 // Parameters that make a reading cmdlet change something
-// (Test-ComputerSecureChannel -Repair), by full name or an abbreviation of
-// three letters or more: PowerShell accepts any unambiguous prefix.
+// (Test-ComputerSecureChannel -Repair), by full name, an abbreviation of
+// three letters or more (PowerShell accepts any unambiguous prefix) or a
+// longer name that starts with one (Search-Mailbox -DeleteContent).
 const MUTATING_PARAMETERS = ["repair", "fix", "remediate", "reset", "remove", "delete", "purge", "cleanup", "restart", "reboot", "kill"];
 // Cmdlets where a shorter abbreviation is still unambiguous.
 const MUTATING_PARAMETER_OF = { "test-computersecurechannel": /^r/ };
 
 const isMutatingParameter = (command, parameter) => MUTATING_PARAMETER_OF[command]?.test(parameter) === true
-  || MUTATING_PARAMETERS.some((name) => name === parameter || (parameter.length >= 3 && name.startsWith(parameter)));
+  || MUTATING_PARAMETERS.some((name) => parameter.startsWith(name) || (parameter.length >= 3 && name.startsWith(parameter)));
+
+// -PipelineVariable (-pv, or a prefix) names a variable that holds each
+// object passing by. The name must be written out: a computed one can be
+// $PSDefaultParameterValues. `value` is the parameter's argument.
+const isPipelineVariable = (parameter) => parameter === "pv" || (parameter.length >= 2 && "pipelinevariable".startsWith(parameter));
+const isHiddenVariableName = (value) => !value || value.value === undefined || value.constant === false || DEFAULT_PARAMETERS.test(String(value.value));
+
+function pipelineVariableProblem(command) {
+  const elements = command.elements ?? [];
+  for (const [index, element] of elements.entries()) {
+    if (element.kind !== "parameter" || !isPipelineVariable(String(element.name ?? "").toLowerCase())) continue;
+    if (isHiddenVariableName(element.value !== undefined ? element : elements[index + 1])) return `-${element.name} (write the variable's name out)`;
+  }
+  return null;
+}
 
 // Member names ForEach-Object may be given: properties that only report,
 // and the methods of PURE_INSTANCE_METHODS. A name does not say whether it
@@ -330,6 +353,27 @@ function importModuleProblem(command) {
   return null;
 }
 
+// Set-Variable: the name must be written out, one plain name. A computed
+// one, or a pattern, can be $PSDefaultParameterValues.
+const SET_VARIABLE_VALUES = ["value", "include", "exclude", "description", "option", "visibility", "scope"];
+
+function setVariableProblem(command) {
+  const elements = argumentsOf(command);
+  let name;
+  for (let index = 0; index < elements.length; index++) {
+    const element = elements[index];
+    if (element.kind === "parameter") {
+      if (parameterIs(element, "name")) name = element.value !== undefined ? element : elements[++index];
+      else if (element.value === undefined && SET_VARIABLE_VALUES.some((full) => parameterIs(element, full))) index += 1;
+      continue;
+    }
+    // The first positional argument is the name; the second its value.
+    if (name === undefined) name = element;
+  }
+  if (isHiddenVariableName(name) || !/^(?:(?:global|script|local|private):)?\w+$/i.test(String(name.value))) return "set-variable (write the variable's name out)";
+  return null;
+}
+
 // What is wrong with a Verb-Noun command, or null.
 function cmdletProblem(command, name) {
   const key = name.toLowerCase();
@@ -341,6 +385,9 @@ function cmdletProblem(command, name) {
     if (element.kind === "splat") return `${key} @${element.variable ?? ""} (write the parameters out)`;
     if (element.kind === "parameter" && isMutatingParameter(key, String(element.name ?? "").toLowerCase())) return `${key} -${element.name}`;
   }
+  const variable = pipelineVariableProblem(command);
+  if (variable) return `${key} ${variable}`;
+  if (key === "set-variable") return setVariableProblem(command);
   if (key === "foreach-object") return forEachObjectProblem(command);
   if (key === "new-object") return newObjectProblem(command);
   if (key === "import-module") return importModuleProblem(command);
@@ -349,11 +396,18 @@ function cmdletProblem(command, name) {
 
 // One command from PowerShell's parser (script-check.js): null when it is
 // read-only, else what is not. A function the script defines itself is
-// read-only as a call: its body's commands are checked on their own.
+// read-only as a call: its body's commands are checked on their own. The
+// parser gives that kind only to a call that is sure to reach the function
+// (Get-OwnFunctions in the worker): a function defined below the call, or
+// in a branch, leaves the name to whatever the session has ("net stop
+// w3svc" above "function net { }" runs net.exe).
 export function commandProblem(command) {
   const name = String(command?.resolved ?? command?.name ?? "");
   if (!name || command?.kind === "dynamic") return "a dynamically named command";
-  if (command.kind === "script-function") return null;
+  if (command.kind === "script-function") {
+    const variable = pipelineVariableProblem(command);
+    return variable ? `${name} ${variable}` : null;
+  }
   return /^[a-z]+-[a-z]/i.test(name) && !/[\\/.]/.test(name) ? cmdletProblem(command, name) : nativeProblem(command);
 }
 
@@ -422,12 +476,30 @@ export function redirectionProblem(redirect) {
   return /^\$null$/i.test(String(redirect?.target ?? "").trim()) ? null : `redirection to ${String(redirect?.target ?? "a file").slice(0, 60)}`;
 }
 
-// What the parsed half needs from parsePowerShell: method calls and
-// redirections besides the commands.
+// One assignment target ({ target, variable, text }; also ++ and --, the
+// variable of a foreach loop and a parameter): null when it sets a variable
+// of the session, else what it is. A variable with a drive is an item of
+// that provider: ${C:\x.txt} = 'a' writes the file, $alias: and $function:
+// redefine commands, $env:Path decides which program a name runs. A
+// property or an element is set on an object the check cannot see
+// ((Get-Item x).IsReadOnly = $true, or the table of default parameters
+// under another name), as an instance method is called on one.
+const SESSION_VARIABLE = /^(?:(?:global|script|local|private|variable):)*([^:]+)$/i;
+
+export function assignmentProblem(assignment) {
+  const shown = String(assignment?.text ?? "").slice(0, 60);
+  if (assignment?.target !== "variable") return `setting a property or an element (${shown})`;
+  const name = SESSION_VARIABLE.exec(String(assignment.variable ?? ""))?.[1];
+  if (!name) return `setting \${${String(assignment.variable ?? "").slice(0, 60)}} (an item of a drive, not a variable)`;
+  return DEFAULT_PARAMETERS.test(name) ? "setting $PSDefaultParameterValues" : null;
+}
+
+// What the parsed half needs from parsePowerShell: method calls,
+// redirections and assignments besides the commands.
 export const READ_ONLY_PARSE = Object.freeze({ readOnly: true });
 
-// Mutating or unknown commands, method calls and redirections among what
-// the parser found, or null.
+// Mutating or unknown commands, method calls, redirections and assignments
+// among what the parser found, or null.
 export function parsedReadOnlyProblem(parsed, suffix) {
   const blocked = [];
   for (const command of parsed?.commands ?? []) {
@@ -444,6 +516,10 @@ export function parsedReadOnlyProblem(parsed, suffix) {
   }
   for (const type of parsed?.types ?? []) {
     const problem = typeConversionProblem(type);
+    if (problem) blocked.push(problem);
+  }
+  for (const assignment of parsed?.assignments ?? []) {
+    const problem = assignmentProblem(assignment);
     if (problem) blocked.push(problem);
   }
   if ((parsed?.dynamic ?? []).length) blocked.push("dynamically built code");
@@ -557,7 +633,9 @@ function wordProblem(source, expanded) {
 // of the words (the caller refuses writing ones). Returns { segments,
 // expanded, redirects } (the names of the variables expanded, the files
 // output goes to), or { problem } for what the check does not follow; the
-// first such problem in the text is the one reported.
+// first such problem in the text is the one reported. A segment is the
+// words of one command; its `expansion` is the first of them, as written,
+// that has a $ expansion in it.
 function readBashCommands(text) {
   const commands = scanCommands(text, "bash");
   const expanded = new Set();
@@ -567,12 +645,18 @@ function readBashCommands(text) {
   for (const command of commands) {
     redirects.push(...command.redirects);
     if (command.inputs) problems.push({ at: command.tokens[0]?.start ?? 0, problem: "a here-document" });
-    for (const { start, end } of [...command.tokens, ...command.redirectSpans]) {
-      const problem = wordProblem(text.slice(start, end), expanded);
-      if (problem) problems.push({ at: start, problem });
+    const isWord = (token) => !token.source && !token.descriptor;
+    let expansion;
+    for (const token of [...command.tokens, ...command.redirectSpans]) {
+      const source = text.slice(token.start, token.end);
+      const names = new Set();
+      const problem = wordProblem(source, names);
+      if (problem) problems.push({ at: token.start, problem });
+      for (const name of names) expanded.add(name);
+      if (names.size && command.tokens.includes(token) && isWord(token)) expansion ??= source;
     }
-    const words = command.tokens.filter((token) => !token.source && !token.descriptor).map((token) => token.value);
-    if (words.length) segments.push(words);
+    const words = command.tokens.filter(isWord).map((token) => token.value);
+    if (words.length) segments.push(Object.assign(words, { expansion }));
   }
   if (problems.length) return { problem: problems.reduce((first, entry) => (entry.at < first.at ? entry : first)).problem };
   if (commands.incomplete) return { problem: "an unclosed quote" };
@@ -673,24 +757,67 @@ function sedAddress(reader) {
 }
 
 // Reads a delimiter and `parts` texts each closed by it, as sed does: a
-// backslash takes the next character. False when the text does not close.
+// backslash takes the next character. False when the text does not close,
+// when a bracket is the delimiter, or when a "[" in it can be read in more
+// than one way (sedBracketEnd).
 function sedDelimited(reader, parts) {
   const { script } = reader;
   const delimiter = script[reader.at];
-  if (delimiter === undefined || delimiter === "\n" || delimiter === "\\") return false;
+  if (delimiter === undefined || delimiter === "\n" || delimiter === "\\" || delimiter === "[" || delimiter === "]") return false;
   reader.at += 1;
   for (let part = 0; part < parts; part++) {
-    while (reader.at < script.length && script[reader.at] !== delimiter) reader.at += script[reader.at] === "\\" ? 2 : 1;
-    if (reader.at >= script.length) return false;
-    reader.at += 1;
+    const end = sedPartEnd(script, reader.at, delimiter);
+    if (end < 0) return false;
+    reader.at = end + 1;
   }
   return true;
+}
+
+// The index of the delimiter that closes the text starting at `at`, or -1
+// when it does not close or has a "[" the seds may read differently.
+function sedPartEnd(script, at, delimiter) {
+  let index = at;
+  while (index < script.length && script[index] !== delimiter) {
+    if (script[index] === "[") index = sedBracketEnd(script, index, delimiter);
+    else index += script[index] === "\\" ? 2 : 1;
+    if (index < 0) return -1;
+  }
+  return index < script.length ? index : -1;
+}
+
+// The index after the bracket expression at script[at], or -1. GNU and BSD
+// sed take a delimiter inside [...] as text ("s/[/]/x/" replaces a slash,
+// so "s/[/]/p;s/e;p;/x/p" has the e flag), other seds end the text there,
+// and they differ on a "]" right after the "[", on [:alpha:] and on a
+// backslash before "]" (toybox reads brackets in y too). So only what all of
+// them end at the same "]" is accepted: an optional "^", then characters
+// that are not the delimiter, "[" or "]", a backslash with the character
+// after it, and [:name:] classes.
+function sedBracketEnd(script, at, delimiter) {
+  const first = script[at + 1] === "^" ? at + 2 : at + 1;
+  let index = first;
+  for (;;) {
+    const char = script[index];
+    if (char === undefined || char === "\n" || char === delimiter) return -1;
+    if (char === "]") return index > first ? index + 1 : -1;
+    if (char === "\\") {
+      if (/^[[\]\n]?$/.test(script[index + 1] ?? "")) return -1;
+      index += 2;
+    } else if (char === "[") {
+      const named = /^\[:[a-z]+:\]/.exec(script.slice(index, index + 16));
+      if (!named) return -1;
+      index += named[0].length;
+    } else index += 1;
+  }
 }
 
 // awk: only -F and -v are accepted (-f, -i, -l and -E load a program Wingman
 // cannot see; gawk's -p, -o and -d write files). In the program, system(),
 // a pipe ("cmd" | getline, print | "sh"), ">" and @load run or write, and
 // gawk's @name() calls whatever function a variable names (f="system").
+// awk joins a line that ends in a backslash to the next, also between
+// "system" and its "(": the name is refused wherever it stands, and so is
+// a backslash before a line break.
 function awkProblem(args) {
   for (let index = 0; index < args.length; index++) {
     const word = args[index];
@@ -703,7 +830,7 @@ function awkProblem(args) {
   return null;
 }
 
-const awkProgramProblem = (program) => (/system\s*\(|close\s*\(|[|>@]/.test(program) ? "awk with side effects" : null);
+const awkProgramProblem = (program) => (/system\s*\(|\bsystem\b|close\s*\(|[|>@]|\\[\r\n]/.test(program) ? "awk with side effects" : null);
 
 // systemctl: only the verbs that report, with every option before the verb
 // unable to take the verb as its value (--property status isolate x).
@@ -726,6 +853,61 @@ function dateProblem(args) {
     return "date setting the clock";
   }
   return null;
+}
+
+// Programs of BASH_READ_ONLY that have a writing or code-running mode, and
+// what is wrong with a use of one (args are the words after its name), or
+// null. A program that is not here only reports whatever it is given.
+const BASH_ARGUMENT_CHECKS = {
+  // env with arguments runs another program; alone it only lists variables.
+  env: (args) => (args.length ? "env running a command" : null),
+  // -o writes its output, -T and --compress-program write temporary files
+  // and run a program on them.
+  sort: (args) => (args.some((word) => /^-[a-zA-Z]*[oT]/.test(word) || longOption(word, ["output", "compress-program", "temporary-directory"]))
+    ? "sort writing a file or running a program" : null),
+  sed: sedProblem,
+  awk: awkProblem,
+  // "hostname NAME" renames the computer; "uniq IN OUT" writes OUT.
+  hostname: (args) => (args.some((word) => !HOSTNAME_READ_FLAG.test(word)) ? "hostname changes" : null),
+  uniq: (args) => (args.filter((word) => !word.startsWith("-")).length > 1 ? "uniq writing a file" : null),
+  ss: (args) => (args.some((word) => /^-[a-zA-Z]*[KD]/.test(word) || longOption(word, ["kill", "diag"])) ? "ss --kill" : null),
+  dmesg: (args) => (args.some((word) => /^-[a-zA-Z]*[cCnDE]/.test(word) || longOption(word, ["clear", "read-clear", "console-level", "console-off", "console-on"]))
+    ? "dmesg changes" : null),
+  find: (args) => (/(^|\s)-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/.test(args.join(" ")) ? "find with actions" : null),
+  systemctl: systemctlProblem,
+  journalctl: (args) => (args.some((word) => longOption(word, ["vacuum-size", "vacuum-time", "vacuum-files", "rotate", "flush", "sync",
+    "relinquish-var", "smart-relinquish-var", "update-catalog", "setup-keys", "cursor-file"])) ? "journalctl maintenance" : null),
+  date: dateProblem,
+  // -v and -R evaluate an array subscript, which can run a command.
+  test: (args) => (args.some((word) => word === "-v" || word === "-R") ? "test -v" : null),
+  // -C compiles a magic file, writing it.
+  file: (args) => (args.some((word) => /^-[a-zA-Z]*C/.test(word) || longOption(word, ["compile"])) ? "file --compile" : null),
+  hostnamectl: (args) => (/^(status)?$/.test(args.join(" ").trim()) ? null : "hostnamectl changes"),
+  // The subcommand must be one of these, or absent: an optional group
+  // followed by \b matched "set-time" too.
+  timedatectl: (args) => (/^(status|show|list-timezones|timesync-status|show-timesync)?(\s|$)/.test(args.join(" ").trim()) ? null : "timedatectl changes"),
+  // Package tools: only their query and verify modes. rpm's macros run
+  // shell commands (%(…), %{lua:…}) and --pipe runs one on the output.
+  rpm: (args) => (!/^(-[a-zA-Z]*[qV][a-zA-Z]*|--(query|verify|version))(\s|$)/.test(args.join(" ").trim())
+    || args.some((word) => /%\(|lua:/.test(word) || /^-[a-zA-Z]*[DE]/.test(word)
+      || longOption(word, ["define", "eval", "pipe", "macros", "rcfile", "load", "setperms", "setugids", "setcaps", "restore"])) ? "rpm changes" : null),
+  dpkg: (args) => (/^(-[lLsSpC]|--(list|listfiles|status|search|print-avail|audit|get-selections|print-architecture|version))(\s|$)/.test(args.join(" ").trim())
+    ? null : "dpkg changes"),
+  // Only an object's show, list and get ("ip netns exec" runs a program,
+  // -batch reads commands from a file, and iproute2 accepts prefixes).
+  ip: (args) => (ipCommandProblem(args) ? "ip changes" : null),
+};
+
+// What is wrong with the arguments of one command, or null. The checks read
+// the words as they are written, and bash gives the program what they expand
+// to: an unset variable leaves nothing ("find . $u-delete" is find -delete,
+// "sed $u '1e id'" makes the second word the script), $IFS splits a word in
+// two and a line break from it ends a sed comment. So a program whose
+// arguments decide takes no $ expansion in them at all.
+function bashArgumentProblem(program, words) {
+  if (!Object.hasOwn(BASH_ARGUMENT_CHECKS, program)) return null;
+  if (words.expansion !== undefined) return `${program} ${words.expansion.slice(0, 40)} (an expansion in an argument; write the value out)`;
+  return BASH_ARGUMENT_CHECKS[program](words.slice(1));
 }
 
 // A conservative read-only check for bash commands: every simple command
@@ -753,43 +935,9 @@ export function bashReadOnlyProblem(command, suffix = "The command must be read-
     if (!words.length) continue;
     if (words[0].includes("/") && !BASH_SYSTEM_PROGRAM.test(words[0])) { blocked.push(`${words[0]} (a program outside the system folders)`); continue; }
     const program = words[0].replace(/^.*\//, "");
-    const args = words.slice(1);
-    const rest = args.join(" ");
     if (!BASH_READ_ONLY.has(program)) { blocked.push(program); continue; }
-    // env with arguments runs another program; alone it only lists variables.
-    if (program === "env" && args.length) blocked.push("env running a command");
-    // -o writes its output, -T and --compress-program write temporary files
-    // and run a program on them.
-    if (program === "sort" && args.some((word) => /^-[a-zA-Z]*[oT]/.test(word) || longOption(word, ["output", "compress-program", "temporary-directory"]))) blocked.push("sort writing a file or running a program");
-    if (program === "sed") { const problem = sedProblem(args); if (problem) blocked.push(problem); }
-    if (program === "awk") { const problem = awkProblem(args); if (problem) blocked.push(problem); }
-    // "hostname NAME" renames the computer; "uniq IN OUT" writes OUT.
-    if (program === "hostname" && args.some((word) => !HOSTNAME_READ_FLAG.test(word))) blocked.push("hostname changes");
-    if (program === "uniq" && args.filter((word) => !word.startsWith("-")).length > 1) blocked.push("uniq writing a file");
-    if (program === "ss" && args.some((word) => /^-[a-zA-Z]*[KD]/.test(word) || longOption(word, ["kill", "diag"]))) blocked.push("ss --kill");
-    if (program === "dmesg" && args.some((word) => /^-[a-zA-Z]*[cCnDE]/.test(word) || longOption(word, ["clear", "read-clear", "console-level", "console-off", "console-on"]))) blocked.push("dmesg changes");
-    if (program === "find" && /(^|\s)-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/.test(rest)) blocked.push("find with actions");
-    if (program === "systemctl") { const problem = systemctlProblem(args); if (problem) blocked.push(problem); }
-    if (program === "journalctl" && args.some((word) => longOption(word, ["vacuum-size", "vacuum-time", "vacuum-files", "rotate", "flush", "sync",
-      "relinquish-var", "smart-relinquish-var", "update-catalog", "setup-keys", "cursor-file"]))) blocked.push("journalctl maintenance");
-    if (program === "date") { const problem = dateProblem(args); if (problem) blocked.push(problem); }
-    // -v and -R evaluate an array subscript, which can run a command.
-    if (program === "test" && args.some((word) => word === "-v" || word === "-R")) blocked.push("test -v");
-    // -C compiles a magic file, writing it.
-    if (program === "file" && args.some((word) => /^-[a-zA-Z]*C/.test(word) || longOption(word, ["compile"]))) blocked.push("file --compile");
-    if (program === "hostnamectl" && !/^(status)?$/.test(rest.trim())) blocked.push("hostnamectl changes");
-    // The subcommand must be one of these, or absent: an optional group
-    // followed by \b matched "set-time" too.
-    if (program === "timedatectl" && !/^(status|show|list-timezones|timesync-status|show-timesync)?(\s|$)/.test(rest.trim())) blocked.push("timedatectl changes");
-    // Package tools: only their query and verify modes. rpm's macros run
-    // shell commands (%(…), %{lua:…}) and --pipe runs one on the output.
-    if (program === "rpm" && (!/^(-[a-zA-Z]*[qV][a-zA-Z]*|--(query|verify|version))(\s|$)/.test(rest.trim())
-      || args.some((word) => /%\(|lua:/.test(word) || /^-[a-zA-Z]*[DE]/.test(word)
-        || longOption(word, ["define", "eval", "pipe", "macros", "rcfile", "load", "setperms", "setugids", "setcaps", "restore"])))) blocked.push("rpm changes");
-    if (program === "dpkg" && !/^(-[lLsSpC]|--(list|listfiles|status|search|print-avail|audit|get-selections|print-architecture|version))(\s|$)/.test(rest.trim())) blocked.push("dpkg changes");
-    // Only an object's show, list and get ("ip netns exec" runs a program,
-    // -batch reads commands from a file, and iproute2 accepts prefixes).
-    if (program === "ip" && ipCommandProblem(args)) blocked.push("ip changes");
+    const problem = bashArgumentProblem(program, words);
+    if (problem) blocked.push(problem);
   }
   // A variable the command sets itself, or $_ (the last argument of the
   // command before), carries text the checks above never saw as written.

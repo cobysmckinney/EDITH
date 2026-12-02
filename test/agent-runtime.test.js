@@ -25,7 +25,8 @@ const { CONFIG_PATH, CONFIG_DIR, AGENTS_FILENAME, SKILLS_DIR } = await import(".
 const AGENTS_PATH = join(process.cwd(), AGENTS_FILENAME);
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { visibleToolDefinitions } = await import("../src/toolsets.js");
-const { createAgent, interactiveSetup } = await import("../src/agent.js");
+const { createAgent } = await import("../src/agent.js");
+const { interactiveSetup } = await import("../src/agent/setup.js");
 const { finishReply, buildCompletionRequest, executeLlmCall } = await import("../src/api.js");
 const { fitRequestHistory, summarizeHistory } = await import("../src/context.js");
 const { saveConfig } = await import("../src/config.js");
@@ -553,16 +554,17 @@ test("/stop detaches an uncooperative tool and ignores late completion, preservi
   assert(JSON.parse(results[0].content).cancelled); assert(JSON.parse(results[1].content).not_executed);
 });
 
-for (const action of ["newConversation", "quit"]) test(`${action} prevents stale tool UI and history updates`, async () => {
+for (const action of ["/new", "quit"]) test(`${action} prevents stale tool UI and history updates`, async () => {
   const entered = deferred(); const completion = deferred();
   const { agent, ui } = await agentWith(async () => calls("slow", "slow"), [custom("slow", () => { entered.resolve(); return completion.promise; })]);
   const turn = agent.submit("stale fixture"); await entered.promise;
   const oldHistory = agent.conversation;
-  agent[action](); const eventCount = ui.events.length;
+  if (action === "quit") agent.quit(); else agent.submit("/new");
+  const eventCount = ui.events.length;
   await turn; completion.resolve({ action: "late" }); await new Promise(setImmediate);
   assert.equal(ui.events.length, eventCount);
   assert.equal(oldHistory.filter((m) => m.role === "tool").length, 2);
-  if (action === "newConversation") assert.deepEqual(agent.conversation, []);
+  if (action === "/new") assert.deepEqual(agent.conversation, []);
 });
 
 test("three identical failing operations stop with actionable error and valid native history", async () => {
@@ -1529,7 +1531,7 @@ function fakeCuaDriver(overrides = {}) {
     endSession: async () => ({}), startSession: async () => ({}), shutdown: async () => {}, uniffiDestroy: () => {}, ...overrides };
 }
 
-test("newConversation revokes previously issued Cua window handles", async () => {
+test("/new revokes previously issued Cua window handles", async () => {
   process.env.EDITH_TEST_CUA = "1";
   installCuaTestDriver(fakeCuaDriver());
   try {
@@ -1537,7 +1539,7 @@ test("newConversation revokes previously issued Cua window handles", async () =>
     await agent.submit("noop");
     const handle = (await runCuaOperation("list_windows", {})).data.windows[0].handle;
     assert.equal((await runCuaOperation("click", { window: handle, x: 1, y: 1 })).ok, true);
-    await agent.newConversation();
+    await agent.submit("/new");
     const stale = await runCuaOperation("click", { window: handle, x: 1, y: 1 });
     assert.match(stale.error, /expired window handle/);
     assert.equal(stale.not_executed, true);
@@ -2388,7 +2390,7 @@ test("late provider text/reasoning/usage/retry callbacks cannot update reset UI"
     sinks = { onText, ...options }; entered.resolve(); return completion.promise;
   });
   const turn = agent.submit("provider cancellation fixture"); await entered.promise;
-  agent.newConversation(); const eventCount = ui.events.length;
+  agent.submit("/new"); const eventCount = ui.events.length;
   sinks.onText("late"); sinks.onReasoning("late"); sinks.onUsage({ total_tokens: 10 });
   sinks.onRetry({ attempt: 1, maxRetries: 1, delay: 0, reason: "late" });
   completion.resolve(final()); await turn;

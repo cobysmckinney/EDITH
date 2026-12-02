@@ -1,8 +1,8 @@
 import { runtimeKind } from "./model-runtimes/common.js";
 import {
-  readFileSync, existsSync, mkdirSync, statSync, realpathSync,
+  readFileSync, existsSync, mkdirSync, statSync, lstatSync, realpathSync,
 } from "node:fs";
-import { join, dirname, relative, resolve as _resolve } from "node:path";
+import { join, dirname, relative } from "node:path";
 import {
   CONFIG_DIR, CONFIG_PATH, SESSION_DIR,
   SKILLS_DIR, TOOLS_DIR, SUBAGENTS_DIR, MAX_GUIDANCE_CHARS,
@@ -10,7 +10,9 @@ import {
 } from "./constants.js";
 import { readSettings, readSetting, isOpenAiEndpoint } from "./settings-registry.js";
 import { agentsPathChain, workspaceAgentsPath } from "./paths.js";
-import { replaceStoreFile } from "./store-file.js";
+import { replaceStoreFile, retryWhileBusy } from "./store-file.js";
+import { atomicWriteFile } from "./file-writes.js";
+import { replaceableFile } from "./file-destination.js";
 import { workspaceDirectory } from "./workspace.js";
 
 export function ensureExtensionDirs() {
@@ -264,7 +266,7 @@ export function readTunables(config = readSavedConfig()) {
   // endpoint it is sent to, which may not be the default endpoint.
   tunables.streamUsageAuto = !["0", "1"].includes(String(config.STREAM_USAGE ?? "").trim());
 
-  return { tunables, warnings, raw: config };
+  return { tunables, warnings };
 }
 
 // The warnings of this read that the last one did not have: a problem in the
@@ -288,7 +290,7 @@ export function findAgentsFiles(startDirectory = workspaceDirectory()) {
     .slice(-MAX_AGENTS_FILES)
     .map((candidate) => {
       const stats = statSync(candidate);
-      return { path: candidate, size: stats.size, mtimeMs: stats.mtimeMs, isWorkspaceFile: dirname(candidate) === _resolve(startDirectory) };
+      return { path: candidate, size: stats.size, mtimeMs: stats.mtimeMs };
     });
 }
 
@@ -307,37 +309,42 @@ function readAgentsFileCached(path, mtimeMs) {
   return content;
 }
 
+// One AGENTS.md for a request: its text ("" when it says nothing), or the
+// warning for a file that cannot be included.
+function readAgentsSection(file) {
+  if (file.size > MAX_GUIDANCE_CHARS * 4) {
+    return { file, content: "", warning: `${file.path} is too large to include; the limit is ${MAX_GUIDANCE_CHARS.toLocaleString()} characters.` };
+  }
+  try {
+    const content = readAgentsFileCached(file.path, file.mtimeMs);
+    return { file, content: content.trim() ? content : "" };
+  } catch (err) {
+    return { file, content: "", warning: `${file.path} could not be read: ${err.message}` };
+  }
+}
+
+// Applies the total limit from the workspace upward: the closest file
+// refines the broader ones, so it is the last to be left out. A file that
+// does not fit is left out with a warning that names it. Outermost first, as given.
+function withinAgentsBudget(read) {
+  let totalChars = 0;
+  return read.toReversed().map((entry) => {
+    if (totalChars + entry.content.length <= MAX_AGENTS_TOTAL_CHARS) {
+      totalChars += entry.content.length;
+      return entry;
+    }
+    return { file: entry.file, content: "", warning: `${entry.file.path} was left out: with the AGENTS.md files closer to the workspace it passes the limit of ${MAX_AGENTS_TOTAL_CHARS.toLocaleString()} characters.` };
+  }).reverse();
+}
+
 // Returns the guidance text for a request: every AGENTS.md from the repository
 // root down to the workspace, labeled so the model can tell them apart, capped
 // so a huge file cannot consume the whole request budget.
 export function readAgentsContext(startDirectory = workspaceDirectory()) {
   const files = findAgentsFiles(startDirectory);
-  const warnings = [];
-  const sections = [];
-  let totalChars = 0;
-
-  for (const file of files) {
-    if (file.size > MAX_GUIDANCE_CHARS * 4) {
-      warnings.push(`${file.path} is too large to include; the limit is ${MAX_GUIDANCE_CHARS.toLocaleString()} characters.`);
-      continue;
-    }
-
-    let content;
-    try {
-      content = readAgentsFileCached(file.path, file.mtimeMs);
-    } catch (err) {
-      warnings.push(`${file.path} could not be read: ${err.message}`);
-      continue;
-    }
-    if (!content.trim()) continue;
-    if (totalChars + content.length > MAX_AGENTS_TOTAL_CHARS) {
-      warnings.push(`Additional AGENTS.md files were skipped after reaching ${MAX_AGENTS_TOTAL_CHARS.toLocaleString()} characters.`);
-      break;
-    }
-
-    totalChars += content.length;
-    sections.push({ path: file.path, content, ...file });
-  }
+  const read = withinAgentsBudget(files.map(readAgentsSection));
+  const warnings = read.filter((entry) => entry.warning).map((entry) => entry.warning);
+  const sections = read.filter((entry) => entry.content).map(({ file, content }) => ({ path: file.path, content }));
 
   const closest = sections.at(-1);
   const text = sections
@@ -348,12 +355,44 @@ export function readAgentsContext(startDirectory = workspaceDirectory()) {
     })
     .join("\n\n");
 
-  return { sections, text, warnings, files };
+  return { text, warnings };
 }
 
+// AGENTS.md is the project's file, usually checked in and readable by
+// others, and often a link to a shared file; it is not one of Wingman's
+// private files in ~/.edith. An existing one is checked like any file a tool
+// replaces (src/file-destination.js): nothing protects it from its own editor.
+const AGENTS_DESTINATION = {
+  protectionOf: () => "", isKind: () => true, extension: ".md",
+  refuse: (reason) => { throw new Error(`AGENTS.md was not saved. ${reason}`); },
+};
+
+// The file a save replaces (the one a link leads to) with what the writer
+// needs to keep its mode and owner, or null when there is no file yet.
+function existingAgentsFile(filePath) {
+  try { return replaceableFile(filePath, AGENTS_DESTINATION); }
+  catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    if (lstatSync(filePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(`${filePath} is a link to a file that does not exist. Create that file or remove the link, then save again.`);
+    }
+    return null;
+  }
+}
+
+// Saved with the writer for the user's files (src/file-writes.js): through a
+// link, keeping the file's mode and owner; a new file gets an ordinary mode
+// and is never written over one that appeared meanwhile.
 export function writeAgentsFile(filePath, text) {
   const normalized = normalizeGuidance(text);
-  replaceFile(filePath, normalized);
+  const existing = existingAgentsFile(filePath);
+  if (!existing) mkdirSync(dirname(filePath), { recursive: true });
+  try {
+    retryWhileBusy(() => atomicWriteFile(existing?.writePath ?? filePath, normalized, existing?.previous ?? null));
+  } catch (error) {
+    if (error.code === "EEXIST") throw new Error("AGENTS.md changed on disk. Reopen Settings before saving.");
+    throw error;
+  }
   return normalized;
 }
 

@@ -1,7 +1,7 @@
 import React, { useMemo, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { PageHeader, Field, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
-import { provenanceTag, scopeTags, splitMemories, memoryFacts, matchesMemory } from './memory-view.js';
+import { provenanceTag, scopeTags, splitMemories, memoryFacts, filterMemories } from './memory-view.js';
 
 const api = window.edith;
 
@@ -19,7 +19,8 @@ function MemoryEditor({ memory, onSave, onCancel }) {
   const submit = event => {
     event.preventDefault();
     const name = editing ? fields.name : slug(fields.name || fields.description);
-    onSave({ name, description: fields.description, type: fields.type, content: fields.content }).catch(problem => setError(problem.message));
+    // create: main refuses a name that is taken instead of replacing that memory.
+    onSave({ name, description: fields.description, type: fields.type, content: fields.content, create: !editing }).catch(problem => setError(problem.message));
   };
   return <form className="editor" onSubmit={submit}>
     <h2>{editing ? `Edit ${fields.name}` : 'Add a memory'}</h2>
@@ -98,10 +99,9 @@ export const MemoryPage = memo(function MemoryPage({ refresh, focus, onError, on
   const [type, setType] = useState('all');
   const [editing, setEditing] = useState(null);
   const suggestions = learning?.memorySuggestions ?? [];
-  const { current, replaced } = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return splitMemories((data ?? []).filter(memory => (type === 'all' || memory.type === type) && matchesMemory(memory, needle)));
-  }, [data, query, type]);
+  const { current, replaced } = useMemo(
+    () => splitMemories(filterMemories(data, query).filter(memory => type === 'all' || memory.type === type)),
+    [data, query, type]);
   const save = fields => api.saveMemory(fields).then(next => { setData(next); setEditing(null); onChanged(); });
   const remove = name => api.deleteMemory(name).then(next => { setData(next); onChanged(); }).catch(onError);
   // The list is read again either way: a refused approval leaves the suggestion listed.

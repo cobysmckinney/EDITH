@@ -156,7 +156,7 @@ test("custom health checks are parsed like run_remote commands, at define time a
   }
   assert.equal(await health.customCheckProblem("w32tm /query /status 2>&1"), null);
   const path = join(root, "parsed-checks.json");
-  await assert.rejects(health.defineCustomCheck({ name: "spooler-off", command: "net stop spooler" }, path), /net is not known to be read-only/);
+  await assert.rejects(health.defineCustomCheck({ name: "spooler-off", command: "net stop spooler" }, path), /net stop stops or pauses a service/);
   await assert.rejects(health.defineCustomCheck({ name: "broken", command: "Get-Service | Where-Object {" }, path), /syntax errors/);
   assert.deepEqual(health.readCustomChecks(path), []);
   // A command edited into checks.json by hand never runs: `run` would record it.
@@ -166,7 +166,7 @@ test("custom health checks are parsed like run_remote commands, at define time a
     customChecks: [{ name: "alias", command: "sasv spooler" }, { name: "native", command: "net stop spooler" }] });
   assert.deepEqual(result.results.map((entry) => entry.status), ["error", "error"]);
   assert.match(result.results[0].message, /start-service is not known to be read-only/);
-  assert.match(result.results[1].message, /net is not known to be read-only/);
+  assert.match(result.results[1].message, /net stop stops or pauses a service/);
   assert.deepEqual(ran, []);
 });
 

@@ -169,15 +169,14 @@ test("keep-awake starts while busy and stops when idle", () => {
   let busy = false;
   const power = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => busy, keepAwake: true, platform: "win32" });
   try {
-    assert.equal(power.keepingAwake, false);
+    assert.equal(powerSaveBlocker.started.size, 0);
     busy = true;
     power.notifyBusyChanged();
     power.notifyBusyChanged();
-    assert.equal(power.keepingAwake, true);
+    assert.equal(powerSaveBlocker.started.size, 1);
     assert.deepEqual(powerSaveBlocker.log, [["start", "prevent-app-suspension"]], "started once");
     busy = false;
     power.notifyBusyChanged();
-    assert.equal(power.keepingAwake, false);
     assert.equal(powerSaveBlocker.started.size, 0);
     busy = true;
     power.notifyBusyChanged();
@@ -192,7 +191,7 @@ test("keep-awake can be turned off and a throwing isBusy counts as idle", () => 
   assert.equal(powerSaveBlocker.log.length, 0);
   off.dispose();
   const throwing = installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy: () => { throw new Error("x"); }, keepAwake: true, platform: "win32" });
-  assert.equal(throwing.keepingAwake, false);
+  assert.equal(powerSaveBlocker.log.length, 0);
   throwing.dispose();
 });
 
@@ -206,7 +205,7 @@ test("the keep-awake setting is read only while busy (#532)", () => {
     busy = true;
     power.notifyBusyChanged();
     assert.equal(reads, 1);
-    assert.equal(power.keepingAwake, true);
+    assert.equal(powerSaveBlocker.started.size, 1);
   } finally { power.dispose(); }
 });
 

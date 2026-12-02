@@ -60,12 +60,6 @@ function sitesNamedBy(label) {
   return visibleText(label).split(/\s+/).map(siteOfWord).filter(Boolean);
 }
 
-// The first site a link's text names ("accounts.example.com" for the text
-// "https://accounts.example.com/login"), or '' when it names none.
-export function siteNamedBy(label) {
-  return sitesNamedBy(label)[0] ?? '';
-}
-
 // Whether a link's text names a site other than the one the link opens. A
 // page under the named site ("example.com" opening docs.example.com) is that
 // site.

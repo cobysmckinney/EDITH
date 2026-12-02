@@ -25,7 +25,7 @@ const { CONFIG_DIR, CONFIG_PATH, PROVIDERS_PATH } = await import("../src/constan
 const { executeLlmCall, finishReply } = await import("../src/api.js");
 const { classifyRequestFailure, describeRequestFailure, statedContextLimit, redactKey, explainRequestFailure } = await import("../src/request-failure.js");
 const { sanitizeDiagnostic } = await import("../src/diagnostics.js");
-const { PROVIDER_PRESETS, DEFAULT_TOOL_MODE, findPreset, presetForUrl, OTHER_PRESET } = await import("../src/provider-presets.js");
+const { PROVIDER_PRESETS, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForUrl, OTHER_PRESET } = await import("../src/provider-presets.js");
 const { checkProvider, checkProviderFields } = await import("../src/provider-check.js");
 const { probeToolCalls } = await import("../src/tool-probe.js");
 const providers = await import("../src/providers.js");
@@ -99,6 +99,30 @@ test("desktop and terminal agree on the tool mode when no check ran", () => {
   const source = readFileSync(new URL("../src/desktop/renderer/ProvidersSettings.jsx", import.meta.url), "utf8");
   assert.match(source, /DEFAULT_TOOL_MODE/);
   assert.doesNotMatch(source, /toolMode: 'native', model: ''/);
+});
+
+// #672b: the form says "leave it blank" for a keyless local server, so a blank key must save.
+test("a saved provider with a key can be edited to a keyless local server with the key left blank", async () => {
+  const { formKey } = await import("../src/provider-presets.js");
+  const saved = addProvider({ name: "Cloud", apiUrl: "https://api.openai.com/v1", apiKey: "sk-cloud", model: "m" });
+  const view = { id: saved.id, apiUrl: saved.apiUrl, keyConfigured: true };
+  const ollama = findPreset("ollama");
+  // The address differs from the saved one: the saved key cannot be kept, so the placeholder is sent.
+  const apiKey = formKey("", { preset: ollama, provider: view, apiUrl: ollama.apiUrl });
+  assert.equal(apiKey, PLACEHOLDER_KEY);
+  // Check connection sends the same fields, before anything is saved.
+  const listed = [];
+  await checkProviderFields({ id: saved.id, kind: "api", apiUrl: ollama.apiUrl, apiKey }, { listModels: async (_signal, _apiUrl, key) => { listed.push(key); return ["llama3"]; } });
+  assert.deepEqual(listed, [PLACEHOLDER_KEY], "the saved cloud key is not sent to the local server");
+  const edited = providers.saveProvider({ id: saved.id, name: "Ollama", apiUrl: ollama.apiUrl, apiKey, model: "llama3" });
+  assert.deepEqual([edited.apiUrl, edited.apiKey], [ollama.apiUrl, PLACEHOLDER_KEY]);
+  // Same address: blank keeps the saved key. A typed key always wins; a keyed service gets no placeholder.
+  assert.equal(formKey("", { preset: ollama, provider: { ...view, apiUrl: "http://LOCALHOST:11434/v1/" }, apiUrl: ollama.apiUrl }), "");
+  assert.equal(formKey(" typed ", { preset: ollama, provider: view, apiUrl: ollama.apiUrl }), "typed");
+  assert.equal(formKey("", { preset: ollama, provider: null, apiUrl: ollama.apiUrl }), PLACEHOLDER_KEY);
+  assert.equal(formKey("", { preset: findPreset("openrouter"), provider: view, apiUrl: "https://openrouter.ai/api/v1" }), "");
+  assert.equal(formKey("", { preset: null, provider: view, apiUrl: "https://other.invalid/v1" }), "");
+  assert.match(readFileSync(new URL("../src/desktop/renderer/ProvidersSettings.jsx", import.meta.url), "utf8"), /formKey\(values\.apiKey, \{ preset, provider, apiUrl: values\.apiUrl \}\)/);
 });
 
 // ---------------------------------------------------- failures in words --
@@ -364,6 +388,41 @@ test("a provider keeps a context window per model; the form sets, keeps and clea
   providers.setProviderWindow(first.id, "qwen", null);
   assert.deepEqual(providers.readProviders().providers.find((provider) => provider.id === first.id).windows, {});
   assert.throws(() => providers.setProviderWindow(first.id, "qwen", 12), /between/);
+});
+
+test("at the limit of saved windows the newest are kept, and what is written is what is read (#651)", () => {
+  const address = "https://gateway.invalid/v1";
+  const gateway = addProvider({ name: "Gateway", apiUrl: address, model: "model-0" });
+  for (let index = 0; index < 50; index++) providers.setProviderWindow(gateway.id, `model-${index}`, 8_000 + index);
+  const saved = () => providers.readProviders().providers.find((provider) => provider.id === gateway.id);
+  const inFile = () => JSON.parse(readFileSync(PROVIDERS_PATH, "utf8")).providers.find((provider) => provider.id === gateway.id).windows;
+  assert.equal(Object.keys(saved().windows).length, 50);
+
+  // /context window, or a limit the server stated in an overflow error.
+  providers.setProviderWindow(gateway.id, "new-model", 200_000);
+  assert.equal(providers.providerWindow(saved(), "new-model"), 200_000);
+  assert.equal(providers.providerWindow(saved(), "model-0"), null, "the oldest made room");
+  assert.deepEqual(inFile(), saved().windows);
+  assert.equal(Object.keys(inFile()).length, 50);
+
+  // Setting a model's window again makes it the newest.
+  providers.setProviderWindow(gateway.id, "model-1", 9_999);
+  providers.setProviderWindow(gateway.id, "newer-model", 100_000);
+  assert.deepEqual(["model-1", "model-2", "newer-model"].map((model) => providers.providerWindow(saved(), model)), [9_999, null, 100_000]);
+
+  // Settings, Models: the form's window is saved too.
+  const edited = providers.saveProvider({ id: gateway.id, name: "Gateway", apiUrl: address, model: "form-model", contextTokens: "64000" });
+  assert.equal(edited.windows["form-model"], 64_000);
+  assert.deepEqual([providers.providerWindow(saved(), "form-model"), providers.providerWindow(saved(), "model-3")], [64_000, null]);
+  assert.equal(Object.keys(inFile()).length, 50);
+
+  // A file an earlier version wrote past the limit: its last entries are the newest.
+  const stored = JSON.parse(readFileSync(PROVIDERS_PATH, "utf8"));
+  const entry = stored.providers.find((provider) => provider.id === gateway.id);
+  entry.windows = { ...entry.windows, "written-last": 32_000 };
+  writeFileSync(PROVIDERS_PATH, JSON.stringify(stored));
+  assert.equal(providers.providerWindow(saved(), "written-last"), 32_000);
+  assert.equal(Object.keys(saved().windows).length, 50);
 });
 
 test("the saved window is used for the request's endpoint before CONTEXT_TOKENS, and /context names it", () => {

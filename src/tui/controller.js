@@ -38,13 +38,11 @@ const MAX_LIVE_PLAN = 8;
 const plain = (value) => terminalText(stripVTControlCharacters(String(value ?? "")));
 const roleName = (role) => terminalText(role).toUpperCase();
 
-export function createTuiController({ now = Date.now, columns = () => 80 } = {}) {
+export function createTuiController({ now = Date.now } = {}) {
   const color = createColorizer({ isTTY: true });
   const listeners = new Set();
   let snapshot = null;
   let closed = false;
-  let resolveClose;
-  const closedPromise = new Promise((resolve) => { resolveClose = resolve; });
   // Set by src/tui/index.js: releases the terminal while a callback runs
   // (an external editor), and ends the Ink app.
   let suspendTerminal = async (callback) => callback();
@@ -110,10 +108,14 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
     };
   }
 
+  // The renderer stays on the entry, so a message sealed by a line printed
+  // while it streams goes on rendering when its next addition arrives.
   function startStream(entry, renderer, tone) {
     sealStream();
     stream = { entry, renderer, tone };
     entry.streamer = stream;
+    entry.renderer = renderer;
+    entry.tone = tone;
   }
 
   // Ends the current stream's live line: what was previewed is committed.
@@ -167,6 +169,10 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
     if (waiter.stash) {
       draft = waiter.stash;
       waiter.stash = null;
+    } else if (index === 0 && (waiter.label || waiter.secret)) {
+      // What was typed into a cancelled question is its answer, never the
+      // next message: a secret would be drawn in clear and sent on Enter.
+      draft = editor.emptyDraft();
     }
     if (line !== null) echo(line, waiter);
     changed();
@@ -518,10 +524,8 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
 
     get closed() { return closed; },
     get viewMode() { return viewMode; },
-    get collapsed() { return collapsed; },
     get prompting() { return cards.length > 0 || waiters.some((waiter) => waiter.label); },
 
-    waitForClose() { return closedPromise; },
     readLine,
     pendingInput() { return lineBuffer.length; },
 
@@ -638,7 +642,6 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
         return entry;
       }
       if (thinking) thinking = null;
-      if (name === "TOOL" && !activityVisible) return entry;
       if (name === "EDITH") { // "EDITH" is the protocol's role id for Wingman's replies.
         sealStream();
         commit({ kind: "role", role: "WINGMAN" });
@@ -658,9 +661,15 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       if (entry === thinking) { changed(); return; }
       if (entry.streamer) { entry.streamer.renderer.write(String(text)); changed(); return; }
       const name = roleName(entry.role);
-      if (name === "TOOL" && !activityVisible) return;
       if (name === "THINKING" && collapsed) return;
-      // A message that is no longer the live one: its addition shows on its own.
+      // Sealed by a notice, a command or a prompt: the stream starts again.
+      if (entry.renderer) {
+        startStream(entry, entry.renderer, entry.tone);
+        entry.renderer.write(String(text));
+        changed();
+        return;
+      }
+      // A message that was never streamed: its addition shows on its own.
       if (String(text).trim()) out(plain(text));
     },
 
@@ -671,9 +680,6 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       if (activityVisible) out(color.dim(`  ${new Date(now()).toLocaleTimeString()}  ${value}`));
       else if (isWarningActivity(value)) out(color.yellow(`  ${compactLine(value, 160)}`));
     },
-
-    clearActivity() { activityEntries.length = 0; },
-    hideActivity() { activityVisible = false; changed(); },
 
     toggleActivity() {
       activityVisible = !activityVisible;
@@ -823,7 +829,6 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       for (const waiter of [...waiters]) deliver(waiter, null);
       for (const card of [...cards]) cancelCard(card);
       changed();
-      resolveClose();
       onClose();
     },
   };
@@ -838,6 +843,5 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       if (suspend) suspendTerminal = suspend;
       if (close) onClose = close;
     },
-    columns,
   };
 }

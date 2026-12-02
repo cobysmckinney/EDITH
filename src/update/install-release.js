@@ -11,7 +11,7 @@
 //
 // Imports Node.js built-ins and Wingman's own files only: the release has no
 // node_modules yet when this runs (test/installer-update.test.js checks).
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { currentRelease, isNewer } from "./release.js";
 import { activateVersion, addModules, channelRoot, latestForChannel, lockFingerprint, pruneVersions, selectChannel, stageVersion,
@@ -19,6 +19,7 @@ import { activateVersion, addModules, channelRoot, latestForChannel, lockFingerp
 import { lockStaging, readActive, writeActive, CHANNELS } from "./versions.js";
 import { downloadBuffer, retrieve } from "./transport.js";
 import { curlDownload, curlDownloadBuffer, findCurl } from "./curl.js";
+import { renameWithRetry } from "../store-file.js";
 
 export const INSTALLER_CONTRACT = 1;
 
@@ -87,6 +88,11 @@ function reportStaged(report, manifest, modules, platformKey) {
   if (modules) report.done("Dependencies", MODULES_SAID[modules]?.(platformKey) ?? modules);
 }
 
+// The first of the release's files that folder does not hold, or null.
+function missingReleaseFile(folder, manifest) {
+  return manifest.files.find((file) => !existsSync(join(folder, ...file.path.split("/"))))?.path ?? null;
+}
+
 // A new copy at target: the release's files, its node_modules (not shared:
 // the install folder's own), release.json and versions/active.json, put in
 // place in one step. Nothing is left behind when anything fails.
@@ -101,12 +107,16 @@ async function installNew(target, channel, common) {
     await writeReleaseFiles(latest, staging, common);
     const fingerprint = lockFingerprint(join(staging, "package-lock.json"));
     const modules = fingerprint ? await addModules(latest, fingerprint, staging, common) : "none";
+    // Adding the dependencies must not have cost the release a file (#630).
+    const missing = missingReleaseFile(staging, latest);
+    if (missing) throw new Error(`The release lost ${missing} while its dependencies were added, so nothing was installed. Try again.`);
     reportStaged(report, latest, modules, platformKey);
     writeReleaseStamp(staging, latest);
     // The updater and the launcher follow the chosen channel.
     writeActive(staging, { channel, stable: null, beta: null });
     if (existsSync(target)) rmSync(target, { recursive: true, force: true });
-    renameSync(staging, target);
+    // Windows can briefly refuse to rename a folder it is still scanning.
+    renameWithRetry(staging, target);
     return { status: "installed", directory: target, version: latest.version, commit: latest.commit, dependencies: modules };
   } catch (error) {
     rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

@@ -6,7 +6,7 @@
 //                   Settings point at this folder).
 // Runs recorded by earlier versions have only the .md; they are read from it
 // (parseLegacyRunRecord), so no migration is needed. This module is the one
-// writer and the one reader of run records.
+// writer and the one reader of run records, and removes them with their job.
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { SCHEDULE_RUNS_DIR } from "./constants.js";
@@ -211,6 +211,13 @@ function pruneOldRuns(id) {
     rmSync(join(directory, `${stem}.json`), { force: true });
     rmSync(join(directory, `${stem}.md`), { force: true });
   }
+}
+
+// Deletes every record of a job's runs: the job was removed, and no page
+// lists the runs of a job that is gone. An id that cannot be a job's names
+// no folder, so nothing is deleted for it.
+export function removeRunRecords(id) {
+  if (validJobId(id)) rmSync(runsDirectory(id), { recursive: true, force: true });
 }
 
 // Writes the record of a run and returns the path of its Markdown. record:

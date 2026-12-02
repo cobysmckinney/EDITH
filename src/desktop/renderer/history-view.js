@@ -55,6 +55,14 @@ export function rowDetails(item) {
   return details;
 }
 
+// The line under the search field about the search inside conversations for
+// this query: still indexing, or failed (the rows are then title matches only).
+export function contentSearchNote(query, content) {
+  if (!query.trim() || content?.query !== query) return '';
+  if (content.failed) return 'Could not search inside conversations; showing title matches only.';
+  return content.pending > 0 ? `Older conversations are still being indexed (${content.pending} left); results will fill in.` : '';
+}
+
 // The rows a search shows: titles that contain the query (at once), then
 // conversations whose words match (content: the main process's results for
 // this query), each with its snippet. Rows keep History's order.

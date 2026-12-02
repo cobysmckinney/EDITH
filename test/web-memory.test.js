@@ -244,6 +244,29 @@ test("DuckDuckGo results unwrap redirect links and web_search reports the provid
   assert.match(missingKey.error, /SEARCH_API_KEY/);
 });
 
+test("web_search sends the saved key only to the provider it was entered for (#640)", async () => {
+  const requests = [];
+  const answer = async (url, init) => { requests.push([new URL(url).host, init.headers]); return new Response(JSON.stringify({ results: [] }), { headers: { "content-type": "application/json" } }); };
+  await withFetch(answer, async () => {
+    // A Brave key, then the provider was changed to Tavily (and back).
+    const braveKey = { SEARCH_API_KEY: "brave-key", SEARCH_KEY_PROVIDER: "brave" };
+    const refused = await webSearchTool({ query: "example" }, { config: { ...braveKey, SEARCH_PROVIDER: "tavily" } });
+    assert.match(refused.error, /entered for Brave, so it is not sent to Tavily\. Enter Tavily's key in Settings, Web search\./);
+    assert.doesNotMatch(JSON.stringify(refused), /brave-key/);
+    assert.deepEqual(requests, [], "nothing is requested with another provider's key");
+    assert.equal((await webSearchTool({ query: "example" }, { config: { ...braveKey, SEARCH_PROVIDER: "brave" } })).error, undefined);
+    assert.equal(requests[0][0], "api.search.brave.com");
+    assert.equal(requests[0][1]["x-subscription-token"], "brave-key");
+    // A record that names no provider matches none.
+    const unknown = await webSearchTool({ query: "example" }, { config: { SEARCH_PROVIDER: "brave", SEARCH_API_KEY: "k", SEARCH_KEY_PROVIDER: "elsewhere" } });
+    assert.match(unknown.error, /entered for another provider/);
+    assert.equal(requests.length, 1);
+    // A key saved before the record existed is the key of the provider in use.
+    assert.equal((await webSearchTool({ query: "example" }, { config: { SEARCH_PROVIDER: "tavily", SEARCH_API_KEY: "old-key" } })).error, undefined);
+    assert.deepEqual([requests[1][0], requests[1][1].authorization], ["api.tavily.com", "Bearer old-key"]);
+  });
+});
+
 test("web_search reads at most 2 MB of a provider's answer", async () => {
   let sent = 0;
   const endless = () => new ReadableStream({ pull(controller) { sent += 65_536; controller.enqueue(new Uint8Array(65_536).fill(32)); } });
@@ -429,6 +452,22 @@ test("the Memory page edits a memory the user stated and saves what they type as
   saveMemoryFromDesktop({ name: "guessed-editor", description: "Uses Helix", type: "preference", content: "Uses Helix." });
   assert.equal(provenance("guessed-editor"), "user-explicit");
   for (const name of ["lives-in-paris", "typed-on-the-page", "guessed-editor"]) memoryDeleteTool({ name });
+});
+
+// #670: "Add memory" sends a name made from the summary; an existing memory with that name is not an edit.
+test("the Memory page's Add refuses a name that is taken instead of replacing that memory", async () => {
+  const { saveMemoryFromDesktop } = await import("../src/desktop/data.js");
+  memorySaveTool({ name: "home-address", description: "Home address", type: "user", content: "12 Rue de Lyon, Paris.", provenance: "user-explicit", project: "moving" });
+  const added = { name: "home-address", description: "Home address!", type: "fact", content: "Parents live at 4 Elm St." };
+  assert.throws(() => saveMemoryFromDesktop({ ...added, create: true }),
+    /^Error: A memory named home-address already exists\. Edit it, or choose another short name\.$/);
+  const kept = memorySearchTool({ name: "home-address" }).memories[0];
+  assert.deepEqual([kept.content, kept.type, kept.description], ["12 Rue de Lyon, Paris.", "user", "Home address"]);
+  assert.throws(() => saveMemoryFromDesktop({ ...added, create: "yes" }), /Invalid memory/);
+  // A free name is created, and an edit (no create) still replaces the text.
+  assert.ok(saveMemoryFromDesktop({ ...added, name: "parents-address", create: true }).some((memory) => memory.name === "parents-address"));
+  assert.equal(saveMemoryFromDesktop({ ...added, create: false }).find((memory) => memory.name === "home-address").content, "Parents live at 4 Elm St.");
+  for (const name of ["home-address", "parents-address"]) memoryDeleteTool({ name });
 });
 
 test("process killed immediately after replacement rename restores both logical links", () => {

@@ -60,6 +60,7 @@ test("grouping by provider/id with counts, levels, time range and representative
 
 test("query arguments are validated", () => {
   assert.throws(() => events.normalizeQuery({}), /log is required/);
+  assert.throws(() => events.normalizeQuery({ logs: ["System"] }), /log is required/, "one log per query, as the tool's schema says");
   assert.throws(() => events.normalizeQuery({ log: "System", computer: "server01" }), /local computer/);
   assert.equal(events.normalizeQuery({ log: "System", computer: hostname() }).logs[0], "System");
   assert.throws(() => events.normalizeQuery({ log: "System", levels: ["fatal"] }), /levels/);

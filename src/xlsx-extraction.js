@@ -1,8 +1,9 @@
 // Read-only strict XLSX subset: cells of the workbook's worksheets. The
 // package (ZIP, XML, relationships, content types) is read by src/ooxml-package.js.
-import { zipParts, parseXml, readRelationships, readContentTypes, unreadParts, createWarnings, ExtractionLimit, grouped, firstFive,
+import { zipParts, parseXml, readRelationships, relationshipId, readContentTypes, unreadParts, createWarnings, ExtractionLimit, grouped, firstFive,
   PACKAGE_RELATIONSHIPS_NS, RELATIONSHIPS_NS as R, MAX_ITEMS, MAX_ITEM_CHARS } from './ooxml-package.js';
 import { columnNumber, MAX_COLUMNS } from './cell-reference.js';
+import { decodeCellText } from './spreadsheet-text.js';
 const S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const M = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml';
 const W = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
@@ -51,7 +52,8 @@ function xmlRead(xml, open, text, close, check) {
 }
 function sharedStrings(xml, check) {
   // phonetic: inside <rPh>, a reading aid (furigana) that is not cell text.
-  const strings = []; let current = null, root = false, phonetic = false;
+  // piece: the text of the <t> being read, decoded when it closes (an _xHHHH_ escape never spans two).
+  const strings = []; let current = null, piece = '', root = false, phonetic = false;
   xmlRead(xml, (tag, parent, depth) => {
     const name = local(tag, S);
     if (depth === 1) { if (name !== 'sst') fail(); root = true; }
@@ -63,11 +65,12 @@ function sharedStrings(xml, check) {
     if (name === 'rPh') phonetic = true;
   }, (value, name) => {
     if (name === 't' && current !== null && !phonetic) {
-      current += value;
-      if (current.length > MAX_TEXT) overLimit(`XLSX text limit exceeded: shared string ${strings.length + 1} is longer than ${grouped(MAX_TEXT)} characters.`);
+      piece += value;
+      if (current.length + piece.length > MAX_TEXT) overLimit(`XLSX text limit exceeded: shared string ${strings.length + 1} is longer than ${grouped(MAX_TEXT)} characters.`);
     }
   }, (tag, name, depth) => {
     if (name === 'rPh') phonetic = false;
+    if (name === 't' && current !== null) { current += decodeCellText(piece); piece = ''; }
     if (depth === 2 && name === 'si') { strings.push(current); current = null; }
   }, check);
   if (!root) fail();
@@ -120,7 +123,7 @@ function parseSheet(xml, name, index, shared, items, warnings, check) {
         }
       }
     }
-    if (n === 't' && captureText) { cell.value = (cell.value ?? '') + capture; if (cell.value.length > MAX_TEXT) tooLong(); cell.hasValue = true; captureText = false; }
+    if (n === 't' && captureText) { cell.value = (cell.value ?? '') + decodeCellText(capture); if (cell.value.length > MAX_TEXT) tooLong(); cell.hasValue = true; captureText = false; }
     if (n !== 'c') return;
     if (cell.formula !== null && cell.formula.length > MAX_TEXT) tooLong();
     const { type, formula, value, hasValue, sharedIndex: _sharedIndex, ...location } = cell;
@@ -196,7 +199,7 @@ export function parseXlsx(bytes, check) {
     // Defined names (print areas, named ranges) are not extracted and are harmless.
     if (n === 'externalReferences' || n === 'externalReference' || n === 'oleLink' || n === 'ddeLink') fail();
     if (n === 'sheet' && parent === 'sheets') {
-      const name = attr(tag, 'name'), id = tag.attributes[`${R}/id`]?.value ?? tag.attributes['r:id']?.value;
+      const name = attr(tag, 'name'), id = relationshipId(tag);
       if (!name || name.length > 128 || sheetNames.has(name) || !id) fail();
       if (sheets.length >= MAX_SHEETS) overLimit(`XLSX sheet limit exceeded: the workbook has more than ${MAX_SHEETS} sheets.`);
       sheetNames.add(name); sheets.push({ name, id });

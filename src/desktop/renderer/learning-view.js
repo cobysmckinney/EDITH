@@ -71,6 +71,15 @@ export function skillStatsText(skill, locale = undefined) {
   return parts.join(' · ');
 }
 
+// The files in the skills folder that did not load, from the learning view's
+// skillWarnings: [{ file, reason }], names and reasons only. [] when the
+// field is absent or holds nothing usable.
+export function skippedSkillFiles(view) {
+  const warnings = Array.isArray(view?.skillWarnings) ? view.skillWarnings : [];
+  return warnings.filter(warning => typeof warning?.file === 'string' && warning.file.trim() && typeof warning.reason === 'string')
+    .map(({ file, reason }) => ({ file, reason }));
+}
+
 // The skills the Skills page's search keeps: by name, description, example and steps.
 export function filterSkills(skills, query) {
   return filterByWords(skills, query, skill => [skill?.name, skill?.description, skill?.example, skill?.content]);

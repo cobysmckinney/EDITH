@@ -181,7 +181,8 @@ function legendSvg(entries, x, y, width, ink) {
 
 // An SVG drawing of a chart's cached values. width and height are in pixels
 // of the drawing's own coordinate space; it scales to its box.
-export function chartSvg(chart, width = 640, height = 400, { ink = "#374151", grid = "#E5E7EB" } = {}) {
+export function chartSvg(chart, width = 640, height = 400) {
+  const ink = "#374151", grid = "#E5E7EB";
   const colorAt = (index, given) => hex(given) ?? `#${CHART_COLORS[index % CHART_COLORS.length]}`;
   let top = 12;
   let body = "";

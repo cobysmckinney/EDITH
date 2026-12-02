@@ -360,6 +360,13 @@ export function installCommands(ctx) {
       run: (current) => ctx.learnCommand(source, current, takeAttachments(offered)) });
   }
 
+  // /exit ends this agent, unless its host decides whether Wingman closes
+  // (requestExit, src/agent.js): the desktop may ask first, and a chat must
+  // still work when the answer is to stay open.
+  function exitCommand() {
+    return ctx.dependencies.requestExit ? ctx.dependencies.requestExit() : ctx.quit();
+  }
+
   // name -> handler(argument, { raw, offered, command, quiet }). beforeReady
   // handlers also run while Wingman is still starting.
   const HANDLERS = {
@@ -395,7 +402,7 @@ export function installCommands(ctx) {
     "/status": () => ui.showStatus?.(),
     "/stop": Object.assign(() => ctx.cancel(false, "/stop"), { beforeReady: true }),
     "/docs": docsCommand,
-    "/exit": Object.assign(() => ctx.quit(), { beforeReady: true }),
+    "/exit": Object.assign(exitCommand, { beforeReady: true }),
   };
 
   // Every catalog command (and alias) resolves to a handler, and every

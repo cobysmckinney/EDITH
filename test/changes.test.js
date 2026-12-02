@@ -235,6 +235,23 @@ test("non-Windows hosts get a clear refusal", { skip: windows ? "covered on non-
   assert.match((await changes.planChange(basePlan())).error, /Windows only/);
 });
 
+test("a subagent's change never gets the elevated session, even for a call marked approved (#638)", async () => {
+  const record = { id: "CHG-20261202-001", host: "localhost", requires_admin: true };
+  const via = async (context) => {
+    const args = { id: record.id };
+    runners.approveElevation(args);
+    return (await runners.runnerFor(record, { args, context })).via;
+  };
+  runners.setElevationProbe(() => false);
+  try {
+    assert.equal(await via({ headless: () => false }), "elevated-session", "the conversation's approved call");
+    assert.equal(await via({ headless: () => false, subagent: false }), "elevated-session");
+    assert.equal(await via({ headless: () => false, subagent: true }), "local", "a subagent's call");
+    assert.equal(await via({ headless: () => true }), "local", "an unattended run");
+    assert.equal((await runners.runnerFor(record, { args: { id: record.id }, context: { headless: () => false } })).via, "local", "a call nobody approved");
+  } finally { runners.setElevationProbe(null); }
+});
+
 // ---------------------------------------------------------------------------
 // Windows integration on user-scope targets
 
@@ -753,6 +770,14 @@ test("admin changes run in the chat's elevated session only after approval; head
     assert.equal(headless.needs_admin, true);
     assert.equal(launches(), 0);
 
+    // A subagent: no elevation either, even for a call marked approved (#638).
+    const delegatedArgs = { id };
+    runners.approveElevation(delegatedArgs);
+    const delegated = await changes.applyChange(delegatedArgs, { ...context, subagent: true });
+    assert.equal(delegated.needs_admin, true);
+    assert.equal(launches(), 0);
+    assert.equal(keyExists(key), false);
+
     // The approval says it runs as Administrator and may show a UAC prompt.
     const detail = await changes.applyApprovalDetail({ id });
     assert.match(detail.approval_text, /RUNS AS ADMINISTRATOR/);
@@ -1093,10 +1118,10 @@ test("a change refuses scripts edited after planning and a host that now points 
 });
 
 test("a program too long for the Windows command line runs from a file", { skip: skipWindows, timeout: 60_000 }, async () => {
-  const { restoreProgram } = await import("../src/changes-powershell.js");
+  const { targetsProgram } = await import("../src/changes-powershell.js");
   const { fitsWindowsCommandLine, powerShellArguments, POWERSHELL_EXECUTABLE } = await import("../src/shell.js");
   const before = "C:\\Users\\Administrator\\.edith\\changes\\CHG-20261130-001\\before";
-  const program = restoreProgram("service", { name: "Spooler", before_path: `${before}\\t0-service.json`, before_artifact: `${before}\\t0-service-qc.txt`, before_elevated: true });
+  const program = targetsProgram("restore", [{ index: 0, type: "service", args: { name: "Spooler", before_path: `${before}\\t0-service.json`, before_artifact: `${before}\\t0-service-qc.txt`, before_elevated: true } }]);
   assert.equal(fitsWindowsCommandLine(POWERSHELL_EXECUTABLE, powerShellArguments(program)), false, "the service restore is the long one");
   const sent = [];
   await runners.runLocalProgram(program, 5_000, undefined, async (script) => { sent.push(script); return { stdout: "" }; });

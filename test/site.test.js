@@ -194,6 +194,17 @@ test("the installer unpacks the release's prebuilt dependencies for this platfor
   assert.equal(stale.requests.includes("modules/deps.zip"), false);
 });
 
+// #630: whatever adds the dependencies, a copy that lost one of the
+// release's files on the way is never put in place as installed.
+test("the installer does not report a copy that lost a release file while its dependencies were added", async (t) => {
+  const site = await server(t, release(FILES));
+  const parent = folder(t);
+  const losing = async (directory) => { rmSync(join(directory, "src"), { recursive: true }); mkdirSync(join(directory, "node_modules")); };
+  await assert.rejects(install({ directory: join(parent, "EDITH"), base: site.base, ...quiet, install: losing }),
+    /lost src\/.+ while its dependencies were added, so nothing was installed/);
+  assert.deepEqual(readdirSync(parent), [], "nothing is left behind");
+});
+
 test("the installer refuses unsigned, tampered, unsafe and expired releases and leaves nothing behind", async (t) => {
   const parent = folder(t);
   const tampered = release(FILES);

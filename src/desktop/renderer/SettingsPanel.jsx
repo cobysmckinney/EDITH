@@ -165,7 +165,7 @@ function WebSettings({ values, saved, commit }) {
       </select>
     </SettingRow>
     {needsKey && <SettingRow label="API key" description={values.searchKeyConfigured ? 'A key is saved. Enter a new one to replace it.' : 'Saved when you leave the field.'}>
-      <TextSetting secret value="" saved="" onCommit={value => commit({ searchKey: value })}
+      <TextSetting secret value="" saved="" onCommit={value => commit({ searchKey: value, searchProvider: values.searchProvider })}
         placeholder={values.searchKeyConfigured ? 'Saved' : 'Provider key'} aria-label="Search API key" />
     </SettingRow>}
     {values.searchProvider === 'searxng' && <SettingRow label="SearXNG address">
