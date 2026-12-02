@@ -8,9 +8,11 @@ import { checkSkillText, safetyReasonText } from "./safety.js";
 import { readSkillFile, saveLearnedSkill, archiveSkill, skillHasSource, SKILL_FILE_NAME } from "./skill-store.js";
 import { bodyDescription, lineDiff, renderSkillBody } from "./skill-file.js";
 import { listSuggestions, takeSuggestion } from "./state.js";
+import { reviewedTarget } from "./apply.js";
 
 // An edit that may not be saved. reasons are short codes (safety.js, or
-// built_in, missing_skill, learned_from_source, stale, unchanged, not_editable).
+// built_in, missing_skill, skill_exists, learned_from_source, stale, unchanged,
+// not_editable).
 export class SkillEditError extends Error {
   constructor(message, reasons = []) {
     super(message);
@@ -81,6 +83,10 @@ export function approveEditedSuggestion(id, text) {
   if (!proposal) throw new SkillEditError("Only a suggested skill can be edited before it is approved.", ["not_editable"]);
   const { name } = proposal;
   if (isBuiltIn(name)) throw new SkillEditError(`Not saved: ${safetyReasonText(["built_in"])}.`, ["built_in"]);
+  // The same rule as a plain approval: a new skill never replaces one saved
+  // since under its name, and an update needs its skill.
+  const target = suggestion.kind === "skill" ? reviewedTarget(suggestion) : {};
+  if (target.rejected) throw new SkillEditError(`${target.error} Reject this suggestion.`, [target.rejected]);
   const merged = suggestion.kind === "merge" ? suggestion.from : [];
   if (suggestion.kind === "merge" && (proposal.current === null || merged.some((other) => !readSkillFile(other)))) {
     throw new SkillEditError("One of the skills to merge no longer exists; reject this suggestion.", ["missing_skill"]);

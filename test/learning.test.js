@@ -318,7 +318,7 @@ test("a reflection that never read a skill cannot rewrite it: the update is queu
   assert.equal(seen.status, "applied");
   assert.equal(seen.version, 2);
   // Approving the queued suggestion applies it after review.
-  assert.equal(approveSuggestion(queued.suggestionId, readUserSkills()).version, 3);
+  assert.equal(approveSuggestion(queued.suggestionId).version, 3);
   assert.match(readSkillFile("restart-print-spooler").body, /Blind rewrite/);
 });
 
@@ -509,11 +509,11 @@ test("suggest mode queues proposals without applying them; approve applies, reje
   const memory = applyProposal({ action: "save_memory", memory: { name: "uses-pwsh7", description: "Uses PowerShell 7", type: "preference", content: "Prefers pwsh 7." } }, { mode: "suggest" });
   assert.equal(memory.status, "queued");
   assert.equal(existsSync(join(CONFIG_DIR, "memory", "uses-pwsh7.md")), false);
-  assert.equal(approveSuggestion(suggestion.id, readUserSkills()).action, "created");
+  assert.equal(approveSuggestion(suggestion.id).action, "created");
   assert.equal(readSkillFile("restart-print-spooler").meta.learned_from, "conv-9");
   rejectSuggestion(listSuggestions()[0].id);
   assert.deepEqual(listSuggestions(), []);
-  assert.throws(() => approveSuggestion("s-000000000000", []), /no longer pending/);
+  assert.throws(() => approveSuggestion("s-000000000000"), /no longer pending/);
 });
 
 test("approving a suggestion that cannot be applied keeps it in the queue", async (t) => {
@@ -523,7 +523,7 @@ test("approving a suggestion that cannot be applied keeps it in the queue", asyn
   const queued = applyProposal({ action: "save_memory", memory: proposed }, { mode: "suggest" });
   // By the time the user approves, the name is taken by a memory they stated.
   saveMemory({ ...proposed, content: "Typed by the user.", provenance: "user-explicit" });
-  assert.deepEqual(approveSuggestion(queued.suggestionId, []).reasons, ["memory_exists"]);
+  assert.deepEqual(approveSuggestion(queued.suggestionId).reasons, ["memory_exists"]);
   assert.throws(() => suggestionFromDesktop(queued.suggestionId, "approve"), /could not apply it \(memory_exists\)\. The suggestion is still listed/);
   assert.deepEqual(learningView().memorySuggestions.map((item) => item.id), [queued.suggestionId]);
   assert.equal(readMemory("uses-pwsh7").content, "Typed by the user.");
@@ -542,10 +542,10 @@ test("approving a suggestion that cannot be applied keeps it in the queue", asyn
     return rename(from, to);
   });
   syncBuiltinESMExports();
-  try { assert.throws(() => approveSuggestion(pending.suggestionId, []), /EPERM/); }
+  try { assert.throws(() => approveSuggestion(pending.suggestionId), /EPERM/); }
   finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
   assert.deepEqual(listSuggestions().map((item) => item.id), [pending.suggestionId]);
-  assert.equal(approveSuggestion(pending.suggestionId, []).action, "created");
+  assert.equal(approveSuggestion(pending.suggestionId).action, "created");
   assert.deepEqual(listSuggestions(), []);
 });
 
@@ -644,7 +644,7 @@ test("a skill given a source by /learn after a merge or archive was proposed is 
     skill: { description: "Clear stuck print jobs.", steps: "1. Stop-Service Spooler" } });
   fromSource("clear-print-queue");
   for (const item of [archive, merge]) {
-    const refused = approveSuggestion(item.id, readUserSkills());
+    const refused = approveSuggestion(item.id);
     assert.equal(refused.status, "rejected");
     assert.deepEqual(refused.reasons, ["learned_from_source"]);
   }

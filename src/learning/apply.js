@@ -40,8 +40,8 @@ const builtInNames = () => readBuiltInSkills().map((skill) => skill.name);
 // Decides create vs update for a proposal against the current skills.
 // Returns { mode: "create"|"update", skill, unseen? } or { rejected: reason }.
 // seenSkills: names of the skills whose text the reflection read (null when
-// the caller is not a reflection, e.g. an approved suggestion). An update of
-// a skill the reflection never read is marked unseen: it was written blind.
+// the caller is not a reflection). An update of a skill the reflection never
+// read is marked unseen: it was written blind.
 export function resolveTarget(proposal, skills, seenSkills = null) {
   const target = resolveMode(proposal, skills);
   if (target.rejected || target.mode !== "update" || !seenSkills) return target;
@@ -93,9 +93,9 @@ function writeSkill({ mode, skill }, sessionId) {
 
 // mode: "auto" applies, "suggest" queues; an update of a skill whose text the
 // reflection never saw (see resolveTarget), or of one learned with /learn, is
-// always queued for review. reviewed: the user approved this very proposal.
+// always queued for review.
 // Returns a result with a notice text, or { status: "rejected"|"skipped", reasons }.
-export function applyProposal(proposal, { mode, sessionId = "", skills = [], reason = "", seenSkills = null, reviewed = false }) {
+export function applyProposal(proposal, { mode, sessionId = "", skills = [], reason = "", seenSkills = null }) {
   if (!proposal || proposal.action === "none") return { status: "skipped", reasons: ["none"] };
   if (proposal.action === "save_memory") {
     const safety = checkMemorySafety(proposal.memory);
@@ -124,7 +124,7 @@ export function applyProposal(proposal, { mode, sessionId = "", skills = [], rea
   if (!safety.ok) return { status: "rejected", kind: "skill", reasons: safety.reasons };
   // A skill learned from the user's documents (/learn) follows those
   // documents: the background review may propose a change, never make one.
-  const fromSource = !reviewed && target.mode === "update" && Boolean(readSkillFile(target.skill.name)?.meta?.source);
+  const fromSource = target.mode === "update" && skillHasSource(target.skill.name);
   if (mode === "suggest" || target.unseen || fromSource) {
     const queued = queueSuggestion({ kind: "skill", mode: target.mode, skill: target.skill, sessionId,
       reason: proposal.patch_reason || reason });
@@ -138,14 +138,14 @@ export function applyProposal(proposal, { mode, sessionId = "", skills = [], rea
 // Approves a queued suggestion: re-checked against the skills as they are now.
 // It leaves the queue only once it is applied; refused (the result says why)
 // or failed with an error, it stays for another try or a rejection.
-export function approveSuggestion(id, skills) {
-  const result = applySuggestion(findSuggestion(id), skills);
+export function approveSuggestion(id) {
+  const result = applySuggestion(findSuggestion(id));
   // The change is made: a queue that cannot be rewritten must not report it as failed.
   if (result.status === "applied") { try { takeSuggestion(id); } catch { /* stays listed; rejecting it removes it */ } }
   return result;
 }
 
-function applySuggestion(suggestion, skills) {
+function applySuggestion(suggestion) {
   if (suggestion.kind === "memory") {
     return applyProposal({ action: "save_memory", memory: suggestion.memory }, { mode: "auto", sessionId: suggestion.sessionId });
   }
@@ -155,8 +155,30 @@ function applySuggestion(suggestion, skills) {
     return { status: "applied", kind: "archive", action: "archived", name: suggestion.name, text: `Archived the skill ${suggestion.name}.` };
   }
   if (suggestion.kind === "merge") return applyMerge(suggestion, suggestion.sessionId);
-  return applyProposal({ action: suggestion.mode === "update" ? "update_skill" : "create_skill", skill: suggestion.skill,
-    patch_reason: suggestion.reason }, { mode: "auto", sessionId: suggestion.sessionId, skills, reviewed: true });
+  return applyReviewedSkill(suggestion);
+}
+
+// A skill suggestion is applied to the skill and in the mode the user was
+// shown. It is never resolved by similarity again: a skill saved since (by
+// /learn, say) under a similar name would be rewritten in place of the new
+// skill the user approved. A new skill whose name is taken, or an update
+// whose skill is gone, is refused instead. Returns { mode, skill } or
+// { rejected, error }; approving with edited text (skill-edit.js) asks too.
+export function reviewedTarget({ mode, skill }) {
+  const exists = Boolean(readSkillFile(skill.name));
+  if (mode === "update") {
+    return exists ? { mode, skill } : { rejected: "missing_skill", error: `The skill ${skill.name} no longer exists.` };
+  }
+  return exists ? { rejected: "skill_exists", error: `A skill named ${skill.name} was saved after this was suggested.` } : { mode: "create", skill };
+}
+
+function applyReviewedSkill(suggestion) {
+  const safety = checkSkillSafety(suggestion.skill, { builtInNames: builtInNames() });
+  if (!safety.ok) return { status: "rejected", kind: "skill", reasons: safety.reasons };
+  const target = reviewedTarget(suggestion);
+  if (target.rejected) return { status: "rejected", kind: "skill", reasons: [target.rejected], error: target.error };
+  const result = writeSkill(target, suggestion.sessionId);
+  return { ...result, reason: suggestion.reason || "", text: noticeText(result) };
 }
 
 // A curator merge: the merged text becomes a new version of `into` (its

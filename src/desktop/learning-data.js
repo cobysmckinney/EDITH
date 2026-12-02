@@ -1,7 +1,6 @@
 // Learning-loop data and actions for the desktop Skills page and the chat's
 // "learned" notices. Every argument from the renderer is validated here.
 import { saveConfig } from '../config.js';
-import { readBuiltInSkills, readUserSkills } from '../extensions.js';
 import { readLearningConfig, listSuggestions, LEARNING_MODES } from '../learning/state.js';
 import { skillHistory, undoSkillChange, restoreSkillVersion, listArchivedSkills, restoreArchivedSkill, archiveSkill, skillStats, SKILL_FILE_NAME, ARCHIVED_SKILL_ID } from '../learning/skill-store.js';
 import { approveSuggestion, rejectSuggestion } from '../learning/apply.js';
@@ -119,7 +118,7 @@ export function suggestionFromDesktop(id, decision, text = null) {
     recordDiagnostic('learning_suggestion', { decision: 'approve_edited', outcome: edited.status });
     return learningView();
   }
-  const result = approveSuggestion(id, [...readBuiltInSkills(), ...readUserSkills()]);
+  const result = approveSuggestion(id);
   recordDiagnostic('learning_suggestion', { decision, outcome: result.status });
   // Not applied: the suggestion is kept, so say what stands in the way.
   if (result.status !== 'applied') {
