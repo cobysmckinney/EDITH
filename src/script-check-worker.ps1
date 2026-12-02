@@ -10,8 +10,9 @@
 #
 # Request:  {"id":1,"textB64":"<utf-8 base64>","resolveTypes":false,"analyzer":false,"scriptInfo":false,"readOnly":false}
 # readOnly adds what the read-only test needs (src/read-only-commands.js):
-# method calls, file redirections, -WhatIf overrides, and per command its
-# text, offsets, -WhatIf:$false and (with resolveTypes) whether it has -WhatIf.
+# method calls, file redirections, assignment targets, -WhatIf overrides, and
+# per command its text, offsets, -WhatIf:$false and (with resolveTypes)
+# whether it has -WhatIf.
 # Reply:    "\u0001EDITH " + {"id":1,"ok":true,"result":{...}} | {"id":1,"ok":false,"error":"..."}
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -321,6 +322,80 @@ function Get-WhatIfOverrides($ast) {
   return , $list
 }
 
+# What assignments write to (request.readOnly), one entry per target: a
+# variable by its path ($x is "x", $env:Path "env:Path", ${C:\x.txt}
+# "C:\x.txt"); a property, an element or anything else is target 'other'.
+# ++ and --, the variable of a foreach loop and a parameter are set too.
+function Get-Assignments($ast) {
+  $list = @()
+  $nodes = $ast.FindAll({ param($node)
+      $node -is [System.Management.Automation.Language.AssignmentStatementAst] -or $node -is [System.Management.Automation.Language.UnaryExpressionAst] -or
+      $node -is [System.Management.Automation.Language.ForEachStatementAst] -or $node -is [System.Management.Automation.Language.ParameterAst] }, $true)
+  foreach ($node in $nodes) {
+    # 'other' is never read-only, so what is left out is not passed.
+    if ($list.Count -ge $MaxCommands) { $list += , @{ line = $node.Extent.StartLineNumber; text = '(more assignments)'; target = 'other'; variable = $null }; break }
+    $left = $null
+    if ($node -is [System.Management.Automation.Language.AssignmentStatementAst]) { $left = $node.Left }
+    elseif ($node -is [System.Management.Automation.Language.ForEachStatementAst]) { $left = $node.Variable }
+    elseif ($node -is [System.Management.Automation.Language.ParameterAst]) { $left = $node.Name }
+    elseif ([string]$node.TokenKind -match 'PlusPlus|MinusMinus') { $left = $node.Child }
+    if ($null -eq $left) { continue }
+    # $a, $b = ... sets each; [int]$a = ... sets $a.
+    $pending = New-Object System.Collections.Stack
+    $pending.Push($left)
+    while ($pending.Count -gt 0) {
+      $part = $pending.Pop()
+      if ($part -is [System.Management.Automation.Language.ArrayLiteralAst]) { foreach ($item in $part.Elements) { $pending.Push($item) }; continue }
+      if ($part -is [System.Management.Automation.Language.AttributedExpressionAst]) { $pending.Push($part.Child); continue }
+      $entry = @{ line = $node.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 200); target = 'other'; variable = $null }
+      if ($part -is [System.Management.Automation.Language.VariableExpressionAst]) { $entry.target = 'variable'; $entry.variable = $part.VariablePath.UserPath }
+      $list += , $entry
+    }
+  }
+  return , $list
+}
+
+# The script's own functions a call is sure to reach: name (lowercase) and
+# the offset from which the function exists. Only a definition that is a
+# statement of the script's top level has certainly run by then; one in a
+# branch, a loop, another function or a block with its own scope may not
+# have. The definitions a script starts with all exist before anything in
+# it is called, so they may call each other in any order. A script with
+# named blocks (begin, process, end) does not run in the order it is
+# written, so it has none.
+function Get-OwnFunctions($ast) {
+  $own = @{}
+  if (-not $ast.EndBlock -or -not $ast.EndBlock.Unnamed) { return $own }
+  $first = $null
+  $leading = $true
+  foreach ($statement in $ast.EndBlock.Statements) {
+    if ($null -eq $first) { $first = $statement.Extent.StartOffset }
+    if (-not ($statement -is [System.Management.Automation.Language.FunctionDefinitionAst])) { $leading = $false; continue }
+    $key = $statement.Name.ToLowerInvariant()
+    if ($own.ContainsKey($key)) { continue }
+    if ($leading) { $own[$key] = $first } else { $own[$key] = $statement.Extent.EndOffset }
+  }
+  return $own
+}
+
+# Code that may run before the statements above it, or where the script's
+# functions do not exist: a trap (it serves its whole scope), a class or a
+# configuration (defined before the script starts), a workflow, and a block
+# given to a command with a -Parallel parameter (other runspaces).
+function Test-OutsideOwnFunctions($node) {
+  for ($parent = $node.Parent; $parent; $parent = $parent.Parent) {
+    if ($parent -is [System.Management.Automation.Language.TrapStatementAst] -or $parent -is [System.Management.Automation.Language.TypeDefinitionAst] -or
+      $parent -is [System.Management.Automation.Language.ConfigurationDefinitionAst]) { return $true }
+    if ($parent -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $parent.IsWorkflow) { return $true }
+    if ($parent -is [System.Management.Automation.Language.CommandAst]) {
+      foreach ($element in $parent.CommandElements) {
+        if ($element -is [System.Management.Automation.Language.CommandParameterAst] -and $element.ParameterName -match '^pa') { return $true }
+      }
+    }
+  }
+  return $false
+}
+
 function Invoke-Parse($request) {
   # Names resolve against Wingman's module path as it is now, not as it was
   # when the worker started.
@@ -345,8 +420,7 @@ function Invoke-Parse($request) {
 
   $functions = @()
   foreach ($fn in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $functions += , $fn.Name }
-  $definedFunctions = @{}
-  foreach ($name in $functions) { $definedFunctions[$name.ToLowerInvariant()] = $true }
+  $ownFunctions = Get-OwnFunctions $ast
   $splats = Get-SplatTables $ast
 
   $commands = New-Object System.Collections.Generic.List[object]
@@ -385,9 +459,11 @@ function Invoke-Parse($request) {
       $resolved = $written
       $key = $written.ToLowerInvariant()
       $entry.alias = $false
-      if ($aliasTable.ContainsKey($key) -and -not $definedFunctions.ContainsKey($key)) { $resolved = $aliasTable[$key]; $entry.alias = $true }
+      # PowerShell looks for an alias before a function of the same name.
+      if ($aliasTable.ContainsKey($key)) { $resolved = $aliasTable[$key]; $entry.alias = $true }
       $entry.resolved = $resolved
-      if ($definedFunctions.ContainsKey($resolved.ToLowerInvariant())) { $entry.kind = 'script-function' }
+      $ownFrom = $ownFunctions[$resolved.ToLowerInvariant()]
+      if ($null -ne $ownFrom -and $ownFrom -le $command.Extent.StartOffset -and -not (Test-OutsideOwnFunctions $command)) { $entry.kind = 'script-function' }
       elseif ($request.resolveTypes) {
         $entry.kind = Get-CommandKind $resolved
         if ($request.readOnly) { $entry.whatif = Test-CommandWhatIf $resolved }
@@ -497,6 +573,7 @@ function Invoke-Parse($request) {
   if ($request.readOnly) {
     $result.members = $members
     $result.redirects = Get-FileRedirections $ast
+    $result.assignments = Get-Assignments $ast
     $result.whatifOverrides = Get-WhatIfOverrides $ast
   }
   if ($request.scriptInfo) {

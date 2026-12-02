@@ -200,6 +200,14 @@ const COMMAND_TABLE = [
   ["Get-WmiObject Win32_Directory -Filter \"Name='D:\\\\Finance'\" | % TakeOwnShip", false], ["New-Object IO.StreamWriter 'C:\\inetpub\\wwwroot\\web.config'", false],
   ["[IO.FileStream]::new('C:\\x.txt', 'Create')", false], ["[IO.StreamWriter]'C:\\x.txt'", false], ["Import-Module C:\\tools\\x.psm1", false],
   ["New-Object PSObject -Property @{ a = 1 }", true], ["Import-Module ActiveDirectory; Get-ADUser -Filter *", true],
+  // #632: a function of the script counts only where the call is sure to reach it ...
+  ["function uptime { (Get-Date).ToString('o') }; uptime", true], ["function report { uptime }\nfunction uptime { (Get-Date).ToString('o') }\nreport", true],
+  ["net stop w3svc\nfunction net { }", false], ["if ($false) { function net { } }; net stop w3svc", false], ["& { function net { } }; net stop w3svc", false],
+  ["function report { net stop w3svc }\nreport\nfunction net { }", false], ["function sc { }; sc C:\\x.txt hi", false],
+  // ... an assignment only when it sets a variable of the session, and a longer name of a mutating parameter.
+  ["$n = 3; Get-Process | Select-Object -First $n", true], ["${C:\\Users\\Public\\x.txt} = 'hello'", false],
+  ["(Get-Item 'C:\\inetpub\\wwwroot\\web.config').IsReadOnly = $true", false], ["$f = Get-Item C:\\x.txt; $f.IsReadOnly = $true", false],
+  ["$env:Path = 'C:\\tools;' + $env:Path; hostname", false], ["Search-Mailbox -Identity bob -SearchQuery 'subject:x' -DeleteContent -Force", false],
 ];
 
 test("the same command gets the same read-only verdict in a health check, on a read-only host and in change_preview", { skip: !windows, timeout: 600_000 }, async () => {
@@ -341,4 +349,111 @@ test("the read-only gate for remote bash reads words with the classifier's scann
   assert.match(bashReadOnlyProblem("echo 'open"), /an unclosed quote/);
   assert.match(bashReadOnlyProblem("cat <<<x"), /a here-document/);
   assert.match(bashReadOnlyProblem("ls {a,b}"), /brace expansion/);
+});
+
+test("the read-only gate for remote bash takes no $ expansion in the arguments of a program it checks (#627)", () => {
+  for (const refused of [
+    // An unset variable expands to nothing and leaves the bare option.
+    "find /var/www $u-delete", 'find /var/www "$u"-delete', "find /var/www ${u}-delete", "find /var/www $@-delete", "find /var/www ${IFS}-delete",
+    "sort $u-o /etc/motd /etc/hostname", "dmesg $u-C", "journalctl $u--rotate", "journalctl $u--vacuum-time=1s", "ss $u-K dst 10.0.0.1",
+    "awk $u-e 'BEGIN{system(\"touch /tmp/x\")}'", "find . -name x $u-exec rm '{}' +",
+    // ... or completes one, or a function's name.
+    "sort --outp$u=/tmp/x f", "rpm -q $u--setperms pkg", "file $u-C -m x", "test $u-v 'a[x]'", 'awk "BEGIN{sys${u}tem(\\"id\\")}"',
+    // $IFS splits one word into several.
+    "find . -name${IFS}x${IFS}-delete",
+    // A word that vanishes makes the next one the script or the verb.
+    "sed $x '1e id' /etc/hostname", "sed -n $x '1e id' /etc/hostname", "awk $x 'BEGIN{system(\"id\")}'", "systemctl $x --property status isolate rescue.target",
+    // Inside a sed script: delimiters that vanish, and a line break that ends a comment.
+    'sed "s$u/a/b/e$u$g" f', 'sed "p#$IFS e id" f', 'sed -n "$p" f', 'sed -n "$!p" f',
+    // A value the check cannot see is not read as harmless either.
+    'find "$HOME" -name x', "sort $HOME/names.txt", "env $u", "date -d $when", "uniq $a", "ip $x addr",
+  ]) assert.match(bashReadOnlyProblem(refused) ?? "accepted", /^Refused/, refused);
+  assert.match(bashReadOnlyProblem("find /var/www $u-delete"), /find \$u-delete \(an expansion in an argument; write the value out\)/);
+  for (const allowed of [
+    // Programs that only report, whatever they are given.
+    "echo $HOME", "ls $HOME/logs", 'cat "$HOME/.profile"', "ls -l $u-x", "grep $USER /etc/passwd", "du -sh $HOME | sort -h", "ps -u $USER", "cat < $HOME/x | sort",
+    // Not an expansion: single quotes, an escaped $, and a $ no name follows.
+    "awk '{print $1}' /etc/passwd", "sed -n '$p' f", "sed -n '$!p' f", 'sed -n "\\$p" f', 'sed "s/x$/y/" f', "find . -name 'a$b'", "find ~ -name '*.log'",
+  ]) assert.equal(bashReadOnlyProblem(allowed), null, allowed);
+});
+
+test("the read-only gate accepts only sed brackets every sed reads alike, and no awk line continuation (#628)", () => {
+  for (const refused of [
+    // GNU sed reads the delimiter inside [...] as text: its s command has the e (or w) flag.
+    "sed 's/[/]/p;s/e;p;/x/p' /etc/hostname", "sed 's/[/]/p;s/w;p;/x/p' /etc/hostname", "sed 's/[]/]/p;s/e;p;/x/p' f", "sed 's/[^/]/p;s/e;p;/x/p' f",
+    "sed 's/[[:alpha:]/]/p;s/e;p;/x/p' f", "sed 's,[,],p;s,e;p;,x,p' f", "sed -e 's/[/]/p;s/e;p;/x/p' f",
+    // ... and its address ends after the bracket, so a command follows what looked like a comment.
+    "sed '/[/p;#]/e id' f", "sed '\\,[,p;#],e id' f", "sed -n '/x/,/[/p;#]/e id' f",
+    // busybox does not read [:alpha:] whole, so its bracket closes earlier and the next one swallows the delimiter.
+    "sed 's/[[:a:][]/]/p;s/e;p;/x/p' f",
+    // toybox closes "[^]" at once and reads brackets in y: its y ends later, and a w command follows.
+    "sed 's/[^][]/]/p;s/w out/x/' f", "sed 'y/[/]/;p;/w out/p' f", "sed 'y/[]/()/' f",
+    // A "[" or "]" as the delimiter, a bracket that never closes, and the forms the seds read differently.
+    "sed 's[a[b[' f", "sed 's]a]b]' f", "sed 's/[a/b/' f", "sed 's/^/[/' f", "sed 's/[^/]*$//' f", "sed 's/[]x]/y/' f", "sed 's/[a\\]]/y/' f",
+    "sed 's/[[.a.]]/y/' f", "sed 's/[a[]/y/' f", "sed -n '/[]/p' f", "sed 's/[\\\\/]/_/g' f",
+    // awk: a backslash and a line break between system and its parenthesis.
+    "awk 'BEGIN{system\\\n(\"touch /tmp/x\")}'", "awk 'BEGIN{system\\\r\n(\"touch /tmp/x\")}'", "awk 'BEGIN{system \\\n (\"touch /tmp/x\")}'",
+    "awk 'BEGIN{sys\\\ntem(\"touch /tmp/x\")}'", "awk 'BEGIN{x = system}'", "awk '{print $1 \\\n}' f",
+  ]) assert.match(bashReadOnlyProblem(refused) ?? "accepted", /^Refused/, refused);
+  for (const allowed of [
+    // Brackets every sed ends at the same delimiter.
+    "sed -n '/[Ee]rror/p' app.log", "sed 's/[0-9]*//g' f", "sed 's/[\\/]/_/g' f", "sed 's/[[:space:]]*$//' f", "sed 's|[^/]*$||' f", "sed -n '/^[^#]/p' f",
+    "sed 's/a/[b]/' f", "sed 's/\\[/(/' f", "sed 's/[^[:alnum:]_.-]//g' f", "sed 's/[[:alpha:][:digit:]]/x/' f", "sed 's/x]/y/' f",
+    "sed -n '/[a-z]/,/[0-9]/p' f", "sed -n '\\,[a-z],p' f", "sed 'y/abc/xyz/' f",
+    // awk: the letters inside another word, and a line break without a backslash.
+    "awk '/systemd/ {print $5}' /var/log/syslog", "awk '{ n++ }\nEND { print n }' f",
+  ]) assert.equal(bashReadOnlyProblem(allowed), null, allowed);
+});
+
+test("the PowerShell read-only gate judges assignments, longer parameter names and a function only where the parser is sure of it (#632)", () => {
+  const problem = (extra) => parsedReadOnlyProblem({ commands: [], dynamic: [], ...extra }, "");
+  // (a) The parser gives "script-function" only to a call that is sure to
+  // reach the function; any other call is judged by its name.
+  const net = (kind) => ({ name: "net", resolved: "net", kind, elements: ["stop", "w3svc"].map(element) });
+  assert.match(problem({ commands: [net(null)] }), /net is not known to be read-only/);
+  assert.match(problem({ commands: [net("application")] }), /net is not known to be read-only/);
+  assert.equal(problem({ commands: [net("script-function")] }), null);
+  // (b) An assignment is read-only when it sets a variable of the session.
+  for (const [assignment, expected] of [
+    [{ target: "variable", variable: "x" }, true], [{ target: "variable", variable: "global:total" }, true], [{ target: "variable", variable: "script:x" }, true],
+    [{ target: "variable", variable: "variable:x" }, true], [{ target: "variable", variable: "ErrorActionPreference" }, true],
+    [{ target: "variable", variable: "C:\\Users\\Public\\x.txt", text: "${C:\\Users\\Public\\x.txt} = 'hello'" }, false],
+    [{ target: "other", variable: null, text: "(Get-Item 'C:\\inetpub\\wwwroot\\web.config').IsReadOnly = $true" }, false],
+    [{ target: "other", variable: null, text: "$f.IsReadOnly = $true" }, false], [{ target: "other", variable: null, text: "$table['Get-Thing:Remove'] = $true" }, false],
+    [{ target: "variable", variable: "env:Path" }, false], [{ target: "variable", variable: "alias:gci" }, false], [{ target: "variable", variable: "function:net" }, false],
+    [{ target: "variable", variable: "HKLM:\\SOFTWARE\\X" }, false], [{ target: "variable", variable: "global:C:\\x.txt" }, false],
+    [{ target: "variable", variable: "PSDefaultParameterValues" }, false], [{ target: "variable", variable: "global:psdefaultparametervalues" }, false],
+    [{ target: "variable", variable: "" }, false], [{ target: "variable" }, false], [{}, false],
+  ]) {
+    assert.equal(problem({ assignments: [assignment] }) === null, expected, JSON.stringify(assignment));
+    assert.equal(changes.classifyPreviewCommand({ ...assignment, kind: "assignment" }).blocking === false, expected, JSON.stringify(assignment));
+  }
+  assert.match(problem({ assignments: [{ target: "variable", variable: "C:\\Users\\Public\\x.txt" }] }), /setting \$\{C:\\Users\\Public\\x\.txt\} \(an item of a drive, not a variable\)/);
+  assert.match(problem({ assignments: [{ target: "other", text: "$f.IsReadOnly = $true" }] }), /setting a property or an element \(\$f\.IsReadOnly = \$true\)/);
+  // $PSDefaultParameterValues adds parameters to commands that do not show them.
+  for (const refused of ["$PSDefaultParameterValues = @{ 'Test-ComputerSecureChannel:Repair' = $true }; Test-ComputerSecureChannel",
+    "Set-Variable psdefaultparametervalues @{ 'Get-Thing:Remove' = $true }", "param($PSDefaultParameterValues) Get-Thing"]) {
+    assert.match(readOnlyCommandProblem(refused), /^Refused: the command names \$PSDefaultParameterValues/, refused);
+  }
+  assert.match(problem({ commands: [{ name: "report", resolved: "report", kind: "script-function", elements: ["-pv", "$name"].map(element) }] }), /report -pv \(write the variable's name out\)/);
+  for (const words of [
+    // (c) A longer parameter name that starts with a mutating one.
+    ["Search-Mailbox", "-Identity", "bob", "-SearchQuery", "subject:x", "-DeleteContent", "-Force", false], ["Search-Mailbox", "-Identity", "bob", "-deletecontent", false],
+    ["Get-Thing", "-RemoveSourceFiles", false], ["Test-Thing", "-RepairAll", false], ["Get-Thing", "-ResetCounters", false], ["Get-Thing", "-RestartService", false],
+    ["Get-Thing", "-KillOrphans", false], ["Get-Thing", "-PurgeOld", false], ["Get-Thing", "-FixErrors", false],
+    ["Search-Mailbox", "-Identity", "bob", "-SearchQuery", "subject:x", "-EstimateResultOnly", true], ["Get-Content", "app.log", "-Delimiter", ";", true],
+    ["Get-ADUser", "-ResultSetSize", "5", true], ["Test-NetConnection", "-RemotePort", "443", true], ["Select-Object", "-First", "5", true],
+    ["Get-NetRoute", "-DestinationPrefix", "0.0.0.0/0", true], ["Get-ChildItem", "-Filter", "*.log", true],
+    // A variable's name given to Set-Variable or -PipelineVariable must be written out.
+    ["Set-Variable", "total", "0", true], ["Set-Variable", "-Name", "total", "-Value", "$sum", true], ["Set-Variable", "-Value", "$sum", "-Name", "global:total", true],
+    ["Set-Variable", "$name", "1", false], ["Set-Variable", "-Name", "$name", "-Value", "1", false], ["Set-Variable", "-Value", "1", false],
+    ["Set-Variable", "PSDef*", "$table", false], ["Set-Variable", "PSDefaultParameterValues", "$table", false], ["Set-Variable", "-n", "psdefaultparametervalues", "-v", "$table", false],
+    ["Get-Service", "-PipelineVariable", "service", true], ["Get-Service", "-pv", "service", true], ["Where-Object", "Name", "-in", "$names", true],
+    ["Get-Service", "-PipelineVariable", "$name", false], ["Get-Service", "-pv", "$name", false], ["Write-Output", "$table", "-pi", "PSDefaultParameterValues", false],
+    ["Write-Output", "$table", "-PipelineVariable", false],
+  ]) {
+    const expected = words.at(-1);
+    const [name, ...args] = words.slice(0, -1);
+    assert.deepEqual(verdicts(name, args), { remote: expected, preview: expected }, words.slice(0, -1).join(" "));
+  }
 });
