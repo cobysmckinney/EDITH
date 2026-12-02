@@ -70,9 +70,30 @@ jobs:
           CONTENT_URL: https://agent.ascii.computer/content/
         run: SHA=$(git rev-parse HEAD) node scripts/release-plan.js
 
+  # The suite runs on Linux: the release build (scripts/release-ftp.js) and
+  # the install check use only Node built-ins, so the Windows job needs no
+  # npm ci, and Windows minutes go to the build and the install check only.
+  # Windows-only tests ran on the pull request of every commit released.
+  test:
+    name: Tests (ubuntu-latest)
+    needs: plan
+    if: needs.plan.outputs.tag != '' && needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
   publish:
     name: Publish ${{ needs.plan.outputs.channel }}
-    needs: plan
+    needs: [plan, test]
     if: needs.plan.outputs.tag != '' && needs.plan.outputs.publish == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
@@ -96,7 +117,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
 
       - name: Check the tag
         run: |
@@ -111,9 +131,6 @@ jobs:
             [ "$TAG" = "v$version" ] || { echo "::error::Tag $TAG does not match package.json version $version (expected v$version)."; exit 1; }
           fi
           echo "Publishing $TAG ($(git rev-parse --short HEAD)) to $CHANNEL"
-
-      - run: npm ci
-      - run: npm test
 
       # Usually not needed: the release script reuses the archive a published
       # manifest lists for the same lockfile (#543). The cache helps when none
