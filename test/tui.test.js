@@ -269,6 +269,50 @@ test("a streamed reply commits whole lines and previews the unfinished one", asy
   assert(t.texts().some((text) => text === "stream:second"));
 });
 
+// #678: a line printed while a reply streams ends its live line, not its
+// rendering: the rest still arrives as one formatted stream.
+const REPLY_DELTAS = ["St", "eps", ":\n", "1. ", "Read the ", "**file**", ".\n", "\n", "```\n", "a  b\n", "```\n", "2. ", "Write", " it", " back.\n"];
+const SEALERS = {
+  "Ctrl+T": (t) => t.controller.handleKey("t", { ctrl: true }),
+  "Ctrl+O": (t) => t.controller.handleKey("o", { ctrl: true }),
+  "/status": (t) => t.ui.showStatus(),
+  "a learning notice": (t) => t.ui.learned({ kind: "skill", name: "x" }),
+  "a warning activity": (t) => t.ui.activity("Retry 2 after a network error"),
+  "an approval": (t) => { t.ui.confirmTool({ name: "write_file", args: {} }); t.press("escape"); },
+};
+for (const [name, seal] of Object.entries(SEALERS)) {
+  test(`${name} during a streaming reply does not break up the rest of it`, async () => {
+    const t = harness();
+    const reply = t.ui.message("EDITH", "");
+    REPLY_DELTAS.forEach((delta, index) => {
+      if (index === 1) seal(t);
+      t.ui.append(reply, delta);
+    });
+    await flush();
+    assert.equal(stripVTControlCharacters(t.snapshot().partial), "");
+    t.ui.message("SYSTEM", "end");
+    const streamed = t.items().filter((item) => item.kind === "stream").map((item) => stripVTControlCharacters(item.text));
+    assert.deepEqual(streamed, ["St", "eps:\n1. Read the file.\n\n    a  b\n2. Write it back."]);
+    assert.equal(t.items().filter((item) => item.kind === "text" && /Read the|Write|back/.test(item.text)).length, 0);
+  });
+}
+
+test("reasoning hidden while it streams stays hidden, and shown again goes on streaming", async () => {
+  const t = harness();
+  t.controller.handleKey("t", { ctrl: true });
+  const thinking = t.ui.message("THINKING", "");
+  t.ui.append(thinking, "first thought\n");
+  t.controller.handleKey("t", { ctrl: true });
+  t.ui.append(thinking, "hidden thought\n");
+  await flush();
+  assert(!t.texts().some((text) => text.includes("hidden thought")));
+  t.controller.handleKey("t", { ctrl: true });
+  t.ui.append(thinking, "third ");
+  t.ui.append(thinking, "thought\n");
+  await flush();
+  assert(t.texts().some((text) => text === "stream:third thought"));
+});
+
 test("steps show live, fold into the outcome, and errors stay visible", () => {
   const t = harness();
   t.ui.beginRun();

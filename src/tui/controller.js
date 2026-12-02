@@ -110,10 +110,14 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
     };
   }
 
+  // The renderer stays on the entry, so a message sealed by a line printed
+  // while it streams goes on rendering when its next addition arrives.
   function startStream(entry, renderer, tone) {
     sealStream();
     stream = { entry, renderer, tone };
     entry.streamer = stream;
+    entry.renderer = renderer;
+    entry.tone = tone;
   }
 
   // Ends the current stream's live line: what was previewed is committed.
@@ -664,7 +668,14 @@ export function createTuiController({ now = Date.now, columns = () => 80 } = {})
       const name = roleName(entry.role);
       if (name === "TOOL" && !activityVisible) return;
       if (name === "THINKING" && collapsed) return;
-      // A message that is no longer the live one: its addition shows on its own.
+      // Sealed by a notice, a command or a prompt: the stream starts again.
+      if (entry.renderer) {
+        startStream(entry, entry.renderer, entry.tone);
+        entry.renderer.write(String(text));
+        changed();
+        return;
+      }
+      // A message that was never streamed: its addition shows on its own.
       if (String(text).trim()) out(plain(text));
     },
 
