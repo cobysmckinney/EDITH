@@ -172,12 +172,21 @@ export function evaluateCertificates(data, t, now = Date.now()) {
   const certs = asArray(data?.certs).map((cert) => ({ ...cert, days_left: round((Date.parse(cert.not_after) - now) / DAY_MS) })).filter((cert) => Number.isFinite(cert.days_left));
   const expiring = certs.filter((cert) => cert.days_left >= 0 && cert.days_left <= t.cert_warn_days).sort((a, b) => a.days_left - b.days_left);
   const expired = certs.filter((cert) => cert.days_left < 0);
-  const status = expiring.some((cert) => cert.days_left <= t.cert_fail_days) ? "fail" : expiring.length ? "warn" : "ok";
+  // A certificate does not recover by expiring: for cert_warn_days after its
+  // end it is a failure that only renewal or removal clears. Older ones
+  // (stores keep them for years) are only counted (#653).
+  const lapsed = expired.filter((cert) => cert.days_left >= -t.cert_warn_days).sort((a, b) => b.days_left - a.days_left);
+  const older = expired.length - lapsed.length;
+  const status = lapsed.length || expiring.some((cert) => cert.days_left <= t.cert_fail_days) ? "fail" : expiring.length ? "warn" : "ok";
   const label = (cert) => `${String(cert.subject || "(no subject)").slice(0, 120)} [${String(cert.thumbprint).slice(0, 8)}] ${cert.store} expires ${String(cert.not_after).slice(0, 10)}`;
-  const message = expiring.length ? `${expiring.length} certificate(s) expire within ${t.cert_warn_days} days: ${expiring.slice(0, 5).map((cert) => `${cert.subject} in ${Math.floor(cert.days_left)}d`).join("; ")}`
-    : `no certificates expire within ${t.cert_warn_days} days`;
-  return { status, message: expired.length ? `${message}; ${expired.length} already expired` : message,
-    metrics: { checked: certs.length, expiring: expiring.length, expired: expired.length, expiring_certs: expiring.slice(0, 20).map(label) }, items: expiring.map(label) };
+  const parts = [];
+  if (lapsed.length) parts.push(`${lapsed.length} certificate(s) expired in the last ${t.cert_warn_days} days: ${lapsed.slice(0, 5).map((cert) => `${cert.subject} ${Math.floor(-cert.days_left)}d ago`).join("; ")}`);
+  if (expiring.length) parts.push(`${expiring.length} certificate(s) expire within ${t.cert_warn_days} days: ${expiring.slice(0, 5).map((cert) => `${cert.subject} in ${Math.floor(cert.days_left)}d`).join("; ")}`);
+  if (!parts.length) parts.push(`no certificates expire within ${t.cert_warn_days} days`);
+  if (older) parts.push(`${older} expired more than ${t.cert_warn_days} days ago`);
+  return { status, message: parts.join("; "),
+    metrics: { checked: certs.length, expiring: expiring.length, expired: expired.length, recently_expired: lapsed.length, expiring_certs: expiring.slice(0, 20).map(label) },
+    items: [...lapsed, ...expiring].map(label) };
 }
 
 function evaluateEventErrors(data, t) {
@@ -326,7 +335,7 @@ if (-not $quality) {
   if (-not $delayed) { $delayed = ((Get-ItemProperty $key -Name DelayedAutostart -ErrorAction SilentlyContinue).DelayedAutostart -eq 1) }
   @{ name = [string]$_.Name; display = [string]$_.DisplayName; state = [string]$_.State; delayed = $delayed; trigger = (Test-Path ($key + '\\TriggerInfo')); exit_code = [int]$_.ExitCode }
 }) }` },
-  { name: "certificates", description: "Certificates in LocalMachine\\My and CurrentUser\\My expiring within the warning window.", evaluate: evaluateCertificates,
+  { name: "certificates", description: "Certificates in LocalMachine\\My and CurrentUser\\My that expire within the warning window, or expired less than that long ago.", evaluate: evaluateCertificates,
     script: `@{ certs = @(foreach ($store in 'Cert:\\LocalMachine\\My', 'Cert:\\CurrentUser\\My') {
   Get-ChildItem $store -ErrorAction SilentlyContinue | Select-Object -First 200 | ForEach-Object { @{ store = $store.Substring(5); subject = [string]$_.Subject; thumbprint = [string]$_.Thumbprint; not_after = $_.NotAfter.ToUniversalTime().ToString('o'); has_key = [bool]$_.HasPrivateKey } }
 }) }` },
@@ -367,7 +376,7 @@ else { $ErrorActionPreference = 'Continue'; $text = (& repadmin.exe /replsummary
 const DRIFT_LABELS = {
   local_admins: ["member added", "member removed"],
   services: ["newly stopped", "running again (or no longer automatic)"],
-  certificates: ["newly within expiry window", "left the window (renewed, removed or expired)"],
+  certificates: ["newly within expiry window", "left the window (renewed, removed or long expired)"],
   firewall: ["profile changed to", "profile changed from"],
   event_errors: ["new critical event source", "critical event source gone"],
   uptime_reboot: ["new reboot reason", "reboot reason cleared"],
@@ -707,10 +716,12 @@ export function diffResults(reference, current) {
   for (const [name, now] of Object.entries(after)) {
     const was = before[name];
     const describe = (type, text) => changes.push({ check: name, type, from: was?.status ?? null, to: now.status, message: `${name}: ${text}` });
-    if (!was) {
+    // A check that was skipped last time says nothing about its state then:
+    // a problem it reports now is new, as for a check with no reference (#653).
+    if (!was || was.status === "skipped") {
       if (now.status === "warn" || now.status === "fail") describe("new_failure", `${now.status} (${now.message})`);
       else if (now.status === "error") describe("check_error", `could not run (${now.message})`);
-    } else if (was.status !== now.status && now.status !== "skipped" && was.status !== "skipped") {
+    } else if (was.status !== now.status && now.status !== "skipped") {
       if (now.status === "error") describe("check_error", `${was.status} → error (${now.message})`);
       else if (was.status === "error") describe(now.status === "ok" ? "recovered" : "new_failure", `error → ${now.status} (${now.message})`);
       else if (SEVERITY[now.status] > SEVERITY[was.status]) describe(was.status === "ok" ? "new_failure" : "worsened", `${was.status} → ${now.status} (${now.message})`);
