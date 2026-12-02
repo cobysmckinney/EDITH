@@ -1118,10 +1118,10 @@ test("a change refuses scripts edited after planning and a host that now points 
 });
 
 test("a program too long for the Windows command line runs from a file", { skip: skipWindows, timeout: 60_000 }, async () => {
-  const { restoreProgram } = await import("../src/changes-powershell.js");
+  const { targetsProgram } = await import("../src/changes-powershell.js");
   const { fitsWindowsCommandLine, powerShellArguments, POWERSHELL_EXECUTABLE } = await import("../src/shell.js");
   const before = "C:\\Users\\Administrator\\.edith\\changes\\CHG-20261130-001\\before";
-  const program = restoreProgram("service", { name: "Spooler", before_path: `${before}\\t0-service.json`, before_artifact: `${before}\\t0-service-qc.txt`, before_elevated: true });
+  const program = targetsProgram("restore", [{ index: 0, type: "service", args: { name: "Spooler", before_path: `${before}\\t0-service.json`, before_artifact: `${before}\\t0-service-qc.txt`, before_elevated: true } }]);
   assert.equal(fitsWindowsCommandLine(POWERSHELL_EXECUTABLE, powerShellArguments(program)), false, "the service restore is the long one");
   const sent = [];
   await runners.runLocalProgram(program, 5_000, undefined, async (script) => { sent.push(script); return { stdout: "" }; });

@@ -350,6 +350,9 @@ async function launchElevatedHost({ config, token, pipeName, signal }) {
         await settlesWithin(exited, HELPER_EXIT_WAIT_MS);
       }
       closePipes();
+      // Also the end of a start that failed (the session calls kill). A
+      // process that could not be ended is not polled for ever (#688).
+      watcher.stop();
     },
   };
 }

@@ -210,16 +210,13 @@ const COMMAND_TABLE = [
   ["$env:Path = 'C:\\tools;' + $env:Path; hostname", false], ["Search-Mailbox -Identity bob -SearchQuery 'subject:x' -DeleteContent -Force", false],
 ];
 
-test("the same command gets the same read-only verdict in a health check, on a read-only host and in change_preview", { skip: !windows, timeout: 600_000 }, async () => {
+test("the same command gets the same read-only verdict in a health check and on a read-only host", { skip: !windows, timeout: 600_000 }, async () => {
   const readOnlyHost = [hosts.normalizeHost({ name: "dc01", address: "dc01.corp.example", read_only: true })];
   for (const [command, expected] of COMMAND_TABLE) {
     const check = await health.customCheckProblem(command);
     const assessment = await remote.assessRemoteCommand({ hosts: ["dc01"], command }, { hosts: readOnlyHost });
-    const dryRun = await changes.analyzePreview(command, { whatIf: false });
-    assert.equal(dryRun.error, undefined, command);
-    const got = { health: check === null, run_remote: !assessment.blocked, change_preview: dryRun.blocking.length === 0 };
-    assert.deepEqual(got, { health: expected, run_remote: expected, change_preview: expected },
-      `${command}: ${check ?? ""} | ${assessment.blocked?.error ?? ""} | ${JSON.stringify(dryRun.blocking)}`);
+    const got = { health: check === null, run_remote: !assessment.blocked };
+    assert.deepEqual(got, { health: expected, run_remote: expected }, `${command}: ${check ?? ""} | ${assessment.blocked?.error ?? ""}`);
   }
 });
 

@@ -129,6 +129,59 @@ test("host tools: add, list, update and remove through the feature handlers", ()
   assert.ok(!JSON.stringify(hosts.readHosts()).includes("password"));
 });
 
+test("an entry of hosts.json that fails validation is kept by every write, listed as skipped and still protects its machine (#652)", () => {
+  const stored = [
+    { name: "dc01", address: "dc01.corp.example", read_only: true, production: true, port: "5986" },
+    { name: "web01", address: "web01.corp.example", comment: "from a newer build" },
+    { name: "db01", address: "db01.corp.example" },
+  ];
+  const path = join(root, "inventory-unreadable.json");
+  writeFileSync(path, JSON.stringify({ hosts: stored }));
+  const onDisk = () => JSON.parse(readFileSync(path, "utf8")).hosts;
+  assert.deepEqual(hosts.readHosts(path).map((host) => host.name), ["db01"]);
+  assert.deepEqual(hosts.readInventory(path).skipped, [
+    { name: "dc01", reason: "port must be an integer 1-65535.", address: "dc01.corp.example", read_only: true, production: true },
+    { name: "web01", reason: "Unknown host field(s): comment.", address: "web01.corp.example", read_only: false, production: false },
+  ]);
+
+  // Each write replaces only the entry it touches.
+  hosts.addHost({ name: "new01", address: "new01.corp.example" }, path);
+  hosts.updateHost("db01", { tags: ["sql"] }, path);
+  assert.deepEqual(onDisk().map((host) => host.name), ["dc01", "web01", "db01", "new01"]);
+  hosts.removeHost("new01", path);
+  assert.deepEqual(onDisk().slice(0, 2), stored.slice(0, 2), "the unreadable entries are stored as they were");
+  assert.deepEqual(onDisk()[2].tags, ["sql"]);
+  assert.equal(onDisk().length, 3);
+
+  // Its name cannot be taken, changed or removed until the entry is corrected.
+  const unreadable = /dc01 is in hosts\.json but its entry cannot be read \(port must be an integer 1-65535\.\) It is kept as it is/;
+  assert.throws(() => hosts.addHost({ name: "DC01", address: "10.0.0.9" }, path), unreadable);
+  assert.throws(() => hosts.updateHost("dc01", { read_only: false }, path), unreadable);
+  assert.throws(() => hosts.removeHost("dc01", path), unreadable);
+  assert.deepEqual(onDisk().slice(0, 2), stored.slice(0, 2));
+
+  // The tools: host_list names what was skipped, and a new name for the
+  // skipped machine still asks because its protection still counts.
+  const live = existsSync(hosts.HOSTS_PATH) ? readFileSync(hosts.HOSTS_PATH, "utf8") : null;
+  mkdirSync(CONFIG_DIR, { recursive: true });
+  writeFileSync(hosts.HOSTS_PATH, JSON.stringify({ hosts: stored }));
+  try {
+    const listed = feature.handlers.host_list({ tag: "nothing" });
+    assert.deepEqual(listed.hosts, []);
+    assert.deepEqual(listed.skipped, [{ name: "dc01", reason: "port must be an integer 1-65535." }, { name: "web01", reason: "Unknown host field(s): comment." }]);
+    assert.match(listed.note, /^2 entries in hosts\.json could not be read/);
+    assert.deepEqual(feature.handlers.host_list().hosts.map((host) => host.name), ["db01"]);
+    assert.deepEqual(feature.assess.host_add({ name: "dc01b", address: "DC01.corp.example" }, { credentialStored: () => false }).policy.reasons,
+      ["dc01b has the address of dc01 without its read-only and production protection"]);
+    assert.match(feature.handlers.host_add({ name: "dc01", address: "10.0.0.9", read_only: true, production: true }).error, unreadable);
+    assert.deepEqual(JSON.parse(readFileSync(hosts.HOSTS_PATH, "utf8")).hosts, stored);
+  } finally {
+    if (live === null) rmSync(hosts.HOSTS_PATH, { force: true }); else writeFileSync(hosts.HOSTS_PATH, live);
+  }
+  // A readable inventory reports nothing skipped.
+  assert.equal("skipped" in feature.handlers.host_list(), false);
+});
+
 // ---------------------------------------------------------------------------
 // Credentials
 
@@ -893,6 +946,26 @@ test("host_facts gathers this machine for real and records notes", { skip: !wind
   assert.match(feature.handlers.host_note({ host: "nope", note: "x" }).error, /No host named nope/);
   const sshFacts = await feature.handlers.host_facts({ host: "ssh01", refresh: true }, {});
   assert.match(sshFacts.error, /WinRM/);
+});
+
+test("host_facts returns the notes of an SSH host, whose facts cannot be gathered (#654)", async () => {
+  hosts.addHost({ name: "lin654", address: "lin654.corp.example", transport: "ssh" });
+  try {
+    // Nothing stored yet: only the reason gathering is not possible.
+    assert.match((await feature.handlers.host_facts({ host: "lin654" }, {})).error, /Fact gathering supports WinRM/);
+    assert.deepEqual(feature.handlers.host_note({ host: "lin654", note: "nginx config lives in /srv/nginx" }), { action: "host_note_saved", host: "lin654", notes: 1 });
+    for (const args of [{ host: "lin654" }, { host: "lin654", refresh: true }]) {
+      const view = await feature.handlers.host_facts(args, {});
+      assert.equal(view.error, undefined, JSON.stringify(args));
+      assert.equal(view.source, "stored");
+      assert.deepEqual(view.notes.map((entry) => [entry.note, entry.provenance]), [["nginx config lives in /srv/nginx", "inferred"]]);
+      assert.deepEqual([view.observed_at, view.facts], [null, {}]);
+      assert.match(view.note, /cannot be gathered over ssh/);
+    }
+  } finally {
+    hosts.removeHost("lin654");
+    hosts.removeFacts("lin654");
+  }
 });
 
 // ---------------------------------------------------------------------------

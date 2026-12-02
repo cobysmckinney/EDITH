@@ -516,7 +516,7 @@ export async function runRemote(args = {}, { signal, state, winrm, ssh = runSsh,
     targets = resolveTargets(args.hosts, hosts ?? readHosts());
     command = validateShellCommand(args.command);
     timeoutMs = normalizeRemoteTimeout(args.timeout_ms);
-    parallel = normalizeParallel(args.parallel ?? args.throttle);
+    parallel = normalizeParallel(args.parallel);
   } catch (error) { return { error: error.message, not_executed: true }; }
   if (signal?.aborted) return { error: "Cancelled before execution; nothing ran.", not_executed: true };
   const started = Date.now();
