@@ -483,3 +483,31 @@ test("legacy untargeted unknown records without a digest still block by name", (
   const snapshot = { version: 1, taskId: "legacy", actions: [{ id: "legacy:1", name: "run_shell", target: null, state: "outcome_unknown", expectedRevision: null, observedAt: new Date().toISOString() }], observations: [] };
   assert.equal(createTaskEvidence("legacy", snapshot).unknownFor("run_shell", { command: "anything" })?.id, "legacy:1");
 });
+
+// 6. The live record holds only what the saved record accepts (#644).
+test("a path too long to store names no target, so the record stays saveable (#644)", () => {
+  const evidence = createTaskEvidence("task-long-path", null, "edit a file");
+  const path = "a".repeat(5000);
+  const action = evidence.begin("edit_file", { path });
+  assert.equal(action.target, null);
+  assert(validTaskEvidence(evidence.snapshot()), "valid while the call runs");
+  evidence.record("edit_file", { path }, { error: "ENAMETOOLONG" }, "mutating", action.id);
+  evidence.record("read_file", { path }, { revision: revisionA }, "read-only");
+  const saved = validTaskEvidence(evidence.snapshot());
+  assert(saved, "valid once the call is recorded");
+  assert.deepEqual(saved.actions.map((item) => [item.target, item.state]), [[null, "failed"]]);
+  // A path within the limit is a target as before.
+  assert.equal(evidence.begin("edit_file", { path: "/tmp/A" }).target, fileTarget("/tmp/A"));
+});
+
+test("an objective over the saved limit is cut, and a blank one is left out (#644)", () => {
+  const long = createTaskEvidence("task-long-objective", null, `/learn ${"x".repeat(50000)}`);
+  assert.equal(long.objective.length, 50000);
+  assert.equal(validTaskEvidence(long.snapshot()).objective, long.objective);
+  for (const blank of ["", "   "]) {
+    const evidence = createTaskEvidence("task-blank-objective", null, blank);
+    assert.equal(evidence.objective, undefined);
+    assert(validTaskEvidence(evidence.snapshot()));
+  }
+  assert.equal(createTaskEvidence("task-objective", null, "Tidy the folder").objective, "Tidy the folder");
+});

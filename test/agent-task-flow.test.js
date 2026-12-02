@@ -3,7 +3,7 @@
 // a plain message (#222), and the request's time budget (#224).
 import test, { after, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -532,4 +532,33 @@ test("a config that cannot be read when a request starts fails that request and 
   assert.equal(rounds, 1);
   assert(!ui.events.some((event) => event[0] === "message" && event[1] === "Busy"));
   assert.equal(endRuns(ui).at(-1), "Finished");
+});
+
+// ------------------------------------------- a record that stays saveable --
+
+test("a call with an over-long path does not make the rest of the task unsaveable (#644)", async () => {
+  config("RECOVERY_ENABLED=1\nCONFIRM_TOOLS=0\n");
+  const ui = mockUi();
+  const replies = [call("edit_file", { path: "a".repeat(5000), old_str: "", new_str: "text" }), call("make_directory", { path: "made-644" }), final(),
+    call("make_directory", { path: "made-644-next" }), final()];
+  const { agent } = await agentWith(async () => replies.shift(), { ui });
+  await agent.submit("Write the file and make the folder");
+  assert.equal(toolResult(agent).not_executed, undefined, JSON.stringify(toolResult(agent)));
+  assert.equal(existsSync(join(workspace, "made-644")), true);
+  await agent.submit("One more folder");
+  assert.equal(existsSync(join(workspace, "made-644-next")), true);
+  assert(!ui.events.some((event) => event[0] === "message" && /RECOVERY ERROR/i.test(String(event[1]))), "no checkpoint failed");
+  assert(!JSON.stringify(agent.conversation).includes("pre-dispatch recovery checkpoint failed"));
+  agent.quit();
+});
+
+test("/author-skill with a very long description still lets the task change things (#644)", async () => {
+  config("RECOVERY_ENABLED=1\nCONFIRM_TOOLS=0\nMAX_CONTEXT_CHARS=400000\n");
+  const ui = mockUi();
+  const replies = [call("make_directory", { path: "made-644-skill" }), final()];
+  const { agent } = await agentWith(async () => replies.shift(), { ui });
+  await agent.submit(`/author-skill weekly-report ${"d".repeat(49400)}`);
+  assert.equal(existsSync(join(workspace, "made-644-skill")), true, JSON.stringify(toolResult(agent)));
+  assert.equal(agent.sessionSnapshot().taskEvidence.objective.length, 50000);
+  agent.quit();
 });

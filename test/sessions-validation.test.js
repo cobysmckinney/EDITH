@@ -134,6 +134,15 @@ test("task workspace refuses mismatched task and forged method receipt; legacy u
   assert.deepEqual(legacy.activeSkills, []);
 });
 
+test("a task record that cannot be saved is refused as that, not as a workspace fault (#644)", () => {
+  const unsaveable = { version: 1, taskId: 'task-1', observations: [], actions: [{ id: 'task-1:1', name: 'edit_file',
+    target: `/${'a'.repeat(5000)}`, state: 'failed', expectedRevision: null, observedAt: new Date().toISOString() }] };
+  assert.throws(() => sessions.serializeSession({ ...state(), taskEvidence: unsaveable,
+    taskWorkspace: { taskId: 'task-1', plan: [], methods: [] } }), /Invalid task evidence metadata/);
+  // Without a workspace bound to it, a malformed record is still left out.
+  assert.equal(sessions.serializeSession({ ...state(), taskEvidence: unsaveable }).taskEvidence, null);
+});
+
 test("task evidence round-trips without promoting legacy sessions to verified", () => {
   const evidence = { version: 1, taskId: 'task-1', actions: [{ id: 'task-1:1', name: 'edit_file', target: '/fixture/A', state: 'submitted', expectedRevision: 'a'.repeat(64), observedAt: new Date().toISOString() }], observations: [] };
   const saved = sessions.saveSession({ ...state(), taskEvidence: evidence });

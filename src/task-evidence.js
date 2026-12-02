@@ -56,7 +56,18 @@ function validArtifact(artifact, action) {
 }
 const copyArtifact = artifact => ({ version: 1, sourceActionId: artifact.sourceActionId, kind: artifact.kind,
   uri: artifact.uri, revision: artifact.revision, observedAt: artifact.observedAt, privacy: 'private' });
-const fileTarget = value => typeof value === 'string' && value.length ? canonicalPath(resolveAbsPath(value)) : null;
+// The limits of a saved record (validTaskEvidence). The live record never
+// holds more: a path too long to store names no target, and the objective is
+// cut where the record is created. A record that cannot be saved fails every
+// checkpoint, which refuses every later change in the task.
+const MAX_TARGET_CHARS = 4096;
+const MAX_OBJECTIVE_CHARS = 50000;
+function fileTarget(value) {
+  if (typeof value !== 'string' || !value.length) return null;
+  const target = canonicalPath(resolveAbsPath(value));
+  return target.length <= MAX_TARGET_CHARS ? target : null;
+}
+const storedObjective = value => typeof value === 'string' && value.trim() ? value.slice(0, MAX_OBJECTIVE_CHARS) : undefined;
 const ACTION_STATES = new Set(['not_executed', 'failed', 'outcome_unknown', 'submitted', 'verified']);
 export class TaskEvidenceCapacityError extends Error {}
 
@@ -175,7 +186,7 @@ export function validTaskEvidence(value) {
   for (const action of value.actions) {
     if (!action || typeof action.id !== 'string' || !action.id.startsWith(`${value.taskId}:`) ||
         typeof action.name !== 'string' || !/^[a-zA-Z0-9_]{1,64}$/.test(action.name) ||
-        !ACTION_STATES.has(action.state) || (action.target !== null && (typeof action.target !== 'string' || action.target.length > 4096)) ||
+        !ACTION_STATES.has(action.state) || (action.target !== null && (typeof action.target !== 'string' || action.target.length > MAX_TARGET_CHARS)) ||
         (action.expectedRevision !== null && !revision(action.expectedRevision)) || typeof action.observedAt !== 'string' ||
         (action.expectedPredicateHash !== undefined && (!revision(action.expectedPredicateHash) || action.name !== 'computer' ||
           !action.target?.startsWith('window:') || typeof action.operation !== 'string' || action.operation.length > 64)) ||
@@ -202,7 +213,7 @@ export function validTaskEvidence(value) {
     : !FILE_MUTATIONS.has(action.name) || !action.expectedRevision || !action.verification ||
       action.verification.predicate !== 'revision_equal' || action.verification.observation?.target !== action.target ||
       action.verification.observation?.revision !== action.expectedRevision))) return null;
-  const observations = value.observations.filter(item => item && (item.target === null || typeof item.target === 'string' && item.target.length <= 4096) &&
+  const observations = value.observations.filter(item => item && (item.target === null || typeof item.target === 'string' && item.target.length <= MAX_TARGET_CHARS) &&
     (item.revision === null || revision(item.revision)) && typeof item.observedAt === 'string' &&
     (item.kind === undefined || (item.kind === 'computer_state' && item.revision === null &&
       (item.actionId === null || typeof item.actionId === 'string' && actions.some(action =>
@@ -228,7 +239,7 @@ export function validTaskEvidence(value) {
     !item.id.startsWith(`${value.taskId}:`) || Number(item.id.slice(value.taskId.length + 1)) > nextSerial ||
     !['revision_equal', 'cua_verify_state'].includes(item.predicate) ||
     typeof item.name !== 'string' || !/^[a-zA-Z0-9_]{1,64}$/.test(item.name) ||
-    (item.target !== null && (typeof item.target !== 'string' || item.target.length > 4096)) ||
+    (item.target !== null && (typeof item.target !== 'string' || item.target.length > MAX_TARGET_CHARS)) ||
     typeof item.verifiedAt !== 'string' ||
     (item.predicate === 'revision_equal' ? !FILE_MUTATIONS.has(item.name) || !revision(item.expectedRevision)
       : item.name !== 'computer' || !item.target?.startsWith('window:') || !revision(item.expectedPredicateHash)) ||
@@ -243,7 +254,7 @@ export function validTaskEvidence(value) {
       new Set(actions.map(action => action.id)).size !== actions.length) return null;
   const objective = value.objective;
   const excludedActionIds = value.excludedActionIds ?? [];
-  if (objective !== undefined && (typeof objective !== 'string' || !objective.trim() || objective.length > 50000) ||
+  if (objective !== undefined && (typeof objective !== 'string' || !objective.trim() || objective.length > MAX_OBJECTIVE_CHARS) ||
       !Array.isArray(excludedActionIds) || excludedActionIds.length > 100 ||
       new Set(excludedActionIds).size !== excludedActionIds.length ||
       excludedActionIds.some(id => typeof id !== 'string' || !actions.some(action => action.id === id))) return null;
@@ -288,7 +299,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
   let verifiedCount = own?.verifiedCount ?? 0;
   let droppedUnresolved = own?.droppedUnresolved ?? 0;
   const archived = own?.archived ?? [];
-  const taskObjective = own?.objective ?? objective;
+  const taskObjective = own?.objective ?? storedObjective(objective);
   const excludedActionIds = own?.excludedActionIds ?? [];
   const isRoot = family === null;
   family ??= { children: [], live: new Set(), nextChild: own?.nextChild ?? 0 };
