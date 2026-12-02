@@ -110,7 +110,8 @@ test("reads: GET and the POST requests that only compute an answer", () => {
   }
   // The same action names elsewhere are not on the list.
   assert.equal(effect("POST", "/users/x/calendar/getSchedule", {}), "outward");
-  assert.equal(effect("POST", "/me/drive/root:/search/query", {}), "write");
+  // A file called "query" in a folder called "search" is not the search either, and a POST to a file is no known write (#636).
+  assert.equal(effect("POST", "/me/drive/root:/search/query", {}), "outward");
 });
 
 test("routine writes to the user's own data follow the chat's approval mode", () => {
@@ -200,6 +201,70 @@ test("$batch takes the strongest effect of its requests", () => {
   assert.throws(() => batch({ id: "1", method: "POST", url: "/$batch", body: { requests: [] } }), /top-level/);
   assert.throws(() => batch({ id: "1", method: "GET", url: "https://graph.microsoft.com/v1.0/me" }), /relative paths/);
   assert.throws(() => policy.classifyGraphRequest({ method: "POST", path: "/$batch", body: "x" }), /1 to 20/);
+});
+
+test("a $batch is judged on exactly the names Graph is sent: other spellings and unread properties are refused (#635)", async () => {
+  const batchArgs = (body) => ({ method: "POST", path: "/$batch", body });
+  const classify = (body) => policy.classifyGraphRequest(batchArgs(body));
+  const read = { id: "1", method: "GET", url: "/me" };
+  const send = { id: "1", method: "POST", url: "/me/sendMail", body: { message: {} } };
+  const refused = [
+    // The examples of the issue: Graph reads "Method" and "Requests" as "method" and "requests".
+    [{ requests: [{ id: "1", Method: "DELETE", url: "/me/messages/A" }] }, /cannot carry "Method"/],
+    [{ requests: [read], Requests: [send] }, /only "requests"[\s\S]*"Requests"/],
+    [{ requests: [read], REQUESTS: [send] }, /only "requests"/],
+    [{ requests: [read], extra: true }, /only "requests"/],
+    [{ Requests: [send] }, /1 to 20/],
+    // A second spelling beside the one that was judged.
+    [{ requests: [{ ...read, Method: "DELETE" }] }, /cannot carry "Method"/],
+    [{ requests: [{ ...read, Url: "/me/sendMail" }] }, /cannot carry "Url"/],
+    [{ requests: [{ ...read, URL: "/me/sendMail" }] }, /cannot carry "URL"/],
+    [{ requests: [{ ...read, method: "POST", url: "/search/query", Body: { message: {} } }] }, /cannot carry "Body"/],
+    [{ requests: [{ ...read, Headers: {} }] }, /cannot carry "Headers"/],
+    [{ requests: [{ ...read, dependson: ["0"] }] }, /cannot carry "dependson"/],
+    [{ requests: [{ ...read, somethingNew: 1 }] }, /cannot carry "somethingNew"/],
+    // Nothing is assumed about a nested request: no method is not a GET.
+    [{ requests: [{ id: "1", url: "/me/messages/A" }] }, /needs "method"/],
+    [{ requests: [{ id: "1", method: null, url: "/me" }] }, /needs "method"/],
+    [{ requests: [{ id: "1", method: ["GET"], url: "/me" }] }, /needs "method"/],
+    [{ requests: [{ id: "1", method: " GET", url: "/me" }] }, /needs "method"/],
+    [{ requests: [{ id: "1", method: "TRACE", url: "/me" }] }, /needs "method"/],
+    [{ requests: [{ id: "1", method: "GET" }] }, /needs "url"/],
+    [{ requests: [{ id: "1", method: "GET", url: ["/me"] }] }, /needs "url"/],
+    [{ requests: [[read]] }, /must be an object/],
+    [{ requests: [null] }, /must be an object/],
+    [[{ requests: [read] }], /1 to 20/],
+    // A nested request sends only the headers a top-level request may.
+    [{ requests: [{ ...read, method: "POST", url: "/search/query", headers: { "X-HTTP-Method": "DELETE" } }] }, /Header "X-HTTP-Method" is not supported/],
+    [{ requests: [{ ...read, headers: { Authorization: "Bearer x" } }] }, /Header "Authorization" is not supported/],
+    [{ requests: [{ ...read, headers: { Prefer: ["a"] } }] }, /needs a text value/],
+    [{ requests: [{ ...read, headers: "Prefer: x" }] }, /headers of a \$batch request must be an object/],
+  ];
+  const feature = createGraphFeature({ connection: createGraphConnection({ session: { status: () => ({}) }, notify: async () => ({ ok: true }) }) });
+  let network = 0;
+  const session = { accessToken: async () => { network++; throw new Error("the request must be refused before a token is asked for"); } };
+  for (const [body, reason] of refused) {
+    const label = JSON.stringify(body);
+    assert.throws(() => classify(body), reason, label);
+    // Refused for a person and for an unattended run alike; never "read", never sent, never described.
+    for (const headless of [false, true]) {
+      const assessment = feature.assess.graph_request(batchArgs(body), { headless });
+      assert.match(assessment.blocked.error, reason, label);
+      assert.equal(assessment.blocked.not_executed, true, label);
+    }
+    assert.equal(isReadOnlyTool("graph_request", TOOL_DEFINITIONS, batchArgs(body)), false, label);
+    await assert.rejects(graphApprovalDetail(batchArgs(body)), reason, label);
+    const result = await sendGraphRequest(batchArgs(body), { session, fetch: async () => { network++; } });
+    assert.match(result.error, reason, label);
+    assert.equal(result.not_executed, true, label);
+  }
+  assert.equal(network, 0);
+  // The exact names still work, with every property Graph documents for a batch request.
+  assert.equal(classify({ requests: [{ id: "1", method: "DELETE", url: "/me/messages/A" }] }).effect, "outward");
+  assert.equal(classify({ requests: [{ ...read, headers: { ConsistencyLevel: "eventual", prefer: "outlook.body-content-type=\"text\"" } },
+    { id: "2", method: "get", url: "/me/messages", dependsOn: ["1"], atomicityGroup: "g1" }] }).effect, "read");
+  assert.equal(classify({ requests: [{ id: "1", method: "PATCH", url: "/me/messages/A", headers: { "Content-Type": "application/json" }, body: { isRead: true } }] }).effect, "write");
+  assert.equal(policy.batchRequests({ requests: [read, send] }).length, 2);
 });
 
 test("sharing a calendar always asks, however the permission collection is reached", () => {
@@ -399,6 +464,65 @@ test("unrecognised writes under a routine area are not routine: copies, string b
   assert.equal(effect("POST", "/me/messages/AAMk=/microsoft.graph.createReply", {}), "write");
   assert.equal(effect("PATCH", "/me/messages/AAMk=/extensions/Com.Contoso.Referral", {}), "write");
   assert.equal(effect("POST", "/me/messages('AAMk.x=')/createForward", {}), "write", "a dot inside a key is not a cast");
+});
+
+test("below a routine area only known shapes are routine: an unrecognised action or address always asks (#636)", () => {
+  const unrecognised = /does not recognise as a routine change/;
+  const asks = (method, path, body = {}, reason = unrecognised) => {
+    const verdict = policy.classifyGraphRequest({ method, path, body });
+    assert.equal(verdict.effect, "outward", `${method} ${path}`);
+    assert.match(verdict.reasons.join("; "), reason, `${method} ${path}`);
+  };
+  // The examples of the issue.
+  for (const path of ["/me/messages/A/someNewAction", "/me/drive/items/A/someNewAction", "/me/contacts/C/someNewAction", "/me/todo/lists/L/tasks/T/someNewAction",
+    "/me/messages/A/send%20", "/me/messages/A/send."]) asks("POST", path);
+  asks("POST", "/me/events/E/someNewAction", {}, /existing event/);
+  asks("POST", "/me/somethingNew", {}, /does not treat as routine/);
+  // An action bound to a collection sits where an item's id would: a POST there is only routine by name.
+  for (const path of ["/me/messages/someNewAction", "/me/mailFolders/someNewAction", "/me/contacts/someNewAction", "/me/contactFolders/someNewAction",
+    "/me/todo/lists/someNewAction", "/me/todo/lists/L/tasks/someNewAction", "/me/drive/items/someNewAction", "/me/onenote/pages/someNewAction",
+    "/me/outlook/masterCategories/someNewAction", "/me/messages/A/attachments/someNewAction", "/beta/me/messages/A/microsoft.graph.someNewAction"]) asks("POST", path);
+  // Other verbs, deeper addresses and names with JavaScript meanings are not routine either.
+  for (const [method, path] of [
+    ["PUT", "/me/messages/A"], ["PATCH", "/me/messages"], ["PATCH", "/me/messages/A/createReply"], ["POST", "/me/messages/A/createReply/x"],
+    ["POST", "/me/messages/A/move/x"], ["PATCH", "/me/messages/A/singleValueExtendedProperties/P"], ["POST", "/me/messages/A/constructor"],
+    ["POST", "/me/messages/A/__proto__"], ["PATCH", "/me/messages/A/toString/x"], ["PATCH", "/me/todo"], ["PATCH", "/me/drive"], ["POST", "/me/drive/someNewAction"],
+    ["POST", "/me/drive/items/A/assignSensitivityLabel"], ["POST", "/me/drive/items/A/discardCheckout"], ["POST", "/me/drive/items/A/versions/V/restoreVersion"],
+    ["POST", "/me/drive/items/A/workbook/createSession"], ["PATCH", "/me/drive/items/A/listItem/fields"], ["POST", "/me/drive/root:/Reports/q3.xlsx:/someNewAction"],
+    ["POST", "/me/onenote/notebooks/N/someNewAction"], ["POST", "/me/outlook/masterCategories/C/someNewAction"], ["PATCH", "/me/outlook"],
+    ["PATCH", "/me/contacts/C/photo"], ["POST", "/me/contacts/C/photo/$value/x"],
+  ]) asks(method, path);
+  // The same holds below an event and for calendars themselves.
+  for (const [method, path] of [["POST", "/me/events/E/attachments/someNewAction"], ["POST", "/me/events/E/snoozeReminder/x"], ["PATCH", "/me/events/E/snoozeReminder"],
+    ["POST", "/me/events/E/extensions/X/someNewAction"]]) asks(method, path, {}, /existing event/);
+  for (const [method, path] of [["POST", "/me/calendars/someNewAction"], ["POST", "/me/calendar"], ["POST", "/me/calendarGroups/G"], ["POST", "/me/calendarGroups/G/calendars/C"],
+    ["PATCH", "/me/calendars"], ["PUT", "/me/calendars/C"], ["POST", "/me/calendars/C/someNewAction"]]) asks(method, path, {}, /part of your calendar/);
+  // What stays routine: the collection, an item, the named parts and the named actions.
+  const routine = [
+    ["POST", "/me/messages/A/attachments/createUploadSession"], ["POST", "/me/messages/A/extensions"], ["PATCH", "/me/messages/A/extensions/Com.Contoso.Referral"],
+    ["POST", "/me/mailFolders/inbox/childFolders"], ["PATCH", "/me/mailFolders/F1/childFolders/F2"], ["POST", "/me/mailFolders/F1/childFolders/F2/messages"],
+    ["PATCH", "/me/mailFolders('inbox')/messages('AAMk=')"], ["POST", "/me/mailFolders/F1/move", { destinationId: "archive" }], ["POST", "/me/mailFolders/F1/childFolders/F2/messages/A/createForward"],
+    ["PATCH", "/me/contacts/C"], ["PUT", "/me/contacts/C/photo/$value"], ["POST", "/me/contactFolders"], ["POST", "/me/contactFolders/F/contacts"], ["POST", "/me/contactFolders/F/childFolders"],
+    ["POST", "/me/todo/lists"], ["PATCH", "/me/todo/lists/L"], ["POST", "/me/todo/lists/L/tasks/T/checklistItems"], ["PATCH", "/me/todo/lists/L/tasks/T/checklistItems/I"],
+    ["POST", "/me/todo/lists/L/tasks/T/linkedResources"], ["POST", "/me/todo/lists/L/tasks/T/attachments/createUploadSession"],
+    ["POST", "/me/drive/root/children"], ["POST", "/me/drive/items/A/children"], ["PUT", "/me/drive/items/A/content"], ["PUT", "/me/drive/items/A:/sub/new.txt:/content"],
+    ["POST", "/me/drive/root:/Reports/big.zip:/createUploadSession"], ["POST", "/me/drive/root:/Reports:/children"], ["PATCH", "/me/drive/root:/Reports/q3.xlsx", { name: "q4.xlsx" }],
+    ["PUT", "/me/drive/special/approot:/settings.json:/content"], ["POST", "/me/drive/items/A/checkout"], ["POST", "/me/drive/items/A/checkin"],
+    ["POST", "/me/drive/items/A/follow"], ["POST", "/me/drive/items/A/restore"], ["PUT", "/me/drive/items/A/children/C/content"],
+    ["POST", "/me/onenote/pages"], ["POST", "/me/onenote/sections/S/pages"], ["PATCH", "/me/onenote/pages/P/content"], ["POST", "/me/onenote/notebooks"],
+    ["POST", "/me/onenote/notebooks/N/sections"], ["POST", "/me/onenote/notebooks/N/sectionGroups"], ["POST", "/me/onenote/sectionGroups/G/sectionGroups/H/sections"],
+    ["POST", "/me/onenote/pages/P/copyToSection", { id: "S" }], ["POST", "/me/onenote/notebooks/getNotebookFromWebUrl"],
+    ["POST", "/me/outlook/masterCategories"], ["PATCH", "/me/outlook/masterCategories/C"],
+    ["POST", "/me/events/E/attachments"], ["POST", "/me/events/E/attachments/createUploadSession"], ["POST", "/me/events/E/extensions"], ["PATCH", "/me/events/E/extensions/X"],
+    ["POST", "/me/calendar/events/E/dismissReminder"], ["POST", "/me/calendars"], ["PATCH", "/me/calendars/C"], ["PATCH", "/me/calendar"], ["POST", "/me/calendarGroups"],
+    ["PATCH", "/me/calendarGroups/G"], ["POST", "/me/calendarGroups/G/calendars"], ["PATCH", "/me/calendarGroups/G/calendars/C"],
+  ];
+  for (const [method, path, body = {}] of routine) assert.equal(effect(method, path, body), "write", `${method} ${path}`);
+  // An unattended run is refused the unrecognised action and told why.
+  const feature = createGraphFeature({ connection: createGraphConnection({ session: { status: () => ({}) }, notify: async () => ({ ok: true }) }) });
+  const args = { method: "POST", path: "/me/messages/A/someNewAction", body: {} };
+  assert.deepEqual(feature.assess.graph_request(args), { policy: { reasons: ["uses an action or address that Wingman does not recognise as a routine change to your own data"] } });
+  assert.match(feature.assess.graph_request(args, { headless: true }).blocked.error, /does not recognise as a routine change[\s\S]*no one to approve it/);
 });
 
 test("invalid methods and paths are refused before anything is sent", () => {

@@ -89,9 +89,18 @@ function location(item) {
   return rest;
 }
 
+const SOFT_HYPHEN = "\u00ad";
+
+// Whether text may hold the query's probe. Folding drops soft hyphens, so
+// they are dropped here too: "instal(soft hyphen)lation" holds "installation".
+function mayHold(text, probe) {
+  const lowered = text.toLowerCase();
+  return (lowered.includes(SOFT_HYPHEN) ? lowered.replaceAll(SOFT_HYPHEN, "") : lowered).includes(probe);
+}
+
 // Original-text bounds of every occurrence of query in text.
 function occurrences(text, query) {
-  if (query.probe && !text.toLowerCase().includes(query.probe)) return [];
+  if (query.probe && !mayHold(text, query.probe)) return [];
   const { text: folded, map } = foldText(text);
   const found = [];
   for (let at = folded.indexOf(query.folded); at >= 0; at = folded.indexOf(query.folded, at + query.folded.length)) {

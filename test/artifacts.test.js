@@ -31,7 +31,7 @@ const { renderWorkbookHtml, renderPresentationHtml, renderMessageHtml, chartSvg,
 const { checkCreateRequest, checkShowRequest, describeCreateRequest, externalReferences, fileNameFor, resolveTarget, ArtifactRefusal } = await import("../src/artifacts/create.js");
 const store = await import("../src/artifacts/store.js");
 const { artifactKindOf, CREATABLE_TYPES, ARTIFACT_TYPES, opensInOwnApp } = await import("../src/artifacts/kinds.js");
-const { pdfPageOptions, pdfPageCount, setArtifactHost, artifactHost } = await import("../src/artifacts/host.js");
+const { pdfPageOptions, pdfPageCount, setArtifactHost } = await import("../src/artifacts/host.js");
 const { printPdfWithRuntime } = await import("../src/artifacts/pdf-runtime.js");
 const { default: feature, createArtifactTool, showArtifactTool } = await import("../src/features/artifacts.js");
 const { default: documents } = await import("../src/features/documents.js");
@@ -115,6 +115,29 @@ test("a long or repetitive number format costs little and still reads as before 
   assert.equal(formatNumber(46352.75, "[h]:mm:ss"), "1112466:00:00");
   assert.equal(formatNumber(46352.75, "mm:ss"), "00:00", "\"m\" before seconds is minutes");
   assert.equal(formatNumber(46352, "mm/dd"), "11/26");
+});
+
+test("elapsed-time formats show minutes, not the month, and count whole hours, minutes or seconds (#657)", () => {
+  const eightThirty = 8.5 / 24;
+  const cases = [[eightThirty, "[h]:mm", "8:30"], [eightThirty, "[hh]:mm", "08:30"], [1.5, "[h]:mm", "36:00"], [1.5, "[hh]:mm", "36:00"],
+    [1.5, "[h]:mm:ss", "36:00:00"], [1.5, "[Red][h]:mm", "36:00"], [1.5, "[h] \"h\" mm \"min\"", "36 h 00 min"],
+    [61 / 1440, "[mm]:ss", "61:00"], [61.5 / 1440, "[m]:ss", "61:30"], [1.5, "[m]", "2160"], [5 / 86_400, "[ss]", "05"], [1.5, "[s]", "129600"],
+    // A value a hair under 36 hours is 36:00, as its minutes already said.
+    [1.5 - 1e-10, "[h]:mm", "36:00"],
+    // Outside an elapsed format "m" is read as before.
+    [eightThirty, "h:mm", "8:30"], [46352, "mm/dd", "11/26"], [46352, "[$-409]mmmm d", "November 26"], [46352.75, "[h]:mm:ss", "1112466:00:00"]];
+  for (const [value, code, shown] of cases) assert.equal(formatNumber(value, code), shown, `${value} as ${code}`);
+});
+
+test("a zero in an Accounting format is its dash, without a digit after it (#657)", () => {
+  const accounting = "_(\"$\"* #,##0.00_);_(\"$\"* \\(#,##0.00\\);_(\"$\"* \"-\"??_);_(@_)";
+  const comma = "_(* #,##0.00_);_(* \\(#,##0.00\\);_(* \"-\"??_);_(@_)";
+  const euro = "_-* #,##0.00\\ \"€\"_-;\\-* #,##0.00\\ \"€\"_-;_-* \"-\"??\\ \"€\"_-;_-@_-";
+  const cases = [[0, accounting, "$-"], [0, comma, "-"], [0, euro, "- €"], [1234.5, accounting, "$1,234.50"], [-1234.5, accounting, "$(1,234.50)"],
+    [1234.5, euro, "1,234.50 €"], [0, "#,##0.00;-#,##0.00;\"-\"", "-"], [0, "\"n/a\"#", "n/a"], [5, "\"-\"??", "-5"],
+    // With nothing else to show, a zero stays a 0: the preview reads an empty text as a cell without a value.
+    [0, "#", "0"], [0, "??", "0"], [0, "#,###", "0"], [0.4, "#", "0"], [0, "#,##0", "0"], [0, "#.##", "0"], [0, "#.00", ".00"], [0, "0.0#", "0.0"]];
+  for (const [value, code, shown] of cases) assert.equal(formatNumber(value, code), shown, `${value} as ${code}`);
 });
 
 // --- The presentation writer ---------------------------------------------------------------
@@ -259,10 +282,17 @@ test("a workbook preview shows each cell as Excel would, and never as markup", a
   assert.match(renderWorkbookHtml(written), /This sheet is empty\./);
 });
 
+test("a workbook preview shows text stored with _xHHHH_ escapes as Excel does (#658)", async () => {
+  const book = parseWorkbook(await styledWorkbook({ text: "one_x000D_\ntwo _x0041_ _x005F_x0041_ _x0007_" }));
+  assert.equal(book.sheets[0].rows[1].cells[0].text, "one\r\ntwo A _x0041_ _x0007_", "a shared string");
+  const written = parseWorkbook(buildXlsx(normalizeSheets([{ rows: [["_x0041_ part", "a_b"]] }])));
+  assert.deepEqual(written.sheets[0].rows[0].cells.map((cell) => cell.text), ["_x0041_ part", "a_b"], "an inline string write_document saved");
+});
+
 test("overlapping merged ranges cost no more than the grid they are drawn on (#385)", () => {
   const cell = (column, text) => ({ column, text, kind: "text", bold: false, italic: false, color: null, fill: null, wrap: false, align: "left" });
   const sheet = (merges) => ({ name: "S", columns: [], rows: [{ index: 1, cells: [cell(1, "Top"), cell(3, "Side")] }, { index: 4, cells: [cell(1, "Low")] }],
-    merges, frozenRows: 0, frozenColumns: 0, lastRow: 2_000, lastColumn: 100, truncated: false, defaultWidth: null });
+    merges, frozenRows: 0, lastRow: 2_000, lastColumn: 100, truncated: false, defaultWidth: null });
   const started = Date.now();
   const html = renderWorkbookHtml({ sheets: [sheet(Array.from({ length: 5_000 }, () => ({ row: 1, column: 1, lastRow: 2_000, lastColumn: 100 })))], warnings: [] });
   assert.ok(Date.now() - started < 10_000, "5,000 full-sheet merges render quickly");
@@ -618,7 +648,6 @@ test("an interface without a panel is told so, and a PDF comes from whichever Ch
     const failed = await createArtifactTool({ type: "pdf", title: "Slow", path: folder, html: "<h1>x</h1>" }, { state, ui: {} });
     assert.deepEqual([failed.error, failed.not_executed, existsSync(join(folder, "Slow.pdf"))], ["The page took too long to print.", undefined, false]);
   } finally { setArtifactHost(null); }
-  assert.equal(artifactHost(), null);
   assert.equal(pdfPageCount(Buffer.from("no pages here")), 0);
 });
 

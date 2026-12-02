@@ -211,3 +211,14 @@ test("a slide's XML counts once against the extraction limit", () => {
   assert.equal(result.error, undefined, JSON.stringify(result).slice(0, 300));
   assert.deepEqual(result.items.map((item) => item.text), ["One", "Two"]);
 });
+
+test("a slide's relationship id is found by its namespace, whatever prefix the presentation uses (#659)", () => {
+  const presentation = (declaration, attribute) =>
+    `<p:presentation xmlns:p="${P}" ${declaration}><p:sldIdLst><p:sldId id="256" ${attribute}="rId1"/></p:sldIdLst></p:presentation>`;
+  const read = (name, xml) => TOOL_REGISTRY.extract_document({ path: source(name, pptxZip(undefined, { presentation: xml })) });
+  const other = read("other-prefix.pptx", presentation(`xmlns:rel="${R}"`, "rel:id"));
+  assert.equal(other.error, undefined, JSON.stringify(other));
+  assert.deepEqual(other.items.map((item) => item.text), ["Hello"]);
+  assert.deepEqual(read("usual-prefix.pptx", presentation(`xmlns:r="${R}"`, "r:id")).items, other.items);
+  assert.match(read("unrelated-namespace.pptx", presentation('xmlns:r="urn:example:not-relationships"', "r:id")).error, /Malformed or unsafe PPTX package/);
+});

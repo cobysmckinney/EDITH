@@ -206,3 +206,30 @@ test("spreadsheets with filled-down formulas, phonetic readings and a trailing b
   assert.equal(rows.error, undefined);
   assert.equal(rows.total_items, 1);
 });
+
+test("text Excel stored with _xHHHH_ escapes is read as the characters it stands for (#658)", () => {
+  const bytes = xlsxZip([
+    '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="inlineStr"><is><t>_x0041_ part</t></is></c>' +
+    '<c r="D1" t="inlineStr"><is><r><t>_x005F_x0041_ kept, _x00</t></r><r><t>41_ not joined</t></r></is></c>' +
+    '<c r="E1" t="inlineStr"><is><t>bell _x0007_ stays</t></is></c><c r="F1" t="str"><f>A1</f><v>as _x0041_ written</v></c></row>',
+  ], { "xl/sharedStrings.xml": `<sst xmlns="${XML}"><si><t>line one_x000D_\nline two</t></si><si><r><t>rich _x00</t></r><r><t>E9_ _x00E9_</t></r></si></sst>` });
+  const result = TOOL_REGISTRY.extract_document({ path: source("escapes.xlsx", bytes) });
+  assert.equal(result.error, undefined, JSON.stringify(result));
+  assert.deepEqual(result.items[0].cells, {
+    A: "line one\r\nline two", B: "rich _x00E9_ \u00e9", C: "A part", D: "_x0041_ kept, _x0041_ not joined", E: "bell _x0007_ stays",
+    F: { formula: "A1", cached_value: "as _x0041_ written" },
+  });
+});
+
+test("a sheet's relationship id is found by its namespace, whatever prefix the workbook uses (#659)", () => {
+  const workbook = (declaration, attribute) => ({ "xl/workbook.xml":
+    `<workbook xmlns="${XML}" ${declaration}><sheets><sheet name="First" sheetId="1" ${attribute}="rId1"/></sheets></workbook>` });
+  const read = (name, extra) => TOOL_REGISTRY.extract_document({ path: source(name, xlsxZip(undefined, extra)) });
+  const other = read("other-prefix.xlsx", workbook(`xmlns:rel="${REL}"`, "rel:id"));
+  assert.equal(other.error, undefined, JSON.stringify(other));
+  assert.deepEqual(other.items, [{ sheet: "First", row: 1, cells: { A: "Hello" } }]);
+  assert.deepEqual(read("usual-prefix.xlsx", workbook(`xmlns:r="${REL}"`, "r:id")).items, other.items);
+  // An attribute that is only named r:id, in another namespace or in none, is not a relationship id.
+  assert.match(read("unrelated-namespace.xlsx", workbook('xmlns:r="urn:example:not-relationships"', "r:id")).error, /Malformed or unsafe XLSX package/);
+  assert.match(read("no-namespace.xlsx", workbook("", "id")).error, /Malformed or unsafe XLSX package/);
+});

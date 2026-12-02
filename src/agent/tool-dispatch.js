@@ -140,6 +140,19 @@ function headlessAlwaysConfirmDenial(tool, elevated) {
   };
 }
 
+// Subagents run nothing elevated (src/agent/subagents.js). Elevated tools are
+// left out of their toolsets; this stops the single call a feature marks as
+// running as Administrator (a change_* script in the chat's elevated
+// session), which no toolset can leave out. Nobody is asked.
+function subagentElevationDenial(tool, agent) {
+  return {
+    error: `Not executed: this ${tool.name} call would run as Administrator, and a subagent runs nothing elevated. Nothing was changed. `
+      + `Do not retry or work around it. Finish with what you have and report this step as a gap: the ${agent.label} subagent cannot do it, `
+      + "the main conversation can, with the user's approval.",
+    denied: true, not_executed: true, needs_admin: true,
+  };
+}
+
 // Every other call that would ask (CONFIRM_TOOLS, an "ask" rule, a tool that
 // always shows what it will do first): nobody was asked, so nobody denied it.
 function headlessApprovalDenial(tool, source) {
@@ -223,7 +236,9 @@ export function installToolDispatch(ctx) {
       workspace: workspaceDirectory(),
       // Live output of a long-running tool, for the user's view only: it
       // never reaches the result, history or diagnostics.
-      onOutput: liveOutput(sink, tool) };
+      onOutput: liveOutput(sink, tool),
+      // The call comes from a subagent's frame, which runs nothing elevated.
+      subagent: Boolean(turn.agent) };
     // A frame's own policy (a subagent's access, budget, desktop claim) is
     // checked before anything else, so a refused call never asks the user.
     const refused = turn.admit?.(tool);
@@ -256,6 +271,13 @@ export function installToolDispatch(ctx) {
       recordDiagnostic("approval", { tool: tool.name, decision: "refused", source: "policy" });
       return assessment.blocked;
     }
+    // A feature assessment may mark one call as running elevated (change_*
+    // through the chat's elevated session): same badge and no Always allow.
+    const elevated = definition?.elevated === true || assessment?.elevated === true;
+    if (elevated && turn.agent) {
+      recordDiagnostic("approval", { tool: tool.name, decision: "refused", source: "subagent" });
+      return subagentElevationDenial(tool, turn.agent);
+    }
     const approval = approvalOf(definition, tool);
     const { decision, source, risk, policy, folder, overrides } = decideApproval(tool, {
       readOnly: readOnly(turn, tool), confirmTools: ctx.confirmTools(tunables),
@@ -263,9 +285,6 @@ export function installToolDispatch(ctx) {
       parsedFindings: preflight?.findings, toolFindings: assessment?.findings, policy: assessment?.policy,
       alwaysConfirm: definition?.alwaysConfirm === true, location, learning: Boolean(context.learningSource),
     });
-    // A feature assessment may mark one call as running elevated (change_*
-    // through the chat's elevated session): same badge and no Always allow.
-    const elevated = definition?.elevated === true || assessment?.elevated === true;
     if (decision !== "allow" || source === "rule") recordDiagnostic("approval", { tool: tool.name, decision, source });
     // Categories only: the command text is a tool argument and never logged.
     if (risk) recordDiagnostic("command_risk", { tool: tool.name, decision, kind: riskCategories(risk), count: risk.findings.length });

@@ -10,6 +10,19 @@ export const cloudLabel = cloud => CLOUD_LABELS[cloud] ?? String(cloud ?? '');
 
 const text = value => (typeof value === 'string' ? value.trim() : '');
 
+// The rarely needed choices of a sign-in, as the page keeps them across
+// attempts: the form is gone while a sign-in waits.
+export const SIGN_IN_DEFAULTS = Object.freeze({ tenant: '', grantedOnly: true });
+
+// Whether "More options" holds something the user changed.
+export const signInOptionsChanged = options => Boolean(text(options?.tenant)) || options?.grantedOnly === false;
+
+// What a sign-in asks the main process for.
+export function signInRequest(cloud, method, options) {
+  const tenant = text(options?.tenant);
+  return { cloud, method, grantedOnly: options?.grantedOnly !== false, ...(tenant ? { tenant } : {}) };
+}
+
 // Where the connection stands: 'waiting' (a sign-in is in progress),
 // 'expired' (Microsoft wants the user again), 'connected' or 'none'.
 export function connectionState(view) {

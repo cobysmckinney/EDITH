@@ -48,6 +48,17 @@ function parseField(text, index) {
   return { values, any: text === "*" };
 }
 
+// The shortest time between two runs of a cron schedule, in minutes, as its
+// minute and hour fields give it: between the closest two minutes it lists,
+// and from its last minute to its first across the hour when it runs in two
+// hours that follow each other (23 and 0 do, from one day to the next).
+function cronShortestGap(minute, hour) {
+  const minutes = [...minute.values].sort((a, b) => a - b);
+  const gaps = minutes.slice(1).map((value, index) => value - minutes[index]);
+  if ([...hour.values].some((value) => hour.values.has((value + 1) % 24))) gaps.push(60 - minutes.at(-1) + minutes[0]);
+  return Math.min(...gaps);
+}
+
 export function parseSchedule(text) {
   const spec = String(text ?? "").trim().replace(/\s+/g, " ");
   const every = /^every (\d+) ?(m|min|minutes?|h|hours?|d|days?)$/i.exec(spec);
@@ -72,7 +83,32 @@ export function parseSchedule(text) {
     throw new Error('Use a cron expression like "0 8 * * 1-5", "every 2h", or "at 2026-09-26 09:00".');
   }
   const [minute, hour, dayOfMonth, month, dayOfWeek] = fields.map(parseField);
+  // The same floor as an interval's: each run is a whole unattended conversation.
+  if (cronShortestGap(minute, hour) < MIN_INTERVAL_MINUTES) throw new Error(`A cron schedule must leave at least ${MIN_INTERVAL_MINUTES} minutes between runs.`);
   return { kind: "cron", minute, hour, dayOfMonth, month, dayOfWeek, spec };
+}
+
+// What a parsed schedule comes to, whatever its spelling. A cron field is
+// the values it lists; for the fields where a wildcard means more than its
+// values (the hour, and the two day fields, of which either may match once
+// both are listed) the wildcard is part of it.
+const CRON_FIELDS = ["minute", "hour", "dayOfMonth", "month", "dayOfWeek"];
+const WILDCARD_COUNTS = new Set(["hour", "dayOfMonth", "dayOfWeek"]);
+
+function scheduleMeaning(schedule) {
+  if (schedule.kind === "interval") return `every ${schedule.minutes}`;
+  if (schedule.kind === "once") return `at ${schedule.at}`;
+  return CRON_FIELDS.map((field) => `${WILDCARD_COUNTS.has(field) && schedule[field].any ? "*" : ""}${[...schedule[field].values].sort((a, b) => a - b).join(",")}`).join(" ");
+}
+
+// Whether two schedule texts mean the same runs: "every 2 hours" and
+// "every 2h", "00 08 * * 1-5" and "0 8 * * 1-5", "at ...T09:00" and
+// "at ... 09:00". The editors send a schedule back in their own spelling,
+// and that is not a change of schedule (#671). null: no schedule (a bot run
+// on demand). A text that cannot be read only equals itself.
+export function sameSchedule(spec, other) {
+  if (spec === other) return true;
+  try { return scheduleMeaning(parseSchedule(spec)) === scheduleMeaning(parseSchedule(other)); } catch { return false; }
 }
 
 function cronDayMatches(schedule, date) {
@@ -248,12 +284,21 @@ export function removeJob(id, path = SCHEDULE_PATH) {
   return removed;
 }
 
+// Whether the job is off because its one-off run is behind it: the scheduler
+// turned it off as that run started (markStarted in src/scheduler.js). A task
+// the user paused before its run has no last run.
+function oneOffRan(job) {
+  if (job.enabled || !job.last_run_at) return false;
+  try { return parseSchedule(job.schedule).kind === "once"; } catch { return false; }
+}
+
 // Changes a scheduled task in place: its id, run count and run history stay.
 // changes: { name?, schedule?, prompt?, allowComputer? }, checked as on
 // creation. A direct job kind takes only name and schedule (what it runs
 // is its options). Only a real schedule change moves the next run, so renaming a
-// task does not push it out and a queued Run now survives. Bots are changed
-// through updateBot (src/bots.js).
+// task does not push it out and a queued Run now survives; the same schedule
+// spelled another way is not a change, and stays as it was written
+// (sameSchedule). Bots are changed through updateBot (src/bots.js).
 export function updateJob(id, changes = {}, path = SCHEDULE_PATH, now = Date.now()) {
   let updated = null;
   updateJobs((jobs) => jobs.map((job) => {
@@ -265,14 +310,17 @@ export function updateJob(id, changes = {}, path = SCHEDULE_PATH, now = Date.now
     if (changes.allowComputer !== undefined && !isDirectKind(job.kind)) next.allow_computer = changes.allowComputer === true;
     if (changes.schedule !== undefined) {
       const parsed = parseSchedule(changes.schedule);
-      if (parsed.spec !== job.schedule) {
+      if (!sameSchedule(parsed.spec, job.schedule)) {
         const slot = nextRunAfter(parsed, now);
         if (!slot) throw new Error("That schedule never runs in the future.");
         next.schedule = parsed.spec;
+        // A one-off that has had its run was turned off by the scheduler, not
+        // paused by the user: a new schedule puts it back on (#675).
+        if (oneOffRan(job)) next.enabled = true;
         // A queued run (Run now) is kept; otherwise the next run follows the
         // new schedule. A paused task stays paused.
         const queued = job.next_run_at && Date.parse(job.next_run_at) <= now && job.last_status !== "running";
-        if (!queued) next.next_run_at = job.enabled ? new Date(slot).toISOString() : null;
+        if (!queued) next.next_run_at = next.enabled ? new Date(slot).toISOString() : null;
       }
     }
     updated = next;
@@ -303,11 +351,22 @@ export function convertJobToBot(id, { maxBots = Infinity } = {}, path = SCHEDULE
   return converted;
 }
 
+// The slot a job waits for when it is turned on at `now`, or null when its
+// schedule has none. An interval keeps counting from the last run. A one-off
+// whose time is still ahead runs at it whatever ran before: that run was an
+// earlier schedule's (the job was given this time since) or a Run now.
+export function resumeSlot(job, now = Date.now()) {
+  if (!job.schedule) return null;
+  const schedule = parseSchedule(job.schedule);
+  const lastRun = schedule.kind !== "once" && job.last_run_at ? Date.parse(job.last_run_at) : null;
+  return nextRunAfter(schedule, now, lastRun);
+}
+
 export function setJobEnabled(id, enabled, path = SCHEDULE_PATH, now = Date.now()) {
   let found = null;
   updateJobs((jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
-    const next = enabled && job.schedule ? nextRunAfter(job.schedule, now, job.last_run_at ? Date.parse(job.last_run_at) : null) : null;
+    const next = enabled ? resumeSlot(job, now) : null;
     const { pause_after_run: _queuedRun, ...rest } = job;
     found = { ...rest, enabled, next_run_at: next ? new Date(next).toISOString() : null };
     return found;

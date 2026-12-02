@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Field, ConfirmButton, Toggle, SettingsGroup, MODE_LABEL, providerOff, offUntilLabel } from './ui.jsx';
-import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForUrl } from '../../provider-presets.js';
+import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForUrl } from '../../provider-presets.js';
 
 const api = window.edith;
 const FIRST_PRESET = PROVIDER_PRESETS[0];
@@ -62,8 +62,9 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
     setValues(previous => ({ ...previous, kind, model: '', apiKey: '', contextTokens: '', toolMode: kind === 'api' ? (findPreset(previous.service)?.toolMode ?? DEFAULT_TOOL_MODE) : 'bridge' }));
     setCheck(null); setModels(null);
   };
-  // A keyless local server is sent a placeholder; a saved key is kept by leaving it blank.
-  const keyToSend = () => values.apiKey.trim() || (preset?.keyless && !provider?.keyConfigured ? PLACEHOLDER_KEY : '');
+  // A keyless local server is sent a placeholder; a saved key is kept by
+  // leaving it blank, while the address is still the one it was saved for.
+  const keyToSend = () => formKey(values.apiKey, { preset, provider, apiUrl: values.apiUrl });
   const connectionFields = model => {
     const fields = { kind: values.kind, name: values.name || preset?.name || '', model: model ?? '' };
     if (values.kind === 'api') Object.assign(fields, { apiUrl: values.apiUrl, apiKey: keyToSend() });

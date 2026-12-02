@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
-import { WaitingBar } from './BrowserPanel.jsx';
+import { ToastBar, WaitingBar } from './BrowserPanel.jsx';
 import { useStage } from './use-stage.js';
 import { artifactDetail, kindIcon, kindLabel, linkView, openLabel, opensInOwnApp } from './artifact-view.js';
 
@@ -52,8 +52,9 @@ function useRequestedLink(artifactKey) {
 
 // solo: the panel has the whole pane (the chat is hidden behind it).
 // artifacts: every artifact of the chat, for switching between them.
-// waiting, onShowChat: as for the browser (WaitingBar).
-export const ArtifactPanel = memo(function ArtifactPanel({ chatId, artifact, artifacts, solo, canSplit, wide, waiting = null, onShowChat, onWide, onPick, onClose, onOpenLink, onError }) {
+// waiting, onShowChat: as for the browser (WaitingBar); toast,
+// onDismissToast: the window's toast while solo (ToastBar).
+export const ArtifactPanel = memo(function ArtifactPanel({ chatId, artifact, artifacts, solo, canSplit, wide, waiting = null, toast = '', onDismissToast, onShowChat, onWide, onPick, onClose, onOpenLink, onError }) {
   const stage = useRef(null);
   const covered = useStage(stage, true, api.artifacts.setBounds);
   const { view, reload } = useArtifactPage(chatId, artifact, onError);
@@ -89,6 +90,7 @@ export const ArtifactPanel = memo(function ArtifactPanel({ chatId, artifact, art
           title={solo ? 'Back to the chat' : 'Close the panel'}>×</button>
       </div>
     </header>
+    <ToastBar text={toast} onDismiss={onDismissToast} />
     <WaitingBar waiting={waiting} onShowChat={onShowChat} />
     {note && <p className={`artifact-note${view?.problem ? ' artifact-problem' : ''}`} role={view?.problem ? 'alert' : 'note'}>{note}</p>}
     {saved && <p className="artifact-note" role="status">{saved}</p>}

@@ -70,3 +70,15 @@ test("a character page that counts by offset goes on from what was kept, under i
   assert.ok(bounded.text.length < text.length);
   assert.match(bounded.note, new RegExp(`characters 40000-${40_000 + bounded.text.length} of 200000.*offset ${40_000 + bounded.text.length}`));
 });
+
+test("a result that cannot be returned says the call's outcome is unknown, not that it failed (#646)", () => {
+  const circular = {}; circular.self = circular;
+  for (const result of [{ ok: true, receipts: Array.from({ length: 2000 }, (_, id) => ({ id, sent: true, note: "x".repeat(40) })) }, undefined, circular, () => {}]) {
+    const bounded = boundToolResult(result);
+    assert.equal(bounded.outcome_unknown, true);
+    assert.match(bounded.error, /may (already )?have (completed|performed)/);
+  }
+  // A result that fits, or is shortened, is returned as before.
+  assert.equal(boundToolResult({ ok: true }).outcome_unknown, undefined);
+  assert.equal(boundToolResult({ content: "x".repeat(100000) }, 1000).outcome_unknown, undefined);
+});

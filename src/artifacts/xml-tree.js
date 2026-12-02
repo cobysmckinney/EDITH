@@ -6,8 +6,7 @@ import { parseXml, relationshipsPartOf, resolveRelationshipTarget } from "../oox
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const MAX_NODES = 1_500_000;
 
-// format: the name used when the XML is refused ("PPTX", "XLSX").
-export function xmlTree(xml, check = () => {}, format = "OOXML") {
+export function xmlTree(xml, check = () => {}) {
   const root = { name: "", attrs: {}, children: [], text: "" };
   const stack = [root];
   let nodes = 0;
@@ -25,7 +24,7 @@ export function xmlTree(xml, check = () => {}, format = "OOXML") {
     },
     text(value) { stack.at(-1).text += value; },
     close() { stack.pop(); },
-  }, check, format);
+  }, check);
   return root.children[0] ?? root;
 }
 
@@ -59,11 +58,11 @@ export function textOf(node) {
 
 // A package part's relationships: Map(id -> { type, target, external }),
 // with `target` as a part name inside the package.
-export function relationshipsOf(zip, part, check, format = "OOXML") {
+export function relationshipsOf(zip, part, check) {
   const name = relationshipsPartOf(part);
   const found = new Map();
   if (!zip.names.includes(name)) return found;
-  for (const item of children(xmlTree(zip.read(name), check, format), "Relationship")) {
+  for (const item of children(xmlTree(zip.read(name), check), "Relationship")) {
     const { Id: id, Type: type = "", Target: target = "", TargetMode: mode } = item.attrs;
     if (!id) continue;
     const external = mode === "External";

@@ -81,7 +81,6 @@ import { windowsPowerShell, windowsSystemTool } from "./windows-system.js";
 import { readSavedConfig } from "./config.js";
 import { DEFAULT_ADMIN_IDLE_MINUTES, readSetting } from "./settings-registry.js";
 
-export { DEFAULT_ADMIN_IDLE_MINUTES };
 const UAC_ANSWER_TIMEOUT_MS = 5 * 60_000;
 const HELPER_EXIT_WAIT_MS = 5_000;
 const PID_POLL_MS = 250;
@@ -350,6 +349,9 @@ async function launchElevatedHost({ config, token, pipeName, signal }) {
         await settlesWithin(exited, HELPER_EXIT_WAIT_MS);
       }
       closePipes();
+      // Also the end of a start that failed (the session calls kill). A
+      // process that could not be ended is not polled for ever (#688).
+      watcher.stop();
     },
   };
 }

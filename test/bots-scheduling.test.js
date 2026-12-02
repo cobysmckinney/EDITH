@@ -115,6 +115,33 @@ test("a real bot run records the notebook it wrote as that run's", async () => {
   assert.equal(bots.notebookHistory(bot.id)[0].by, "chat");
 });
 
+// #676: the notebook from before history was kept becomes version 1. It was
+// dated from the notebook file after that file had been replaced, so it
+// carried the time of the change that replaced it.
+test("the notebook from before history was kept is dated when it was written, not when it was replaced", () => {
+  mkdirSync(BOTS_DIR, { recursive: true });
+  // Whole seconds: a file time's milliseconds can come back a nanosecond short.
+  const written = new Date(Math.floor(Date.now() / 1000) * 1000 - 2 * 86_400_000);
+  const oldNotebook = (bot) => {
+    const path = join(BOTS_DIR, `${bot.id}.md`);
+    writeFileSync(path, "- Old lesson\n");
+    utimesSync(path, written, written);
+  };
+  const replaced = bots.createBot({ name: "Replaced", mission: "Keep notes." });
+  oldNotebook(replaced);
+  bots.writeNotebook(replaced.id, "- New lesson", { by: "user" });
+  let [newest, earlier] = bots.notebookHistory(replaced.id);
+  assert.deepEqual([earlier.version, earlier.by, earlier.at], [1, "earlier", written.toISOString()]);
+  assert.ok(Date.now() - Date.parse(newest.at) < 60_000, "the change itself is dated now");
+  // The same when the first recorded change is Undo last change.
+  const undone = bots.createBot({ name: "Undone", mission: "Keep notes." });
+  oldNotebook(undone);
+  writeFileSync(join(BOTS_DIR, `${undone.id}.previous.md`), "- Older lesson\n");
+  bots.restorePreviousNotebook(undone.id);
+  [newest, earlier] = bots.notebookHistory(undone.id);
+  assert.deepEqual([newest.by, earlier.by, earlier.at], ["undo", "earlier", written.toISOString()]);
+});
+
 test("history keeps the newest 30 versions, records a notebook from before it existed, and goes with the bot", () => {
   const bot = bots.createBot({ name: "Keeper", mission: "Keep notes." });
   // A notebook written before history was kept.
@@ -174,6 +201,46 @@ test("a task's name, timing, instructions and computer switch change in place, k
   assert.equal(job.recentRuns[0].outcome, "Finished");
   assert.equal(job.recentRuns[0].session, "s-08");
   assert.throws(() => data.jobActionFromDesktop(task.id, "edit", { name: "x", schedule: 5 }), /Invalid scheduled task/);
+});
+
+// #671: the task and bot editors always send the schedule, spelled as their
+// When fields write it ("every 2 hours" comes back as "every 2h"). Main
+// compared the text, so a rename counted as a new schedule.
+test("an edit that only re-spells the schedule is not a schedule change, for tasks and bots", async () => {
+  const now = Date.parse("2026-11-27T10:00:00.000Z");
+  const soon = "2026-11-27T10:05:00.000Z";
+  const fromEditor = (spec) => view.scheduleFrom(view.whenFromSchedule(spec));
+  for (const [stored, sent] of [["every 2 hours", "every 2h"], ["every 30 min", "every 30m"], ["00 08 * * 1-5", "0 8 * * 1-5"], ["0 9 * * MON", "0 9 * * 1"]]) {
+    if (!/MON/.test(stored)) assert.equal(fromEditor(stored), sent, "what the editor sends for an untouched schedule");
+    const task = schedule.addJob({ name: "Poll", schedule: stored, prompt: "Check." });
+    schedule.updateJobs((jobs) => jobs.map((job) => (job.id === task.id ? { ...job, next_run_at: soon } : job)));
+    const renamed = schedule.updateJob(task.id, { name: "Poll mail", schedule: sent }, undefined, now);
+    assert.deepEqual([renamed.name, renamed.schedule, renamed.next_run_at], ["Poll mail", stored, soon], stored);
+    const bot = bots.createBot({ name: "Watcher", mission: "Watch.", schedule: stored });
+    schedule.updateJobs((jobs) => jobs.map((job) => (job.id === bot.id ? { ...job, next_run_at: soon } : job)));
+    const renamedBot = bots.updateBot(bot.id, { name: "Mail watcher", schedule: sent }, now);
+    assert.deepEqual([renamedBot.name, renamedBot.schedule, renamedBot.next_run_at], ["Mail watcher", stored, soon], `bot ${stored}`);
+    schedule.updateJobs(() => []);
+  }
+  // A one-off that has run, written with a T: renaming it must not be refused as "never runs in the future".
+  const once = schedule.addJob({ name: "Reminder", schedule: "at 2099-12-24T09:00", prompt: "Remind me." });
+  schedule.updateJobs((jobs) => jobs.map((job) => ({ ...job, schedule: "at 2026-11-24T09:00", enabled: false, next_run_at: null, last_run_at: "2026-11-24T14:00:00.000Z", last_status: "Finished" })));
+  assert.equal(fromEditor("at 2026-11-24T09:00"), "at 2026-11-24 09:00");
+  const renamed = schedule.updateJob(once.id, { name: "Old reminder", schedule: "at 2026-11-24 09:00" }, undefined, now);
+  assert.deepEqual([renamed.name, renamed.schedule, renamed.enabled, renamed.next_run_at], ["Old reminder", "at 2026-11-24T09:00", false, null]);
+  // An on-demand bot stays on demand, and a real change is still one.
+  const manual = bots.createBot({ name: "Manual", mission: "Wait." });
+  assert.deepEqual([bots.updateBot(manual.id, { name: "By hand", schedule: null }, now).schedule, bots.findBot(manual.id).next_run_at], [null, null]);
+  const moved = schedule.updateJob(once.id, { schedule: "every 3h" }, undefined, now);
+  assert.deepEqual([moved.schedule, moved.next_run_at], ["every 3h", new Date(now + 3 * 3_600_000).toISOString()]);
+  assert.equal(schedule.sameSchedule("*/15 * * * *", "0,15,30,45 * * * *"), true);
+  assert.equal(schedule.sameSchedule("0 8 1 * *", "0 8 1 */1 *"), true, "the same months however they are listed");
+  assert.equal(schedule.sameSchedule("0 8 * * 1", "0 8 1-31 * 1"), false, "a listed day of month is not a wildcard: either day field may then match");
+  assert.equal(schedule.sameSchedule("every 2h", "every 3h"), false);
+  assert.equal(schedule.sameSchedule("banana", "banana"), true);
+  assert.equal(schedule.sameSchedule("banana", "every 2h"), false);
+  assert.equal(schedule.sameSchedule(null, null), true);
+  assert.equal(schedule.sameSchedule(null, "every 2h"), false);
 });
 
 test("a health check changes only its name and timing; a bot is changed as a bot", () => {
@@ -314,7 +381,8 @@ test("the welcome brief counts bots in next up and lists the runs since the user
   writeRun(bot.id, "2026-11-27T09:00:00.000Z", "Finished");
   const overview = data.overviewView("2026-11-27T10:00:00.000Z", now);
   assert.deepEqual(overview.next, { name: "Inbox bot", at: "2026-11-27T13:00:00.000Z", bot: true, id: bot.id });
-  assert.equal(overview.nextJob, null, "nextJob stays tasks-only for older renderers");
+  // Only what the welcome screen and the sidebar read is sent (#689).
+  assert.deepEqual(Object.keys(overview).sort(), ["featurePacks", "memories", "newResults", "next", "recentRuns", "skills"]);
   assert.deepEqual(overview.recentRuns, [{ jobId: bot.id, name: "Inbox bot", bot: true, outcome: "Needs attention", started: "2026-11-27T11:00:00.000Z", session: "s-11" }]);
   assert.equal(JSON.stringify(overview).includes("A client wrote"), false, "no report text on the welcome screen");
   // No time given: the last day; an invalid one is ignored.
@@ -427,6 +495,54 @@ test("Windows: an entry named EDITH scheduler (before the rename) counts as on a
   assert.equal(registry.values.size, 0);
 });
 
+// #681: an update moves Wingman to another runtime folder, so the entry's
+// command changes. Putting that right at startup is not the user turning it on.
+test("Windows: repairing an entry's command leaves it switched off in Task Manager; turning it on here still clears that", async () => {
+  const registry = fakeRegistry();
+  const root = "C:\\Wingman";
+  const disabled = { type: "REG_BINARY", data: "030000000000000000000000" };
+  const first = autostart.createSignInStart({ platform: "win32", node: "C:\\runtimes\\v1\\electron.exe", root, reg: registry.reg, home });
+  await first.enable();
+  registry.values.set(`${APPROVED_KEY}|${autostart.ENTRY_NAME}`, disabled);
+  const second = autostart.createSignInStart({ platform: "win32", node: "C:\\runtimes\\v2\\electron.exe", root, reg: registry.reg, home });
+  assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [false, true]);
+  assert.equal(await second.repair(), true);
+  assert.match(registry.values.get(`${RUN_KEY}|${autostart.ENTRY_NAME}`).data, /^C:\\runtimes\\v2\\electron\.exe /);
+  assert.deepEqual(registry.values.get(`${APPROVED_KEY}|${autostart.ENTRY_NAME}`), disabled);
+  assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [true, true]);
+  assert.equal(await second.repair(), false, "nothing left to repair");
+
+  // Under the name from before the rename, pointing elsewhere: moved and repaired, still off.
+  registry.values.clear();
+  registry.values.set(`${RUN_KEY}|EDITH scheduler`, { type: "REG_SZ", data: "\"C:\\old\\node.exe\" \"C:\\Wingman\\src\\main.js\" scheduler" });
+  registry.values.set(`${APPROVED_KEY}|EDITH scheduler`, disabled);
+  assert.equal(await second.repair(), true);
+  assert.deepEqual([...registry.values.keys()].sort(), [`${APPROVED_KEY}|Wingman scheduler`, `${RUN_KEY}|Wingman scheduler`]);
+  assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [true, true]);
+
+  assert.equal((await second.enable()).switchedOffElsewhere, false, "turning it on here means on");
+  await second.disable();
+  assert.equal(registry.values.size, 0);
+});
+
+test("Linux: repairing an autostart entry's command keeps it switched off in the desktop's own settings", async () => {
+  const options = { platform: "linux", root: "/opt/wingman", home, env: {} };
+  const path = join(home, ".config", "autostart", "edith-scheduler.desktop");
+  const first = autostart.createSignInStart({ ...options, node: "/opt/node-22/bin/node" });
+  const second = autostart.createSignInStart({ ...options, node: "/opt/node-24/bin/node" });
+  for (const switchedOff of [(text) => text.replace("X-GNOME-Autostart-enabled=true", "X-GNOME-Autostart-enabled=false"), (text) => `${text}Hidden=true\n`]) {
+    await first.enable();
+    writeFileSync(path, switchedOff(readFileSync(path, "utf8")));
+    const off = readFileSync(path, "utf8");
+    assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [false, true]);
+    assert.equal(await second.repair(), true);
+    assert.equal(readFileSync(path, "utf8"), off.replace("/opt/node-22/bin/node", "/opt/node-24/bin/node"), "only the command changed");
+    assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [true, true]);
+    assert.equal((await second.enable()).switchedOffElsewhere, false, "turning it on here means on");
+  }
+  await second.disable();
+});
+
 test("without the Node.js the launcher started, the switch explains instead of writing", async () => {
   const registry = fakeRegistry();
   const start = autostart.createSignInStart({ platform: "win32", node: undefined, root: "C:\\Wingman", reg: registry.reg, home });
@@ -503,6 +619,32 @@ test("only one background scheduler runs at a time", () => {
   assert.equal(daemon.beatDaemon(), true);
   assert.ok(Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs < 60_000);
   daemon.releaseDaemon();
+});
+
+// #625: the background scheduler claimed its place and never touched the
+// claim again, so two minutes later every other process took it for dead.
+test("the background scheduler keeps its claim fresh for as long as it holds it", async () => {
+  mkdirSync(CONFIG_DIR, { recursive: true });
+  const release = daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20);
+  assert.equal(typeof release, "function", "the place was free");
+  assert.equal(daemon.runningDaemon().pid, process.pid);
+  // Its last touch looks ten minutes old: the next beat makes it fresh again.
+  const old = new Date(Date.now() - 600_000);
+  utimesSync(daemon.DAEMON_LOCK_PATH, old, old);
+  const deadline = Date.now() + 10_000;
+  while (Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs > 60_000 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs < 60_000, "the claim was touched again");
+  release();
+  assert.equal(existsSync(daemon.DAEMON_LOCK_PATH), false, "giving the place up removes the claim");
+  // The beat stopped with it: a claim left there afterwards is not touched.
+  writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.pid, beat_ms: daemon.DAEMON_BEAT_MS }));
+  utimesSync(daemon.DAEMON_LOCK_PATH, old, old);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.ok(Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs > 60_000);
+  rmSync(daemon.DAEMON_LOCK_PATH);
+  // Another live one holds the place: nothing is claimed and nothing beats.
+  writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid }));
+  assert.equal(daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20), null);
 });
 
 const MAIN = fileURLToPath(new URL("../src/main.js", import.meta.url));

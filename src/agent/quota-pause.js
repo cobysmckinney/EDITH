@@ -68,8 +68,5 @@ export function installQuotaPause(ctx) {
       "when the usage limit resets. A message from you continues it now instead; /stop cancels the automatic continuation.";
   }
 
-  Object.defineProperty(ctx, "pendingResume", {
-    get: () => (pending ? { taskId: pending.taskId, at: pending.at } : null), configurable: true,
-  });
   return { pauseForQuota, cancelPendingResume, pauseNotice };
 }

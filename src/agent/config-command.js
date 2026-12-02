@@ -11,6 +11,7 @@ import {
   SETTINGS, settingDefinition, settingSource, parseSetting, formatSettingValue, describeSettingRange,
   readSettings, nearestSettingKey, validateSettingText, settingDefault,
 } from "../settings-registry.js";
+import { withSearchKeyOwner } from "../search-key.js";
 
 const SCOPE_NOTES = {
   request: "Applies from the next request.",
@@ -84,7 +85,7 @@ function change(entry, value, config, env, { busy, onSaved }) {
   // never says two things.
   const changes = { [entry.key]: text };
   if (cleared) for (const alias of entry.aliases ?? []) if (Object.hasOwn(config, alias)) changes[alias] = "";
-  try { saveConfig(changes); } catch (error) { return `Not saved: ${error.message}`; }
+  try { saveConfig(withSearchKeyOwner(changes, config)); } catch (error) { return `Not saved: ${error.message}`; }
   const saved = { ...config, ...changes };
   onSaved?.(entry);
   const after = describeValue(entry, saved, env);

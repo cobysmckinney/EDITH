@@ -122,7 +122,6 @@ export function createOutputSpool({
   }
 
   return {
-    get spilled() { return Boolean(parts); },
     append(name, text) {
       if (!text || closed || !pending[name]) return;
       if (parts) return writePart(name, text);

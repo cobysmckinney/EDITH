@@ -15,7 +15,7 @@ import { createResponseView, createThinkingView } from "../ui-helpers.js";
 import { createTaskEvidence, taskOutcome, isVerifiable, openActions, describeActions } from "../task-evidence.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
 import { featureRequiredGroups, restoreFeatureSessionFields } from "../features/index.js";
-import { toolLocation, summarizeToolResult, DELEGATE_TOOL_NAME } from "./tool-dispatch.js";
+import { DELEGATE_TOOL_NAME } from "./tool-dispatch.js";
 import { frameState } from "./turn-loop.js";
 
 // The final reply's note on what is still open, naming each action by tool
@@ -39,19 +39,14 @@ export function installRootFrame(ctx) {
   const { ui, activeSkills, isCurrent } = ctx;
 
   // The conversation's sink: the chat UI itself.
-  function rootSink(signal) {
+  function rootSink() {
     return {
       activity: (text, level) => ui.activity(text, level),
       setState: (text, busy) => ui.setState(text, busy),
       message: (role, text) => ui.message(role, text),
       toolStarted: (tool) => ui.toolStarted?.(tool),
       toolProgress: (tool, text) => ui.toolProgress?.(tool, text),
-      toolFinished(tool, result) {
-        if (ui.toolFinished) return ui.toolFinished(tool, result);
-        if (signal.aborted) return undefined;
-        const location = toolLocation(tool.args);
-        return ui.message("TOOL", `${tool.name}${location ? `: ${location}` : ""}\n${summarizeToolResult(result, tool)}`);
-      },
+      toolFinished: (tool, result) => ui.toolFinished?.(tool, result),
     };
   }
 
@@ -71,7 +66,7 @@ export function installRootFrame(ctx) {
       signal,
       tunables,
       toolset: ctx.rootToolset(),
-      sink: rootSink(signal),
+      sink: rootSink(),
       taskEvidence: ctx.activeTaskEvidence,
       maxRounds: () => ctx.maxToolRounds,
       // A delegation that did not end with a complete report, for whatever

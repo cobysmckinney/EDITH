@@ -173,6 +173,77 @@ test("report checks: redirects, failed reads, conflicts and unsettled changes ke
   assert.equal(failed.status, "failed");
 });
 
+// A subagent's redone work is judged like Wingman's own (#643).
+const endRuns = (ui) => ui.events.filter((event) => event[0] === "endRun").map((event) => event[1]);
+function outcomeUi() {
+  const ui = mockUi();
+  ui.endRun = (outcome) => ui.events.push(["endRun", outcome]);
+  return ui;
+}
+// The worker edits `path`: a wrong old_str first when `miss`, then the right
+// one, then reads the file back and reports complete.
+function redoingWorker(path, { miss = true } = {}) {
+  const steps = [...(miss ? [["edit_file", { path, old_str: "absent", new_str: "new" }]] : []),
+    ["edit_file", { path, old_str: "old", new_str: "new" }], ["read_file", { path }]];
+  return (sub) => (sub.rounds < steps.length ? callsWith(steps[sub.rounds]) : report({ summary: "Edited." }));
+}
+
+test("a subagent that redoes its own failed change reports complete, and the request ends Verified (#643)", async () => {
+  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=0\n`);
+  writeFileSync(join(workspace, "redo.txt"), "old text\n");
+  const ui = outcomeUi();
+  const { api } = router({ root: delegating(["delegate_task", { agent: "worker", task: "Edit redo.txt" }]), child: redoingWorker("redo.txt") });
+  const { agent } = await agentWith(api, ui);
+  await agent.submit("Have a worker edit the file");
+  const [result] = reports(agent);
+  assert.deepEqual(result.changes.map((change) => [change.state, change.retried ?? false]), [["not_executed", true], ["verified", false]]);
+  assert.deepEqual(result.gaps, []);
+  assert.equal(result.status, "complete");
+  assert.deepEqual(endRuns(ui), ["Verified"]);
+  agent.quit();
+});
+
+test("Wingman's failed edit is settled by a subagent's later edit of the same file, and the other way round (#643)", async () => {
+  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=0\n`);
+  const miss = (path) => ["edit_file", { path, old_str: "absent", new_str: "new" }];
+  // Wingman fails first, then a worker does the edit and reads it back.
+  writeFileSync(join(workspace, "handed-over.txt"), "old text\n");
+  const first = outcomeUi();
+  const handedOver = router({
+    root: (messages) => {
+      const results = messages.filter((message) => message.role === "tool").length;
+      if (results === 0) return callsWith(miss("handed-over.txt"));
+      return results === 1 ? callsWith(["delegate_task", { agent: "worker", task: "Edit handed-over.txt" }]) : final("All done.");
+    },
+    child: redoingWorker("handed-over.txt", { miss: false }),
+  });
+  const one = await agentWith(handedOver.api, first);
+  await one.agent.submit("Edit the file");
+  assert.equal(reports(one.agent)[0].status, "complete");
+  assert.deepEqual(endRuns(first), ["Verified"]);
+  one.agent.quit();
+  // A worker fails and gives up; Wingman then does the edit itself. The
+  // worker's attempt no longer blocks the task; its report was partial.
+  writeFileSync(join(workspace, "taken-back.txt"), "old text\n");
+  const second = outcomeUi();
+  const takenBack = router({
+    root: (messages) => {
+      const results = messages.filter((message) => message.role === "tool").length;
+      if (results === 0) return callsWith(["delegate_task", { agent: "worker", task: "Edit taken-back.txt" }]);
+      if (results === 1) return callsWith(["edit_file", { path: "taken-back.txt", old_str: "old", new_str: "new" }]);
+      return results === 2 ? callsWith(["read_file", { path: "taken-back.txt" }]) : final("All done.");
+    },
+    child: (sub) => (sub.rounds === 0 ? callsWith(miss("taken-back.txt")) : report({ summary: "Could not find the text." })),
+  });
+  const two = await agentWith(takenBack.api, second);
+  await two.agent.submit("Edit the file");
+  assert.equal(reports(two.agent)[0].status, "partial");
+  assert.match(reports(two.agent)[0].gaps.join(" "), /1 change by this subagent failed/);
+  assert.deepEqual(endRuns(second), ["Partial"], "a subagent that did not report complete still leaves the request Partial, not Blocked");
+  assert(!second.events.some((event) => event[0] === "message" && /Failed or did not run/.test(String(event[2]))));
+  two.agent.quit();
+});
+
 // ------------------------------------------------------ access and budget --
 
 test("a worker's run_shell is judged as the one-off workspace run it is, not in the chat's shell session (#389)", async () => {
@@ -364,6 +435,35 @@ test("subagents never get delegation, conversation tools or Wingman's own config
   const verifierNames = subagentDefinitions(verifier, TOOL_DEFINITIONS).definitions.map((definition) => definition.function.name);
   assert.ok(verifierNames.includes("computer") && verifierNames.includes("read_file"));
   assert.ok(!verifierNames.includes("edit_file") && !verifierNames.includes("run_shell"));
+});
+
+test("a subagent's call that would run as Administrator is refused before anyone is asked; the conversation's own still asks (#638)", async () => {
+  // A stand-in for a call marked elevated: run_shell_elevated's definition says so, a change_* call's assessment does.
+  let ran = 0;
+  const raise = { name: "raise_rights", definition: { type: "function", elevated: true, alwaysConfirm: true,
+    function: { name: "raise_rights", description: "Stand-in for a tool that runs as Administrator.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+    execute: async () => { ran++; return { ok: true }; } };
+  const { api } = router({
+    root: (messages) => {
+      const results = messages.filter((message) => message.role === "tool").length;
+      if (results === 0) return callsWith(["delegate_task", { agent: "worker", task: "Raise rights" }]);
+      return results === 1 ? callsWith(["raise_rights", {}]) : final("All done.");
+    },
+    child: (sub) => sub.rounds === 0 ? callsWith(["raise_rights", {}]) : report({ summary: "Could not raise rights.", gaps: ["Needs Administrator."] }),
+  });
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [raise] });
+  await agent.start();
+  await agent.submit("Raise rights");
+  // The worker was given the tool (nothing marks this stand-in subagents: false), so only the dispatcher stood in the way.
+  const refusal = ui.events.find((event) => event[0] === "toolFinished" && event[1] === "raise_rights" && event[2] === "worker")?.[3];
+  assert.match(refusal.error, /would run as Administrator, and a subagent runs nothing elevated[\s\S]*worker subagent cannot/);
+  assert.deepEqual([refusal.denied, refusal.not_executed, refusal.needs_admin], [true, true, true]);
+  // One prompt only, for the conversation's own call, and it ran once.
+  assert.deepEqual(ui.events.filter((event) => event[0] === "approval"), [["approval", "raise_rights", null, null]]);
+  assert.equal(ran, 1);
+  assert.equal(ui.events.find((event) => event[0] === "toolFinished" && event[1] === "raise_rights" && event[2] === null)?.[3].ok, true);
+  agent.quit();
 });
 
 // ------------------------------------------------- parallel and cancelling --

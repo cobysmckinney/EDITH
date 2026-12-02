@@ -104,7 +104,8 @@ export async function reviewBotChat(id, { callModel, signal }) {
   return written.changed ? { status: "updated", summary: proposal.summary, name: bot.name, version: notebookVersion(id) } : { status: "unchanged" };
 }
 
-// Every review in this process, so tests and shutdown can wait for them.
+// Every review in this process. botChatReviewsIdle is for tests only: a
+// closing chat ends its reviewer through the bots feature's `disposeState`.
 const inflight = new Set();
 export function botChatReviewsIdle() { return Promise.allSettled([...inflight]).then(() => undefined); }
 

@@ -64,8 +64,6 @@ test("an on-demand bot has no schedule and stays out of the scheduled-task views
   assert.deepEqual(data.scheduleView().jobs.map((job) => job.name), ["Plain job"]);
   assert.match(schedule.cancelScheduledTaskTool({ id: bot.id }).error, /is a bot/);
   assert.throws(() => data.jobActionFromDesktop(bot.id, "remove"), /no longer exists/);
-  assert.equal(data.overviewView().bots, 1);
-  assert.equal(data.overviewView().jobs, 1);
   assert.match(schedule.describeJob(bot), /\(bot\)\n  on demand/);
 });
 

@@ -133,8 +133,7 @@ function parseTime(value, name) {
 
 // Validates tool arguments into a query. Throws with a model-facing message.
 export function normalizeQuery(args = {}) {
-  const logs = Array.isArray(args.logs) ? args.logs : [args.log];
-  if (!logs.length || logs.some((log) => typeof log !== "string" || !LOG_NAME_PATTERN.test(log.trim()))) {
+  if (typeof args.log !== "string" || !LOG_NAME_PATTERN.test(args.log.trim())) {
     throw new Error('log is required, e.g. "System", "Application", "Security" or "Microsoft-Windows-TaskScheduler/Operational".');
   }
   if (!isLocalComputer(args.computer)) throw new Error("Only the local computer is supported for now (computer: \"localhost\").");
@@ -164,7 +163,7 @@ export function normalizeQuery(args = {}) {
   if (args.contains !== undefined && (typeof args.contains !== "string" || args.contains.length > 500)) throw new Error("contains must be text up to 500 characters.");
   const levelNumbers = [...new Set(levels.flatMap((level) => level === "information" ? [0, 4] : [LEVELS[level]]))];
   return {
-    logs: logs.map((log) => log.trim()), levels: levelNumbers, providers: stringList(args.providers, "providers"), eventIds,
+    logs: [args.log.trim()], levels: levelNumbers, providers: stringList(args.providers, "providers"), eventIds,
     start: start.toISOString(), end: end ? end.toISOString() : null, maxEvents, groupBy,
     contains: args.contains?.trim() || "", top: args.top,
   };

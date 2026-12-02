@@ -3,8 +3,11 @@ import { stripVTControlCharacters } from "node:util";
 import { terminalText } from "./ui-helpers.js";
 
 const SGR = /(\x1b\[[0-9;]*m)/;
-const cellWidth = (char) => /\p{Mark}/u.test(char) ? 0 :
-  /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿！-｠]|\p{Extended_Pictographic}/u.test(char) ? 2 : 1;
+// Two cells: the East Asian Wide and Fullwidth ranges (Hangul Jamo, CJK and
+// its extensions up to U+3FFFD, Hangul, compatibility and vertical forms,
+// fullwidth forms and signs, historic kana) and emoji.
+const WIDE = /[\u1100-\u115F\u2E80-\uA4CF\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6F\uFF01-\uFF60\uFFE0-\uFFE6\u{1B000}-\u{1B2FF}\u{20000}-\u{3FFFD}]|\p{Extended_Pictographic}/u;
+const cellWidth = (char) => /\p{Mark}/u.test(char) ? 0 : WIDE.test(char) ? 2 : 1;
 
 // Wrapping state: finished rows, plus the row being filled and the SGR styles
 // carried into the next row.

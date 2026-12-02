@@ -8,8 +8,7 @@
 // its own function scope and prints its own reply line
 // (src/powershell-reply.js) {"index":N,"ok":true,"result":...} or
 // {"index":N,"ok":false,"error":"..."}, so one target's failure does not
-// stop the others. snapshotProgram and restoreProgram build the same for
-// one target, with one {"ok":...} reply.
+// stop the others.
 // Paths starting with @@ROOT@@ are relative to the program's own folder: on a
 // remote host the program runs as main.ps1 in a private temp folder that
 // holds its input files and collects its output files (src/changes.js).
@@ -673,15 +672,6 @@ function programBody(kind, type) {
   const body = Object.hasOwn(PROGRAMS, type) ? PROGRAMS[type][kind] : null;
   if (!body) throw new Error(`There is no ${kind} program for ${type} targets.`);
   return body;
-}
-
-export function snapshotProgram(type, args) {
-  return buildProgram(programBody("snapshot", type), args, PROGRAMS[type].helpers.join(""));
-}
-
-export function restoreProgram(type, args) {
-  if (!PROGRAMS[type]?.restore) return null;
-  return buildProgram(programBody("restore", type), args, PROGRAMS[type].helpers.join(""));
 }
 
 // Each target in its own function (Invoke-EdithTarget_<type>), its own try,

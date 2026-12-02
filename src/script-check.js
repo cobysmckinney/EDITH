@@ -20,6 +20,9 @@
 //                 name: as written; resolved: alias-resolved name (null when dynamic)
 //                 kind: "cmdlet" | "function" | "script-function" | "application" | "script"
 //                       | "unknown" | "dynamic" | null (null: types not resolved)
+//                       "script-function": a function the script defines at its top
+//                       level, above the call (one defined below it, in a branch or in
+//                       another function may not exist when the call runs)
 //                 invocation: "" | "&" | "."
 //     functions: [names defined in the script]
 //     scripts:   [{ path, dotSourced, via: "invoke" | "-File", line }]
@@ -306,7 +309,8 @@ function normalizeParse(result = {}) {
     modules: list(result.modules), dynamic: list(result.dynamic), types: list(result.types),
     requires: { ...(result.requires ?? {}), modules: list(result.requires?.modules), editions: list(result.requires?.editions) },
     scriptBlocks: result.scriptBlocks ?? { count: 0, maxDepth: 0 }, truncated: Boolean(result.truncated),
-    ...(result.members !== undefined ? { members: list(result.members), redirects: list(result.redirects), whatifOverrides: list(result.whatifOverrides) } : {}),
+    ...(result.members !== undefined ? { members: list(result.members), redirects: list(result.redirects), whatifOverrides: list(result.whatifOverrides),
+      assignments: list(result.assignments) } : {}),
     ...(result.analyzer ? { analyzer: { ...result.analyzer, diagnostics: list(result.analyzer.diagnostics) } } : {}),
     ...(result.parameters !== undefined ? {
       parameters: list(result.parameters).map((parameter) => ({ ...parameter, aliases: list(parameter.aliases),

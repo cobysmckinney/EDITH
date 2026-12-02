@@ -5,7 +5,7 @@
 // of an opaque id.
 import { htmlToText } from "../web.js";
 import { isRecord as isObject } from "../is-record.js";
-import { classifyGraphRequest, normalizeMethod, parseGraphPath, propertyValues as fields, repeatsPropertyNames, segmentName } from "./policy.js";
+import { batchRequests, classifyGraphRequest, normalizeMethod, parseGraphPath, propertyValues as fields, repeatsPropertyNames, segmentName } from "./policy.js";
 
 const MAX_BODY_PREVIEW = 1_200;
 const MAX_JSON_PREVIEW = 1_500;
@@ -248,7 +248,8 @@ export async function graphApprovalDetail(args = {}, { lookup } = {}) {
   for (const reason of reasons) lines.push(`Always asks: ${reason}`);
   if (args.query && typeof args.query === "object" && Object.keys(args.query).length) lines.push(`Query: ${clip(JSON.stringify(args.query), 300)}`);
   if (isBatch(segments)) {
-    const requests = await Promise.all(args.body.requests.map((request, index) => describeBatchRequest(request, index, lookup)));
+    // The same checked list the policy judged: a batch with any other name in it never gets this far.
+    const requests = await Promise.all(batchRequests(args.body).map((request, index) => describeBatchRequest(request, index, lookup)));
     lines.push("", ...requests.flat());
     return { approval_text: lines.join("\n") };
   }

@@ -26,7 +26,7 @@ import { Tour } from './Tour.jsx';
 import { startupTour } from './tour-steps.js';
 import { useLoader, useStableCallback, NavigationContext } from './ui.jsx';
 import { readStoredFlag as readFlag, writeStoredFlag as writeFlag, readStoredText, writeStoredText } from './stored-flag.js';
-import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, unsentInput, awaitingUserNotice, sidebarSections, waitingOnUser, runInProgress } from './chat-store.js';
+import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, unsentInput, awaitingUserNotice, sidebarSections, waitingOnUser, errorNeedsToast } from './chat-store.js';
 
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
@@ -248,6 +248,8 @@ export function App() {
   const artifactsRef = useRef(null);
   const pageRef = useRef(page);
   pageRef.current = page;
+  // Whether the side pane has the whole place (set where that is worked out).
+  const soloRef = useRef(false);
   const collapsedRef = useRef(collapsed);
   collapsedRef.current = collapsed;
   // Shows a page (or the chat) in the main pane, also when the browser has
@@ -298,15 +300,17 @@ export function App() {
 
   // A problem the window ran into: in the conversation of the chat it is
   // about (chatId; the shown chat by default), and also as a toast when that
-  // conversation is not on screen or a run is writing its reply there (the
-  // chat's Activity log keeps it; localError).
+  // conversation is not on screen (another page or chat, or the side pane
+  // has the whole place) or a run is writing its reply there (the chat's
+  // Activity log keeps it; localError).
   const report = useCallback((error, chatId) => {
     const text = error?.message || String(error);
     const { selectedChatId, chats } = storeRef.current;
     const target = chatId && chats[chatId] ? chatId : selectedChatId;
     dispatch({ type: 'error', chatId: target, text, now: Date.now() });
-    if (pageRef.current !== 'chat' || target !== selectedChatId || runInProgress(chats[target])) setToast(text);
+    if (errorNeedsToast(storeRef.current, target, { page: pageRef.current, solo: soloRef.current })) setToast(text);
   }, []);
+  const dismissToast = useCallback(() => setToast(''), []);
   // An update view a request returned, held like one main sent (the one
   // copy: the bar and Settings, Updates both read store.updateStatus).
   const receiveUpdateStatus = useCallback(view => dispatch({ type: 'events', events: [{ type: 'update-status', view }], now: Date.now() }), []);
@@ -653,6 +657,7 @@ export function App() {
   const browserFits = fitsBesideChat(browser.windowWidth, collapsed);
   // The side pane (the browser or an artifact) has the place of the chat.
   const browserSolo = isBrowserSolo({ open: sideOpen, wide: browser.wide }, browserFits);
+  soloRef.current = browserSolo;
   // A request for approval is in the chat, which solo mode hides: the panel says so.
   const hiddenRequest = useMemo(() => (browserSolo ? awaitingUserNotice(store.list, selectedId, sidebarBots) : null), [browserSolo, store.list, selectedId, sidebarBots]);
   return <NavigationContext.Provider value={navigate}><div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}${sideOpen ? ' browser-open' : ''}${browserSolo ? ' browser-solo' : ''}`}>
@@ -664,7 +669,8 @@ export function App() {
       onOpenBot={openBot} onRunBot={runBot} onManageBot={manageBot} onNewBot={newBot} />
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={() => setCollapsed(true)} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="main-pane">
-      {toast && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={() => setToast('')} aria-label="Dismiss">×</button></div>}
+      {/* Solo hides this pane: the side pane shows the toast then (ToastBar). */}
+      {toast && !browserSolo && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={dismissToast} aria-label="Dismiss">×</button></div>}
       <UpdateReadyBar view={store.updateStatus} onError={report} />
       {page === 'chat' && (chat
         ? <ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}
@@ -690,10 +696,10 @@ export function App() {
         updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} saving={savingSettings} error={settingsError} />}
     </div>
     {browserShown && <BrowserPanel view={browser.view} bookmarks={browser.bookmarks} solo={browserSolo} canSplit={browserFits} wide={browser.wide} focusAddress={browser.focusAddress}
-      waiting={hiddenRequest} onShowChat={select} onWide={browser.toggleWide} onClose={browser.close} onError={report} />}
+      waiting={hiddenRequest} onShowChat={select} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onWide={browser.toggleWide} onClose={browser.close} onError={report} />}
     {artifactShown && <ArtifactPanel key={`${chat.id}:${chat.conversation}`} chatId={chat.id} artifact={artifacts.artifact} artifacts={chat.artifacts} solo={browserSolo} canSplit={browserFits} wide={browser.wide}
       onWide={browser.toggleWide} onPick={pickArtifact} onClose={closeShownArtifact}
-      onOpenLink={openArtifactLink} waiting={hiddenRequest} onShowChat={select} onError={report} />}
+      onOpenLink={openArtifactLink} waiting={hiddenRequest} onShowChat={select} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onError={report} />}
     <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={closeActivity} onOpenUsage={openUsage} entries={activity}
       reasoning={Boolean(chat?.reasoning)} onReasoningChange={changeReasoning} refresh={refresh} onError={report} />
     <Splash ready={launched} version={store.updateStatus?.current?.version} onGone={() => setSplashGone(true)} />

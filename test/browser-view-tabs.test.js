@@ -79,6 +79,7 @@ if (canStandIn) {
 const { createBrowserManager } = canStandIn ? await import("../src/desktop/browser-view.js") : {};
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const skip = !canStandIn && "needs module.registerHooks";
+const tabCount = (browser) => browser.view().tabs.length;
 const contentsOf = (url) => created.findLast((each) => each.getURL() === url);
 
 // What a page's window.open gets, for the window Electron would create.
@@ -114,7 +115,7 @@ test("a window a run's page opens long after its last action is still the run's 
     assert.deepEqual((await browser.run("tabs", {})).tabs.map((tab) => tab.tab), [userTab], "the chats do not see the run's tabs");
     browser.endRun(run);
     assert.equal(popup.isDestroyed(), true, "it closes with the run");
-    assert.equal(browser.tabCount(), 1);
+    assert.equal(tabCount(browser), 1);
     // The user's own tab: what its page opens long after Wingman acted there is the user's.
     await browser.run("press", { tab: userTab, key: "Tab" }, {});
     await later(60_000, () => pageOpens(contentsOf("https://news.example/"), "https://news.example/story"));
@@ -160,7 +161,7 @@ test("only downloads from the operation's own tab, or a tab it opened, are its o
 test("a cancelled open leaves no tab, and a tab its page closes leaves the window (#578)", { skip }, async () => {
   const browser = createBrowserManager({ profilePath: join(fixture, "browser-578") });
   try {
-    const before = browser.tabCount();
+    const before = tabCount(browser);
     const controller = new AbortController();
     const original = StandInContents.prototype.loadURL;
     StandInContents.prototype.loadURL = function loadURL(url) { if (url === "https://slow.example/") this.slow.add(url); return original.call(this, url); };
@@ -170,7 +171,7 @@ test("a cancelled open leaves no tab, and a tab its page closes leaves the windo
     await new Promise((resolve) => setTimeout(resolve, 50));
     controller.abort(new Error("Stopped."));
     await assert.rejects(pending, /Stopped/);
-    assert.equal(browser.tabCount(), before, "the half-opened tab is closed");
+    assert.equal(tabCount(browser), before, "the half-opened tab is closed");
 
     // A sign-in popup closes itself: its view leaves the window that held it.
     const opened = await browser.run("open", { url: "https://login.example/" }, {});
@@ -209,5 +210,20 @@ test("bookmarking a tab keeps the page's whole address, not the shortened one a 
     assert.equal(saved.ok, true);
     assert.equal(saved.bookmark.url, long);
     assert.equal(bookmarks.list()[0].url, long);
+  } finally { browser.dispose(); }
+});
+
+test("a refusal for another caller's tab names the tab that was asked for (#660)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-660") });
+  try {
+    const runs = (await browser.run("open", { url: "https://run.example/" }, { run: "run-660" })).tab;
+    const chats = (await browser.run("open", { url: "https://chat.example/" }, {})).tab;
+    const refusal = (tab) => new RegExp(`^There is no tab ${tab}\\. Use operation tabs`);
+    const fromChat = await browser.run("read", { tab: runs }, {});
+    assert.equal(fromChat.not_executed, true);
+    assert.match(fromChat.error, refusal(runs));
+    assert.match((await browser.run("read", { tab: chats }, { run: "run-660" })).error, refusal(chats));
+    // The same words as for a tab that does not exist: the refusal does not say the tab is another's.
+    assert.match((await browser.run("read", { tab: "t999" }, {})).error, refusal("t999"));
   } finally { browser.dispose(); }
 });

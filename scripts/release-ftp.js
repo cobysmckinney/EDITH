@@ -29,7 +29,7 @@
 // and platform is reused, not built again (publishedModules).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -190,11 +190,23 @@ function runNpm(directory, platform) {
   if (result.status !== 0) throw new Error("npm ci for the dependencies archive failed.");
 }
 
+// Whether the file starts as a zip archive does (a local file header).
+export function isZipFile(path) {
+  let file;
+  try {
+    file = openSync(path, "r");
+    const start = Buffer.alloc(4);
+    return readSync(file, start, 0, 4, 0) === 4 && start.equals(Buffer.from("PK\x03\x04", "latin1"));
+  } catch { return false; }
+  finally { if (file !== undefined) closeSync(file); }
+}
+
 // exclude: paths inside the folder to leave out (zip only). A build for
 // another platform leaves out node_modules/.bin: its command shims are made
 // for the computer that ran npm (symlinks here, .cmd files on Windows), and
-// Wingman runs none of them.
-function zipDirectory(parent, name, archive, exclude = []) {
+// Wingman runs none of them. archive must end in .zip: Windows' tar.exe -a
+// picks the format from the name, and writes a tar under any other.
+export function zipDirectory(parent, name, archive, exclude = []) {
   const tar = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
   const result = process.platform === "win32"
     ? spawnSync(tar, ["-a", "-c", "-f", archive, "-C", parent, name], { encoding: "utf8" })
@@ -222,14 +234,19 @@ function buildModules(files, fingerprint, platform) {
     writeFileSync(join(work, "package.json"), manifest.content);
     const name = `${fingerprint}-${platform}.zip`;
     const cached = join(modulesCache, name);
-    if (!existsSync(cached)) {
+    // A cached archive that is not a zip (built as "<name>.zip.part", which
+    // Windows' tar.exe wrote as a tar) is built again.
+    if (!isZipFile(cached)) {
       console.log(`Building dependencies for ${platform} (npm ci)...`);
       runNpm(work, platform);
       mkdirSync(modulesCache, { recursive: true });
-      zipDirectory(work, "node_modules", `${cached}.part`, platform === thisPlatform() ? [] : [".bin"]);
+      const building = join(modulesCache, `building-${name}`);
+      rmSync(building, { force: true });
+      zipDirectory(work, "node_modules", building, platform === thisPlatform() ? [] : [".bin"]);
+      if (!isZipFile(building)) throw new Error(`The dependencies archive built for ${platform} is not a zip archive (${building}). Nothing was uploaded.`);
       rmSync(cached, { force: true });
-      copyFileSync(`${cached}.part`, cached);
-      rmSync(`${cached}.part`, { force: true });
+      copyFileSync(building, cached);
+      rmSync(building, { force: true });
     }
     return { fingerprint, platform, name, path: cached };
   } finally { rmSync(work, { recursive: true, force: true }); }

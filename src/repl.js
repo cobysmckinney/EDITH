@@ -90,8 +90,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     screen?.resize();
   };
   stdout.on("resize", onResize);
-  let resolveClose;
-  const closedPromise = new Promise((resolve) => { resolveClose = resolve; });
 
   // The pinned footer shows progress even while input is being edited. The
   // line-based TTY fallback only draws status while the prompt is idle.
@@ -163,7 +161,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
         resolve(value);
       }
       function cancelRead() {
-        if (interactive) rl.write(null, { ctrl: true, name: "u" });
+        discardTypedLine();
         finish(null);
       }
       waiters.push(finish);
@@ -173,6 +171,15 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       // true: the cursor stays at the end of a line typed before the prompt.
       if (interactive) rl.prompt(true);
     });
+  }
+
+  // What was typed into a cancelled prompt is not the next line: a secret
+  // would be drawn in clear at the next prompt and sent on Enter. Ctrl+U
+  // only deletes up to the cursor, so the cursor goes to the end first.
+  function discardTypedLine() {
+    if (!interactive) return;
+    rl.write(null, { ctrl: true, name: "e" });
+    rl.write(null, { ctrl: true, name: "u" });
   }
 
   // A line still being typed when a fresh prompt opens is not its answer
@@ -256,7 +263,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     // Ctrl+C cancels the active request, or quits when idle. The pending read
     // resolves to null so no prompt is left dangling; the main loop re-prompts.
     const waiter = waiters.shift();
-    if (waiter) waiter(null);
+    if (waiter) { discardTypedLine(); waiter(null); }
     try { ui.onCancel(true, "Ctrl+C"); } catch {}
   });
 
@@ -288,7 +295,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     clearInterval(statusTimer);
     clearStatusLine();
     for (const waiter of waiters.splice(0)) waiter(null);
-    resolveClose();
     return true;
   }
 
@@ -308,9 +314,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
 
     get closed() { return closed; },
     get viewMode() { return viewMode; },
-    get collapsed() { return collapsed; },
-
-    waitForClose() { return closedPromise; },
 
     readLine,
 
@@ -409,7 +412,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       const name = terminalText(entry.role).toUpperCase();
       if (interactive && !screen && name === "YOU" && text === lastInput) return entry;
       if (name === "THINKING" && collapsed) return entry;
-      if (name === "TOOL" && !activityVisible) return entry;
       if (hasOutputEntry) out("");
       hasOutputEntry = true;
       out(`  ${colorForRole(name)(name === "EDITH" ? "WINGMAN" : name)}`); // "EDITH" is the protocol role id
@@ -439,9 +441,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       if (activityVisible) out(`${color.dim(`[${new Date().toLocaleTimeString()}]`)} ${text}`);
       else if (isWarningActivity(text)) out(color.yellow(`  ${compactLine(text, 160)}`));
     },
-
-    clearActivity() { activityEntries.length = 0; },
-    hideActivity() { activityVisible = false; },
 
     toggleActivity() {
       activityVisible = !activityVisible;

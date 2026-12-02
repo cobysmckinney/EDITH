@@ -362,8 +362,11 @@ test("the total AGENTS.md limit leaves out a parent's file, by name, and keeps t
   writeFileSync(join(project, "AGENTS.md"), `Project rules.\n${"p".repeat(60_000)}\n`);
   writeFileSync(join(packages, "AGENTS.md"), "Package rules.\n");
   writeFileSync(join(chosen, "AGENTS.md"), `App rules.\n${"a".repeat(40_000)}\n`);
+  // The files a request is given, in order, read from the text's "From <path> (...)" lines.
+  const sentFiles = (context) => [...context.text.matchAll(/^From (.+) \((?:workspace|parent scope [^)]*), applied (?:last|earlier)\):$/gm)]
+    .map((match) => match[1]).filter((path) => path.startsWith(project));
   const guidance = readAgentsContext(chosen);
-  const sent = guidance.sections.map((section) => section.path).filter((path) => path.startsWith(project));
+  const sent = sentFiles(guidance);
   assert.deepEqual(sent, [join(packages, "AGENTS.md"), join(chosen, "AGENTS.md")], "closest files first to be kept, still outermost first");
   assert.ok(guidance.text.includes("App rules.") && guidance.text.includes("Package rules.") && !guidance.text.includes("Project rules."));
   assert.ok(guidance.text.includes(`From ${join(chosen, "AGENTS.md")} (workspace, applied last)`));
@@ -375,7 +378,7 @@ test("the total AGENTS.md limit leaves out a parent's file, by name, and keeps t
   // Within the limit nothing is left out or reported.
   writeFileSync(join(project, "AGENTS.md"), "Project rules.\n");
   const all = readAgentsContext(chosen);
-  assert.equal(all.sections.filter((section) => section.path.startsWith(project)).length, 3);
+  assert.equal(sentFiles(all).length, 3);
   assert.deepEqual(all.warnings.filter((warning) => warning.includes(project)), []);
 });
 
@@ -651,6 +654,21 @@ test("move_path refuses a destination that is a broken symlink", () => {
   assert.equal(readFileSync(source, "utf8"), "data");
   assert.ok(fs.lstatSync(destination).isSymbolicLink());
   rmSync(destination);
+});
+
+// #684: the link is the entry being moved, whether or not its target exists.
+test("move_path moves a symlink whose target is gone", () => {
+  const source = join(workspace, "current-release");
+  const destination = join(workspace, "previous-release");
+  const target = join(workspace, "releases", "42");
+  // A link needs Developer Mode or elevation on Windows.
+  try { fs.symlinkSync(target, source); } catch { return; }
+  const result = movePathTool({ source, destination });
+  assert.equal(result.action, "moved", JSON.stringify(result));
+  assert.equal(fs.lstatSync(source, { throwIfNoEntry: false }), undefined);
+  assert.equal(fs.readlinkSync(destination), target);
+  rmSync(destination);
+  assert.match(movePathTool({ source, destination }).error, /Source does not exist/);
 });
 
 test("move_path falls back to copy and delete across volumes", (t) => {

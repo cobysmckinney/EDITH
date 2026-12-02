@@ -4,6 +4,7 @@
 // actually read, and the record of what it changed comes from the task
 // evidence, never from the model's own account.
 import { resolveAbsPath } from "../paths.js";
+import { wasRetried } from "../task-evidence.js";
 
 export const SUBMIT_REPORT_NAME = "submit_report";
 export const REPORT_STATUSES = ["complete", "partial", "blocked"];
@@ -116,12 +117,15 @@ function checkFindings(findings, observed, requireSources, gaps) {
   return kept;
 }
 
-// The host's record of what this subagent changed: its own actions in the
-// shared task evidence, with their current state.
+// The host's record of what this subagent changed: its own actions in its
+// record of the task (src/task-evidence.js), with their current state.
+// retried: a failed or refused attempt the subagent then carried out, judged
+// as the task judges its own (wasRetried).
 export function changesFrom(evidence, actionIds) {
   if (!evidence || !actionIds?.size) return [];
   return evidence.actions.filter((action) => actionIds.has(action.id)).map((action) => ({
     id: action.id, tool: action.name, state: action.state, ...(typeof action.target === "string" ? { target: action.target } : {}),
+    ...(wasRetried(action, evidence.actions, evidence.archived) ? { retried: true } : {}),
   }));
 }
 
@@ -155,7 +159,8 @@ export function buildReport(outcome, { profile, observed, changes, blockedRetrie
     gaps.push(clip(outcome.stopped ?? outcome.failed, 500));
   }
   // Effects the host could not confirm keep the task from being complete.
-  const unsettled = changes.filter((change) => change.state !== "verified" && change.state !== "submitted");
+  // An attempt the subagent then redid is not one of them.
+  const unsettled = changes.filter((change) => change.state !== "verified" && change.state !== "submitted" && !change.retried);
   if (unsettled.length) gaps.push(`${unsettled.length} change${unsettled.length === 1 ? "" : "s"} by this subagent failed, did not run, or had an unknown outcome.`);
   if (blockedRetries > 0) {
     gaps.push(`${blockedRetries} change${blockedRetries === 1 ? " was" : "s were"} not run: a matching earlier change has an unknown effect. Inspect its target before retrying.`);

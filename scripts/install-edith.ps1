@@ -562,6 +562,8 @@ function Test-DesktopRuntime([string]$Root, [string]$Program) {
 # A .lnk needs the WScript.Shell COM object, which Constrained Language Mode
 # refuses; a .cmd launcher is the fallback. The desktop runtime is a windowed
 # program: it starts the desktop in its own process (no console).
+# src\desktop\app-identity.js (launcherCommandText) writes the same .cmd text
+# when an update moves Wingman to another runtime.
 function New-EdithShortcut([string]$Folder, [string]$Executable, [string]$MainJs, [string]$IconPath) {
   New-Item -ItemType Directory -Force -Path $Folder | Out-Null
   # Replaces a shortcut from before the rename to Wingman, as setup always
