@@ -90,8 +90,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     screen?.resize();
   };
   stdout.on("resize", onResize);
-  let resolveClose;
-  const closedPromise = new Promise((resolve) => { resolveClose = resolve; });
 
   // The pinned footer shows progress even while input is being edited. The
   // line-based TTY fallback only draws status while the prompt is idle.
@@ -288,7 +286,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     clearInterval(statusTimer);
     clearStatusLine();
     for (const waiter of waiters.splice(0)) waiter(null);
-    resolveClose();
     return true;
   }
 
@@ -308,9 +305,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
 
     get closed() { return closed; },
     get viewMode() { return viewMode; },
-    get collapsed() { return collapsed; },
-
-    waitForClose() { return closedPromise; },
 
     readLine,
 
@@ -409,7 +403,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       const name = terminalText(entry.role).toUpperCase();
       if (interactive && !screen && name === "YOU" && text === lastInput) return entry;
       if (name === "THINKING" && collapsed) return entry;
-      if (name === "TOOL" && !activityVisible) return entry;
       if (hasOutputEntry) out("");
       hasOutputEntry = true;
       out(`  ${colorForRole(name)(name === "EDITH" ? "WINGMAN" : name)}`); // "EDITH" is the protocol role id
@@ -439,9 +432,6 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       if (activityVisible) out(`${color.dim(`[${new Date().toLocaleTimeString()}]`)} ${text}`);
       else if (isWarningActivity(text)) out(color.yellow(`  ${compactLine(text, 160)}`));
     },
-
-    clearActivity() { activityEntries.length = 0; },
-    hideActivity() { activityVisible = false; },
 
     toggleActivity() {
       activityVisible = !activityVisible;

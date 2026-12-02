@@ -75,9 +75,9 @@ export function withShortcut(title, id, options) {
 }
 
 // Shortcuts that leave the message box alone while the user dictates into it
-// (switching chats or pages would end the recording): only text size and
-// the list then.
-const WHILE_DICTATING = new Set(["zoom-in", "zoom-out", "zoom-reset", "shortcuts"]);
+// (switching chats or pages would end the recording): only text size then.
+// The shortcut list is a Help page, so it waits like the other pages.
+const WHILE_DICTATING = new Set(["zoom-in", "zoom-out", "zoom-reset"]);
 export function allowedWhileDictating(id) {
   return WHILE_DICTATING.has(id);
 }

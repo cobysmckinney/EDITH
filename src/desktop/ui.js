@@ -135,7 +135,6 @@ export function createDesktopUI(send, onClose = () => {}) {
   const ui = {
     get closed() { return closed; },
     get viewMode() { return viewMode; },
-    get collapsed() { return collapsed; },
     get prompting() { return pending !== null; },
     // First-run setup happens in Settings, Models (the provider form with
     // its service presets and connection check), not in prompt cards.
@@ -166,8 +165,6 @@ export function createDesktopUI(send, onClose = () => {}) {
     append(entry, text) { entry.text += text; queueAppend(entry.id, String(text)); },
     flush: flushAppends,
     activity(text, level) { emit('activity', activityFields(text, level)); },
-    clearActivity() { emit('clear-activity'); },
-    hideActivity() { emit('activity-visible', { visible: false }); },
     toggleActivity() { emit('activity-visible'); },
     toggleCollapsed() { collapsed = !collapsed; emit('reasoning-visible', { visible: !collapsed }); },
     // "Show reasoning in replies" (the Activity drawer): this flag is the one
