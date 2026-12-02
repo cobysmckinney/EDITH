@@ -552,6 +552,19 @@ test("the browser panel does not take the keyboard from someone typing, nor answ
   assert.match(componentBody(panel, "CertificatePrompt"), /onClick=\{\(\) => answer\(null\)\}>Continue without one/);
 });
 
+test("the address bar takes the keyboard for a Ctrl+L pressed while it is shown, not again each time the panel is mounted (#663)", async () => {
+  // The app counts the Ctrl+L presses and never resets the count, and the
+  // panel is mounted anew each time it is shown.
+  const app = await rendererSource("App.jsx");
+  assert.match(app, /else if \(event\?\.type === 'browser-focus-address'\) setFocusAddress\(value => value \+ 1\);/);
+  assert.match(app, /\{browserShown && <BrowserPanel [^>]*focusAddress=\{browser\.focusAddress\}/);
+  // So the count the bar mounts with is an old request: only a change takes focus.
+  const address = componentBody(await rendererSource("BrowserPanel.jsx"), "AddressBar");
+  assert.match(address, /const shownFocusRequest = useRef\(focusRequest\);\n  useEffect\(\(\) => \{\n    if \(focusRequest === shownFocusRequest\.current\) return;\n    shownFocusRequest\.current = focusRequest;\n    field\.current\?\.focus\(\);\n    field\.current\?\.select\(\);\n  \}, \[focusRequest\]\);/);
+  assert.equal(address.match(/field\.current\?\.select\(\)/g).length, 1, "nothing else selects the address by itself");
+  assert.doesNotMatch(address, /if \(focusRequest\) \{ field\.current\?\.focus\(\)/);
+});
+
 test("focus comes back after a prompt is answered, a rename ends, Escape closes a menu and Activity closes (#503)", async () => {
   const chatView = await rendererSource("ChatView.jsx");
   assert.match(chatView, /useChange\(Boolean\(chat\.prompt\), shown => \{ if \(!shown && mayTakeFocus\(document\.activeElement, \{ ownField: input\.current \}\)\) input\.current\?\.focus\(\); \}\);/);

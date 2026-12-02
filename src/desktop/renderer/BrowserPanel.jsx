@@ -35,7 +35,16 @@ function AddressBar({ tab, focusRequest, onError }) {
   const field = useRef(null);
   const url = tab?.url ?? '';
   useEffect(() => { if (!editing) setText(addressOf(tab)); }, [url, tab?.id, editing]);
-  useEffect(() => { if (focusRequest) { field.current?.focus(); field.current?.select(); } }, [focusRequest]);
+  // Ctrl+L in a page asks for the address bar. Only a request made while the
+  // bar is shown takes the keyboard: the app keeps the count, so the one the
+  // bar mounts with is left over from an earlier showing of the panel.
+  const shownFocusRequest = useRef(focusRequest);
+  useEffect(() => {
+    if (focusRequest === shownFocusRequest.current) return;
+    shownFocusRequest.current = focusRequest;
+    field.current?.focus();
+    field.current?.select();
+  }, [focusRequest]);
   // A blank tab starts in the address bar, unless the user is typing in
   // another field (a follow-up in the message box while Wingman opens a tab):
   // the rest of their keys must not become a search in Wingman's tab.
