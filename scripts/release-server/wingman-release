@@ -99,6 +99,13 @@ checkout() {
   git -C "$CHECKOUT" clean -qfdx -e /release/cache/
 }
 
+# The commit a ref names. A branch name means the branch on GitHub: fetch
+# updates only origin/*, and the checkout's own branches stay where the first
+# clone left them (#631). Anything else (a commit, a tag) is read as typed.
+resolve_ref() {
+  git -C "$CHECKOUT" rev-parse --verify -q "origin/${1#origin/}^{commit}" || git -C "$CHECKOUT" rev-parse --verify -q "$1^{commit}"
+}
+
 short() { git -C "$CHECKOUT" rev-parse --short=12 "$1"; }
 version_at() { git -C "$CHECKOUT" show "$1:package.json" | node -p "JSON.parse(require('fs').readFileSync(0)).version"; }
 remote_tag() { git -C "$CHECKOUT" rev-parse -q --verify "refs/tags/$1^{commit}" 2>/dev/null || true; }
@@ -223,7 +230,7 @@ publish_beta() {
   require_secrets release-key.pem ftp-password github-token site-key
   fetch
   local sha tag released
-  sha=$(git -C "$CHECKOUT" rev-parse --verify -q "$ref^{commit}") || fail "unknown ref: $ref"
+  sha=$(resolve_ref "$ref") || fail "unknown ref: $ref"
   # Beta comes from next, or from master for a fix made there.
   on_branch "$sha" next || on_branch "$sha" master || fail "$ref ($(git -C "$CHECKOUT" rev-parse --short "$sha")) is on neither next nor master."
   released="$(released_tags "$sha" | tr '\n' ' ')$(serving "$sha")"
@@ -316,7 +323,7 @@ deploy_site_ref() {
   require_secrets site-key
   fetch
   local sha
-  sha=$(git -C "$CHECKOUT" rev-parse --verify -q "origin/${1#origin/}^{commit}" || git -C "$CHECKOUT" rev-parse --verify -q "$1^{commit}") || fail "unknown ref: $1"
+  sha=$(resolve_ref "$1") || fail "unknown ref: $1"
   deploy_site "$sha"
 }
 

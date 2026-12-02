@@ -47,6 +47,41 @@ test("beta is cut from next, and stable is never rebuilt unsigned", () => {
   assert.ok(stable.indexOf("\n  fi\n", otherwise) < stable.indexOf("deploy_site"), "the website and the GitHub release follow either way");
 });
 
+const git = (directory, ...args) => {
+  const result = spawnSync("git", ["-C", directory, "-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+};
+
+// #631: a clone of a repository whose default branch is next has a local
+// next, which the command's fetch never moves.
+test("a branch name given to beta or site means the branch on GitHub, not the checkout's own stale one", { skip: process.platform === "win32" }, (t) => {
+  const script = read("wingman-release");
+  const home = mkdtempSync(join(tmpdir(), "wingman-release-test-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const remote = join(home, "remote"), checkout = join(home, "EDITH");
+  git(home, "init", "--quiet", "--initial-branch=next", remote);
+  git(remote, "commit", "--quiet", "--allow-empty", "-m", "first");
+  git(remote, "branch", "master");
+  git(home, "clone", "--quiet", remote, checkout);
+  const cloned = git(checkout, "rev-parse", "next");
+  git(remote, "commit", "--quiet", "--allow-empty", "-m", "second");
+  git(remote, "tag", "nightly-20261201");
+  const head = git(remote, "rev-parse", "next");
+  assert.notEqual(head, cloned);
+
+  const resolve = (ref) => spawnSync("bash", ["-c", [`CHECKOUT='${checkout}'`, `${body(script, "fetch")}\n}`, `${body(script, "resolve_ref")}\n}`,
+    'fetch; resolve_ref "$1"'].join("\n"), "bash", ref], { encoding: "utf8" });
+  assert.equal(resolve("next").stdout.trim(), head);
+  assert.equal(git(checkout, "rev-parse", "next"), cloned, "the checkout's own branch is still where the clone left it");
+  assert.equal(resolve("origin/next").stdout.trim(), head);
+  assert.equal(resolve("master").stdout.trim(), cloned, "a branch the checkout has no local copy of");
+  assert.equal(resolve("nightly-20261201").stdout.trim(), head, "a tag");
+  assert.equal(resolve(cloned.slice(0, 12)).stdout.trim(), cloned, "a commit");
+  assert.deepEqual([resolve("nowhere").status, resolve("nowhere").stdout], [1, ""]);
+  for (const name of ["publish_beta", "deploy_site_ref"]) assert.match(body(script, name), /sha=\$\(resolve_ref "\$(ref|1)"\) \|\| fail "unknown ref/, name);
+});
+
 // Runs the command's own `logged` and `verify_install` around stand-in steps.
 function runLogged(steps) {
   const script = read("wingman-release");
