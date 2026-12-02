@@ -38,12 +38,41 @@ async function importToolModule(fullPath) {
 // cheap (stat-only) and almost never changes mid-turn. What's expensive is
 // re-reading and re-normalizing file content, so that part is cached per
 // file, keyed by mtime — correct even for an in-place edit with no rename,
-// unlike a coarser directory-mtime gate would be.
+// unlike a coarser directory-mtime gate would be. A file that failed is kept
+// the same way ({ mtime, failure }), so it is not parsed again until it changes.
 const skillFileCache = new Map();
 
-export function readUserSkills() {
+function loadSkillFile(name, filename, fullPath) {
+  const content = readFileSync(fullPath, "utf8");
+  // Learned skills carry provenance and usage counts in front matter;
+  // only the procedure itself reaches the model.
+  const learned = parseLearnedSkill(content);
+  const parsed = parseSkillMetadata(learned.body);
+  return { name, filename, path: fullPath,
+    ...parsed, content: normalizeGuidance(parsed.content),
+    ...(learned.meta ? { description: parsed.description || learned.meta.description, learned: learned.meta } : {}) };
+}
+
+// The skill of a file, or why it did not load: { skill } or { failure:
+// { filename, path, error } }. Served from the cache while the file is unchanged.
+function cachedSkillFile(name, filename, fullPath) {
+  const mtime = statSync(fullPath).mtimeMs;
+  const cached = skillFileCache.get(fullPath);
+  if (cached && cached.mtime === mtime) return cached;
+  let entry;
+  try { entry = { mtime, skill: loadSkillFile(name, filename, fullPath) }; }
+  catch (error) { entry = { mtime, failure: { filename, path: fullPath, error: error.message } }; }
+  skillFileCache.set(fullPath, entry);
+  return entry;
+}
+
+// Every skill file in ~/.edith/skills: { skills, failures }. A file that
+// cannot be read or parsed is left out of skills and listed in failures
+// with the reason, never with any of its text.
+export function readUserSkillFiles() {
   ensureExtensionDirs();
   const skills = [];
+  const failures = [];
   const seen = new Set();
   try {
     const files = readdirSync(SKILLS_DIR, { withFileTypes: true })
@@ -58,29 +87,33 @@ export function readUserSkills() {
       if (BUILT_IN_SKILL_NAMES.has(name.toLowerCase())) continue;
       seen.add(fullPath);
       try {
-        const mtime = statSync(fullPath).mtimeMs;
-        const cached = skillFileCache.get(fullPath);
-        if (cached && cached.mtime === mtime) {
-          skills.push(cached.skill);
-          continue;
-        }
-        const content = readFileSync(fullPath, "utf8");
-        // Learned skills carry provenance and usage counts in front matter;
-        // only the procedure itself reaches the model.
-        const learned = parseLearnedSkill(content);
-        const parsed = parseSkillMetadata(learned.body);
-        const skill = { name, filename: file.name, path: fullPath,
-          ...parsed, content: normalizeGuidance(parsed.content),
-          ...(learned.meta ? { description: parsed.description || learned.meta.description, learned: learned.meta } : {}) };
-        skillFileCache.set(fullPath, { mtime, skill });
-        skills.push(skill);
-      } catch {}
+        const entry = cachedSkillFile(name, file.name, fullPath);
+        if (entry.skill) skills.push(entry.skill);
+        else failures.push(entry.failure);
+      } catch {} // Removed since the folder was listed.
     }
   } catch {}
   for (const cachedPath of skillFileCache.keys()) {
     if (!seen.has(cachedPath)) skillFileCache.delete(cachedPath);
   }
-  return skills;
+  return { skills, failures };
+}
+
+export function readUserSkills() {
+  return readUserSkillFiles().skills;
+}
+
+const skillLoadReason = (failure) => String(failure.error).replace(/\s+/g, " ").slice(0, 300);
+
+// One warning line per skill file that did not load ("" when none), shown
+// like customToolLoadWarnings: again only when the text changes.
+export function skillLoadWarnings(failures = []) {
+  return failures.map((failure) => `Skill ${failure.filename} did not load: ${skillLoadReason(failure)}`);
+}
+
+// What the Skills page is given for each such file: plain fields.
+export function skillLoadFailuresView(failures = []) {
+  return failures.map((failure) => ({ file: failure.filename, reason: skillLoadReason(failure) }));
 }
 
 export function buildSkillsPromptContext(skills) {

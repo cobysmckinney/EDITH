@@ -8,7 +8,7 @@ A skill (workflow) is Markdown instructions Wingman follows for a kind of task. 
 /skills run ticket-triage Review the unassigned queue; propose changes only.
 ```
 
-Matching task words select the relevant built-in instructions; naming a workflow selects it too, and the model can load any workflow from the skill index with `use_skill`. Other workflows appear as short catalog entries to save context; personal skills too, until their names match the task or `/skills run` selects them. Selected skills get the prompt budget first. Built-in names are reserved: choose a different name for a personal variant. Skills are instructions for the model, not app integrations or enforced timers; give them your application, rubric and permitted changes.
+Matching task words select the relevant built-in instructions; naming a workflow selects it too, and the model can load any workflow from the skill index with `use_skill`. Other workflows appear as short catalog entries to save context; personal skills too, until their names match the task or `/skills run` selects them. Selected skills get the prompt budget first. Built-in names are reserved: choose a different name for a personal variant. A file in `~/.edith/skills` that cannot be loaded (longer than 32,000 characters, or with a malformed `edith-skill-metadata` block) is left out; Activity names it with the reason once, and `/skills` lists it under Skipped files. Skills are instructions for the model, not app integrations or enforced timers; give them your application, rubric and permitted changes.
 
 ## Learning skills from your work
 

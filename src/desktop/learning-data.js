@@ -1,6 +1,7 @@
 // Learning-loop data and actions for the desktop Skills page and the chat's
 // "learned" notices. Every argument from the renderer is validated here.
 import { saveConfig } from '../config.js';
+import { readUserSkillFiles, skillLoadFailuresView } from '../extensions.js';
 import { readLearningConfig, listSuggestions, LEARNING_MODES } from '../learning/state.js';
 import { skillHistory, undoSkillChange, restoreSkillVersion, listArchivedSkills, restoreArchivedSkill, archiveSkill, skillStats, SKILL_FILE_NAME, ARCHIVED_SKILL_ID } from '../learning/skill-store.js';
 import { approveSuggestion, rejectSuggestion } from '../learning/apply.js';
@@ -58,6 +59,8 @@ export function learningView() {
     memorySuggestions: queued.filter(item => item.kind === 'memory').map(suggestionView),
     // One row per archived copy. name is the copy's id ("<skill>" or "<skill>.<number>"): what unarchive takes.
     archived: listArchivedSkills().map(({ id, description }) => ({ name: id, description })),
+    // Files in the skills folder that did not load: { file, reason }, never their text.
+    skillWarnings: skillLoadFailuresView(readUserSkillFiles().failures),
   };
 }
 

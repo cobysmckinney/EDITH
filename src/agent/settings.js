@@ -12,7 +12,7 @@ import {
   normalizeConfigValue, normalizeToolMode, guidanceSharingEnabled, ensureExtensionDirs, freshConfigWarnings,
 } from "../config.js";
 import { changeModel } from "../api.js";
-import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolLoadWarnings } from "../extensions.js";
+import { readBuiltInSkills, readUserSkillFiles, skillLoadWarnings, loadCustomTools, customToolLoadWarnings } from "../extensions.js";
 import { TOOL_REGISTRY } from "../tools.js";
 import { workspaceAgentsPath } from "../paths.js";
 import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode, sameEndpoint, keyNeededMessage } from "../providers.js";
@@ -35,13 +35,15 @@ export function installSettings(ctx) {
 
   async function refreshExtensions(current) {
     ensureExtensionDirs();
-    const skills = [...readBuiltInSkills(), ...readUserSkills()];
+    const personal = readUserSkillFiles();
+    const skills = [...readBuiltInSkills(), ...personal.skills];
     const tools = await (dependencies.loadCustomTools ?? loadCustomTools)();
     if (current) checkCurrent(current);
     if (ctx.closed) return;
     ctx.userSkills = skills;
     ctx.userTools = tools;
-    reportCustomToolErrors(tools);
+    reportOncePerChange("skillWarnings", skillLoadWarnings(personal.failures));
+    reportOncePerChange("customToolWarnings", customToolLoadWarnings(tools));
     refreshSubagents();
     // Scheduled runs without computer permission never see those tools.
     const excluded = new Set(dependencies.excludeTools ?? []);
@@ -65,13 +67,14 @@ export function installSettings(ctx) {
     }
   }
 
-  // A tool file in ~/.edith/tools that fails to load is left out of the
-  // model's tools; each one is reported once per change, like subagents.
-  function reportCustomToolErrors(tools) {
-    const warnings = customToolLoadWarnings(tools);
+  // A file in ~/.edith/skills, ~/.edith/tools or ~/.edith/subagents that
+  // fails to load is left out. Its warning is shown in Activity when it first
+  // appears and again only when the warnings change, not on every request;
+  // ctx[field] keeps the text last shown.
+  function reportOncePerChange(field, warnings) {
     const notice = warnings.join("\n");
-    if (notice && notice !== ctx.customToolWarnings) for (const warning of warnings) ui.activity(warning, "warning");
-    ctx.customToolWarnings = notice;
+    if (notice && notice !== ctx[field]) for (const warning of warnings) ui.activity(warning, "warning");
+    ctx[field] = notice;
   }
 
   // Personal subagents in ~/.edith/subagents, with the overrides from
@@ -85,9 +88,7 @@ export function installSettings(ctx) {
     ctx.allSubagentProfiles = profiles;
     ctx.subagentSettings = settings;
     ctx.subagentProfiles = applySubagentSettings(profiles, settings);
-    const notice = warnings.join("\n");
-    if (notice && notice !== ctx.subagentWarnings) for (const warning of warnings) ui.activity(warning, "warning");
-    ctx.subagentWarnings = notice;
+    reportOncePerChange("subagentWarnings", warnings);
   }
 
   function refreshGuidance() {

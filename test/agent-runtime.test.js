@@ -2573,6 +2573,39 @@ test("a custom tool's load error is one Activity warning per change, not one per
   await agent.quit();
 });
 
+test("a skill file that does not load is one Activity warning per change, listed by /skills and in the Skills page's data (#677)", async () => {
+  const { learningView } = await import("../src/desktop/learning-data.js");
+  mkdirSync(SKILLS_DIR, { recursive: true });
+  const path = join(SKILLS_DIR, "long-sop.md");
+  writeFileSync(path, `# Long SOP\n\n${"PRIVATE-SOP-LINE do the thing.\n".repeat(1_200)}`);
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: async () => final(), loadCustomTools: async () => [] });
+  try {
+    await agent.start();
+    const warnings = () => ui.events.filter(([name, text, level]) => name === "activity" && level === "warning" && /^Skill /.test(text)).map(([, text]) => text);
+    const expected = "Skill long-sop.md did not load: The skill is longer than 32,000 characters.";
+    assert.deepEqual(warnings(), [expected]);
+    await agent.submit("/skills");
+    await agent.submit("/skills");
+    assert.equal(warnings().length, 1);
+    assert.ok(JSON.stringify(ui.events.at(-1)).includes(`Skipped files:\\n${expected}`), "/skills lists the file it left out");
+    assert.deepEqual(learningView().skillWarnings, [{ file: "long-sop.md", reason: "The skill is longer than 32,000 characters." }]);
+    assert.doesNotMatch(JSON.stringify(ui.events), /PRIVATE-SOP-LINE/);
+    // A different problem with the same file is reported again; a fixed file is not.
+    writeFileSync(path, "```edith-skill-metadata\n{bad\n```\n# Long SOP\n");
+    await agent.submit("/skills");
+    assert.deepEqual(warnings(), [expected, "Skill long-sop.md did not load: Malformed skill metadata JSON."]);
+    writeFileSync(path, "# Long SOP\n\n1. Do the thing.\n");
+    await agent.submit("/skills");
+    assert.equal(warnings().length, 2);
+    assert.doesNotMatch(JSON.stringify(ui.events.at(-1)), /Skipped files/);
+    assert.deepEqual(learningView().skillWarnings, []);
+  } finally {
+    await agent.quit();
+    rmSync(path, { force: true });
+  }
+});
+
 test("a custom tool that returns null does not end the turn or drop its neighbours' results (#391)", async () => {
   let round = 0, sent;
   const { agent, ui } = await agentWith(async (messages) => {
