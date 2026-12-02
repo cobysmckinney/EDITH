@@ -68,12 +68,14 @@ export function elevatedCommand(stepsPath, sha256) {
 }
 
 // What this (unelevated) PowerShell runs: asks Windows to start the
-// elevated one, then waits for it. Exits with DECLINED when nobody approved.
-export function requestScript(powershell, command) {
+// elevated one, then waits for it (unless wait is false). Exits with
+// DECLINED when nobody approved.
+export function requestScript(powershell, command, { wait = true } = {}) {
   const argumentList = `-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "${command}"`;
   return [
     `try { $elevated = Start-Process -FilePath ${powerShellLiteral(powershell)} -ArgumentList ${powerShellLiteral(argumentList)} -Verb RunAs -WindowStyle Hidden -PassThru }`,
     `catch { exit ${DECLINED} }`,
+    ...(wait ? [] : ["exit 0"]),
     "$null = $elevated.Handle",
     // Windows may not let this PowerShell ask an elevated one whether it has ended.
     "while ($true) { try { if ($elevated.HasExited) { break } } catch { if (-not (Get-Process -Id $elevated.Id -ErrorAction SilentlyContinue)) { break } }; Start-Sleep -Milliseconds 250 }",
@@ -88,30 +90,35 @@ const readText = (path) => {
 // Runs program with args as an administrator and waits for it. Resolves
 // { approved, exitCode, output, errors }: approved false when nobody
 // approved the prompt; exitCode null when the program never ran or its exit
-// code did not come back. Windows only.
-export async function runElevated({ program, args = [], env = {}, platform = process.platform, run = spawn, systemEnv = process.env } = {}) {
+// code did not come back. script: PowerShell to run instead of a program.
+// wait false: resolves once Windows has started it (for steps that wait for
+// this process to end); its few files then stay in the temporary folder,
+// which it may not have copied yet. Windows only.
+export async function runElevated({ program, args = [], env = {}, script = null, wait = true, platform = process.platform, run = spawn, systemEnv = process.env } = {}) {
   if (platform !== "win32") throw new Error("Running as an administrator is only for Windows.");
   const work = mkdtempSync(join(tmpdir(), "wingman-elevated-"));
+  let keep = false;
   try {
     const files = { output: join(work, "output.txt"), errors: join(work, "errors.txt"), result: join(work, "exit-code.txt") };
     // UTF-8 with a byte-order mark: Windows PowerShell reads a file without
     // one in the ANSI code page, which would garble other characters in paths.
-    const steps = Buffer.from(`\uFEFF${elevatedSteps({ program, args, env, ...files })}\r\n`, "utf8");
+    const steps = Buffer.from(`\uFEFF${script ?? elevatedSteps({ program, args, env, ...files })}\r\n`, "utf8");
     const stepsPath = join(work, "steps.ps1");
     writeFileSync(stepsPath, steps);
     const sha256 = createHash("sha256").update(steps).digest("hex");
     const powershell = windowsPowerShell(systemEnv);
-    const script = requestScript(powershell, elevatedCommand(stepsPath, sha256));
+    const request = requestScript(powershell, elevatedCommand(stepsPath, sha256), { wait });
     const code = await new Promise((done, fail) => {
-      const child = run(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+      const child = run(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(request, "utf16le").toString("base64")],
         { windowsHide: true, stdio: "ignore" });
       child.once("error", fail);
       child.once("close", (status) => done(status));
     });
     if (code === DECLINED) return { approved: false, exitCode: null, output: "", errors: "" };
+    if (!wait) { keep = true; return { approved: true, exitCode: null, output: "", errors: "" }; }
     const said = readText(files.result).trim();
     return { approved: true, exitCode: /^-?\d+$/.test(said) ? Number(said) : null, output: readText(files.output), errors: readText(files.errors) };
-  } finally { rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
+  } finally { if (!keep) rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
 }
 
 // The last line a program wrote that says something, for a message.
