@@ -44,15 +44,26 @@ test('schedulerStatus reports blocked with a reason', () => {
   fs.rmSync(lock);
 });
 
-test('a lock whose holder stopped beating is stale even when its PID belongs to a live program', () => {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A lock's last touch, moved into the past: its holder's beats have stopped.
+function backdate(path, hours = 48) {
+  const old = new Date(Date.now() - hours * 3_600_000);
+  fs.utimesSync(path, old, old);
+  return old;
+}
+const removeLockFiles = (name) => { for (const file of fs.readdirSync(fixture).filter((entry) => entry.startsWith(name))) fs.rmSync(join(fixture, file)); };
+
+test('a lock whose holder stopped beating is stale even when its PID belongs to a live program', async () => {
   const lock = join(fixture, 'beat.lock');
-  // A live PID (this test's parent) whose holder stated it beats every 30 s.
-  fs.writeFileSync(lock, JSON.stringify({ pid: process.ppid, owner: 'crashed', started: new Date().toISOString(), process_started: Date.now(), beat_ms: 30_000 }));
+  // A live PID (this test's parent) whose holder stated how often it beats.
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.ppid, owner: 'crashed', started: new Date().toISOString(), process_started: Date.now(), beat_ms: 20 }));
   assert.equal(scheduler.schedulerStatus(lock).running, true, 'freshly touched: held');
-  const old = new Date(Date.now() - 48 * 3_600_000);
-  fs.utimesSync(lock, old, old);
+  const old = backdate(lock);
   assert.equal(scheduler.schedulerStatus(lock).running, false);
   assert.equal(scheduler.schedulerStatus(lock).blocked, true);
+  // Its process exists, so it gets one more beat to show itself (#629).
+  assert.equal(scheduler.acquireSchedulerLock(lock, 'me', null, 30_000), false, 'not on first sight');
+  await sleep(40);
   assert.equal(scheduler.acquireSchedulerLock(lock, 'me', null, 30_000), true, 'the stale lock is reclaimed');
   assert.equal(JSON.parse(fs.readFileSync(lock, 'utf8')).beat_ms, 30_000);
   fs.utimesSync(lock, old, old);
@@ -63,7 +74,78 @@ test('a lock whose holder stopped beating is stale even when its PID belongs to 
   fs.writeFileSync(lock, JSON.stringify({ pid: process.ppid, owner: 'older', started: new Date().toISOString() }));
   fs.utimesSync(lock, old, old);
   assert.equal(scheduler.schedulerStatus(lock).running, true);
-  fs.rmSync(lock);
+  removeLockFiles('beat.lock');
+});
+
+// Tries for the lock on a few checks, a beat apart, as a scheduler's ticks do.
+async function takeOver(lock, owner, checks = 4) {
+  for (let check = 0; check < checks; check++) {
+    if (scheduler.acquireSchedulerLock(lock, owner, null, 20)) return true;
+    await sleep(40);
+  }
+  return false;
+}
+
+// #629: the marker a reclaim leaves was named after the owner's token, which
+// a scheduler keeps for as long as it runs. Once such an owner had been
+// reclaimed, taken the lock back and died, its marker refused every reclaim.
+test('a scheduler that was reclaimed and took the lock back can be reclaimed again', async () => {
+  const lock = join(fixture, 'twice.lock');
+  const holder = () => JSON.parse(fs.readFileSync(lock, 'utf8')).owner;
+  assert.equal(scheduler.acquireSchedulerLock(lock, 'A', null, 20), true);
+  // A stands still (the computer slept) and B takes the lock over.
+  backdate(lock);
+  assert.equal(await takeOver(lock, 'B'), true);
+  assert.equal(holder(), 'B');
+  // B's beats stop; A, still running with the same token, takes it back.
+  backdate(lock);
+  assert.equal(await takeOver(lock, 'A'), true);
+  assert.equal(holder(), 'A');
+  // A stops for good while holding it.
+  backdate(lock);
+  assert.equal(await takeOver(lock, 'C'), true, 'reclaimed from the same owner a second time');
+  assert.equal(holder(), 'C');
+  assert.equal(scheduler.schedulerStatus(lock).self, true);
+  removeLockFiles('twice.lock');
+});
+
+test('a reclaim marker nobody acted on stops refusing the reclaim after a day', () => {
+  const lock = join(fixture, 'marker.lock');
+  const dead = JSON.stringify({ pid: 2147483647, owner: 'gone', started: new Date().toISOString() });
+  fs.writeFileSync(lock, dead);
+  assert.equal(scheduler.acquireSchedulerLock(lock, 'first'), true, 'reclaimed, which leaves the marker of that holding');
+  // The same holding again, as left by a contender that died between writing its marker and deleting the lock.
+  fs.writeFileSync(lock, dead);
+  assert.equal(scheduler.acquireSchedulerLock(lock, 'second'), false, 'the marker says another contender is reclaiming it');
+  assert.equal(scheduler.acquireSchedulerLock(lock, 'second'), false);
+  for (const file of fs.readdirSync(fixture).filter((entry) => entry.startsWith('marker.lock.reclaimed-'))) backdate(join(fixture, file));
+  assert.equal(scheduler.acquireSchedulerLock(lock, 'second'), true, 'a marker older than a day is cleared before the reclaim');
+  assert.equal(JSON.parse(fs.readFileSync(lock, 'utf8')).owner, 'second');
+  removeLockFiles('marker.lock');
+});
+
+test('a holder that only stood still keeps its lock: stopped beats count on the second sighting', async () => {
+  const lock = join(fixture, 'asleep.lock');
+  const owner = () => JSON.parse(fs.readFileSync(lock, 'utf8')).owner;
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.ppid, owner: 'asleep', started: new Date().toISOString(), process_started: Date.now(), beat_ms: 20 }));
+  backdate(lock);
+  assert.equal(scheduler.acquireSchedulerLock(lock, 'me', null, 20), false, 'first sighting of stopped beats');
+  // It runs again and beats before the next check: alive, and the count starts over.
+  fs.utimesSync(lock, new Date(), new Date());
+  await sleep(40);
+  assert.equal(scheduler.acquireSchedulerLock(lock, 'me', null, 20), false);
+  assert.equal(owner(), 'asleep');
+  // Its beats stop for good: seen twice, a beat apart, the lock is reclaimed.
+  backdate(lock, 24);
+  assert.equal(scheduler.acquireSchedulerLock(lock, 'me', null, 20), false);
+  await sleep(40);
+  assert.equal(scheduler.acquireSchedulerLock(lock, 'me', null, 20), true);
+  assert.equal(owner(), 'me');
+  // A holder whose process is gone is not waited for.
+  fs.writeFileSync(lock, JSON.stringify({ pid: 2147483647, owner: 'gone', started: new Date().toISOString(), beat_ms: 20 }));
+  backdate(lock);
+  assert.equal(scheduler.acquireSchedulerLock(lock, 'next', null, 20), true);
+  removeLockFiles('asleep.lock');
 });
 
 test('a timed-out job whose kill fails is still reported, so the scheduler goes on', async () => {
