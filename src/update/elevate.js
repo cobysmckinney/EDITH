@@ -5,8 +5,8 @@
 // (src/update/uninstall.js).
 //
 // The steps are written to the temporary folder, which programs running as
-// this user can change. So the elevated PowerShell first copies them under
-// Program Files (found through Windows, not an environment variable) and
+// this user can change. So the elevated PowerShell first copies them into
+// Program Files\Wingman (found through Windows, not an environment variable) and
 // runs that copy only if it has the SHA-256 they had when written, as the
 // website's install.ps1 does (Invoke-Elevated). The program's output and
 // exit code come back through files in that temporary folder.
@@ -53,12 +53,12 @@ export function elevatedSteps({ program, args = [], env = {}, output, errors, re
   return lines.join("\r\n");
 }
 
-// The elevated command: copy the steps under Program Files, check the copy,
+// The elevated command: copy the steps into Program Files\Wingman, check the copy,
 // run it, remove it. It holds no double quote, since it is one argument. Its
 // variable has a name the steps will not reuse: they run in its scope.
 export function elevatedCommand(stepsPath, sha256) {
   return "$ErrorActionPreference = 'Stop'; " +
-    "$folder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'EDITH'; " +
+    "$folder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'; " +
     "New-Item -ItemType Directory -Force -Path $folder | Out-Null; " +
     "$elevatedStepsCopy = Join-Path $folder ('.elevated-' + [guid]::NewGuid() + '.ps1'); " +
     `Copy-Item -LiteralPath ${powerShellLiteral(stepsPath)} -Destination $elevatedStepsCopy; ` +

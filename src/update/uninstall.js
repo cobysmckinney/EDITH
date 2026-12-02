@@ -72,7 +72,7 @@ export function runsThisCopy(text, root, platform = process.platform) {
 }
 
 // Folders the installers put shortcuts in: [{ folder, admin }]. admin marks
-// the all-users folders (install-edith.ps1 -AllUsers).
+// the all-users folders (install-edith.ps1, unless -PerUser).
 function windowsShortcutFolders(env) {
   const script = "[Environment]::GetFolderPath('Desktop'); [Environment]::GetFolderPath('Programs'); " +
     "[Environment]::GetFolderPath('CommonDesktopDirectory'); [Environment]::GetFolderPath('CommonPrograms')";
@@ -175,7 +175,7 @@ export function isInstalledCopy(root) {
 }
 
 // Whether this account may change folder: writes a probe file and removes it.
-// A copy an administrator installed for every user (-AllUsers, under Program
+// A copy an administrator installed for every user (under Program
 // Files) cannot be removed from an ordinary prompt; access checks alone do
 // not say so on Windows, where they only read the read-only attribute.
 export function canChangeFolder(folder) {
@@ -220,16 +220,17 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
     remove.push({ label: "Desktop runtime (shared by every Wingman on this computer; downloaded again when needed)", path: runtime, bytes: pathSize(runtime),
       ...(platform === "win32" && within(execPath, runtime, platform) ? { afterExit: true } : {}) });
   }
-  // Program Files\EDITH keeps its name: an administrator put it there (the website's install.ps1 asks
-  // for one, as does -AllUsers), and the launcher looks for it.
-  const machine = platform === "win32" && env.ProgramFiles ? join(env.ProgramFiles, "EDITH") : null;
+  // Program Files\Wingman\electron: an administrator put it there (the website's install.ps1 asks
+  // for one, as does install-edith.ps1), and the launcher looks for it.
+  const machineFolder = platform === "win32" && env.ProgramFiles ? join(env.ProgramFiles, "Wingman") : null;
+  const machine = machineFolder ? join(machineFolder, "electron") : null;
   if (machine && existsSync(machine)) admin.push({ label: "Desktop runtime under Program Files (shared by every user of this computer)", path: machine, bytes: pathSize(machine), machineRuntime: true });
   const data = join(home, ".edith");
   if (withData && existsSync(data)) remove.push({ label: "Your Wingman data (chats, memory, skills, bots, settings, keys)", path: data, bytes: pathSize(data) });
   else if (existsSync(data)) kept.push(`Your data in ${data} (chats, memory, skills, bots, settings). Delete it too with: uninstall --data`);
   if (canChange(root)) remove.push({ label: "Install folder", path: root, bytes: pathSize(root), last: true });
   else admin.push({ label: "Install folder (installed by an administrator; shared by every user of this computer)", path: root, bytes: pathSize(root), installFolder: true,
-    underProgramFiles: platform === "win32" && Boolean(env.ProgramFiles) && sameText(platform)(resolve(root, "..")) === sameText(platform)(resolve(env.ProgramFiles)) });
+    underProgramFiles: Boolean(machineFolder) && [env.ProgramFiles, machineFolder].some((folder) => sameText(platform)(resolve(root, "..")) === sameText(platform)(resolve(folder))) });
   if (platform !== "win32") kept.push("Node.js stays installed.");
   if (platform === "win32" && env.APPDATA && existsSync(join(env.APPDATA, "Electron"))) {
     kept.push(`${join(env.APPDATA, "Electron")}: the desktop runtime's own cache, which other Electron apps run from source may share. Delete it yourself if nothing else uses it.`);
@@ -244,30 +245,35 @@ export function runtimeCacheDirectory({ env = process.env, platform = process.pl
 }
 
 // What an uninstall may remove as an administrator (Windows asks first):
-// Program Files\EDITH, a Wingman install folder directly under Program
-// Files, and the all-users shortcuts. Anything else an administrator put
-// somewhere is left to them.
+// Program Files\Wingman\electron, a Wingman install folder in Program
+// Files\Wingman (app, where the website installs it) or directly under
+// Program Files, and the all-users shortcuts. Anything else an administrator
+// put somewhere is left to them.
 export const elevatedRemovable = (item) => Boolean(item.machineRuntime || item.shortcut || item.underProgramFiles);
 
 // The PowerShell that removes them as an administrator once this process
 // (pid) has ended. It checks each path again itself, against the folders
-// Windows names, so it removes nothing else whatever it is given.
+// Windows names, so it removes nothing else whatever it is given. Program
+// Files\Wingman itself goes once nothing is left in it but the copy of
+// these steps (src/update/elevate.js).
 export function adminRemovalScript(paths, pid) {
   return [
     "$ErrorActionPreference = 'Continue'",
     "$programFiles = [Environment]::GetFolderPath('ProgramFiles')",
+    "$wingman = Join-Path $programFiles 'Wingman'",
     "$shortcutFolders = @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('CommonPrograms'))",
     "function Test-Removable([string]$Path) {",
     "  $full = [IO.Path]::GetFullPath($Path).TrimEnd('\\')",
     "  $parent = Split-Path -Parent $full",
-    "  if ($full -ieq (Join-Path $programFiles 'EDITH')) { return $true }",
-    "  if ($parent -ieq $programFiles -and (Test-Path -LiteralPath (Join-Path $full 'release.json')) -and (Test-Path -LiteralPath (Join-Path $full 'src\\main.js'))) { return $true }",
+    "  if ($full -ieq (Join-Path $wingman 'electron')) { return $true }",
+    "  if (($parent -ieq $programFiles -or $parent -ieq $wingman) -and (Test-Path -LiteralPath (Join-Path $full 'release.json')) -and (Test-Path -LiteralPath (Join-Path $full 'src\\main.js'))) { return $true }",
     "  return ($shortcutFolders -contains $parent) -and ((Split-Path -Leaf $full) -in @('Wingman.lnk', 'Wingman.cmd', 'EDITH.lnk', 'EDITH.cmd'))",
     "}",
     // Windows cannot delete the runtime this uninstall runs on until it has ended.
     `Wait-Process -Id ${Number(pid)} -Timeout 120 -ErrorAction SilentlyContinue`,
     "Start-Sleep -Seconds 2",
     `foreach ($path in @(${paths.map(powerShellLiteral).join(", ")})) { if (Test-Removable $path) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue } }`,
+    "if ((Test-Path -LiteralPath $wingman) -and -not (Get-ChildItem -LiteralPath $wingman -Force | Where-Object { $_.Name -notlike '.elevated-*.ps1' })) { Remove-Item -LiteralPath $wingman -Recurse -Force -ErrorAction SilentlyContinue }",
   ].join("\r\n");
 }
 
