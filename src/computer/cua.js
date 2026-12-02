@@ -13,6 +13,7 @@ import { createImageStore } from "../image-store.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { notExecuted, outcomeUnknown } from "../tool-results.js";
 import { isScreenLocked } from "../screen-lock.js";
+import { recordOwnWindowPids, recordedOwnWindowPids } from "./own-windows.js";
 
 const MAX_RESULT_CHARS = 40_000;
 let driverPromise;
@@ -66,8 +67,32 @@ export function setCuaAuthorizationPrompt(prompt) {
   authorizationPrompt = prompt;
 }
 
+// The pids whose windows are this process's own (the desktop app's). They
+// are never listed here, and are recorded so that no other Wingman process
+// (a scheduled run, the scheduler, the terminal) lists them either.
 export function setCuaExcludedPids(pids) {
   excludedPids = new Set([process.pid, ...pids.filter(Number.isSafeInteger)]);
+  try { recordOwnWindowPids([...excludedPids]); }
+  catch (error) { recordDiagnostic("cua_own_windows", { outcome: "failed", error }); }
+}
+
+// Every pid whose windows are Wingman's own: this process's, and those other
+// running Wingman processes recorded (./own-windows.js). Throws when the
+// records cannot be read, so an operation is refused instead of guessing.
+function ownWindowPids() {
+  try { return new Set([...excludedPids, ...recordedOwnWindowPids()]); }
+  catch (error) {
+    throw new Error(`Wingman could not read which windows are its own (${error.code ?? error.message}), so no window is listed or operated.`);
+  }
+}
+
+// A handle whose window turned out to be Wingman's own (the desktop app
+// started, or recorded itself, after the listing) is dropped when it is used.
+function dropOwnWindow(table, handle) {
+  if (!ownWindowPids().has(table.handles.get(handle).pid)) return false;
+  table.handles.delete(handle);
+  table.profiles.delete(handle);
+  return true;
 }
 
 export function installCuaTestDriver(fake) {
@@ -455,6 +480,9 @@ async function execute(operation, args, signal, owner) {
   }
   let actionSignal;
   try {
+    if (typeof args.window === "string" && dropOwnWindow(table, args.window)) {
+      return notExecuted("Unknown or expired window handle. Call list_windows again.", { diagnostic: "stale_reference" });
+    }
     const cua = await driver();
     const deadline = AbortSignal.timeout(120_000);
     actionSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
@@ -469,8 +497,10 @@ async function execute(operation, args, signal, owner) {
       dispatched = true;
       const response = await withLiveSession(cua, IMPLICIT_SESSION, () => cua.listWindows({ ...(args.pid === undefined ? {} : { pid: args.pid }),
         ...(args.on_screen_only === undefined ? {} : { onScreenOnly: args.on_screen_only }) }, options));
+      // Read after the listing, so a Wingman window that opened meanwhile is known.
+      const own = ownWindowPids();
       const next = new Map();
-      const windows = response.windows.filter(window => !excludedPids.has(window.pid) && Number.isSafeInteger(window.pid) && window.pid > 0
+      const windows = response.windows.filter(window => !own.has(window.pid) && Number.isSafeInteger(window.pid) && window.pid > 0
         && typeof window.windowId === "bigint" && window.windowId >= 0n).map(window => {
         const handle = `w_${randomUUID().replaceAll("-", "")}`;
         next.set(handle, { pid: window.pid, windowId: window.windowId });
