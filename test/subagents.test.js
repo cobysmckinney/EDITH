@@ -465,6 +465,45 @@ test("a personal subagent appears in delegate_task and is reloaded with extensio
   agent.quit();
 });
 
+// A custom tool as loadCustomTools returns it (src/extensions.js).
+function customTool(name, effect) {
+  return { name, effect, filename: `${name}.js`, path: join(fixture, `${name}.js`), execute: async () => ({ ok: true }),
+    definition: { type: "function", effect, function: { name, description: `Custom ${name}.`, parameters: { type: "object", properties: {} } } } };
+}
+
+test("a custom tool that declares itself read-only keeps a personal subagent read-only (#648)", async () => {
+  writeProfile("crm", "---\ndescription: Looks customers up\ntools: read_file, crm_lookup\n---\nLook up.\n");
+  writeProfile("crmwriter", "---\ndescription: Updates customers\ntools: read_file, crm_update\n---\nUpdate.\n");
+  const tools = [customTool("crm_lookup", "read-only"), customTool("crm_update", "mutating")];
+  const { api, sent } = router({ root: () => final("ok"), child: () => report({}) });
+  const agent = createAgent(mockUi(), { executeLlmCall: api, loadCustomTools: async () => tools });
+  await agent.start();
+  await agent.submit("Hello");
+  const delegate = sent[0].options.tools.find((tool) => tool.function.name === "delegate_task");
+  assert.match(delegate.function.description, /- crm \(read-only\): Looks customers up/);
+  assert.match(delegate.function.description, /- crmwriter \(can make changes\): Updates customers/, "a custom tool that changes things still makes its subagent able to act");
+  agent.quit();
+
+  // Settings, Subagents shows the same access and default budget as the agent uses.
+  const definitions = tools.map((tool) => tool.definition);
+  const shown = (view, name) => { const profile = view.profiles.find((entry) => entry.name === name); return [profile.readOnly, profile.defaultMaxRounds]; };
+  assert.deepEqual(shown(subagentsView(SUBAGENTS_DIR, definitions), "crm"), [true, 10]);
+  assert.deepEqual(shown(subagentsView(SUBAGENTS_DIR, definitions), "crmwriter"), [false, 30]);
+  assert.deepEqual(shown(saveSubagentsFromDesktop({ enabled: true, profiles: {} }, SUBAGENTS_DIR, definitions), "crm"), [true, 10]);
+});
+
+test("a personal subagent file that starts with a byte order mark loads (#648)", () => {
+  const withMark = "\uFEFF---\r\ndescription: Drafts\r\n---\r\nDraft.\r\n";
+  assert.equal(parseSubagentFile("drafter", withMark).description, "Drafts");
+  const directory = join(fixture, "marked");
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, "drafter.md"), withMark);
+  const { profiles, warnings } = readSubagentProfiles({ directory });
+  assert.deepEqual(warnings, []);
+  assert.equal(profiles.find((profile) => profile.name === "drafter")?.instructions, "Draft.");
+  assert.throws(() => parseSubagentFile("x", "\uFEFFno front matter"), /front matter/);
+});
+
 // ------------------------------------------------------------ settings --
 
 test("subagent settings are validated strictly and a broken file falls back to the defaults", () => {

@@ -12,7 +12,7 @@ import {
   normalizeConfigValue, normalizeToolMode, guidanceSharingEnabled, ensureExtensionDirs, freshConfigWarnings,
 } from "../config.js";
 import { changeModel } from "../api.js";
-import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolLoadWarnings } from "../extensions.js";
+import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolLoadWarnings, customToolDefinitions } from "../extensions.js";
 import { TOOL_REGISTRY } from "../tools.js";
 import { workspaceAgentsPath } from "../paths.js";
 import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode, sameEndpoint, keyNeededMessage } from "../providers.js";
@@ -51,7 +51,7 @@ export function installSettings(ctx) {
     if (!ctx.subagentProfiles.length) excluded.add(delegate.function.name);
     ctx.combinedToolDefinitions = [
       ...TOOL_DEFINITIONS.map((definition) => definition.function.name === delegate.function.name ? delegate : definition),
-      ...ctx.userTools.filter((t) => !t.error).map((t) => t.definition),
+      ...customToolDefinitions(ctx.userTools),
     ].filter((definition) => !excluded.has(definition.function.name));
     ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => ctx.isHeadless(),
       taskId: () => ctx.activeTaskEvidence?.taskId ?? null, prompt: (show, options) => ctx.promptSerially(show, options),
@@ -77,9 +77,11 @@ export function installSettings(ctx) {
   // Personal subagents in ~/.edith/subagents, with the overrides from
   // Settings applied. A file's problems are reported once, not on every turn.
   // subagentProfiles: the ones Wingman may delegate to; allSubagentProfiles:
-  // every one defined, for /subagents.
+  // every one defined, for /subagents. A listed custom tool counts as
+  // read-only when its file says so, like a built-in one.
   function refreshSubagents() {
-    const { profiles, warnings } = readSubagentProfiles({ isReadOnlyTool: (name) => isReadOnlyTool(name, TOOL_DEFINITIONS) });
+    const definitions = [...TOOL_DEFINITIONS, ...customToolDefinitions(ctx.userTools)];
+    const { profiles, warnings } = readSubagentProfiles({ isReadOnlyTool: (name) => isReadOnlyTool(name, definitions) });
     const { settings, warning } = readSubagentSettings();
     if (warning) warnings.push(warning);
     ctx.allSubagentProfiles = profiles;
