@@ -37,7 +37,7 @@ async function importToolModule(fullPath) {
 // long agentic turn can be 100+ rounds), but the directory listing itself is
 // cheap (stat-only) and almost never changes mid-turn. What's expensive is
 // re-reading and re-normalizing file content, so that part is cached per
-// file, keyed by mtime — correct even for an in-place edit with no rename,
+// file, keyed by mtime and size — correct even for an in-place edit with no rename,
 // unlike a coarser directory-mtime gate would be. A file that failed is kept
 // the same way ({ mtime, failure }), so it is not parsed again until it changes.
 const skillFileCache = new Map();
@@ -56,12 +56,14 @@ function loadSkillFile(name, filename, fullPath) {
 // The skill of a file, or why it did not load: { skill } or { failure:
 // { filename, path, error } }. Served from the cache while the file is unchanged.
 function cachedSkillFile(name, filename, fullPath) {
-  const mtime = statSync(fullPath).mtimeMs;
+  // Size as well as time: two saves inside one tick of the file system's
+  // clock (coarse on Windows) leave the modified time unchanged.
+  const { mtimeMs: mtime, size } = statSync(fullPath);
   const cached = skillFileCache.get(fullPath);
-  if (cached && cached.mtime === mtime) return cached;
+  if (cached && cached.mtime === mtime && cached.size === size) return cached;
   let entry;
-  try { entry = { mtime, skill: loadSkillFile(name, filename, fullPath) }; }
-  catch (error) { entry = { mtime, failure: { filename, path: fullPath, error: error.message } }; }
+  try { entry = { mtime, size, skill: loadSkillFile(name, filename, fullPath) }; }
+  catch (error) { entry = { mtime, size, failure: { filename, path: fullPath, error: error.message } }; }
   skillFileCache.set(fullPath, entry);
   return entry;
 }
