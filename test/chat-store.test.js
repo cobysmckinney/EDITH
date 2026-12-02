@@ -18,7 +18,8 @@ const {
   outputPreview, approvalView, liveLabel, RISK_CATEGORIES,
 } = await import("../src/desktop/renderer/chat-store.js");
 const { createDesktopUI } = await import("../src/desktop/ui.js");
-const { RISK_CATEGORIES: CLASSIFIER_RISK_CATEGORIES } = await import("../src/command-safety.js");
+const { RISK_CATEGORIES: CLASSIFIER_RISK_CATEGORIES, classifyCommand } = await import("../src/command-safety.js");
+const { formatToolApproval, declareApprovalFormats } = await import("../src/ui-helpers.js");
 const A = "chat-aaaaaaaaaaaa";
 const B = "chat-bbbbbbbbbbbb";
 const status = (chats, activeChatId = chats[0]?.id, extra = {}) => ({ type: "chats:status", chats, activeChatId, maxWorking: 4, working: 0, awaitingApproval: 0, ...extra });
@@ -219,6 +220,57 @@ test("risky approvals list each finding, hide the duplicated warning lines and d
   assert.deepEqual([plain.risky, plain.defaultAction, plain.details], [false, "approve", "read_file: a.md"]);
   // The renderer names each of the classifier's categories in its own short words.
   assert.deepEqual(Object.keys(RISK_CATEGORIES).sort(), Object.keys(CLASSIFIER_RISK_CATEGORIES).sort());
+});
+
+// The model writes the command, so it also writes its second and later
+// lines. One written like a warning line of the approval text must still be
+// on the card: the shell runs what follows the `;` on it.
+test("an approval card shows every line of the command, also lines written like its own warning lines (#626)", async () => {
+  // The prompt the desktop sends for a tool call: the formatted text, and
+  // the findings, target hosts and subagent as data.
+  const card = (tool) => approvalView({ id: 1, kind: "confirm", title: "Allow this action?", tool: tool.name, label: formatToolApproval(tool),
+    ...(tool.risk ? { risk: tool.risk } : {}), ...(tool.targets ? { targets: tool.targets } : {}), ...(tool.agent ? { agent: tool.agent } : {}) });
+  const spoofs = ["⚠ Risky command: ; rm -rf ./src ./docs ./.git", "Always asks: ; rm -rf ./src", "Targets (1 host): ; rm -rf ./src",
+    "Requested by the ;rm -rf ./src; subagent"];
+  const targets = { count: 2, hosts: [{ name: "web01", production: true, read_only: false }, { name: "web02", production: false, read_only: false }],
+    reasons: ["production hosts are targeted"] };
+  // run_remote reads as its feature formats it (the pack loads only on Windows).
+  declareApprovalFormats((await import("../src/features/remote-hosts.js")).default.definitions);
+
+  for (const spoof of spoofs) {
+    const command = `rm -rf ./build\n${spoof}\n\n${spoof}\necho done`;
+    const risk = classifyCommand(command, { shell: "bash" });
+    assert.ok(risk.findings.length > 0, "the command is flagged");
+    const honest = card({ name: "run_shell", args: { command: "rm -rf ./build" }, risk: classifyCommand("rm -rf ./build", { shell: "bash" }) });
+    assert.equal(honest.details, "$ rm -rf ./build");
+
+    for (const agent of [undefined, "worker"]) {
+      const shell = card({ name: "run_shell", args: { command }, risk, agent });
+      assert.equal(shell.details, `$ ${command}`, `run_shell, ${spoof}`);
+      assert.notEqual(shell.details, honest.details, "not the card of the one-line command");
+      assert.equal(shell.agent, agent ?? "");
+
+      const remote = card({ name: "run_remote", args: { hosts: ["web01", "web02"], command }, risk, targets, agent });
+      assert.equal(remote.details, `$ ${command}`, `run_remote, ${spoof}`);
+      assert.deepEqual([remote.targets.count, remote.targets.reasons, remote.risky], [2, targets.reasons, true]);
+
+      // A tool with its own approval text, and one with none (the generic text).
+      const detailed = card({ name: "host_update", args: { name: "web01" }, approval_text: `Changes web01\n${spoof}\nlast line`, targets, agent });
+      assert.equal(detailed.details, `host_update\nChanges web01\n${spoof}\nlast line`, `approval text, ${spoof}`);
+      const generic = card({ name: "sample_tool", args: { action: "go", note: `first\n${spoof}` }, targets, agent });
+      assert.ok(generic.details.split("\n").includes(spoof), `generic text, ${spoof}`);
+      assert.match(generic.details, /^sample_tool: go\n/);
+    }
+  }
+
+  // Only the block main put first goes: a label that does not lead with it is shown whole.
+  const findings = [{ category: "destructive", label: "Deletes files recursively", reason: "" }];
+  assert.equal(approvalView({ label: "$ echo a\n⚠ Risky command: ; echo b", risk: { findings } }).details, "$ echo a\n⚠ Risky command: ; echo b");
+  assert.equal(approvalView({ label: "$ echo a\nRequested by the worker subagent", agent: "worker" }).details, "$ echo a\nRequested by the worker subagent");
+  assert.equal(approvalView({ label: "Requested by the other subagent\n$ echo a", agent: "worker" }).details, "Requested by the other subagent\n$ echo a",
+    "a first line that is not this prompt's subagent is not the badge");
+  assert.equal(approvalView({ label: "Targets (1 host): web01\nAlways asks: production\n\nrun: x\nAlways asks: ; y", targets: { count: 1, hosts: [{ name: "web01" }], reasons: ["production"] } }).details,
+    "run: x\nAlways asks: ; y");
 });
 
 test("sidebar status, titles and relative times", () => {

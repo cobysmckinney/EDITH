@@ -580,7 +580,6 @@ const RISK_LINE = /^⚠ Risky command: /;
 const text = boundedText;
 
 const TARGET_LINE = /^(Targets \(\d+ hosts?\): |Always asks: )/;
-const AGENT_LINE = /^Requested by the .{1,40} subagent$/;
 
 // run_remote target hosts for the approval card: { count, hosts, reasons,
 // production } or null.
@@ -593,8 +592,23 @@ function targetsView(targets) {
   return { count, hosts, reasons, production: hosts.filter((host) => host.production).length };
 }
 
+// The request itself, from an approval's label. Main leads the label with
+// the lines the card shows from the prompt's data instead (the subagent that
+// asked, the target hosts, the findings), then a blank line. Only that
+// leading block is dropped. A later line that reads like one of them is part
+// of the command or text being approved, written by the model, and stays in
+// sight (#626).
+function approvalDetails(label, { agent, risky, targets }) {
+  const lines = label.split('\n');
+  let start = agent && lines[0] === `Requested by the ${agent} subagent` ? 1 : 0;
+  while (start < lines.length && ((targets && TARGET_LINE.test(lines[start])) || (risky && RISK_LINE.test(lines[start])))) start++;
+  if (start === 0) return label;
+  while (lines[start] === '') start++;
+  return lines.slice(start).join('\n');
+}
+
 // What an approval card shows: the tool, a description, the details without
-// the warning lines (shown as findings instead), and the findings.
+// the leading warning lines (shown as findings instead), and the findings.
 export function approvalView(prompt) {
   const findings = (Array.isArray(prompt?.risk?.findings) ? prompt.risk.findings : []).slice(0, 20)
     .filter((finding) => finding && typeof finding === 'object')
@@ -606,12 +620,9 @@ export function approvalView(prompt) {
   // "Always allow", and Deny is the default like for risky actions.
   const elevated = prompt?.elevated === true;
   const targets = targetsView(prompt?.targets);
-  let details = text(prompt?.label, 100_000);
-  if (risky) details = details.split('\n').filter((line) => !RISK_LINE.test(line)).join('\n').replace(/^\n+/, '');
-  if (targets) details = details.split('\n').filter((line) => !TARGET_LINE.test(line)).join('\n').replace(/^\n+/, '');
   // The card shows the requesting subagent as a badge.
   const agent = text(prompt?.agent, 40);
-  if (agent) details = details.split('\n').filter((line) => !AGENT_LINE.test(line)).join('\n').replace(/^\n+/, '');
+  const details = approvalDetails(text(prompt?.label, 100_000), { agent, risky, targets });
   const careful = risky || Boolean(targets?.reasons.length);
   return {
     tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings, elevated, targets,
