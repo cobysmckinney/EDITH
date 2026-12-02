@@ -202,6 +202,70 @@ test("$batch takes the strongest effect of its requests", () => {
   assert.throws(() => policy.classifyGraphRequest({ method: "POST", path: "/$batch", body: "x" }), /1 to 20/);
 });
 
+test("a $batch is judged on exactly the names Graph is sent: other spellings and unread properties are refused (#635)", async () => {
+  const batchArgs = (body) => ({ method: "POST", path: "/$batch", body });
+  const classify = (body) => policy.classifyGraphRequest(batchArgs(body));
+  const read = { id: "1", method: "GET", url: "/me" };
+  const send = { id: "1", method: "POST", url: "/me/sendMail", body: { message: {} } };
+  const refused = [
+    // The examples of the issue: Graph reads "Method" and "Requests" as "method" and "requests".
+    [{ requests: [{ id: "1", Method: "DELETE", url: "/me/messages/A" }] }, /cannot carry "Method"/],
+    [{ requests: [read], Requests: [send] }, /only "requests"[\s\S]*"Requests"/],
+    [{ requests: [read], REQUESTS: [send] }, /only "requests"/],
+    [{ requests: [read], extra: true }, /only "requests"/],
+    [{ Requests: [send] }, /1 to 20/],
+    // A second spelling beside the one that was judged.
+    [{ requests: [{ ...read, Method: "DELETE" }] }, /cannot carry "Method"/],
+    [{ requests: [{ ...read, Url: "/me/sendMail" }] }, /cannot carry "Url"/],
+    [{ requests: [{ ...read, URL: "/me/sendMail" }] }, /cannot carry "URL"/],
+    [{ requests: [{ ...read, method: "POST", url: "/search/query", Body: { message: {} } }] }, /cannot carry "Body"/],
+    [{ requests: [{ ...read, Headers: {} }] }, /cannot carry "Headers"/],
+    [{ requests: [{ ...read, dependson: ["0"] }] }, /cannot carry "dependson"/],
+    [{ requests: [{ ...read, somethingNew: 1 }] }, /cannot carry "somethingNew"/],
+    // Nothing is assumed about a nested request: no method is not a GET.
+    [{ requests: [{ id: "1", url: "/me/messages/A" }] }, /needs "method"/],
+    [{ requests: [{ id: "1", method: null, url: "/me" }] }, /needs "method"/],
+    [{ requests: [{ id: "1", method: ["GET"], url: "/me" }] }, /needs "method"/],
+    [{ requests: [{ id: "1", method: " GET", url: "/me" }] }, /needs "method"/],
+    [{ requests: [{ id: "1", method: "TRACE", url: "/me" }] }, /needs "method"/],
+    [{ requests: [{ id: "1", method: "GET" }] }, /needs "url"/],
+    [{ requests: [{ id: "1", method: "GET", url: ["/me"] }] }, /needs "url"/],
+    [{ requests: [[read]] }, /must be an object/],
+    [{ requests: [null] }, /must be an object/],
+    [[{ requests: [read] }], /1 to 20/],
+    // A nested request sends only the headers a top-level request may.
+    [{ requests: [{ ...read, method: "POST", url: "/search/query", headers: { "X-HTTP-Method": "DELETE" } }] }, /Header "X-HTTP-Method" is not supported/],
+    [{ requests: [{ ...read, headers: { Authorization: "Bearer x" } }] }, /Header "Authorization" is not supported/],
+    [{ requests: [{ ...read, headers: { Prefer: ["a"] } }] }, /needs a text value/],
+    [{ requests: [{ ...read, headers: "Prefer: x" }] }, /headers of a \$batch request must be an object/],
+  ];
+  const feature = createGraphFeature({ connection: createGraphConnection({ session: { status: () => ({}) }, notify: async () => ({ ok: true }) }) });
+  let network = 0;
+  const session = { accessToken: async () => { network++; throw new Error("the request must be refused before a token is asked for"); } };
+  for (const [body, reason] of refused) {
+    const label = JSON.stringify(body);
+    assert.throws(() => classify(body), reason, label);
+    // Refused for a person and for an unattended run alike; never "read", never sent, never described.
+    for (const headless of [false, true]) {
+      const assessment = feature.assess.graph_request(batchArgs(body), { headless });
+      assert.match(assessment.blocked.error, reason, label);
+      assert.equal(assessment.blocked.not_executed, true, label);
+    }
+    assert.equal(isReadOnlyTool("graph_request", TOOL_DEFINITIONS, batchArgs(body)), false, label);
+    await assert.rejects(graphApprovalDetail(batchArgs(body)), reason, label);
+    const result = await sendGraphRequest(batchArgs(body), { session, fetch: async () => { network++; } });
+    assert.match(result.error, reason, label);
+    assert.equal(result.not_executed, true, label);
+  }
+  assert.equal(network, 0);
+  // The exact names still work, with every property Graph documents for a batch request.
+  assert.equal(classify({ requests: [{ id: "1", method: "DELETE", url: "/me/messages/A" }] }).effect, "outward");
+  assert.equal(classify({ requests: [{ ...read, headers: { ConsistencyLevel: "eventual", prefer: "outlook.body-content-type=\"text\"" } },
+    { id: "2", method: "get", url: "/me/messages", dependsOn: ["1"], atomicityGroup: "g1" }] }).effect, "read");
+  assert.equal(classify({ requests: [{ id: "1", method: "PATCH", url: "/me/messages/A", headers: { "Content-Type": "application/json" }, body: { isRead: true } }] }).effect, "write");
+  assert.equal(policy.batchRequests({ requests: [read, send] }).length, 2);
+});
+
 test("sharing a calendar always asks, however the permission collection is reached", () => {
   for (const [method, path] of [
     ["POST", "/me/calendar/calendarPermissions"], ["PATCH", "/me/calendar/calendarPermissions/abc"],

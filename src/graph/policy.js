@@ -310,15 +310,68 @@ function sharedPlaceRisk(verb, names, body) {
   return namesForeignPlace(body) ? FOREIGN_PLACE : undefined;
 }
 
-function classifyBatch(body) {
-  const requests = body?.requests;
+// Request headers Wingman passes on, by lower-case name. No other header is
+// sent, at the top level or inside a $batch.
+export const HEADER_NAMES = new Map([["prefer", "Prefer"], ["if-match", "If-Match"], ["if-none-match", "If-None-Match"],
+  ["consistencylevel", "ConsistencyLevel"], ["content-type", "Content-Type"], ["accept", "Accept"]]);
+
+// A $batch body is sent to Graph exactly as given, and Graph binds JSON
+// property names without regard to case. The envelope and each request may
+// therefore carry only the names read here, spelled exactly like this:
+// "Requests" beside "requests", or "Method" for "method", is refused, never
+// ignored.
+const BATCH_REQUEST_KEYS = new Set(["id", "method", "url", "headers", "body", "dependsOn", "atomicityGroup"]);
+const quoted = (name) => JSON.stringify(String(name).slice(0, 40));
+
+function unknownKey(object, allowed) {
+  return Object.keys(object).find((key) => !allowed.has(key));
+}
+
+// Inside a $batch nothing is assumed: a request without a method is not a GET.
+function checkBatchMethod(method) {
+  if (typeof method !== "string" || !GRAPH_METHODS.includes(method.toUpperCase())) {
+    throw new Error(`Every $batch request needs "method": one of ${GRAPH_METHODS.join(", ")}.`);
+  }
+}
+
+function checkBatchHeaders(headers) {
+  if (headers === undefined) return;
+  if (!isRecord(headers)) throw new Error("headers of a $batch request must be an object.");
+  for (const [name, value] of Object.entries(headers)) {
+    if (!HEADER_NAMES.has(name.toLowerCase())) throw new Error(`Header ${quoted(name)} is not supported in a $batch request. Supported: ${[...HEADER_NAMES.values()].join(", ")}.`);
+    if (typeof value !== "string") throw new Error(`Header ${quoted(name)} of a $batch request needs a text value.`);
+  }
+}
+
+function checkBatchRequest(request) {
+  if (!isRecord(request)) throw new Error("Every $batch request must be an object with id, method and url.");
+  const unknown = unknownKey(request, BATCH_REQUEST_KEYS);
+  if (unknown !== undefined) {
+    throw new Error(`A $batch request cannot carry ${quoted(unknown)}. Its properties are, spelled exactly: ${[...BATCH_REQUEST_KEYS].join(", ")}.`);
+  }
+  checkBatchMethod(request.method);
+  if (typeof request.url !== "string") throw new Error('Every $batch request needs "url": a relative path such as /me/messages.');
+  checkBatchHeaders(request.headers);
+}
+
+// The requests of a $batch body, once every name in it is one the rules read.
+// The policy and the approval text both take them from here, so neither can
+// describe a batch the other did not check. Throws on anything else.
+export function batchRequests(body) {
+  const requests = isRecord(body) ? body.requests : undefined;
   if (!Array.isArray(requests) || !requests.length || requests.length > MAX_BATCH_REQUESTS) {
     throw new Error(`A $batch body needs "requests" with 1 to ${MAX_BATCH_REQUESTS} entries.`);
   }
+  const unknown = unknownKey(body, new Set(["requests"]));
+  if (unknown !== undefined) throw new Error(`A $batch body carries only "requests" (spelled exactly so); ${quoted(unknown)} cannot be sent with it.`);
+  requests.forEach(checkBatchRequest);
+  return requests;
+}
+
+function classifyBatch(body) {
   let effect = "read";
   const reasons = [];
-  for (const request of requests) {
-    if (!request || typeof request !== "object") throw new Error("Every $batch request must be an object with id, method and url.");
+  for (const request of batchRequests(body)) {
     const inner = classifyGraphRequest({ method: request.method, path: request.url, body: request.body }, { nested: true });
     if (RANK[inner.effect] > RANK[effect]) effect = inner.effect;
     for (const reason of inner.reasons) if (!reasons.includes(reason)) reasons.push(reason);
