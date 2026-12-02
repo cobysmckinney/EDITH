@@ -83,12 +83,16 @@ function windowsEntry({ reg = runReg, name = ENTRY_NAME, legacyName = LEGACY_ENT
       return old && { command: old.command, switchedOffElsewhere: old.switchedOffElsewhere, legacy: true };
     },
     async write(command) {
-      if (!(await reg(["add", RUN_KEY, "/v", name, "/t", "REG_SZ", "/d", windowsCommandLine(command), "/f"])).ok) {
-        throw new Error("Windows did not let Wingman add its sign-in entry (HKCU Run key).");
-      }
+      await this.rewrite(command);
       // Switched off in Task Manager earlier: turning it on here means on.
       await reg(["delete", APPROVED_KEY, "/v", name, "/f"]);
       if (hasLegacy) await removeValue(legacyName);
+    },
+    // The command alone: Task Manager's switch stays as the user left it.
+    async rewrite(command) {
+      if (!(await reg(["add", RUN_KEY, "/v", name, "/t", "REG_SZ", "/d", windowsCommandLine(command), "/f"])).ok) {
+        throw new Error("Windows did not let Wingman add its sign-in entry (HKCU Run key).");
+      }
     },
     // Moves the entry from the old name to the new one as it is: same
     // command, and Task Manager's on/off switch carried over.
@@ -142,6 +146,13 @@ function linuxEntry({ home, env }) {
       return { command: /^Exec=(.*)$/m.exec(text)?.[1] ?? "", switchedOffElsewhere: /^(Hidden=true|X-GNOME-Autostart-enabled=false)$/m.test(text) };
     },
     async write(command) { writeFileAtomically(path, desktopEntryText(command)); },
+    // The Exec line alone: a desktop's own switch for the entry (Hidden,
+    // X-GNOME-Autostart-enabled) stays as the user left it.
+    async rewrite(command) {
+      const text = readFileOrNull(path) ?? "";
+      const exec = `Exec=${command.map(desktopArgument).join(" ")}`;
+      writeFileAtomically(path, /^Exec=.*$/m.test(text) ? text.replace(/^Exec=.*$/m, () => exec) : desktopEntryText(command));
+    },
     async remove() { rmSync(path, { force: true }); },
     expected: (command) => command.map(desktopArgument).join(" "),
   };
@@ -172,6 +183,8 @@ function macEntry({ home }) {
       return { command: parts.join("\n"), switchedOffElsewhere: false };
     },
     async write(command) { writeFileAtomically(path, launchAgentText(command, home)); },
+    // A LaunchAgent file has no switch of its own to keep.
+    async rewrite(command) { await this.write(command); },
     async remove() { rmSync(path, { force: true }); },
     expected: (command) => command.map(xml).join("\n"),
   };
@@ -231,13 +244,16 @@ export function createSignInStart({ platform = process.platform, node = process.
   // At startup: an entry that points elsewhere (Node.js moved, or an
   // older install folder) is rewritten for this install, while the switch is
   // on, and one under the name from before the rename to Wingman is moved to
-  // the new name. Never creates an entry the user did not turn on.
+  // the new name. Never creates an entry the user did not turn on, and never
+  // turns one back on that they switched off in Task Manager or their
+  // desktop's settings: only enable() does that (#681).
   async function repair() {
     if (!entry || !command || !backgroundWanted()) return false;
     const found = await entry.read();
     if (!found) return false;
-    if (found.command === entry.expected(command)) return found.legacy ? entry.migrate() : false;
-    await entry.write(command);
+    const moved = found.legacy ? await entry.migrate() : false;
+    if (found.command === entry.expected(command)) return moved;
+    await entry.rewrite(command);
     return true;
   }
 

@@ -427,6 +427,54 @@ test("Windows: an entry named EDITH scheduler (before the rename) counts as on a
   assert.equal(registry.values.size, 0);
 });
 
+// #681: an update moves Wingman to another runtime folder, so the entry's
+// command changes. Putting that right at startup is not the user turning it on.
+test("Windows: repairing an entry's command leaves it switched off in Task Manager; turning it on here still clears that", async () => {
+  const registry = fakeRegistry();
+  const root = "C:\\Wingman";
+  const disabled = { type: "REG_BINARY", data: "030000000000000000000000" };
+  const first = autostart.createSignInStart({ platform: "win32", node: "C:\\runtimes\\v1\\electron.exe", root, reg: registry.reg, home });
+  await first.enable();
+  registry.values.set(`${APPROVED_KEY}|${autostart.ENTRY_NAME}`, disabled);
+  const second = autostart.createSignInStart({ platform: "win32", node: "C:\\runtimes\\v2\\electron.exe", root, reg: registry.reg, home });
+  assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [false, true]);
+  assert.equal(await second.repair(), true);
+  assert.match(registry.values.get(`${RUN_KEY}|${autostart.ENTRY_NAME}`).data, /^C:\\runtimes\\v2\\electron\.exe /);
+  assert.deepEqual(registry.values.get(`${APPROVED_KEY}|${autostart.ENTRY_NAME}`), disabled);
+  assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [true, true]);
+  assert.equal(await second.repair(), false, "nothing left to repair");
+
+  // Under the name from before the rename, pointing elsewhere: moved and repaired, still off.
+  registry.values.clear();
+  registry.values.set(`${RUN_KEY}|EDITH scheduler`, { type: "REG_SZ", data: "\"C:\\old\\node.exe\" \"C:\\Wingman\\src\\main.js\" scheduler" });
+  registry.values.set(`${APPROVED_KEY}|EDITH scheduler`, disabled);
+  assert.equal(await second.repair(), true);
+  assert.deepEqual([...registry.values.keys()].sort(), [`${APPROVED_KEY}|Wingman scheduler`, `${RUN_KEY}|Wingman scheduler`]);
+  assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [true, true]);
+
+  assert.equal((await second.enable()).switchedOffElsewhere, false, "turning it on here means on");
+  await second.disable();
+  assert.equal(registry.values.size, 0);
+});
+
+test("Linux: repairing an autostart entry's command keeps it switched off in the desktop's own settings", async () => {
+  const options = { platform: "linux", root: "/opt/wingman", home, env: {} };
+  const path = join(home, ".config", "autostart", "edith-scheduler.desktop");
+  const first = autostart.createSignInStart({ ...options, node: "/opt/node-22/bin/node" });
+  const second = autostart.createSignInStart({ ...options, node: "/opt/node-24/bin/node" });
+  for (const switchedOff of [(text) => text.replace("X-GNOME-Autostart-enabled=true", "X-GNOME-Autostart-enabled=false"), (text) => `${text}Hidden=true\n`]) {
+    await first.enable();
+    writeFileSync(path, switchedOff(readFileSync(path, "utf8")));
+    const off = readFileSync(path, "utf8");
+    assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [false, true]);
+    assert.equal(await second.repair(), true);
+    assert.equal(readFileSync(path, "utf8"), off.replace("/opt/node-22/bin/node", "/opt/node-24/bin/node"), "only the command changed");
+    assert.deepEqual([(await second.status()).current, (await second.status()).switchedOffElsewhere], [true, true]);
+    assert.equal((await second.enable()).switchedOffElsewhere, false, "turning it on here means on");
+  }
+  await second.disable();
+});
+
 test("without the Node.js the launcher started, the switch explains instead of writing", async () => {
   const registry = fakeRegistry();
   const start = autostart.createSignInStart({ platform: "win32", node: undefined, root: "C:\\Wingman", reg: registry.reg, home });
