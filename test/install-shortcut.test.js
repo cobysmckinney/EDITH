@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -226,7 +226,10 @@ test('an all-users install refuses a folder that other users can change', { skip
     '-Runtime', process.execPath, '-AllUsers', '-SkipRuntimeCheck', '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root });
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.match(result.stdout, /-AllUsers needs a folder only administrators can change, but .* can be changed by .*Users/);
-  assert.ok(result.stdout.includes(root), 'the install folder is named');
+  // tmpdir() may be the 8.3 short name (C:\Users\RUNNER~1); the script names
+  // the folder by its long name.
+  const named = [root, realpathSync.native(root)];
+  assert.ok(named.some((name) => result.stdout.includes(name)), `the install folder is named: ${result.stdout}`);
   assert.equal(existsSync(shortcuts), false, 'no shortcut is created');
 });
 
