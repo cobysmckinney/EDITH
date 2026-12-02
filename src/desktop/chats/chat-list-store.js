@@ -33,7 +33,11 @@ function readList(path, state) {
   return null;
 }
 
-// Persists the open-chat list (ids, titles, session ids, working folders) so a restarted
+// A saved time (ms since the epoch), or null: a list saved before the times
+// were kept has none, and the chat then counts from this start.
+const savedTime = (value) => (Number.isFinite(value) && value > 0 ? value : null);
+
+// Persists the open-chat list (ids, titles, session ids, times, working folders) so a restarted
 // Wingman shows the same chats. Conversation content stays in the sessions.
 export function createChatListStore(path) {
   const state = { blocked: false };
@@ -51,6 +55,7 @@ export function createChatListStore(path) {
           selection: validSelection(entry.selection),
           botId: typeof entry.botId === "string" && BOT_ID_PATTERN.test(entry.botId) ? entry.botId : null,
           settledAt: entry.settled === true && Number.isFinite(entry.settledAt) ? entry.settledAt : null,
+          createdAt: savedTime(entry.createdAt), lastActivity: savedTime(entry.lastActivity),
           // The folder the chat works in, or null (the default workspace).
           directory: normalizeDirectory(entry.directory),
         }));

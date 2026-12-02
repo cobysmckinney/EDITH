@@ -40,10 +40,10 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or, with recovery off, an automatic save that a later one of the same conversation replaces), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
 | `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
 | `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the chat's work complete (saved to History, shown under Settled) or reopens it. Settling the active chat activates the most recently used open chat (or keeps it active when there is none); no chat is created. Rejects while the chat works or has no conversation. Sending a message reopens a settled chat. |
-| `clearSettled()` | number | Closes every idle settled chat; their conversations stay in History. |
+| `clearSettled()` | number | Closes every idle settled chat; their conversations stay in History. Resolves the number this call closed: a chat another call is already closing is left to it. |
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
 | `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
-| `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
+| `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. Asked again while that chat is still opening, it resolves (or rejects) with the first call. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
 | `submit(chatId, text, attachmentIds = [])` | `undefined` | Starts a turn or slash command in that chat; resolves once accepted (not when finished; watch events). Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working: `N chats are already working, the most allowed at once...`. |
 | `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
 | `setForeground(allowed)` (on `edith.chats`) | boolean | Foreground Cua control for the whole app (boolean only, validated in the preload and main). Every chat's `meta.foreground` follows. Allowed while chats work. |
@@ -169,7 +169,7 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `openFolder(name)`, `overview()`, `memories()`,
 `saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
 `scheduleAction(id, action, payload)`, `autostart.status()`, `autostart.set(enabled)`, `skills()`, `permissions()`, `addPermission(rule)`,
-`removePermission(index)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `learning.*` (see Learning loop) and
+`removePermission(index, id)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `learning.*` (see Learning loop) and
 the script library methods below. `debugPack` takes a pack's `name` from
 `diagnostics().packs` (never a path) and `view` `contents` (the plain-text
 summary `node src/main.js debug --read` prints) or `file` (the pack file's
@@ -230,8 +230,9 @@ it), and each provider in `providers()` carries `windows`, `{ [modelId]: tokens 
 command an exact rule stands for, else `null`), and `tools` the tool names a rule
 can name today (an unknown name gets a warning, not a refusal). `movePermission`
 moves an allow or ask rule `'up'` or `'down'` past the next allow or ask rule;
-block rules apply wherever they are and are not moved. `id` must be the listed
-`details[index].id`, so a move from an out-of-date list is refused. Rules added
+block rules apply wherever they are and are not moved. `removePermission` and
+`movePermission` both need `id`, the listed `details[index].id`: a call without
+it is rejected, and so is a removal or a move from an out-of-date list. Rules added
 here get a dated `note` ("Added in Settings, YYYY-MM-DD"); "Always allow" adds
 "From an approval, YYYY-MM-DD". The renderer never writes a note itself.
 
@@ -573,11 +574,16 @@ batched per chat). Events without `chatId` are global.
   session (`run_shell_elevated`); the header shows "Admin session" with a close
   button (`closeAdmin`).
   `awaitingApproval` is the badge count. `done`/`error` are unseen results of a
-  chat that finished while not active (`error` = outcome `Needs attention` or a
-  failed start); `activate` returns it to `idle`. `working` counts
+  chat that finished while not active (`error` = an outcome that failed or did
+  not end properly (`isFailure` in `src/outcomes.js`: `Needs attention`,
+  `Failed`, `Timed out` and the others it rates as bad, and any word it does
+  not know), or a failed start); `activate` returns it to `idle`, and so does becoming the
+  active chat because the one shown was settled or closed. `working` counts
   working + awaiting chats. `sessionId` is the chat's current recovery record
   (null until it has a conversation); for a chat not started since launch
   (`ready: false`, `status: 'idle'`) it is the session it will reopen.
+  `createdAt` and `lastActivity` (ms since the epoch) are saved with the
+  open-chat list, so the order of the chats and their ages survive a restart.
   Renaming a chat names its conversation too: History lists it under that name
   after the chat closes and after a restart. See Telling the user for the taskbar
   flash and notifications.
@@ -643,7 +649,10 @@ apply buffered events with `seq > snapshot.seq` (the renderer's chat store does 
   (`src/agent/computer-lease.js`); Cua authorization prompts appear in the chat
   whose call is running.
 - `/new` or `/resume` resets the Cua session only when no other chat is working.
-- `/exit` in any chat closes the app; `forceQuit()` stops every chat and exits.
+- `/exit` in any chat closes the window as its close button does (see Closing
+  the window): the chat is not ended before that is decided, so it goes on
+  working when the question is answered Cancel. `forceQuit()` stops every chat
+  and exits.
 
 ## Telling the user
 

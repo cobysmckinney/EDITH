@@ -114,6 +114,9 @@ function connectDiagnostics(ctx) {
 //   otherWorkActive()       true while another agent in this process is working;
 //                           global model/provider/tool-mode changes are refused
 //   onSettingsChanged()     called after this agent changed global settings
+//   requestExit()           /exit calls this instead of quitting the agent: the
+//                           host decides whether Wingman closes (the desktop may
+//                           ask first) and quits its agents once it does
 export function createAgent(ui, dependencies = {}) {
   const ctx = createAgentContext(ui, dependencies);
   // A module that shares nothing, or a name shared twice, fails here.

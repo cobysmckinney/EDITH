@@ -577,6 +577,21 @@ test("move_path refuses a destination that is a broken symlink", () => {
   rmSync(destination);
 });
 
+// #684: the link is the entry being moved, whether or not its target exists.
+test("move_path moves a symlink whose target is gone", () => {
+  const source = join(workspace, "current-release");
+  const destination = join(workspace, "previous-release");
+  const target = join(workspace, "releases", "42");
+  // A link needs Developer Mode or elevation on Windows.
+  try { fs.symlinkSync(target, source); } catch { return; }
+  const result = movePathTool({ source, destination });
+  assert.equal(result.action, "moved", JSON.stringify(result));
+  assert.equal(fs.lstatSync(source, { throwIfNoEntry: false }), undefined);
+  assert.equal(fs.readlinkSync(destination), target);
+  rmSync(destination);
+  assert.match(movePathTool({ source, destination }).error, /Source does not exist/);
+});
+
 test("move_path falls back to copy and delete across volumes", (t) => {
   const source = join(workspace, "cross-src");
   mkdirSync(join(source, "nested"), { recursive: true });

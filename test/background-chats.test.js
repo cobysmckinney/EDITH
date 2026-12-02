@@ -48,10 +48,10 @@ async function until(condition, label = "condition") {
 
 let run = 0;
 // One "process": a chat manager with its own registry identity (pid).
-async function processWith(reply, { pid, alive, directory, listPath, tools = [], onRun }) {
+async function processWith(reply, { pid, alive, directory, listPath, tools = [], onRun, now }) {
   const events = [];
   const manager = createChatManager({
-    createAgent, send: (event) => events.push(event), store: createChatListStore(listPath), backgroundPollMs: 20, onRun,
+    createAgent, send: (event) => events.push(event), store: createChatListStore(listPath), backgroundPollMs: 20, onRun, now,
     background: createBackgroundRegistry({ directory, pid, startedAt: Date.now(), alive }),
     agentDependencies: { executeLlmCall: (messages, _onText, signal) => reply(messages, signal), loadCustomTools: async () => tools },
   });
@@ -221,11 +221,19 @@ test("closing with nothing working finishes at once, and a process that died mid
   const crashed = await processWith(async () => final("ok"), { ...env, pid: 1002 });
   const id = crashed.first;
   await crashed.manager.submit(id, "first message").done;
+  const idle = crashed.manager.create({ activate: false }).id;
+  await crashed.manager.whenStarted(idle);
+  const saved = summaryOf(crashed.manager, idle);
   await crashed.manager.quitAll({ timeoutMs: 2000 });
   mkdirSync(env.directory, { recursive: true });
   writeFileSync(join(env.directory, "1003.json"), JSON.stringify({ pid: 1003, startedAt: Date.now(), chats: [{ id, sessionId: null, done: false }] }));
-  const fresh = await processWith(async () => final("ok"), { ...env, pid: 1004 });
+  const later = Date.now() + 3_600_000;
+  const fresh = await processWith(async () => final("ok"), { ...env, pid: 1004, now: () => later });
   assert.equal(summaryOf(fresh.manager, id).background, false, "a dead process's chat is not shown as running");
+  // The other chat keeps its saved times (#666); what the task left arrives now.
+  assert.deepEqual([summaryOf(fresh.manager, idle).createdAt, summaryOf(fresh.manager, idle).lastActivity], [saved.createdAt, saved.lastActivity]);
+  assert.equal(summaryOf(fresh.manager, id).lastActivity, later);
+  assert.equal(summaryOf(fresh.manager, id).createdAt, summaryOf(crashed.manager, id).createdAt);
   assert.equal(existsSync(join(env.directory, "1003.json")), false, "its record is consumed");
   await until(() => fresh.events.some((event) => event.chatId === id && event.type === "message" && /ended without finishing/.test(event.entry.text)), "exit note");
   assert.ok(readdirSync(env.directory).every((name) => !name.startsWith("1003")));
