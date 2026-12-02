@@ -6,7 +6,7 @@
 // UI's secure prompt, and the answer goes straight to the DPAPI store in this
 // (main) process. Tool results carry credential_ref names only.
 import {
-  readHosts, getHost, addHost, updateHost, removeHost, normalizeHost, applyHostChanges, readFacts, saveObservedFacts, addHostNote, removeFacts,
+  readHosts, readInventory, getHost, addHost, updateHost, removeHost, normalizeHost, applyHostChanges, readFacts, saveObservedFacts, addHostNote, removeFacts,
   factsView, environmentIndexText, isStale, isLocalHostName, HOSTS_PATH, STALE_FACT_DAYS, TRANSPORTS, HOST_OS, AUTH_MODES,
 } from "../hosts.js";
 import { storeCredential, hasCredential, removeCredential } from "../credentials.js";
@@ -107,11 +107,29 @@ function hostSummary(host) {
   };
 }
 
+// Entries of hosts.json that failed validation, whatever the tag filter:
+// they are not usable hosts, and the user has to correct them by hand.
+function skippedHosts(skipped) {
+  if (!skipped.length) return {};
+  return {
+    skipped: skipped.map(({ name, reason }) => ({ name, reason })),
+    note: `${skipped.length} entr${skipped.length === 1 ? "y" : "ies"} in hosts.json could not be read and cannot be used until corrected there; nothing was removed. Tell the user.`,
+  };
+}
+
+// Every entry a new host is compared with: an entry that cannot be read
+// still protects its machine and still uses its stored credential.
+function protectionInventory() {
+  const { hosts, skipped } = readInventory();
+  return [...hosts, ...skipped];
+}
+
 function hostList(args = {}) {
   try {
-    let hosts = readHosts();
+    const inventory = readInventory();
+    let hosts = inventory.hosts;
     if (args.tag !== undefined) hosts = hosts.filter((host) => host.tags.includes(String(args.tag).toLowerCase()));
-    return { path: HOSTS_PATH, count: hosts.length, hosts: hosts.map(hostSummary) };
+    return { path: HOSTS_PATH, count: hosts.length, hosts: hosts.map(hostSummary), ...skippedHosts(inventory.skipped) };
   } catch (error) { return fail(error); }
 }
 
@@ -189,7 +207,7 @@ function assessHostUpdate(args = {}, { headless = false, hosts } = {}) {
 function assessHostAdd(args = {}, { headless = false, hosts, credentialStored } = {}) {
   try {
     const host = normalizeHost(args);
-    return protectionAssessment("host_add", host, hostAddReasons(host, hosts ?? readHosts(), { credentialStored }), headless);
+    return protectionAssessment("host_add", host, hostAddReasons(host, hosts ?? protectionInventory(), { credentialStored }), headless);
   } catch { return null; }
 }
 
@@ -228,7 +246,7 @@ function hostRemove(args = {}, { headless } = {}) {
   try {
     const host = removeHost(args.name);
     let credentialRemoved = false;
-    if (host.credential_ref && !readHosts().some((other) => other.credential_ref === host.credential_ref)) credentialRemoved = removeCredential(host.credential_ref);
+    if (host.credential_ref && !protectionInventory().some((other) => other.credential_ref === host.credential_ref)) credentialRemoved = removeCredential(host.credential_ref);
     // Reports what is on disk: a later host with the same name would
     // otherwise inherit this machine's facts and notes.
     let factsKept = true;
