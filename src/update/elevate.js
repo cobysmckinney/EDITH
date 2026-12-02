@@ -26,7 +26,7 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // text as a PowerShell string in single quotes. The typographic quotes end
 // such a string too.
 export function powerShellLiteral(text) {
-  return `'${String(text).replace(/['‘’‚‛]/g, (quote) => quote + quote)}'`;
+  return `'${String(text).replace(/['\u2018\u2019\u201A\u201B]/g, (quote) => quote + quote)}'`;
 }
 
 // One command-line argument as Windows programs (and Node.js) read it:
@@ -96,7 +96,7 @@ export async function runElevated({ program, args = [], env = {}, platform = pro
     const files = { output: join(work, "output.txt"), errors: join(work, "errors.txt"), result: join(work, "exit-code.txt") };
     // UTF-8 with a byte-order mark: Windows PowerShell reads a file without
     // one in the ANSI code page, which would garble other characters in paths.
-    const steps = Buffer.from(`﻿${elevatedSteps({ program, args, env, ...files })}\r\n`, "utf8");
+    const steps = Buffer.from(`\uFEFF${elevatedSteps({ program, args, env, ...files })}\r\n`, "utf8");
     const stepsPath = join(work, "steps.ps1");
     writeFileSync(stepsPath, steps);
     const sha256 = createHash("sha256").update(steps).digest("hex");
