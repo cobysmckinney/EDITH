@@ -1,5 +1,6 @@
 // Optional, versioned metadata at the start of a Markdown skill. No evaluator
 // executes helper paths; these are reviewable references to separately tested JS.
+const MAX_SKILL_FILE_CHARS = 32_000;
 const HEADER = /^```edith-skill-metadata\r?\n([\s\S]*?)\r?\n```\r?\n/;
 const MARKER = /```edith-skill-metadata/;
 const PRIVATE = /(?:[\w.+-]+@[\w.-]+\.[a-z]{2,}|https?:\/\/|(?:[A-Za-z]:\\|\/(?:home|Users|tmp|var|etc)\/)|\b(?:sk-[\w-]{20,}|AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{30,})\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)/i;
@@ -17,8 +18,11 @@ const list = (value, max = 20) => {
   value.forEach(item => phrase(item));
 };
 
+// Every message thrown here may be shown to the user as the reason a skill
+// file did not load: it names the rule, never any of the file's text.
 export function parseSkillMetadata(content) {
-  if (typeof content !== 'string' || content.length > 32_000) throw new Error('Invalid skill content.');
+  if (typeof content !== 'string') throw new Error('Invalid skill content.');
+  if (content.length > MAX_SKILL_FILE_CHARS) throw new Error(`The skill is longer than ${MAX_SKILL_FILE_CHARS.toLocaleString('en-US')} characters.`);
   if (!MARKER.test(content)) return { content, metadata: null };
   const match = HEADER.exec(content);
   if (!match || match[1].length > 8_000 || MARKER.test(content.slice(match[0].length))) throw new Error('Malformed skill metadata block.');
@@ -50,7 +54,8 @@ export function parseSkillMetadata(content) {
     }
   }
   const body = content.slice(match[0].length).trim();
-  if (!body || PRIVATE.test(body)) throw new Error('Skill metadata cannot include private sample content.');
+  if (!body) throw new Error('A skill with a metadata block needs text after the block.');
+  if (PRIVATE.test(body)) throw new Error('A skill with a metadata block cannot contain an email address, a web address, a file path, a key or an id in its text.');
   const instructions = `Prerequisites: ${metadata.prerequisites.join('; ')}\nParameters: ${JSON.stringify(metadata.parameters)}\nApplication assumptions: ${metadata.applications.map(app => `${app.name} ${app.version}`).join('; ') || 'none'}\nSteps:\n${metadata.steps.map((step, index) => `${index + 1}. ${step}`).join('\n')}\nVerification: ${metadata.verification.join('; ')}\nFailure recovery: ${metadata.failureRecovery.join('; ')}\nProvenance: ${metadata.provenance.level} (${metadata.provenance.source}); this is not authorization or proof for this run.\n${metadata.helpers?.length ? `Tested JS references (not auto-executed): ${metadata.helpers.map(helper => helper.path).join(', ')}\n` : ''}`;
   return { content: `${body}\n\n${instructions}`, metadata, description: metadata.summary };
 }

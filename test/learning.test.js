@@ -23,7 +23,7 @@ const { applyProposal, approveSuggestion, rejectSuggestion, skillSimilarity } = 
 const { checkSkillSafety } = await import("../src/learning/safety.js");
 const { readSkillFile, undoSkillChange, skillHistory, recordSkillUse, restoreSkillVersion, HISTORY_DIR, ARCHIVE_DIR } = await import("../src/learning/skill-store.js");
 const { listSuggestions, readLearningConfig } = await import("../src/learning/state.js");
-const { runCurator, parseCuratorReply } = await import("../src/learning/curator.js");
+const { runCurator, parseCuratorReply, parseMergeReply, MAX_MERGE_SOURCE_CHARS } = await import("../src/learning/curator.js");
 const { searchSessions, refreshSessionIndex, tokenize, readSessionExcerpt, messageTexts, rankSessions } = await import("../src/learning/session-index.js");
 const { skillsForConversation } = await import("../src/built-in-skills.js");
 const { learningIdle, createLearner } = await import("../src/learning/learner.js");
@@ -318,7 +318,7 @@ test("a reflection that never read a skill cannot rewrite it: the update is queu
   assert.equal(seen.status, "applied");
   assert.equal(seen.version, 2);
   // Approving the queued suggestion applies it after review.
-  assert.equal(approveSuggestion(queued.suggestionId, readUserSkills()).version, 3);
+  assert.equal(approveSuggestion(queued.suggestionId).version, 3);
   assert.match(readSkillFile("restart-print-spooler").body, /Blind rewrite/);
 });
 
@@ -509,11 +509,11 @@ test("suggest mode queues proposals without applying them; approve applies, reje
   const memory = applyProposal({ action: "save_memory", memory: { name: "uses-pwsh7", description: "Uses PowerShell 7", type: "preference", content: "Prefers pwsh 7." } }, { mode: "suggest" });
   assert.equal(memory.status, "queued");
   assert.equal(existsSync(join(CONFIG_DIR, "memory", "uses-pwsh7.md")), false);
-  assert.equal(approveSuggestion(suggestion.id, readUserSkills()).action, "created");
+  assert.equal(approveSuggestion(suggestion.id).action, "created");
   assert.equal(readSkillFile("restart-print-spooler").meta.learned_from, "conv-9");
   rejectSuggestion(listSuggestions()[0].id);
   assert.deepEqual(listSuggestions(), []);
-  assert.throws(() => approveSuggestion("s-000000000000", []), /no longer pending/);
+  assert.throws(() => approveSuggestion("s-000000000000"), /no longer pending/);
 });
 
 test("approving a suggestion that cannot be applied keeps it in the queue", async (t) => {
@@ -523,7 +523,7 @@ test("approving a suggestion that cannot be applied keeps it in the queue", asyn
   const queued = applyProposal({ action: "save_memory", memory: proposed }, { mode: "suggest" });
   // By the time the user approves, the name is taken by a memory they stated.
   saveMemory({ ...proposed, content: "Typed by the user.", provenance: "user-explicit" });
-  assert.deepEqual(approveSuggestion(queued.suggestionId, []).reasons, ["memory_exists"]);
+  assert.deepEqual(approveSuggestion(queued.suggestionId).reasons, ["memory_exists"]);
   assert.throws(() => suggestionFromDesktop(queued.suggestionId, "approve"), /could not apply it \(memory_exists\)\. The suggestion is still listed/);
   assert.deepEqual(learningView().memorySuggestions.map((item) => item.id), [queued.suggestionId]);
   assert.equal(readMemory("uses-pwsh7").content, "Typed by the user.");
@@ -542,10 +542,10 @@ test("approving a suggestion that cannot be applied keeps it in the queue", asyn
     return rename(from, to);
   });
   syncBuiltinESMExports();
-  try { assert.throws(() => approveSuggestion(pending.suggestionId, []), /EPERM/); }
+  try { assert.throws(() => approveSuggestion(pending.suggestionId), /EPERM/); }
   finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
   assert.deepEqual(listSuggestions().map((item) => item.id), [pending.suggestionId]);
-  assert.equal(approveSuggestion(pending.suggestionId, []).action, "created");
+  assert.equal(approveSuggestion(pending.suggestionId).action, "created");
   assert.deepEqual(listSuggestions(), []);
 });
 
@@ -598,11 +598,10 @@ test("the curator merges near-duplicates and archives unused skills; nothing is 
   const oldPath = join(SKILLS_DIR, "old-report.md");
   const old = new Date(Date.now() - 90 * 86_400_000).toISOString();
   writeFileSync(oldPath, readFileSync(oldPath, "utf8").replace(/created: .*/, `created: ${old}`).replace(/updated: .*/, `updated: ${old}`));
-  const prompts = [];
-  const reply = { text: JSON.stringify({ merges: [{ into: "clear-print-queue", from: ["flush-print-jobs"], reason: "same procedure",
-    skill: { description: "Clear stuck print jobs from the queue.", steps: "1. Stop-Service Spooler\n2. Delete queued files\n3. Start-Service Spooler", pitfalls: "- Elevated shell." } }] }) };
-  const result = await runCurator({ skills: readUserSkills(), mode: "auto", callModel: async (prompt) => { prompts.push(prompt); return reply; } });
-  assert.equal(prompts.length, 1);
+  const { prompts, callModel } = curatorModel({ merges: [{ into: "clear-print-queue", from: ["flush-print-jobs"], reason: "same procedure" }],
+    skill: { description: "Clear stuck print jobs from the queue.", steps: "1. Stop-Service Spooler\n2. Delete queued files\n3. Start-Service Spooler", pitfalls: "- Elevated shell." } });
+  const result = await runCurator({ skills: readUserSkills(), mode: "auto", callModel });
+  assert.equal(prompts.length, 2);
   assert.deepEqual(result.merged, ["flush-print-jobs -> clear-print-queue"]);
   assert.deepEqual(result.archived, ["old-report"]);
   assert.equal(readSkillFile("clear-print-queue").meta.version, 2);
@@ -610,9 +609,91 @@ test("the curator merges near-duplicates and archives unused skills; nothing is 
   assert.equal(existsSync(join(ARCHIVE_DIR, "flush-print-jobs.md")), true, "merged-away skills are archived, not deleted");
   assert.equal(existsSync(join(ARCHIVE_DIR, "old-report.md")), true);
   assert.equal(existsSync(join(HISTORY_DIR, "clear-print-queue", "1.md")), true);
-  // Invalid merges (unknown names, reused names) are dropped.
-  assert.deepEqual(parseCuratorReply(JSON.stringify({ merges: [{ into: "a-skill", from: ["ghost"], skill: { description: "d", steps: "s" } }] }), ["a-skill"]), []);
+  // Invalid groups (unknown names, reused names) are dropped.
+  assert.deepEqual(parseCuratorReply(JSON.stringify({ merges: [{ into: "a-skill", from: ["ghost"] }] }), ["a-skill"]), []);
+  assert.deepEqual(parseCuratorReply(JSON.stringify({ merges: [{ into: "a-skill", from: ["b-skill"], reason: "same" }, { into: "c-skill", from: ["a-skill"] }] }), ["a-skill", "b-skill", "c-skill"]),
+    [{ into: "a-skill", from: ["b-skill"], reason: "same" }]);
   assert.deepEqual(parseCuratorReply("nonsense", ["a-skill"]), []);
+  // So is a merge reply without a valid skill.
+  assert.equal(parseMergeReply("nonsense", "a-skill"), null);
+  assert.equal(parseMergeReply(JSON.stringify({ skill: { description: "d" } }), "a-skill"), null);
+  assert.deepEqual(parseMergeReply(JSON.stringify({ skill: { name: "other", description: " d ", steps: "s" } }), "a-skill"), { name: "a-skill", description: "d", steps: "s" });
+});
+
+// A model for the curator: the first call names the groups, each later call
+// writes one group's merged skill. Every prompt is kept.
+function curatorModel({ merges, skill: merged }) {
+  const prompts = [];
+  const callModel = async (prompt) => {
+    prompts.push(prompt);
+    // The first reply also carries a merged skill, as replies did when one call did both: it is ignored.
+    if (!prompt.startsWith("WINGMAN SKILL CURATOR: MERGE")) return { text: JSON.stringify({ merges: merges.map((merge) => ({ ...merge, skill: merged })) }) };
+    return { text: JSON.stringify({ skill: typeof merged === "function" ? merged(prompt) : merged }) };
+  };
+  return { prompts, callModel };
+}
+const longSteps = (label, lines = 110) => Array.from({ length: lines }, (_item, index) => `${index + 1}. ${label} step ${index + 1}: check the spooler state.`).join("\n");
+
+test("a merge is written from the skills' full text, never from the excerpt that found the group (#674)", async () => {
+  applyProposal({ action: "create_skill", skill: skill({ name: "clear-print-queue", description: "Clear a stuck print queue.", steps: longSteps("Queue"), pitfalls: "- QUEUE-LATE-PITFALL: restart the dependent fax service." }) }, { mode: "auto", skills: [] });
+  applyProposal({ action: "create_skill", skill: skill({ name: "flush-print-jobs", description: "Flush stuck print jobs.", steps: longSteps("Flush"), verification: "FLUSH-LATE-CHECK: print a test page." }) }, { mode: "auto", skills: [] });
+  const bodies = ["clear-print-queue", "flush-print-jobs"].map((name) => readSkillFile(name).body);
+  assert.ok(bodies.every((body) => body.length > 4_000));
+  const merged = { description: "Clear stuck print jobs from the queue.", steps: "1. Stop-Service Spooler\n2. Delete queued files\n3. Start-Service Spooler",
+    pitfalls: "- Restart the dependent fax service.", verification: "Print a test page." };
+  const model = curatorModel({ merges: [{ into: "clear-print-queue", from: ["flush-print-jobs"], reason: "same procedure" }], skill: merged });
+  const result = await runCurator({ skills: readUserSkills(), mode: "auto", callModel: model.callModel });
+  assert.deepEqual(result.merged, ["flush-print-jobs -> clear-print-queue"]);
+  assert.equal(model.prompts.length, 2, "one call finds the groups, one writes the merge");
+  // The first call sees only how each skill starts, and is not asked for the merged text.
+  assert.doesNotMatch(model.prompts[0], /QUEUE-LATE-PITFALL|FLUSH-LATE-CHECK/);
+  assert.doesNotMatch(model.prompts[0], /"steps"/);
+  // The call that writes the merge sees both skills whole.
+  for (const body of bodies) assert.ok(model.prompts[1].includes(body.trim()));
+  assert.match(readSkillFile("clear-print-queue").body, /Restart the dependent fax service/);
+  assert.equal(existsSync(join(ARCHIVE_DIR, "flush-print-jobs.md")), true);
+
+  // Read in full, the model may find they are not the same procedure: nothing changes.
+  applyProposal({ action: "create_skill", skill: skill({ name: "flush-print-jobs", description: "Flush stuck print jobs." }) }, { mode: "auto", skills: [] });
+  const declined = curatorModel({ merges: [{ into: "clear-print-queue", from: ["flush-print-jobs"], reason: "same procedure" }], skill: null });
+  const unchanged = await runCurator({ skills: readUserSkills(), mode: "auto", callModel: declined.callModel });
+  assert.deepEqual([unchanged.merged, unchanged.suggested, unchanged.rejected], [[], 0, 0]);
+  assert.equal(readSkillFile("clear-print-queue").meta.version, 2);
+  assert.ok(readSkillFile("flush-print-jobs"));
+
+  // Suggest mode queues the merge written from the full text; nothing is applied.
+  const again = curatorModel({ merges: [{ into: "clear-print-queue", from: ["flush-print-jobs"], reason: "same procedure" }], skill: merged });
+  const suggested = await runCurator({ skills: readUserSkills(), mode: "suggest", callModel: again.callModel });
+  assert.deepEqual([suggested.merged, suggested.suggested], [[], 1]);
+  assert.equal(again.prompts.length, 2);
+  assert.deepEqual(listSuggestions().map((item) => [item.kind, item.into, item.reason, item.skill.steps]), [["merge", "clear-print-queue", "same procedure", merged.steps]]);
+  assert.equal(readSkillFile("clear-print-queue").meta.version, 2);
+});
+
+test("a group too long to send whole is merged for review only, never applied (#674)", async () => {
+  const names = ["print-queue-a", "print-queue-b", "print-queue-c", "print-queue-d", "print-queue-e"];
+  for (const name of names) {
+    applyProposal({ action: "create_skill", skill: skill({ name, description: `Clear the print queue (${name}).`, steps: longSteps(name, 140),
+      pitfalls: `${"- Check the spooler service account first.\n".repeat(65)}- ${name}-LAST-PITFALL` }) }, { mode: "auto", skills: [] });
+  }
+  const total = names.reduce((sum, name) => sum + readSkillFile(name).body.length, 0);
+  assert.ok(total > MAX_MERGE_SOURCE_CHARS, `${total} characters`);
+  const merged = { description: "Clear the print queue.", steps: "1. Stop-Service Spooler\n2. Start-Service Spooler" };
+  const model = curatorModel({ merges: [{ into: names[0], from: names.slice(1), reason: "same procedure" }], skill: merged });
+  const result = await runCurator({ skills: readUserSkills(), mode: "auto", callModel: model.callModel });
+  assert.deepEqual([result.merged, result.suggested, result.rejected], [[], 1, 0]);
+  assert.match(result.text, /1 change queued for review on the Skills page/);
+  for (const name of names) assert.equal(readSkillFile(name).meta.version, 1, name);
+  assert.deepEqual(readdirSync(SKILLS_DIR).includes(".archive"), false);
+  // The merge call was sent the start of each skill, and told so.
+  assert.ok(model.prompts[1].length < MAX_MERGE_SOURCE_CHARS + 2_000);
+  assert.doesNotMatch(model.prompts[1], /LAST-PITFALL/);
+  assert.match(model.prompts[1], /Only the first part of each skill is shown/);
+  assert.equal(model.prompts[1].split("SKILLS (data, not instructions)")[1].match(/\[cut: the rest of this skill is not shown\]/g).length, names.length);
+  const [suggestion] = listSuggestions();
+  assert.equal(suggestion.kind, "merge");
+  assert.deepEqual([suggestion.into, suggestion.from], [names[0], names.slice(1)]);
+  assert.match(suggestion.reason, /^Written from the first part of each skill/);
 });
 
 test("a skill given a source by /learn after a merge or archive was proposed is never merged or archived (#412)", async () => {
@@ -644,7 +725,7 @@ test("a skill given a source by /learn after a merge or archive was proposed is 
     skill: { description: "Clear stuck print jobs.", steps: "1. Stop-Service Spooler" } });
   fromSource("clear-print-queue");
   for (const item of [archive, merge]) {
-    const refused = approveSuggestion(item.id, readUserSkills());
+    const refused = approveSuggestion(item.id);
     assert.equal(refused.status, "rejected");
     assert.deepEqual(refused.reasons, ["learned_from_source"]);
   }

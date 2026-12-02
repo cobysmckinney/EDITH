@@ -696,6 +696,41 @@ test('structured user skills load selectively; malformed/private metadata files 
   }
 });
 
+test("a personal skill file that does not load is reported with its file name and reason, never its text (#677)", async () => {
+  const { readUserSkillFiles, skillLoadWarnings, skillLoadFailuresView } = await import("../src/extensions.js");
+  const files = ["ok-skill.md", "long-sop.md", "bad-meta.md", "private-meta.md"];
+  const valid = { version: 1, summary: "Review records.", prerequisites: ["Source available"], parameters: {}, applications: [],
+    steps: ["Review records"], verification: ["Read back results"], failureRecovery: ["Stop"], provenance: { level: "proposed", source: "user-reviewed" } };
+  try {
+    writeFileSync(join(constants.SKILLS_DIR, files[0]), "# OK\n\n1. Do it.\n");
+    writeFileSync(join(constants.SKILLS_DIR, files[1]), `# Long SOP\n\n${"SECRET-SOP-LINE do the thing.\n".repeat(1_200)}`);
+    writeFileSync(join(constants.SKILLS_DIR, files[2]), "```edith-skill-metadata\n{\"summary\": SECRET-TYPO\n```\n# Records");
+    writeFileSync(join(constants.SKILLS_DIR, files[3]), `\`\`\`edith-skill-metadata\n${JSON.stringify(valid)}\n\`\`\`\n# Records\n\nMail jane@example.org.`);
+    const { skills, failures } = readUserSkillFiles();
+    assert.ok(skills.some((skill) => skill.name === "ok-skill"));
+    assert.equal(skills.some((skill) => ["long-sop", "bad-meta", "private-meta"].includes(skill.name)), false);
+    assert.deepEqual(readUserSkills(), skills);
+    const mine = failures.filter((failure) => files.includes(failure.filename));
+    assert.deepEqual(mine.map((failure) => failure.filename), ["bad-meta.md", "long-sop.md", "private-meta.md"]);
+    const warnings = skillLoadWarnings(mine);
+    assert.match(warnings[0], /^Skill bad-meta\.md did not load: .*metadata/);
+    assert.match(warnings[1], /^Skill long-sop\.md did not load: .*longer than 32,000 characters/);
+    assert.match(warnings[2], /^Skill private-meta\.md did not load: .*(email|web address|path)/);
+    assert.ok(warnings.every((line) => !line.includes("\n") && !/SECRET|jane@/.test(line)));
+    assert.deepEqual(skillLoadFailuresView(mine).map((entry) => Object.keys(entry)), [["file", "reason"], ["file", "reason"], ["file", "reason"]]);
+    assert.equal(skillLoadFailuresView(mine)[1].file, "long-sop.md");
+    // A file that still fails is not read again until it changes; a fixed one loads.
+    assert.equal(readUserSkillFiles().failures.find((failure) => failure.filename === "bad-meta.md"), mine[0]);
+    writeFileSync(join(constants.SKILLS_DIR, files[2]), "# Records\n\n1. Fixed.\n");
+    const fixed = readUserSkillFiles();
+    assert.ok(fixed.skills.some((skill) => skill.name === "bad-meta"));
+    assert.equal(fixed.failures.some((failure) => failure.filename === "bad-meta.md"), false);
+  } finally {
+    for (const file of files) rmSync(join(constants.SKILLS_DIR, file), { force: true });
+  }
+  assert.equal(readUserSkillFiles().failures.some((failure) => files.includes(failure.filename)), false);
+});
+
 test("readAgentsContext caches AGENTS.md content by mtime and picks up edits", () => {
   const first = readAgentsContext();
   assert.match(first.text, /fixture guidance/);

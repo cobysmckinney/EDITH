@@ -28,10 +28,12 @@ const { readSkillFile, undoSkillChange, skillHistory, saveLearnedSkill } = await
 const { parseLearnedSkill, formatLearnedSkill } = await import("../src/learning/skill-file.js");
 const { applyProposal, approveSuggestion } = await import("../src/learning/apply.js");
 const { learnedSkillRecords } = await import("../src/learning/curator.js");
+const { approveEditedSuggestion } = await import("../src/learning/skill-edit.js");
 const { listSuggestions } = await import("../src/learning/state.js");
 const { learningIdle } = await import("../src/learning/learner.js");
 const { skillBadge, skillSourceText } = await import("../src/desktop/renderer/learning-view.js");
 const { skillsView } = await import("../src/desktop/data.js");
+const { suggestionFromDesktop } = await import("../src/desktop/learning-data.js");
 
 mkdirSync(CONFIG_DIR, { recursive: true });
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
@@ -327,11 +329,55 @@ test("the background review may only suggest a change to a /learn skill; approvi
   const result = applyProposal(proposal, { mode: "auto", skills: readUserSkills(), seenSkills: ["customer-refunds"] });
   assert.equal(result.status, "queued");
   assert.equal(readSkillFile("customer-refunds").meta.version, 1);
-  const approved = approveSuggestion(listSuggestions()[0].id, readUserSkills());
+  const approved = approveSuggestion(listSuggestions()[0].id);
   assert.equal(approved.status, "applied");
   const file = readSkillFile("customer-refunds");
   assert.equal(file.meta.version, 2);
   assert.equal(file.meta.source, join(sops, "refunds.md"));
+});
+
+test("approving a queued suggestion applies it to the skill and mode the user was shown (#673)", () => {
+  const proposed = { name: "reset-user-password", description: "Reset a user's password in the admin console.", steps: "1. Open the admin console.\n2. Reset the password.\n3. Tell the user." };
+  const queued = applyProposal({ action: "create_skill", skill: proposed }, { mode: "suggest", skills: readUserSkills() });
+  assert.match(queued.text, /suggests a new skill: reset-user-password/);
+  // /learn then saves a skill whose name holds the same words in another order.
+  const sop = skillText("User password reset", "Reset a user's password the way the SOP requires.", join(sops, "refunds.md"))
+    .replace("## Procedure\n", "## Procedure\n\n0. Ask the user to confirm that the manager approved.\n");
+  assert.equal(saveSourceSkill({ name: "user-password-reset", content: sop }, { source: sops }).action, "skill_learned");
+  // The Skills page's Approve.
+  assert.deepEqual(suggestionFromDesktop(queued.suggestionId, "approve").suggestions, []);
+  assert.match(readSkillFile("reset-user-password").body, /Open the admin console/);
+  const learned = readSkillFile("user-password-reset");
+  assert.equal(learned.meta.version, 1);
+  assert.match(learned.body, /manager approved/);
+  assert.deepEqual(listSuggestions(), []);
+
+  // A new skill whose name was taken since is refused, never turned into an update.
+  const taken = applyProposal({ action: "create_skill", skill: { ...proposed, name: "new-hire-laptop", description: "Prepare a laptop for a new hire." } }, { mode: "suggest", skills: readUserSkills() });
+  saveSourceSkill({ name: "new-hire-laptop", content: onboarding() }, { source: sops });
+  const refused = approveSuggestion(taken.suggestionId);
+  assert.equal(refused.status, "rejected");
+  assert.deepEqual(refused.reasons, ["skill_exists"]);
+  assert.throws(() => suggestionFromDesktop(taken.suggestionId, "approve"), /could not apply it \(skill_exists\)\. The suggestion is still listed\. A skill named new-hire-laptop was saved after this was suggested\./);
+  // "Edit, then approve" follows the same rule.
+  assert.throws(() => approveEditedSuggestion(taken.suggestionId, "# New hire laptop\n\nEdited.\n"), (error) => error.reasons?.[0] === "skill_exists" && /saved after this was suggested\. Reject this suggestion/.test(error.message));
+  assert.equal(readSkillFile("new-hire-laptop").meta.version, 1);
+  assert.match(readSkillFile("new-hire-laptop").body, /Set up a new hire/);
+
+  // An update whose skill is gone is refused, never applied to a similar one.
+  saveLearnedSkill({ skill: { name: "restart-print-spooler", description: "Restart the print spooler and clear stuck jobs.", steps: "1. Restart it." } });
+  const update = applyProposal({ action: "update_skill", skill: { name: "restart-print-spooler", description: "Restart the print spooler and clear stuck jobs.", steps: "1. Stop it.\n2. Start it." } },
+    { mode: "suggest", skills: readUserSkills() });
+  assert.equal(update.mode, "update");
+  undoSkillChange("restart-print-spooler");
+  saveLearnedSkill({ skill: { name: "print-spooler-restart", description: "Restart the print spooler and clear stuck jobs.", steps: "1. Use the console." } });
+  const gone = approveSuggestion(update.suggestionId);
+  assert.equal(gone.status, "rejected");
+  assert.deepEqual(gone.reasons, ["missing_skill"]);
+  assert.throws(() => approveEditedSuggestion(update.suggestionId, "# Restart print spooler\n\nEdited.\n"), (error) => error.reasons?.[0] === "missing_skill");
+  assert.match(readSkillFile("print-spooler-restart").body, /Use the console/);
+  assert.equal(readSkillFile("restart-print-spooler"), null);
+  assert.deepEqual(listSuggestions().map((item) => item.id), [taken.suggestionId, update.suggestionId]);
 });
 
 test("the source field is written only for skills that have one", () => {

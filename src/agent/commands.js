@@ -266,8 +266,10 @@ export function installCommands(ctx) {
     if (arg.startsWith("run ")) return runSkillCommand(argument);
     if (arg === "curate") return curateSkillsCommand(raw);
     if (arg === "undo" || arg.startsWith("undo ")) return undoSkillCommand(argument.slice(4).trim());
+    // Files in ~/.edith/skills that did not load, with the reason.
+    const skipped = ctx.skillWarnings ? `\n\nSkipped files:\n${ctx.skillWarnings}` : "";
     if (!ctx.userSkills.length) {
-      return display("Skills", `No skills available.\n\nAdd .md or .txt files to ~/.edith/skills/ to define domain skills and workflows.`);
+      return display("Skills", `No skills available.\n\nAdd .md or .txt files to ~/.edith/skills/ to define domain skills and workflows.${skipped}`);
     }
     if (argument && arg !== "list") {
       const name = arg.replace(/^show\s+/, "");
@@ -276,7 +278,7 @@ export function installCommands(ctx) {
       return display("Skills", `Skill not found: ${argument}. Available: ${ctx.userSkills.map(s => s.name).join(", ")}`);
     }
     const listing = ctx.userSkills.map((s) => `  ${s.name}${s.builtIn ? "  [built-in]" : s.learned ? `  [${s.learned.origin} v${s.learned.version}]` : "  [personal]"}\n    ${s.description || "Your custom workflow."}`).join("\n\n");
-    return display("Workflows", `${listing}\n\n/skills show <name>             Read the workflow\n/skills run <name> <task>        Start a workflow\n\nPersonal skills: ${SKILLS_DIR}`);
+    return display("Workflows", `${listing}\n\n/skills show <name>             Read the workflow\n/skills run <name> <task>        Start a workflow\n\nPersonal skills: ${SKILLS_DIR}${skipped}`);
   }
 
   async function agentsCommandReportingErrors(argument) {

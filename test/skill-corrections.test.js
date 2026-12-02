@@ -19,7 +19,7 @@ const { CONFIG_PATH, CONFIG_DIR, SKILLS_DIR } = await import("../src/constants.j
 const { SKILL_FIELD_LIMITS, REQUIRED_SKILL_FIELDS, MAX_SKILL_CHARS, bodyDescription, changedLines, lineDiff, renderSkillBody } = await import("../src/learning/skill-file.js");
 const { checkSkillSafety, checkSkillText, safetyReasonText } = await import("../src/learning/safety.js");
 const { parseReflection } = await import("../src/learning/reflect.js");
-const { parseCuratorReply } = await import("../src/learning/curator.js");
+const { parseMergeReply } = await import("../src/learning/curator.js");
 const { applyProposal } = await import("../src/learning/apply.js");
 const { listSuggestions, queueSuggestion } = await import("../src/learning/state.js");
 const { readSkillFile, skillHistory, undoSkillChange, HISTORY_DIR, ARCHIVE_DIR } = await import("../src/learning/skill-store.js");
@@ -69,13 +69,13 @@ test("the learner's three validators read the same field limits", () => {
   assert.deepEqual([...REQUIRED_SKILL_FIELDS], ["name", "description", "steps"]);
   for (const field of ["description", "when_to_use", "steps", "pitfalls", "verification"]) {
     const atLimit = "x".repeat(SKILL_FIELD_LIMITS[field]);
-    const merge = (value) => JSON.stringify({ merges: [{ into: "a-skill", from: ["b-skill"], skill: { description: "d", steps: "s", [field]: value } }] });
+    const merge = (value) => JSON.stringify({ skill: { description: "d", steps: "s", [field]: value } });
     assert.equal(parseReflection(JSON.stringify({ action: "create_skill", skill: skill({ [field]: atLimit }) })).action, "create_skill", field);
     assert.equal(parseReflection(JSON.stringify({ action: "create_skill", skill: skill({ [field]: `${atLimit}x` }) })).action, "none", field);
     assert.equal(checkSkillSafety(skill({ [field]: atLimit })).reasons.includes(`invalid_${field}`), false, field);
     assert.deepEqual(checkSkillSafety(skill({ [field]: `${atLimit}x` })).reasons, [`invalid_${field}`]);
-    assert.equal(parseCuratorReply(merge(atLimit), ["a-skill", "b-skill"]).length, 1, field);
-    assert.equal(parseCuratorReply(merge(`${atLimit}x`), ["a-skill", "b-skill"]).length, 0, field);
+    assert.equal(parseMergeReply(merge(atLimit), "a-skill")[field], atLimit, field);
+    assert.equal(parseMergeReply(merge(`${atLimit}x`), "a-skill"), null, field);
   }
 });
 
