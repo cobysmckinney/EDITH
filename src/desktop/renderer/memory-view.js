@@ -1,6 +1,8 @@
 // Pure view helpers for the Memory page (tested in Node): where a memory came
 // from, where it applies, and which memories a newer one has replaced.
 
+import { filterByWords } from './search-view.js';
+
 // Who stated the memory. Older files do not say, so they get no tag.
 export function provenanceTag(memory) {
   if (memory?.provenance === 'user-explicit') return { label: 'You told Wingman', tone: 'tag-sage' };
@@ -41,7 +43,8 @@ export function memoryFacts(memory, memories = [], when = value => value) {
   return facts;
 }
 
-// Does the search box's text match this memory?
-export function matchesMemory(memory, needle) {
-  return !needle || `${memory.name} ${memory.description} ${memory.content}`.toLowerCase().includes(needle);
+// The memories the search box keeps: every word typed, in any order, in the
+// name, summary, details or where the memory applies.
+export function filterMemories(memories, query) {
+  return filterByWords(memories, query, memory => [memory?.name, memory?.description, memory?.content, memory?.project, memory?.application]);
 }

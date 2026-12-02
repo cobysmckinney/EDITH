@@ -68,6 +68,7 @@ These are read from the environment only:
 | LEARNING_CURATE_WEEKLY | 0 | 1 or 0 (also true/false, yes/no, on/off) |
 | SEARCH_PROVIDER | duckduckgo | one of duckduckgo, brave, tavily, searxng |
 | SEARCH_API_KEY | none | text |
+| SEARCH_KEY_PROVIDER | none | one of duckduckgo, brave, tavily, searxng |
 | SEARCH_URL | none | an http:// or https:// address |
 | GRAPH_CLIENT_ID | Microsoft Graph Command Line Tools | an application (client) ID |
 | GRAPH_CLOUD | Global | Global, USGov or USGovDoD |
@@ -320,9 +321,15 @@ Where web_search gets results: duckduckgo needs no key, brave and tavily need SE
 
 ### SEARCH_API_KEY
 
-The key for brave or tavily. It stays in this file and Wingman's main process.
+The key for brave or tavily. It stays in this file and Wingman's main process, and goes only to the provider it was entered for (SEARCH_KEY_PROVIDER).
 
 *Default: none · Values: text · Changed in: Settings, Web search*
+
+### SEARCH_KEY_PROVIDER
+
+The provider SEARCH_API_KEY was entered for. Settings saves it with the key, and web_search refuses instead of sending the key to another provider. Unset, the key counts as the key of the provider in SEARCH_PROVIDER.
+
+*Default: none · Values: one of duckduckgo, brave, tavily, searxng · Changed in: Settings, Web search (saved with the key)*
 
 ### SEARCH_URL
 

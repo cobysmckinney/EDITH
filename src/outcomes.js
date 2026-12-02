@@ -27,8 +27,6 @@ const OUTCOMES = Object.freeze({
   Removed: { tone: "bad", completed: false },
 });
 
-export const OUTCOME_NAMES = Object.freeze(Object.keys(OUTCOMES));
-
 const entry = (outcome) => (typeof outcome === "string" && Object.hasOwn(OUTCOMES, outcome) ? OUTCOMES[outcome] : null);
 
 // good, warn, bad or stopped. A word this table does not know is bad: it

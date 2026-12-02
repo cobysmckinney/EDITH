@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { PageHeader, Empty, SettingsLink, ConfirmButton, SearchField, useFocusAfterRender, RenameField } from './ui.jsx';
-import { groupHistory, rowDate, rowDetails, searchRows } from './history-view.js';
+import { groupHistory, rowDate, rowDetails, searchRows, contentSearchNote } from './history-view.js';
 import { searchWords, highlightParts, plainExcerpt } from './history-search.js';
 
 const SCHEDULED_PREFIX = '[Scheduled] ';
@@ -52,7 +52,8 @@ function SessionRow({ item, open, words = [], onResume, onDelete, onRename, onKe
 }
 
 // Words inside conversations: { query, results, pending } for the query
-// typed, from the main process, once typing pauses. null until then.
+// typed, from the main process, once typing pauses (failed: the search could
+// not be run). null until then.
 function useContentSearch(query, onSearch) {
   const [content, setContent] = useState(null);
   useEffect(() => {
@@ -82,13 +83,13 @@ export const HistoryPage = memo(function HistoryPage({ sessions, openSessionIds,
   const isOpen = item => (item.ids ?? [item.id]).some(id => openSessionIds.has(id));
   // A conversation found by a search opens at the words searched.
   const open = id => onResume(id, query.trim());
-  const searching = query.trim() && content?.query === query && content.pending > 0;
+  const searchNote = contentSearchNote(query, content);
   return <main className="page" aria-label="History">
     <PageHeader title="History" description={<>Every conversation stays here until you delete it. Kept ones are never removed to make room; past the limit in <SettingsLink tab="system" />, the oldest others go first. A bot's conversation and its runs are with the bot.</>} />
     <div className="page-toolbar">
       <SearchField inputRef={search} value={query} onChange={setQuery} placeholder="Search titles and conversations" label="Search conversations" />
     </div>
-    {searching && <p className="session-search-note" role="status">Older conversations are still being indexed ({content.pending} left); results will fill in.</p>}
+    {searchNote && <p className="session-search-note" role="status">{searchNote}</p>}
     {groups.map(group => <section key={group.name} className="session-group" aria-label={group.name}>
       <h2 className="section-title">{group.name}</h2>
       <ul className="session-list">{group.items.map(item => <SessionRow key={item.id} item={item} open={isOpen(item)} words={words}

@@ -123,14 +123,13 @@ test("output spool keeps small output in memory and streams large output to one 
   const root = join(fixture, "spool");
   const small = createOutputSpool({ root, threshold: 100 });
   small.append("stdout", "short");
-  assert.equal(small.spilled, false);
   assert.equal(small.finish(), null);
   assert.equal(existsSync(root), false, "nothing written for small output");
 
   const large = createOutputSpool({ root, threshold: 100 });
   large.append("stderr", "early-error\n");
   for (let i = 0; i < 50; i++) large.append("stdout", `line ${i}\n`);
-  assert.equal(large.spilled, true);
+  assert.equal(existsSync(root), true, "large output is written as it arrives");
   const saved = large.finish({ header: "header line" });
   const body = readFileSync(saved.path, "utf8");
   assert.match(body, /^header line\n/);

@@ -194,6 +194,24 @@ test("the desktop views: an export into a new dated folder, and an import previe
   assert.ok(preview.notMoved.length > 3);
 });
 
+// #661: a Windows install has no Node.js; the desktop runtime runs the launcher as Node.
+test("the import command on Windows runs the desktop runtime, not node", async () => {
+  const { importPreviewForDesktop, TRANSFER_USAGE } = await import("../src/data-transfer.js");
+  const folder = join(fresh("windows"), "R&D export");
+  exportData(folder, { home: machineA() });
+  const runtime = "C:\\Users\\O’Neil\\AppData\\Local\\edith-electron\\v1\\electron.exe";
+  const windows = importPreviewForDesktop(folder, { home: fresh("h"), platform: "win32", program: runtime });
+  assert.match(windows.command, /^\$env:ELECTRON_RUN_AS_NODE='1'; & 'C:\\Users\\O’’Neil\\.*\\electron\.exe' '.*main\.js' import '.*R&D export'; Remove-Item Env:\\ELECTRON_RUN_AS_NODE$/);
+  assert.doesNotMatch(windows.command, /\bnode /);
+  assert.equal(windows.terminal, "PowerShell");
+  // macOS and Linux keep node, whatever runs the launcher; so does a Windows process no runtime started.
+  for (const [platform, program] of [["linux", "/usr/bin/node"], ["darwin", "/usr/local/bin/node"], ["win32", undefined], ["win32", "C:\\Program Files\\nodejs\\node.exe"]]) {
+    assert.match(importPreviewForDesktop(folder, { home: fresh("i"), platform, program }).command, /^node '.*main\.js' import '/, platform);
+  }
+  assert.equal(importPreviewForDesktop(folder, { home: fresh("j"), platform: "linux" }).terminal, "a terminal");
+  assert.match(TRANSFER_USAGE, /^Usage: edith export <folder>/);
+});
+
 // #405: the command is pasted into the user's shell, so a folder name must stay text.
 test("the import command quotes the folder for the user's shell, so a folder name never runs", async () => {
   const { importPreviewForDesktop, shellArgument } = await import("../src/data-transfer.js");

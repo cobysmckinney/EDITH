@@ -32,7 +32,7 @@ export function DataTransferSettings({ onError }) {
     {preview && <div className="transfer-result">
       <p><strong>{preview.folder}</strong>{preview.createdAt && ` · exported ${preview.createdAt.slice(0, 10)}`}{preview.edith && ` from Wingman ${preview.edith}`}</p>
       <ul>{preview.categories.map(category => <li key={category.label}>{category.label}{category.conflict && <span className="tag tag-rose">replaces data here</span>}</li>)}</ul>
-      <p className="settings-empty">Close Wingman (and let chats finishing in the background end), then run this in a terminal:</p>
+      <p className="settings-empty">Close Wingman (and let chats finishing in the background end), then run this in {preview.terminal ?? 'a terminal'}:</p>
       <div className="transfer-command"><code>{preview.command}</code>
         <CopyButton key={previews} text={preview.command} onError={onError} resetMs={null} /></div>
       {preview.categories.some(category => category.conflict) && <p className="settings-empty">With --replace, the data it replaces is moved to ~/.edith/import-backup-…, not deleted.</p>}

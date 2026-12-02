@@ -539,12 +539,11 @@ test("turning keep-awake off releases the wake lock at the next check, without a
   };
   const power = installPowerAwareness({ powerSaveBlocker, isBusy: () => true, keepAwake: () => keepAwake, pollMs: 10, platform: "linux" });
   t.after(() => power.dispose());
-  assert.equal(power.keepingAwake, true);
+  assert.equal(started.size, 1);
   keepAwake = false;
   await new Promise((resolve) => setTimeout(resolve, 40));
-  assert.equal(power.keepingAwake, false);
   assert.equal(started.size, 0);
   keepAwake = true;
   power.notifyBusyChanged();
-  assert.equal(power.keepingAwake, true);
+  assert.equal(started.size, 1);
 });

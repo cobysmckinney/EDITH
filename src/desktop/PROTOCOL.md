@@ -154,7 +154,7 @@ run; `recentRuns` the runs of tasks and bots that started after `since` (an
 ISO time the renderer keeps: when the window last lost focus; without it the
 last day), newest first, at most five, each `{ jobId, name, bot, outcome,
 started, session }`; `newResults` how many scheduled tasks have runs not
-looked at. `nextJob` (tasks only) is still sent for older renderers.
+looked at.
 
 While the desktop app runs the scheduler, it raises each run's notification
 itself; clicking one sends the global event `open-run` `{ jobId, botId,
@@ -181,9 +181,10 @@ load); `openFolder('tools')` opens that folder. The renderer never writes it.
 `Wingman export <date>` folder there: `{ folder, keysIncluded, removedKeys,
 categories: [{ label, files }], notMoved }`, or `null` when cancelled.
 `dataImportPreview()` shows a folder dialog and returns `{ folder, createdAt,
-edith, keysIncluded, categories: [{ label, conflict }], command, notMoved }`:
-import itself refuses while Wingman runs, so the page shows `command` to run
-after closing Wingman. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
+edith, keysIncluded, categories: [{ label, conflict }], command, terminal,
+notMoved }`: import itself refuses while Wingman runs, so the page shows
+`command` to run in `terminal` ("PowerShell" on Windows, where the command
+runs the desktop runtime as Node; "a terminal" elsewhere) after closing Wingman. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
 own provider and model, and only that chat must be idle; without one it changes
 the process-wide default. `edith.chats.routing(chatId)` and
 `edith.chats.context(chatId)` return the providers a chat's requests use and
@@ -240,7 +241,9 @@ here get a dated `note` ("Added in Settings, YYYY-MM-DD"); "Always allow" adds
 `{ name, description, type, updated, content, provenance, project, application,
 observedAt, status, replaces, replacedBy, learnedFrom }`. `provenance` is
 `user-explicit` (the user said or typed it), `inferred` (Wingman's guess) or
-`legacy` (not recorded); `saveMemory` always stores `user-explicit`. `status` is
+`legacy` (not recorded); `saveMemory` always stores `user-explicit`, and with
+`create: true` (the Add form) refuses a name that is taken instead of replacing
+that memory. `status` is
 `active` or `replaced` (a newer memory, `replacedBy`, took its place; show these
 apart, folded). `learnedFrom` is `null` or `{ sessionId, title }`, the
 conversation the learning loop took the memory from; `sessionId` is `null` when
@@ -409,8 +412,7 @@ runs a script: "Ask Wingman to run" only prefills the composer with a
 | `importScript(token, { name, description, overwrite })` | `script_save` result | Saves the chosen file under that name; `token` is a 32-hex string from the preview, valid once. A taken name without `overwrite` resolves `{ exists: true }` and keeps the token. A file changed since the preview is not saved. |
 | `restoreScript(name, version)` | script detail | Saves stored version `version` (earlier than the current one) as the next version; nothing is removed. |
 
-`openFolder('scripts')` opens the library folder. `overview()` also reports
-`scripts` (the number of saved scripts).
+`openFolder('scripts')` opens the library folder.
 
 ### Recorded changes (`window.edith`)
 

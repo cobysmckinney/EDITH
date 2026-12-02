@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { currentRelease } from "./update/release.js";
 import { installRoot } from "./update/versions.js";
 import { psQuote } from "./powershell-quote.js";
+import { isElectronExecutable } from "./launcher-executable.js";
 import { canonicalPath } from "./paths.js";
 import { settingDefinition } from "./settings-registry.js";
 import { listProcesses, recordedEdithProcesses, scannedEdithProcesses, runtimeCacheDirectory } from "./update/uninstall.js";
@@ -281,9 +282,11 @@ function runningEdith(home) {
     ...scannedEdithProcesses(listProcesses(), { root, runtimeDirectory: runtimeCacheDirectory(), selfPids })];
 }
 
+// `edith` is the command the installers create; a Windows install has no
+// Node.js to run src/main.js with (#565).
 export const TRANSFER_USAGE = [
-  "Usage: node src/main.js export <folder> [--with-keys]",
-  "       node src/main.js import <folder> [--replace]",
+  "Usage: edith export <folder> [--with-keys]    (or: node src/main.js export ...)",
+  "       edith import <folder> [--replace]      (or: node src/main.js import ...)",
   "",
   "export copies your memories, skills, tools, subagents, scripts, conversations, schedule, bots,",
   "permission rules, usage totals, host inventory and settings into a new or empty folder.",
@@ -349,15 +352,27 @@ export function exportForDesktop(parent, withKeys, { home = homedir(), now = new
 const posixQuote = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
 export const shellArgument = (text, platform = process.platform) => (platform === "win32" ? psQuote(text) : posixQuote(text));
 
+// The command that runs the launcher with these arguments (already quoted).
+// A Windows install has no Node.js (#565): the desktop runtime runs the
+// launcher as Node, for this one command. The runtime is started directly,
+// not through edith.cmd: cmd.exe would read a folder name such as R&D again.
+function launcherCommand(main, args, { platform, program }) {
+  const script = `${shellArgument(main, platform)} ${args}`;
+  if (platform !== "win32" || !isElectronExecutable(program)) return `node ${script}`;
+  return `$env:ELECTRON_RUN_AS_NODE='1'; & ${psQuote(program)} ${script}; Remove-Item Env:\\ELECTRON_RUN_AS_NODE`;
+}
+
 // What importing a chosen export would do, and the command that does it
-// once Wingman is closed (import refuses while Wingman runs).
-export function importPreviewForDesktop(folder, { home = homedir(), platform = process.platform } = {}) {
+// once Wingman is closed (import refuses while Wingman runs). program: what
+// runs the launcher here (EDITH_NODE, src/launcher-executable.js).
+export function importPreviewForDesktop(folder, { home = homedir(), platform = process.platform, program = process.env.EDITH_NODE } = {}) {
   const preview = previewImport(folder, { home });
   const main = join(installRoot(fileURLToPath(new URL("../", import.meta.url))), "src", "main.js");
   const replace = preview.categories.some((category) => category.conflict);
+  const args = `import ${shellArgument(preview.folder, platform)}${replace ? " --replace" : ""}`;
   return { folder: preview.folder, createdAt: preview.createdAt, edith: preview.edith, keysIncluded: preview.keysIncluded,
     categories: preview.categories.map(({ label, conflict }) => ({ label, conflict })),
-    command: `node ${shellArgument(main, platform)} import ${shellArgument(preview.folder, platform)}${replace ? " --replace" : ""}`, notMoved: [...NOT_MOVED] };
+    command: launcherCommand(main, args, { platform, program }), terminal: platform === "win32" ? "PowerShell" : "a terminal", notMoved: [...NOT_MOVED] };
 }
 
 export function runTransferCli(mode, args) {
