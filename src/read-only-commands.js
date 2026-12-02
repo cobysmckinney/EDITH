@@ -16,8 +16,9 @@
 //                                    resolved, native programs checked against
 //                                    what is known to only report), each .NET
 //                                    method call (memberCallProblem), each
-//                                    conversion to a type (typeConversionProblem)
-//                                    and each file redirection (redirectionProblem)
+//                                    conversion to a type (typeConversionProblem),
+//                                    each file redirection (redirectionProblem)
+//                                    and each assignment (assignmentProblem)
 //   powerShellReadOnlyProblem(text)  both, for one command
 import { classifyCommand, classifyParsedCommands, describeRisk, scanCommands } from "./command-safety.js";
 import { parsePowerShell, formatParseErrors } from "./script-check.js";
@@ -43,6 +44,11 @@ const MUTATING_METHOD = /::(Write|Append|Delete|Move|Copy|Create|Replace|Encrypt
 // unless a path follows it ($env:COMPUTERNAME>C:\out.txt).
 const FILE_REDIRECT = /(?:^|[^\w-])\d?>>?(?!\s*(?:&\d|\$null\b))|>>?\s*(?:[a-z]:[\\/]|\\\\|\.{1,2}[\\/]|~[\\/]|\$env:|\$home\b)/i;
 
+// $PSDefaultParameterValues gives the commands after it parameters that are
+// not written on them ('Test-ComputerSecureChannel:Repair' = $true), so a
+// command that names it is not read as written.
+const DEFAULT_PARAMETERS = /psdefaultparametervalues/i;
+
 // The conservative read-only test of a command's text: the safety
 // classifier, state-changing verbs, .NET write methods and file redirection.
 // Returns null or the reason, ending in suffix. redirection: false leaves
@@ -54,6 +60,7 @@ export function readOnlyCommandProblem(command, suffix = "The command must be re
   if (verbs.length) return `Refused: ${verbs.join(", ")} can change the system. ${suffix}`;
   if (MUTATING_METHOD.test(command)) return `Refused: the command calls a .NET method that can change files or processes. ${suffix}`;
   if (redirection && FILE_REDIRECT.test(command)) return `Refused: the command redirects output to a file. ${suffix}`;
+  if (DEFAULT_PARAMETERS.test(command)) return `Refused: the command names $PSDefaultParameterValues, which adds parameters to other commands. ${suffix}`;
   return null;
 }
 
@@ -205,14 +212,30 @@ const READING_VERBS = new Set(["get", "test", "measure", "select", "where", "sor
   "resolve", "find", "search"]);
 
 // Parameters that make a reading cmdlet change something
-// (Test-ComputerSecureChannel -Repair), by full name or an abbreviation of
-// three letters or more: PowerShell accepts any unambiguous prefix.
+// (Test-ComputerSecureChannel -Repair), by full name, an abbreviation of
+// three letters or more (PowerShell accepts any unambiguous prefix) or a
+// longer name that starts with one (Search-Mailbox -DeleteContent).
 const MUTATING_PARAMETERS = ["repair", "fix", "remediate", "reset", "remove", "delete", "purge", "cleanup", "restart", "reboot", "kill"];
 // Cmdlets where a shorter abbreviation is still unambiguous.
 const MUTATING_PARAMETER_OF = { "test-computersecurechannel": /^r/ };
 
 const isMutatingParameter = (command, parameter) => MUTATING_PARAMETER_OF[command]?.test(parameter) === true
-  || MUTATING_PARAMETERS.some((name) => name === parameter || (parameter.length >= 3 && name.startsWith(parameter)));
+  || MUTATING_PARAMETERS.some((name) => parameter.startsWith(name) || (parameter.length >= 3 && name.startsWith(parameter)));
+
+// -PipelineVariable (-pv, or a prefix) names a variable that holds each
+// object passing by. The name must be written out: a computed one can be
+// $PSDefaultParameterValues. `value` is the parameter's argument.
+const isPipelineVariable = (parameter) => parameter === "pv" || (parameter.length >= 2 && "pipelinevariable".startsWith(parameter));
+const isHiddenVariableName = (value) => !value || value.value === undefined || value.constant === false || DEFAULT_PARAMETERS.test(String(value.value));
+
+function pipelineVariableProblem(command) {
+  const elements = command.elements ?? [];
+  for (const [index, element] of elements.entries()) {
+    if (element.kind !== "parameter" || !isPipelineVariable(String(element.name ?? "").toLowerCase())) continue;
+    if (isHiddenVariableName(element.value !== undefined ? element : elements[index + 1])) return `-${element.name} (write the variable's name out)`;
+  }
+  return null;
+}
 
 // Member names ForEach-Object may be given: properties that only report,
 // and the methods of PURE_INSTANCE_METHODS. A name does not say whether it
@@ -330,6 +353,27 @@ function importModuleProblem(command) {
   return null;
 }
 
+// Set-Variable: the name must be written out, one plain name. A computed
+// one, or a pattern, can be $PSDefaultParameterValues.
+const SET_VARIABLE_VALUES = ["value", "include", "exclude", "description", "option", "visibility", "scope"];
+
+function setVariableProblem(command) {
+  const elements = argumentsOf(command);
+  let name;
+  for (let index = 0; index < elements.length; index++) {
+    const element = elements[index];
+    if (element.kind === "parameter") {
+      if (parameterIs(element, "name")) name = element.value !== undefined ? element : elements[++index];
+      else if (element.value === undefined && SET_VARIABLE_VALUES.some((full) => parameterIs(element, full))) index += 1;
+      continue;
+    }
+    // The first positional argument is the name; the second its value.
+    if (name === undefined) name = element;
+  }
+  if (isHiddenVariableName(name) || !/^(?:(?:global|script|local|private):)?\w+$/i.test(String(name.value))) return "set-variable (write the variable's name out)";
+  return null;
+}
+
 // What is wrong with a Verb-Noun command, or null.
 function cmdletProblem(command, name) {
   const key = name.toLowerCase();
@@ -341,6 +385,9 @@ function cmdletProblem(command, name) {
     if (element.kind === "splat") return `${key} @${element.variable ?? ""} (write the parameters out)`;
     if (element.kind === "parameter" && isMutatingParameter(key, String(element.name ?? "").toLowerCase())) return `${key} -${element.name}`;
   }
+  const variable = pipelineVariableProblem(command);
+  if (variable) return `${key} ${variable}`;
+  if (key === "set-variable") return setVariableProblem(command);
   if (key === "foreach-object") return forEachObjectProblem(command);
   if (key === "new-object") return newObjectProblem(command);
   if (key === "import-module") return importModuleProblem(command);
@@ -349,11 +396,18 @@ function cmdletProblem(command, name) {
 
 // One command from PowerShell's parser (script-check.js): null when it is
 // read-only, else what is not. A function the script defines itself is
-// read-only as a call: its body's commands are checked on their own.
+// read-only as a call: its body's commands are checked on their own. The
+// parser gives that kind only to a call that is sure to reach the function
+// (Get-OwnFunctions in the worker): a function defined below the call, or
+// in a branch, leaves the name to whatever the session has ("net stop
+// w3svc" above "function net { }" runs net.exe).
 export function commandProblem(command) {
   const name = String(command?.resolved ?? command?.name ?? "");
   if (!name || command?.kind === "dynamic") return "a dynamically named command";
-  if (command.kind === "script-function") return null;
+  if (command.kind === "script-function") {
+    const variable = pipelineVariableProblem(command);
+    return variable ? `${name} ${variable}` : null;
+  }
   return /^[a-z]+-[a-z]/i.test(name) && !/[\\/.]/.test(name) ? cmdletProblem(command, name) : nativeProblem(command);
 }
 
@@ -422,12 +476,30 @@ export function redirectionProblem(redirect) {
   return /^\$null$/i.test(String(redirect?.target ?? "").trim()) ? null : `redirection to ${String(redirect?.target ?? "a file").slice(0, 60)}`;
 }
 
-// What the parsed half needs from parsePowerShell: method calls and
-// redirections besides the commands.
+// One assignment target ({ target, variable, text }; also ++ and --, the
+// variable of a foreach loop and a parameter): null when it sets a variable
+// of the session, else what it is. A variable with a drive is an item of
+// that provider: ${C:\x.txt} = 'a' writes the file, $alias: and $function:
+// redefine commands, $env:Path decides which program a name runs. A
+// property or an element is set on an object the check cannot see
+// ((Get-Item x).IsReadOnly = $true, or the table of default parameters
+// under another name), as an instance method is called on one.
+const SESSION_VARIABLE = /^(?:(?:global|script|local|private|variable):)*([^:]+)$/i;
+
+export function assignmentProblem(assignment) {
+  const shown = String(assignment?.text ?? "").slice(0, 60);
+  if (assignment?.target !== "variable") return `setting a property or an element (${shown})`;
+  const name = SESSION_VARIABLE.exec(String(assignment.variable ?? ""))?.[1];
+  if (!name) return `setting \${${String(assignment.variable ?? "").slice(0, 60)}} (an item of a drive, not a variable)`;
+  return DEFAULT_PARAMETERS.test(name) ? "setting $PSDefaultParameterValues" : null;
+}
+
+// What the parsed half needs from parsePowerShell: method calls,
+// redirections and assignments besides the commands.
 export const READ_ONLY_PARSE = Object.freeze({ readOnly: true });
 
-// Mutating or unknown commands, method calls and redirections among what
-// the parser found, or null.
+// Mutating or unknown commands, method calls, redirections and assignments
+// among what the parser found, or null.
 export function parsedReadOnlyProblem(parsed, suffix) {
   const blocked = [];
   for (const command of parsed?.commands ?? []) {
@@ -444,6 +516,10 @@ export function parsedReadOnlyProblem(parsed, suffix) {
   }
   for (const type of parsed?.types ?? []) {
     const problem = typeConversionProblem(type);
+    if (problem) blocked.push(problem);
+  }
+  for (const assignment of parsed?.assignments ?? []) {
+    const problem = assignmentProblem(assignment);
     if (problem) blocked.push(problem);
   }
   if ((parsed?.dynamic ?? []).length) blocked.push("dynamically built code");

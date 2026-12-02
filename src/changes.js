@@ -25,7 +25,7 @@ import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { classifyCommand, describeRisk, mergeFindings } from "./command-safety.js";
 import { preflightShellCommand, parsePowerShell, scriptReport, SCRIPT_REPORT_PARSE } from "./script-check.js";
-import { commandProblem, memberCallProblem, redirectionProblem, readOnlyCommandProblem, typeConversionProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
+import { assignmentProblem, commandProblem, memberCallProblem, redirectionProblem, readOnlyCommandProblem, typeConversionProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
 import { writeOutputFile, fileStamp } from "./output-files.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { targetsProgram } from "./changes-powershell.js";
@@ -456,8 +456,8 @@ function saveOutputFile(kind, runs) {
 
 // The parts of a parsed apply script (parsePowerShell with resolveTypes and
 // READ_ONLY_PARSE) that preview judges: every command, method call, file
-// redirection, conversion to a type and -WhatIf override, each with its
-// line and text.
+// redirection, conversion to a type, assignment and -WhatIf override, each
+// with its line and text.
 function previewItems(parsed, script = "") {
   const items = [];
   for (const command of parsed?.commands ?? []) {
@@ -467,6 +467,7 @@ function previewItems(parsed, script = "") {
   for (const member of parsed?.members ?? []) items.push({ line: member.line, text: member.text, name: member.name, kind: member.static ? "static_method" : "method" });
   for (const redirect of parsed?.redirects ?? []) items.push({ line: redirect.line, text: redirect.text, target: redirect.target, kind: "redirect" });
   for (const type of parsed?.types ?? []) if (!type.member) items.push({ line: type.line, text: `[${type.name}]`, name: type.name, kind: "type" });
+  for (const assignment of parsed?.assignments ?? []) items.push({ line: assignment.line, text: assignment.text, target: assignment.target, variable: assignment.variable, name: "", kind: "assignment" });
   for (const override of parsed?.whatifOverrides ?? []) items.push({ line: override.line, text: override.text, name: "", kind: "whatif_override" });
   if (parsed?.truncated) items.push({ line: 0, text: "(the rest of the script)", name: "", kind: "truncated" });
   return items;
@@ -505,6 +506,9 @@ export function classifyPreviewCommand(item) {
     case "type": return typeConversionProblem({ name })
       ? { blocking: true, reason: `converting a value to [${name}] runs its constructor, which ignores -WhatIf` }
       : { blocking: false, reason: "type that builds nothing outside memory" };
+    case "assignment": return assignmentProblem(item)
+      ? { blocking: true, reason: "an assignment to anything but a variable of the session ignores -WhatIf and would really be made" }
+      : { blocking: false, reason: "sets a variable of the session" };
     case "method": return memberCallProblem({ name, static: false })
       ? { blocking: true, reason: `method calls ignore -WhatIf, and the script does not say what .${name}() is called on` }
       : { blocking: false, reason: "method that only reads or computes in memory" };

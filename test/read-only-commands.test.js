@@ -200,6 +200,14 @@ const COMMAND_TABLE = [
   ["Get-WmiObject Win32_Directory -Filter \"Name='D:\\\\Finance'\" | % TakeOwnShip", false], ["New-Object IO.StreamWriter 'C:\\inetpub\\wwwroot\\web.config'", false],
   ["[IO.FileStream]::new('C:\\x.txt', 'Create')", false], ["[IO.StreamWriter]'C:\\x.txt'", false], ["Import-Module C:\\tools\\x.psm1", false],
   ["New-Object PSObject -Property @{ a = 1 }", true], ["Import-Module ActiveDirectory; Get-ADUser -Filter *", true],
+  // #632: a function of the script counts only where the call is sure to reach it ...
+  ["function uptime { (Get-Date).ToString('o') }; uptime", true], ["function report { uptime }\nfunction uptime { (Get-Date).ToString('o') }\nreport", true],
+  ["net stop w3svc\nfunction net { }", false], ["if ($false) { function net { } }; net stop w3svc", false], ["& { function net { } }; net stop w3svc", false],
+  ["function report { net stop w3svc }\nreport\nfunction net { }", false], ["function sc { }; sc C:\\x.txt hi", false],
+  // ... an assignment only when it sets a variable of the session, and a longer name of a mutating parameter.
+  ["$n = 3; Get-Process | Select-Object -First $n", true], ["${C:\\Users\\Public\\x.txt} = 'hello'", false],
+  ["(Get-Item 'C:\\inetpub\\wwwroot\\web.config').IsReadOnly = $true", false], ["$f = Get-Item C:\\x.txt; $f.IsReadOnly = $true", false],
+  ["$env:Path = 'C:\\tools;' + $env:Path; hostname", false], ["Search-Mailbox -Identity bob -SearchQuery 'subject:x' -DeleteContent -Force", false],
 ];
 
 test("the same command gets the same read-only verdict in a health check, on a read-only host and in change_preview", { skip: !windows, timeout: 600_000 }, async () => {
@@ -395,4 +403,57 @@ test("the read-only gate accepts only sed brackets every sed reads alike, and no
     // awk: the letters inside another word, and a line break without a backslash.
     "awk '/systemd/ {print $5}' /var/log/syslog", "awk '{ n++ }\nEND { print n }' f",
   ]) assert.equal(bashReadOnlyProblem(allowed), null, allowed);
+});
+
+test("the PowerShell read-only gate judges assignments, longer parameter names and a function only where the parser is sure of it (#632)", () => {
+  const problem = (extra) => parsedReadOnlyProblem({ commands: [], dynamic: [], ...extra }, "");
+  // (a) The parser gives "script-function" only to a call that is sure to
+  // reach the function; any other call is judged by its name.
+  const net = (kind) => ({ name: "net", resolved: "net", kind, elements: ["stop", "w3svc"].map(element) });
+  assert.match(problem({ commands: [net(null)] }), /net is not known to be read-only/);
+  assert.match(problem({ commands: [net("application")] }), /net is not known to be read-only/);
+  assert.equal(problem({ commands: [net("script-function")] }), null);
+  // (b) An assignment is read-only when it sets a variable of the session.
+  for (const [assignment, expected] of [
+    [{ target: "variable", variable: "x" }, true], [{ target: "variable", variable: "global:total" }, true], [{ target: "variable", variable: "script:x" }, true],
+    [{ target: "variable", variable: "variable:x" }, true], [{ target: "variable", variable: "ErrorActionPreference" }, true],
+    [{ target: "variable", variable: "C:\\Users\\Public\\x.txt", text: "${C:\\Users\\Public\\x.txt} = 'hello'" }, false],
+    [{ target: "other", variable: null, text: "(Get-Item 'C:\\inetpub\\wwwroot\\web.config').IsReadOnly = $true" }, false],
+    [{ target: "other", variable: null, text: "$f.IsReadOnly = $true" }, false], [{ target: "other", variable: null, text: "$table['Get-Thing:Remove'] = $true" }, false],
+    [{ target: "variable", variable: "env:Path" }, false], [{ target: "variable", variable: "alias:gci" }, false], [{ target: "variable", variable: "function:net" }, false],
+    [{ target: "variable", variable: "HKLM:\\SOFTWARE\\X" }, false], [{ target: "variable", variable: "global:C:\\x.txt" }, false],
+    [{ target: "variable", variable: "PSDefaultParameterValues" }, false], [{ target: "variable", variable: "global:psdefaultparametervalues" }, false],
+    [{ target: "variable", variable: "" }, false], [{ target: "variable" }, false], [{}, false],
+  ]) {
+    assert.equal(problem({ assignments: [assignment] }) === null, expected, JSON.stringify(assignment));
+    assert.equal(changes.classifyPreviewCommand({ ...assignment, kind: "assignment" }).blocking === false, expected, JSON.stringify(assignment));
+  }
+  assert.match(problem({ assignments: [{ target: "variable", variable: "C:\\Users\\Public\\x.txt" }] }), /setting \$\{C:\\Users\\Public\\x\.txt\} \(an item of a drive, not a variable\)/);
+  assert.match(problem({ assignments: [{ target: "other", text: "$f.IsReadOnly = $true" }] }), /setting a property or an element \(\$f\.IsReadOnly = \$true\)/);
+  // $PSDefaultParameterValues adds parameters to commands that do not show them.
+  for (const refused of ["$PSDefaultParameterValues = @{ 'Test-ComputerSecureChannel:Repair' = $true }; Test-ComputerSecureChannel",
+    "Set-Variable psdefaultparametervalues @{ 'Get-Thing:Remove' = $true }", "param($PSDefaultParameterValues) Get-Thing"]) {
+    assert.match(readOnlyCommandProblem(refused), /^Refused: the command names \$PSDefaultParameterValues/, refused);
+  }
+  assert.match(problem({ commands: [{ name: "report", resolved: "report", kind: "script-function", elements: ["-pv", "$name"].map(element) }] }), /report -pv \(write the variable's name out\)/);
+  for (const words of [
+    // (c) A longer parameter name that starts with a mutating one.
+    ["Search-Mailbox", "-Identity", "bob", "-SearchQuery", "subject:x", "-DeleteContent", "-Force", false], ["Search-Mailbox", "-Identity", "bob", "-deletecontent", false],
+    ["Get-Thing", "-RemoveSourceFiles", false], ["Test-Thing", "-RepairAll", false], ["Get-Thing", "-ResetCounters", false], ["Get-Thing", "-RestartService", false],
+    ["Get-Thing", "-KillOrphans", false], ["Get-Thing", "-PurgeOld", false], ["Get-Thing", "-FixErrors", false],
+    ["Search-Mailbox", "-Identity", "bob", "-SearchQuery", "subject:x", "-EstimateResultOnly", true], ["Get-Content", "app.log", "-Delimiter", ";", true],
+    ["Get-ADUser", "-ResultSetSize", "5", true], ["Test-NetConnection", "-RemotePort", "443", true], ["Select-Object", "-First", "5", true],
+    ["Get-NetRoute", "-DestinationPrefix", "0.0.0.0/0", true], ["Get-ChildItem", "-Filter", "*.log", true],
+    // A variable's name given to Set-Variable or -PipelineVariable must be written out.
+    ["Set-Variable", "total", "0", true], ["Set-Variable", "-Name", "total", "-Value", "$sum", true], ["Set-Variable", "-Value", "$sum", "-Name", "global:total", true],
+    ["Set-Variable", "$name", "1", false], ["Set-Variable", "-Name", "$name", "-Value", "1", false], ["Set-Variable", "-Value", "1", false],
+    ["Set-Variable", "PSDef*", "$table", false], ["Set-Variable", "PSDefaultParameterValues", "$table", false], ["Set-Variable", "-n", "psdefaultparametervalues", "-v", "$table", false],
+    ["Get-Service", "-PipelineVariable", "service", true], ["Get-Service", "-pv", "service", true], ["Where-Object", "Name", "-in", "$names", true],
+    ["Get-Service", "-PipelineVariable", "$name", false], ["Get-Service", "-pv", "$name", false], ["Write-Output", "$table", "-pi", "PSDefaultParameterValues", false],
+    ["Write-Output", "$table", "-PipelineVariable", false],
+  ]) {
+    const expected = words.at(-1);
+    const [name, ...args] = words.slice(0, -1);
+    assert.deepEqual(verdicts(name, args), { remote: expected, preview: expected }, words.slice(0, -1).join(" "));
+  }
 });
