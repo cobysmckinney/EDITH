@@ -10,8 +10,9 @@
 // Start Menu shortcut carries the app's AppUserModelID.
 // scripts/install-edith.ps1 makes the shortcuts; the desktop adds the ID and
 // the icon to the current user's shortcuts that run this install, and points
-// them, and the `edith` command, at the runtime it runs on (a node.exe
-// shortcut, or a runtime an update replaced). It changes nothing else.
+// them, the `edith` command and the installer's .cmd launchers, at the
+// runtime it runs on (a node.exe shortcut, or a runtime an update replaced).
+// It changes nothing else.
 //
 // Wingman was called EDITH before 5.5. The AppUserModelID, the icon files'
 // names and ~/.edith keep the old name so existing installs, pins and
@@ -157,15 +158,48 @@ export function refreshShortcuts({ shell, folders, startMenuFolders, otherFolder
       if (link?.appUserModelId === appId && startsThisInstall(link, launcherRoot)) registered = true;
     }
   }
+  // A pin has either name: Wingman.lnk since 5.5, EDITH.lnk before (#680).
   for (const folder of pinFolders) {
-    const path = join(folder, OLD_SHORTCUT);
-    const link = read(path);
-    const update = link && shortcutUpdate(link, { launcherRoot, icon, appId, launcher });
-    if (!update) continue;
-    delete update.description;
-    try { if (Object.keys(update).length && shell.writeShortcutLink(path, "update", update)) updated++; } catch { /* left as it was */ }
+    for (const name of [SHORTCUT, OLD_SHORTCUT]) {
+      const path = join(folder, name);
+      const link = read(path);
+      const update = link && shortcutUpdate(link, { launcherRoot, icon, appId, launcher });
+      if (!update) continue;
+      delete update.description;
+      try { if (Object.keys(update).length && shell.writeShortcutLink(path, "update", update)) updated++; } catch { /* left as it was */ }
+    }
   }
   return { registered, updated };
+}
+
+// Windows: where scripts/install-edith.ps1 may not create a .lnk it writes a
+// launcher file in its place (Wingman.cmd; EDITH.cmd before 5.5). Its one
+// line that starts the desktop names the program by full path.
+const LAUNCHER_COMMANDS = ["Wingman.cmd", "EDITH.cmd"];
+const LAUNCHER_START = /^start "[^"]*"(?: \/min)? "([^"]+)" "([^"]+)" desktop(?: --detach)?\s*$/im;
+
+export function launcherCommandText({ executable, launcherRoot }) {
+  return ["@echo off", "set ELECTRON_RUN_AS_NODE=", 'cd /d "%USERPROFILE%"', `start "Wingman" "${executable}" "${join(launcherRoot, "src", "main.js")}" desktop`, ""].join("\r\n");
+}
+
+// Points this install's launcher files in folders (Desktop and Start Menu
+// Programs) at executable, the runtime this desktop runs on, as
+// refreshShortcuts does for shortcuts (#680). A file keeps its name. Only one
+// that starts this install with another program is rewritten; a .cmd file
+// cannot hold characters outside ASCII, so such a path is left to the
+// installer. Returns how many were rewritten.
+export function refreshLauncherCommands({ folders, launcherRoot, executable }) {
+  if (/[^\x20-\x7E]/.test(`${executable}${launcherRoot}`)) return 0;
+  let updated = 0;
+  for (const path of folders.flatMap((folder) => LAUNCHER_COMMANDS.map((name) => join(folder, name)))) {
+    try {
+      const match = LAUNCHER_START.exec(readFileSync(path, "utf8"));
+      if (!match || !LAUNCHERS.test(basename(match[1])) || !samePath(match[2], join(launcherRoot, "src", "main.js")) || samePath(match[1], executable)) continue;
+      writeFileSync(path, launcherCommandText({ executable, launcherRoot }));
+      updated++;
+    } catch { /* not there, or left as it was */ }
+  }
+  return updated;
 }
 
 // Where the Windows `edith` command is: EDITH_BIN_DIR, else the per-user

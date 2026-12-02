@@ -12,7 +12,7 @@ import { windowPlacement, createWindowStateStore, DEFAULT_SIZE } from "../src/de
 import { writeJsonAtomic, readJsonFile } from "../src/desktop/json-file.js";
 import {
   APP_USER_MODEL_ID, ICON_ICO, startsThisInstall, shortcutUpdate, refreshShortcuts, refreshMenuEntry, quoteWindowsArgument, relaunchCommandLine, stableIconPath,
-  SHORTCUT_DESCRIPTION, refreshTerminalCommand, terminalCommandPath, terminalCommandText,
+  SHORTCUT_DESCRIPTION, refreshTerminalCommand, terminalCommandPath, terminalCommandText, launcherCommandText, refreshLauncherCommands,
 } from "../src/desktop/app-identity.js";
 import { showDetachedFailure, DETACH_FLAG } from "../src/desktop/launch.js";
 import { desktopSettingsChanges, desktopSettingsSnapshot, changesNeedIdleChats } from "../src/desktop/settings.js";
@@ -377,6 +377,61 @@ test("node shortcuts, pins and old runtimes are moved to the runtime this deskto
   writeLink(join(desktop, "Wingman.lnk"), { target: node, args: `"${mainJs}" desktop --detach`, icon, appUserModelId: APP_USER_MODEL_ID, description: SHORTCUT_DESCRIPTION });
   refreshShortcuts({ shell: fileShell(), folders: [desktop], startMenuFolders: [], launcherRoot: root, icon });
   assert.equal(readLink(join(desktop, "Wingman.lnk")).target, node);
+});
+
+// #680: a pin made since 5.5 is Wingman.lnk. It names the runtime folder it
+// was made on, which a later update removes.
+test("a taskbar pin named Wingman.lnk follows the runtime too, and keeps its file", (t) => {
+  const pins = join(folder(t), "TaskBar");
+  mkdirSync(pins);
+  const icon = join(pins, "..", "wingman.ico");
+  const removed = join("C:", "Users", "me", "AppData", "Local", "edith-electron", "win32-x64-v43.0.0-000000000000", "electron.exe");
+  const pinned = { target: removed, args: `"${mainJs}" desktop`, appUserModelId: APP_USER_MODEL_ID, icon, iconIndex: 0, description: "Wingman" };
+  writeLink(join(pins, "Wingman.lnk"), pinned);
+  writeLink(join(pins, "EDITH.lnk"), { ...pinned, target: node, args: `"${mainJs}" desktop --detach` });
+  writeLink(join(pins, "Other.lnk"), pinned);
+  const writes = [];
+  const result = refreshShortcuts({ shell: fileShell(writes), folders: [], startMenuFolders: [], pinFolders: [pins], launcherRoot: root, icon, launcher: electron });
+  assert.equal(result.updated, 2);
+  for (const name of ["Wingman.lnk", "EDITH.lnk"]) {
+    const pin = readLink(join(pins, name));
+    assert.equal(pin.target, electron, name);
+    assert.equal(pin.args, `${quoteWindowsArgument(mainJs)} desktop`, name);
+    assert.equal(pin.description, "Wingman", "a pin's own description stays");
+  }
+  assert.ok(writes.every(([, operation]) => operation === "update"), "a pin is never written anew");
+  assert.deepEqual(readLink(join(pins, "Other.lnk")), pinned, "only the two names Wingman's pins have");
+  assert.equal(refreshShortcuts({ shell: fileShell(), folders: [], startMenuFolders: [], pinFolders: [pins], launcherRoot: root, icon, launcher: electron }).updated, 0);
+});
+
+// #680: where the installer may not create a .lnk it writes Wingman.cmd,
+// which names the runtime by full path as a shortcut does.
+test("the installer's .cmd launcher is pointed at the runtime this desktop runs on; another install's is left alone", (t) => {
+  const base = folder(t);
+  const desktop = join(base, "Desktop"), menu = join(base, "Programs"), elsewhere = join(base, "Elsewhere");
+  for (const directory of [desktop, menu, elsewhere]) mkdirSync(directory);
+  const old = join("C:", "old", "electron.exe");
+  const current = launcherCommandText({ executable: electron, launcherRoot: root });
+  assert.equal(current, `@echo off\r\nset ELECTRON_RUN_AS_NODE=\r\ncd /d "%USERPROFILE%"\r\nstart "Wingman" "${electron}" "${mainJs}" desktop\r\n`);
+  writeFileSync(join(desktop, "Wingman.cmd"), launcherCommandText({ executable: old, launcherRoot: root }));
+  // Before #565 the launcher started Node.js, minimized; before 5.5 it was EDITH.cmd.
+  writeFileSync(join(menu, "EDITH.cmd"), `@echo off\r\ncd /d "%USERPROFILE%"\r\nstart "EDITH" /min "${node}" "${mainJs}" desktop --detach\r\n`);
+  const foreign = launcherCommandText({ executable: old, launcherRoot: join("C:", "Elsewhere") });
+  writeFileSync(join(elsewhere, "Wingman.cmd"), foreign);
+  const notALauncher = `@echo off\r\nstart "Wingman" "${join("C:", "evil.exe")}" "${mainJs}" desktop\r\n`;
+  writeFileSync(join(elsewhere, "EDITH.cmd"), notALauncher);
+  assert.equal(refreshLauncherCommands({ folders: [desktop, menu, elsewhere, join(base, "missing")], launcherRoot: root, executable: electron }), 2);
+  assert.equal(readFileSync(join(desktop, "Wingman.cmd"), "utf8"), current);
+  assert.equal(readFileSync(join(menu, "EDITH.cmd"), "utf8"), current, "the file keeps its name");
+  assert.equal(readFileSync(join(elsewhere, "Wingman.cmd"), "utf8"), foreign);
+  assert.equal(readFileSync(join(elsewhere, "EDITH.cmd"), "utf8"), notALauncher, "only a file that starts node or the desktop runtime is Wingman's");
+  assert.equal(refreshLauncherCommands({ folders: [desktop, menu], launcherRoot: root, executable: electron }), 0, "already current");
+  // A .cmd file cannot hold these characters: left for the installer.
+  writeFileSync(join(desktop, "Wingman.cmd"), launcherCommandText({ executable: old, launcherRoot: root }));
+  assert.equal(refreshLauncherCommands({ folders: [desktop], launcherRoot: root, executable: join("C:", "Users", "Zoë", "electron.exe") }), 0);
+  // The installer writes these lines (scripts/install-edith.ps1).
+  const installer = readFileSync(new URL("../scripts/install-edith.ps1", import.meta.url), "utf8");
+  assert.ok(installer.includes("$lines = @('@echo off', 'set ELECTRON_RUN_AS_NODE=', 'cd /d \"%USERPROFILE%\"', \"start `\"Wingman`\" `\"$Executable`\" `\"$MainJs`\" desktop\")"));
 });
 
 test("the edith command is pointed at the runtime this desktop runs on; another install's is left alone", (t) => {
