@@ -475,9 +475,23 @@ test("the functions install.ps1 runs as an administrator use nothing else from i
 test("install.ps1 runs as an administrator only a copy under Program Files with the SHA-256 it expects", () => {
   const runner = /function Invoke-Elevated[\s\S]*?\n  \}\r?\n/.exec(installPs1)?.[0] ?? "";
   assert.match(runner, /GetFolderPath\(''ProgramFiles''\)/, "Program Files is found through Windows, not the environment");
-  assert.match(runner, /Copy-Item -LiteralPath \$\(ConvertTo-Literal \$steps\) -Destination `\$copy/);
-  assert.match(runner, /Get-FileHash -LiteralPath `\$copy -Algorithm SHA256\)\.Hash -ne '\$hash'\) \{ exit 87 \}; Get-Content -LiteralPath `\$copy -Raw \| Invoke-Expression/);
+  assert.match(runner, /Copy-Item -LiteralPath \$\(ConvertTo-Literal \$steps\) -Destination `\$elevatedStepsCopy/);
+  assert.match(runner, /Get-FileHash -LiteralPath `\$elevatedStepsCopy -Algorithm SHA256\)\.Hash -ne '\$hash'\) \{ exit 87 \}; Get-Content -LiteralPath `\$elevatedStepsCopy -Raw \| Invoke-Expression/);
   assert.doesNotMatch(runner, /Invoke-Expression[^;]*\$steps/, "the file in the temporary folder is never run itself");
+});
+
+// Installed under Program Files, install.mjs runs as an administrator with
+// the desktop runtime, in the same elevated step, so Windows asks once. The
+// steps run in the scope of the command that checked them: they must not
+// reuse its variable, or that command would remove the wrong file after.
+test("install.ps1 installs under Program Files as an administrator, running only the install.mjs it checked", () => {
+  const installer = /function Invoke-InstallerElevated[\s\S]*?\n  \}\r?\n/.exec(installPs1)?.[0] ?? "";
+  assert.match(installPs1, /\$default = if \(\$earlier\) \{ \$earlier \} elseif \(\$perUser\) \{ \$userCopy \} else \{ Join-Path \$env:ProgramFiles 'Wingman' \}/);
+  assert.match(installer, /Copy-Item -LiteralPath \$\(ConvertTo-Literal \$Installer\) -Destination `\$installerCopy/);
+  assert.match(installer, /Get-FileHash -LiteralPath `\$installerCopy -Algorithm SHA256\)\.Hash -ne '\$hash'\)/);
+  assert.match(installer, /Start-Process -FilePath \$\(ConvertTo-Literal \$runtime\.Path\) -ArgumentList \('`"' \+ `\$installerCopy/);
+  assert.doesNotMatch(installer, /elevatedStepsCopy|`\$copy\b/);
+  assert.match(installer, /icacls\.exe''\) \$running \/grant ''\*S-1-5-32-545:\(OI\)\(CI\)M''/, "every user may record the release they run");
 });
 
 // install.sh with stand-ins for node and curl on PATH: nothing is downloaded

@@ -55,7 +55,7 @@
             <span class="prompt" data-prompt aria-hidden="true">PS&gt;</span>
             <code data-command>irm https://agent.ascii.computer/install.ps1 | iex</code>
           </div>
-          <p class="command-note"><span data-note>Run in PowerShell. Needs nothing else installed. Windows asks for an administrator once, to put the desktop runtime under Program Files.</span> <a href="#install">What the installer does</a></p>
+          <p class="command-note"><span data-note>Run in PowerShell. Needs nothing else installed. Wingman goes in Program Files, so Windows asks for an administrator once.</span> <a href="#install">What the installer does</a></p>
         </div>
       </div>
     </section>
@@ -189,7 +189,7 @@
           <span class="prompt" data-prompt aria-hidden="true">PS&gt;</span>
           <code data-command>irm https://agent.ascii.computer/install.ps1 | iex</code>
         </div>
-        <p class="command-note"><span data-note>Run in PowerShell. Needs nothing else installed. Windows asks for an administrator once, to put the desktop runtime under Program Files.</span></p>
+        <p class="command-note"><span data-note>Run in PowerShell. Needs nothing else installed. Wingman goes in Program Files, so Windows asks for an administrator once.</span></p>
       </div>
       <div class="cells two details">
         <div>
@@ -198,10 +198,10 @@
             <li data-os-only="macos linux" hidden>Finds Node.js 22.13 or newer. It never installs Node.js for you; if it&rsquo;s missing, it stops and tells you where to get it.</li>
             <li data-os-only="windows">Needs no Node.js: Wingman runs on the Node.js inside its own signed desktop runtime.</li>
             <li>Downloads the newest release and checks its Ed25519 signature and every file&rsquo;s SHA-256. Any mismatch stops it, and nothing is left behind.</li>
-            <li data-os-only="windows">Downloads and verifies the desktop runtime, puts it under Program Files (Windows asks for an administrator for that one step), test-starts it, and adds Wingman to the Start Menu and Desktop.</li>
+            <li data-os-only="windows">Downloads and verifies the desktop runtime and puts it and Wingman under Program Files (Windows asks for an administrator once, for that step only), then test-starts it and adds Wingman to your Start Menu and Desktop.</li>
             <li data-os-only="macos linux" hidden>Adds an <code>edith</code> command to <code>~/.local/bin</code>.</li>
           </ol>
-          <p class="fine">Read it first: <a href="install.ps1">install.ps1</a>, <a href="install.sh">install.sh</a> and <a href="install.mjs">install.mjs</a>, which does the verifying. For the beta channel, set <code>EDITH_CHANNEL=beta</code> before running it.<span data-os-only="windows"> Without an administrator, set <code>$env:EDITH_PER_USER = '1'</code> first: the runtime then stays in your own folder.</span></p>
+          <p class="fine">Read it first: <a href="install.ps1">install.ps1</a>, <a href="install.sh">install.sh</a> and <a href="install.mjs">install.mjs</a>, which does the verifying. For the beta channel, set <code>EDITH_CHANNEL=beta</code> before running it.<span data-os-only="windows"> Without an administrator, set <code>$env:EDITH_PER_USER = '1'</code> first: Wingman then goes in your own folder.</span></p>
         </div>
         <div>
           <h3>Platforms</h3>

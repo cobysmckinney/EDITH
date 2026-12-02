@@ -51,7 +51,7 @@
     "src/desktop/renderer/SubagentsSettings.jsx": "253de26eaf893228c4f8c2c2337d86b7663e3f9dd1edd1614f8dc4889daa4101",
     "src/desktop/renderer/Tour.jsx": "899a398a8cd19c224b99aa5edd289496a23e32ec56586b939b23c6ce9fc4c33d",
     "src/desktop/renderer/Turn.jsx": "1639f2c606022cf4054bf6db9cd2856ba3b0ce6efc0afd7b05ca55b37934241d",
-    "src/desktop/renderer/UpdatesSettings.jsx": "62a9b32eeecaa6861134c1b34feeb5aec75067fc569603191bcb84e6e0694365",
+    "src/desktop/renderer/UpdatesSettings.jsx": "d90a8ad32ac4cc60d3465d5b0c97e2da0401da6dfb6ebe0e2d4536c5fd3febbc",
     "src/desktop/renderer/UsagePage.jsx": "318ae7c490712791a597bf151a01e98e99ddaa98ccecd3297ba7d75568d4bc3f",
     "src/desktop/renderer/Welcome.jsx": "6ccfb58942297c6c10322adde87917eae8f8ba59c3bc800c5fa1b33d1ca51a0a",
     "src/desktop/renderer/activity-view.js": "e7e9cb12400b7d8ba43c5481ae500654be5cb0306476d195fc32073130c5fea5",
@@ -92,7 +92,7 @@
     "src/desktop/renderer/tour-steps.js": "ca7f71d4a086bb9dc3776fcbc09f777605ef3f6e6cbf4761ac4059b9066fe928",
     "src/desktop/renderer/turns.js": "a68ad153aa6c1d8a3e606eb1f015d5c3b290c112d1e67b67e33a3e0058a40752",
     "src/desktop/renderer/ui.jsx": "c7ce1427da53dc304d8d7a52bdda3b90426aa862026e25e27473a83ef1c0712d",
-    "src/desktop/renderer/updates-view.js": "7f7b56bd86b170658bcb6d1b67f7a54598111d199ba959b04a3549245349c75e",
+    "src/desktop/renderer/updates-view.js": "f4c360fec9d623f436633f221321047acc1cb7a0d1e61d952e1a12d351a10e0e",
     "src/desktop/renderer/use-stage.js": "b8f582dfe82bfc03d22fa0605ed3a6ad6ba2e7978e1d0a9e5187ea639676d929",
     "src/desktop/shortcuts.js": "5d1ad066b8c05e64ea99a10db22edc376f06ce7618ef5fb6dedc9526e201b15a",
     "src/desktop/step-progress.js": "d640de2dc665c4cd78f529bbe450fb5ed9f3d425fe0a832c5f37f248c86cf67f",
@@ -109,8 +109,8 @@
     "vite": "8.4.0"
   },
   "outputs": {
-    "assets/index-BQbkv-nC.js": "c5e99340f9548807c903784788eb88af08b452f76c6d33341eb65f22baafb62e",
+    "assets/index-DgFK0zyW.js": "e071a98da8f9777841acadf5108a12dbd214c763df15c3e118a7a3686f416890",
     "assets/index-V54rOdKY.css": "d54ca9e2b135809fe008ad51dc53513ccff838d4dacca1897d527c6fb6bc8c9b",
-    "index.html": "d2419210cd9290c88ea2bd618a238573ca103102ab7ab55f344cf57950319547"
+    "index.html": "4ae9a81479b94d79d488e751316c10421ea3182eb7768bfadc76dabc54b0e567"
   }
 }

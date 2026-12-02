@@ -10,7 +10,10 @@ const PHASES = {
   'installing dependencies': 'Installing dependencies with npm',
   'downloading runtime': 'Downloading the desktop runtime',
   unpacking: 'Unpacking',
+  installing: 'Installing as an administrator',
 };
+
+
 
 // 0-100, or null while the size is not known.
 export function progressPercent(progress) {
@@ -31,7 +34,7 @@ const version = release => `Wingman ${release.version}`;
 function notesFor(view, state) {
   const { latest, ready } = view;
   if (!latest?.notes) return null;
-  const relevant = state === 'ready' ? latest.commit === ready.commit : ['downloading', 'available', 'blocked'].includes(state);
+  const relevant = state === 'ready' ? latest.commit === ready.commit : ['downloading', 'installing', 'available', 'needs-admin', 'blocked'].includes(state);
   return relevant ? { version: latest.version, text: latest.notes } : null;
 }
 
@@ -40,10 +43,15 @@ function describe(view) {
   if (phase === 'checking') return { state: 'checking', tone: 'working', icon: 'reload', title: 'Checking for updates…', detail: '' };
   if (phase === 'downloading') return { state: 'downloading', tone: 'working', icon: 'download',
     title: latest ? `Downloading ${version(latest)}` : 'Downloading an update', detail: 'You can keep working; it will be ready after a restart.' };
+  if (phase === 'installing') return { state: 'installing', tone: 'working', icon: 'shield',
+    title: latest ? `Installing ${version(latest)}` : 'Installing an update',
+    detail: 'Approve the Windows administrator prompt. You can keep working; it will be ready after a restart.' };
   if (ready) return { state: 'ready', tone: 'success', icon: 'download', title: `${version(ready)} is ready`,
     detail: phase === 'error' && view.error ? `Restart to start using it. The last check did not finish: ${view.error}` : 'Restart to start using it.' };
   if (phase === 'error') return { state: 'error', tone: 'danger', icon: 'reload', title: 'The update did not finish', detail: view.error };
   if (available && latest && blocker) return { state: 'blocked', tone: 'attention', icon: 'shield', title: `${version(latest)} is available`, detail: blocker };
+  if (available && latest && view.needsAdmin) return { state: 'needs-admin', tone: 'attention', icon: 'shield', title: `${version(latest)} is available`,
+    detail: 'Wingman is installed under Program Files, so installing it needs an administrator. Windows asks first.' };
   if (available && latest) return { state: 'available', tone: 'attention', icon: 'download', title: `${version(latest)} is available`,
     detail: 'It downloads in the background.' };
   if (latest) return { state: 'current', tone: 'success', icon: 'check', title: 'Wingman is up to date',

@@ -3,7 +3,15 @@
 // newer release in the background (src/update/updater.js) and makes it the
 // channel's release, so the next launch runs it. "Restart to update" starts
 // it now; chats still working finish in the background first.
-import { join, resolve } from "node:path";
+//
+// Where only administrators can change the install folder (Wingman is
+// installed under Program Files), nothing downloads by itself: Settings
+// offers "Install update", which runs that folder's `src/main.js update` on
+// the runtime under Program Files as an administrator (src/update/elevate.js,
+// src/update/update-cli.js), and Windows asks first. Only code in folders the
+// user cannot change ever runs elevated: a copy in the user's own folder
+// updates as before.
+import { join, resolve, win32 } from "node:path";
 import { PACKAGE_ROOT } from "../constants.js";
 import { currentRelease } from "../update/release.js";
 import { activateVersion, checkChannel, installBlocker, lastUpdateResult, pruneVersions, selectChannel, stageVersion, updateBaseUrl } from "../update/updater.js";
@@ -11,10 +19,13 @@ import { activeVersionRoot, CHANNELS, installRoot, lockStaging, readActive, rele
 import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve } from "../update/transport.js";
 import { curlDownload, curlDownloadBuffer, findCurl } from "../update/curl.js";
+import { lastLine, runElevated } from "../update/elevate.js";
+import { canChangeFolder } from "../update/uninstall.js";
+import { isElectronExecutable } from "../launcher-executable.js";
 
 const FIRST_CHECK_MS = 20_000;
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
-const BUSY = new Set(["checking", "downloading"]);
+const BUSY = new Set(["checking", "downloading", "installing"]);
 // Download progress reaches the window at most this often.
 export const PROGRESS_INTERVAL_MS = 250;
 
@@ -32,17 +43,27 @@ export function updateDownloads({ platform = process.platform, curl = platform =
 
 const runtimeManifest = (directory) => join(directory, "src", "desktop", "electron-runtime.json");
 
+// Whether a Windows path is inside folder, ignoring case as Windows does.
+function inside(path, folder) {
+  if (!path || !folder) return false;
+  const a = win32.resolve(path).toLowerCase(), b = win32.resolve(folder).toLowerCase();
+  return a.startsWith(b.endsWith(win32.sep) ? b : b + win32.sep);
+}
+
 // deps: restart() (starts the active release and closes this one),
 // onChange(view) (after each state change), packageRoot (the running copy),
 // root (its install folder), env, downloads, check, stage,
 // prepareRuntime(manifestPath, options), pruneRuntimes(manifestPaths),
-// firstCheckMs, intervalMs, progressIntervalMs, now.
+// firstCheckMs, intervalMs, progressIntervalMs, now; on Windows also
+// machineRuntime (the runtime folder under Program Files), platform,
+// canChange(folder) and elevate(options) (src/update/elevate.js runElevated).
 export function createUpdateController({ restart = () => {}, onChange = () => {}, packageRoot = PACKAGE_ROOT, root = installRoot(packageRoot),
   env = process.env, downloads = updateDownloads(), check = checkChannel, stage = stageVersion, prepareRuntime = null, pruneRuntimes = () => {},
-  firstCheckMs = FIRST_CHECK_MS, intervalMs = CHECK_INTERVAL_MS, progressIntervalMs = PROGRESS_INTERVAL_MS, now = Date.now } = {}) {
+  firstCheckMs = FIRST_CHECK_MS, intervalMs = CHECK_INTERVAL_MS, progressIntervalMs = PROGRESS_INTERVAL_MS, now = Date.now,
+  machineRuntime = null, platform = process.platform, canChange = canChangeFolder, elevate = runElevated } = {}) {
   const current = currentRelease(packageRoot);
   const blocker = installBlocker(currentRelease(root), env);
-  let state = { phase: "idle", latest: null, available: false, progress: null, error: "", checkedAt: null };
+  let state = { phase: "idle", latest: null, available: false, needsAdmin: null, progress: null, error: "", checkedAt: null };
   let controller = null, timers = [], disposed = false;
   // The last view sent, and the progress waiting for its turn.
   let sent = null, progressSentAt = 0, progressTimer = null;
@@ -64,6 +85,12 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     else { progressTimer = setTimeout(flush, wait); progressTimer.unref?.(); }
   }
 
+  // Why installing needs an administrator, or null: "install-folder" when
+  // only administrators can change the install folder. Windows only.
+  function adminNeeded() {
+    return platform === "win32" && !canChange(root) ? "install-folder" : null;
+  }
+
   // Ready: the launcher would now start a different release than this one.
   function readyRelease() {
     if (blocker) return null;
@@ -75,7 +102,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     const { latest } = state;
     const ready = readyRelease();
     return {
-      phase: state.phase, available: state.available, blocker, progress: state.progress, error: state.error, checkedAt: state.checkedAt,
+      phase: state.phase, available: state.available, needsAdmin: state.available ? state.needsAdmin : null, blocker, progress: state.progress, error: state.error, checkedAt: state.checkedAt,
       channel: readActive(root).channel, channels: CHANNELS,
       current: { version: current.version, commit: current.commit, releasedAt: current.releasedAt, checkout: current.checkout },
       latest: latest && { version: latest.version, commit: latest.commit, releasedAt: latest.releasedAt, channel: latest.channel, notes: latest.notes ?? "" },
@@ -136,11 +163,13 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
       // The window closed during the check: dispose() had no download to
       // stop yet, so none may start now. A new window checks for itself.
       if (disposed) return view();
-      set({ phase: "idle", latest: result.latest, available: result.available, checkedAt: new Date().toISOString() });
+      const needsAdmin = result.available ? adminNeeded() : null;
+      set({ phase: "idle", latest: result.latest, available: result.available, needsAdmin, checkedAt: new Date().toISOString() });
       recordDiagnostic("update_check", { ok: true, mode: channel });
       // Not awaited: the download shows its progress and its failures in the
-      // view. The catch is for a failure while showing them.
-      if (result.available && !blocker) download(result.latest, channel).catch((error) => recordDiagnostic("update_install", { ok: false, mode: channel, error }));
+      // view. The catch is for a failure while showing them. One that needs
+      // an administrator waits for "Install update".
+      if (result.available && !blocker && !needsAdmin) download(result.latest, channel).catch((error) => recordDiagnostic("update_install", { ok: false, mode: channel, error }));
     } catch (error) {
       set({ phase: "error", error: error.message });
       recordDiagnostic("update_check", { ok: false, mode: channel, error });
@@ -148,12 +177,57 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     return view();
   }
 
+  // The install folder's `src/main.js update` as an administrator, on the
+  // runtime under Program Files: Windows asks, then the newest release of
+  // the channel is installed as Settings would, its runtime under Program
+  // Files too. Keeps the release this process runs. Both the program and
+  // the script are in folders only administrators can change.
+  async function installAsAdministrator(channel = readActive(root).channel) {
+    if (blocker) throw new Error(blocker);
+    if (BUSY.has(state.phase) || disposed) return view();
+    const started = Date.now();
+    set({ phase: "installing", error: "", progress: { phase: "installing" } });
+    try {
+      const program = env.EDITH_NODE;
+      if (!inside(program, machineRuntime)) {
+        throw new Error("Wingman's desktop runtime is not under Program Files, so the update cannot run as an administrator. Run the install command again to update.");
+      }
+      const running = releaseCommitOf(packageRoot);
+      const result = await elevate({ program, env: { ...(isElectronExecutable(program) ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+        ...(env.EDITH_UPDATE_URL ? { EDITH_UPDATE_URL: env.EDITH_UPDATE_URL } : {}) },
+        args: [join(root, "src", "main.js"), "update", "--channel", channel, ...(running ? ["--keep", running] : []), "--runtime-dir", machineRuntime] });
+      if (!result.approved) throw new Error("No administrator approved it, so nothing was installed.");
+      if (result.exitCode !== 0 && result.exitCode !== 3) {
+        const said = lastLine(result.errors, result.output);
+        throw new Error(said ? `It did not install: ${said}` : `It did not install (exit code ${result.exitCode ?? "unknown"}).`);
+      }
+      recordDiagnostic("update_install", { ok: true, duration_ms: Date.now() - started, mode: channel });
+      if (!disposed) set({ phase: "idle", available: false, needsAdmin: null, progress: null });
+    } catch (error) {
+      recordDiagnostic("update_install", { ok: false, duration_ms: Date.now() - started, mode: channel, error });
+      if (!disposed) set({ phase: "error", error: error.message, progress: null });
+    }
+    return view();
+  }
+
+  // "Install update": only for a release that needs an administrator.
+  function install() {
+    if (!state.available || !state.needsAdmin) throw new Error("No update is waiting to be installed.");
+    return installAsAdministrator();
+  }
+
   // Stable or beta. A channel whose release is already on disk is ready at
   // once (switching back to stable downloads nothing); otherwise it is checked.
+  // Where only administrators can change the install folder, the channel is
+  // switched (and its release installed) as one.
   async function setChannel(channel) {
     if (!CHANNELS.includes(channel)) throw new Error("Choose stable or beta.");
     if (blocker) throw new Error(blocker);
     if (BUSY.has(state.phase)) throw new Error("Wait for the current update check or download to finish.");
+    if (platform === "win32" && !canChange(root)) {
+      set({ latest: null, available: false, needsAdmin: null, error: "" });
+      return installAsAdministrator(channel);
+    }
     selectChannel(root, channel);
     set({ latest: null, available: false, error: "" });
     return checkNow();
@@ -184,5 +258,5 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     controller?.abort(new DOMException("Wingman closed.", "AbortError"));
   }
 
-  return { view, checkNow, setChannel, restart: restartNow, start, dispose };
+  return { view, checkNow, setChannel, install, restart: restartNow, start, dispose };
 }
