@@ -86,7 +86,7 @@ A release is every tracked file except those `.gitattributes` marks `export-igno
 
 ### Code signing
 
-The release's PowerShell scripts (`.ps1`, `.psm1`, `.psd1`) are Authenticode-signed with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/quickstart) before the release names its files by content, so the manifest's SHA-256 covers the signed bytes and the scripts run where policy allows only signed scripts. Git keeps them unsigned. `scripts/code-signing.js` runs SignTool with Microsoft's signing dlib, which signs in as the Azure CLI's `az login` (or a service principal through `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET`). Each signature is checked with `signtool verify /pa` and must only append to the script. Signed copies are cached in `release/cache/signed` by the unsigned content's SHA-256, so an unchanged script keeps its object name across releases.
+The release's PowerShell scripts (`.ps1`, `.psm1`, `.psd1`) are Authenticode-signed with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/quickstart) before the release names its files by content, so the manifest's SHA-256 covers the signed bytes and the scripts run where policy allows only signed scripts. Git keeps them unsigned. `scripts/code-signing.js` runs SignTool with Microsoft's signing dlib, which signs in as this computer's signing identity when it has one, and otherwise as the Azure CLI's `az login` (see [The signing identity](#the-signing-identity)). Each signature is checked with `signtool verify /pa` and must only append to the script. Signed copies are cached in `release/cache/signed` by the unsigned content's SHA-256, so an unchanged script keeps its object name across releases.
 
 `--sign` makes signing required, `--no-sign` skips it; with neither, the scripts are signed when the tools are present and the run prints a warning when they are not (as on CI and the release server, which have no signing identity yet: both pass `--sign` for stable, so neither builds one, and beta ships unsigned). The tools live outside the repository in `EDITH_SIGNING_DIR` (default `%LOCALAPPDATA%\ArtifactSigning`), with no administrator rights needed:
 
@@ -100,6 +100,18 @@ dotnet\                                       the .NET runtime the dlib names (A
 ```
 
 The signer needs the Artifact Signing Certificate Profile Signer role on the account or profile.
+
+#### The signing identity
+
+An `az login` session expires and has to be renewed in a browser on that computer, so the publishing computer signs as a service principal instead: an app registration ("Wingman release signing") with a certificate, holding the Artifact Signing Certificate Profile Signer role on the one certificate profile and nothing else. `~/.edith-release/azure-signing.json`, beside the release key and readable only by that user, names it:
+
+```
+{"AZURE_TENANT_ID": "...", "AZURE_CLIENT_ID": "...",
+ "AZURE_CLIENT_CERTIFICATE_PATH": "C:\\Users\\<you>\\.edith-release\\azure-signing-cert.pem",
+ "expires": "2028-12-01T00:00:00Z"}
+```
+
+`scripts/code-signing.js` gives those `AZURE_` variables to SignTool (`AZURE_CLIENT_SECRET` works in place of the certificate), unless the environment already sets `AZURE_CLIENT_ID`. The certificate file holds the private key, generated on that computer; only the public certificate is attached to the app registration. `expires` is the day the credential ends: a release warns from 30 days before. To renew, create a new certificate, attach it to the app registration (`az ad app credential reset --id <client id> --cert @<public certificate> --append`, in Azure Cloud Shell) and update the two files. Without the file, signing uses `az login` as before.
 
 ### Signed desktop runtime
 

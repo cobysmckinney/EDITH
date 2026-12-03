@@ -445,10 +445,48 @@ test("a WinRM fan-out has the budget of all its waves, past run_shell's 300 s, a
   assert.deepEqual(seen, [1_800_000]);
 });
 
+// Invoke-Command -AsJob as a job inside the session's own process, which is
+// what a real remoting job is. FAKE_REMOTING's Start-Job gives each host a
+// child process instead, and stopping a command ends the processes it started
+// before it stops the script: the script then sees the host's job fail, not
+// the stop.
+const IN_PROCESS_JOBS = String.raw`
+Add-Type -TypeDefinition @'
+using System;
+using System.Management.Automation;
+public class FakeRemotingJob : Job {
+  private readonly PowerShell shell = PowerShell.Create();
+  public FakeRemotingJob(string script, object[] arguments) : base(script) {
+    shell.AddScript(script);
+    foreach (object argument in arguments) shell.AddArgument(argument);
+    SetJobState(JobState.Running);
+    shell.BeginInvoke<PSObject, PSObject>(null, Output, null, InvocationEnded, null);
+  }
+  private void InvocationEnded(IAsyncResult result) {
+    JobState state = JobState.Completed;
+    try { shell.EndInvoke(result); } catch (Exception) { state = JobState.Failed; }
+    if (JobStateInfo.State == JobState.Running) SetJobState(state);
+  }
+  public override void StopJob() { SetJobState(JobState.Stopped); shell.BeginStop(null, null); }
+  public override bool HasMoreData { get { return Output.Count > 0; } }
+  public override string Location { get { return "localhost"; } }
+  public override string StatusMessage { get { return ""; } }
+}
+'@
+function global:Invoke-Command {
+  [CmdletBinding()] param($Session, [scriptblock]$ScriptBlock, $ArgumentList, [switch]$AsJob)
+  $job = New-Object FakeRemotingJob ($ScriptBlock.ToString(), [object[]]@($ArgumentList))
+  $PSCmdlet.JobRepository.Add($job)
+  $job
+}
+`;
+
 test("a stopped WinRM fan-out keeps finished hosts and says which hosts never started", { skip: !windows, timeout: 240_000 }, async () => {
   const session = new PowerShellSession({ cwd: root, stopGraceMs: 5_000 });
   sessions.push(session);
   assert.equal((await session.run({ command: FAKE_REMOTING })).exit_code, 0);
+  const jobs = await session.run({ command: IN_PROCESS_JOBS });
+  assert.equal(jobs.exit_code, 0, jobs.stderr);
   const winrm = remote.createWinRmTransport({ sessionFor: () => session });
   const marks = mkdtempSync(join(root, "fanout-"));
   const list = [winHost("wave01"), winHost("wave02"), winHost("wave03")];
@@ -462,8 +500,8 @@ test("a stopped WinRM fan-out keeps finished hosts and says which hosts never st
   const result = await pending;
   const byName = Object.fromEntries(result.results.map((row) => [row.host, row]));
   assert.equal(byName.wave01.ok, true, JSON.stringify(result.results));
-  assert.equal(byName.wave02.cancelled, true);
-  assert.equal(byName.wave03.not_executed, true);
+  assert.equal(byName.wave02.cancelled, true, JSON.stringify(result.results));
+  assert.equal(byName.wave03.not_executed, true, JSON.stringify(result.results));
   assert.match(byName.wave03.error, /Not started/);
 });
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { needsSignature, signArguments, signingEnvironment, signingSetup, signScripts, TIMESTAMP_URL } from '../scripts/code-signing.js';
+import { needsSignature, signArguments, signingEnvironment, signingIdentity, signingIdentityWarning, signingSetup, signScripts, TIMESTAMP_URL } from '../scripts/code-signing.js';
 import { signingMode, signReleaseScripts } from '../scripts/release-ftp.js';
 
 const SETUP = { signtool: 'C:\\tools\\signtool.exe', dlib: 'C:\\tools\\dlib.dll', metadata: 'C:\\tools\\metadata.json', dotnetRoot: null };
@@ -116,9 +116,45 @@ test('missing signing tools are named', () => {
 });
 
 test('SignTool gets the bundled .NET runtime', () => {
-  const env = signingEnvironment({ ...SETUP, dotnetRoot: 'D:\\s\\dotnet' }, { PATH: 'C:\\bin' }, () => false);
+  const env = signingEnvironment({ ...SETUP, dotnetRoot: 'D:\\s\\dotnet' }, { PATH: 'C:\\bin' }, () => false, null);
   assert.equal(env.DOTNET_ROOT, 'D:\\s\\dotnet');
   assert.equal(env.PATH, 'C:\\bin');
+  assert.equal(env.AZURE_CLIENT_ID, undefined);
+});
+
+const IDENTITY_FILE = { AZURE_TENANT_ID: 'tenant', AZURE_CLIENT_ID: 'client', AZURE_CLIENT_CERTIFICATE_PATH: 'C:\\k\\cert.pem', expires: '2028-12-01T00:00:00Z', other: 'ignored', PATH: 'ignored' };
+const readIdentity = (content) => signingIdentity({ home: 'C:\\Users\\u', read: () => content });
+
+test('the signing identity is the AZURE_ variables of the file beside the release key', () => {
+  const identity = readIdentity(`\uFEFF${JSON.stringify(IDENTITY_FILE)}`);
+  assert.deepEqual(identity.variables, { AZURE_TENANT_ID: 'tenant', AZURE_CLIENT_ID: 'client', AZURE_CLIENT_CERTIFICATE_PATH: 'C:\\k\\cert.pem' });
+  assert.equal(identity.expires, '2028-12-01T00:00:00Z');
+  assert.match(identity.path, /\.edith-release.azure-signing\.json$/);
+  // No file, or one whose client id is not filled in yet: sign in as before.
+  assert.equal(signingIdentity({ home: 'C:\\Users\\u', read: () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); } }), null);
+  assert.equal(readIdentity(JSON.stringify({ ...IDENTITY_FILE, AZURE_CLIENT_ID: '' })), null);
+  // A file that cannot be read is an error, not a silent fall back to az login.
+  assert.throws(() => readIdentity('{'), /Could not read the signing identity/);
+});
+
+test('SignTool signs as the identity unless the environment names one', () => {
+  const identity = readIdentity(JSON.stringify(IDENTITY_FILE));
+  const env = signingEnvironment(SETUP, { PATH: 'C:\\bin' }, () => false, identity);
+  assert.equal(env.AZURE_CLIENT_ID, 'client');
+  assert.equal(env.AZURE_CLIENT_CERTIFICATE_PATH, 'C:\\k\\cert.pem');
+  assert.equal(env.PATH, 'C:\\bin');
+  const own = signingEnvironment(SETUP, { PATH: 'C:\\bin', AZURE_CLIENT_ID: 'mine' }, () => false, identity);
+  assert.equal(own.AZURE_CLIENT_ID, 'mine');
+  assert.equal(own.AZURE_CLIENT_CERTIFICATE_PATH, undefined);
+});
+
+test('an identity whose credential ends within 30 days is announced', () => {
+  const identity = readIdentity(JSON.stringify(IDENTITY_FILE));
+  assert.equal(signingIdentityWarning(identity, Date.parse('2028-10-01T00:00:00Z')), '');
+  assert.match(signingIdentityWarning(identity, Date.parse('2028-11-21T00:00:00Z')), /ends in 10 days \(2028-12-01T00:00:00Z\).*azure-signing\.json/);
+  assert.match(signingIdentityWarning(identity, Date.parse('2028-12-02T00:00:00Z')), /ended on 2028-12-01/);
+  assert.equal(signingIdentityWarning(null), '');
+  assert.equal(signingIdentityWarning({ ...identity, expires: null }), '');
 });
 
 test('release signing mode: --sign requires, --no-sign skips, otherwise when available', () => {
@@ -135,7 +171,11 @@ test('release signing mode: --sign requires, --no-sign skips, otherwise when ava
   let called = false;
   assert.equal(signReleaseScripts(input, 'off', { setup: () => { called = true; return SETUP; }, log: () => {} }), input);
   assert.equal(called, false);
-  const signed = signReleaseScripts(input, 'required', { setup: () => SETUP, log: () => {},
+  const said = [];
+  const signed = signReleaseScripts(input, 'required', { setup: () => SETUP, log: (line) => said.push(line),
+    identity: () => ({ path: 'C:\\k\\azure-signing.json', variables: {}, expires: '2020-01-01T00:00:00Z' }),
     sign: (list) => ({ files: list.map((file) => ({ ...file, signed: true })), signed: 2, reused: 0 }) });
   assert.ok(signed.every((file) => file.signed));
+  assert.match(said[0], /signing identity's credential ended on 2020-01-01/);
+  assert.match(said[1], /Signed 2 PowerShell scripts/);
 });
