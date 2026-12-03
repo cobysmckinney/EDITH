@@ -297,15 +297,17 @@ export function findAgentsFiles(startDirectory = workspaceDirectory()) {
 // refreshGuidance() re-reads every AGENTS.md on every tool round of every
 // turn (up to MAX_AGENTS_FILES=8 files), though the content almost never
 // changes mid-turn. findAgentsFiles() already stats each candidate, so its
-// mtime is reused here (no extra syscall) to skip re-reading/normalizing a
-// file that hasn't changed since the last check.
+// mtime and size are reused here (no extra syscall) to skip
+// re-reading/normalizing a file that hasn't changed since the last check.
+// The size is compared too: a file saved twice within one tick of the
+// file system's clock keeps its modified time.
 const agentsFileCache = new Map();
 
-function readAgentsFileCached(path, mtimeMs) {
+function readAgentsFileCached({ path, mtimeMs, size }) {
   const cached = agentsFileCache.get(path);
-  if (cached && cached.mtimeMs === mtimeMs) return cached.content;
+  if (cached && cached.mtimeMs === mtimeMs && cached.size === size) return cached.content;
   const content = normalizeGuidance(readFileSync(path, "utf8"));
-  agentsFileCache.set(path, { mtimeMs, content });
+  agentsFileCache.set(path, { mtimeMs, size, content });
   return content;
 }
 
@@ -316,7 +318,7 @@ function readAgentsSection(file) {
     return { file, content: "", warning: `${file.path} is too large to include; the limit is ${MAX_GUIDANCE_CHARS.toLocaleString()} characters.` };
   }
   try {
-    const content = readAgentsFileCached(file.path, file.mtimeMs);
+    const content = readAgentsFileCached(file);
     return { file, content: content.trim() ? content : "" };
   } catch (err) {
     return { file, content: "", warning: `${file.path} could not be read: ${err.message}` };
