@@ -11,17 +11,23 @@
 //   client\bin\x64\Azure.CodeSigning.Dlib.dll   NuGet Microsoft.ArtifactSigning.Client
 //   sdk-buildtools\bin\<version>\x64\signtool.exe  NuGet Microsoft.Windows.SDK.BuildTools
 //   dotnet\                                     optional .NET runtime for the dlib
-// The dlib signs in as whoever `az login` signed in (or a service principal
-// through AZURE_CLIENT_ID / AZURE_TENANT_ID / AZURE_CLIENT_SECRET).
+// The dlib signs in as this computer's signing identity when it has one: a
+// service principal whose AZURE_ variables are in
+// ~/.edith-release/azure-signing.json (signingIdentity, below), which needs
+// no interactive sign-in. Without it, as whoever `az login` signed in. AZURE_
+// variables already in the environment win over the file.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, extname, join } from "node:path";
 
 export const SIGNED_EXTENSIONS = [".ps1", ".psm1", ".psd1"];
 export const TIMESTAMP_URL = "http://timestamp.acs.microsoft.com";
 const AZURE_CLI_BIN = "C:\\Program Files\\Microsoft SDKs\\Azure\\CLI2\\wbin";
+// What Azure's environment credential reads for a service principal.
+const IDENTITY_VARIABLES = ["AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_CERTIFICATE_PATH", "AZURE_CLIENT_CERTIFICATE_PASSWORD", "AZURE_CLIENT_SECRET"];
+const IDENTITY_WARNING_DAYS = 30;
 
 export const needsSignature = (path) => SIGNED_EXTENSIONS.includes(extname(path).toLowerCase());
 
@@ -56,10 +62,42 @@ export function signingSetup({ env = process.env, platform = process.platform, e
   return { directory, signtool, dlib, metadata, dotnetRoot };
 }
 
-// Environment for SignTool: the dlib's .NET runtime, and the Azure CLI on
-// PATH for AzureCliCredential when this shell started before it was installed.
-export function signingEnvironment(setup, env = process.env, exists = existsSync) {
-  const result = { ...env };
+// The service principal this computer signs as: { path, variables, expires }
+// from ~/.edith-release/azure-signing.json, or null when there is none. The
+// file holds the AZURE_ variables by name (a certificate's path, never the
+// key itself) and "expires", the day its credential ends. It stays beside
+// the release key, outside the repository.
+export function signingIdentity({ home = homedir(), read = readFileSync } = {}) {
+  const path = join(home, ".edith-release", "azure-signing.json");
+  let saved;
+  try { saved = JSON.parse(read(path, "utf8").replace(/^\uFEFF/, "")); }
+  catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw new Error(`Could not read the signing identity in ${path}: ${error.message}`, { cause: error });
+  }
+  const variables = Object.fromEntries(IDENTITY_VARIABLES
+    .filter((name) => typeof saved?.[name] === "string" && saved[name]).map((name) => [name, saved[name]]));
+  if (!variables.AZURE_CLIENT_ID) return null;
+  return { path, variables, expires: typeof saved.expires === "string" ? saved.expires : null };
+}
+
+// A line to print when the identity's credential has ended or ends within
+// 30 days, else "".
+export function signingIdentityWarning(identity, now = Date.now()) {
+  const ends = Date.parse(identity?.expires ?? "");
+  if (Number.isNaN(ends)) return "";
+  const days = Math.floor((ends - now) / 86_400_000);
+  if (days >= IDENTITY_WARNING_DAYS) return "";
+  const when = days < 0 ? `ended on ${identity.expires}` : `ends in ${days} day${days === 1 ? "" : "s"} (${identity.expires})`;
+  return `Warning: the signing identity's credential ${when}. Renew it and update ${identity.path}.`;
+}
+
+// Environment for SignTool: the dlib's .NET runtime, the signing identity's
+// variables unless the environment names an identity itself, and the Azure
+// CLI on PATH for AzureCliCredential when this shell started before it was
+// installed.
+export function signingEnvironment(setup, env = process.env, exists = existsSync, identity = signingIdentity()) {
+  const result = env.AZURE_CLIENT_ID ? { ...env } : { ...env, ...identity?.variables };
   if (setup.dotnetRoot) { result.DOTNET_ROOT = setup.dotnetRoot; result.DOTNET_ROOT_X64 = setup.dotnetRoot; }
   const pathKey = Object.keys(result).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
   const path = result[pathKey] ?? "";
