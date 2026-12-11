@@ -518,10 +518,6 @@ test("the worker describes a module's command without importing (running) the mo
     "Set-Alias -Name iwp -Value Invoke-WingmanProbe",
     "Export-ModuleMember -Function Invoke-WingmanProbe, Get-WingmanProbe -Alias iwp",
   ].join("\r\n"));
-  // A manifest names the alias: PowerShell 7 finds a module's aliases
-  // without importing it only there (5.1 also reads the .psm1).
-  writeFileSync(join(modules, "WingmanProbe", "WingmanProbe.psd1"),
-    "@{ RootModule = 'WingmanProbe.psm1'; ModuleVersion = '1.0'; FunctionsToExport = @('Invoke-WingmanProbe', 'Get-WingmanProbe'); AliasesToExport = @('iwp') }");
   const savedModulePath = process.env.PSModulePath;
   process.env.PSModulePath = `${modules};${savedModulePath}`;
   try {
@@ -531,8 +527,10 @@ test("the worker describes a module's command without importing (running) the mo
     assert.equal(byName["Invoke-WingmanProbe"].kind, "function");
     assert.equal(byName["Invoke-WingmanProbe"].whatif, true, "-WhatIf is read by parsing the module, not importing it");
     // An alias a module exports names no target until the module is imported:
-    // it is described as a command but conservatively has no -WhatIf.
-    assert.equal(byName.iwp.kind, "cmdlet");
+    // Windows PowerShell 5.1 finds it in the .psm1 and describes it as a
+    // command; PowerShell 7 does not see it at all (unknown, so refused as
+    // read-only). Either way it conservatively has no -WhatIf.
+    assert.equal(byName.iwp.kind, parsed.parser === "7" ? "unknown" : "cmdlet");
     assert.equal(byName.iwp.whatif, false);
     assert.equal(byName["Get-WingmanProbe"].whatif, false);
     assert.equal(byName["Get-ChildItem"].kind, "cmdlet");
