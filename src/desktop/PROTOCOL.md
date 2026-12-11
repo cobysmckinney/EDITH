@@ -265,7 +265,10 @@ and cannot call any of this.
 | `state()` | `BrowserView` | Same payload as the `browser-state` event. |
 | `open(address = '')` | tab id | A new tab, shown. Empty: a blank tab. `address` is a web address or text to search for (at most 4,096 characters). At most 12 tabs. |
 | `navigate(tabId, address)` | the URL opened | Only `http`, `https` and `about:blank` are ever loaded; anything else becomes a search. |
-| `back(tabId)` / `forward(tabId)` / `reload(tabId)` / `stop(tabId)` / `close(tabId)` / `activate(tabId)` | `true` | `activate` makes the tab the shown one. |
+| `back(tabId)` / `forward(tabId)` / `reload(tabId)` / `stop(tabId)` / `close(tabId)` / `activate(tabId)` | `true` | `activate` makes the tab the shown one. `reload` of a tab whose page did not load (`failed`) tries that address again. |
+| `reopen()` | tab id or `null` | Opens the tab closed last again (the last 10 closed are remembered while Wingman runs). `null` when none is left. |
+| `find(tabId, text, forward = true, next = false)` | `true` | Find in page (at most 200 characters, case ignored). `next` moves to the next (`forward`) or previous match of the same text; otherwise a new search starts. Matches arrive as `browser-find` events. |
+| `stopFind(tabId)` | `true` | Ends find in page, keeping the match selected. |
 | `setBounds(bounds)` | `true` | `{ x, y, width, height }` (whole pixels inside the window's content, at least 50 x 50): where the shown tab's page is drawn. `null` hides it; the tab keeps running out of sight. The page is a native layer above the app's own content, so send `null` while anything is drawn over the page area. |
 | `answerDialog(tabId, accept, text = null)` | boolean | Answers the tab's waiting page dialog: OK (`true`) or Cancel, with a prompt's text (at most 2,000 characters). `false` when none is waiting. |
 | `chooseCertificate(tabId, requestId, index = null)` | boolean | Answers a site's request for a client certificate (a smart card's, or one installed on this computer): `index` is the chosen one's place in the request's `choices`, `null` continues without a certificate. `false` when that request is no longer waiting. Only the user answers; the browser tool cannot. |
@@ -282,6 +285,9 @@ BrowserView = { tabs: Tab[], activeTabId, downloads: [{ id, name, state, receive
 Tab = { id, title, url, loading, canGoBack, canGoForward,
         agent,      // Wingman acted in this tab moments ago
         crashed,
+        failed,     // the page did not load: { error, url } (a Chromium error name such as
+                    // 'ERR_NAME_NOT_RESOLVED', and the address it tried), or null.
+                    // The page is not shown while it is set; reload(tabId) tries again.
         bookmark,   // the id of this page's bookmark, or null when it is not saved
         dialog,     // { type: 'alert'|'confirm'|'prompt', message, default_text? } waiting for an answer, or null
         certificate, // a site waiting for the user's client certificate, or null:
@@ -325,7 +331,12 @@ dialogs, certificate requests or downloads change; `browser-bookmarks`
 one; `browser-show` `{ tab, requested }` when Wingman
 opened a page (`requested: false`; open the panel unless the user closed it)
 or asks the user to look at a tab (`requested: true`; always open it);
-`browser-focus-address` when Ctrl+L was pressed in a page; `app-shortcut`
+`browser-focus-address` when Ctrl+L was pressed in a page; `browser-shortcut`
+`{ action }` when a browser key was pressed in a page (`new-tab` Ctrl+T,
+`reopen` Ctrl+Shift+T, `find` Ctrl+F, `next-tab` / `previous-tab`
+Ctrl+PageDown / PageUp; Cmd works as Ctrl): run it as the panel would;
+`browser-find` `{ tab, active, matches }` with find in page's count (`active`
+is the shown match, from 1); `app-shortcut`
 `{ action, index? }` when one of the app's own shortcuts was pressed while a
 page had the keyboard (`action` is an id from `src/desktop/shortcuts.js`,
 `index` 0-8 for Ctrl+1..9). The app's page has the keyboard by then; run the

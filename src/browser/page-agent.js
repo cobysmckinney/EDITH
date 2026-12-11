@@ -3,10 +3,11 @@
 // compact outline whose controls carry refs ("e12"), and resolves a ref back
 // to its element for an action. Refs live as long as the document: after a
 // navigation every ref is gone and a new snapshot is needed. A ref number is
-// never used twice in a tab: the caller gives each new document the first
-// number it may use (firstRef), so a ref kept from an earlier page cannot name
-// a control of a later one. With reportRefs the answer is
-// { result, nextRef }, which is how the caller learns that number.
+// never used twice in a tab: the caller gives every call the first number it
+// may use (firstRef), so a ref kept from an earlier page cannot name a
+// control of a later one, and the frames of one page (each runs its own copy
+// of this agent) never hand out the same number. With reportRefs the answer
+// is { result, nextRef }, which is how the caller learns that number.
 //
 // pageAgent must stay self-contained: it is sent to the page as source text
 // (PAGE_AGENT_SOURCE) and called as pageAgent({ method, ...arguments }).
@@ -20,20 +21,44 @@ export function pageAgent(request) {
   const OWN_POINT_TRIES = 12;
   // A page address in a result is clipped: a page can make its own any length.
   const URL_CHARS = 2_000;
-  // The most characters (as JSON) of outline lines one snapshot returns; an
-  // outline returned with an action's result (outlineChars) gets less.
-  const SNAPSHOT_CHARS = 40_000;
-  const state = globalThis.__edithPageAgent ??= { next: Number.isSafeInteger(request?.firstRef) && request.firstRef > 0 ? request.firstRef : 1, byRef: new Map(), byElement: new WeakMap(),
+  // A frame smaller than this either way is a tracking pixel or a hidden
+  // helper, not something to read or act on.
+  const MIN_FRAME_SIZE = 4;
+  // What changes count as the page still changing (quiet): its elements and
+  // text, and the states a menu, dialog or list shows itself with. Not style
+  // or class changes, which an animation makes many times a second.
+  const WATCHED_ATTRIBUTES = ["aria-expanded", "aria-hidden", "aria-busy", "aria-selected", "aria-checked", "hidden", "open", "disabled"];
+  const firstRef = Number.isSafeInteger(request?.firstRef) && request.firstRef > 0 ? request.firstRef : 1;
+  const state = globalThis.__edithPageAgent ??= { next: firstRef, byRef: new Map(), byElement: new WeakMap(),
     // Fields seen holding a secret: one a "show password" button turned into
     // a text field is still one.
-    secrets: new WeakSet() };
+    secrets: new WeakSet(),
+    // The frames of other origins the latest outline met, by slot (frameSlot),
+    // and the frame elements the caller has named by frame id (nameFrame).
+    frameSlots: [], frameOwners: new Map(),
+    // When the page last changed (quiet); set once a watcher is in place.
+    changedAt: 0, watching: false,
+    // The options shown before select opened a list (markOptions).
+    optionsBefore: new WeakSet() };
+  // Another frame of the page may have handed out numbers since this one's last call.
+  if (firstRef > state.next) state.next = firstRef;
+  watchChanges();
+
+  // Notes when the document last changed, for quiet. Once per document.
+  function watchChanges() {
+    if (state.watching || typeof MutationObserver !== "function" || !document.documentElement) return;
+    state.watching = true;
+    state.changedAt = Date.now();
+    new MutationObserver(() => { state.changedAt = Date.now(); })
+      .observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: WATCHED_ATTRIBUTES });
+  }
 
   const SKIPPED = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "META", "LINK", "TITLE", "BASE", "PARAM", "SOURCE", "TRACK", "COLGROUP", "COL"]);
   const BLOCKS = new Set(["P", "DIV", "LI", "UL", "OL", "DL", "DT", "DD", "TR", "TABLE", "THEAD", "TBODY", "TFOOT", "SECTION", "ARTICLE", "HEADER", "FOOTER",
     "NAV", "MAIN", "ASIDE", "FORM", "FIELDSET", "BLOCKQUOTE", "PRE", "DETAILS", "FIGURE", "FIGCAPTION", "ADDRESS", "HR", "BR", "H1", "H2", "H3", "H4", "H5", "H6",
     "CAPTION", "LEGEND", "DIALOG", "MENU", "HGROUP", "SEARCH"]);
   const INTERACTIVE_ROLES = new Set(["button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option",
-    "combobox", "textbox", "searchbox", "slider", "spinbutton", "treeitem"]);
+    "combobox", "listbox", "textbox", "searchbox", "slider", "spinbutton", "treeitem"]);
   const INPUT_ROLES = { button: "button", submit: "button", reset: "button", image: "button", checkbox: "checkbox", radio: "radio", range: "slider",
     number: "spinbutton", search: "searchbox", file: "file input" };
   // The ARIA roles whose state is aria-checked.
@@ -149,7 +174,10 @@ export function pageAgent(request) {
     if (tag === "A") return element.hasAttribute("href");
     if (tag === "INPUT") return element.type !== "hidden";
     if (tag === "BUTTON" || tag === "SELECT" || tag === "TEXTAREA" || tag === "SUMMARY") return true;
-    if (INTERACTIVE_ROLES.has(clean(element.getAttribute("role")).split(" ")[0])) return true;
+    const role = clean(element.getAttribute("role")).split(" ")[0];
+    // A list of options is one when it has options to choose (select names it).
+    if (role === "listbox") return Boolean(element.querySelector("[role=option]"));
+    if (INTERACTIVE_ROLES.has(role)) return true;
     const editable = element.getAttribute("contenteditable");
     if (editable === "" || editable === "true" || editable === "plaintext-only") return true;
     // A handler on the body is the page listening for clicks anywhere, not a control.
@@ -368,9 +396,12 @@ export function pageAgent(request) {
     };
   }
 
-  // The page as outline lines, in document order.
-  function outline() {
+  // The page as outline lines, in document order, and where the frames of
+  // other origins are among them: { at (a line), slot (frameSlot), header }.
+  function outlineLines() {
     const lines = [];
+    const frames = [];
+    state.frameSlots = [];
     let buffer = "";
     let visited = 0;
     let truncated = false;
@@ -426,9 +457,15 @@ export function pageAgent(request) {
       if (isHidden(element)) return;
       if (tag === "IFRAME" || tag === "FRAME") {
         const title = clip(clean(element.getAttribute("title") || element.getAttribute("name")), NAME_CHARS);
+        const header = `frame${title ? ` ${quote(title)}` : ""}`;
         const inner = frameDocument(element);
-        emit(`frame${title ? ` ${quote(title)}` : ""}${inner ? "" : " (content not readable here: use screenshot and click by x, y)"}`);
-        if (inner) { walkChildren(inner.body); flush(); emit("end of frame"); }
+        if (inner) { emit(header); walkChildren(inner.body); flush(); emit("end of frame"); return; }
+        if (element.clientWidth < MIN_FRAME_SIZE || element.clientHeight < MIN_FRAME_SIZE) return;
+        // Another origin's document: its own copy of this agent reads it, and
+        // the caller puts its lines here (frames). This line stands if it cannot.
+        flush();
+        frames.push({ at: lines.length, slot: state.frameSlots.push(element) - 1, header });
+        emit(`${header} (content not readable here: use screenshot and click by x, y)`);
         return;
       }
       // A label's text is already the name of its control.
@@ -467,7 +504,7 @@ export function pageAgent(request) {
 
     if (document.body) walk(document.body);
     flush();
-    return { lines, truncated };
+    return { lines, truncated, frames };
   }
 
   function pageInfo() {
@@ -479,33 +516,58 @@ export function pageAgent(request) {
     };
   }
 
-  // The lines from offset that fit both maxItems and maxChars (as JSON);
-  // always at least one line, however long.
-  function outlinePage(lines, offset, maxItems, maxChars) {
-    const page = [];
-    let used = 0;
-    for (let index = offset; index < lines.length && page.length < maxItems; index++) {
-      const size = JSON.stringify(lines[index]).length - 1;
-      if (page.length && used + size > maxChars) break;
-      page.push(lines[index]);
-      used += size;
-    }
-    return page;
+  // The whole outline; the caller pages it (src/browser/outline.js), with the
+  // lines of the frames of other origins in their places.
+  function outline() {
+    return { ...pageInfo(), ...outlineLines() };
   }
 
-  function snapshot({ query, offset = 0, maxItems = 150, outlineChars = SNAPSHOT_CHARS }) {
-    const { lines, truncated } = outline();
-    const needle = query ? query.toLowerCase() : "";
-    const matching = needle ? lines.filter((line) => line.toLowerCase().includes(needle)) : lines;
-    const page = outlinePage(matching, offset, maxItems, Math.min(outlineChars, SNAPSHOT_CHARS));
-    const end = offset + page.length;
-    return {
-      ...pageInfo(), items: page.length, total_items: matching.length, offset,
-      ...(end < matching.length ? { next_offset: end } : {}),
-      ...(truncated ? { page_truncated: true } : {}),
-      ...(needle ? { query, page_items: lines.length } : {}),
-      content: page.join("\n"),
-    };
+  // The frame element of a slot of the latest outline (the caller asks for a handle).
+  function frameSlot({ slot }) {
+    const element = state.frameSlots[slot];
+    if (!element?.isConnected) throw new Error("That frame is not on the page any more.");
+    return element;
+  }
+
+  // The caller found which frame a slot's element shows (its frame id).
+  function nameFrame({ slot, frame }) {
+    const element = frameSlot({ slot });
+    state.frameOwners.set(frame, new WeakRef(element));
+    if (state.frameOwners.size > 200) for (const [id, weak] of state.frameOwners) if (!weak.deref()?.isConnected) state.frameOwners.delete(id);
+    return true;
+  }
+
+  function frameOwner(frame) {
+    const element = state.frameOwners.get(frame)?.deref();
+    if (!element?.isConnected) throw new Error("That frame is not on the page any more. Take a new snapshot and use its refs.");
+    return element;
+  }
+
+  // Brings a named frame into view, before a control inside it is located.
+  function revealFrame({ frame }) {
+    frameOwner(frame).scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    return true;
+  }
+
+  // A point of a named frame's viewport as a point of this document's top
+  // viewport: { x, y }, or { refused } when it is out of view or something
+  // else covers the frame there.
+  function framePoint({ frame, x, y }) {
+    const element = frameOwner(frame);
+    const rect = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const left = rect.left + element.clientLeft + (parseFloat(style.paddingLeft) || 0) + x;
+    const top = rect.top + element.clientTop + (parseFloat(style.paddingTop) || 0) + y;
+    const point = toTopViewport({ left, top, width: 0, height: 0 }, element.ownerDocument);
+    if (point.left < 0 || point.top < 0 || point.left > innerWidth || point.top > innerHeight) return { refused: "is in a frame that is out of view." };
+    const hit = deepestAt(point.left, point.top);
+    if (hit !== element && !composedContains(element, hit)) return { refused: `is in a frame covered by ${describeCover(hit)}. Deal with what covers it first (close or accept it), or take a screenshot and click by x, y.` };
+    return { x: point.left, y: point.top };
+  }
+
+  // How long ago the document last changed, in ms (null: not watched).
+  function quiet() {
+    return { age: state.watching ? Date.now() - state.changedAt : null };
   }
 
   function read({ ref, offset = 0, maxChars = 12_000 }) {
@@ -711,7 +773,7 @@ export function pageAgent(request) {
   // { chosen }, or { refused } when one of them cannot be chosen.
   function matchOptions(element, options) {
     if (element.tagName !== "SELECT") {
-      return { refused: `${describe(element)} is not a native dropdown. Click it to open its list, take a snapshot, then click the option.` };
+      return { custom: true, refused: `${describe(element)} is not a native dropdown: choose in it with operation select on its own, which opens its list and clicks the option.` };
     }
     if (element.disabled) return { refused: `${describe(element)} is disabled.` };
     if (options.length > 1 && !element.multiple) return { refused: `${describe(element)} takes one option.` };
@@ -730,8 +792,8 @@ export function pageAgent(request) {
 
   function chooseOptions({ ref, options }) {
     const element = resolve(ref);
-    const { refused, chosen } = matchOptions(element, options);
-    if (refused) return { refused };
+    const { refused, chosen, custom } = matchOptions(element, options);
+    if (refused) return { refused, ...(custom ? { custom } : {}) };
     for (const option of element.options) option.selected = chosen.includes(option);
     element.dispatchEvent(new Event("input", { bubbles: true }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
@@ -771,6 +833,93 @@ export function pageAgent(request) {
         : inspect(field.ref, (element) => checkRefusal(element, field.checked), (element) => ({ checked: checkedState(element) })))),
       ...(submit ? { submit: inspect(submit, disabled) } : {}),
     };
+  }
+
+  // --- Lists a page draws itself (select on a control that is not a <select>) --
+
+  const OPTION_ROLES = ["option", "menuitem", "menuitemradio", "menuitemcheckbox", "treeitem", "gridcell"];
+  const OPTION_SELECTOR = OPTION_ROLES.map((role) => `[role=${role}]`).join(",");
+  const MAX_SHOWN_OPTIONS = 25;
+  const isDisabled = (element) => element.disabled === true || element.getAttribute("aria-disabled") === "true";
+  const isTextField = (element) => element.isContentEditable || element.tagName === "TEXTAREA"
+    || (element.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color", "hidden"].includes(element.type));
+
+  // What select does with a control that is not a native dropdown: pick in a
+  // list on the page (listbox), type into a field that then lists matches
+  // (field), or open a list with a click first (opener). Changes nothing.
+  function choiceKind({ ref }) {
+    const element = resolve(ref);
+    if (isDisabled(element)) return { refused: `${describe(element)} is disabled.` };
+    const role = roleName(element);
+    const target = describe(element);
+    if (role === "listbox" || role === "menu" || role === "tree" || role === "radiogroup") {
+      return { kind: "listbox", target, multiple: element.getAttribute("aria-multiselectable") === "true" };
+    }
+    const popup = clean(element.getAttribute("aria-haspopup")).toLowerCase();
+    const opens = role === "combobox" || (popup && popup !== "false" && popup !== "dialog") || element.hasAttribute("aria-expanded");
+    if (!opens) return { refused: `${target} is neither a dropdown nor a list of options. Click it instead, then click the option in the snapshot that follows.` };
+    if (isTextField(element) && !element.readOnly) return { kind: "field", target };
+    return { kind: "opener", target, expanded: element.getAttribute("aria-expanded") === "true" };
+  }
+
+  // The lists a control names as its own (aria-controls, aria-owns,
+  // aria-activedescendant's list), that are shown now.
+  function ownedLists(element) {
+    const root = element.getRootNode();
+    const byId = (id) => root.getElementById?.(id) ?? document.getElementById(id);
+    const ids = ["aria-controls", "aria-owns"].flatMap((name) => clean(element.getAttribute(name)).split(" ")).filter(Boolean);
+    const active = element.getAttribute("aria-activedescendant");
+    const lists = ids.map(byId).filter(Boolean);
+    const activeList = active ? byId(active)?.closest?.("[role=listbox],[role=menu],[role=tree],[role=grid]") : null;
+    if (activeList) lists.push(activeList);
+    return lists.filter((list) => !isHidden(list));
+  }
+
+  // Notes the options shown now, before select opens a list: a list the
+  // page then draws apart from its control is told from those already there.
+  function markOptions({ ref }) {
+    state.optionsBefore = new WeakSet(shownOptions(resolve(ref)));
+    return true;
+  }
+
+  // Options shown on the page that a pick could mean: those of the control's
+  // own lists, else those that appeared since it was opened (a list the page
+  // draws at the end of the body), else every one shown.
+  function shownOptions(element) {
+    const scopes = roleName(element) === "listbox" || roleName(element) === "menu" || roleName(element) === "tree" || roleName(element) === "radiogroup"
+      ? [element] : ownedLists(element);
+    const within = scopes.length ? scopes : [document];
+    const role = roleName(element) === "radiogroup" ? "[role=radio]" : OPTION_SELECTOR;
+    const seen = new Set();
+    const options = [];
+    for (const scope of within) {
+      for (const option of scope.querySelectorAll(role)) {
+        if (seen.has(option) || option === element || isHidden(option)) continue;
+        const box = option.getBoundingClientRect();
+        if (box.width <= 0 || box.height <= 0) continue;
+        seen.add(option);
+        options.push(option);
+      }
+    }
+    if (scopes.length) return options;
+    const appeared = options.filter((option) => !state.optionsBefore.has(option));
+    return appeared.length ? appeared : options;
+  }
+
+  // The shown option a label names: the same text, then the same ignoring
+  // case, then the only one that starts with it. { ref, label } for it,
+  // { refused } for a disabled one, or { shown } (the labels there are) when
+  // none fits.
+  function findOption({ ref, label }) {
+    const element = resolve(ref);
+    const options = shownOptions(element).map((option) => ({ option, name: accessibleName(option) }));
+    const wanted = clean(label), lower = wanted.toLowerCase();
+    const starting = options.filter(({ name }) => name.toLowerCase().startsWith(lower));
+    const match = options.find(({ name }) => name === wanted) ?? options.find(({ name }) => name.toLowerCase() === lower)
+      ?? (starting.length === 1 ? starting[0] : null);
+    if (!match) return { shown: options.slice(0, MAX_SHOWN_OPTIONS).map(({ name }) => clip(name, 80)), count: options.length };
+    if (isDisabled(match.option)) return { refused: `Option ${quote(clip(match.name, 80))} is disabled.` };
+    return { ref: refFor(match.option), label: clip(match.name, NAME_CHARS) };
   }
 
   function scrollableAncestor(element) {
@@ -838,7 +987,9 @@ export function pageAgent(request) {
     return { files: [...(element.files ?? [])].map((file) => clip(file.name, 200)) };
   }
 
-  const methods = { snapshot, read, readTable, locate, focusField, focusRef, fieldValue, chooseOptions, inspectFill, scroll, waitState, fileInput, fileNames, describeRef, pageInfo };
+  const methods = { outline, frameSlot, nameFrame, revealFrame, framePoint, quiet, read, readTable, locate, focusField, focusRef, fieldValue, chooseOptions, choiceKind, markOptions,
+    findOption, inspectFill, scroll, waitState,
+    fileInput, fileNames, describeRef, pageInfo };
   const method = methods[request?.method];
   if (!method) throw new Error(`Unknown page method: ${request?.method}`);
   const result = method(request);

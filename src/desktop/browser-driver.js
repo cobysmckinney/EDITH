@@ -5,6 +5,9 @@
 // Input is dispatched to the page itself, so it never takes keyboard focus
 // from the chat and works while the tab is not on screen. Page scripts run in
 // an isolated world (src/browser/page-agent.js); the page cannot see them.
+// A frame of another origin inside the page gets a world of its own, through
+// the connection that reaches it: its controls are in the outline with refs
+// like any other, and a click on one lands where it is on screen.
 //
 // Takes the tab's webContents and nothing else from Electron, so it can be
 // exercised with a stand-in.
@@ -15,6 +18,7 @@ import { pageDialogScript, frameWindowScript, parseDialogRequest, dialogResponse
 import { parseKey } from "../browser/operations.js";
 import { fillQuestion, fillRefusal, fillStopMessage } from "../browser/fill-form.js";
 import { tableResult } from "../browser/page-table.js";
+import { pageOutline, withFrameLines, createRefSpans } from "../browser/outline.js";
 import { notExecuted, outcomeUnknown } from "../tool-results.js";
 
 const COMMAND_TIMEOUT_MS = 10_000;
@@ -23,6 +27,23 @@ const CONNECT_TIMEOUT_MS = 15_000;
 const LOAD_TIMEOUT_MS = 20_000;
 const SETTLE_MS = 150;
 const SETTLE_LOAD_MS = 8_000;
+// After an action, the page counts as settled once it has not changed for
+// QUIET_MS (a list filling in, a menu opening), waiting at most QUIET_LIMIT_MS.
+const QUIET_MS = 300;
+const QUIET_LIMIT_MS = 2_000;
+// How long the page gets to react to the pointer arriving before a click.
+const AIM_MS = 50;
+// How long a list the page draws itself may take to show its options (select).
+const OPTION_WAIT_MS = 2_500;
+// Frames of other origins read into one outline, how deep inside each other,
+// and how long one may take to answer before its line stands as it is.
+const MAX_FRAMES = 12;
+const MAX_FRAME_DEPTH = 3;
+const FRAME_TIMEOUT_MS = 4_000;
+// The requests an action may set going that its result waits for (bounded
+// like the rest of settling): the page asking its server for data.
+const TRACKED_REQUESTS = new Set(["Fetch", "XHR"]);
+const MAX_TRACKED_REQUESTS = 500;
 const POLL_MS = 250;
 const DEFAULT_WAIT_MS = 5_000;
 // The pause after each field of a fill, in which the page reacts to it.
@@ -99,7 +120,20 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   connectTimeoutMs = CONNECT_TIMEOUT_MS } = {}) {
   const debug = webContents.debugger;
   const dialogToken = randomBytes(12).toString("hex");
-  let worldContextId = null;
+  // The page's own document: its frame id (once asked) and its isolated world.
+  const page = { id: null, session: null, parent: null, world: null };
+  // Frames of other origins the outline has met, by frame id: the connection
+  // that reaches each (session; null: the page's own), the frame its frame
+  // element is in (parent; null: the page) and its world.
+  const frames = new Map();
+  // The connections of other sites' frames, by frame id (they run in a process of their own).
+  const frameSessions = new Map();
+  // Which frame handed out each ref.
+  const refSpans = createRefSpans();
+  // The page's own requests for data (fetch, XHR) in flight: when each started.
+  const requests = new Map();
+  // When the operation in hand started: what it set going is waited for.
+  let operationStarted = 0;
   // Refs are numbered for the tab, not for each document: a new document's
   // refs start after the last one any earlier document handed out, so a ref
   // the model kept from a page that is gone fails instead of naming another
@@ -151,11 +185,50 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     send("Runtime.evaluate", { expression: script }, sessionId).catch(() => {});
   }
 
+  // A frame's document was replaced: its world went with it.
+  function frameDocumentChanged(id) {
+    const frame = frames.get(id);
+    if (frame) frame.world = null;
+  }
+
+  // A frame's connection ended: the frames it reached are gone, and so are
+  // those inside them.
+  function connectionEnded(sessionId) {
+    for (const [id, session] of frameSessions) if (session === sessionId) frameSessions.delete(id);
+    let removed = true;
+    while (removed) {
+      removed = false;
+      for (const [id, frame] of frames) {
+        if (frame.session === sessionId || (frame.parent && !frames.has(frame.parent))) { frames.delete(id); removed = true; }
+      }
+    }
+    refSpans.forget((id) => !frames.has(id));
+  }
+
+  // The page itself was replaced: every frame and world of the old one is gone.
+  function pageReplaced() {
+    page.world = null;
+    frames.clear();
+    refSpans.clear();
+  }
+
   debug.on("message", (_event, method, params, sessionId) => {
     if (method === "Page.fileChooserOpened") { fileChooserOpened(params, sessionId); return; }
-    if (method === "Target.attachedToTarget") { prepareFrame(params.sessionId); return; }
+    if (method === "Target.attachedToTarget") {
+      if (params.targetInfo?.type === "iframe") frameSessions.set(params.targetInfo.targetId, params.sessionId);
+      prepareFrame(params.sessionId);
+      return;
+    }
+    if (method === "Target.detachedFromTarget") { connectionEnded(params.sessionId); return; }
+    // A frame's own document changed (in its connection, or one inside the page's process).
+    if (method === "Page.frameNavigated" && (sessionId || params.frame?.parentId)) { frameDocumentChanged(params.frame?.id); return; }
     // The rest is about the page itself; a frame's connection has no part in it.
     if (sessionId) return;
+    if (method === "Network.requestWillBeSent") {
+      if (TRACKED_REQUESTS.has(params.type) && requests.size < MAX_TRACKED_REQUESTS) requests.set(params.requestId, Date.now());
+      return;
+    }
+    if (method === "Network.loadingFinished" || method === "Network.loadingFailed") { requests.delete(params.requestId); return; }
     if (method === "Fetch.requestPaused") {
       const asked = parseDialogRequest(params.request?.url, dialogToken);
       // Anything else matching the pattern is the site's own request.
@@ -174,12 +247,18 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       heldDialogs.push({ requestId: params.requestId, ...asked });
       dialogsChanged();
     } else if (method === "Page.frameNavigated" && !params.frame?.parentId) {
-      worldContextId = null;
+      pageReplaced();
       // The page that asked is gone, and its dialogs with it.
       if (heldDialogs.length) { heldDialogs = []; dialogsChanged(); }
     }
   });
-  debug.on("detach", (_event, reason) => { if (reason === "target closed") targetClosed = true; attached = null; worldContextId = null; if (heldDialogs.length) { heldDialogs = []; dialogsChanged(); } });
+  debug.on("detach", (_event, reason) => {
+    if (reason === "target closed") targetClosed = true;
+    attached = null;
+    pageReplaced();
+    frameSessions.clear();
+    if (heldDialogs.length) { heldDialogs = []; dialogsChanged(); }
+  });
 
   // One connection, set up once; callers arriving meanwhile wait for the same setup.
   // A page that does not answer its setup in time is tried again next time,
@@ -196,7 +275,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
 
   async function connect() {
     if (!debug.isAttached()) debug.attach("1.3");
-    worldContextId = null;
+    pageReplaced();
     await debug.sendCommand("Page.enable");
     // The page behaves as focused (focus events, document.hasFocus) without
     // taking the real keyboard focus. A tab that is not on screen ignores
@@ -212,6 +291,9 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     // of other sites inside it (prepareFrame).
     await debug.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
     await debug.sendCommand("Target.setAutoAttach", FRAME_CONNECTIONS);
+    // Which requests are in flight, for settling; no response is kept.
+    requests.clear();
+    await debug.sendCommand("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 }).catch(() => {});
   }
 
   // Answers the oldest waiting dialog; false when none is waiting.
@@ -224,50 +306,160 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     return true;
   }
 
-  async function cdp(method, params = {}, timeoutMs = COMMAND_TIMEOUT_MS) {
+  // sessionId: the connection of another site's frame (none: the page's own).
+  async function cdp(method, params = {}, timeoutMs = COMMAND_TIMEOUT_MS, sessionId = null) {
     await attach();
-    return withTimeout(debug.sendCommand(method, params), timeoutMs, "The page did not respond in time. It may be busy or showing a dialog; take a snapshot to see its state.");
+    return withTimeout(send(method, params, sessionId), timeoutMs ?? COMMAND_TIMEOUT_MS, "The page did not respond in time. It may be busy or showing a dialog; take a snapshot to see its state.");
   }
 
-  async function worldContext() {
-    if (worldContextId !== null) return worldContextId;
-    const { frameTree } = await cdp("Page.getFrameTree");
-    const { executionContextId } = await cdp("Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: WORLD_NAME });
+  // The isolated world of the page (frame: page) or of one of its frames.
+  async function worldContext(frame) {
+    if (frame.world !== null) return frame.world;
+    const frameId = frame === page ? (await cdp("Page.getFrameTree")).frameTree.frame.id : frame.id;
+    const { executionContextId } = await cdp("Page.createIsolatedWorld", { frameId, worldName: WORLD_NAME }, undefined, frame.session);
     // The page agent goes into the new world once; later calls name it.
-    const installed = await cdp("Runtime.evaluate", { expression: PAGE_AGENT_INSTALL, contextId: executionContextId, returnByValue: true });
+    const installed = await cdp("Runtime.evaluate", { expression: PAGE_AGENT_INSTALL, contextId: executionContextId, returnByValue: true }, undefined, frame.session);
     if (installed.exceptionDetails) throw new Error(evaluationError(installed.exceptionDetails));
-    worldContextId = executionContextId;
+    frame.world = executionContextId;
     return executionContextId;
+  }
+
+  const frameGone = (ref) => new PageRefusal(`${ref ? `Ref ${ref}` : "That control"} is not on this page any more (the frame it was in changed or closed). Take a new snapshot and use its refs.`);
+
+  // The frame a ref belongs to (null: the page's own document).
+  function frameOfRef(ref) {
+    if (ref === undefined) return null;
+    const id = refSpans.frameOf(ref);
+    if (id === null) return null;
+    const frame = frames.get(id);
+    if (!frame) throw frameGone(ref);
+    return frame;
   }
 
   const dialogRefusal = () => new PageRefusal(
     `The page is showing a ${dialog.type} dialog: ${JSON.stringify(dialog.message)}. Answer it first with operation dialog (accept true or false).`);
 
-  // Runs a page-agent method. handle: true returns the result's remote object
-  // id (an element) instead of its value.
-  async function evaluate(method, args = {}, { handle = false } = {}) {
+  // Runs a page-agent method, in the frame of args.ref unless frame names
+  // one (null: the page's own document). handle: true returns the result's
+  // remote object id (an element) instead of its value.
+  async function evaluate(method, args = {}, { handle = false, frame = frameOfRef(args.ref), timeoutMs } = {}) {
     if (dialog) throw dialogRefusal();
+    const where = frame ?? page;
     for (let attempt = 0; ; attempt++) {
       let response;
       try {
         const expression = pageAgentCall(method, { ...args, firstRef: nextRef, reportRefs: !handle });
-        response = await cdp("Runtime.evaluate", { expression, contextId: await worldContext(), returnByValue: !handle, awaitPromise: false });
+        response = await cdp("Runtime.evaluate", { expression, contextId: await worldContext(where), returnByValue: !handle, awaitPromise: false }, timeoutMs, where.session);
       } catch (error) {
         // The document changed under us: its world is gone. Try the new one once.
-        if (attempt === 0 && /context|Execution context|uniqueContextId/i.test(error.message)) { worldContextId = null; continue; }
+        if (attempt === 0 && /context|Execution context|uniqueContextId/i.test(error.message)) { where.world = null; continue; }
+        // A frame whose connection ended, or that is no longer in the page.
+        if (where !== page && /session|target|frame/i.test(error.message)) throw frameGone(args.ref);
         throw error;
       }
       if (response.exceptionDetails) {
         const message = evaluationError(response.exceptionDetails);
         // A world without the page agent: make a new one, which gets it.
-        if (attempt === 0 && message.includes(PAGE_AGENT_MISSING)) { worldContextId = null; continue; }
+        if (attempt === 0 && message.includes(PAGE_AGENT_MISSING)) { where.world = null; continue; }
         throw new PageRefusal(message);
       }
       if (handle) return response.result.objectId;
       const { result, nextRef: reached } = response.result.value;
-      nextRef = Math.max(nextRef, reached);
+      if (reached > nextRef) {
+        if (where !== page) refSpans.add(nextRef, reached, where.id);
+        nextRef = reached;
+      }
       return result;
     }
+  }
+
+  // --- Frames of other origins ------------------------------------------------
+
+  // The frame behind slot `slot` of the latest outline of `parent` (the page
+  // or a frame): found through its frame element, reached through its own
+  // connection when it runs in a process of its own.
+  async function childFrame(parent, slot) {
+    const objectId = await evaluate("frameSlot", { slot }, { handle: true, frame: parent === page ? null : parent, timeoutMs: FRAME_TIMEOUT_MS });
+    let node;
+    try { ({ node } = await cdp("DOM.describeNode", { objectId }, FRAME_TIMEOUT_MS, parent.session)); }
+    finally { cdp("Runtime.releaseObject", { objectId }, undefined, parent.session).catch(() => {}); }
+    const id = node?.frameId;
+    if (!id) throw new Error("The frame has no document yet.");
+    // The parent's agent keeps the frame element under its frame id, for clicks in the frame.
+    await evaluate("nameFrame", { slot, frame: id }, { frame: parent === page ? null : parent, timeoutMs: FRAME_TIMEOUT_MS });
+    const session = frameSessions.get(id) ?? parent.session;
+    const known = frames.get(id);
+    if (known && known.session === session) return known;
+    const frame = { id, session, parent: parent === page ? null : parent.id, world: null };
+    frames.set(id, frame);
+    return frame;
+  }
+
+  // The page's whole outline, with the lines of the frames of other origins
+  // in their places. A frame that cannot be read keeps the line that says so.
+  async function wholeOutline(links) {
+    let budget = MAX_FRAMES;
+    const read = async (frame, depth) => {
+      const whole = await evaluate("outline", { links }, { frame, ...(frame ? { timeoutMs: FRAME_TIMEOUT_MS } : {}) });
+      const composed = await withFrameLines(whole, async ({ slot }) => {
+        if (depth >= MAX_FRAME_DEPTH || budget <= 0) return null;
+        budget--;
+        try { return await read(await childFrame(frame ?? page, slot), depth + 1); }
+        catch { if (dialog) throw dialogRefusal(); return null; }
+      });
+      return { ...whole, ...composed, truncated: whole.truncated || composed.truncated };
+    };
+    return read(null, 0);
+  }
+
+  // A frame and those it sits in, outermost first.
+  function frameChain(frame) {
+    const chain = [];
+    for (let current = frame; current; current = current.parent ? frames.get(current.parent) : null) chain.unshift(current);
+    if (chain[0].parent) throw frameGone();
+    return chain;
+  }
+
+  // The document a frame's element is in: its parent frame's (null: the page's).
+  const parentOf = (frame) => (frame.parent ? frames.get(frame.parent) : null);
+
+  // Brings a frame into view, in each document it sits in, outermost first.
+  async function revealFrame(frame) {
+    for (const current of frameChain(frame)) await evaluate("revealFrame", { frame: current.id }, { frame: parentOf(current) });
+  }
+
+  // A point of a frame's viewport as a point of the page's: each document on
+  // the way places it through the frame element it shows the frame in, and
+  // checks that nothing covers that element there. { x, y }, or { refused }.
+  async function pagePoint(frame, x, y) {
+    let point = { x, y };
+    for (const current of frameChain(frame).reverse()) {
+      point = await evaluate("framePoint", { frame: current.id, ...point }, { frame: parentOf(current) });
+      if (point.refused) return point;
+    }
+    return { x: Math.round(point.x), y: Math.round(point.y) };
+  }
+
+  // Where a ref is once the pointer is over it: a page can move its layout
+  // as the pointer leaves something (a menu that opened on hover closes), so
+  // the pointer goes there first and the control is located again.
+  async function aimAt(ref, signal) {
+    const first = await pointFor(ref);
+    if (first.refused) return first;
+    dispatched = true;
+    await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: first.x, y: first.y, modifiers: 0, button: "none" });
+    await sleep(AIM_MS, signal);
+    return pointFor(ref);
+  }
+
+  // Where to click a ref, in the page's viewport: { x, y, target }, or { refused }.
+  async function pointFor(ref) {
+    const frame = frameOfRef(ref);
+    if (frame) await revealFrame(frame);
+    const found = await evaluate("locate", { ref }, { frame });
+    if (found.refused || !frame) return found;
+    const placed = await pagePoint(frame, found.x, found.y);
+    return placed.refused ? { refused: `${found.target} ${placed.refused}` } : { ...found, ...placed };
   }
 
   // Resolves when the promise does, or with { dialog } when a page dialog
@@ -305,13 +497,36 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     throw new Error(`${problem} Use snapshot or read instead, or try again after wait_for.`);
   }
 
+  const holding = () => Boolean(dialog) || waitingForUser() || tabClosed();
+
+  // Whether a request for data the operation in hand set going is still in flight.
+  const awaitingData = () => [...requests.values()].some((started) => started >= operationStarted);
+
+  // Waits (bounded) until the page has not changed for a moment and has no
+  // answer to wait for: what an action set going (a list filling in from
+  // the server, a menu opening) has then happened.
+  async function untilQuiet(signal) {
+    const deadline = Date.now() + QUIET_LIMIT_MS;
+    for (;;) {
+      if (holding() || webContents.isLoadingMainFrame()) return;
+      let age;
+      try { ({ age } = await evaluate("quiet", {}, { frame: null, timeoutMs: 1_000 })); } catch { return; }
+      const left = deadline - Date.now();
+      if (left <= 0 || typeof age !== "number") return;
+      if (age >= QUIET_MS && !awaitingData()) return;
+      await sleep(age < QUIET_MS ? Math.min(QUIET_MS - age, left) + 20 : Math.min(POLL_MS, left), signal);
+    }
+  }
+
   // Lets an action take effect: a short pause, then the end of any page load
-  // it started (bounded). Returns whether the page is still loading.
+  // it started and of the changes it set going (both bounded). Returns
+  // whether the page is still loading.
   async function settle(signal) {
     await sleep(SETTLE_MS, signal);
     const deadline = Date.now() + SETTLE_LOAD_MS;
-    while (!dialog && !waitingForUser() && !tabClosed() && webContents.isLoadingMainFrame() && Date.now() < deadline) await sleep(100, signal);
+    while (!holding() && webContents.isLoadingMainFrame() && Date.now() < deadline) await sleep(100, signal);
     await nudge();
+    await untilQuiet(signal);
     return !tabClosed() && webContents.isLoadingMainFrame();
   }
 
@@ -370,8 +585,26 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
 
   // --- fill: a whole form in one operation ------------------------------------
 
-  // A form's fields as the page has them now; changes nothing.
-  const inspectFill = (fields, submitRef) => evaluate("inspectFill", fillQuestion(fields, submitRef));
+  // A form's fields as the page has them now; changes nothing. Each frame
+  // is asked about its own fields.
+  async function inspectFill(fields, submitRef) {
+    const question = fillQuestion(fields, submitRef);
+    const answer = { fields: [] };
+    const groups = new Map();
+    const groupOf = (frame) => { if (!groups.has(frame)) groups.set(frame, { indices: [], submit: false }); return groups.get(frame); };
+    question.fields.forEach((field, index) => {
+      try { groupOf(frameOfRef(field.ref)).indices.push(index); } catch (error) { answer.fields[index] = { refused: error.message }; }
+    });
+    if (question.submit !== undefined) {
+      try { groupOf(frameOfRef(question.submit)).submit = true; } catch (error) { answer.submit = { refused: error.message }; }
+    }
+    for (const [frame, group] of groups) {
+      const seen = await evaluate("inspectFill", { fields: group.indices.map((index) => question.fields[index]), ...(group.submit ? { submit: question.submit } : {}) }, { frame });
+      group.indices.forEach((index, at) => { answer.fields[index] = seen.fields[at]; });
+      if (group.submit) answer.submit = seen.submit;
+    }
+    return answer;
+  }
 
   // Brings a checkbox, radio button or switch to the wanted state: one
   // click, and only when its state differs.
@@ -380,7 +613,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     const seen = await state();
     if (seen.refused) throw new PageRefusal(seen.refused);
     if (seen.checked === checked) return { checked, unchanged: true };
-    const found = await evaluate("locate", { ref });
+    const found = await aimAt(ref, signal);
     if (found.refused) throw new PageRefusal(found.refused);
     beforeSend();
     await mouseClick(found.x, found.y, {}, signal);
@@ -440,7 +673,8 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   async function clickAfterFill(ref, signal) {
     let sending = false;
     try {
-      const found = await evaluate("locate", { ref });
+      // Only the pointer has moved until the press: the submit is not sent before it.
+      const found = await aimAt(ref, signal);
       if (found.refused) return { reason: found.refused };
       sending = true;
       await untilDialog(mouseClick(found.x, found.y, {}, signal));
@@ -451,10 +685,69 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     }
   }
 
+  // --- select in a list the page draws itself ------------------------------
+
+  // The option a label names, once the list shows it (it may take a moment
+  // to open or to fill in): { ref, label }, { refused }, or { shown } when
+  // the time is up without one.
+  async function waitForOption(ref, label, signal) {
+    const deadline = Date.now() + OPTION_WAIT_MS;
+    for (;;) {
+      const found = await evaluate("findOption", { ref, label });
+      if (found.ref || found.refused || Date.now() + POLL_MS > deadline || dialog) return found;
+      await sleep(POLL_MS, signal);
+      await nudge();
+    }
+  }
+
+  // select on a control that is not a <select>: a combobox, a button that
+  // opens a list, or a list on the page. Opens it (a click, or typing the
+  // label into a field that lists matches), then clicks each option.
+  async function chooseInList(ref, options, before, signal) {
+    const kind = await evaluate("choiceKind", { ref });
+    if (kind.refused) throw new PageRefusal(kind.refused);
+    if (options.length > 1 && !(kind.kind === "listbox" && kind.multiple)) throw new PageRefusal(`${kind.target} takes one option.`);
+    let opened = false;
+    if (kind.kind !== "listbox") await evaluate("markOptions", { ref });
+    if (kind.kind === "field") {
+      await enterText({ ref, text: options[0], replace: true });
+      opened = true;
+    } else if (kind.kind === "opener" && !kind.expanded) {
+      const spot = await aimAt(ref, signal);
+      if (spot.refused) throw new PageRefusal(spot.refused);
+      if ((await untilDialog(mouseClick(spot.x, spot.y, {}, signal))).dialog) return afterAction(before, signal, { in: kind.target });
+      opened = true;
+    }
+    const selected = [];
+    for (const label of options) {
+      const option = await waitForOption(ref, label, signal);
+      if (dialog) return afterAction(before, signal, { selected, in: kind.target });
+      const spot = option.ref ? await aimAt(option.ref, signal) : null;
+      if (!option.ref || spot.refused) {
+        // What this call opened is closed again, so the page is as it was.
+        if (opened && !selected.length) await pressKey({ key: "Escape", modifiers: [] });
+        const reason = option.refused ?? spot?.refused ?? (option.shown?.length
+          ? `No option ${JSON.stringify(label)} in ${kind.target}. It shows: ${option.shown.map((name) => JSON.stringify(name)).join(", ")}${option.count > option.shown.length ? ` and ${option.count - option.shown.length} more` : ""}.`
+          : `${kind.target} showed no list of options${kind.kind === "field" ? " after its text was typed" : ""}.`);
+        const { ok: _ok, ...where } = await afterAction(before, signal, { selected, in: kind.target });
+        const undone = opened && !selected.length ? (kind.kind === "field" ? " The text typed stays in the field; Escape was pressed." : " The list this call opened was closed with Escape.") : "";
+        return { error: `${reason}${undone} Take a snapshot to see the options as the page shows them.`, ...where };
+      }
+      if ((await untilDialog(mouseClick(spot.x, spot.y, {}, signal))).dialog) return afterAction(before, signal, { selected, in: kind.target });
+      selected.push(option.label);
+      if (options.length > 1) await sleep(FILL_STEP_MS, signal);
+    }
+    const result = await afterAction(before, signal, { selected, in: kind.target });
+    if (!result.navigated && !result.dialog && !result.tab_closed) {
+      try { const now = await evaluate("describeRef", { ref }); if (now) result.now = now; } catch { /* the page moved on */ }
+    }
+    return result;
+  }
+
   const operations = {
     async snapshot({ query, offset, max_items: maxItems, links }) {
       await nudge();
-      return { ok: true, ...(await evaluate("snapshot", { query, offset, maxItems, links })) };
+      return { ok: true, ...pageOutline(await wholeOutline(links), { query, offset, maxItems }) };
     },
 
     async read({ ref, offset, max_chars: maxChars, format, save, links }) {
@@ -484,7 +777,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       const before = location();
       let target;
       if (ref !== undefined) {
-        const found = await evaluate("locate", { ref });
+        const found = await aimAt(ref, signal);
         if (found.refused) throw new PageRefusal(found.refused);
         ({ x, y, target } = found);
       } else if (dialog) throw dialogRefusal();
@@ -495,6 +788,21 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
         try { const now = await evaluate("describeRef", { ref }); if (now && now !== target) result.now = now; } catch { /* the page moved on */ }
       }
       return result;
+    },
+
+    // The pointer goes to a control (or a point) and stays there: what opens
+    // on hover (a menu, a tip) is then on the page.
+    async hover({ ref, x, y }, signal) {
+      const before = location();
+      let target;
+      if (ref !== undefined) {
+        const found = await pointFor(ref);
+        if (found.refused) throw new PageRefusal(found.refused);
+        ({ x, y, target } = found);
+      } else if (dialog) throw dialogRefusal();
+      dispatched = true;
+      await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, modifiers: 0, button: "none" });
+      return afterAction(before, signal, { hovering: target ?? { x, y } });
     },
 
     async type({ ref, text, replace = false, submit = false }, signal) {
@@ -555,6 +863,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       const before = location();
       dispatched = true;
       const chosen = await evaluate("chooseOptions", { ref, options });
+      if (chosen.custom) { dispatched = false; return chooseInList(ref, options, before, signal); }
       if (chosen.refused) throw new PageRefusal(chosen.refused);
       return afterAction(before, signal, { selected: chosen.selected, in: chosen.target });
     },
@@ -566,10 +875,12 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     },
 
     async upload({ ref, files }) {
-      const objectId = await evaluate("fileInput", { ref, count: files.length }, { handle: true });
+      const frame = frameOfRef(ref);
+      const session = frame?.session ?? null;
+      const objectId = await evaluate("fileInput", { ref, count: files.length }, { handle: true, frame });
       dispatched = true;
-      try { await cdp("DOM.setFileInputFiles", { files, objectId }); }
-      finally { cdp("Runtime.releaseObject", { objectId }).catch(() => {}); }
+      try { await cdp("DOM.setFileInputFiles", { files, objectId }, undefined, session); }
+      finally { cdp("Runtime.releaseObject", { objectId }, undefined, session).catch(() => {}); }
       // Many upload widgets replace their field once it has a file: the
       // files were given to it all the same.
       let attached = null;
@@ -580,13 +891,14 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
         note: "The files were given to the field, but it was gone before they could be read back (pages often replace the field once it has a file). Take a snapshot to check; do not attach them again." };
     },
 
-    async wait_for({ text, url_contains: urlContains, settled, timeout_ms: timeoutMs = DEFAULT_WAIT_MS }, signal) {
+    async wait_for({ text, text_gone: textGone, url_contains: urlContains, settled, timeout_ms: timeoutMs = DEFAULT_WAIT_MS }, signal) {
       const started = Date.now();
       let previous = null, state = null;
       for (;;) {
         await nudge();
-        state = await evaluate("waitState", { text, settled: text === undefined && urlContains === undefined });
+        state = await evaluate("waitState", { text: text ?? textGone, settled: settled === true });
         const satisfied = text !== undefined ? state.found === true
+          : textGone !== undefined ? state.found === false
           : urlContains !== undefined ? state.url.includes(urlContains)
           : state.ready === "complete" && !webContents.isLoadingMainFrame() && previous === `${state.url} ${state.size}`;
         if (satisfied) return { ok: true, satisfied: true, elapsed_ms: Date.now() - started, ...location() };
@@ -661,7 +973,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     if (skipped) return { ...result, page_note: `No outline: ${skipped}.` };
     try {
       await nudge();
-      const { items, total_items: totalItems, next_offset: nextOffset, page_truncated: truncated, content } = await evaluate("snapshot", { query: view.query, links: view.links, outlineChars: OUTLINE_CHARS });
+      const { items, total_items: totalItems, next_offset: nextOffset, page_truncated: truncated, content } = pageOutline(await wholeOutline(view.links), { query: view.query, maxChars: OUTLINE_CHARS });
       return { ...result, page: { items, total_items: totalItems, ...(nextOffset !== undefined ? { next_offset: nextOffset } : {}), ...(truncated ? { page_truncated: true } : {}), content } };
     } catch (error) {
       if (tabClosed()) return result;
@@ -678,6 +990,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   // was delivered is a result, not an error: see afterAction.)
   async function carryOut(work, signal) {
     dispatched = false;
+    operationStarted = Date.now();
     try { return await work(); }
     catch (error) {
       if (signal?.aborted) throw error;

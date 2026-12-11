@@ -8,12 +8,12 @@
     "src/desktop/index.html": "8b9cdf0831d707ab8874bae2a345e4d0c35784fd9fc68f4d9fa3db0375e983f5",
     "src/desktop/markdown.js": "956d3d6ffba881a8d20971131deb473377c40ee2872a6e04764778c14fabfec3",
     "src/desktop/renderer/ActivityDrawer.jsx": "22bff615e0e6a5c8ca0a36cfb09e152172007ee88f48d38d58ee663e339d185e",
-    "src/desktop/renderer/App.jsx": "92972884f969a6e12614497022ea8f023177a7bc7c0975cbdb72991dd9c049d8",
+    "src/desktop/renderer/App.jsx": "f7e1ff2a9f2098826ab38cce258aabb8a2052be44d2ec553e98412f5c2a52cca",
     "src/desktop/renderer/ApprovalCard.jsx": "21f8b26d464e86827ffb2b2184f2412429890b4d0a7f95006910239feaf367b8",
     "src/desktop/renderer/ArtifactPanel.jsx": "8f4700d844239bddeba971b719f5ba1e5411deb1f4bb4dcf563052730ee850bc",
     "src/desktop/renderer/BotChat.jsx": "0127e11f7ca8ff1dcce9a7b55ce37dd450987cc550e71f70298e04801310b2ce",
     "src/desktop/renderer/BotsPage.jsx": "7f1beec18eaf4da4296dbbed041cbfe1aa061b7412d736e0ffe7d0bf5c225d59",
-    "src/desktop/renderer/BrowserPanel.jsx": "4426a68c8a2cff6290eef6dee8acdd3dbd70e8276784d6527c02ecf0e4ed1d60",
+    "src/desktop/renderer/BrowserPanel.jsx": "678e01f92ca39b512a501ea18a38151368cc1d15e0f479dbd2ef2ca967bad7b1",
     "src/desktop/renderer/ChangesPage.jsx": "d025f39a48c0f6ee69f8381232d184e714b3220a4ce286f89263ede93aea08d1",
     "src/desktop/renderer/ChatView.jsx": "30574cfb6baa0b7df5963d30f24880f32caf4af932573426f097c345d62f871f",
     "src/desktop/renderer/Composer.jsx": "0ee1b81060836fcbcebffe9b7bdc890b142f860ac1e3b081f4a011673028d67f",
@@ -50,7 +50,7 @@
     "src/desktop/renderer/artifact-view.js": "3967a6440aecceb73dbe78cb0c3f0c0d2c53efd32247256543be545c42b0c8ee",
     "src/desktop/renderer/bots-view.js": "72a484cca766d310c9083e3dff0e32e422f9693a738fa310d59408271706f7f2",
     "src/desktop/renderer/brand.js": "4e16df4aba99a7675c600bd5570473be74c4711f8c705d7cb788c082d3aee394",
-    "src/desktop/renderer/browser-panel-view.js": "77531278e6266fca4694cd0357cdb33a1f7d5b781287d7ce7a1edcd930e26139",
+    "src/desktop/renderer/browser-panel-view.js": "532483a93027a841984e6fe9051c618f3735e42749bbdc094b42776d3e9e07e7",
     "src/desktop/renderer/changes-view.js": "2adb2847067824a175012ea03de590417151014884044b0f819b1405b0a936e7",
     "src/desktop/renderer/chat-store.js": "fd2abc5450f8d6eb662b434441148794403a14421b81e96c2f21d2fd10e965bd",
     "src/desktop/renderer/clipboard.js": "8d63be2f2c31c27602226a4ffe1375711a9632725e3de76b01ad432e2c79fdfc",
@@ -88,7 +88,7 @@
     "src/desktop/renderer/use-stage.js": "b8f582dfe82bfc03d22fa0605ed3a6ad6ba2e7978e1d0a9e5187ea639676d929",
     "src/desktop/shortcuts.js": "5d1ad066b8c05e64ea99a10db22edc376f06ce7618ef5fb6dedc9526e201b15a",
     "src/desktop/step-progress.js": "d640de2dc665c4cd78f529bbe450fb5ed9f3d425fe0a832c5f37f248c86cf67f",
-    "src/desktop/style.css": "7388ceae219ad2c93ae75179b1e712188fe2a48799f074e760e4ea096152e746",
+    "src/desktop/style.css": "b6b253c7ecb405639d98f728eb5d785957b462c1cb7b038ed2cb3f5d0ce49949",
     "src/outcomes.js": "1b6304d5abd241d1f121c30d3508c30e9c98acbb5ee0897c29e84fbf947303a9",
     "src/provider-presets.js": "7f52d07ed4179202106eafda3622cf853fbc77df2b07a4f165c1642b782bf14f",
     "src/search-terms.js": "eb1caaa0b6a66d75261386ca4058d5bf90ca075dc80e2b4b6435a2fd0cd15675",
@@ -102,8 +102,8 @@
     "vite": "8.4.0"
   },
   "outputs": {
-    "assets/index.css": "061875eecc02afbabc4b2b9261094f12a26fe87a0295310c63dc26596599f855",
-    "assets/index.js": "ea9da4f57d0b2a4665b5d6b52191eb8ce23a34d31a9f8c4d677550d0a4287875",
+    "assets/index.css": "fcb8ad3859b9f3efb0ed32652165684df4d5a7315a3ce8ffc08f099d201a6da6",
+    "assets/index.js": "73ea17cb2709e50a090eb530eeddc75791e437cda8252e1079e479a9e4aec2e3",
     "assets/pcm-capture-worklet.js": "fec2c19b61333cafcb3297a65450395f52d5df556fbf8c80caa905d5296e2d23",
     "index.html": "c4b5f6110df13543a0505718fbd5a745847b1e5b0e527a602cfec1ff168d3270"
   }

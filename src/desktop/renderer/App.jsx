@@ -119,6 +119,9 @@ function useBrowserPanel() {
   const [open, setOpen] = useState(() => readFlag(BROWSER_OPEN_KEY, false));
   const [wide, setWide] = useState(false);
   const [focusAddress, setFocusAddress] = useState(0);
+  // A browser key pressed in a page ({ action, count }) and the latest find result.
+  const [shortcut, setShortcut] = useState(null);
+  const [findResult, setFindResult] = useState(null);
   // Counts requests to see the browser (Wingman opened a page, the user opened
   // the panel): the browser then comes in front of an artifact.
   const [shows, setShows] = useState(0);
@@ -131,6 +134,10 @@ function useBrowserPanel() {
       else if (event?.type === 'browser-bookmarks') setBookmarks(bookmarksOf(event.bookmarks));
       else if (event?.type === 'browser-show') { if (event.requested === true || readFlag(BROWSER_FOLLOW_KEY, true)) { setOpen(true); setShows(value => value + 1); } }
       else if (event?.type === 'browser-focus-address') setFocusAddress(value => value + 1);
+      else if (event?.type === 'browser-shortcut' && typeof event.action === 'string') setShortcut(value => ({ action: event.action, count: (value?.count ?? 0) + 1 }));
+      else if (event?.type === 'browser-find' && typeof event.tab === 'string') {
+        setFindResult({ tab: event.tab, active: Number(event.active) || 0, matches: Number(event.matches) || 0 });
+      }
     });
     const onResize = () => setWindowWidth(window.innerWidth);
     window.addEventListener('resize', onResize);
@@ -155,7 +162,7 @@ function useBrowserPanel() {
     setOpen(browserOpen && next.open); setWide(next.wide);
     return next;
   }, []);
-  return { view, bookmarks, open, wide, focusAddress, windowWidth, shows, toggle, close, show, showMain, toggleWide: useCallback(() => setWide(value => !value), []) };
+  return { view, bookmarks, open, wide, focusAddress, shortcut, findResult, windowWidth, shows, toggle, close, show, showMain, toggleWide: useCallback(() => setWide(value => !value), []) };
 }
 
 // Which artifact each chat's panel shows, and whether the artifact or the
@@ -696,6 +703,7 @@ export function App() {
         updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} saving={savingSettings} error={settingsError} />}
     </div>
     {browserShown && <BrowserPanel view={browser.view} bookmarks={browser.bookmarks} solo={browserSolo} canSplit={browserFits} wide={browser.wide} focusAddress={browser.focusAddress}
+      shortcut={browser.shortcut} findResult={browser.findResult}
       waiting={hiddenRequest} onShowChat={select} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onWide={browser.toggleWide} onClose={browser.close} onError={report} />}
     {artifactShown && <ArtifactPanel key={`${chat.id}:${chat.conversation}`} chatId={chat.id} artifact={artifacts.artifact} artifacts={chat.artifacts} solo={browserSolo} canSplit={browserFits} wide={browser.wide}
       onWide={browser.toggleWide} onPick={pickArtifact} onClose={closeShownArtifact}
