@@ -454,3 +454,10 @@ test("the PowerShell read-only gate judges assignments, longer parameter names a
     assert.deepEqual(verdicts(name, args), { remote: expected, preview: expected }, words.slice(0, -1).join(" "));
   }
 });
+
+test("PowerShell 7's null-conditional access and compound assignment do not pass the read-only gate", () => {
+  for (const command of ["(Get-Credential).GetNetworkCredential()?.Password", "(Get-Process notepad)?.Kill()", "${p}?.Kill()",
+    "$x ??= Stop-Computer", "pwsh -exec bypass -c Stop-Computer"]) {
+    assert.ok(readOnlyCommandProblem(command), command);
+  }
+});
