@@ -1,6 +1,7 @@
 import { join, dirname, resolve as _resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { powerShellHost } from "./windows-system.js";
 
 export const CONFIG_DIR = join(homedir(), ".edith");
 export const CONFIG_PATH = join(CONFIG_DIR, "config");
@@ -51,8 +52,8 @@ export const MAX_SHELL_TIMEOUT_MS = 300_000;
 // Wingman's own long runs (a change's apply or rollback script, a WinRM
 // fan-out) may raise a session's limit up to this; a tool argument never can.
 export const MAX_INTERNAL_TIMEOUT_MS = 4 * 3_600_000;
-export function shellLabel(platform = process.platform) {
-  return platform === "win32" ? "Windows PowerShell (powershell.exe)" : "bash";
+export function shellLabel(platform = process.platform, env = process.env) {
+  return platform === "win32" ? powerShellHost(env).label : "bash";
 }
 export const SHELL_DESCRIPTION = shellLabel();
 

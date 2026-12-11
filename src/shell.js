@@ -7,7 +7,7 @@ import { createOutputSpool } from "./output-files.js";
 import { stopChildTree } from "./process-tree.js";
 import { shellEnvironment } from "./shell-environment.js";
 import { psQuote } from "./powershell-quote.js";
-import { windowsPowerShell } from "./windows-system.js";
+import { powerShellHost } from "./windows-system.js";
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
   MAX_SHELL_TIMEOUT_MS,
@@ -16,7 +16,10 @@ import {
 
 // By full path: started by bare name, Windows would first look in the child's
 // working folder (the chat folder, or any cwd the model passes) for a planted copy.
-export const POWERSHELL_EXECUTABLE = windowsPowerShell();
+// PowerShell 7 when installed (src/windows-system.js), worked out once so a
+// process never mixes the two.
+export const POWERSHELL_HOST = powerShellHost();
+export const POWERSHELL_EXECUTABLE = POWERSHELL_HOST.path;
 const BASH_EXECUTABLE = "bash";
 
 // PowerShell 7 (pwsh) puts its own module folders on PSModulePath, and
@@ -38,8 +41,9 @@ export function withoutPowerShell7ModulePaths(modulePath) {
     .join(";");
 }
 
-// Loaded before anything starts powershell.exe, and children inherit it.
-if (process.platform === "win32" && process.env.PSModulePath) {
+// Loaded before anything starts powershell.exe, and children inherit it. Only
+// when Wingman runs Windows PowerShell 5.1: pwsh puts its own folders first.
+if (process.platform === "win32" && POWERSHELL_HOST.edition === "desktop" && process.env.PSModulePath) {
   process.env.PSModulePath = withoutPowerShell7ModulePaths(process.env.PSModulePath);
 }
 const SUPPRESS_OUTPUT = "ignore";
