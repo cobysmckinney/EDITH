@@ -147,6 +147,17 @@ test("one verdict per parsed command for run_remote, the health checks and chang
   }
 });
 
+test("a Windows PowerShell 5.1 alias that PowerShell 7 lacks is read as both: sc is Set-Content there", () => {
+  const verdict = (command) => readOnly.parsedReadOnlyProblem({ commands: [command], dynamic: [] }, "");
+  // Parsed under 7: no alias, so sc.exe or the script's own function; 5.1 runs Set-Content.
+  assert.match(verdict({ ...parsedCommand("sc", ["C:\\x.txt", "hi"]), alias: false }), /set-content.*Windows PowerShell 5\.1/);
+  assert.match(verdict({ ...parsedCommand("sc", ["C:\\x.txt", "hi"]), alias: false, kind: "script-function" }), /set-content/);
+  assert.match(verdict({ ...parsedCommand("sc", ["query", "Spooler"]), alias: false }), /set-content/, "write sc.exe for the program");
+  assert.match(verdict({ ...parsedCommand("curl", ["-OutFile", "C:\\x"]), alias: false }), /invoke-webrequest/);
+  // sc.exe written out is the program in both.
+  assert.equal(verdict({ ...parsedCommand("sc.exe", ["query", "Spooler"]), alias: false }), null);
+});
+
 test("method calls and redirections: one rule for every caller", () => {
   const parsed = (extra) => ({ commands: [], dynamic: [], ...extra });
   for (const [name, isStatic, expected] of [["Stop", false, false], ["Kill", false, false], ["Add", false, false], ["Format", false, false], ["ForEach", false, false],

@@ -25,13 +25,15 @@ const found = (command, shell) => {
 
 for (const shell of ["bash", "powershell"]) {
   test(`pwsh -WorkingDirectory: the command text's files are found from that folder (${shell})`, () => {
-    assert.deepEqual(found(`pwsh -wd ${evil} -c ./run.ps1`, shell), [key(join(evil, "run.ps1"))]);
+    // bash drops the backslashes of an unquoted Windows path: write it with slashes there.
+    const evilText = shell === "bash" ? evil.replace(/\\/g, "/") : evil;
+    assert.deepEqual(found(`pwsh -wd ${evilText} -c ./run.ps1`, shell), [key(join(evil, "run.ps1"))]);
     assert.deepEqual(found("pwsh -WorkingDirectory ../evil -Command ./run.ps1", shell), [key(join(evil, "run.ps1"))]);
     // A script file may be found from either folder: both are recorded.
     assert.deepEqual(found("pwsh -wd ../evil -File run.ps1", shell), [key(join(chat, "run.ps1")), key(join(evil, "run.ps1"))].sort());
     // A folder that is not written out, or a relative one after cd, cannot be followed.
     assert.equal(found("pwsh -wd $d -c ./run.ps1", shell), null);
-    assert.equal(found(`cd sub; pwsh -wd ${evil} -c ./run.ps1`, shell), null);
+    assert.equal(found(`cd sub; pwsh -wd ${evilText} -c ./run.ps1`, shell), null);
     // Without -WorkingDirectory nothing changes.
     assert.deepEqual(found("pwsh -c ./run.ps1", shell), [key(join(chat, "run.ps1"))]);
   });

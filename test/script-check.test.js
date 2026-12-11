@@ -518,6 +518,10 @@ test("the worker describes a module's command without importing (running) the mo
     "Set-Alias -Name iwp -Value Invoke-WingmanProbe",
     "Export-ModuleMember -Function Invoke-WingmanProbe, Get-WingmanProbe -Alias iwp",
   ].join("\r\n"));
+  // A manifest names the alias: PowerShell 7 finds a module's aliases
+  // without importing it only there (5.1 also reads the .psm1).
+  writeFileSync(join(modules, "WingmanProbe", "WingmanProbe.psd1"),
+    "@{ RootModule = 'WingmanProbe.psm1'; ModuleVersion = '1.0'; FunctionsToExport = @('Invoke-WingmanProbe', 'Get-WingmanProbe'); AliasesToExport = @('iwp') }");
   const savedModulePath = process.env.PSModulePath;
   process.env.PSModulePath = `${modules};${savedModulePath}`;
   try {

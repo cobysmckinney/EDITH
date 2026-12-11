@@ -170,8 +170,9 @@ export function normalizeQuery(args = {}) {
 }
 
 // Writes one JSON object per event to events.jsonl. JavaScriptSerializer is
-// much faster than ConvertTo-Json in Windows PowerShell 5.1 (PowerShell 7
-// has none and uses ConvertTo-Json). The time window arrives as epoch
+// much faster than ConvertTo-Json in Windows PowerShell 5.1. PowerShell 7
+// uses ConvertTo-Json: there the assembly loads but serializing fails
+// (System.Web is .NET Framework only). The time window arrives as epoch
 // milliseconds, never as date text, which PowerShell editions read
 // differently.
 const QUERY_SCRIPT = String.raw`
@@ -183,7 +184,7 @@ if (@($params.eventIds).Count -gt 0) { $filter.Id = [int[]]@($params.eventIds) }
 $path = Join-Path $EdithDir 'events.jsonl'
 $writer = New-Object System.IO.StreamWriter($path, $false, (New-Object System.Text.UTF8Encoding $false))
 $serializer = $null
-try { Add-Type -AssemblyName System.Web.Extensions; $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer; $serializer.MaxJsonLength = 16777216 } catch {}
+if ($PSVersionTable.PSEdition -ne 'Core') { try { Add-Type -AssemblyName System.Web.Extensions; $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer; $serializer.MaxJsonLength = 16777216 } catch { $serializer = $null } }
 $count = 0
 $status = 'ok'
 $detail = ''

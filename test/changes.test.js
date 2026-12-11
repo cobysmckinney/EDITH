@@ -1051,8 +1051,8 @@ test("through the agent, an admin change_apply shows the Administrator badge and
 
 const FAKE_REMOTING = String.raw`
 function global:New-PSSession {
-  [CmdletBinding()] param([string[]]$ComputerName, $SessionOption, $ThrottleLimit, $Port, [switch]$UseSSL, $Credential)
-  foreach ($c in $ComputerName) { [pscustomobject]@{ ComputerName = $c; State = 'Opened'; Availability = 'Available' } }
+  [CmdletBinding()] param([string[]]$ComputerName, [string]$ConfigurationName, $SessionOption, $ThrottleLimit, $Port, [switch]$UseSSL, $Credential)
+  foreach ($c in $ComputerName) { [pscustomobject]@{ ComputerName = $c; ConfigurationName = $ConfigurationName; State = 'Opened'; Availability = 'Available' } }
 }
 function global:Remove-PSSession { [CmdletBinding()] param($Session) }
 function global:Invoke-Command {

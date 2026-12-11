@@ -434,13 +434,19 @@ test("a task snapshot says when the task is hidden from this user instead of rec
   const snapshot = (message, elevated) => runWithStandIns(snapshotOf("scheduled_task"), { path: "\\Vendor\\Backup" }, taskStandIns([]) + taskReadError(message), { elevated });
   const hidden = snapshot("Access is denied.", false);
   assert.deepEqual(hidden.reply, { ok: true, result: { needs_admin: true } });
-  assert.deepEqual(hidden.state, { type: "scheduled_task", available: false, needs_admin: true });
+  // Every saved state records the PowerShell that took it (Save-State).
+  const withoutEdition = ({ ps_edition, ps_version, ...state }) => {
+    assert.match(String(ps_edition), /^(Desktop|Core)$/);
+    assert.match(String(ps_version), /^\d+\.\d+/);
+    return state;
+  };
+  assert.deepEqual(withoutEdition(hidden.state), { type: "scheduled_task", available: false, needs_admin: true });
 
   const unreadable = snapshot("Access is denied.", true);
   assert.equal(unreadable.reply.ok, false);
   assert.match(unreadable.reply.error, /\\Vendor\\Backup exists but could not be read: Access is denied\./);
 
-  assert.deepEqual(snapshot("", false).state, { type: "scheduled_task", exists: false }, "Task Scheduler says there is no such task");
+  assert.deepEqual(withoutEdition(snapshot("", false).state), { type: "scheduled_task", exists: false }, "Task Scheduler says there is no such task");
 });
 
 // Read-only against the real Task Scheduler.

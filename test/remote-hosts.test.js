@@ -206,7 +206,9 @@ test("DPAPI credential store/load round trip; the file is not plaintext and only
   assert.ok(path.startsWith(home));
   const bytes = readFileSync(path);
   for (const encoding of ["utf8", "utf16le"]) assert.ok(!bytes.toString(encoding).includes(SECRET), `password is not stored as ${encoding} text`);
-  assert.match(bytes.toString("utf16le"), /System\.Management\.Automation\.PSCredential/);
+  // Export-Clixml writes UTF-16 in Windows PowerShell 5.1 and UTF-8 in PowerShell 7.
+  const clixml = bytes[0] === 0xff && bytes[1] === 0xfe ? bytes.toString("utf16le") : bytes.toString("utf8");
+  assert.match(clixml, /System\.Management\.Automation\.PSCredential/);
   assert.ok(!JSON.stringify(hosts.readHosts()).includes(SECRET));
   assert.equal(hosts.getHost("sql01").auth, "credential");
   assert.equal(feature.handlers.host_list({}).hosts.find((host) => host.name === "sql01").credential_stored, true);
@@ -374,11 +376,11 @@ const FAKE_REMOTING = String.raw`
 $global:FakeCreated = 0
 $global:FakeRemoved = 0
 function global:New-PSSession {
-  [CmdletBinding()] param([string[]]$ComputerName, $SessionOption, $ThrottleLimit, $Port, [switch]$UseSSL, $Credential)
+  [CmdletBinding()] param([string[]]$ComputerName, [string]$ConfigurationName, $SessionOption, $ThrottleLimit, $Port, [switch]$UseSSL, $Credential)
   foreach ($c in $ComputerName) {
     if ($c -like 'down*') { Write-Error -Message ('[' + $c + '] Connecting to remote server ' + $c + ' failed: WinRM cannot complete the operation.') -TargetObject $c; continue }
     $global:FakeCreated += 1
-    [pscustomobject]@{ ComputerName = $c; State = 'Opened'; Availability = 'Available'; Fail = ($c -like 'flaky*'); Account = [string]$Credential }
+    [pscustomobject]@{ ComputerName = $c; ConfigurationName = $ConfigurationName; State = 'Opened'; Availability = 'Available'; Fail = ($c -like 'flaky*'); Account = [string]$Credential }
   }
 }
 function global:Remove-PSSession { [CmdletBinding()] param($Session) $global:FakeRemoved += 1 }
