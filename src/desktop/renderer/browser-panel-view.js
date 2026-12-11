@@ -45,13 +45,57 @@ export function browserViewOf(view) {
     id: tab.id, title: String(tab.title ?? ''), url: String(tab.url ?? ''), loading: tab.loading === true,
     canGoBack: tab.canGoBack === true, canGoForward: tab.canGoForward === true, agent: tab.agent === true, crashed: tab.crashed === true,
     bookmark: typeof tab.bookmark === 'string' && BOOKMARK_ID.test(tab.bookmark) ? tab.bookmark : null,
-    dialog: dialogOf(tab.dialog), certificate: certificateOf(tab.certificate), handoff: handoffOf(tab.handoff),
+    dialog: dialogOf(tab.dialog), failed: failedOf(tab.failed), certificate: certificateOf(tab.certificate), handoff: handoffOf(tab.handoff),
   }));
   const downloads = (Array.isArray(view.downloads) ? view.downloads : []).filter(item => item && typeof item.id === 'string').map(item => ({
     id: item.id, name: String(item.name ?? ''), state: String(item.state ?? ''), received: Number(item.received) || 0, total: Number(item.total) || 0,
   }));
   const activeTabId = tabs.some(tab => tab.id === view.activeTabId) ? view.activeTabId : tabs[0]?.id ?? null;
   return { tabs, activeTabId, downloads };
+}
+
+// A page that could not be loaded: { error, url }, or null.
+function failedOf(failed) {
+  if (!failed || typeof failed.error !== 'string') return null;
+  return { error: failed.error.slice(0, 80), url: typeof failed.url === 'string' ? failed.url.slice(0, 4096) : '' };
+}
+
+// What the panel says about a page that could not be loaded, by Chromium's
+// error code: { title, detail }.
+export function loadFailure(failed) {
+  const code = String(failed?.error ?? '');
+  if (/NAME_NOT_RESOLVED|NAME_RESOLUTION_FAILED/.test(code)) {
+    return { title: "This site can't be found", detail: 'Check the address for a typo. If it is right, the site may be down, or your network may not reach it.' };
+  }
+  if (/INTERNET_DISCONNECTED|NETWORK_CHANGED|ADDRESS_UNREACHABLE|NETWORK_ACCESS_DENIED/.test(code)) {
+    return { title: 'No connection', detail: 'Check that this computer is online, then try again.' };
+  }
+  if (/CONNECTION_REFUSED|CONNECTION_RESET|CONNECTION_CLOSED|EMPTY_RESPONSE|CONNECTION_FAILED/.test(code)) {
+    return { title: "This site didn't connect", detail: 'The site may be down, or it does not take connections at this address.' };
+  }
+  if (/TIMED_OUT/.test(code)) return { title: 'This site took too long to answer', detail: 'It may be busy or down. Try again in a moment.' };
+  if (/CERT_|SSL_/.test(code)) {
+    return { title: "This site's connection isn't secure", detail: "Its security certificate isn't valid, so Wingman's browser did not open the page." };
+  }
+  if (/TOO_MANY_REDIRECTS/.test(code)) {
+    return { title: 'This page keeps redirecting', detail: 'Clearing browsing data (in the browser options) often fixes it; you will have to sign in again.' };
+  }
+  if (/BLOCKED/.test(code)) return { title: 'This page was blocked', detail: 'The site or your network does not let this page open here.' };
+  return { title: "This page couldn't be opened", detail: code ? `The browser reported ${code}.` : 'Try again in a moment.' };
+}
+
+// The line under the find field: which match of how many, for this tab's
+// latest search. result: { tab, active, matches } from a browser-find event.
+export function findStatus(result, tabId, text) {
+  if (!text || !result || result.tab !== tabId) return '';
+  return result.matches > 0 ? `${Math.max(1, result.active)} of ${result.matches}` : 'No matches';
+}
+
+// The tab after (step 1) or before (step -1) the shown one, round the strip; null when there is no other.
+export function neighborTab(view, step) {
+  const at = view.tabs.findIndex(tab => tab.id === view.activeTabId);
+  if (view.tabs.length < 2 || at < 0) return null;
+  return view.tabs[(at + step + view.tabs.length) % view.tabs.length].id;
 }
 
 // A page dialog waiting for an answer, or null.
@@ -104,12 +148,15 @@ export function hostOf(url) {
 // A tab's name on the tab strip.
 export function tabLabel(tab) {
   if (tab.crashed) return 'Page crashed';
+  if (tab.failed) return hostOf(tab.failed.url) || 'Page not loaded';
   if (!tab.url || tab.url === 'about:blank') return 'New tab';
   return tab.title.trim() || hostOf(tab.url) || 'New tab';
 }
 
-// What the address bar holds for a tab: nothing for a blank one.
+// What the address bar holds for a tab: nothing for a blank one, the
+// address that failed for a page that did not load.
 export function addressOf(tab) {
+  if (tab?.failed?.url) return tab.failed.url;
   return !tab || tab.url === 'about:blank' ? '' : tab.url;
 }
 

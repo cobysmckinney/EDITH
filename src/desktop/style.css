@@ -1068,6 +1068,15 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-certificate-detail, .browser-certificate-note { font-size: 12px; color: var(--muted); }
 .browser-certificate-choice.expired .browser-certificate-name { color: var(--muted); }
 .browser-stage { flex: 1; min-height: 0; display: grid; place-items: center; background: var(--well); }
+/* Find in page, under the toolbar; and the panel's message for a page that did not load. */
+.browser-find { flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 8px 6px 14px; background: var(--ground); }
+.browser-find input { flex: 0 1 260px; min-width: 0; min-height: 30px; padding: 4px 10px; font-size: 13px; }
+.browser-find-status { flex: 1; min-width: 0; padding: 0 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.browser-find-previous svg { transform: rotate(180deg); }
+.browser-failed { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 30em; padding: 24px; color: var(--faint); text-align: center; }
+.browser-failed h2 { font-size: 18px; font-weight: 600; color: var(--ink); }
+.browser-failed p { color: var(--muted); }
+.browser-failed .browser-failed-address { max-width: 100%; font-size: 12px; color: var(--faint); overflow-wrap: anywhere; }
 .browser-stage-note { padding: 16px; color: var(--faint); font-size: 12px; text-align: center; }
 .browser-empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; background: var(--ground); color: var(--faint); text-align: center; }
 .browser-empty h2 { font-family: var(--display); font-size: 24px; font-weight: 600; letter-spacing: -.025em; color: var(--ink); }
