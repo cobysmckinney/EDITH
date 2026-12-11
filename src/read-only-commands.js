@@ -401,9 +401,27 @@ function cmdletProblem(command, name) {
 // (Get-OwnFunctions in the worker): a function defined below the call, or
 // in a branch, leaves the name to whatever the session has ("net stop
 // w3svc" above "function net { }" runs net.exe).
+// Aliases Windows PowerShell 5.1 has and PowerShell 7 does not (as in
+// script-check.js, plus sc, which is Set-Content in 5.1 and sc.exe in 7).
+// The parser resolves aliases with the table of the PowerShell it runs in,
+// so under 7 "sc C:\x.txt hi" reads as sc.exe, or as a function the script
+// defines; a host or a fallback on 5.1 runs Set-Content. Both meanings
+// must be read-only.
+const WINDOWS_POWERSHELL_ALIASES = {
+  sc: "Set-Content", curl: "Invoke-WebRequest", wget: "Invoke-WebRequest", gwmi: "Get-WmiObject", iwmi: "Invoke-WmiMethod",
+  swmi: "Set-WmiInstance", rwmi: "Remove-WmiObject", asnp: "Add-PSSnapin", gsnp: "Get-PSSnapin", rsnp: "Remove-PSSnapin",
+};
+
 export function commandProblem(command) {
   const name = String(command?.resolved ?? command?.name ?? "");
   if (!name || command?.kind === "dynamic") return "a dynamically named command";
+  // command.alias === false: the parser looked the name up and this
+  // PowerShell has no such alias.
+  const old = command.alias === false ? WINDOWS_POWERSHELL_ALIASES[String(command.name ?? "").toLowerCase()] : undefined;
+  if (old) {
+    const asOld = cmdletProblem({ ...command, resolved: old, kind: "cmdlet" }, old);
+    if (asOld) return `${asOld} (${command.name} in Windows PowerShell 5.1)`;
+  }
   if (command.kind === "script-function") {
     const variable = pipelineVariableProblem(command);
     return variable ? `${name} ${variable}` : null;

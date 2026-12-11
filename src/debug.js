@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync, mkdirSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, mkdirSync, writeFileSync, chmodSync, rmSync, existsSync } from "node:fs";
 import { join, relative, isAbsolute } from "node:path";
 import { release, totalmem, freemem, cpus } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,9 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { diagnosticEvents, failureKind, errorFingerprint, recordDiagnostic, RUN_ID, NAME_FIELDS, NUMBER_FIELDS, ERROR_FIELDS } from "./diagnostics.js";
 import { readRecentEvents, eventLogSummary, eventLogWriting } from "./event-log.js";
-import { CONFIG_DIR, DEBUG_DIR } from "./constants.js";
+import { CONFIG_DIR, DEBUG_DIR, POWERSHELL_HOST } from "./constants.js";
+import { powerShell7, windowsPowerShell } from "./windows-system.js";
+import { shellEnvironment } from "./shell-environment.js";
 import { isEntryPoint } from "./entry-point.js";
 import { SETTINGS } from "./settings-registry.js";
 
@@ -187,15 +189,29 @@ export function buildDebugPack({ incident = null } = {}) {
   };
 }
 
+// PowerShell 7 starts slower than Windows PowerShell 5.1.
+const POWERSHELL_START_TIMEOUT_MS = 20_000;
+
+// The PowerShell Wingman uses (src/windows-system.js): its edition and
+// version, and whether pwsh.exe (PowerShell 7) and powershell.exe (Windows
+// PowerShell 5.1) are installed. Started by full path, never by bare name;
+// no paths, names or output beyond the version string.
+export async function powerShellFacts({ host = POWERSHELL_HOST, env = process.env, exists = existsSync, run = promisify(execFile) } = {}) {
+  const facts = { supported_platform: true, edition: host.edition,
+    pwsh_installed: exists(powerShell7(env)), windows_powershell_installed: exists(windowsPowerShell(env)) };
+  if (!host.installed) { facts.failure = "not_installed"; return facts; }
+  try {
+    const { stdout } = await run(host.path, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"],
+      { timeout: POWERSHELL_START_TIMEOUT_MS, windowsHide: true, env: shellEnvironment({}, env) });
+    const version = String(stdout).trim();
+    facts.version = /^\d+(\.\d+){1,3}(-[0-9A-Za-z.]{1,20})?$/.test(version) ? version : "unknown";
+  } catch (error) { facts.failure = failureKind(error); }
+  return facts;
+}
+
 export async function collectDebugPack(options = {}) {
   const pack = buildDebugPack(options);
-  if (process.platform === "win32") {
-    pack.powershell = { supported_platform: true };
-    try {
-      const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { timeout: 5000, windowsHide: true });
-      pack.powershell.version = /^[\d.]+$/.test(stdout.trim()) ? stdout.trim() : "unknown";
-    } catch (error) { pack.powershell.failure = failureKind(error); }
-  } else pack.powershell = { supported_platform: false };
+  pack.powershell = process.platform === "win32" ? await powerShellFacts() : { supported_platform: false };
   // Reports the driver as it is; collecting a pack never starts Cua or waits
   // behind queued computer actions.
   if (options.probeCua !== false) {
@@ -340,6 +356,20 @@ function agentLines(agent) {
   return lines;
 }
 
+const POWERSHELL_EDITIONS = { core: "PowerShell 7", desktop: "Windows PowerShell 5.1" };
+
+// "7.4.6 (PowerShell 7); pwsh.exe present, powershell.exe absent". Packs
+// from before PowerShell 7 have only the version.
+function powerShellLine(powershell) {
+  const failure = plain(powershell.failure, 40);
+  const state = plain(powershell.version, 30) || (failure === "not_installed" ? "not installed" : `could not be started (${failure || "unknown"})`);
+  const edition = POWERSHELL_EDITIONS[powershell.edition];
+  const present = (value) => value === true ? "present" : value === false ? "absent" : "unknown";
+  const installed = "pwsh_installed" in powershell || "windows_powershell_installed" in powershell
+    ? `; pwsh.exe ${present(powershell.pwsh_installed)}, powershell.exe ${present(powershell.windows_powershell_installed)}` : "";
+  return `${state}${edition ? ` (${edition})` : ""}${installed}`;
+}
+
 function eventLine(event) {
   const fields = EVENT_FIELDS.filter((key) => known(event[key])).map((key) => `${key}=${plain(event[key], 40)}`).join(" ").slice(0, 1000);
   return `  ${clock(event.at)}  ${plain(event.event, 40) || "?"}${fields ? `  ${fields}` : ""}`;
@@ -362,7 +392,7 @@ export function describeDebugPack(pack, { events = DEFAULT_READ_EVENTS } = {}) {
     `Stored:    ${storedLine(pack.edith_dir)}`,
     `Cua:       driver ${plain(cua.version, 40) || "unknown"}${known(record(cua.state).driver) ? `, ${plain(record(cua.state).driver, 40).replaceAll("_", " ")}` : ""}`,
   ];
-  if (powershell.supported_platform) lines.push(`PowerShell: ${plain(powershell.version, 20) || `could not be started (${plain(powershell.failure, 40) || "unknown"})`}`);
+  if (powershell.supported_platform) lines.push(`PowerShell: ${powerShellLine(powershell)}`);
   lines.push(...agentLines(pack.agent));
   const all = [...list(pack.recent_log), ...list(pack.events)].filter((event) => event && typeof event === "object");
   const count = Math.min(MAX_READ_EVENTS, Math.max(0, Math.trunc(Number(events)) || 0));

@@ -27,10 +27,12 @@ const runners = await import("../src/change-runners.js");
 const { decideApproval } = await import("../src/approvals.js");
 const { formatToolApproval } = await import("../src/ui-helpers.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
+// The PowerShell Wingman itself starts (PowerShell 7 when installed).
+const { powerShellPath } = await import("../src/windows-system.js");
 
 const windows = process.platform === "win32";
 const skipWindows = windows ? false : "safe changes are Windows-only";
-const run = (script) => spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8" });
+const run = (script) => spawnSync(powerShellPath(), ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8" });
 const testKeys = [];
 const testTasks = [];
 function newKey() {
@@ -210,6 +212,80 @@ test("preview classification: a native command is read-only only when its argume
     ["findstr.exe", ["$pattern", "$file"], false],
   ];
   for (const [name, args, expected] of cases) assert.equal(blocking(name, args), expected, `${name} ${args.join(" ")}`);
+});
+
+test("under PowerShell 7, commands of compatibility-layer modules block a preview unless given -WhatIf themselves", () => {
+  const core = { core: true };
+  const install = cmdletItem("Install-WindowsFeature", { whatif: true, elements: [parsedArgument("Web-Server")] });
+  // Windows PowerShell 5.1 runs ServerManager itself: -WhatIf from the preference is honored.
+  assert.equal(changes.classifyPreviewCommand(install).blocking, false);
+  const blocked = changes.classifyPreviewCommand(install, core);
+  assert.equal(blocked.blocking, true);
+  assert.equal(blocked.compatibility, "ServerManager");
+  assert.match(blocked.reason, /compatibility layer/);
+  // -WhatIf given to the command itself (or abbreviated) is previewed.
+  assert.equal(changes.classifyPreviewCommand({ ...install, elements: [parsedArgument("Web-Server"), parsedArgument("-WhatIf")] }, core).blocking, false);
+  assert.equal(changes.classifyPreviewCommand({ ...install, elements: [parsedArgument("-wh")] }, core).blocking, false);
+  // ...but not -WhatIf:$false or -WhatIf:$WhatIfPreference (whatifDisabled).
+  assert.equal(changes.classifyPreviewCommand({ ...install, whatifDisabled: true, elements: [parsedArgument("-WhatIf")] }, core).blocking, true);
+  for (const name of ["Uninstall-WindowsFeature", "Set-WebConfigurationProperty", "New-WebAppPool", "Install-ADDSForest", "Register-ScheduledJob", "Add-LocalGroupMember", "Set-GPRegistryValue", "Remove-RDSessionCollection"]) {
+    assert.ok(changes.compatibilityLayerModule(cmdletItem(name)), name);
+    assert.equal(changes.classifyPreviewCommand(cmdletItem(name, { whatif: true }), core).blocking, true, name);
+  }
+  // Natively supported modules, native programs and the script's own functions are not.
+  for (const item of [cmdletItem("Set-NetFirewallRule"), cmdletItem("Register-ScheduledTask"), cmdletItem("Invoke-WebRequest"),
+    cmdletItem("Enable-WindowsOptionalFeature"), nativeItem("dism.exe"), { kind: "script-function", name: "Install-WindowsFeature" }]) {
+    assert.equal(changes.compatibilityLayerModule(item), null, item.name);
+  }
+  assert.equal(changes.classifyPreviewCommand(cmdletItem("Set-NetFirewallRule", { whatif: true }), core).blocking, false);
+});
+
+test("a change may run in PowerShell 7 locally when it is installed, and on a host unless its endpoint is Windows PowerShell 5.1", () => {
+  const seven = { edition: "core" }, desktop = { edition: "desktop" };
+  assert.equal(changes.mayRunInPowerShell7({ host: "localhost" }, { host: seven }), true);
+  assert.equal(changes.mayRunInPowerShell7({ host: "localhost" }, { host: desktop }), false);
+  const inventory = [{ name: "auto01" }, { name: "pin51", endpoint: "Microsoft.PowerShell" }, { name: "pin7", endpoint: "PowerShell.7" }];
+  assert.equal(changes.mayRunInPowerShell7({ host: "auto01" }, { host: desktop, hosts: inventory }), true, "auto prefers PowerShell 7");
+  assert.equal(changes.mayRunInPowerShell7({ host: "pin51" }, { host: seven, hosts: inventory }), false);
+  assert.equal(changes.mayRunInPowerShell7({ host: "pin7" }, { host: desktop, hosts: inventory }), true);
+});
+
+test("a change script in the elevated session runs in a child of the session's own edition, and a child that cannot start is never exit 0", () => {
+  const command = runners.elevatedScriptCommand("C:\\Users\\me\\.edith\\changes\\CHG-1\\scripts\\run-apply.ps1");
+  assert.match(command, /Join-Path \$PSHOME \$\(if \(\$PSVersionTable\.PSEdition -eq 'Core'\) \{ 'pwsh\.exe' \} else \{ 'powershell\.exe' \}\)/);
+  assert.doesNotMatch(command, /Join-Path \$PSHOME 'powershell\.exe'/, "PowerShell 7 never starts Windows PowerShell");
+  assert.match(command, /if \(-not \(Test-Path -LiteralPath \$edithExe -PathType Leaf\)\) \{ throw/);
+  assert.match(command, /\$global:LASTEXITCODE = \$null[\s\S]*-File 'C:\\Users\\me\\[^']*run-apply\.ps1'[\s\S]*if \(\$null -eq \$global:LASTEXITCODE\) \{ throw/);
+  assert.match(command, /^& \{/, "its own scope: nothing is left in the shared session");
+});
+
+test("snapshots record the PowerShell edition that took them, and a diff says when the editions differ", () => {
+  const before = { type: "custom", exists: true, output: "a", ps_edition: "Desktop", ps_version: "5.1.19041.1" };
+  const after = { type: "custom", exists: true, output: "a", ps_edition: "Core", ps_version: "7.4.6" };
+  assert.deepEqual(records.diffStates("custom", before, after).changes, [], "the edition is not a change of the target");
+  assert.match(records.editionNote(before, after), /different PowerShell editions \(Windows PowerShell 5\.1\.19041\.1, then PowerShell 7\.4\.6\)/);
+  assert.equal(records.editionNote(before, { ...after, ps_edition: "Desktop" }), null);
+  assert.equal(records.editionNote({ type: "custom", exists: true }, after), null, "an older snapshot records no edition");
+  const bounded = records.boundedDiff({ count: 0, targets: [{ label: "x", comparable: true, changes: [], note: "n" }] });
+  assert.equal(bounded.targets[0].note, "n");
+});
+
+test("change programs read their JSON keeping text as text, print plain text and record the edition", async () => {
+  const { targetsProgram, PROGRAMS } = await import("../src/changes-powershell.js");
+  const program = targetsProgram("restore", [{ index: 0, type: "registry", args: { hive: "HKCU", subkey: "Software\\X", before_path: "b.json" } }]);
+  assert.match(program, /function ConvertFrom-EdithJson/);
+  assert.match(program, /\$A = Resolve-EdithRoot \(ConvertFrom-EdithJson \(\[System\.Text\.Encoding\]::UTF8\.GetString/);
+  assert.match(program, /function Read-Json\(\[string\]\$Path\) \{ ConvertFrom-EdithJson /);
+  assert.match(program, /\$PSStyle\.OutputRendering = 'PlainText'/);
+  assert.doesNotMatch(program.replace(/function ConvertFrom-EdithJson\([\s\S]*?\n\}\n/, ""), /\| ConvertFrom-Json|ConvertFrom-Json -InputObject/, "no other JSON reading");
+  for (const type of Object.keys(PROGRAMS)) {
+    assert.doesNotMatch(PROGRAMS[type].snapshot, /Save-Json [^\n]*\$A\.state_path/, `${type}: states are saved with Save-State`);
+  }
+  // Windows features: ServerManager only in Windows PowerShell 5.1; DISM in-process under PowerShell 7.
+  const feature = PROGRAMS.windows_feature.helpers.join("");
+  assert.match(feature, /-not \$EdithCore -and \(Get-Command Get-WindowsFeature/);
+  assert.match(feature, /Import-Module Dism -SkipEditionCheck/);
+  assert.match(PROGRAMS.windows_feature.restore, /Get-FeatureState \$A\.name \(\[string\]\$S\.kind\)/, "restored the way the snapshot read it");
 });
 
 test("change_apply and change_rollback always ask, even with CONFIRM_TOOLS off or an allow rule", { skip: skipWindows }, () => {
@@ -975,8 +1051,8 @@ test("through the agent, an admin change_apply shows the Administrator badge and
 
 const FAKE_REMOTING = String.raw`
 function global:New-PSSession {
-  [CmdletBinding()] param([string[]]$ComputerName, $SessionOption, $ThrottleLimit, $Port, [switch]$UseSSL, $Credential)
-  foreach ($c in $ComputerName) { [pscustomobject]@{ ComputerName = $c; State = 'Opened'; Availability = 'Available' } }
+  [CmdletBinding()] param([string[]]$ComputerName, [string]$ConfigurationName, $SessionOption, $ThrottleLimit, $Port, [switch]$UseSSL, $Credential)
+  foreach ($c in $ComputerName) { [pscustomobject]@{ ComputerName = $c; ConfigurationName = $ConfigurationName; State = 'Opened'; Availability = 'Available' } }
 }
 function global:Remove-PSSession { [CmdletBinding()] param($Session) }
 function global:Invoke-Command {

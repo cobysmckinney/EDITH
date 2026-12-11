@@ -86,6 +86,21 @@ export function readState(id, phase, target) {
 // ---------------------------------------------------------------------------
 // Diff: each state is flattened into field -> text, then compared.
 
+// Which PowerShell took a state (changes-powershell.js Save-State); not a
+// setting of the target, so never a difference of its own.
+const EDITION_FIELDS = ["ps_edition", "ps_version"];
+
+// A note when two states were read by different PowerShell editions (for
+// example Windows PowerShell 5.1 before, PowerShell 7 after): formatted
+// output and some values can differ for that reason alone. States from an
+// older Wingman record no edition and get no note.
+export function editionNote(before, after) {
+  const from = before?.ps_edition, to = after?.ps_edition;
+  if (!from || !to || from === to) return null;
+  const name = (state) => `${state.ps_edition === "Core" ? "PowerShell" : "Windows PowerShell"} ${state.ps_version ?? ""}`.trim();
+  return `The two states were read by different PowerShell editions (${name(before)}, then ${name(after)}); a difference may come from that alone, especially in formatted output.`;
+}
+
 export function flattenState(type, state) {
   const out = new Map();
   if (!state) return out;
@@ -108,7 +123,7 @@ export function flattenState(type, state) {
     default: {
       const transient = targetType(type).transient ?? [];
       for (const [field, value] of Object.entries(state)) {
-        if (["type", "copied", "truncated", "audit_error"].includes(field) || transient.includes(field)) continue;
+        if (["type", "copied", "truncated", "audit_error", ...EDITION_FIELDS].includes(field) || transient.includes(field)) continue;
         put(field, value);
       }
     }
@@ -154,8 +169,10 @@ export function diffStates(type, before, after) {
 
 export function computeDiff(record, fromPhase, toPhase) {
   const targets = record.targets.map((target) => {
-    const { comparable, changes } = diffStates(target.type, readState(record.id, fromPhase, target), readState(record.id, toPhase, target));
-    return { index: target.index, label: target.label, comparable, changes };
+    const before = readState(record.id, fromPhase, target), after = readState(record.id, toPhase, target);
+    const { comparable, changes } = diffStates(target.type, before, after);
+    const note = editionNote(before, after);
+    return { index: target.index, label: target.label, comparable, changes, ...(note ? { note } : {}) };
   });
   return { from: fromPhase, to: toPhase, at: nowIso(), count: targets.reduce((sum, target) => sum + target.changes.length, 0), targets };
 }
@@ -175,7 +192,7 @@ export function boundedDiff(diff, { changes = 30, chars = 200 } = {}) {
   return {
     count: diff.count,
     targets: diff.targets.map((target) => ({
-      label: target.label, comparable: target.comparable, changes: target.changes.length,
+      label: target.label, comparable: target.comparable, changes: target.changes.length, ...(target.note ? { note: target.note } : {}),
       details: target.changes.slice(0, changes).map((change) => ({ ...change, before: change.before === null ? null : clip(change.before, chars), after: change.after === null ? null : clip(change.after, chars) })),
     })),
   };

@@ -15,11 +15,15 @@
 // arguments against small rule tables. A few patterns that span commands
 // (download | iex, SendKeys, user32 P/Invoke...) are matched against a
 // flattened, lowercased copy of the whole text. Nested shells
-// (cmd /c, powershell -Command, bash -c, -EncodedCommand) are classified
-// recursively, and so is a command handed to a launcher: Start-Process with
-// its -ArgumentList, cmd's start, eval, the remote command of ssh, wmic
-// process call create, and what a shell reads from standard input (a
-// here-document, a here-string, the text echoed into "| sh").
+// (cmd /c, pwsh -Command, -CommandWithArgs, -EncodedCommand, bash -c) are
+// classified recursively, in the folder -WorkingDirectory names; pwsh's
+// options are matched by abbreviation as PowerShell 7 matches them, and an
+// option it does not know before a word is reported as not fully checked.
+// A command handed to a launcher is classified the same way: Start-Process
+// with its -ArgumentList (in its -WorkingDirectory), cmd's start, eval, the
+// remote command of ssh, wmic process call create, and what a shell reads
+// from standard input (a here-document, a here-string, the text echoed into
+// "| sh").
 //
 // Tradeoffs, chosen for precision:
 // - Only command positions are matched, so "rm -rf" inside a quoted
@@ -536,13 +540,37 @@ function stripControlWords(list, shell) {
   return list;
 }
 
+// A PowerShell assignment's target ($x, $env:X, [int]$x, $x.Name, $x[0]),
+// its operator (=, +=, -=, *=, /=, %=, ??=) and what is written glued after it.
+const ASSIGNMENT_TARGET = String.raw`(?:\[[\w.,\[\] ]+\])*\$[\w:?]+?(?:\.\w+|\[[^\]]*\])*`;
+const ASSIGNMENT_OPERATOR = String.raw`(?:\?\?|[-+*/%])?=`;
+const ASSIGNMENT = new RegExp(`^(${ASSIGNMENT_TARGET})(${ASSIGNMENT_OPERATOR})(.*)$`, "s");
+const ASSIGNMENT_ALONE = new RegExp(`^${ASSIGNMENT_OPERATOR}(.*)$`, "s");
+// Spaced, the target may be any variable: ${a b} is scanned as "$a b".
+const SPACED_TARGET = /^(?:\[[^\]]*\])*\$/;
+
+// The words after PowerShell assignments ("$x = cmd", "$x ??= cmd",
+// "$x+=cmd", "$a = $b = cmd"): the command whose output is assigned. bash
+// reads only "$x = cmd" this way (a command named by $x would get "=").
+function stripAssignments(list, shell) {
+  for (let guard = 0; guard < 8 && list.length; guard++) {
+    if (shell !== "powershell") {
+      if (list[0].value.startsWith("$") && list[1]?.value === "=") list = list.slice(2);
+      else if (/^\$[\w:]+=$/.test(list[0].value)) list = list.slice(1);
+      return list;
+    }
+    const glued = !list[0].quoted && ASSIGNMENT.exec(list[0].value);
+    const spaced = !glued && SPACED_TARGET.test(list[0].value) && !list[1]?.quoted && ASSIGNMENT_ALONE.exec(list[1]?.value ?? "");
+    if (glued) list = glued[3] ? [{ value: glued[3], quoted: false }, ...list.slice(1)] : list.slice(1);
+    else if (spaced) list = spaced[1] ? [{ value: spaced[1], quoted: false }, ...list.slice(2)] : list.slice(2);
+    else return list;
+  }
+  return list;
+}
+
 function stripPrefixes(tokens, shell) {
-  let list = stripControlWords(tokens.slice(), shell);
-  // PowerShell assignment "$x = cmd", "$x= cmd", "$x=cmd" and call/dot-source operators.
-  const glued = /^\$[\w:]+=(.+)$/.exec(list[0]?.quoted ? "" : list[0]?.value ?? "");
-  if (list[0]?.value.startsWith("$") && list[1]?.value === "=") list = list.slice(2);
-  else if (/^\$[\w:]+=$/.test(list[0]?.value ?? "")) list = list.slice(1);
-  else if (glued && shell === "powershell") list = [{ value: glued[1], quoted: false }, ...list.slice(1)];
+  // Assignments and call/dot-source operators.
+  let list = stripAssignments(stripControlWords(tokens.slice(), shell), shell);
   let sourced = false;
   while (list.length && (list[0].value === "." || list[0].value === "" || /^[A-Za-z_]\w*=/.test(list[0].value) && !list[0].quoted)) {
     sourced ||= list[0].value === "." && !list[0].quoted;
@@ -714,6 +742,37 @@ function writeTargets(args, name, shell) {
   const named = ["path", "filepath", "literalpath"].map((param) => paramValue(args, param, 2)).filter((value) => value !== undefined);
   return named.length ? named : positional.slice(0, 1);
 }
+// Programs that save a download where an option says: curl and wget (in
+// PowerShell 7 these names are the real programs, not aliases), and
+// Invoke-WebRequest / Invoke-RestMethod -OutFile.
+const DOWNLOAD_SAVERS = ["curl", "wget", "invoke-webrequest", "iwr", "invoke-restmethod", "irm"];
+const DOWNLOAD_VALUE_OPTIONS = {
+  // curl -o FILE (also -oFILE, last in a group: -sLo FILE), --output-dir DIR.
+  curl: { short: "o", long: ["--output", "--output-dir"] },
+  // wget -O FILE, -o LOGFILE, -P DIR (and -a LOGFILE, appended).
+  wget: { short: "OoPa", long: ["--output-document", "--output-file", "--directory-prefix", "--append-output"] },
+};
+
+// The files and folders a download command writes to. Options are matched
+// as written (curl -O and wget -p take no value).
+function downloadTargets(name, args, raw) {
+  if (!DOWNLOAD_VALUE_OPTIONS[name]) return [paramValue(args, "outfile", 2)].filter(Boolean);
+  const { short, long } = DOWNLOAD_VALUE_OPTIONS[name];
+  const targets = [];
+  for (let i = 0; i < raw.length; i++) {
+    const arg = raw[i];
+    // wget takes any unambiguous start of a long option (--output-doc=x).
+    const [key, inline] = arg.split(/=(.*)/s);
+    if (key.length > 4 && long.some((word) => word.startsWith(key))) { targets.push(inline ?? raw[++i]); continue; }
+    const group = /^-([A-Za-z].*)$/.exec(arg)?.[1];
+    if (!group) continue;
+    const at = [...group].findIndex((letter) => short.includes(letter));
+    if (at < 0) continue;
+    targets.push(at === group.length - 1 ? raw[++i] : group.slice(at + 1));
+  }
+  return targets.filter((target) => target !== undefined && target !== "-");
+}
+
 const REGISTRY_WRITE = ["set-itemproperty", "sp", "new-itemproperty", "remove-itemproperty", "rp", "rename-itemproperty", "rnp",
   "copy-itemproperty", "cpp", "move-itemproperty", "mp", "clear-itemproperty", "clp", "set-item", "si", "new-item", "ni",
   "remove-item", "ri", "rm", "del", "erase", "rd", "rmdir", "clear-item", "cli"];
@@ -869,6 +928,9 @@ const SEGMENT_RULES = [
   { category: "destructive", commands: WRITE, label: "Modifies files in a system location",
     test: (a, ctx) => writeTargets(a, ctx.name, ctx.shell).map((arg) => resolvedWriteTarget(arg, ctx))
       .some((target) => isSystemPath(target) || DRIVE_ROOT.test(target)) && "writes to a drive root or system folder" },
+  { category: "destructive", commands: DOWNLOAD_SAVERS, label: "Modifies files in a system location",
+    test: (a, ctx) => downloadTargets(ctx.name, a, ctx.raw).map((arg) => resolvedWriteTarget(arg, ctx))
+      .some((target) => isSystemPath(target) || DRIVE_ROOT.test(target)) && "saves a download into a drive root or system folder" },
   { category: "destructive", commands: ["robocopy"], label: "Mirrors folders (deletes extra files)",
     test: (a) => slashFlag(a, "/mir", "/purge") && "/mir and /purge delete destination files missing from the source" },
   { category: "destructive", commands: ["rsync"], label: "Mirrors folders (deletes extra files)",
@@ -913,6 +975,11 @@ const SEGMENT_RULES = [
     label: "Changes network or firewall settings", test: (_a, ctx) => `${ctx.name} changes network configuration` },
   { category: "system_config", commands: ["set-executionpolicy"], label: "Changes PowerShell execution policy",
     test: () => "lowers or changes the script execution policy" },
+  // PowerShell 7 keeps these in powershell.config.json (for every user in $PSHOME with -Scope AllUsers).
+  { category: "system_config", commands: ["enable-experimentalfeature", "disable-experimentalfeature"], label: "Changes PowerShell settings",
+    test: (_a, ctx) => `${ctx.name} changes which experimental features PowerShell loads` },
+  { category: "system_config", commands: ["update-help"], label: "Changes PowerShell settings",
+    test: (a) => (paramValue(a, "scope", 2) ?? "").replace(/['"]/g, "") === "allusers" && "-Scope AllUsers writes help files into PowerShell's own folder for every user" },
   { category: "system_config", commands: ["schtasks"], label: "Changes scheduled tasks",
     test: (a) => slashFlag(a, "/create", "/delete", "/change", "/run", "/end") && "creates, changes or runs a scheduled task" },
   { category: "system_config", commands: ["register-scheduledtask", "unregister-scheduledtask", "set-scheduledtask", "start-scheduledtask", "disable-scheduledtask", "enable-scheduledtask", "at"],
@@ -969,7 +1036,7 @@ const SEGMENT_RULES = [
   { category: "remote_code", commands: ["invoke-expression", "iex"], label: DYNAMIC_LABEL,
     test: (_a, ctx) => !ctx.literalFirstArg && "Invoke-Expression runs text that is not visible in the command" },
   { category: "remote_code", commands: ["powershell", "pwsh"], label: "Runs an encoded (hidden) command",
-    test: (a) => a.some((arg) => ENCODED_PARAM.test(arg)) && "-EncodedCommand hides what the command does" },
+    test: (a, ctx) => (a.some((arg) => ENCODED_PARAM.test(arg)) || powerShellLaunch(a, ctx.raw).mode === "encoded") && "-EncodedCommand hides what the command does" },
   { category: "remote_code", commands: ["wmic"], label: WMI_PROCESS_LABEL,
     test: (a) => createsWmiProcess(a) && WMI_PROCESS_REASON },
   { category: "remote_code", commands: ["mshta", "certutil", "bitsadmin", "regsvr32", "cscript", "wscript", "installutil", "msbuild"], label: "Downloads and runs code",
@@ -1098,6 +1165,8 @@ const RUNS_FILE = new RegExp([
   // A script handed to its interpreter: python3 x.py, node -r esm x.mjs.
   "\\b(?:python[\\d.]*|py|node|perl|ruby|php)\\s+(?:-\\S+\\s+)*\\S+\\.(?:pyw?|[cm]?js|pl|rb|php)\\b",
   "\\b(?:powershell|pwsh)(?:\\.exe)?(?:\\s+-(?!f)\\S+(?:\\s+(?!-)\\S+)?)*\\s+-f\\w*\\s",
+  // A script given by position: pwsh runs it as -File, powershell.exe as a command.
+  "\\b(?:powershell|pwsh)(?:\\.exe)?(?:\\s+-\\S+(?:\\s+(?!-)\\S+)?)*\\s+[^\\s-]\\S*\\.ps1\\b",
   "(?:^|[;&|\\n(])\\s*(?!curl|wget)[\\w.-]+\\.(?:exe|msi|ps1|bat|cmd)\\b",
 ].join("|"), "g");
 
@@ -1189,7 +1258,8 @@ const TEXT_RULES = [
   { category: "system_config", label: "Changes system environment variables",
     pattern: /environment\]::setenvironmentvariable\s*\([^)]*machine/, reason: "sets a machine-wide environment variable" },
   { category: "process_power", label: "Kills processes",
-    pattern: /\)\s*\.kill\s*\(\s*\)|\$\w+\.kill\s*\(\s*\)/, reason: "terminating processes can lose unsaved work in other apps" },
+    // .Kill() on any expression; PowerShell 7 also has .Kill($true), which ends the whole process tree.
+    pattern: /(?:[)\]}]|\$[\w:]+)\s*\.kill\s*\(\s*(?:\$?true)?\s*\)/, reason: "terminating processes can lose unsaved work in other apps" },
   { category: "credentials", label: "Accesses saved credentials or secrets",
     pattern: /\blogin data\b|\blogins\.json\b|\bkey4\.db\b|\bcookies\.sqlite\b|(user data|\/default\/|\\default\\|profiles?[\\/]|chrome|edge|firefox|brave|mozilla)[^\n]*[\\/](cookies|network[\\/]cookies|web data|local state)\b/,
     reason: "reads browser saved passwords or cookies" },
@@ -1212,9 +1282,13 @@ const TEXT_RULES = [
 // ---------------------------------------------------------------------------
 // Classification
 
+// PowerShell 7's null-conditional member and index access ($p?.Kill(),
+// $a?[0]) read as plain access for the rules that look for a member.
+const nullConditionalAsPlain = (text) => text.replace(/\?(?=[.[])/g, "");
+
 function flatten(text, shell) {
   let flat = text.toLowerCase();
-  if (shell === "powershell") flat = flat.replace(/`(\r?\n)/g, " ").replace(/`/g, "").replace(/(^|\s)[\u2013\u2014\u2015](?=[a-z?])/g, "$1-");
+  if (shell === "powershell") flat = nullConditionalAsPlain(flat.replace(/`(\r?\n)/g, " ").replace(/`/g, "").replace(/(^|\s)[\u2013\u2014\u2015](?=[a-z?])/g, "$1-"));
   if (shell === "bash") flat = flat.replace(/\\\r?\n/g, "");
   if (shell === "cmd") flat = flat.replace(/\^\r?\n/g, "").replace(/\^(.)/g, "$1");
   // Join string concatenation ('Send'+'Keys', "a""b") and drop quote marks.
@@ -1222,10 +1296,87 @@ function flatten(text, shell) {
   return flat.replace(/[ \t]+/g, " ");
 }
 
-const COMMAND_PARAM = /^-(c|co|com|comm|comma|comman|command)$/;
-const FILE_PARAM = /^-(f|fi|fil|file)$/;
 const UNIX_SHELLS = ["bash", "sh", "zsh", "dash", "ksh", "fish"];
-const POWERSHELL_VALUE_PARAM = /^-(executionpolicy|ex|ep|windowstyle|w|version|v|configurationname|workingdirectory|wd|outputformat|of|inputformat|if|psconsolefile|settingsfile)$/;
+
+// The options of pwsh (PowerShell 7) and powershell.exe (5.1), in the order
+// PowerShell 7 tries them, each with the shortest abbreviation it accepts
+// ("-exec" is -ExecutionPolicy, "-win" -WindowStyle, "-c" -Command). kind is
+// what the option does with the words after it: "switch" (nothing), "value"
+// (takes the next word), "directory" (-WorkingDirectory), "command" (the
+// rest is the command), "commandWithArgs" (the next word is the command, the
+// rest its $args), "encoded" (the next word is the command in base64),
+// "file" (the next word is the script, the rest its arguments).
+const POWERSHELL_OPTIONS = [
+  ["help", "h"], ["?", "?"], ["login", "l"], ["noexit", "noe"], ["noprofile", "nop"], ["nologo", "nol"], ["noninteractive", "noni"],
+  ["socketservermode", "so"], ["servermode", "s"], ["namedpipeservermode", "nam"], ["sshservermode", "sshs"],
+  ["noprofileloadtime", "noprofileloadtime"], ["interactive", "i"],
+  ["configurationfile", "configurationfile", "value"], ["configurationname", "config", "value"], ["custompipename", "custompipename", "value"],
+  ["command", "c", "command"], ["commandwithargs", "commandw", "commandWithArgs"], ["cwa", "cwa", "commandWithArgs"],
+  ["windowstyle", "w", "value"], ["file", "f", "file"], ["executionpolicy", "ex", "value"], ["ep", "ep", "value"],
+  ["encodedcommand", "e", "encoded"], ["ec", "ec", "encoded"], ["encodedarguments", "encodeda", "value"], ["ea", "ea", "value"],
+  ["settingsfile", "settings", "value"], ["sta", "sta"], ["mta", "mta"],
+  ["workingdirectory", "wo", "directory"], ["wd", "wd", "directory"],
+  ["removeworkingdirectorytrailingcharacter", "removeworkingdirectorytrailingcharacter"],
+  ["version", "v", "value"], ["outputformat", "o", "value"], ["of", "of", "value"], ["inputformat", "in", "value"], ["if", "if", "value"],
+  // Windows PowerShell 5.1 only.
+  ["psconsolefile", "psconsolefile", "value"],
+];
+
+// The option word of a pwsh command line without its dashes ("-", "--", or
+// on Windows "/"), lowercased, and a value written onto it ("-File:x.ps1"),
+// or null for a word that is not an option.
+function powerShellOptionWord(word) {
+  const match = /^(?:[-\u2013\u2014\u2015]{1,2}|\/(?=[a-z?]+(?::|$)))([^:]*)(?::(.*))?$/i.exec(word);
+  return match && word !== "-" ? { key: match[1].toLowerCase(), inline: match[2] } : null;
+}
+
+// The kind of an option word (see POWERSHELL_OPTIONS), or "unknown". A word
+// shorter than PowerShell's own abbreviation that still starts only options
+// of one kind ("-conf": both -Configuration* take a value) is read as that
+// kind, so a value is never taken for the command.
+function powerShellOptionKind(key) {
+  const exact = POWERSHELL_OPTIONS.find(([name, shortest]) => key.length >= shortest.length && name.startsWith(key));
+  if (exact) return exact[2] ?? "switch";
+  const kinds = new Set(POWERSHELL_OPTIONS.filter(([name]) => key && name.startsWith(key)).map(([, , kind]) => kind ?? "switch"));
+  return kinds.size === 1 ? [...kinds][0] : "unknown";
+}
+
+// What pwsh or powershell.exe is told to run, read from its command line the
+// way PowerShell reads it: { mode, text, file, trailing, workingDirectory,
+// unknown, end }.
+//   mode   "command", "commandWithArgs", "encoded", "file", "positional"
+//          (the first word that is no option: the script for pwsh, the
+//          command for powershell.exe; its text is classified either way),
+//          "stdin" (-Command -, -File -, a lone -) or "none"
+//   text   the command text; trailing: what -CommandWithArgs passes as $args
+//   end    the index in args where the command or script starts
+//   unknown  an option this reader does not know stood before a word, so
+//          that word may be its value or the command
+function powerShellLaunch(args, rawArgs) {
+  const launch = { mode: "none", unknown: false };
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "-") return { ...launch, mode: "stdin" };
+    const option = powerShellOptionWord(rawArgs[i]);
+    if (!option) return { ...launch, mode: "positional", text: rawArgs.slice(i).join(" "), file: rawArgs[i], end: i };
+    const kind = powerShellOptionKind(option.key);
+    const at = option.inline === undefined ? i + 1 : i;
+    const value = option.inline ?? rawArgs[i + 1];
+    if (kind === "switch") continue;
+    if (kind === "unknown") { launch.unknown ||= value !== undefined && !powerShellOptionWord(value); continue; }
+    if (["command", "file"].includes(kind) && value === "-") return { ...launch, mode: "stdin" };
+    if (kind === "command") return { ...launch, mode: kind, text: [option.inline, ...rawArgs.slice(i + 1)].filter((word) => word !== undefined).join(" "), end: at };
+    if (kind === "commandWithArgs") return { ...launch, mode: kind, text: value ?? "", trailing: rawArgs.slice(at + 1), end: at };
+    if (kind === "encoded") return { ...launch, mode: kind, text: value ? Buffer.from(value, "base64").toString("utf16le") : "", end: at };
+    if (kind === "file") return { ...launch, mode: kind, file: value, end: at };
+    if (kind === "directory") launch.workingDirectory = value ?? "";
+    i = at;
+  }
+  return launch;
+}
+
+// $args, @args or $input in a command given -CommandWithArgs: it runs the
+// words that follow it, whatever they are.
+const RUNS_ITS_ARGUMENTS = /[$@](?:args|input)\b/i;
 
 function nestedShellCommand(name, args, rawArgs) {
   if (name === "cmd") {
@@ -1235,16 +1386,9 @@ function nestedShellCommand(name, args, rawArgs) {
     return { shell: "cmd", text: [inline, ...rawArgs.slice(index + 1)].filter(Boolean).join(" ") };
   }
   if (name === "powershell" || name === "pwsh") {
-    let i = 0;
-    while (i < args.length && args[i].startsWith("-")) {
-      if (ENCODED_PARAM.test(args[i])) {
-        return rawArgs[i + 1] ? { shell: "powershell", text: Buffer.from(rawArgs[i + 1], "base64").toString("utf16le") } : null;
-      }
-      if (COMMAND_PARAM.test(args[i])) return { shell: "powershell", text: rawArgs.slice(i + 1).join(" ") };
-      if (FILE_PARAM.test(args[i])) return null; // a script file is not inspected
-      i += POWERSHELL_VALUE_PARAM.test(args[i]) ? 2 : 1;
-    }
-    return i < args.length ? { shell: "powershell", text: rawArgs.slice(i).join(" ") } : null;
+    const launch = powerShellLaunch(args, rawArgs);
+    return { shell: "powershell", ...launch, text: launch.text || null,
+      dynamic: launch.mode === "commandWithArgs" && RUNS_ITS_ARGUMENTS.test(launch.text) };
   }
   if (UNIX_SHELLS.includes(name)) {
     const index = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/.test(arg));
@@ -1362,6 +1506,16 @@ function startProcessCommandLines(tokens) {
   return line.includes(",") ? [line, line.replace(/,/g, " ")] : [line];
 }
 
+// The folder Start-Process -WorkingDirectory starts the program in, as
+// written, or undefined.
+function startProcessFolder(tokens) {
+  for (let i = 0; i < tokens.length - 1; i++) {
+    const param = tokens[i].quoted ? null : /^-([a-z][\w-]*)$/i.exec(tokens[i].value)?.[1].toLowerCase();
+    if (param?.length >= 2 && "workingdirectory".startsWith(param)) return tokens[i + 1].value;
+  }
+  return undefined;
+}
+
 // cmd: start ["title"] [/d path] [/b /min /wait ...] program [arguments]
 function cmdStartCommand(tokens) {
   let i = tokens[0]?.quoted ? 1 : 0;
@@ -1388,7 +1542,7 @@ const CODE_INTERPRETERS = new Set(["python", "python3", "py", "node", "perl", "r
 // What an interpreter runs from its standard input when it is given no script
 // or command: "bash", "powershell" or "cmd" for a shell, "code" for a language
 // this classifier does not read, null when its input is data (or unused).
-function stdinLanguage(name, args) {
+function stdinLanguage(name, args, rawArgs = args) {
   if (UNIX_SHELLS.includes(name)) {
     if (args.some((arg) => /^-[a-z]*c[a-z]*$/.test(arg))) return null;
     if (args.some((arg) => /^-[a-z]*s[a-z]*$/.test(arg))) return "bash";
@@ -1396,16 +1550,7 @@ function stdinLanguage(name, args) {
     while (i < args.length && /^[-+]/.test(args[i])) i += ["-o", "+o", "--rcfile", "--init-file"].includes(args[i]) ? 2 : 1;
     return i >= args.length ? "bash" : null;
   }
-  if (name === "powershell" || name === "pwsh") {
-    let i = 0;
-    while (i < args.length && args[i].startsWith("-")) {
-      if (args[i] === "-") return "powershell";
-      if (ENCODED_PARAM.test(args[i])) return null;
-      if (COMMAND_PARAM.test(args[i]) || FILE_PARAM.test(args[i])) return args[i + 1] === "-" ? "powershell" : null;
-      i += POWERSHELL_VALUE_PARAM.test(args[i]) ? 2 : 1;
-    }
-    return i >= args.length ? "powershell" : null;
-  }
+  if (name === "powershell" || name === "pwsh") return ["stdin", "none"].includes(powerShellLaunch(args, rawArgs).mode) ? "powershell" : null;
   if (name === "cmd") return args.some((arg) => /^\/[ckr]/.test(arg)) ? null : "cmd";
   // A login shell: su [-] [user], sudo -i, sudo -s.
   if (name === "su") return args.some((arg) => arg === "-c" || arg.startsWith("--command")) ? null : "bash";
@@ -1460,7 +1605,8 @@ function classifyLaunched({ list, name, rawArgs, args }, ctx, depth, add) {
   if (START_PROCESS.includes(name)) {
     const started = ctx.shell === "cmd" ? cmdStartCommand(list.slice(1)) : [];
     if (started.length) classifySegment(started, ctx, depth + 1, add, true);
-    if (ctx.shell !== "cmd") for (const line of startProcessCommandLines(list.slice(1))) classifyInto(line, ctx, depth + 1, add);
+    const startedIn = nestedContext(ctx, { shell: ctx.shell, workingDirectory: startProcessFolder(list.slice(1)) });
+    if (ctx.shell !== "cmd") for (const line of startProcessCommandLines(list.slice(1))) classifyInto(line, startedIn, depth + 1, add);
   }
   if (name === "eval" && rawArgs.length) {
     const text = rawArgs.join(" ");
@@ -1476,7 +1622,7 @@ function classifyLaunched({ list, name, rawArgs, args }, ctx, depth, add) {
     if (remote?.length) classifyInto(remote.map((token) => token.value).join(" "), remoteCtx, depth + 1, add);
     else if (remote) classifyStandardInput("bash", name, remoteCtx, depth, add);
   }
-  const language = stdinLanguage(name, args);
+  const language = stdinLanguage(name, args, rawArgs);
   if (language) classifyStandardInput(language, name, ctx, depth, add);
 }
 
@@ -1492,7 +1638,8 @@ function classifySegment(tokens, ctx, depth, add, handedOn = false) {
   if (!command) return;
   if (tooDeep(depth, add)) return;
   const { list, name, rawArgs, args } = command;
-  ctx.visit?.({ ...command, launched: handedOn || command.sourced || ctx.source?.called === true }, ctx);
+  const nested = nestedShellCommand(name, args, rawArgs);
+  visitCommand(command, nested, handedOn || command.sourced || ctx.source?.called === true, ctx);
   const source = DELETE.includes(name) ? deleteInputSource(args, ctx) : null;
   const ruleCtx = { ...ctx, name, raw: rawArgs, literalFirstArg: Boolean(list[1]?.quoted) && !/\(\.\.\.\)|\$/.test(list[1]?.value ?? ""),
     piped: source && pipedTargets(source, ctx.shell) };
@@ -1501,8 +1648,7 @@ function classifySegment(tokens, ctx, depth, add, handedOn = false) {
     const reason = rule.test(args, ruleCtx);
     if (reason) add(rule.category, rule.label, typeof reason === "string" ? reason : rule.label);
   }
-  const nested = nestedShellCommand(name, args, rawArgs);
-  if (nested?.text) classifyInto(nested.text, { ...ctx, shell: nested.shell }, depth + 1, add);
+  if (nested) classifyNested(nested, name, ctx, depth, add);
   if (["invoke-expression", "iex"].includes(name) && ruleCtx.literalFirstArg) {
     classifyInto(rawArgs[0], ctx, depth + 1, add);
   }
@@ -1514,6 +1660,37 @@ function classifySegment(tokens, ctx, depth, add, handedOn = false) {
     else classifySegment(inner, innerCtx, depth + 1, add, true);
   }
   classifyLaunched(command, ctx, depth, add);
+}
+
+// The command as commandsRun reports it. The command text of pwsh -Command
+// is reported as the commands it holds, not as words of pwsh. A pwsh given
+// -WorkingDirectory is reported in both folders: the script it is given may
+// be found from either.
+function visitCommand(command, nested, launched, ctx) {
+  if (!ctx.visit) return;
+  const ownWords = nested?.end !== undefined && !["file", "positional"].includes(nested.mode);
+  const read = { ...command, list: ownWords ? command.list.slice(0, nested.end + 1) : command.list, launched };
+  ctx.visit(read, ctx);
+  if (nested?.workingDirectory !== undefined) ctx.visit(read, nestedContext(ctx, nested));
+}
+
+// The context a nested shell's command text runs in: its shell, and the
+// folder -WorkingDirectory names. folders lists those folders as written,
+// outermost first (for src/command-scripts.js).
+function nestedContext(ctx, { shell, workingDirectory }) {
+  const inner = { ...ctx, shell };
+  if (workingDirectory === undefined) return inner;
+  return { ...inner, cwd: folderAt(ctx.cwd, workingDirectory, shell), folders: [...(ctx.folders ?? []), workingDirectory] };
+}
+
+// The text a nested shell runs (cmd /c, pwsh -Command, -EncodedCommand,
+// -CommandWithArgs and the words it passes on), classified where it runs.
+function classifyNested(nested, name, ctx, depth, add) {
+  if (nested.unknown) add("remote_code", UNREAD_LABEL, `${name} is given an option this check does not know, so the word after it may be the command it runs`);
+  const inner = nestedContext(ctx, nested);
+  if (nested.text) classifyInto(nested.text, inner, depth + 1, add);
+  if (nested.dynamic) add("remote_code", DYNAMIC_LABEL, "-CommandWithArgs runs the words that follow it as part of its command");
+  if (nested.trailing?.length) classifyInto(nested.trailing.join(" "), inner, depth + 1, add);
 }
 
 // Commands nested deeper than MAX_DEPTH are not read: say so, never pass
@@ -1537,14 +1714,19 @@ const FOLDER_VALUE_PARAMS = new Set(["-stackname"]);
 function workingDirectoryAfter(tokens, ctx) {
   const command = readCommand(tokens, ctx.shell);
   if (!command || !FOLDER_CHANGERS.has(command.name)) return ctx.cwd;
-  const path = ctx.shell === "bash" ? posix : win32;
-  const unknown = path.parse(path.resolve(ctx.cwd)).root;
-  if (/^(popd|pop-location)$/.test(command.name)) return unknown;
+  if (/^(popd|pop-location)$/.test(command.name)) return folderAt(ctx.cwd, "", ctx.shell);
   const target = folderChangeTarget(command);
-  if (target === null) return path.join(homedir());
-  if (!target || /[$%*?`]|\(\.\.\.\)/.test(target) || target === "-") return unknown;
+  return target === null ? (ctx.shell === "bash" ? posix : win32).join(homedir()) : folderAt(ctx.cwd, target, ctx.shell);
+}
+
+// The folder a target names from cwd. One that is not written in the command
+// (a variable, "cd -", nothing) is the root of the drive, where nothing
+// counts as inside the workspace.
+function folderAt(cwd, target, shell) {
+  const path = shell === "bash" ? posix : win32;
+  if (!target || /[$%*?`]|\(\.\.\.\)/.test(target) || target === "-") return path.parse(path.resolve(cwd)).root;
   if (/^~(?=$|[\\/])/.test(target)) return path.join(homedir(), target.slice(1));
-  return path.resolve(ctx.cwd, target);
+  return path.resolve(cwd, target);
 }
 
 // The folder argument of a cd-like command as written, null when it names
@@ -1635,10 +1817,14 @@ export function classifyCommand(command, { shell = defaultShell(), cwd, workspac
 // reads from a here-document or from the text piped into it. For readers that
 // need the programs rather than the risks (src/command-scripts.js): one walk,
 // so a command the classifier finds is a command they see.
-// Each is { list, name, shell, launched, sourced }: list is the command's
-// tokens, the command word first; launched says another command or operator
-// runs that word ("& x", ". x", sudo x), so it is run whatever it looks
-// like, and sourced that it came after ". ".
+// Each is { list, name, shell, launched, sourced, folders }: list is the
+// command's tokens, the command word first; launched says another command or
+// operator runs that word ("& x", ". x", sudo x), so it is run whatever it
+// looks like, and sourced that it came after ". ". folders, when present,
+// are the folders it was started in (pwsh -WorkingDirectory, Start-Process
+// -WorkingDirectory) as written, outermost first: its relative words are
+// found from there. pwsh -Command's words are listed as the commands they
+// hold, not as pwsh's.
 // null when part of what runs is not written in the command or could not be
 // read: an unclosed quote, input from another command's output, eval of a
 // variable, a computed command name, nesting deeper than is followed.
@@ -1647,7 +1833,9 @@ export function commandsRun(command, { shell = defaultShell(), cwd } = {}) {
   const commands = [];
   let unknown = false;
   const add = (_category, label) => { unknown ||= label === UNREAD_LABEL || label === DYNAMIC_LABEL; };
-  const visit = (read, ctx) => { if (!ctx.remote) commands.push({ list: read.list, name: read.name, shell: ctx.shell, launched: read.launched, sourced: read.sourced }); };
+  const visit = (read, ctx) => {
+    if (!ctx.remote) commands.push({ list: read.list, name: read.name, shell: ctx.shell, launched: read.launched, sourced: read.sourced, folders: ctx.folders });
+  };
   const root = cwd || workspaceDirectory();
   classifyInto(command, { shell, cwd: root, workspace: root, visit }, 0, add);
   return unknown ? null : commands;
@@ -1722,6 +1910,12 @@ export function classifyParsedCommands(parsed, { cwd, workspace } = {}) {
   // API-name text rules, one type reference at a time.
   for (const type of parsed.types ?? []) {
     const text = `[${type.name}]${type.member ? `::${type.member}(` : ""}`.toLowerCase();
+    for (const rule of TEXT_RULES) if (ruleMatches(rule, text)) add(rule.category, rule.label, rule.reason);
+  }
+  // Method calls, when the parser lists them (READ_ONLY_PARSE): each call's
+  // text against the same rules ((Get-Process x)?.Kill()).
+  for (const member of parsed.members ?? []) {
+    const text = flatten(String(member?.text ?? ""), "powershell");
     for (const rule of TEXT_RULES) if (ruleMatches(rule, text)) add(rule.category, rule.label, rule.reason);
   }
   return { risky: findings.length > 0, findings };

@@ -1,7 +1,7 @@
 // DPAPI-protected Windows credentials for remote hosts, in the main process.
 //
 // A credential is collected by the UI's secure prompt (never typed into chat,
-// never sent to the model), then handed to a powershell.exe child over stdin
+// never sent to the model), then handed to a PowerShell child over stdin
 // (never on the command line or in the environment). PowerShell builds a
 // PSCredential and Export-Clixml writes it to ~/.edith/credentials/<ref>.xml:
 // the password is a SecureString encrypted with current-user DPAPI, so only

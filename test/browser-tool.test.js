@@ -23,6 +23,8 @@ const { default: browserFeature, browserTool, BROWSER_TOOL_NAME } = await import
 const { availableFeatures, featureList } = await import("../src/features/index.js");
 const { pageDialogScript, parseDialogRequest, dialogResponse, DIALOG_PATH } = await import("../src/browser/page-dialogs.js");
 const { pageAgentCall, pageAgent } = await import("../src/browser/page-agent.js");
+const { pageOutline } = await import("../src/browser/outline.js");
+const { pageMenuTemplate } = await import("../src/browser/page-menu.js");
 const { browserUserAgent, addressToUrl, safeFileName, uniquePath, downloadPathTaken, trimDownloads } = await import("../src/browser/addresses.js");
 const { keyEvents, createPageDriver } = await import("../src/desktop/browser-driver.js");
 const certificates = await import("../src/browser/client-certificates.js");
@@ -68,7 +70,15 @@ test("every operation is checked before the browser sees it", () => {
     [{ operation: "wait_for", tab: "t1", settled: false }, /exactly one condition/],
     [{ operation: "wait_for", tab: "t1", text: "a", timeout_ms: 60_000 }, /timeout_ms must be/],
     [{ operation: "dialog", tab: "t1" }, /missing accept/],
+    [{ operation: "hover", tab: "t1" }, /hover needs either a ref .* or both x and y/],
+    [{ operation: "hover", tab: "t1", ref: "e1", x: 1, y: 1 }, /not both/],
+    [{ operation: "hover", tab: "t1", ref: "e1", text: "x" }, /unknown argument text/],
+    [{ operation: "wait_for", tab: "t1", text: "a", text_gone: "b" }, /exactly one condition/],
+    [{ operation: "wait_for", tab: "t1", text_gone: "" }, /invalid text_gone/],
   ]) assert.throws(() => validateBrowserCall(call), problem, JSON.stringify(call));
+  assert.deepEqual(validateBrowserCall({ operation: "hover", tab: "t1", ref: "e4", snapshot: true, query: "Laptops" }).args, { tab: "t1", ref: "e4", snapshot: true, query: "Laptops" });
+  assert.deepEqual(validateBrowserCall({ operation: "hover", tab: "t1", x: 3, y: 4 }).args, { tab: "t1", x: 3, y: 4 });
+  assert.deepEqual(validateBrowserCall({ operation: "wait_for", tab: "t1", text_gone: "Loading" }).args, { tab: "t1", text_gone: "Loading" });
 });
 
 test("uploads name existing regular files by absolute path, and never echo a path", () => {
@@ -148,7 +158,7 @@ test("a table page holds at least one row, and its CSV quotes what needs quoting
 });
 
 test("looking is read-only; anything that can change a page or the tabs is not", () => {
-  for (const name of ["status", "tabs", "snapshot", "read", "screenshot", "scroll", "wait_for", "downloads", "show"]) assert.equal(browserOperationEffect(name), "read-only", name);
+  for (const name of ["status", "tabs", "snapshot", "read", "screenshot", "scroll", "hover", "wait_for", "downloads", "show"]) assert.equal(browserOperationEffect(name), "read-only", name);
   for (const name of ["open", "navigate", "back", "forward", "reload", "close_tab", "click", "type", "press", "select", "upload", "dialog"]) assert.equal(browserOperationEffect(name), "mutating", name);
   assert.equal(browserOperationEffect("no_such_operation"), "mutating");
   // The tool's effect follows the call's operation, through the shared helpers.
@@ -336,7 +346,7 @@ function outlineOf(build) {
   const saved = Object.fromEntries(Object.keys(page).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   for (const [name, value] of Object.entries(page)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   delete globalThis.__edithPageAgent;
-  try { return pageAgent({ method: "snapshot" }); }
+  try { return pageOutline(pageAgent({ method: "outline" })); }
   finally {
     delete globalThis.__edithPageAgent;
     for (const [name, descriptor] of Object.entries(saved)) { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else delete globalThis[name]; }
@@ -431,6 +441,67 @@ test("the panel's view of tabs, the page area and the layout", () => {
   assert.equal(panel.fitsBesideChat(1100, true), true);
   assert.equal(panel.fitsBesideChat(1400, false), true);
   assert.equal(panel.fitsBesideChat(700, false), false);
+});
+
+test("a page that did not load is named, explained and kept in the address bar", () => {
+  const view = panel.browserViewOf({ tabs: [
+    { id: "t1", title: "Old page", url: "https://shop.example/", failed: { error: "ERR_NAME_NOT_RESOLVED", url: "https://shpo.example/" } },
+    { id: "t2", title: "x", url: "https://a.example/", failed: { url: "https://a.example/" } },
+    { id: "t3", title: "x", url: "https://a.example/", failed: { error: "ERR_FAILED", url: 7 } }] });
+  const [named, malformed, noAddress] = view.tabs;
+  assert.deepEqual(named.failed, { error: "ERR_NAME_NOT_RESOLVED", url: "https://shpo.example/" });
+  assert.equal(malformed.failed, null, "a failure without an error is not one");
+  assert.deepEqual(noAddress.failed, { error: "ERR_FAILED", url: "" });
+  assert.equal(panel.tabLabel(named), "shpo.example", "the tab is named for the address that failed, not the page before");
+  assert.equal(panel.tabLabel(noAddress), "Page not loaded");
+  assert.equal(panel.addressOf(named), "https://shpo.example/");
+  assert.equal(panel.loadFailure(named.failed).title, "This site can't be found");
+  for (const [error, title] of [["ERR_INTERNET_DISCONNECTED", /No connection/], ["ERR_CONNECTION_REFUSED", /didn't connect/], ["ERR_CONNECTION_TIMED_OUT", /too long/],
+    ["ERR_CERT_DATE_INVALID", /isn't secure/], ["ERR_SSL_PROTOCOL_ERROR", /isn't secure/], ["ERR_TOO_MANY_REDIRECTS", /redirecting/], ["ERR_BLOCKED_BY_RESPONSE", /blocked/]]) {
+    assert.match(panel.loadFailure({ error }).title, title, error);
+  }
+  assert.deepEqual(panel.loadFailure({ error: "ERR_WEIRD" }), { title: "This page couldn't be opened", detail: "The browser reported ERR_WEIRD." });
+});
+
+test("find in page counts matches for its own tab; tab keys go round the strip", () => {
+  assert.equal(panel.findStatus({ tab: "t1", active: 2, matches: 5 }, "t1", "order"), "2 of 5");
+  assert.equal(panel.findStatus({ tab: "t1", active: 0, matches: 0 }, "t1", "zzz"), "No matches");
+  assert.equal(panel.findStatus({ tab: "t2", active: 1, matches: 3 }, "t1", "order"), "", "another tab's result is not this one's");
+  assert.equal(panel.findStatus({ tab: "t1", active: 1, matches: 3 }, "t1", ""), "");
+  const view = { tabs: [{ id: "t1" }, { id: "t4" }, { id: "t9" }], activeTabId: "t9" };
+  assert.deepEqual([panel.neighborTab(view, 1), panel.neighborTab(view, -1)], ["t1", "t4"]);
+  assert.equal(panel.neighborTab({ tabs: [{ id: "t1" }], activeTabId: "t1" }, 1), null);
+});
+
+test("the page menu opens and copies only web addresses, edits fields, and searches for a selection", () => {
+  const calls = [];
+  const actions = new Proxy({}, { get: (_target, name) => (...args) => calls.push([name, ...args]) });
+  const labels = (template) => template.map((item) => (item.type === "separator" ? "-" : item.label));
+  const click = (template, label) => template.find((item) => item.label === label).click();
+  const onLink = pageMenuTemplate({ linkURL: "https://shop.example/orders/7", pageURL: "https://shop.example/" }, {}, actions);
+  assert.deepEqual(labels(onLink), ["Open link in new tab", "Copy link address"]);
+  click(onLink, "Open link in new tab");
+  click(onLink, "Copy link address");
+  assert.deepEqual(calls.splice(0), [["openInNewTab", "https://shop.example/orders/7"], ["copyText", "https://shop.example/orders/7"]]);
+  // A link that is not a web page opens nothing: the page itself gets the menu.
+  for (const linkURL of ["javascript:alert(1)", "mailto:a@b.example", "file:///C:/x"]) {
+    assert.deepEqual(labels(pageMenuTemplate({ linkURL, pageURL: "https://shop.example/" }, { canGoBack: true }, actions)), ["Back", "Forward", "Reload", "-", "Copy page address"], linkURL);
+  }
+  const page = pageMenuTemplate({ pageURL: "about:blank" }, { canGoBack: true, canGoForward: false }, actions);
+  assert.deepEqual(page.map((item) => [item.label, item.enabled]), [["Back", true], ["Forward", false], ["Reload", undefined]]);
+  const image = pageMenuTemplate({ mediaType: "image", srcURL: "https://cdn.example/a.png", x: 4, y: 9 }, {}, actions);
+  assert.deepEqual(labels(image), ["Open image in new tab", "Copy image", "Copy image address"]);
+  click(image, "Copy image");
+  assert.deepEqual(calls.splice(0), [["copyImage", 4, 9]]);
+  const field = pageMenuTemplate({ isEditable: true, misspelledWord: "teh", dictionarySuggestions: ["the", "tea"], editFlags: { canPaste: false } }, {}, actions);
+  assert.deepEqual(labels(field), ["the", "tea", "-", "Cut", "Copy", "Paste", "Select all"]);
+  assert.equal(field.find((item) => item.label === "Paste").enabled, false);
+  click(field, "the");
+  assert.deepEqual(calls.splice(0), [["replaceMisspelling", "the"]]);
+  const selected = pageMenuTemplate({ selectionText: "  Order 1042 is\n open and waiting for payment  " }, {}, actions);
+  assert.deepEqual(labels(selected), ["Copy", 'Search the web for "Order 1042 is open and wait…"']);
+  click(selected, labels(selected)[1]);
+  assert.deepEqual(calls.splice(0), [["search", "Order 1042 is\n open and waiting for payment"]]);
 });
 
 // A certificate (no key) for sign-in and smart card logon, valid until 2126.

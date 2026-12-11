@@ -10,7 +10,7 @@ import { recordDiagnostic } from '../diagnostics.js';
 import { LAUNCHED_AT_ENV } from './launch-timings.js';
 import { isEntryPoint } from '../entry-point.js';
 import { downloadRelease } from '../update/updater.js';
-import { windowsPowerShell, windowsSystemTool } from '../windows-system.js';
+import { POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, powerShellHost, windowsSystemTool } from '../windows-system.js';
 import { asNodeEnvironment } from '../launcher-executable.js';
 import { updateDownloads } from './updates.js';
 
@@ -157,8 +157,11 @@ export function unpackElectronArchive(archive, destination, { run = spawnSync, e
     mkdirSync(destination, { recursive: true });
   }
   const command = "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:EDITH_ZIP -DestinationPath $env:EDITH_DEST -Force";
-  const result = run(windowsPowerShell(env), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
-    { ...options, env: { ...env, EDITH_ZIP: archive, EDITH_DEST: destination } });
+  // PowerShell 7 when installed (src/windows-system.js): Windows PowerShell
+  // 5.1 may be blocked by policy.
+  const host = powerShellHost(env, exists);
+  const result = run(host.path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
+    { ...options, env: powerShellChildEnv(host, { ...env, EDITH_ZIP: archive, EDITH_DEST: destination }) });
   if (result.error || result.status !== 0) {
     throw new Error(`Could not unpack the desktop runtime (${tarFailure}; Expand-Archive: ${failureText(result)}).`);
   }
@@ -462,8 +465,10 @@ function blockCode(found) {
 // cmdlets and property reads, so it also works where policy puts PowerShell
 // in Constrained Language Mode. Returns { started, code, message, signature },
 // or null if the probe itself could not run.
-export function probeWindowsLaunch(executable, run = spawnSync) {
+export function probeWindowsLaunch(executable, run = spawnSync, host = powerShellHost()) {
   const script = [
+    // Windows' message may be in the user's language: read as UTF-8 below.
+    POWERSHELL_UTF8_OUTPUT,
     "$ErrorActionPreference = 'Stop'",
     "$signature = try { [string](Get-AuthenticodeSignature -LiteralPath $env:EDITH_PROBE_EXE).Status } catch { '' }",
     '$result = $null',
@@ -489,8 +494,8 @@ export function probeWindowsLaunch(executable, run = spawnSync) {
     '}',
     'Write-Output ($result | ConvertTo-Json -Compress)',
   ].join('\n');
-  const result = run(windowsPowerShell(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-    { encoding: 'utf8', windowsHide: true, timeout: 30_000, env: { ...process.env, EDITH_PROBE_EXE: executable } });
+  const result = run(host.path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+    { encoding: 'utf8', windowsHide: true, timeout: 30_000, env: powerShellChildEnv(host, { ...process.env, EDITH_PROBE_EXE: executable }) });
   try { return JSON.parse(result.stdout); } catch { return null; }
 }
 

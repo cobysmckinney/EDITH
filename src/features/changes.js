@@ -13,6 +13,11 @@ import { STATUSES, changeLog } from "../change-records.js";
 import { TARGET_TYPES } from "../change-targets.js";
 import { commonTarget } from "../tool-presentation.js";
 import { toolDefinition } from "./tool-definition.js";
+import { powerShellHost } from "../windows-system.js";
+
+// The PowerShell this machine runs change scripts in (PowerShell 7 when it is
+// installed); a remote host runs them in its endpoint's edition.
+const LOCAL_EDITION = powerShellHost().edition === "core" ? "PowerShell 7" : "Windows PowerShell 5.1";
 
 // Approval-time checks: the risk of the model-written PowerShell that
 // snapshot, preview and verify run, running as Administrator through the
@@ -49,7 +54,7 @@ const definitions = [
       title: { type: "string", description: "Short title, e.g. \"STIG V-93147: disable SMBv1\"." },
       reason: { type: "string", description: "Why the change is made (ticket, STIG rule, user request)." },
       targets: { type: "array", items: TARGET, minItems: 1, maxItems: 25, description: "Everything the apply_script changes; each is snapshotted before and after." },
-      apply_script: { type: "string", description: "Windows PowerShell 5.1 script that makes the change." },
+      apply_script: { type: "string", description: `PowerShell script that makes the change. It runs in ${LOCAL_EDITION} on this machine, and on a remote host in its endpoint's edition (PowerShell 7 or Windows PowerShell 5.1), so write syntax valid in both.` },
       verify_script: { type: "string", description: "PowerShell that exits 0 when the desired state holds and non-zero otherwise." },
       rollback_script: { type: "string", description: "Optional PowerShell that undoes the change; omit to restore from snapshots." },
       host: { type: "string", description: "\"localhost\" (default) or one WinRM (Windows) inventory host name: every snapshot, script and rollback then runs there and snapshots are copied back. Read-only hosts refuse apply/rollback." },
@@ -60,7 +65,7 @@ const definitions = [
     "Capture the current state of every target of a change (registry export + values, service config + security descriptor, file copy + hash + ACL, task XML, firewall rule + filters, secedit/auditpol export, feature state, custom output). Writes only under ~/.edith/changes. Optional: change_apply takes the \"before\" snapshot itself when there is none, and the \"after\" one. Use it to look at the current state first.",
     { id: ID, phase: { type: "string", enum: ["before", "after"] } }, ["id", "phase"], showsScripts("change_snapshot")),
   tool("change_preview",
-    "Dry-run a change's apply_script with $WhatIfPreference = $true and report what it would do. Refuses (executes nothing) when the script contains native commands (reg.exe, sc.exe, auditpol...), .NET method calls, redirections or cmdlets without -WhatIf, and lists them for review. Only worth calling when change_plan reported previewable: true.",
+    "Dry-run a change's apply_script with $WhatIfPreference = $true and report what it would do. Refuses (executes nothing) when the script contains native commands (reg.exe, sc.exe, auditpol...), .NET method calls, redirections, cmdlets without -WhatIf or, under PowerShell 7, commands of modules it loads through the Windows PowerShell compatibility layer (ServerManager, WebAdministration...) not given -WhatIf themselves, and lists them for review. Only worth calling when change_plan reported previewable: true.",
     { id: ID }, ["id"], showsScripts("change_preview")),
   tool("change_apply",
     "Apply a planned change: always asks the user for approval (showing the record, the scripts, the preview result or why none exists, the current state when a snapshot was taken, and the risk), takes the before snapshot if missing, runs apply_script, then verify_script and an after snapshot, and records the diff. Status becomes applied, verify_failed or failed.",

@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { DECLINED, elevatedCommand, elevatedSteps, lastLine, powerShellLiteral, requestScript, runElevated, windowsArgument } from "../src/update/elevate.js";
+import { DECLINED, elevatedCommand, elevatedSteps, elevationHost, lastLine, powerShellLiteral, requestScript, runElevated, windowsArgument } from "../src/update/elevate.js";
 import { parseUpdateArguments, runUpdate, UP_TO_DATE } from "../src/update/update-cli.js";
 
 test("PowerShell strings and Windows arguments are quoted so a path cannot end them", () => {
@@ -40,8 +40,8 @@ test("the administrator runs only a copy under Program Files that has the SHA-25
 // A stand-in for powershell.exe: answers as the elevated steps would.
 function fakePowerShell(answer) {
   const calls = [];
-  const run = (program, args) => {
-    calls.push({ program, args });
+  const run = (program, args, options) => {
+    calls.push({ program, args, env: options?.env });
     // The elevated command is a quoted string in this script: its quotes are doubled.
     const script = Buffer.from(args.at(-1), "base64").toString("utf16le").replaceAll("''", "'");
     const steps = /Copy-Item -LiteralPath '([^']+)'/.exec(script)[1];
@@ -56,11 +56,38 @@ function fakePowerShell(answer) {
   return { run, calls };
 }
 
+const systemEnv = { SystemRoot: "C:\\Windows", ProgramW6432: "C:\\Program Files", ProgramFiles: "C:\\Program Files" };
+const PWSH = "C:\\Program Files\\PowerShell\\7\\pwsh.exe";
+const DESKTOP = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+
+test("runElevated (Windows): falls back to Windows PowerShell only without PowerShell 7, and says when there is neither", { skip: process.platform === "win32" && "writes the result itself only in the stand-in" }, async () => {
+  const fallback = fakePowerShell(() => DECLINED);
+  await runElevated({ program: "p.exe", platform: "win32", run: fallback.run, systemEnv, exists: (path) => path === DESKTOP });
+  assert.equal(fallback.calls[0].program, DESKTOP);
+  // Windows PowerShell 5.1 would load PowerShell 7's copies of its modules.
+  const inherited = process.env.PSModulePath;
+  process.env.PSModulePath = "C:\\Users\\me\\Documents\\PowerShell\\Modules;C:\\Program Files\\PowerShell\\7\\Modules;C:\\Windows\\system32\\WindowsPowerShell\\v1.0\\Modules";
+  try {
+    const scrubbed = fakePowerShell(() => DECLINED);
+    await runElevated({ program: "p.exe", platform: "win32", run: scrubbed.run, systemEnv, exists: (path) => path === DESKTOP });
+    assert.equal(scrubbed.calls[0].env.PSModulePath, "C:\\Windows\\system32\\WindowsPowerShell\\v1.0\\Modules");
+    const core = fakePowerShell(() => DECLINED);
+    await runElevated({ program: "p.exe", platform: "win32", run: core.run, systemEnv, exists: () => true });
+    assert.equal(core.calls[0].env.PSModulePath, process.env.PSModulePath, "pwsh is given its own folders as they are");
+  } finally { if (inherited === undefined) delete process.env.PSModulePath; else process.env.PSModulePath = inherited; }
+  const none = fakePowerShell(() => 0);
+  await assert.rejects(runElevated({ program: "p.exe", platform: "win32", run: none.run, systemEnv, exists: () => false }), /No PowerShell to run as an administrator.*winget install Microsoft\.PowerShell/);
+  assert.equal(none.calls.length, 0);
+  // A pwsh the user's own folders hold is never the one elevated.
+  const onPath = { ...systemEnv, PATH: "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps" };
+  assert.equal(elevationHost(onPath, (path) => path === DESKTOP || path.startsWith("C:\\Users")).path, DESKTOP);
+});
+
 test("runElevated says when nobody approved, and returns what the program said", { skip: process.platform === "win32" && "writes the result itself only in the stand-in" }, async () => {
   const declined = fakePowerShell(() => DECLINED);
-  assert.deepEqual(await runElevated({ program: "p.exe", platform: "win32", run: declined.run, systemEnv: { SystemRoot: "C:\\Windows" } }),
+  assert.deepEqual(await runElevated({ program: "p.exe", platform: "win32", run: declined.run, systemEnv, exists: (path) => path === PWSH }),
     { approved: false, exitCode: null, output: "", errors: "" });
-  assert.equal(declined.calls[0].program, "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+  assert.equal(declined.calls[0].program, PWSH, "PowerShell 7 from Program Files when it is installed");
   assert.deepEqual(declined.calls[0].args.slice(0, 5), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"]);
   const { writeFileSync } = await import("node:fs");
   const ran = fakePowerShell((steps) => {
@@ -69,7 +96,7 @@ test("runElevated says when nobody approved, and returns what the program said",
     writeFileSync(/Set-Content -LiteralPath '([^']+)'/.exec(steps)[1], "1\r\n");
     return 0;
   });
-  const result = await runElevated({ program: "p.exe", args: ["a"], platform: "win32", run: ran.run, systemEnv: { SystemRoot: "C:\\Windows" } });
+  const result = await runElevated({ program: "p.exe", args: ["a"], platform: "win32", run: ran.run, systemEnv, exists: () => true });
   assert.equal(result.approved, true);
   assert.equal(result.exitCode, 1);
   assert.equal(lastLine(result.errors, result.output), "The release is not signed");

@@ -73,6 +73,27 @@ test("query arguments are validated", () => {
   assert.ok(Date.now() - Date.parse(query.start) < 2 * 3_600_000 + 60_000);
 });
 
+test("the event query sends its time window as epoch milliseconds, never as date text", async () => {
+  const query = events.normalizeQuery({ log: "System", start: "2026-11-24T10:00:00Z", end: "2026-11-24T12:30:00.250Z" });
+  const params = events.eventQueryParams(query);
+  assert.equal(params.start_ms, Date.UTC(2026, 10, 24, 10));
+  assert.equal(params.end_ms, Date.UTC(2026, 10, 24, 12, 30, 0, 250));
+  assert.equal(params.start, undefined);
+  assert.equal(params.end, undefined);
+  assert.equal(events.eventQueryParams(events.normalizeQuery({ log: "System", since_hours: 1 })).end_ms, null);
+  // The script reads them as numbers, the same on every PowerShell edition.
+  let script = "";
+  await events.fetchEvents(query, { run: async (loader) => {
+    const path = Buffer.from(/FromBase64String\('([^']+)'\)/.exec(loader)[1], "base64").toString("utf8");
+    script = readFileSync(path, "utf8");
+    return { error: "stopped by the test" };
+  } });
+  assert.match(script, /StartTime = \[DateTimeOffset\]::FromUnixTimeMilliseconds\(\[long\]\$params\.start_ms\)\.LocalDateTime/);
+  assert.match(script, /EndTime = \[DateTimeOffset\]::FromUnixTimeMilliseconds\(\[long\]\$params\.end_ms\)\.LocalDateTime/);
+  assert.doesNotMatch(script, /\[datetime\]::Parse\(\$params/);
+  assert.match(script, /\$params = ConvertFrom-EdithJson \(/);
+});
+
 test("known fixes come from memories scoped to the event's provider/id", () => {
   const scope = events.eventMemoryScope("Service Control Manager", 7000);
   assert.equal(scope, "event-service-control-manager-7000");

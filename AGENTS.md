@@ -75,7 +75,17 @@ the release file names. Everything people read says Wingman.
   models/<id>/. The window gets the microphone only while the model is
   installed, only for audio; audio and transcripts never leave the machine
   or reach diagnostics.
-- `run_shell` uses Windows PowerShell on Windows and bash on Linux/macOS.
+- `run_shell` uses PowerShell 7 (pwsh.exe) on Windows when it is installed,
+  otherwise Windows PowerShell 5.1, and bash on Linux/macOS. Some machines
+  block 5.1 by policy: where PowerShell 7 is installed, no code path may start
+  powershell.exe. Start PowerShell only through powerShellHost
+  (src/windows-system.js), by its full path, never by bare name, and only
+  from folders only an administrator can change (Program Files\PowerShell\7,
+  System32); never a pwsh from PATH, the Microsoft Store alias or the user's
+  own folders. A Windows PowerShell 5.1 child gets PSModulePath without
+  PowerShell 7's module folders (powerShellChildEnv). Wingman's .ps1
+  installers run in both 5.1 and 7 (test/site.test.js checks for 7-only
+  syntax); Wingman never installs PowerShell 7.
 - Electron is the desktop UI runtime. `npm start desktop` opens the app;
   `npm start` opens the terminal interface. Both share the same agent and tools.
 - The React renderer is built with Vite into `src/desktop/dist` (fixed file

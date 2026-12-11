@@ -13,6 +13,14 @@ export const HOST_FACTS_DIR = join(CONFIG_DIR, "hosts");
 export const TRANSPORTS = ["winrm", "ssh"];
 export const HOST_OS = ["windows", "linux"];
 export const AUTH_MODES = ["default", "credential", "key"];
+// The PowerShell a host runs. WinRM: the remoting endpoint (session
+// configuration); "auto" tries PowerShell 7's "PowerShell.7" and falls back
+// to Windows PowerShell 5.1's "Microsoft.PowerShell" when the host has no
+// such endpoint. SSH to Windows: the program the command runs in; "auto"
+// tries pwsh and falls back to powershell when pwsh is not installed. Only a
+// choice other than "auto" is stored.
+export const WINRM_ENDPOINTS = ["auto", "PowerShell.7", "Microsoft.PowerShell"];
+export const SSH_SHELLS = ["auto", "pwsh", "powershell"];
 const MAX_HOSTS = 500;
 export const STALE_FACT_DAYS = 7;
 export const MAX_ENVIRONMENT_INDEX_CHARS = 4_000;
@@ -30,13 +38,22 @@ const TAG_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const DNS_PATTERN = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*\.?$/;
 const IPV6_PATTERN = /^[0-9A-Fa-f:]{2,39}$/;
 const SSH_USER_PATTERN = /^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$/;
-const FIELDS = new Set(["name", "address", "transport", "os", "port", "use_ssl", "auth", "credential_ref", "user", "tags", "read_only", "production", "notes"]);
+const FIELDS = new Set(["name", "address", "transport", "os", "port", "use_ssl", "auth", "credential_ref", "user", "tags", "read_only", "production", "notes", "endpoint", "shell"]);
 
 export function isValidAddress(value) {
   return typeof value === "string" && (DNS_PATTERN.test(value) || (value.includes(":") && IPV6_PATTERN.test(value)));
 }
 
 function fail(message) { throw new Error(message); }
+
+// One of `choices` (matched without regard to case, stored as listed), or
+// "auto" when the field is not given.
+function choice(value, choices, field) {
+  if (value === undefined || value === null || value === "") return "auto";
+  const found = typeof value === "string" ? choices.find((entry) => entry.toLowerCase() === value.trim().toLowerCase()) : undefined;
+  if (!found) fail(`${field} must be one of ${choices.join(", ")}.`);
+  return found;
+}
 
 // Validates and normalizes one host record. Throws with a model-facing message.
 export function normalizeHost(input = {}) {
@@ -87,9 +104,14 @@ export function normalizeHost(input = {}) {
   }
   const notes = input.notes === undefined || input.notes === null ? "" : input.notes;
   if (typeof notes !== "string" || notes.length > MAX_NOTES_CHARS) fail(`notes must be text up to ${MAX_NOTES_CHARS} characters.`);
+  const endpoint = choice(input.endpoint, WINRM_ENDPOINTS, "endpoint");
+  if (endpoint !== "auto" && transport !== "winrm") fail("endpoint applies to WinRM hosts only.");
+  const shell = choice(input.shell, SSH_SHELLS, "shell");
+  if (shell !== "auto" && !(transport === "ssh" && os === "windows")) fail("shell applies to SSH hosts running Windows only.");
   return {
     name, address, transport, os, ...(port ? { port } : {}), ...(transport === "winrm" ? { use_ssl: useSsl } : {}), auth,
     ...(credentialRef ? { credential_ref: credentialRef } : {}), ...(user ? { user } : {}),
+    ...(endpoint !== "auto" ? { endpoint } : {}), ...(shell !== "auto" ? { shell } : {}),
     tags: [...new Set(tags.map((tag) => tag.trim().toLowerCase()))],
     read_only: input.read_only === true, production: input.production === true, notes: notes.trim(),
   };
@@ -176,8 +198,10 @@ export function applyHostChanges(host, changes = {}) {
   for (const [key, value] of Object.entries(changes)) if (value === null) delete merged[key];
   // Switching transport resets fields that only applied to the old one.
   if (changes.transport && changes.transport !== host.transport) {
-    for (const key of ["auth", "use_ssl", "credential_ref", "user", "os"]) if (!(key in changes)) delete merged[key];
+    for (const key of ["auth", "use_ssl", "credential_ref", "user", "os", "endpoint", "shell"]) if (!(key in changes)) delete merged[key];
   }
+  // A shell choice belongs to SSH hosts running Windows.
+  if (changes.os && changes.os !== host.os && !("shell" in changes)) delete merged.shell;
   return normalizeHost(merged);
 }
 

@@ -11,7 +11,8 @@
 //
 // Deleted scripts move to ~/.edith/scripts/.archive/<name>-<stamp>/.
 // Scripts are parsed with PowerShell's own parser (src/script-check.js) when
-// saved: syntax errors are refused, parameters come from the param() block,
+// saved, for the PowerShell they are meant for (libraryTarget: what their
+// #Requires demands, else the one this computer runs them in): syntax errors are refused, parameters come from the param() block,
 // and missing comment-based help is generated and inserted at the top without
 // changing any statement (checked by parsing both texts and comparing their
 // commands). Running is the feature module's job (src/features/scripts.js);
@@ -24,7 +25,9 @@ import { basename, dirname, extname, join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { SCRIPTS_DIR } from "./constants.js";
-import { checkScript, parsePowerShell, formatParseErrors, MAX_SCRIPT_CHARS, MAX_SCRIPT_FILE_BYTES } from "./script-check.js";
+import {
+  parsePowerShell, formatParseErrors, scriptReport, scriptHost, requiredTarget, SCRIPT_REPORT_PARSE, MAX_SCRIPT_CHARS, MAX_SCRIPT_FILE_BYTES,
+} from "./script-check.js";
 import { fileStamp } from "./output-files.js";
 import { decodeText, isLosslessText } from "./binary.js";
 import { classifyCommand, classifyParsedCommands, mergeFindings } from "./command-safety.js";
@@ -32,6 +35,7 @@ import { workspaceDirectory } from "./workspace.js";
 import { describeProtection, resolveAbsPath } from "./paths.js";
 import { runShellTool } from "./shell.js";
 import { psQuote } from "./powershell-quote.js";
+import { PS_JSON_READER } from "./powershell-json.js";
 import { psReplyStatement, readReply } from "./powershell-reply.js";
 import { replaceStoreFile } from "./store-file.js";
 
@@ -213,6 +217,68 @@ function logicSignature(parsed) {
 }
 
 // ---------------------------------------------------------------------------
+// The PowerShell a script is for
+
+// The version a saved script is checked for: the one its #Requires demands
+// (-PSEdition Desktop: "5.1"; -PSEdition Core or -Version 6+: "7"), else the
+// one saved scripts run in on this computer.
+export function libraryTarget(requires = {}, host = scriptHost()) {
+  return requiredTarget(requires) ?? host.target;
+}
+
+// check_script's report of a script for the library, for libraryTarget.
+export async function checkLibraryScript(text, { signal } = {}) {
+  const parsed = await parsePowerShell(text, { ...SCRIPT_REPORT_PARSE, signal });
+  return scriptReport(parsed, { text, target: parsed.available ? libraryTarget(parsed.requires) : scriptHost().target });
+}
+
+// A script's #Requires -PSEdition and -Version, read from its text (for a
+// script changed since it was saved; a saved one has the parser's in
+// meta.requires). Parameter names may be shortened, as PowerShell allows.
+export function scriptRequirements(text) {
+  const editions = [];
+  let version = null;
+  for (const line of String(text ?? "").matchAll(/^[ \t]*#requires\b(.*)$/gim)) {
+    for (const [, name, value] of line[1].matchAll(/-([A-Za-z]+)(?:[ \t]+|:)['"]?([\w.]+)/g)) {
+      const key = name.toLowerCase();
+      if ("version".startsWith(key)) version ??= value;
+      else if (key.length >= 3 && "psedition".startsWith(key)) editions.push(value);
+    }
+  }
+  return { editions, version };
+}
+
+function describeRequires(requires = {}) {
+  const editions = (requires.editions ?? []).map((edition) => `#Requires -PSEdition ${edition}`);
+  const version = Number.parseInt(String(requires.version ?? ""), 10) >= 6 ? [`#Requires -Version ${requires.version}`] : [];
+  return [...editions, ...version].join(", ");
+}
+
+// Why a script cannot run on this computer, or null when it can. A script
+// that requires Windows PowerShell 5.1 is refused where PowerShell 7 is
+// installed: Wingman never starts powershell.exe there (it is blocked by
+// policy on some machines), so it would only fail when it ran.
+export function hostRequirementProblem(requires = {}, host = scriptHost()) {
+  const needed = requiredTarget(requires);
+  if (!needed || needed === host.target) return null;
+  const because = describeRequires(requires);
+  if (needed === "5.1") {
+    return `it requires Windows PowerShell 5.1 (${because}), but saved scripts run in ${host.label} on this computer, and Wingman does not `
+      + "start Windows PowerShell 5.1 where PowerShell 7 is installed. If the script works in PowerShell 7, remove that #Requires line and "
+      + "save it again (check_script with target_version \"7\" lists what to change); it can still run on a WinRM host with host.";
+  }
+  return `it requires PowerShell 7 (${because}), but PowerShell 7 is not installed on this computer, so saved scripts run in ${host.label}. `
+    + "Install PowerShell 7 (for example winget install Microsoft.PowerShell) and restart Wingman, or make the script work in Windows PowerShell 5.1.";
+}
+
+// The requirements of a saved script as it is now: meta.requires (from the
+// parser) while its text is the saved one, else read from the text.
+function currentRequirements(saved) {
+  if (saved.modified) return scriptRequirements(saved.text);
+  return { editions: saved.meta.requires?.editions ?? [], version: saved.meta.requires?.ps_version ?? null };
+}
+
+// ---------------------------------------------------------------------------
 // Save
 
 async function parseForLibrary(text, signal) {
@@ -306,7 +372,7 @@ export function scriptNameFromFile(path) {
 // needs), the synopsis of its own help and a name for it.
 export async function inspectScriptFile(path, { signal } = {}) {
   const file = readScriptFile(path);
-  const report = await checkScript({ text: file.text, target_version: "5.1" }, { signal });
+  const report = await checkLibraryScript(file.text, { signal });
   if (!report.available) throw new Error(`The script could not be checked (${report.reason}). Scripts are only saved after PowerShell's parser accepts them.`);
   const parsed = report.errors.length ? null : await parsePowerShell(file.text, { scriptInfo: true, timeoutMs: PARSE_TIMEOUT_MS, signal });
   return {
@@ -357,7 +423,7 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
   if (existing && args.overwrite !== true) {
     return { error: `A script named ${existing.name} already exists (version ${existing.version}). Pass overwrite: true to save this as version ${existing.version + 1}, or choose another name.`, exists: true, not_saved: true };
   }
-  const report = await checkScript({ text, target_version: "5.1" }, { signal });
+  const report = await checkLibraryScript(text, { signal });
   if (!report.available) throw new Error(`Not saved: the script could not be checked (${report.reason}). Scripts are only saved after PowerShell's parser accepts them.`);
   if (report.errors.length) {
     return {
@@ -379,12 +445,14 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
   const at = now.toISOString();
   if (!sameText) writeScriptText(join(files.versions, `${version}.ps1`), helped.text);
   if (!unchanged) writeScriptText(files.script, helped.text);
+  const requires = { editions: helped.parsed.requires.editions, version: helped.parsed.requires.version ?? null };
+  const hostProblem = hostRequirementProblem(requires);
   const meta = {
     name, description, tags,
     parameters: parameterView(helped.parsed),
     requires: {
       modules: report.modules, admin: report.admin, ps_version: helped.parsed.requires.version ?? null,
-      editions: helped.parsed.requires.editions, target: "5.1",
+      editions: helped.parsed.requires.editions, target: report.target_version,
     },
     risks: riskSummary(report.risks),
     compatibility: report.compatibility.slice(0, 20),
@@ -405,6 +473,7 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
     action: "script_saved", name, version, unchanged, ...(restored ? { restored: true } : {}), path: files.script,
     ...(file ? { imported_from: file.path, source: { bytes: file.bytes, lines: file.lines, encoding: file.encoding } } : {}),
     help_generated: helped.generated, ...(helped.note ? { note: helped.note } : {}),
+    ...(hostProblem ? { host_note: `script_run will not run it on this computer: ${hostProblem}` } : {}),
     parameters: meta.parameters, risks: meta.risks, admin: report.admin, compatibility: meta.compatibility,
     summary: `${unchanged ? `Unchanged; ${name} stays at version ${version}`
       : restored ? `Restored ${name} version ${version}: script.ps1 had been changed outside Wingman and holds the saved text again`
@@ -673,7 +742,9 @@ export function buildRunCommand(scriptPath, paramsPath) {
     "& {",
     `  $edithParamsJson = [IO.File]::ReadAllText(${psQuote(paramsPath)}, [Text.Encoding]::UTF8)`,
     "  $edithParams = @{}",
-    "  foreach ($edithProperty in @((ConvertFrom-Json -InputObject $edithParamsJson).PSObject.Properties)) { $edithParams[$edithProperty.Name] = $edithProperty.Value }",
+    // PowerShell 7 reads date-like strings as [datetime]; the shared reader keeps them text.
+    PS_JSON_READER.trim(),
+    "  foreach ($edithProperty in @((ConvertFrom-EdithJson $edithParamsJson).PSObject.Properties)) { $edithParams[$edithProperty.Name] = $edithProperty.Value }",
     `  & ${psQuote(scriptPath)} @edithParams`,
     "}",
   ].join("\n");
@@ -691,8 +762,13 @@ export function writeParamsFile(values) {
 
 // Validates a script_run request: the script exists, its file is readable and
 // the parameters bind. Returns what both approval and the run need.
+// A local run of a script that needs the other PowerShell is refused here.
 export function prepareScriptRun(args = {}) {
   const saved = loadSavedScript(args.name);
+  if (args.host === undefined) {
+    const problem = hostRequirementProblem(currentRequirements(saved));
+    if (problem) throw new Error(`${saved.name} cannot run on this computer: ${problem}`);
+  }
   return { ...saved, values: bindScriptParameters(saved.meta.parameters ?? [], args.parameters) };
 }
 
@@ -769,6 +845,19 @@ export async function detectTestFrameworks({ signal, runShell = runShellTool } =
 
 const majorVersion = (version) => Number.parseInt(String(version ?? ""), 10) || null;
 
+// The installed Pester when it can run where saved scripts run, else null.
+// PowerShell 7 needs Pester 4 or later: 3.4, the copy built into Windows for
+// Windows PowerShell 5.1 (which PowerShell 7 also lists), does not run there.
+export function usablePester(version, host = scriptHost()) {
+  if (!version) return null;
+  return host.edition === "core" && (majorVersion(version) ?? 0) < 4 ? null : version;
+}
+
+function unusablePesterNote(version, host = scriptHost()) {
+  return `Pester ${version} (the copy built into Windows for Windows PowerShell 5.1) does not run in ${host.label}, where saved scripts `
+    + "run here. Install Pester 5 for PowerShell 7 (Install-Module Pester -Scope CurrentUser) to run tests; nothing was installed.";
+}
+
 // Runs the tests file with the given Pester version. Pester 3 and 4 take
 // -Script; 5 takes -Path and reports failures differently.
 export function buildPesterCommand(testsPath, pesterVersion) {
@@ -798,7 +887,8 @@ export async function testScript(args = {}, { signal, frameworks, runShell = run
   const files = scriptFiles(name);
   const text = readText(files.script);
   const found = frameworks ?? await detectTestFrameworks({ signal, runShell });
-  const check = await checkScript({ text, target_version: "5.1" }, { signal });
+  const pester = usablePester(found.pester);
+  const check = await checkLibraryScript(text, { signal });
   const parse = check.available
     ? { ok: check.errors.length === 0, errors: check.errors.slice(0, 10), compatibility: check.compatibility.slice(0, 10) }
     : { ok: null, reason: check.reason };
@@ -807,17 +897,17 @@ export async function testScript(args = {}, { signal, frameworks, runShell = run
     result.analyzer = { findings: (check.analyzer.diagnostics ?? []).slice(0, 50), ...(check.analyzer.error ? { error: check.analyzer.error } : {}) };
   }
   const hasTests = existsSync(files.tests);
-  if (found.pester && hasTests) {
+  if (pester && hasTests) {
     const testsCheck = await parsePowerShell(readText(files.tests), { timeoutMs: PARSE_TIMEOUT_MS, signal });
     if (testsCheck.available && !testsCheck.ok) {
-      result.pester = { version: found.pester, error: `The tests file has syntax errors (${formatParseErrors(testsCheck.errors).join("; ")}); fix it or regenerate it with script_generate_tests overwrite: true.` };
+      result.pester = { version: pester, error: `The tests file has syntax errors (${formatParseErrors(testsCheck.errors).join("; ")}); fix it or regenerate it with script_generate_tests overwrite: true.` };
     } else {
-      const run = await runShell({ command: buildPesterCommand(files.tests, found.pester), timeout_ms: 300_000 }, { signal });
+      const run = await runShell({ command: buildPesterCommand(files.tests, pester), timeout_ms: 300_000 }, { signal });
       const summary = replyValue(run.stdout);
       result.pester = summary
-        ? { version: found.pester, syntax: majorVersion(found.pester) >= 5 ? "5" : majorVersion(found.pester) === 4 ? "4" : "3", ...summary,
+        ? { version: pester, syntax: majorVersion(pester) >= 5 ? "5" : majorVersion(pester) === 4 ? "4" : "3", ...summary,
           failures: Array.isArray(summary.failures) ? summary.failures : summary.failures ? [summary.failures] : [] }
-        : { version: found.pester, error: (run.error || run.stderr || "Invoke-Pester did not report a result.").slice(0, 2_000),
+        : { version: pester, error: (run.error || run.stderr || "Invoke-Pester did not report a result.").slice(0, 2_000),
           ...(run.full_output_path ? { full_output_path: run.full_output_path } : {}) };
     }
     result.method = "pester";
@@ -829,9 +919,12 @@ export async function testScript(args = {}, { signal, frameworks, runShell = run
   } else {
     result.method = "parse-only";
     result.ok = parse.ok;
-    result.note = "No test framework installed (neither Pester nor PSScriptAnalyzer); only a parse check ran. Nothing was installed.";
+    result.note = found.pester && !pester
+      ? `No usable test framework: ${unusablePesterNote(found.pester)} Only a parse check ran.`
+      : "No test framework installed (neither Pester nor PSScriptAnalyzer); only a parse check ran. Nothing was installed.";
   }
-  if (found.pester && !hasTests) result.tests_note = `Pester ${found.pester} is installed but ${name} has no tests yet; create starter tests with script_generate_tests.`;
+  if (found.pester && !pester) result.pester_note = unusablePesterNote(found.pester);
+  if (pester && !hasTests) result.tests_note = `Pester ${pester} is installed but ${name} has no tests yet; create starter tests with script_generate_tests.`;
   result.summary = testSummary(result);
   return result;
 }
@@ -899,7 +992,8 @@ export async function generateTests(args = {}, { signal, frameworks, runShell = 
     return { error: `${meta.name} already has a tests file (${files.tests}). Pass overwrite: true to replace it.`, exists: true, not_saved: true };
   }
   const found = frameworks ?? await detectTestFrameworks({ signal, runShell });
-  const pesterMajor = majorVersion(found.pester) ?? 5;
+  const pester = usablePester(found.pester);
+  const pesterMajor = majorVersion(pester) ?? 5;
   const text = buildStarterTests({ name: meta.name, parameters: meta.parameters ?? [], pesterMajor });
   const parsed = await parsePowerShell(text, { timeoutMs: PARSE_TIMEOUT_MS, signal });
   if (!parsed.available) throw new Error(`Tests were not written: they could not be parse-checked (${parsed.reason}).`);
@@ -908,7 +1002,9 @@ export async function generateTests(args = {}, { signal, frameworks, runShell = 
   return {
     action: "tests_written", name: meta.name, path: files.tests, pester_syntax: pesterMajor >= 5 ? "5" : pesterMajor === 4 ? "4" : "3",
     pester_installed: found.pester,
-    note: found.pester ? `Run them with script_test.` : "Pester is not installed, so script_test cannot run these yet; the file uses Pester 5 syntax.",
+    note: pester ? `Run them with script_test.`
+      : found.pester ? `${unusablePesterNote(found.pester)} The file uses Pester 5 syntax.`
+      : "Pester is not installed, so script_test cannot run these yet; the file uses Pester 5 syntax.",
   };
 }
 

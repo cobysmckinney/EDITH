@@ -833,14 +833,15 @@ test("the panel never shows another conversation's artifact under a reused id (#
   const id = "chat-000000000001";
   const listed = (chat, fields) => applyChatEvent(chat, { type: "artifact", artifact: { id: "a1", kind: "pdf", name: "x.pdf", version: 1, updatedAt: 1, ...fields }, show: false, card: false });
   let chat = listed({ ...createChat(id), hydrated: true }, { title: "Q3 report" });
-  const opened = { [id]: { id: "a1", conversation: chat.conversation } };
+  const opened = { chatId: id, artifactId: "a1", conversation: chat.conversation };
   assert.equal(shownArtifact(opened, chat).title, "Q3 report");
   // /resume: the resumed conversation's a1 is another document, listed without asking to be shown.
   chat = listed(applyChatEvent(chat, { type: "reset" }), { title: "Trip plan" });
   assert.equal(chat.conversation, 1);
   assert.equal(chat.artifactRequest, null);
   assert.equal(shownArtifact(opened, chat), null, "the panel closes rather than show Trip plan");
-  assert.equal(shownArtifact({ [id]: { id: "a1", conversation: 1 } }, chat).title, "Trip plan", "opened in this conversation, it shows");
+  assert.equal(shownArtifact({ chatId: id, artifactId: "a1", conversation: 1 }, chat).title, "Trip plan", "opened in this conversation, it shows");
+  assert.equal(shownArtifact({ chatId: "chat-000000000002", artifactId: "a1", conversation: 1 }, chat), null, "another chat's tab");
   // A snapshot rebuilt later keeps counting from where the chat was.
   assert.equal(hydrateChat(chat, { seq: 0, events: [] }).conversation, 1);
   assert.equal(hydrateChat(chat, { seq: 2, events: [{ type: "reset", seq: 2 }] }).conversation, 2);

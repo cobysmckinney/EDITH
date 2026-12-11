@@ -60,7 +60,25 @@ f.addEventListener('submit', event => { event.preventDefault(); out.textContent 
 const SITE_INVOICES = `<!doctype html><title>Smoke invoices</title><h1>Invoices</h1><table aria-label="Invoices">
 <tr><th>Invoice</th><th>File</th></tr><tr><td>INV-1</td><td><a href="/site/report.csv">report.csv</a></td></tr>
 <tr><td>INV-2</td><td><a href="/site/slow.bin">slow.bin</a></td></tr></table>`;
-const SITE_PAGES = { '/site/orders': SITE_ORDERS, '/site/windows': SITE_WINDOWS, '/site/first': SITE_FIRST, '/site/fill': SITE_FILL, '/site/invoices': SITE_INVOICES };
+// A checkout whose card form is another site's frame (localhost inside
+// 127.0.0.1), with a shipping list the page draws itself, a menu that opens
+// on hover, and a Pay that takes a moment.
+const siteCheckout = cardOrigin => `<!doctype html><html><head><title>Smoke checkout</title><style>#m{display:none} nav:hover #m{display:block}</style></head><body>
+<nav><a href="#">Account</a><ul id="m"><li><a href="/site/orders">Order history</a></li></ul></nav>
+<label for="who">Name on order</label> <input id="who">
+<p>Shipping: <button id="ship" aria-haspopup="listbox" aria-expanded="false">Choose</button></p>
+<iframe title="Card details" src="${cardOrigin}/site/card" style="width:420px;height:120px"></iframe>
+<button id="pay">Pay</button><p id="out"></p>
+<script>const ship = document.getElementById('ship'), out = document.getElementById('out');
+ship.onclick = () => { ship.setAttribute('aria-expanded', 'true'); setTimeout(() => { const list = document.createElement('ul'); list.setAttribute('role', 'listbox');
+  for (const name of ['Standard', 'Express']) { const item = document.createElement('li'); item.setAttribute('role', 'option'); item.textContent = name;
+    item.onclick = () => { ship.textContent = name; ship.setAttribute('aria-expanded', 'false'); list.remove(); }; list.append(item); }
+  document.body.append(list); }, 200); };
+document.getElementById('pay').onclick = () => { out.textContent = 'Loading…'; setTimeout(() => { out.textContent = 'Paid by ' + document.getElementById('who').value; }, 600); };</script>
+</body></html>`;
+const SITE_CARD = `<!doctype html><title>Card</title><label for="c">Card number</label> <input id="c">
+<button onclick="document.getElementById('r').textContent = 'Card ends ' + document.getElementById('c').value.slice(-4)">Check card</button><p id="r"></p>`;
+const SITE_PAGES = { '/site/orders': SITE_ORDERS, '/site/card': SITE_CARD, '/site/windows': SITE_WINDOWS, '/site/first': SITE_FIRST, '/site/fill': SITE_FILL, '/site/invoices': SITE_INVOICES };
 // Files the invoice page's links download; slow.bin ends when the test
 // calls finishSlowDownload().
 let finishSlowDownload = () => {};
@@ -197,6 +215,11 @@ function fakeProvider(request, response, body) {
     return;
   }
   if (request.url === '/site/report.csv' || request.url === '/site/slow.bin') { siteDownload(request, response); return; }
+  if (request.url === '/site/checkout') {
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    response.end(siteCheckout(`http://localhost:${request.headers.host.split(':').pop()}`));
+    return;
+  }
   if (request.url.startsWith('/site/')) {
     response.writeHead(200, { 'Content-Type': 'text/html' });
     response.end(SITE_PAGES[request.url.split('?')[0]] ?? SITE_FORM);
@@ -655,6 +678,41 @@ try {
     page.emit('select-bluetooth-device', { preventDefault() { bluetooth.prevented = true; } }, [{ deviceId: 'AA:BB', deviceName: 'Headset' }], (id) => bluetooth.chosen.push(id));
     assert.deepEqual(bluetooth, { prevented: true, chosen: [''] }, 'no Bluetooth device is chosen for a page');
 
+    // Find in page: Ctrl+F in the page opens the bar under the toolbar, which
+    // counts the matches; Escape closes it.
+    page.focus();
+    page.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] });
+    await until("!!document.querySelector('.browser-find input') && document.activeElement === document.querySelector('.browser-find input')");
+    await fill('.browser-find input', 'order');
+    // The search starts where the page's focus is (the Delete order button), as in other browsers.
+    await until("/^[1-3] of 3$/.test(document.querySelector('.browser-find-status')?.textContent ?? '')");
+    await shot('browser-find');
+    await js("document.querySelector('.browser-find input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    await until("!document.querySelector('.browser-find')");
+    assert.equal(await page.executeJavaScript("document.getElementById('out').textContent"), 'Deleted', 'finding changes nothing on the page');
+
+    // A page that cannot be loaded: the panel says why, in place of an empty
+    // page, and offers to try again. A closed tab can be opened again.
+    const closedPort = await new Promise(resolve => { const probe = createServer(); probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); }); });
+    const unreachable = `http://127.0.0.1:${closedPort}/`;
+    const failedTab = await js(`window.edith.browser.open(${JSON.stringify(unreachable)})`);
+    await until(`document.querySelector('.browser-failed h2')?.textContent === "This site didn't connect"`);
+    for (let i = 0; i < 80 && window.contentView.children.length !== 0; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(window.contentView.children.length, 0, 'the message about the failed load stays in view');
+    assert.equal(await js("document.getElementById('browser-address').value"), unreachable, 'the address bar keeps the address that failed');
+    assert.equal((await browserState()).tabs.find(tab => tab.id === failedTab).failed.error, 'ERR_CONNECTION_REFUSED');
+    await shot('browser-failed');
+    await js(`window.edith.browser.close(${JSON.stringify(failedTab)})`);
+    await until(`!document.querySelector('.browser-failed')`);
+    const reopened = await js('window.edith.browser.reopen()');
+    await until(`!!document.querySelector('.browser-failed') && document.querySelector('.browser-tab.selected')?.dataset.tabId === ${JSON.stringify(reopened)}`);
+    assert.equal(await js(`document.getElementById('browser-address').value`), unreachable, 'the closed tab comes back with its address');
+    assert.equal(await js('window.edith.browser.reopen()'), null, 'nothing more to reopen');
+    await js(`window.edith.browser.close(${JSON.stringify(reopened)})`);
+    await until("(document.querySelectorAll('.browser-tab').length === 1) && !document.querySelector('.browser-failed')");
+    for (let i = 0; i < 80 && window.contentView.children.length !== 1; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(window.contentView.children.length, 1, 'the form page is shown again');
+
     // Something drawn over the stage (the activity drawer) hides the page.
     window.setSize(1000, 800);
     await js("document.getElementById('activity-toggle').click()");
@@ -831,6 +889,28 @@ try {
     const slowDone = await edith('wait_for', { tab: profile.tab, download: true });
     assert.deepEqual([slowDone.satisfied, slowDone.download.state], [true, 'completed']);
     assert.equal(readFileSync(slowDone.download.path, 'utf8'), 'first part last part');
+
+    // Another site's frame is in the outline, and its refs type and click
+    // where the frame is; a list the page draws itself is chosen in with
+    // select; a menu opens on hover; wait_for waits for a spinner to go.
+    const checkout = await edith('open', { url: `${site}/site/checkout`, snapshot: true });
+    const shownCheckout = checkout.page?.content ?? '';
+    assert.match(shownCheckout, /frame "Card details"\n[^]*\[e\d+\] textbox "Card number"[^]*\nend of frame/, shownCheckout);
+    const cardTyped = await edith('type', { tab: checkout.tab, ref: refIn(shownCheckout, 'textbox "Card number"'), text: '4242424242424242' });
+    assert.equal(cardTyped.field_holds, '4242424242424242', JSON.stringify(cardTyped));
+    const cardChecked = await edith('click', { tab: checkout.tab, ref: refIn(shownCheckout, 'button "Check card"'), snapshot: true, query: 'Card ends' });
+    assert.match(cardChecked.page?.content ?? '', /Card ends 4242/, JSON.stringify(cardChecked).slice(0, 400));
+    const shipping = await edith('select', { tab: checkout.tab, ref: refIn(shownCheckout, 'button "Choose"'), options: ['express'] });
+    assert.deepEqual(shipping.selected, ['Express'], JSON.stringify(shipping));
+    assert.match(shipping.now, /button "Express"/);
+    const accountMenu = await edith('hover', { tab: checkout.tab, ref: refIn(shownCheckout, 'link "Account"'), snapshot: true, query: 'Order history' });
+    assert.match(accountMenu.page?.content ?? '', /link "Order history"/, JSON.stringify(accountMenu).slice(0, 400));
+    await edith('type', { tab: checkout.tab, ref: refIn(shownCheckout, 'textbox "Name on order"'), text: 'Ada' });
+    await edith('click', { tab: checkout.tab, ref: refIn(shownCheckout, 'button "Pay"') });
+    const paid = await edith('wait_for', { tab: checkout.tab, text_gone: 'Loading', timeout_ms: 5000 });
+    assert.equal(paid.satisfied, true, JSON.stringify(paid));
+    assert.match((await edith('read', { tab: checkout.tab })).text, /Paid by Ada/);
+    await edith('close_tab', { tab: checkout.tab });
     // The profile is recorded as this process's, and its screenshots are in a folder of its own.
     assert.equal(JSON.parse(readFileSync(join(fixture, '.edith', 'browser.owner'), 'utf8')).pid, process.pid);
     assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`edith-browser-pages-${process.pid}-`)).length, 1);
@@ -1724,17 +1804,35 @@ try {
   await checkChatConveniences(settledChat);
   await checkBrowser();
   await checkArtifacts();
+  // Everything opens as a tab: a section from the sidebar, then Ctrl+W
+  // closes it. Closing a chat's tab only hides it: the chat stays in the
+  // sidebar, which opens the tab again.
+  const tabKeys = () => js("[...document.querySelectorAll('#workspace-tabs .workspace-tab')].map(tab => tab.dataset.tabKey)");
+  const frontTab = "document.querySelector('#workspace-tabs .workspace-tab.selected')?.dataset.tabKey";
+  const tabbedChat = await selectedChat();
+  await until(`${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)}`);
+  await js("document.getElementById('nav-history').click()");
+  await until(`${frontTab} === 'page:history'`);
+  assert.ok((await tabKeys()).includes(`chat:${tabbedChat}`), 'the chat keeps its tab behind the section');
+  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }))");
+  await until("!document.querySelector('[data-tab-key=\"page:history\"]')");
+  await js(`document.querySelector('[data-tab-key=${JSON.stringify(`chat:${tabbedChat}`)}] .workspace-tab-close').click()`);
+  await until(`!document.querySelector('[data-tab-key=${JSON.stringify(`chat:${tabbedChat}`)}]')`);
+  assert.ok(await js(`!!${chatItem(tabbedChat)}`), 'the chat stays open in the sidebar');
+  await js(`${chatItem(tabbedChat)}.querySelector('.chat-open').click()`);
+  await until(`${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)} && !!document.getElementById('conversation')`);
+  await shot('tabs');
   window.setSize(520, 650);
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
   assert.equal(await js("document.getElementById('composer').getBoundingClientRect().bottom < innerHeight"), true);
   await shot('narrow');
-  // The sidebar collapses, and a chat header button brings it back.
+  // The sidebar collapses, and a button at the start of the tab strip brings it back.
   await js("document.querySelector('.sidebar-top .icon-button').click()");
   await until("!document.querySelector('#sidebar') || getComputedStyle(document.querySelector('#sidebar')).display === 'none'");
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
   await shot('narrow-collapsed');
-  await js("document.querySelector('.chat-header .icon-button').click()");
+  await js("document.querySelector('.workspace-bar .show-sidebar').click()");
   await until("getComputedStyle(document.querySelector('#sidebar')).display !== 'none'");
   assert.deepEqual(errors, []);
   console.log(`Desktop smoke passed${setupMode ? ' (first-run setup)' : ''}: streaming, cancellation, concurrent chats, inline risky approval, isolated IPC, safe Markdown (tables, links, copy), sessions, settings, providers, model picker, commands, the embedded browser, artifacts, responsive layout.`);

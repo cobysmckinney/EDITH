@@ -271,6 +271,25 @@ test("baseline save merges partial runs", () => {
   assert.equal(baseline.created_at, "2026-11-02T00:00:00Z");
 });
 
+test("a run and its baseline record the PowerShell edition, and a comparison says when they differ", async () => {
+  // The edition comes back with the built-in checks' batch.
+  const run = await health.runHealthChecks({ checks: ["disk_space"], customChecks: [], platform: "win32",
+    run: async (loader) => {
+      const path = Buffer.from(/FromBase64String\('([^']+)'\)/.exec(loader)[1], "base64").toString("utf8");
+      const directory = join(path, "..");
+      writeFileSync(join(directory, "result.json"), JSON.stringify({ is_admin: false, ps_edition: "Core", checks: { disk_space: { data: { volumes: [] } } } }));
+      return { stdout: "edith-done" };
+    } });
+  assert.equal(run.ps_edition, "Core");
+  const path = join(root, "edition-baseline.json");
+  health.saveBaseline({ ...run, ps_edition: "Desktop" }, path);
+  const baseline = health.readBaseline(path);
+  assert.equal(baseline.ps_edition, "Desktop");
+  assert.match(health.editionChangeNote(baseline, run), /taken in Windows PowerShell 5\.1 and this run in PowerShell 7/);
+  assert.equal(health.editionChangeNote(baseline, { ps_edition: "Desktop" }), null);
+  assert.equal(health.editionChangeNote({ checks: {} }, run), null, "a baseline from an older Wingman records no edition");
+});
+
 test("custom checks refuse risky or state-changing commands", async () => {
   const refused = [
     "Remove-Item C:\\Windows\\Temp -Recurse -Force",

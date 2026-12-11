@@ -43,7 +43,7 @@ import { createConnectionsController } from './connections.js';
 import { createProvidersController, settingsGuards } from './providers-controller.js';
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
-import { createBrowserManager } from './browser-view.js';
+import { createBrowserManager, MAX_FIND_CHARS } from './browser-view.js';
 import { isTabId } from '../browser/operations.js';
 import { checkCertificateAnswer } from '../browser/client-certificates.js';
 import { setBrowserHost, browserHost } from '../browser/host.js';
@@ -657,6 +657,13 @@ function installBrowserHandlers() {
   handle('browser:navigate', (id, text) => browser.user.navigate(tab(id), address(text)));
   for (const action of ['back', 'forward', 'reload', 'stop', 'close', 'activate']) handle(`browser:${action}`, id => browser.user[action](tab(id)));
   handle('browser:bounds', value => browser.user.setBounds(panelBounds(value, 'browser')));
+  // Find in page: a new search, or the next (forward) or previous match.
+  handle('browser:find', (id, text, forward = true, next = false) => {
+    if (typeof text !== 'string' || !text || text.length > MAX_FIND_CHARS || typeof forward !== 'boolean' || typeof next !== 'boolean') throw new Error('Invalid find.');
+    return browser.user.find(tab(id), text, { forward, next });
+  });
+  handle('browser:find-stop', id => browser.user.stopFind(tab(id)));
+  handle('browser:reopen', () => browser.user.reopen());
   // The user's answer to a page's alert, confirm or prompt.
   handle('browser:dialog', (id, accept, text = null) => {
     if (typeof accept !== 'boolean' || (text !== null && (typeof text !== 'string' || text.length > 2000))) throw new Error('Invalid dialog answer.');

@@ -9,15 +9,15 @@ const CHECK_SCRIPT_DEFINITION = {
     name: "check_script",
     description: "Check a PowerShell script WITHOUT running it, using PowerShell's real parser: syntax errors with line/column, "
       + "commands used (cmdlets, functions, external apps, unknown; aliases resolved), required modules and whether they are installed, "
-      + "risky operations (same rules as run_shell approvals), whether administrator rights are needed, Windows PowerShell 5.1 vs "
-      + "PowerShell 7 compatibility, dynamic code (Invoke-Expression, & with computed names), and PSScriptAnalyzer findings when "
+      + "risky operations (same rules as run_shell approvals), whether administrator rights are needed, PowerShell 7 vs "
+      + "Windows PowerShell 5.1 compatibility, dynamic code (Invoke-Expression, & with computed names), and PSScriptAnalyzer findings when "
       + "that module is installed. Pass a file path or the script text. Read-only.",
     parameters: {
       type: "object",
       properties: {
         path: { type: "string", description: "Path of a .ps1/.psm1 file to check (relative to Wingman's working directory or absolute). Give path or text, not both." },
         text: { type: "string", description: "Script text to check. Give path or text, not both." },
-        target_version: { type: "string", enum: ["5.1", "7"], description: "PowerShell version the script must run on. Default 5.1 (what run_shell uses on Windows)." },
+        target_version: { type: "string", enum: ["5.1", "7"], description: "PowerShell version the script must run on. Default: the one run_shell uses on this computer (7 when PowerShell 7 is installed, else 5.1). Pass 5.1 for a script meant for machines that still run Windows PowerShell 5.1." },
       },
       additionalProperties: false,
     },
@@ -44,5 +44,5 @@ export default {
   group: { id: "scripts" },
   handlers: { check_script: handleCheckScript },
   guidance: "Before running or saving a non-trivial PowerShell script, check it with check_script and fix syntax errors, "
-    + "5.1 compatibility issues and unexpected risky findings first.",
+    + "compatibility issues and unexpected risky findings first.",
 };

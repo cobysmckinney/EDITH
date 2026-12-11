@@ -12,7 +12,12 @@ const MAX_LIST = 40;
 
 // Read-only: CIM queries, registry reads, Get-WindowsFeature (Server), local
 // group membership. Each section is independent; a failing section is noted
-// in collection_errors and the rest still report.
+// in collection_errors and the rest still report. The PowerShell edition and
+// version that gathered them, and the remoting endpoint on a host, are facts
+// too. Get-WindowsFeature (ServerManager) is a Windows PowerShell module that
+// PowerShell 7 can only load through the compatibility layer, which starts
+// powershell.exe: under PowerShell 7 roles are not read (roles_unavailable
+// says why) and the roles stored earlier are kept.
 export const FACTS_SCRIPT = String.raw`
 $f = @{}
 $errors = @()
@@ -44,7 +49,11 @@ try {
     Where-Object { $_ -and $_ -notlike 'fe80*' -and $_ -ne '::1' } | Select-Object -Unique)
 } catch { $errors += 'network: ' + $_.Exception.Message }
 $f.ps_version = $PSVersionTable.PSVersion.ToString()
-if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
+$f.ps_edition = [string]$PSVersionTable.PSEdition
+if ($PSSenderInfo -and $PSSenderInfo.ConfigurationName) { $f.ps_endpoint = [string]$PSSenderInfo.ConfigurationName }
+if ($PSVersionTable.PSEdition -eq 'Core') {
+  $f.roles_unavailable = 'Server roles are read with Get-WindowsFeature (ServerManager), which PowerShell 7 can only load through the Windows PowerShell compatibility layer (it starts powershell.exe); they were not read. On a remote host, an endpoint of Microsoft.PowerShell reads them.'
+} elseif (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
   try {
     $installed = @(Get-WindowsFeature -ErrorAction Stop | Where-Object { $_.Installed })
     $f.roles = @($installed | Where-Object { $_.FeatureType -eq 'Role' } | ForEach-Object { [string]$_.Name })
@@ -98,7 +107,7 @@ export function normalizeObservedFacts(raw = {}) {
     manufacturer_model: asText(raw.manufacturer_model, 120),
     software_count: asNumber(raw.software_count), software: listFact(raw.software, (item) => String(item).slice(0, 120), MAX_SOFTWARE),
     local_admins: listFact(raw.local_admins, (item) => String(item).slice(0, 120)),
-    ps_version: asText(raw.ps_version, 20),
+    ps_version: asText(raw.ps_version, 20), ps_edition: asText(raw.ps_edition, 20), ps_endpoint: asText(raw.ps_endpoint, 60),
     pending_reboot: typeof raw.pending_reboot === "boolean" ? raw.pending_reboot : undefined,
     pending_reboot_reasons: listFact(raw.pending_reboot_reasons, String, 5),
     notable_services: listFact(raw.notable_services, (item) => String(item).slice(0, 120)),
@@ -120,5 +129,6 @@ export async function collectFacts({ remote, signal, runJson = runPowerShellJson
   if (result.error) return { error: result.error };
   const value = result.value ?? {};
   if (value.__error) return { error: value.__error };
-  return { facts: normalizeObservedFacts(value), errors: asList(value.collection_errors, 20).map((item) => String(item).slice(0, 300)) };
+  return { facts: normalizeObservedFacts(value), errors: asList(value.collection_errors, 20).map((item) => String(item).slice(0, 300)),
+    ...(value.roles_unavailable ? { roles_unavailable: String(value.roles_unavailable).slice(0, 300) } : {}) };
 }

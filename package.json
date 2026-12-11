@@ -1,6 +1,6 @@
 {
   "name": "EDITH",
-  "version": "6.3.0",
+  "version": "6.4.0",
   "description": "Wingman: a general-purpose personal and workflow agent",
   "main": "src/main.js",
   "scripts": {
@@ -17,7 +17,7 @@
     "test": "node --test \"test/*.test.js\"",
     "test:desktop": "node src/desktop/launch.js test/desktop-smoke.js",
     "install:shortcut": "bash scripts/install-edith.sh",
-    "install:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-edith.ps1"
+    "install:windows": "node scripts/install-windows.js"
   },
   "keywords": [],
   "author": "",

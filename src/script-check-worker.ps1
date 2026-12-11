@@ -1,4 +1,7 @@
-# Wingman PowerShell parse worker (Windows PowerShell 5.1).
+# Wingman PowerShell parse worker. Runs in the PowerShell run_shell uses
+# (PowerShell 7, or Windows PowerShell 5.1 where 7 is not installed), so it
+# must itself parse and run in both: no 7-only syntax here, and 7-only AST
+# types are recognised by name, never by type literal.
 # Started by src/script-check.js. Reads one JSON request per line on stdin and
 # writes one framed JSON reply per line on stdout. It only PARSES scripts with
 # [System.Management.Automation.Language.Parser]::ParseInput; it never runs,
@@ -30,6 +33,8 @@ $MaxCommands = 2000
 $MaxItems = 500
 
 # Static alias table captured once (built-in aliases only: no profile runs).
+# It is this PowerShell's own: in 7, curl and wget are programs, not
+# Invoke-WebRequest (src/script-check.js reports that difference).
 $aliasTable = @{}
 foreach ($alias in (Get-Alias)) { $aliasTable[$alias.Name.ToLowerInvariant()] = $alias.Definition }
 $kindCache = @{}
@@ -67,13 +72,18 @@ function Find-CommandInfo([string]$name) {
 
 # A command from a module that is not loaded has no parameters yet. Its module
 # is imported only from a folder in $trustedModuleRoots (importing one already
-# loaded changes nothing).
+# loaded changes nothing). In PowerShell 7 it is imported with
+# -SkipEditionCheck: a Windows PowerShell module from System32 is otherwise
+# loaded through Windows PowerShell compatibility, which starts powershell.exe
+# (blocked by policy on some machines, and never started by Wingman there).
 function Get-ImportedCommandInfo($info) {
   $module = $info.Module
   if (-not $module -or -not $module.Path) { return $info }
   $path = [IO.Path]::GetFullPath($module.Path)
   if (-not ($trustedModuleRoots | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })) { return $info }
-  try { Import-Module -Name $path -ErrorAction Stop } catch { return $info }
+  $importArguments = @{ Name = $path; ErrorAction = 'Stop' }
+  if ($PSVersionTable.PSVersion.Major -ge 6) { $importArguments.SkipEditionCheck = $true }
+  try { Import-Module @importArguments } catch { return $info }
   $imported = Get-Command -Name ($module.Name + '\' + $info.Name) -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($imported) { return $imported }
   return $info
@@ -180,11 +190,53 @@ function Get-ShortText([string]$text, [int]$limit = 200) {
   return $one
 }
 
+# A Windows PowerShell 5.1 parse error that is valid PowerShell 7 syntax:
+# && and ||, ?? and ??=, ?: and ?. ?[ , a trailing & (background job) and a
+# clean block after begin/process/end.
 function Test-Ps7Error($parseError) {
   $text = [string]$parseError.Extent.Text
   if ($parseError.ErrorId -eq 'InvalidEndOfLine' -and ($text -eq '&&' -or $text -eq '||')) { return $true }
   if ($parseError.ErrorId -eq 'UnexpectedToken' -and ($text -eq '??' -or $text -eq '??=' -or $text -eq '?' -or $text.StartsWith('?.') -or $text.StartsWith('?['))) { return $true }
+  if ($parseError.ErrorId -eq 'AmpersandNotAllowed' -and $text -eq '&') { return $true }
+  if ($parseError.ErrorId -eq 'UnexpectedToken' -and $text -match '^clean\b') { return $true }
   return $false
+}
+
+# PowerShell 7-only syntax the PowerShell 7 parser accepted (empty in 5.1,
+# whose parser reports it as errors instead). Checked by type and property
+# name: the types do not exist in 5.1.
+function Get-Ps7Syntax($ast) {
+  $list = @()
+  if ($PSVersionTable.PSVersion.Major -lt 6) { return , $list }
+  $nodes = $ast.FindAll({ param($node)
+      $typeName = $node.GetType().Name
+      if ($typeName -eq 'PipelineChainAst' -or $typeName -eq 'TernaryExpressionAst') { return $true }
+      if ($typeName -eq 'BinaryExpressionAst') { return ([string]$node.Operator -eq 'QuestionQuestion') }
+      if ($typeName -eq 'AssignmentStatementAst') { return ([string]$node.Operator -eq 'QuestionQuestionEquals') }
+      if ($node -is [System.Management.Automation.Language.MemberExpressionAst] -or $node -is [System.Management.Automation.Language.IndexExpressionAst]) { return [bool]$node.NullConditional }
+      if ($node -is [System.Management.Automation.Language.PipelineBaseAst] -and $node.Background) { return $true }
+      if ($node -is [System.Management.Automation.Language.NamedBlockAst]) { return ([string]$node.BlockKind -eq 'Clean') }
+      return $false
+    }, $true)
+  foreach ($node in $nodes) {
+    if ($list.Count -ge $MaxItems) { break }
+    $typeName = $node.GetType().Name
+    $extent = $node.Extent
+    $kind = $null; $text = $null
+    if ($typeName -eq 'PipelineChainAst') { $kind = 'pipeline-chain'; $text = if ([string]$node.Operator -eq 'OrOr') { '||' } else { '&&' } }
+    elseif ($typeName -eq 'TernaryExpressionAst') { $kind = 'ternary'; $text = '? :' }
+    elseif ($typeName -eq 'BinaryExpressionAst') { $kind = 'null-coalescing'; $text = '??' }
+    elseif ($typeName -eq 'AssignmentStatementAst') { $kind = 'null-coalescing-assignment'; $text = '??=' }
+    elseif ($node -is [System.Management.Automation.Language.IndexExpressionAst]) { $kind = 'null-conditional'; $text = '?[' }
+    elseif ($node -is [System.Management.Automation.Language.MemberExpressionAst]) { $kind = 'null-conditional'; $text = '?.' }
+    elseif ($node -is [System.Management.Automation.Language.NamedBlockAst]) { $kind = 'clean-block'; $text = 'clean' }
+    if ($kind) { $list += , @{ kind = $kind; text = $text; line = $extent.StartLineNumber; column = $extent.StartColumnNumber } }
+    # A chain can also run in the background: && ... & reports both.
+    if ($node -is [System.Management.Automation.Language.PipelineBaseAst] -and $node.Background) {
+      $list += , @{ kind = 'background'; text = '&'; line = $extent.EndLineNumber; column = $extent.EndColumnNumber }
+    }
+  }
+  return , $list
 }
 
 # Static value of an argument, when it is a constant.
@@ -378,18 +430,39 @@ function Get-OwnFunctions($ast) {
   return $own
 }
 
+# Commands that run a script block given to them in another runspace,
+# process or computer (or later, as an event action), where the script's own
+# functions do not exist.
+$elsewhereCommands = @{}
+foreach ($name in 'Start-Job', 'Start-ThreadJob', 'Invoke-Command', 'Register-ObjectEvent', 'Register-EngineEvent',
+  'Register-WmiEvent', 'Register-CimIndicationEvent', 'Register-ScheduledJob', 'New-PSSession', 'Enter-PSSession') { $elsewhereCommands[$name.ToLowerInvariant()] = $true }
+
 # Code that may run before the statements above it, or where the script's
 # functions do not exist: a trap (it serves its whole scope), a class or a
-# configuration (defined before the script starts), a workflow, and a block
-# given to a command with a -Parallel parameter (other runspaces).
+# configuration (defined before the script starts), a workflow, a pipeline
+# run in the background (a trailing &, PowerShell 7: a job), a block given
+# to a job, remoting or event command ($elsewhereCommands), and a block given
+# to a command with a -Parallel (ForEach-Object -Parallel: other runspaces)
+# or -ScriptBlock parameter.
 function Test-OutsideOwnFunctions($node) {
   for ($parent = $node.Parent; $parent; $parent = $parent.Parent) {
     if ($parent -is [System.Management.Automation.Language.TrapStatementAst] -or $parent -is [System.Management.Automation.Language.TypeDefinitionAst] -or
       $parent -is [System.Management.Automation.Language.ConfigurationDefinitionAst]) { return $true }
     if ($parent -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $parent.IsWorkflow) { return $true }
+    # Background exists only in PowerShell 7 (in 5.1 a trailing & is a parse error).
+    if ($parent -is [System.Management.Automation.Language.PipelineBaseAst] -and $parent.Background) { return $true }
     if ($parent -is [System.Management.Automation.Language.CommandAst]) {
+      $parentName = $parent.GetCommandName()
+      if ($parentName) {
+        $parentKey = $parentName.ToLowerInvariant()
+        if ($aliasTable.ContainsKey($parentKey)) { $parentKey = ([string]$aliasTable[$parentKey]).ToLowerInvariant() }
+        if ($elsewhereCommands.ContainsKey($parentKey)) { return $true }
+      }
       foreach ($element in $parent.CommandElements) {
-        if ($element -is [System.Management.Automation.Language.CommandParameterAst] -and $element.ParameterName -match '^pa') { return $true }
+        if (-not ($element -is [System.Management.Automation.Language.CommandParameterAst])) { continue }
+        $parameterName = $element.ParameterName.ToLowerInvariant()
+        if ($parameterName -match '^pa') { return $true }
+        if ($parameterName.Length -ge 2 -and ('scriptblock'.StartsWith($parameterName) -or $parameterName -eq 'sb')) { return $true }
       }
     }
   }
@@ -494,16 +567,8 @@ function Invoke-Parse($request) {
         }
       }
       if ($resolved -match '\.ps1$') { $scripts += , @{ path = $resolved; dotSourced = ($operator -eq '.'); via = 'invoke'; line = $entry.line } }
-      if ($lower -eq 'powershell' -or $lower -eq 'powershell.exe' -or $lower -eq 'pwsh' -or $lower -eq 'pwsh.exe') {
-        for ($i = 1; $i -lt $command.CommandElements.Count; $i++) {
-          $element = $command.CommandElements[$i]
-          if ($element -is [System.Management.Automation.Language.CommandParameterAst] -and $element.ParameterName.Length -ge 1 -and 'file'.StartsWith($element.ParameterName.ToLowerInvariant())) {
-            $target = if ($element.Argument) { $element.Argument } elseif ($i + 1 -lt $command.CommandElements.Count) { $command.CommandElements[$i + 1] } else { $null }
-            if ($target -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $scripts += , @{ path = $target.Value; dotSourced = $false; via = '-File'; line = $entry.line } }
-            break
-          }
-        }
-      }
+      # A script given to powershell / pwsh (-File x.ps1, pwsh x.ps1) is found
+      # from these elements by src/script-check.js (powerShellCliScript).
     }
     $commands.Add($entry)
   }
@@ -566,7 +631,7 @@ function Invoke-Parse($request) {
   foreach ($block in $blocks) { $depth = Get-Depth $block; if ($depth -gt $maxDepth) { $maxDepth = $depth } }
 
   $result = @{
-    errors = $errorList; commands = $commands; functions = $functions; scripts = $scripts; modules = $modules
+    errors = $errorList; ps7Syntax = (Get-Ps7Syntax $ast); commands = $commands; functions = $functions; scripts = $scripts; modules = $modules
     dynamic = $dynamic; types = $types; requires = $requires; truncated = $truncated
     scriptBlocks = @{ count = $blocks.Count; maxDepth = $maxDepth }
   }
