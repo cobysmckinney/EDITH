@@ -9,23 +9,32 @@
 // credentials are loaded inside PowerShell with Import-Clixml by path and
 // never printed. Results come back through a private JSON file.
 //
+// The PowerShell a WinRM host runs is its remoting endpoint (the host's
+// `endpoint`, src/hosts.js): "auto" opens PowerShell 7's "PowerShell.7" and
+// falls back to Windows PowerShell 5.1's "Microsoft.PowerShell" only when the
+// host has no PowerShell.7 configuration (nothing has run then). Sessions are
+// cached per endpoint choice, and every result says which endpoint and
+// edition ran. Commands may meet either edition, so what Wingman generates
+// for them stays valid on both.
+//
 // SSH: ssh.exe/ssh (OpenSSH client) with BatchMode=yes (key auth only, never
 // a password prompt), an argument array (no local shell), a validated address
 // after "--", and the command quoted for the remote bash (Linux) or passed
-// as -EncodedCommand (Windows OpenSSH).
+// as -EncodedCommand to pwsh or powershell (Windows OpenSSH; the host's
+// `shell`, "auto" preferring pwsh).
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyCommand, classifyParsedCommands, mergeFindings } from "./command-safety.js";
-import { parsePowerShell, formatParseErrors } from "./script-check.js";
+import { parsePowerShell, formatParseErrors, syntaxErrorsFor } from "./script-check.js";
 import { readOnlyCommandProblem, parsedReadOnlyProblem, bashReadOnlyProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
 import { encodePowerShellCommand, validateShellCommand } from "./shell.js";
 import { MAX_SHELL_TIMEOUT_MS, MAX_INTERNAL_TIMEOUT_MS } from "./constants.js";
 import { isValidAddress, resolveTargets, readHosts, isLocalHostName } from "./hosts.js";
 import { credentialPath, credentialStamp } from "./credentials.js";
-import { runPowerShellJson } from "./powershell-json.js";
+import { runPowerShellJson, PS_JSON_READER, PS_PLAIN_TEXT } from "./powershell-json.js";
 import { psQuote, psEmbeddedText } from "./powershell-quote.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { mapLimit } from "./map-limit.js";
@@ -67,6 +76,15 @@ const names = (hosts) => hosts.map((host) => host.name).join(", ");
 // read_only hosts refuse risky or possibly mutating commands; unattended
 // runs only run read-only commands; production hosts and fan-out above
 // FANOUT_ASK_THRESHOLD always ask in interactive runs.
+// The PowerShell version a remote command must parse in: 7 only when every
+// PowerShell host is pinned to PowerShell 7 (a WinRM "PowerShell.7" endpoint
+// or an SSH "pwsh" shell); "auto" may land on Windows PowerShell 5.1.
+export function remoteSyntaxTarget(targets) {
+  const powershell = targets.filter((host) => remoteShell(host) === "powershell");
+  const pinned7 = (host) => host.endpoint === "PowerShell.7" || host.shell === "pwsh";
+  return powershell.length && powershell.every(pinned7) ? "7" : "5.1";
+}
+
 export async function assessRemoteCommand(args = {}, { headless = false, signal, hosts, parse = parsePowerShell } = {}) {
   const refuse = (error) => ({ blocked: { error, not_executed: true } });
   let targets;
@@ -83,8 +101,9 @@ export async function assessRemoteCommand(args = {}, { headless = false, signal,
   if (shells.has("powershell")) {
     let parsed = null;
     try { parsed = await parse(command, { signal, ...READ_ONLY_PARSE }); } catch (error) { if (signal?.aborted) throw error; }
-    if (parsed?.available && !parsed.ok) {
-      return refuse(`Not executed: the PowerShell command has ${parsed.errors.length} syntax error${parsed.errors.length === 1 ? "" : "s"} (${formatParseErrors(parsed.errors).join("; ")}). Fix the syntax and try again; remote hosts run Windows PowerShell 5.1 syntax.`);
+    const errors = parsed?.available ? syntaxErrorsFor(parsed, remoteSyntaxTarget(targets)) : [];
+    if (errors.length) {
+      return refuse(`Not executed: the PowerShell command has ${errors.length} syntax error${errors.length === 1 ? "" : "s"} (${formatParseErrors(errors).join("; ")}). Fix the syntax and try again; remote hosts may run Windows PowerShell 5.1 or PowerShell 7 (each result names the edition), so use syntax valid in both.`);
     }
     if (parsed?.available) {
       mergeFindings(findings, classifyParsedCommands(parsed).findings);
@@ -129,6 +148,7 @@ const REMOTE_COMMAND_BLOCK = String.raw`
 param($__edithCommand, $__edithData)
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
+__PLAIN_TEXT__
 $global:LASTEXITCODE = 0
 $__fatal = $null
 $__items = @()
@@ -142,14 +162,35 @@ $__truncated = $false
 if ($__text.Length -gt __LIMIT__) { $__text = $__text.Substring(0, __LIMIT__); $__truncated = $true }
 $__code = 0
 if ($LASTEXITCODE) { $__code = [int]$LASTEXITCODE } elseif ($__fatal) { $__code = 1 }
-[pscustomobject]@{ edith_result = 1; output = $__text; exit_code = $__code; had_errors = [bool](($__errorCount -gt 0) -or $__fatal); error = $__fatal; output_truncated = $__truncated }
-`.replaceAll("__LIMIT__", String(MAX_HOST_OUTPUT_CHARS));
+[pscustomobject]@{ edith_result = 1; output = $__text; exit_code = $__code; had_errors = [bool](($__errorCount -gt 0) -or $__fatal); error = $__fatal; output_truncated = $__truncated;
+  ps_edition = [string]$PSVersionTable.PSEdition; ps_version = [string]$PSVersionTable.PSVersion }
+`.replaceAll("__LIMIT__", String(MAX_HOST_OUTPUT_CHARS)).replace("__PLAIN_TEXT__", PS_PLAIN_TEXT);
+
+// The endpoints a host's `endpoint` choice tries, in order.
+export function winRmEndpoints(choice) {
+  return !choice || choice === "auto" ? ["PowerShell.7", "Microsoft.PowerShell"] : [choice];
+}
+
+// Defines Test-EdithMissingEndpoint: whether a connection error says the host
+// has no session configuration of that name ("Cannot find the PowerShell.7
+// session configuration", "The resource URI ... PowerShell.7 was not found").
+// Only then does "auto" try the next endpoint: nothing has run on the host.
+const MISSING_ENDPOINT_TEST = String.raw`
+function Test-EdithMissingEndpoint($Failure, [string]$Name) {
+  if ($null -eq $Failure) { return $false }
+  $edithText = [string]$Failure
+  if ($Failure.Exception) { $edithText += ' ' + [string]$Failure.Exception.Message }
+  return ($edithText -match [regex]::Escape($Name)) -and ($edithText -match 'cannot find|not found|could not find|InvalidResourceUri|resource URI')
+}
+`;
 
 // The script run in the chat's PowerShell session. `spec` carries no
 // secrets: credential files are referenced by path.
 function buildWinRmScript(spec) {
   return String.raw`
-$__spec = ${psEmbeddedText(JSON.stringify(spec))} | ConvertFrom-Json
+${PS_JSON_READER}
+${MISSING_ENDPOINT_TEST}
+$__spec = ConvertFrom-EdithJson (${psEmbeddedText(JSON.stringify(spec))})
 $__utf8 = New-Object System.Text.UTF8Encoding $false
 if ($null -eq $global:EdithRemoteSessions) { $global:EdithRemoteSessions = @{} }
 if ($null -eq $global:EdithRemoteSessionKeys) { $global:EdithRemoteSessionKeys = @{} }
@@ -178,7 +219,7 @@ try {
         $global:EdithRemoteSessions.Remove([string]$__h.name)
         $__r.session = 'recreated'
         $__s = $null
-      }
+      } else { $__r.endpoint = [string]$__s.ConfigurationName }
     }
     if ($null -eq $__s) {
       if ($__r.session -ne 'recreated') { $__r.session = 'created' }
@@ -186,35 +227,49 @@ try {
     }
   }
   $__option = New-PSSessionOption -OpenTimeout ([int]$__spec.open_timeout_ms) -CancelTimeout 5000
-  foreach ($__group in @($__toCreate | Group-Object -Property { [string]$_.port + '|' + [string]$_.use_ssl + '|' + [string]$_.credential_path })) {
+  foreach ($__group in @($__toCreate | Group-Object -Property { [string]$_.port + '|' + [string]$_.use_ssl + '|' + [string]$_.credential_path + '|' + (@($_.endpoints) -join ',') })) {
     $__first = $__group.Group[0]
-    $__p = @{ ComputerName = [string[]]@($__group.Group | ForEach-Object { [string]$_.address } | Select-Object -Unique); SessionOption = $__option; ThrottleLimit = [int]$__spec.parallel; ErrorAction = 'SilentlyContinue'; ErrorVariable = '__connectErrors' }
-    if ($__first.port) { $__p.Port = [int]$__first.port }
-    if ($__first.use_ssl) { $__p.UseSSL = $true }
+    $__credential = $null
     $__credentialFailed = $false
     if ($__first.credential_path) {
-      try { $__p.Credential = Import-Clixml -LiteralPath ([string]$__first.credential_path) }
+      try { $__credential = Import-Clixml -LiteralPath ([string]$__first.credential_path) }
       catch { $__credentialFailed = $true }
     }
     if ($__credentialFailed) {
       foreach ($__h in $__group.Group) { $__results[[string]$__h.name].error = 'The stored credential could not be loaded; set it again with host_credential_set.'; $__results[[string]$__h.name].connect_failed = $true }
       continue
     }
-    $__connectErrors = $null
-    $__created = @(New-PSSession @__p)
-    $__p = $null
-    foreach ($__h in $__group.Group) {
-      $__s = $__created | Where-Object { [string]$_.ComputerName -eq [string]$__h.address } | Select-Object -First 1
-      if ($null -ne $__s) {
-        $global:EdithRemoteSessions[[string]$__h.name] = $__s
-        $global:EdithRemoteSessionKeys[[string]$__h.name] = [string]$__h.key
-      } else {
-        $__e = @($__connectErrors) | Where-Object { $null -ne $_ -and ($_.ToString() -like ('*' + [string]$__h.address + '*') -or [string]$_.TargetObject -eq [string]$__h.address) } | Select-Object -First 1
-        if ($null -eq $__e -and @($__connectErrors).Count -eq 1) { $__e = @($__connectErrors)[0] }
-        $__results[[string]$__h.name].error = if ($null -ne $__e) { 'Could not connect: ' + $__e.ToString() } else { 'Could not connect.' }
-        $__results[[string]$__h.name].connect_failed = $true
+    # Each endpoint in turn; a host goes on to the next one only when it has
+    # no session configuration of this name.
+    $__endpoints = @($__first.endpoints)
+    $__pending = @($__group.Group)
+    for ($__n = 0; $__n -lt $__endpoints.Count -and $__pending.Count -gt 0; $__n++) {
+      $__endpoint = [string]$__endpoints[$__n]
+      $__p = @{ ComputerName = [string[]]@($__pending | ForEach-Object { [string]$_.address } | Select-Object -Unique); ConfigurationName = $__endpoint; SessionOption = $__option; ThrottleLimit = [int]$__spec.parallel; ErrorAction = 'SilentlyContinue'; ErrorVariable = '__connectErrors' }
+      if ($__first.port) { $__p.Port = [int]$__first.port }
+      if ($__first.use_ssl) { $__p.UseSSL = $true }
+      if ($null -ne $__credential) { $__p.Credential = $__credential }
+      $__connectErrors = $null
+      $__created = @(New-PSSession @__p)
+      $__p = $null
+      $__next = @()
+      foreach ($__h in $__pending) {
+        $__s = $__created | Where-Object { [string]$_.ComputerName -eq [string]$__h.address } | Select-Object -First 1
+        if ($null -ne $__s) {
+          $global:EdithRemoteSessions[[string]$__h.name] = $__s
+          $global:EdithRemoteSessionKeys[[string]$__h.name] = [string]$__h.key
+          $__results[[string]$__h.name].endpoint = $__endpoint
+        } else {
+          $__e = @($__connectErrors) | Where-Object { $null -ne $_ -and ($_.ToString() -like ('*' + [string]$__h.address + '*') -or [string]$_.TargetObject -eq [string]$__h.address) } | Select-Object -First 1
+          if ($null -eq $__e -and @($__connectErrors).Count -eq 1) { $__e = @($__connectErrors)[0] }
+          if ($__n -lt $__endpoints.Count - 1 -and (Test-EdithMissingEndpoint $__e $__endpoint)) { $__next += $__h; continue }
+          $__results[[string]$__h.name].error = if ($null -ne $__e) { 'Could not connect: ' + $__e.ToString() } else { 'Could not connect.' }
+          $__results[[string]$__h.name].connect_failed = $true
+        }
       }
+      $__pending = $__next
     }
+    $__credential = $null
   }
   $__block = [scriptblock]::Create(${psEmbeddedText(REMOTE_COMMAND_BLOCK)})
   foreach ($__h in @($__spec.hosts)) {
@@ -256,6 +311,7 @@ try {
         if ($null -ne $__value) {
           $__r.output = [string]$__value.output
           $__r.exit_code = [int]$__value.exit_code
+          if ($__value.ps_edition) { $__r.ps_edition = [string]$__value.ps_edition; $__r.ps_version = [string]$__value.ps_version }
           $__r.had_errors = [bool]$__value.had_errors
           if ($__value.error) { $__r.error = [string]$__value.error }
           if ($__value.output_truncated) { $__r.output_truncated = $true }
@@ -302,13 +358,17 @@ try {
 // so the name alone is not enough: the stamp of the credential file is part
 // of the key, and a session opened as the old account is closed and opened
 // again as the new one (or fails, when the credential was removed).
+// The endpoint choice is part of it too: a host switched to another
+// endpoint gets a new session there.
 const connectionKey = (host, credentialDir) => [host.address, host.port ?? "", host.use_ssl ? 1 : 0, host.auth, host.credential_ref ?? "",
-  host.auth === "credential" && host.credential_ref ? credentialStamp(host.credential_ref, credentialDir) : ""].join("|");
+  host.auth === "credential" && host.credential_ref ? credentialStamp(host.credential_ref, credentialDir) : "",
+  ...(host.endpoint && host.endpoint !== "auto" ? [host.endpoint] : [])].join("|");
 
 export function winRmHostSpec(host, { credentialDir } = {}) {
   return {
     name: host.name, address: host.address, port: host.port ?? null, use_ssl: Boolean(host.use_ssl), key: connectionKey(host, credentialDir),
     credential_path: host.auth === "credential" && host.credential_ref ? credentialPath(host.credential_ref, credentialDir) : null,
+    endpoints: winRmEndpoints(host.endpoint),
   };
 }
 
@@ -365,13 +425,18 @@ export function createWinRmTransport({ sessionFor, credentialDir } = {}) {
 
 const shQuote = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
 
+const WINDOWS_SSH_SHELLS = new Set(["pwsh", "powershell"]);
+
 // The ssh argument array for one host. No local shell is involved; the
 // address is validated and follows "--", so it can never be an option.
-export function sshArguments(host, command, { connectTimeoutSeconds = 10 } = {}) {
+// `shell` is the program a Windows host runs the command in: "pwsh"
+// (PowerShell 7) or "powershell" (Windows PowerShell 5.1).
+export function sshArguments(host, command, { connectTimeoutSeconds = 10, shell = "pwsh" } = {}) {
   if (!isValidAddress(host?.address)) throw new Error(`Invalid address for host ${host?.name}.`);
   if (host.user !== undefined && !/^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$/.test(host.user)) throw new Error(`Invalid user for host ${host.name}.`);
+  if (host.os === "windows" && !WINDOWS_SSH_SHELLS.has(shell)) throw new Error(`Invalid shell for host ${host.name}.`);
   const remoteCommand = host.os === "windows"
-    ? `powershell -NoProfile -NonInteractive -EncodedCommand ${encodePowerShellCommand(command)}`
+    ? `${shell} -NoProfile -NonInteractive -EncodedCommand ${encodePowerShellCommand(command)}`
     : `bash -c ${shQuote(command)}`;
   return [
     "-o", "BatchMode=yes", "-o", `ConnectTimeout=${connectTimeoutSeconds}`, "-T",
@@ -383,14 +448,58 @@ export function sshArguments(host, command, { connectTimeoutSeconds = 10 } = {})
 
 const SSH_EXECUTABLE = "ssh";
 
+// The shell "auto" found on each Windows SSH host (by address, port and
+// user) in this process, so pwsh is looked for once.
+const sshShellsFound = new Map();
+const sshShellKey = (host) => `${host.address}|${host.port ?? ""}|${host.user ?? ""}`;
+
+// The shells to try on a Windows SSH host, in order: its own choice, or for
+// "auto" pwsh and then powershell (or only the one found earlier).
+export function sshShells(host) {
+  if (host.shell && host.shell !== "auto") return [host.shell];
+  const found = sshShellsFound.get(sshShellKey(host));
+  return found ? [found] : ["pwsh", "powershell"];
+}
+
+// Whether a run failed because the remote shell has no `pwsh` command (cmd:
+// "'pwsh' is not recognized as an internal or external command", exit 9009;
+// PowerShell as the OpenSSH default shell: "The term 'pwsh' is not
+// recognized"). Nothing ran then, so trying powershell is safe.
+export function pwshMissing(result) {
+  if (!result || result.error || result.timed_out || result.cancelled) return false;
+  if (String(result.output ?? "").trim()) return false;
+  const stderr = String(result.stderr ?? "");
+  return /\bpwsh(\.exe)?\b['"]?\s*(is not recognized|: (command )?not found)/i.test(stderr) || /the term 'pwsh(\.exe)?' is not recognized/i.test(stderr);
+}
+
 // Runs one command over ssh. Resolves { host, exit_code, output, error?,
-// timed_out?, cancelled?, duration_ms }.
+// timed_out?, cancelled?, duration_ms, shell? (Windows) }.
 // onOutput(text): the host's output as it arrives, for the user's view only.
-export function runSsh(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, signal, spawnProcess = spawn, onOutput } = {}) {
+export async function runSsh(host, command, options = {}) {
+  if (host?.os !== "windows") return runSshWith(host, command, options);
+  const shells = sshShells(host);
+  for (const [index, shell] of shells.entries()) {
+    const last = index === shells.length - 1;
+    // While pwsh may be missing, its output is held back: shown live, the
+    // "not recognized" line would precede the real run.
+    const result = await runSshWith(host, command, { ...options, shell, ...(last ? {} : { onOutput: undefined }) });
+    if (!last && pwshMissing(result)) continue;
+    if (!last && options.onOutput) {
+      try { options.onOutput(`${result.output ?? ""}${result.stderr ?? ""}`); } catch { /* display only */ }
+    }
+    if (host.shell === undefined || host.shell === "auto") {
+      if (!result.error || typeof result.exit_code === "number" && result.exit_code !== 255) sshShellsFound.set(sshShellKey(host), shell);
+    }
+    return { ...result, shell };
+  }
+  return { host: host.name, error: "No shell to run the command in.", duration_ms: 0 };
+}
+
+function runSshWith(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, signal, spawnProcess = spawn, onOutput, shell } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
     let args;
-    try { args = sshArguments(host, command); } catch (error) { resolve({ host: host.name, error: error.message, duration_ms: 0 }); return; }
+    try { args = sshArguments(host, command, shell ? { shell } : {}); } catch (error) { resolve({ host: host.name, error: error.message, duration_ms: 0 }); return; }
     if (signal?.aborted) { resolve({ host: host.name, error: "Cancelled before execution.", cancelled: true, duration_ms: 0 }); return; }
     let child;
     try { child = spawnProcess(SSH_EXECUTABLE, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }); }
@@ -482,6 +591,8 @@ function rowFor(result, host, budget) {
   if (result.error) row.error = String(result.error).slice(0, 500);
   for (const flag of ["timed_out", "cancelled", "not_executed", "connect_failed", "session_broken", "output_truncated"]) if (result[flag]) row[flag] = true;
   if (result.session) row.session = result.session;
+  // Which PowerShell ran: the WinRM endpoint, the SSH shell, the edition.
+  for (const field of ["endpoint", "shell", "ps_edition", "ps_version"]) if (result[field]) row[field] = String(result[field]).slice(0, 40);
   const clipped = clip(output, budget);
   row.output_head = clipped.head;
   if (clipped.tail !== undefined) { row.output_tail = clipped.tail; row.output_omitted_chars = clipped.omitted_chars; }
@@ -567,16 +678,19 @@ const SKIPPED_LINE = "EDITH-SKIPPED:";
 
 // Runs on the remote host with one argument: JSON { files: { name: base64 },
 // collect, max_collect_bytes }. It writes the files into a private temp
-// folder, runs main.ps1 there in a child Windows PowerShell (-File, so
-// `exit N` and terminating errors give the same exit codes as a local
-// powershell.exe; the child's -ExecutionPolicy Bypass affects only that
-// process), then prints the files whose names start with `collect` as
+// folder, runs main.ps1 there in a child PowerShell of the endpoint's own
+// edition (pwsh.exe or powershell.exe from $PSHOME; the endpoint process
+// itself is wsmprovhost.exe) with -File, so `exit N` and terminating errors
+// give the same exit codes as a local run; the child's -ExecutionPolicy
+// Bypass affects only that process. A child that did not start is an error,
+// never exit 0. It then prints the files whose names start with `collect` as
 // EDITH-FILE:<name>:<base64> lines (bounded) and removes the folder. Nothing
 // from the data is ever turned into code here; main.ps1 is Wingman-generated.
 const REMOTE_CHILD_COMMAND = String.raw`
 param($__edithData)
 $ErrorActionPreference = 'Stop'
-$__d = $__edithData | ConvertFrom-Json
+${PS_JSON_READER}
+$__d = ConvertFrom-EdithJson $__edithData
 $__dir = Join-Path ([System.IO.Path]::GetTempPath()) ('edith-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $__dir -Force | Out-Null
 try {
@@ -586,9 +700,12 @@ try {
   }
   try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
   $ErrorActionPreference = 'Continue'
-  $__exe = Join-Path $PSHOME 'powershell.exe'
+  $__exe = Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })
+  if (-not (Test-Path -LiteralPath $__exe -PathType Leaf)) { throw ('PowerShell was not found at ' + $__exe + '; nothing ran.') }
+  $global:LASTEXITCODE = $null
   & $__exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $__dir 'main.ps1') 2>&1 | ForEach-Object { [string]$_ }
-  $__code = $LASTEXITCODE
+  $__code = $global:LASTEXITCODE
+  if ($null -eq $__code) { throw ('PowerShell (' + $__exe + ') did not start; nothing ran.') }
   if ($__d.collect) {
     $__total = 0
     foreach ($__item in @(Get-ChildItem -LiteralPath $__dir -File | Where-Object { $_.Name.StartsWith([string]$__d.collect) } | Sort-Object Name)) {
@@ -655,14 +772,16 @@ export async function runRemoteChild(host, { files, collect = "", maxCollectByte
 }
 
 // The child script for a saved script: parameters are read from params.json
-// next to it and splatted, exactly like the local buildRunCommand.
+// next to it and splatted, exactly like the local buildRunCommand. A value
+// that looks like a date stays the text it was on PowerShell 7 too.
 const SCRIPT_LAUNCHER = String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+${PS_JSON_READER}
 $edithParams = @{}
 $edithJson = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'params.json'), [System.Text.Encoding]::UTF8)
-foreach ($edithProperty in @((ConvertFrom-Json -InputObject $edithJson).PSObject.Properties)) { $edithParams[$edithProperty.Name] = $edithProperty.Value }
+foreach ($edithProperty in @((ConvertFrom-EdithJson $edithJson).PSObject.Properties)) { $edithParams[$edithProperty.Name] = $edithProperty.Value }
 & (Join-Path $PSScriptRoot 'script.ps1') @edithParams
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 exit 0
@@ -695,11 +814,17 @@ export async function runRemoteScript({ hosts: names, script, parameters = {}, t
 // ---------------------------------------------------------------------------
 // Connection splat for one-off remote collection (health, event logs, facts)
 
-// PowerShell that sets $__connect for Invoke-Command against `host`.
+// PowerShell that sets $__connect for Invoke-Command against `host`, on the
+// host's endpoint. For "auto" it opens the session itself (PowerShell.7, else
+// Microsoft.PowerShell when the host has no PowerShell.7) and $__connect
+// names it; $__connectSession is then that session, for the caller to close
+// (remotePowerShellBody does), and $__connectEndpoint the endpoint opened.
 export function connectScript(host, { credentialDir } = {}) {
   if (host.transport !== "winrm") throw new Error(`${host.name} uses ${host.transport}; this needs a WinRM (Windows) host.`);
   if (!isValidAddress(host.address)) throw new Error(`Invalid address for host ${host.name}.`);
+  const endpoints = winRmEndpoints(host.endpoint);
   const lines = [
+    "$__connectSession = $null",
     `$__connect = @{ ComputerName = '${host.address}'; ErrorAction = 'Stop'; SessionOption = (New-PSSessionOption -OpenTimeout ${OPEN_TIMEOUT_MS} -CancelTimeout 5000) }`,
   ];
   if (host.port) lines.push(`$__connect.Port = ${Number(host.port)}`);
@@ -707,6 +832,17 @@ export function connectScript(host, { credentialDir } = {}) {
   if (host.auth === "credential" && host.credential_ref) {
     lines.push(`$__connect.Credential = Import-Clixml -LiteralPath ${psQuote(credentialPath(host.credential_ref, credentialDir))}`);
   }
+  if (endpoints.length === 1) {
+    lines.push(`$__connect.ConfigurationName = ${psQuote(endpoints[0])}`, `$__connectEndpoint = ${psQuote(endpoints[0])}`);
+    return lines.join("\n");
+  }
+  lines.push(MISSING_ENDPOINT_TEST.trim(),
+    `$__connectEndpoints = @(${endpoints.map(psQuote).join(", ")})`,
+    "for ($__n = 0; $__n -lt $__connectEndpoints.Count -and $null -eq $__connectSession; $__n++) {",
+    "  try { $__connectSession = New-PSSession @__connect -ConfigurationName $__connectEndpoints[$__n]; $__connectEndpoint = $__connectEndpoints[$__n] }",
+    "  catch { if ($__n -eq $__connectEndpoints.Count - 1 -or -not (Test-EdithMissingEndpoint $_ $__connectEndpoints[$__n])) { throw } }",
+    "}",
+    "$__connect = @{ Session = $__connectSession; ErrorAction = 'Stop' }");
   return lines.join("\n");
 }
 
@@ -734,23 +870,64 @@ function tcpProbe(address, port, { timeoutMs = 5_000 } = {}) {
   });
 }
 
+// Test-WSMan, then a session on the host's endpoint (auto: PowerShell.7,
+// else Microsoft.PowerShell), which reports the edition it runs. The
+// session runs nothing but reading $PSVersionTable and is closed.
 const WSMAN_SCRIPT = String.raw`
+${MISSING_ENDPOINT_TEST}
 $p = @{ ComputerName = [string]$params.address; ErrorAction = 'Stop' }
 if ($params.port) { $p.Port = [int]$params.port }
 if ($params.use_ssl) { $p.UseSSL = $true }
-$result = @{ wsman = $false; authenticated = $false }
+$result = @{ wsman = $false; authenticated = $false; endpoints_missing = @() }
 try { Test-WSMan @p | Out-Null; $result.wsman = $true } catch { $result.wsman_error = $_.Exception.Message }
 if ($result.wsman) {
+  $credential = $null
   try {
-    if ($params.credential_path) { $p.Credential = Import-Clixml -LiteralPath ([string]$params.credential_path); $p.Authentication = 'Negotiate' }
+    if ($params.credential_path) { $credential = Import-Clixml -LiteralPath ([string]$params.credential_path); $p.Credential = $credential; $p.Authentication = 'Negotiate' }
     else { $p.Authentication = 'Default' }
     Test-WSMan @p | Out-Null
     $result.authenticated = $true
   } catch { $result.auth_error = $_.Exception.Message }
   $p = $null
+  if ($result.authenticated) {
+    $o = @{ ComputerName = [string]$params.address; ErrorAction = 'Stop'; SessionOption = (New-PSSessionOption -OpenTimeout ([int]$params.open_timeout_ms) -CancelTimeout 5000) }
+    if ($params.port) { $o.Port = [int]$params.port }
+    if ($params.use_ssl) { $o.UseSSL = $true }
+    if ($null -ne $credential) { $o.Credential = $credential }
+    $endpoints = @($params.endpoints)
+    $session = $null
+    for ($n = 0; $n -lt $endpoints.Count -and $null -eq $session -and -not $result.session_error; $n++) {
+      try { $session = New-PSSession @o -ConfigurationName ([string]$endpoints[$n]); $result.endpoint = [string]$endpoints[$n] }
+      catch {
+        if ($n -lt $endpoints.Count - 1 -and (Test-EdithMissingEndpoint $_ ([string]$endpoints[$n]))) { $result.endpoints_missing += [string]$endpoints[$n] }
+        else { $result.session_error = $_.Exception.Message }
+      }
+    }
+    $o = $null
+    if ($null -ne $session) {
+      try {
+        $v = Invoke-Command -Session $session -ScriptBlock { @{ edition = [string]$PSVersionTable.PSEdition; version = [string]$PSVersionTable.PSVersion } } -ErrorAction Stop
+        $result.ps_edition = [string]$v.edition; $result.ps_version = [string]$v.version
+      } catch { $result.session_error = $_.Exception.Message }
+      finally { Remove-PSSession -Session $session -ErrorAction SilentlyContinue }
+    }
+  }
+  $credential = $null
 }
 Write-EdithResult $result
 `;
+
+// What host_test reports about the PowerShell a WinRM host runs, from the
+// WSMAN_SCRIPT result.
+export function endpointReport(host, value = {}) {
+  const report = { endpoint_choice: host.endpoint ?? "auto" };
+  if (value.endpoint) report.endpoint = String(value.endpoint);
+  if (value.ps_edition) report.ps_edition = String(value.ps_edition);
+  if (value.ps_version) report.ps_version = String(value.ps_version);
+  const missing = Array.isArray(value.endpoints_missing) ? value.endpoints_missing : value.endpoints_missing ? [value.endpoints_missing] : [];
+  if (missing.includes("PowerShell.7")) report.note = "The host has no PowerShell.7 remoting endpoint, so Windows PowerShell 5.1 (Microsoft.PowerShell) is used. Running Enable-PSRemoting in PowerShell 7 on the host adds it.";
+  return report;
+}
 
 const firstLine = (text) => String(text ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
 
@@ -765,14 +942,25 @@ export async function hostTest(host, { signal, probe = tcpProbe, runJson = runPo
     result.error = `Port ${port} on ${host.address} is not reachable (${tcp.error ?? "closed"}).`;
   } else if (host.transport === "winrm") {
     const credential = host.auth === "credential" && host.credential_ref ? credentialPath(host.credential_ref, credentialDir) : null;
-    const run = await runJson(WSMAN_SCRIPT, { params: { address: host.address, port: host.port ?? null, use_ssl: Boolean(host.use_ssl), credential_path: credential }, timeoutMs: 60_000, signal });
+    const run = await runJson(WSMAN_SCRIPT, { params: { address: host.address, port: host.port ?? null, use_ssl: Boolean(host.use_ssl), credential_path: credential,
+      endpoints: winRmEndpoints(host.endpoint), open_timeout_ms: OPEN_TIMEOUT_MS }, timeoutMs: 90_000, signal });
     const value = run.value ?? {};
     result.wsman = Boolean(value.wsman);
     result.authenticated = Boolean(value.authenticated);
     result.auth = host.auth === "credential" ? `stored credential ${host.credential_ref}` : "current Windows identity";
-    result.ok = result.wsman && result.authenticated;
-    const problem = run.error ?? value.__error ?? value.wsman_error ?? value.auth_error;
+    Object.assign(result, endpointReport(host, value));
+    result.ok = result.wsman && result.authenticated && !value.session_error;
+    const problem = run.error ?? value.__error ?? value.wsman_error ?? value.auth_error ?? (value.session_error ? `The PowerShell session could not be opened: ${value.session_error}` : undefined);
     if (problem) result.error = firstLine(problem);
+  } else if (host.os === "windows") {
+    const run = await ssh(host, "Write-Output ('edith-ok ' + $PSVersionTable.PSEdition + ' ' + $PSVersionTable.PSVersion)", { timeoutMs: 20_000, signal });
+    const reply = /edith-ok (\S*) (\S+)/.exec(String(run.output ?? ""));
+    result.authenticated = run.exit_code === 0 && Boolean(reply);
+    result.ok = result.authenticated;
+    result.shell_choice = host.shell ?? "auto";
+    if (run.shell) result.shell = run.shell;
+    if (reply) { result.ps_edition = reply[1]; result.ps_version = reply[2]; }
+    if (!result.ok) result.error = firstLine(run.error ?? run.stderr ?? `exit ${run.exit_code}`);
   } else {
     const run = await ssh(host, "echo edith-ok", { timeoutMs: 20_000, signal });
     result.authenticated = run.exit_code === 0 && String(run.output ?? "").includes("edith-ok");

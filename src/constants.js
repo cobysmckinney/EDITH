@@ -1,6 +1,7 @@
 import { join, dirname, resolve as _resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { powerShellHost } from "./windows-system.js";
 
 export const CONFIG_DIR = join(homedir(), ".edith");
 export const CONFIG_PATH = join(CONFIG_DIR, "config");
@@ -51,10 +52,30 @@ export const MAX_SHELL_TIMEOUT_MS = 300_000;
 // Wingman's own long runs (a change's apply or rollback script, a WinRM
 // fan-out) may raise a session's limit up to this; a tool argument never can.
 export const MAX_INTERNAL_TIMEOUT_MS = 4 * 3_600_000;
-export function shellLabel(platform = process.platform) {
-  return platform === "win32" ? "Windows PowerShell (powershell.exe)" : "bash";
+// The PowerShell this process starts (src/windows-system.js): PowerShell 7
+// when installed, else Windows PowerShell 5.1. Worked out once, so the label
+// the model reads, the syntax it is told to write and the program that runs
+// its commands never disagree.
+export const POWERSHELL_HOST = powerShellHost();
+
+function hostFor(env) {
+  return env === process.env ? POWERSHELL_HOST : powerShellHost(env);
+}
+
+export function shellLabel(platform = process.platform, env = process.env) {
+  return platform === "win32" ? hostFor(env).label : "bash";
 }
 export const SHELL_DESCRIPTION = shellLabel();
+
+// One sentence for the model on which PowerShell syntax it may write; "" for
+// bash. PowerShell 7's operators are parse errors in Windows PowerShell 5.1.
+export function shellSyntaxNote(platform = process.platform, host = POWERSHELL_HOST) {
+  if (platform !== "win32") return "";
+  return host.edition === "core"
+    ? "PowerShell 7 syntax works: && and ||, ?? and ??=, and the ternary a ? b : c."
+    : "This is Windows PowerShell 5.1: &&, ||, ?? and the ternary operator are parse errors; use ';', if ($?) and if/else.";
+}
+export const SHELL_SYNTAX_NOTE = shellSyntaxNote();
 
 // Names for custom tools.
 export const TOOL_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;

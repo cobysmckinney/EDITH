@@ -27,8 +27,9 @@ programs from Program Files can run it) and the shortcuts are everyone's.
 That needs an administrator, and a Wingman folder only administrators can
 change. -PerUser sets it up for you alone, with neither.
 
-Run it from an administrator PowerShell:
-  powershell -ExecutionPolicy Bypass -File scripts\install-edith.ps1
+Run it from an administrator PowerShell (PowerShell 7; powershell in place
+of pwsh where PowerShell 7 is not installed):
+  pwsh -ExecutionPolicy Bypass -File scripts\install-edith.ps1
 
 Each finished step prints one line. In a console window the running step is
 a line that redraws (what it is doing, download progress, seconds so far);
@@ -226,7 +227,7 @@ function Invoke-Node([string]$Label, [string]$Waiting, [string]$Program, [string
   $started = Get-Date
   while (-not $process.HasExited) {
     $status = $Waiting; $percent = -1
-    $last = if ($Follow -and $Style.Live) { Get-Content -LiteralPath "$log.err" -Tail 1 -ErrorAction SilentlyContinue }
+    $last = if ($Follow -and $Style.Live) { Get-Content -LiteralPath "$log.err" -Tail 1 -Encoding UTF8 -ErrorAction SilentlyContinue }
     if ($last) {
       $status = "$last" -replace '^(EDITH|Wingman): ', '' -replace '\.+$', ''
       if ($Omit) { $status = $status.Replace($Omit, '') }
@@ -238,8 +239,10 @@ function Invoke-Node([string]$Label, [string]$Waiting, [string]$Program, [string
   Clear-RunningLine
   $result = @{
     ExitCode = $process.ExitCode
-    Output = @(Get-Content -LiteralPath "$log.out" -ErrorAction SilentlyContinue)
-    Errors = @(Get-Content -LiteralPath "$log.err" -ErrorAction SilentlyContinue)
+    # Node.js writes UTF-8; read without -Encoding, Windows PowerShell would
+    # take it for the ANSI code page.
+    Output = @(Get-Content -LiteralPath "$log.out" -Encoding UTF8 -ErrorAction SilentlyContinue)
+    Errors = @(Get-Content -LiteralPath "$log.err" -Encoding UTF8 -ErrorAction SilentlyContinue)
   }
   Remove-Item -LiteralPath "$log.out", "$log.err" -Force -ErrorAction SilentlyContinue
   return $result
@@ -739,5 +742,6 @@ if (-not $Nested) {
     'Open it with the Wingman shortcut on the Desktop or in the Start Menu.',
     "The shortcut runs: $launcher `"$mainJs`" desktop",
     $(if ($command) { 'The terminal interface (a maintenance tool): edith' } else { "The terminal interface: set ELECTRON_RUN_AS_NODE=1, then run $launcher `"$mainJs`"" }),
-    'Remove it later with: powershell -ExecutionPolicy Bypass -File scripts\install-edith.ps1 -Remove')
+    'Remove it later with: pwsh -ExecutionPolicy Bypass -File scripts\install-edith.ps1 -Remove',
+    '(powershell in place of pwsh where PowerShell 7 is not installed)')
 }

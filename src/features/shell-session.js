@@ -1,5 +1,6 @@
 // Persistent shell per chat. On Windows, run_shell runs in one long-lived
-// Windows PowerShell session per agent (src/ps-session.js), so variables,
+// PowerShell session per agent (src/ps-session.js; PowerShell 7 when
+// installed, else Windows PowerShell 5.1), so variables,
 // functions, modules, PSSessions and the location persist between calls.
 // fresh: true runs a one-off process as before. On Linux and macOS every
 // call stays a one-off bash process.

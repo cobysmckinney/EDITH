@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 
 const windows = process.platform === "win32";
 const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-scripts-")));
@@ -20,7 +21,7 @@ const scripts = await import("../src/scripts.js");
 const feature = (await import("../src/features/scripts.js")).default;
 const features = await import("../src/features/index.js");
 const { CONFIG_DIR } = await import("../src/constants.js");
-const { parsePowerShell, disposeScriptCheck } = await import("../src/script-check.js");
+const { parsePowerShell, disposeScriptCheck, configureScriptCheck, scriptCheckOptions, scriptHost } = await import("../src/script-check.js");
 const { decideApproval } = await import("../src/approvals.js");
 const { formatToolApproval } = await import("../src/ui-helpers.js");
 const { TOOL_DEFINITIONS, isReadOnlyTool } = await import("../src/tool-definitions.js");
@@ -30,6 +31,16 @@ const view = await import("../src/desktop/renderer/scripts-view.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+
+// The PowerShell saved scripts run in on this machine (PowerShell 7 when it is installed).
+const CORE_HOST = scriptHost().edition === "core";
+const CORE = { edition: "core", label: "PowerShell 7 (pwsh.exe)" };
+const DESKTOP = { edition: "desktop", label: "Windows PowerShell 5.1 (powershell.exe)" };
+const checkDefaults = scriptCheckOptions();
+function withHost(host, run) {
+  configureScriptCheck(host);
+  try { return run(); } finally { configureScriptCheck({ edition: checkDefaults.edition, label: checkDefaults.label }); }
+}
 
 const states = features.createFeatureStates("agent-scripts-test");
 const handlers = features.bindFeatureHandlers(states, "agent-scripts-test");
@@ -140,8 +151,25 @@ test("save refuses scripts with syntax errors", { skip: !windows, timeout: 120_0
   assert.match(result.error, /syntax error/);
   assert.ok(result.syntax_errors.length >= 1);
   assert.equal(existsSync(join(scripts.SCRIPTS_DIR, "Broken")), false);
+  // A script for Windows PowerShell 5.1 is checked as one, whichever PowerShell runs scripts here.
+  const for51 = await handlers.script_save({ name: "Ps7-For51", text: "#Requires -PSEdition Desktop\r\nGet-Date && Get-Date\r\n", description: "ps7 syntax in a 5.1 script" });
+  assert.equal(for51.not_saved, true, JSON.stringify(for51));
+  assert.match(for51.error, /PowerShell 7/);
   const ps7 = await handlers.script_save({ name: "Ps7", text: "Get-Date && Get-Date", description: "ps7 only" });
-  assert.equal(ps7.not_saved, true);
+  if (CORE_HOST) {
+    assert.equal(ps7.action, "script_saved", "&& is valid where scripts run in PowerShell 7");
+    assert.equal(scripts.readScriptMeta("Ps7").requires.target, "7");
+    scripts.deleteScript({ name: "Ps7" });
+  } else {
+    assert.equal(ps7.not_saved, true);
+  }
+  // A script that names the PowerShell 7 edition is checked for 7 even where 5.1 runs scripts, and saved.
+  const core = await handlers.script_save({ name: "Ps7-Core", text: "#Requires -PSEdition Core\r\nGet-Date && Get-Date\r\n", description: "ps7 script" });
+  assert.equal(core.action, "script_saved", core.error);
+  assert.equal(scripts.readScriptMeta("Ps7-Core").requires.target, "7");
+  if (CORE_HOST) assert.equal(core.host_note, undefined);
+  else assert.match(core.host_note, /PowerShell 7 is not installed/);
+  scripts.deleteScript({ name: "Ps7-Core" });
 });
 
 test("save derives parameters, adds help without touching the logic, and versions", { skip: !windows, timeout: 180_000 }, async () => {
@@ -407,8 +435,8 @@ test("the agent asks before a risky saved script runs and shows its findings", {
 // plain objects and Invoke-Command runs the real remote block as a local job.
 const FAKE_REMOTING = String.raw`
 function global:New-PSSession {
-  [CmdletBinding()] param([string[]]$ComputerName, $SessionOption, $ThrottleLimit, $Port, [switch]$UseSSL, $Credential)
-  foreach ($c in $ComputerName) { [pscustomobject]@{ ComputerName = $c; State = 'Opened'; Availability = 'Available' } }
+  [CmdletBinding()] param([string[]]$ComputerName, [string]$ConfigurationName, $SessionOption, $ThrottleLimit, $Port, [switch]$UseSSL, $Credential)
+  foreach ($c in $ComputerName) { [pscustomobject]@{ ComputerName = $c; ConfigurationName = $ConfigurationName; State = 'Opened'; Availability = 'Available' } }
 }
 function global:Remove-PSSession { [CmdletBinding()] param($Session) }
 function global:Invoke-Command {
@@ -498,10 +526,12 @@ test("script_test without a test framework is parse-only and installs nothing", 
 
 test("script_test with the installed Pester runs generated tests", { skip: !windows, timeout: 600_000 }, async (t) => {
   const found = await scripts.detectTestFrameworks();
-  t.diagnostic(`Pester: ${found.pester ?? "not installed"}; PSScriptAnalyzer: ${found.analyzer ?? "not installed"}`);
-  if (!found.pester) {
+  t.diagnostic(`Pester: ${found.pester ?? "not installed"}; PSScriptAnalyzer: ${found.analyzer ?? "not installed"}; host: ${scriptHost().label}`);
+  if (!scripts.usablePester(found.pester)) {
     const result = await handlers.script_test({ name: "Get-Report" });
     assert.ok(["psscriptanalyzer", "parse-only"].includes(result.method));
+    // PowerShell 7 lists Windows' own Pester 3.4, which does not run in it.
+    if (found.pester) assert.match(result.pester_note, /does not run in PowerShell 7/);
     return;
   }
   const noTests = await handlers.script_test({ name: "Get-Report" });
@@ -672,4 +702,84 @@ test("a script is the one its folder names, whatever meta.json says", (t) => {
   assert.equal(scripts.readScriptMeta("Identity-Nameless").name, "Identity-Nameless");
   // The capitalisation the script was saved with is kept when the folder is asked for in another case.
   assert.equal(scripts.readScriptMeta("Identity-Original").name, "Identity-Original");
+});
+
+test("a script is checked for the PowerShell its #Requires names, else the one scripts run in here", () => {
+  assert.deepEqual(scripts.scriptRequirements("#Requires -PSEdition Desktop\r\nGet-Date"), { editions: ["Desktop"], version: null });
+  assert.deepEqual(scripts.scriptRequirements("  #requires -Version 7.2 -RunAsAdministrator\n#REQUIRES -pse Core\n# requires -PSEdition Desktop"), { editions: ["Core"], version: "7.2" });
+  assert.deepEqual(scripts.scriptRequirements("Write-Output '#Requires -PSEdition Desktop'"), { editions: [], version: null }, "only a #Requires line counts");
+  assert.deepEqual(scripts.scriptRequirements("#Requires -Modules @{ ModuleName = 'x'; ModuleVersion = '1.0' }"), { editions: [], version: null });
+  assert.equal(scripts.libraryTarget({ editions: ["Desktop"] }, { ...CORE, target: "7" }), "5.1");
+  assert.equal(scripts.libraryTarget({ editions: ["Core"] }, { ...DESKTOP, target: "5.1" }), "7");
+  assert.equal(scripts.libraryTarget({ editions: [], version: "7.0" }, { ...DESKTOP, target: "5.1" }), "7");
+  assert.equal(scripts.libraryTarget({ editions: [], version: "5.1" }, { ...CORE, target: "7" }), "7");
+  assert.equal(scripts.libraryTarget({}, { ...DESKTOP, target: "5.1" }), "5.1");
+});
+
+test("a script that needs the other PowerShell is refused here, with what to do instead", () => {
+  const core = { ...CORE, target: "7" }, desktop = { ...DESKTOP, target: "5.1" };
+  assert.equal(scripts.hostRequirementProblem({ editions: [] }, core), null);
+  assert.equal(scripts.hostRequirementProblem({ editions: ["Core"] }, core), null);
+  assert.equal(scripts.hostRequirementProblem({ editions: ["Desktop"] }, desktop), null);
+  assert.equal(scripts.hostRequirementProblem({ editions: [], version: "5.1" }, core), null);
+  const needs51 = scripts.hostRequirementProblem({ editions: ["Desktop"] }, core);
+  assert.match(needs51, /requires Windows PowerShell 5\.1 \(#Requires -PSEdition Desktop\)/);
+  assert.match(needs51, /run in PowerShell 7 \(pwsh\.exe\)/);
+  assert.match(needs51, /does not start Windows PowerShell 5\.1/);
+  assert.match(needs51, /WinRM host/);
+  const needs7 = scripts.hostRequirementProblem({ editions: [], version: "7.2" }, desktop);
+  assert.match(needs7, /requires PowerShell 7 \(#Requires -Version 7\.2\)/);
+  assert.match(needs7, /PowerShell 7 is not installed/);
+});
+
+test("script_run refuses, before anything runs, a script for the PowerShell this computer does not run", (t) => {
+  const write = (folder, text, requires) => {
+    mkdirSync(join(scripts.SCRIPTS_DIR, folder), { recursive: true });
+    writeFileSync(join(scripts.SCRIPTS_DIR, folder, "script.ps1"), text);
+    const sha256 = createHash("sha256").update(text, "utf8").digest("hex");
+    writeFileSync(join(scripts.SCRIPTS_DIR, folder, "meta.json"), JSON.stringify({ name: folder, description: "demo", version: 1, sha256, parameters: [], requires }));
+  };
+  t.after(() => { for (const folder of ["Host-Desktop", "Host-Edited"]) rmSync(join(scripts.SCRIPTS_DIR, folder), { recursive: true, force: true }); });
+  write("Host-Desktop", "#Requires -PSEdition Desktop\nGet-WmiObject Win32_BIOS\n", { editions: ["Desktop"], ps_version: null });
+  withHost(CORE, () => {
+    assert.throws(() => scripts.prepareScriptRun({ name: "Host-Desktop" }), /Host-Desktop cannot run on this computer: it requires Windows PowerShell 5\.1/);
+    assert.equal(scripts.prepareScriptRun({ name: "Host-Desktop", host: "srv01" }).name, "Host-Desktop", "a WinRM host runs its own PowerShell");
+  });
+  withHost(DESKTOP, () => assert.equal(scripts.prepareScriptRun({ name: "Host-Desktop" }).name, "Host-Desktop"));
+  // Changed on disk since it was saved: what the file says now decides.
+  write("Host-Edited", "Get-Date\n", { editions: [], ps_version: null });
+  writeFileSync(join(scripts.SCRIPTS_DIR, "Host-Edited", "script.ps1"), "#Requires -Version 7.4\nGet-Date\n");
+  withHost(DESKTOP, () => assert.throws(() => scripts.prepareScriptRun({ name: "Host-Edited" }), /requires PowerShell 7 \(#Requires -Version 7\.4\)/));
+  withHost(CORE, () => assert.equal(scripts.prepareScriptRun({ name: "Host-Edited" }).modified, true));
+});
+
+test("PowerShell 7 needs Pester 4 or later; Windows' own Pester 3.4 is reported, not run", async (t) => {
+  const core = { ...CORE, target: "7" }, desktop = { ...DESKTOP, target: "5.1" };
+  assert.equal(scripts.usablePester("3.4.0", core), null);
+  assert.equal(scripts.usablePester("4.10.1", core), "4.10.1");
+  assert.equal(scripts.usablePester("5.6.1", core), "5.6.1");
+  assert.equal(scripts.usablePester("3.4.0", desktop), "3.4.0");
+  assert.equal(scripts.usablePester(null, core), null);
+  const folder = "Pester-Host";
+  t.after(() => rmSync(join(scripts.SCRIPTS_DIR, folder), { recursive: true, force: true }));
+  mkdirSync(join(scripts.SCRIPTS_DIR, folder, "tests"), { recursive: true });
+  writeFileSync(join(scripts.SCRIPTS_DIR, folder, "script.ps1"), "Get-Date\n");
+  writeFileSync(join(scripts.SCRIPTS_DIR, folder, "tests", `${folder}.Tests.ps1`), "Describe 'x' { It 'y' { 1 | Should -Be 1 } }\n");
+  writeFileSync(join(scripts.SCRIPTS_DIR, folder, "meta.json"), JSON.stringify({ name: folder, description: "demo", version: 1, parameters: [] }));
+  let ran = 0;
+  const runShell = async () => { ran++; return { stdout: "" }; };
+  configureScriptCheck(CORE);
+  try {
+    const result = await scripts.testScript({ name: folder }, { frameworks: { pester: "3.4.0", analyzer: null }, runShell });
+    assert.equal(ran, 0, "Pester 3.4 is never started in PowerShell 7");
+    assert.equal(result.method, "parse-only");
+    assert.equal(result.frameworks.pester, "3.4.0");
+    assert.match(result.pester_note, /Pester 3\.4\.0 .* does not run in PowerShell 7 \(pwsh\.exe\)/);
+    assert.match(result.note, /Install-Module Pester/);
+    rmSync(join(scripts.SCRIPTS_DIR, folder, "tests"), { recursive: true });
+    const written = await scripts.generateTests({ name: folder }, { frameworks: { pester: "3.4.0", analyzer: null } }).catch((error) => ({ error: error.message }));
+    // Writing needs the parser (Windows); off Windows it is refused for that reason.
+    if (written.error) assert.match(written.error, /could not be parse-checked/);
+    else { assert.equal(written.pester_syntax, "5"); assert.match(written.note, /does not run in PowerShell 7/); }
+  } finally { configureScriptCheck({ edition: checkDefaults.edition, label: checkDefaults.label }); }
 });

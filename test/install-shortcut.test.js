@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { terminalCommandText } from '../src/desktop/app-identity.js';
+import { powerShellHost } from '../src/windows-system.js';
+import { everyPowerShell, spawnPowerShellSync } from './powershells.js';
 
 const script = fileURLToPath(new URL('../scripts/install-edith.sh', import.meta.url));
 const mainJs = fileURLToPath(new URL('../src/main.js', import.meta.url));
@@ -23,7 +25,7 @@ function run(args, dirs, extra = {}) {
 }
 
 function readWindowsShortcut(path) {
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+  const result = spawnPowerShellSync(powerShellHost(), ['-NoProfile', '-NonInteractive', '-Command',
     '$l=(New-Object -ComObject WScript.Shell).CreateShortcut($env:EDITH_LNK); ' +
     '[Console]::Out.Write((@{target=$l.TargetPath;args=$l.Arguments;cwd=$l.WorkingDirectory;style=$l.WindowStyle;icon=$l.IconLocation} | ConvertTo-Json -Compress))'],
   { encoding: 'utf8', env: { ...process.env, EDITH_LNK: path } });
@@ -123,17 +125,21 @@ const ps1 = fileURLToPath(new URL('../scripts/install-edith.ps1', import.meta.ur
 // The "desktop runtime" these runs are given is this Node.js: setup runs
 // scripts with it as it would with electron.exe (ELECTRON_RUN_AS_NODE, which
 // node ignores), and nothing is downloaded.
-function runPowerShell(args, env = {}) {
-  return spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Runtime', process.execPath, ...args],
+// Each test runs under every PowerShell this computer has (test/powershells.js).
+function runPowerShell(host, args, env = {}) {
+  return spawnPowerShellSync(host, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Runtime', process.execPath, ...args],
     { encoding: 'utf8', env: { ...process.env, ...env } });
 }
+const windowsOnly = { skip: process.platform !== 'win32' };
 
-test('the Windows installer creates and removes the shortcuts and the edith command, which start the desktop runtime', { skip: process.platform !== 'win32' }, (t) => {
+for (const host of everyPowerShell()) {
+
+test(`the Windows installer creates and removes the shortcuts and the edith command, which start the desktop runtime (${host.image})`, windowsOnly, (t) => {
   const root = mkdtempSync(join(tmpdir(), 'edith ps1 shortcut '));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dirs = [join(root, 'desktop'), join(root, 'menu')];
   const bin = join(root, 'bin');
-  const created = runPowerShell(['-PerUser', '-SkipRuntimeCheck', '-ShortcutDirectories', dirs.join(';')], { EDITH_BIN_DIR: bin });
+  const created = runPowerShell(host, ['-PerUser', '-SkipRuntimeCheck', '-ShortcutDirectories', dirs.join(';')], { EDITH_BIN_DIR: bin });
   assert.equal(created.status, 0, created.stdout + created.stderr);
   for (const dir of dirs) assert.ok(existsSync(join(dir, 'Wingman.lnk')), `missing Wingman.lnk in ${dir}`);
   const link = readWindowsShortcut(join(dirs[0], 'Wingman.lnk'));
@@ -159,19 +165,19 @@ test('the Windows installer creates and removes the shortcuts and the edith comm
   assert.match(created.stdout, /^ {2}\+ edith command {2}.*edith\.cmd\r?$/m);
   assert.doesNotMatch(created.stdout, /[^\x09\x0A\x0D\x20-\x7E]/, 'no symbols or colour codes when output is not a console');
 
-  const removed = runPowerShell(['-Remove', '-ShortcutDirectories', dirs.join(';')], { EDITH_BIN_DIR: bin });
+  const removed = runPowerShell(host, ['-Remove', '-ShortcutDirectories', dirs.join(';')], { EDITH_BIN_DIR: bin });
   assert.equal(removed.status, 0, removed.stdout + removed.stderr);
   for (const dir of dirs) assert.ok(!existsSync(join(dir, 'Wingman.lnk')));
   assert.ok(!existsSync(join(bin, 'edith.cmd')));
   assert.equal(removed.stdout.match(/^ {2}\+ Removed {2}.*Wingman\.lnk\r?$/gm)?.length, 2);
 });
 
-test('the Windows installer says why the desktop runtime did not start, and still creates the shortcuts', { skip: process.platform !== 'win32' }, (t) => {
+test(`the Windows installer says why the desktop runtime did not start, and still creates the shortcuts (${host.image})`, windowsOnly, (t) => {
   const root = mkdtempSync(join(tmpdir(), 'edith ps1 runtime '));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   // A runtime that is not there: the check fails at once, with nothing downloaded.
   const env = { ...process.env, EDITH_ELECTRON_PATH: join(root, 'missing', 'electron.exe') };
-  const run = (extra = {}) => spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Runtime', process.execPath,
+  const run = (extra = {}) => spawnPowerShellSync(host, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Runtime', process.execPath,
     '-PerUser', '-ShortcutDirectories', join(root, 'desktop')], { encoding: 'utf8', env: { ...env, ...extra } });
   const result = run();
   assert.equal(result.status, 2, result.stdout + result.stderr);
@@ -186,13 +192,13 @@ test('the Windows installer says why the desktop runtime did not start, and stil
   assert.doesNotMatch(nested.stdout, /W I N G M A N|Node\.js|could not start on this computer|Desktop runtime {2}from/);
 });
 
-test('the Windows installer says when Windows will not start the desktop runtime', { skip: process.platform !== 'win32' }, (t) => {
+test(`the Windows installer says when Windows will not start the desktop runtime (${host.image})`, windowsOnly, (t) => {
   const root = mkdtempSync(join(tmpdir(), 'edith ps1 blocked '));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   // Not a program Windows can start: Start-Process fails, as it does for one a policy blocks.
   const runtime = join(root, 'electron.exe');
   writeFileSync(runtime, 'not a program');
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Runtime', runtime,
+  const result = spawnPowerShellSync(host, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Runtime', runtime,
     '-PerUser', '-ShortcutDirectories', join(root, 'desktop')], { encoding: 'utf8' });
   assert.equal(result.status, 2, result.stdout + result.stderr);
   assert.match(result.stdout, /x Desktop runtime {2}Windows would not start it/);
@@ -203,11 +209,11 @@ test('the Windows installer says when Windows will not start the desktop runtime
 
 // Setup is for every user unless -PerUser: the runtime then goes under
 // Program Files, which needs an administrator.
-test('the Windows installer sets up for every user by default, and refuses without administrator rights', { skip: process.platform !== 'win32' }, (t) => {
+test(`the Windows installer sets up for every user by default, and refuses without administrator rights (${host.image})`, windowsOnly, (t) => {
   const elevated = /S-1-16-12288/.test(spawnSync('whoami', ['/groups'], { encoding: 'utf8' }).stdout ?? '');
   if (elevated) return t.skip('running elevated');
   for (const scope of [[], ['-AllUsers']]) {
-    const result = runPowerShell([...scope, '-SkipRuntimeCheck', '-ShortcutDirectories', join(tmpdir(), 'edith-never-created')]);
+    const result = runPowerShell(host, [...scope, '-SkipRuntimeCheck', '-ShortcutDirectories', join(tmpdir(), 'edith-never-created')]);
     assert.doesNotMatch(result.stdout, /Desktop runtime/, 'nothing is downloaded or unpacked first');
     assert.equal(result.status, 1);
     assert.match(result.stdout, /every user needs an administrator PowerShell/);
@@ -219,7 +225,7 @@ test('the Windows installer sets up for every user by default, and refuses witho
 // Every user's shortcut would run code from the folder: a folder other users
 // can change is refused before anything is created (#382). Needs an
 // administrator, as setup for every user does.
-test('an all-users install refuses a folder that other users can change', { skip: process.platform !== 'win32' }, (t) => {
+test(`an all-users install refuses a folder that other users can change (${host.image})`, windowsOnly, (t) => {
   const elevated = /S-1-16-12288/.test(spawnSync('whoami', ['/groups'], { encoding: 'utf8' }).stdout ?? '');
   if (!elevated) return t.skip('needs an administrator');
   const root = fakeInstalledCopy(t);
@@ -227,7 +233,7 @@ test('an all-users install refuses a folder that other users can change', { skip
   const granted = spawnSync('icacls', [root, '/grant', '*S-1-5-32-545:(OI)(CI)M'], { encoding: 'utf8' });
   assert.equal(granted.status, 0, granted.stdout + granted.stderr);
   const shortcuts = join(root, 'shortcuts');
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
+  const result = spawnPowerShellSync(host, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
     '-Runtime', process.execPath, '-SkipRuntimeCheck', '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root });
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.match(result.stdout, /every user needs a folder only administrators can change, but .* can be changed by .*Users/);
@@ -238,6 +244,8 @@ test('an all-users install refuses a folder that other users can change', { skip
   assert.ok(named.some((name) => result.stdout.includes(name)), `the install folder is named: ${result.stdout}`);
   assert.equal(existsSync(shortcuts), false, 'no shortcut is created');
 });
+
+}
 
 // A stand-in installed copy (release.json, no .git) holding the real scripts
 // and a src/main.js that records how it was started.
@@ -254,15 +262,18 @@ function fakeInstalledCopy(t) {
   return root;
 }
 
-test('in an installed copy, install-edith.ps1 -Remove runs src/main.js uninstall with the desktop runtime', { skip: process.platform !== 'win32' }, (t) => {
+for (const host of everyPowerShell()) {
+test(`in an installed copy, install-edith.ps1 -Remove runs src/main.js uninstall with the desktop runtime (${host.image})`, windowsOnly, (t) => {
   const root = fakeInstalledCopy(t);
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
+  const result = spawnPowerShellSync(host, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
     '-Runtime', process.execPath, '-Remove', '-Data'], { encoding: 'utf8', cwd: root });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const started = JSON.parse(readFileSync(join(root, 'started.json'), 'utf8'));
   assert.deepEqual(started.args, ['uninstall', '--data']);
   assert.ok(!started.cwd.toLowerCase().startsWith(root.toLowerCase()), 'it runs from outside the folder it removes');
 });
+
+}
 
 test('in an installed copy, install-edith.sh --remove runs node src/main.js uninstall', { skip: !supported }, (t) => {
   const root = fakeInstalledCopy(t);
@@ -274,10 +285,11 @@ test('in an installed copy, install-edith.sh --remove runs node src/main.js unin
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'started.json'), 'utf8')).args, ['uninstall']);
 });
 
+for (const host of everyPowerShell()) {
 // #523: setup checks the runtime through the launcher's check mode, which
 // runs in the active release. #569: the copied-file mark is cleared only
 // outside node_modules, versions and .git, and not at all when nested.
-test('setup checks the runtime through src/main.js check and clears the copied-file mark only where it matters', { skip: process.platform !== 'win32' }, (t) => {
+test(`setup checks the runtime through src/main.js check and clears the copied-file mark only where it matters (${host.image})`, windowsOnly, (t) => {
   const root = fakeInstalledCopy(t);
   const marked = (path) => existsSync(`${path}:Zone.Identifier`);
   const mark = (path) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, 'x\n'); writeFileSync(`${path}:Zone.Identifier`, '[ZoneTransfer]\r\nZoneId=3\r\n'); };
@@ -285,7 +297,7 @@ test('setup checks the runtime through src/main.js check and clears the copied-f
   for (const path of [own, release, dependency]) mark(path);
   if (!marked(own)) return t.skip('this file system has no alternate data streams');
   const shortcuts = join(root, 'shortcuts');
-  const setup = (env = {}) => spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
+  const setup = (env = {}) => spawnPowerShellSync(host, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
     '-Runtime', process.execPath, '-PerUser', '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root, env: { ...process.env, ...env } });
   const result = setup();
   assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -298,3 +310,4 @@ test('setup checks the runtime through src/main.js check and clears the copied-f
   assert.equal(nested.status, 0, nested.stdout + nested.stderr);
   assert.equal(marked(own), true, 'files install.mjs wrote carry no mark, so a nested run skips the step');
 });
+}

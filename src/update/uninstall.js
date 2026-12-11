@@ -19,7 +19,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { installRoot, versionsDir } from "./versions.js";
 import { processAlive } from "../process-owner.js";
-import { windowsPowerShell, windowsSystemTool } from "../windows-system.js";
+import { POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, powerShellHost, windowsSystemTool } from "../windows-system.js";
 import { terminalCommandPath } from "../desktop/app-identity.js";
 import { terminalInput, releaseTerminalInput } from "../console-input.js";
 import { powerShellLiteral, runElevated } from "./elevate.js";
@@ -71,12 +71,20 @@ export function runsThisCopy(text, root, platform = process.platform) {
   return normal(plain).includes(main);
 }
 
+// Runs script in PowerShell (7 when installed, src/windows-system.js), its
+// output in UTF-8 so paths with other characters arrive intact.
+function runPowerShell(script, env, options = {}) {
+  const host = powerShellHost(env);
+  return spawnSync(host.path, ["-NoProfile", "-NonInteractive", "-Command", `${POWERSHELL_UTF8_OUTPUT}; ${script}`],
+    { encoding: "utf8", windowsHide: true, ...options, env: powerShellChildEnv(host, options.env ?? process.env) });
+}
+
 // Folders the installers put shortcuts in: [{ folder, admin }]. admin marks
 // the all-users folders (install-edith.ps1, unless -PerUser).
 function windowsShortcutFolders(env) {
   const script = "[Environment]::GetFolderPath('Desktop'); [Environment]::GetFolderPath('Programs'); " +
     "[Environment]::GetFolderPath('CommonDesktopDirectory'); [Environment]::GetFolderPath('CommonPrograms')";
-  const run = spawnSync(windowsPowerShell(env), ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, timeout: 20_000 });
+  const run = runPowerShell(script, env, { timeout: 20_000 });
   const lines = String(run.stdout ?? "").split(/\r?\n/).map((line) => line.trim());
   const folders = lines.length >= 4 && lines[0] ? lines.slice(0, 4) : [
     join(env.USERPROFILE ?? homedir(), "Desktop"), join(env.APPDATA ?? "", "Microsoft", "Windows", "Start Menu", "Programs"),
@@ -96,8 +104,7 @@ function lnkArguments(paths, env) {
   if (!paths.length) return new Map();
   const script = "$shell = New-Object -ComObject WScript.Shell; foreach ($path in $env:EDITH_LNKS.Split('|')) { " +
     "$link = $shell.CreateShortcut($path); Write-Output ($path + '|' + $link.TargetPath + ' ' + $link.Arguments) }";
-  const run = spawnSync(windowsPowerShell(env), ["-NoProfile", "-NonInteractive", "-Command", script],
-    { encoding: "utf8", windowsHide: true, timeout: 20_000, env: { ...env, EDITH_LNKS: paths.join("|") } });
+  const run = runPowerShell(script, env, { timeout: 20_000, env: { ...env, EDITH_LNKS: paths.join("|") } });
   const found = new Map();
   for (const line of String(run.stdout ?? "").split(/\r?\n/)) {
     const at = line.indexOf("|");
@@ -147,7 +154,7 @@ export function recordedEdithProcesses({ root, home, selfPids, alive = processAl
 export function listProcesses(env = process.env, platform = process.platform) {
   if (platform === "win32") {
     const script = "Get-CimInstance Win32_Process | ForEach-Object { Write-Output ([string]$_.ProcessId + '|' + $_.ExecutablePath + ' ' + $_.CommandLine) }";
-    const run = spawnSync(windowsPowerShell(env), ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, timeout: 30_000, maxBuffer: 64 << 20 });
+    const run = runPowerShell(script, env, { timeout: 30_000, maxBuffer: 64 << 20 });
     if (run.status !== 0) return null;
     return String(run.stdout).split(/\r?\n/).map((line) => line.split("|")).filter(([pid]) => /^\d+$/.test(pid))
       .map(([pid, ...rest]) => ({ pid: Number(pid), command: rest.join("|") }));
@@ -375,13 +382,14 @@ export async function runUninstall(args = [], options = {}) {
   if (elevated.length) {
     write("Windows asks for an administrator to remove the parts under Program Files.");
     let answer = { approved: false };
+    let failed = false;
     try { answer = await (options.elevate ?? runElevated)({ script: adminRemovalScript(elevated.map((item) => item.path), process.pid), wait: false, platform }); }
-    catch (error) { write(`Could not ask for an administrator (${error.message}).`); }
+    catch (error) { failed = true; write(`Could not ask for an administrator (${error.message}).`); }
     if (answer.approved) {
       left = plan.admin.filter((item) => !elevated.includes(item));
       write("They are removed a few seconds after this ends.");
     } else {
-      write(`Nobody approved it, so these are left in place:\n${elevated.map((item) => `  ${item.path}`).join("\n")}\n` +
+      write(`${failed ? "So" : "Nobody approved it, so"} these are left in place:\n${elevated.map((item) => `  ${item.path}`).join("\n")}\n` +
         "  Remove them from an administrator PowerShell with: Remove-Item -Recurse -Force -LiteralPath '<path>'");
     }
   }

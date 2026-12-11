@@ -10,8 +10,9 @@
 import {
   saveScript, listScripts, showScript, prepareScriptRun, loadSavedScript, loadScriptTests, scriptRiskFindings, recordScriptRun, testScript,
   generateTests, deleteScript, exportScript, writeParamsFile, buildRunCommand, SCRIPT_ORIGINS, validateScriptName, scriptSaveSource,
+  checkLibraryScript,
 } from "../scripts.js";
-import { checkScript, formatParseErrors } from "../script-check.js";
+import { formatParseErrors } from "../script-check.js";
 import { runShellInSession } from "./shell-session.js";
 import { runRemoteScript, assessRemoteCommand } from "../remote.js";
 import { resolveTargets } from "../hosts.js";
@@ -28,7 +29,7 @@ const definitions = [
   definition("script_save",
     "Save a PowerShell script to the script library (~/.edith/scripts) as a reusable, versioned tool. It is parsed first: scripts with "
       + "syntax errors are refused. Parameters come from its param() block (types, Mandatory, ValidateSet, help), and risky operations, "
-      + "admin needs and PowerShell 5.1 compatibility are recorded. If it has no comment-based help, help is generated from the "
+      + "admin needs and PowerShell compatibility are recorded (checked for the PowerShell its #Requires names, else the one scripts run in here). If it has no comment-based help, help is generated from the "
       + "description and parameters and added at the top (the code itself is not changed). Saving over an existing name needs "
       + "overwrite: true and keeps every earlier version. Give exactly one of text or path: to save a .ps1 file that is already on "
       + "disk pass its path, never read it and retype it as text.",
@@ -64,7 +65,7 @@ const definitions = [
       host: { type: "string", description: "Run on a WinRM inventory host (or tag:<tag> for several) instead of this machine; per-host results like run_remote. Read-only hosts refuse scripts that are not read-only; production hosts always ask." },
     }, ["name"]),
   definition("script_test",
-    "Test a saved script without installing anything: runs its Pester tests (tests/<name>.Tests.ps1) when Pester is installed, "
+    "Test a saved script without installing anything: runs its Pester tests (tests/<name>.Tests.ps1) when a Pester that runs here is installed (PowerShell 7 needs Pester 4 or later), "
       + "else PSScriptAnalyzer when installed, else a parse-only check, and reports which was used. Pester runs the tests file, which may run the script: the user sees the risks of both.",
     { name: NAME }, ["name"]),
   definition("script_generate_tests",
@@ -194,7 +195,7 @@ async function preflightScriptSave(args = {}, { signal } = {}) {
     validateScriptName(args.name);
     ({ file } = scriptSaveSource(args));
   } catch (error) { return refuse(error.message); }
-  const report = await checkScript({ text: file.text, target_version: "5.1" }, { signal });
+  const report = await checkLibraryScript(file.text, { signal });
   if (!report.available) return refuse(`the script could not be checked (${report.reason}). Scripts are only saved after PowerShell's parser accepts them.`);
   if (report.errors.length) {
     return refuse(`${file.path} has ${report.errors.length} syntax error${report.errors.length === 1 ? "" : "s"} (${formatParseErrors(report.errors).join("; ")}).`);
@@ -364,7 +365,7 @@ export default {
     id: "scripts",
     title: "Script library",
     summary: "Load before writing a non-trivial PowerShell script (a saved one may already fit; check_script finds " +
-      "syntax and 5.1 problems), or to save, run, test or export the user's saved scripts.",
+      "syntax and compatibility problems), or to save, run, test or export the user's saved scripts.",
   },
   handlers: {
     script_save: handleSave, script_list: handleList, script_show: handleShow, script_run: handleRun, script_test: handleTest,

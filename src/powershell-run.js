@@ -1,4 +1,5 @@
-// Starting powershell.exe for a bounded run: runPowerShellProcess is the one
+// Starting PowerShell (pwsh.exe, or powershell.exe where PowerShell 7 is not
+// installed; src/windows-system.js) for a bounded run: runPowerShellProcess is the one
 // spawn / timeout / cancel / exit skeleton, shared by runPowerShellScript
 // (below) and a safe change's script runs (src/change-runners.js).
 //
@@ -18,12 +19,12 @@ const OUTPUT_LIMIT = 16_000;
 // How long a finished script's output pipes are read before it is reported.
 const EXIT_GRACE_MS = 1_000;
 
-// Runs powershell.exe with `args`, passing each output chunk (a Buffer) to
+// Runs PowerShell with `args`, passing each output chunk (a Buffer) to
 // onStdout / onStderr along with stop(reason), which ends the run and its
 // whole process tree. Resolves once it has ended:
 //   { code, stopped }   stopped: "" or the reason ("timed_out", "cancelled",
 //                       or what the caller passed to stop)
-//   { startError }      powershell.exe could not be started
+//   { startError }      PowerShell could not be started
 // The caller checks signal.aborted before starting.
 export function runPowerShellProcess(args, { timeoutMs, signal, onStdout = () => {}, onStderr = () => {} } = {}) {
   return new Promise((resolve) => {
@@ -73,7 +74,9 @@ const STOP_MESSAGES = {
 // outcome_unknown when it was stopped). outputLimit bounds each stream: more
 // output than that stops the script, since callers only expect a short
 // reply. keepOutput adds what the script printed to an error result too.
-export async function runPowerShellScript(script, timeoutMs = 10_000, signal, { outputLimit = OUTPUT_LIMIT, keepOutput = false } = {}) {
+// The default limit leaves room for PowerShell 7's slower start.
+export const DEFAULT_SCRIPT_TIMEOUT_MS = 20_000;
+export async function runPowerShellScript(script, timeoutMs = DEFAULT_SCRIPT_TIMEOUT_MS, signal, { outputLimit = OUTPUT_LIMIT, keepOutput = false } = {}) {
   if (signal?.aborted) return { error: "PowerShell operation cancelled.", not_executed: true };
   const output = { stdout: "", stderr: "" };
   const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };

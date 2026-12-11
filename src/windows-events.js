@@ -170,17 +170,21 @@ export function normalizeQuery(args = {}) {
 }
 
 // Writes one JSON object per event to events.jsonl. JavaScriptSerializer is
-// much faster than ConvertTo-Json in Windows PowerShell 5.1.
+// much faster than ConvertTo-Json in Windows PowerShell 5.1. PowerShell 7
+// uses ConvertTo-Json: there the assembly loads but serializing fails
+// (System.Web is .NET Framework only). The time window arrives as epoch
+// milliseconds, never as date text, which PowerShell editions read
+// differently.
 const QUERY_SCRIPT = String.raw`
-$filter = @{ LogName = [string[]]@($params.logs); StartTime = ([datetime]::Parse($params.start, $null, [Globalization.DateTimeStyles]::RoundtripKind)).ToLocalTime() }
-if ($params.end) { $filter.EndTime = ([datetime]::Parse($params.end, $null, [Globalization.DateTimeStyles]::RoundtripKind)).ToLocalTime() }
+$filter = @{ LogName = [string[]]@($params.logs); StartTime = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$params.start_ms).LocalDateTime }
+if ($null -ne $params.end_ms) { $filter.EndTime = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$params.end_ms).LocalDateTime }
 if (@($params.levels).Count -gt 0) { $filter.Level = [int[]]@($params.levels) }
 if (@($params.providers).Count -gt 0) { $filter.ProviderName = [string[]]@($params.providers) }
 if (@($params.eventIds).Count -gt 0) { $filter.Id = [int[]]@($params.eventIds) }
 $path = Join-Path $EdithDir 'events.jsonl'
 $writer = New-Object System.IO.StreamWriter($path, $false, (New-Object System.Text.UTF8Encoding $false))
 $serializer = $null
-try { Add-Type -AssemblyName System.Web.Extensions; $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer; $serializer.MaxJsonLength = 16777216 } catch {}
+if ($PSVersionTable.PSEdition -ne 'Core') { try { Add-Type -AssemblyName System.Web.Extensions; $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer; $serializer.MaxJsonLength = 16777216 } catch { $serializer = $null } }
 $count = 0
 $status = 'ok'
 $detail = ''
@@ -226,11 +230,19 @@ function timeoutFor(maxEvents) {
   return Math.min(300_000, 60_000 + maxEvents * 10);
 }
 
+// The QUERY_SCRIPT parameters of a validated query.
+export function eventQueryParams(query) {
+  return {
+    logs: query.logs, start_ms: Date.parse(query.start), end_ms: query.end ? Date.parse(query.end) : null,
+    levels: query.levels, providers: query.providers, eventIds: query.eventIds, maxEvents: query.maxEvents,
+  };
+}
+
 // Runs a validated query. Resolves { events, truncated, status } or { error, needs_admin? }.
 export async function fetchEvents(query, { signal, run, remote } = {}) {
   if (process.platform !== "win32" && !run) return { error: "Windows event logs are only available on Windows." };
   const result = await runPowerShellJson(QUERY_SCRIPT, {
-    params: { logs: query.logs, start: query.start, end: query.end, levels: query.levels, providers: query.providers, eventIds: query.eventIds, maxEvents: query.maxEvents },
+    params: eventQueryParams(query),
     timeoutMs: timeoutFor(query.maxEvents), signal, files: ["events.jsonl"], ...(run ? { run } : {}), ...(remote ? { remote } : {}),
   });
   if (result.error) return { error: result.error, outcome_unknown: result.outcome_unknown };

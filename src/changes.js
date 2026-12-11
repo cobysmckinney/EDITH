@@ -13,7 +13,7 @@
 // PowerShell.
 //
 // A snapshot, or a restore from snapshots, runs one program for all of a
-// change's targets (one powershell.exe, or one WinRM round trip), each target
+// change's targets (one PowerShell process, or one WinRM round trip), each target
 // with its own reply. On an inventory host the snapshot artifacts (state
 // JSON, .reg export, file copy, task XML, policy export) come back as content
 // into this record's folder (bounded, REMOTE_FILE_BUDGET_BYTES per run; a
@@ -24,13 +24,14 @@ import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rm
 import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { classifyCommand, describeRisk, mergeFindings } from "./command-safety.js";
-import { preflightShellCommand, parsePowerShell, scriptReport, SCRIPT_REPORT_PARSE } from "./script-check.js";
+import { preflightShellCommand, parsePowerShell, scriptReport, syntaxErrorsFor, SCRIPT_REPORT_PARSE } from "./script-check.js";
 import { assignmentProblem, commandProblem, memberCallProblem, redirectionProblem, readOnlyCommandProblem, typeConversionProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
 import { writeOutputFile, fileStamp } from "./output-files.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { targetsProgram } from "./changes-powershell.js";
 import { getHost, isLocalHostName } from "./hosts.js";
-import { winRmTarget, assessRemoteCommand, REMOTE_FILE_BUDGET_BYTES } from "./remote.js";
+import { powerShellHost } from "./windows-system.js";
+import { winRmTarget, assessRemoteCommand, remoteSyntaxTarget, REMOTE_FILE_BUDGET_BYTES } from "./remote.js";
 import { normalizeTarget, artifactName, stateName, targetArgs, targetType } from "./change-targets.js";
 import {
   ROLLBACKABLE, isChangeId, recordDir, nowIso, text, reserveId, loadRecord, saveRecord, addHistory, readScript, scriptHash,
@@ -162,7 +163,7 @@ async function changeOperation(args, work) {
 // worker): its syntax errors, its check_script report (check) and, for names
 // in classify, what preview needs (which commands declare -WhatIf, method
 // calls and redirections).
-async function analyzeScripts(scripts, classify = [], signal) {
+async function analyzeScripts(scripts, classify = [], signal, target = undefined) {
   const result = {};
   for (const [name, value] of Object.entries(scripts)) {
     const script = String(value ?? "");
@@ -171,8 +172,8 @@ async function analyzeScripts(scripts, classify = [], signal) {
       parsed = await parsePowerShell(script, { ...SCRIPT_REPORT_PARSE, signal, ...(classify.includes(name) ? READ_ONLY_PARSE : {}) });
     } catch (error) { return { error: `Could not parse the scripts: ${error.message}` }; }
     if (!parsed.available) return { error: `Could not parse the scripts: ${parsed.reason}` };
-    result[name] = { parse_errors: parsed.errors.map((error) => `line ${error.line}: ${error.message}`), parsed,
-      ...(script ? { check: scriptReport(parsed, { text: script }) } : {}) };
+    result[name] = { parse_errors: syntaxErrorsFor(parsed, target).map((error) => `line ${error.line}: ${error.message}`), parsed,
+      ...(script ? { check: scriptReport(parsed, { text: script, target }) } : {}) };
   }
   return { result };
 }
@@ -192,9 +193,10 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
   let plan;
   try { plan = validatePlan(args); } catch (error) { return { error: error.message }; }
   const scripts = Object.fromEntries(Object.entries(plan.scripts).filter(([, value]) => value));
-  const analysis = await analyzeScripts(scripts, ["apply"], signal);
+  const analysis = await analyzeScripts(scripts, ["apply"], signal, scriptTarget({ host: plan.host }));
   if (analysis.error) return { error: analysis.error };
-  const dryRun = previewAnalysis(analysis.result.apply?.parsed, scripts.apply);
+  const core = mayRunInPowerShell7({ host: plan.host });
+  const dryRun = previewAnalysis(analysis.result.apply?.parsed, scripts.apply, { core });
   const parseErrors = Object.entries(analysis.result).flatMap(([name, item]) => (item.parse_errors ?? []).map((message) => `${name}_script ${message}`));
   if (parseErrors.length) return { error: "The scripts have PowerShell syntax errors; nothing was recorded.", parse_errors: parseErrors };
   const scriptCheck = scriptChecks(analysis);
@@ -231,6 +233,9 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
   const warnings = [];
   if (record.requires_admin && elevated === false) warnings.push("This change needs administrator rights and Wingman is not elevated: change_apply and change_rollback will ask the user to run it as Administrator in this chat's elevated session (Windows shows one UAC prompt), and snapshots, preview and verify ask before running elevated.");
   if (remoteHost?.read_only) warnings.push(`${remoteHost.name} is marked read-only: change_apply and change_rollback will be refused there.`);
+  if (core && dryRun.compatibilityModules.length) {
+    warnings.push(`apply_script uses ${dryRun.compatibilityModules.join(", ")}, which PowerShell 7 loads only through the Windows PowerShell compatibility layer: it starts powershell.exe, which policy may block. Prefer commands PowerShell 7 runs natively (for Windows features, the DISM cmdlets such as Enable-WindowsOptionalFeature).`);
+  }
   return {
     action: "change_planned", id, status: record.status, host: record.host, record_path: dir,
     targets: plan.targets.map((target) => target.label),
@@ -483,9 +488,66 @@ function readOnlyCommandReason(item) {
   return text ? text.replace(/^Refused: /, "").trim() : null;
 }
 
-// One item of previewItems -> { blocking, whatif, native, reason }.
-export function classifyPreviewCommand(item) {
+// Modules that PowerShell 7 loads only through the Windows PowerShell
+// compatibility layer: their commands are proxies that run in a hidden
+// powershell.exe (implicit remoting), which may not pass the preview's
+// $WhatIfPreference on, so they could really make the change. The layer also
+// starts Windows PowerShell, which policy blocks on some machines. Matched by
+// command name: the parse does not say which module a command comes from.
+// Microsoft.PowerShell.LocalAccounts and GroupPolicy are listed to be safe:
+// whether PowerShell 7 loads them natively depends on the Windows version.
+const COMPATIBILITY_LAYER_COMMANDS = [
+  { module: "ServerManager", pattern: /^[a-z]+-windowsfeature$|^[a-z]+-servermanagerstandarduserremoting$/i },
+  { module: "WebAdministration", pattern: /^(?!invoke-webrequest$)[a-z]+-web[a-z]*$/i },
+  { module: "ADDSDeployment", pattern: /^[a-z]+-adds[a-z]*$/i },
+  { module: "RemoteDesktop", pattern: /^[a-z]+-rd[a-z]+$/i },
+  { module: "WindowsServerBackup", pattern: /^[a-z]+-wb[a-z]+$/i },
+  { module: "UpdateServices", pattern: /^[a-z]+-wsus[a-z]*$/i },
+  { module: "PSScheduledJob", pattern: /^[a-z]+-(scheduledjob|scheduledjoboption|jobtrigger)$/i },
+  { module: "BestPractices", pattern: /^[a-z]+-bpa[a-z]+$/i },
+  { module: "ADFS", pattern: /^[a-z]+-adfs[a-z]+$/i },
+  { module: "GroupPolicy", pattern: /^[a-z]+-gp(o|link|inheritance|permission|prefregistryvalue|registryvalue|resultantsetofpolicy|startergpo)$/i },
+  { module: "Microsoft.PowerShell.LocalAccounts", pattern: /^[a-z]+-local(user|group|groupmember)$/i },
+];
+const COMMAND_KINDS = new Set(["cmdlet", "function", "unknown", null, undefined]);
+
+// The compatibility-layer module a parsed command belongs to, or null.
+export function compatibilityLayerModule(item) {
+  if (!COMMAND_KINDS.has(item?.kind)) return null;
   const name = String(item.name ?? "");
+  return COMPATIBILITY_LAYER_COMMANDS.find((entry) => entry.pattern.test(name))?.module ?? null;
+}
+
+// The command itself was given -WhatIf (or an abbreviation, or -WhatIf:$true).
+const explicitWhatIf = (item) => !item.whatifDisabled
+  && (item.elements ?? []).some((element) => element?.kind === "parameter" && /^-?wh(a(t(if?)?)?)?$/i.test(String(element.name ?? "")));
+
+// Whether a change's scripts may run in PowerShell 7: this machine's
+// PowerShell (the resolver's), or a host's endpoint unless it is pinned to
+// Windows PowerShell 5.1 (auto prefers PowerShell 7).
+// The PowerShell version a change's scripts must parse in: the local host's,
+// or on a remote host 5.1 unless it is pinned to PowerShell 7.
+function scriptTarget(record) {
+  if (!isRemoteRecord(record)) return undefined;
+  const entry = getHost(record.host);
+  return entry ? remoteSyntaxTarget([entry]) : "5.1";
+}
+
+export function mayRunInPowerShell7(record, { host = powerShellHost(), hosts } = {}) {
+  if (!isRemoteRecord(record)) return host.edition === "core";
+  const entry = hosts ? hosts.find((candidate) => candidate.name === record.host) : getHost(record.host);
+  return (entry?.endpoint ?? "auto") !== "Microsoft.PowerShell";
+}
+
+// One item of previewItems -> { blocking, whatif, native, reason }.
+// core: the preview may run in PowerShell 7 (mayRunInPowerShell7).
+export function classifyPreviewCommand(item, { core = false } = {}) {
+  const name = String(item.name ?? "");
+  const compatibility = core ? compatibilityLayerModule(item) : null;
+  if (compatibility && !explicitWhatIf(item)) {
+    return { blocking: true, compatibility,
+      reason: `${name} is in the ${compatibility} module, which PowerShell 7 loads through the Windows PowerShell compatibility layer (a hidden powershell.exe, blocked by policy on some machines); it may not pass the preview's -WhatIf on and could really run. A command given -WhatIf itself is previewed` };
+  }
   switch (item.kind) {
     case "dynamic": return { blocking: true, reason: "the command name is computed at run time, so Wingman cannot tell whether it honors -WhatIf" };
     // Decision: a command this machine does not have (repadmin without the
@@ -532,14 +594,15 @@ export function classifyPreviewCommand(item) {
 // the native commands among them, and the commands that honor -WhatIf.
 // change_plan stores the verdict and change_preview decides on it again
 // before it runs anything.
-function previewAnalysis(parsed, script) {
-  const classified = previewItems(parsed, script).map((item) => ({ ...item, ...classifyPreviewCommand(item) }));
+function previewAnalysis(parsed, script, { core = false } = {}) {
+  const classified = previewItems(parsed, script).map((item) => ({ ...item, ...classifyPreviewCommand(item, { core }) }));
   const item = (command) => ({ line: command.line, command: command.text, reason: command.reason });
   const blocking = classified.filter((command) => command.blocking);
   return {
     blocking: blocking.map(item),
     nativeCommands: [...new Set(blocking.filter((command) => command.native).map((command) => command.name))],
     whatIfCapable: classified.filter((command) => command.whatif).map(item),
+    compatibilityModules: core ? [...new Set(classified.map(compatibilityLayerModule).filter(Boolean))] : [],
   };
 }
 
@@ -553,10 +616,10 @@ export async function previewChange(args = {}, context = {}) {
   const { signal } = context;
   return changeOperation(args, async (record) => {
     const apply = readScript(record.id, "apply");
-    const analysis = await analyzeScripts({ apply }, ["apply"], signal);
+    const analysis = await analyzeScripts({ apply }, ["apply"], signal, scriptTarget(record));
     if (analysis.error) return { error: analysis.error };
-    const dryRun = previewAnalysis(analysis.result.apply?.parsed, apply);
-    const { blocking, nativeCommands, whatIfCapable } = dryRun;
+    const dryRun = previewAnalysis(analysis.result.apply?.parsed, apply, { core: mayRunInPowerShell7(record) });
+    const { blocking, nativeCommands, whatIfCapable, compatibilityModules } = dryRun;
     record.analysis = storedAnalysis(dryRun);
     const scriptCheck = scriptChecks(analysis);
     const note = "Preview is best effort: it relies on each cmdlet's own -WhatIf support. Native commands (reg.exe, sc.exe, secedit, auditpol, netsh, dism...) and .NET method calls never honor -WhatIf.";
@@ -570,6 +633,7 @@ export async function previewChange(args = {}, context = {}) {
         message: "Preview was not run: these parts of apply_script would really change the system even under -WhatIf. Nothing was executed. Review them against the plan, or rewrite them with cmdlets that support -WhatIf.",
         blocking: blocking.slice(0, 50),
         native_commands: nativeCommands,
+        ...(compatibilityModules.length ? { compatibility_layer_modules: compatibilityModules } : {}),
         whatif_capable: whatIfCapable.slice(0, 50), note,
         ...(scriptCheck ? { script_check: scriptCheck } : {}),
       };
