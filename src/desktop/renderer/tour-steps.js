@@ -32,6 +32,8 @@ export const TOUR_STEPS = [
     body: 'Ask for a report, a one-pager, a slide deck or a spreadsheet and Wingman makes it as a real file: an HTML page, a PDF, a PowerPoint presentation or an Excel workbook. It opens beside the conversation as an artifact. From there you can save a copy, open it in its own app, or ask Wingman to change it.' },
   { id: 'activity', since: BASELINE, area: 'chat', target: '#activity-toggle', title: 'Activity and diagnostics',
     body: 'The full record of what Wingman did, token usage, and a debug pack to save if something goes wrong.' },
+  { id: 'tabs', since: '6.2.0', area: 'chat', target: '#workspace-tabs', title: 'Everything opens as a tab',
+    body: 'Chats, the browser, documents, Settings, History and the other sections open as tabs along the top. The browser and documents can sit beside the chat while you talk; their split button brings them to the front. Closing a chat\'s tab only hides it: the chat keeps working in the sidebar. Ctrl+Tab and Ctrl+1 to 9 move between tabs, and Ctrl+W closes one.' },
   { id: 'chats', since: '5.0.0', area: 'sidebar', target: '#new-chat', title: 'Several chats at once',
     body: 'Start a new chat while another one works. Chats sort themselves: Needs attention (an approval, a question or a fresh result), Working, then Open. Settle a chat when its work is done to move it out of the way; its conversation stays in History.' },
   { id: 'bots', since: '5.1.0', area: 'sidebar', target: '.bots-group', title: 'Bots',

@@ -18,7 +18,6 @@ import { copyText } from './clipboard.js';
 import { useCopied } from './ui.jsx';
 import { withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
-import { ShowSidebarButton } from './Sidebar.jsx';
 import { findAnchor, scrollToAnchor, followsAfterScroll } from './scroll-anchor.js';
 import { searchWords, bestMatch, revealMatch, highlightFor } from './history-search.js';
 
@@ -188,14 +187,13 @@ function useRouting(chatId, selection, providers) {
 // bot: the chat is the one with this bot (it never settles: it stays with the bot).
 // conversation(): the conversation as Markdown, for Copy conversation.
 // artifacts: how many documents this chat has; artifactOpen: the panel shows one.
-function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, browserOpen, artifacts, artifactOpen, sidebarCollapsed, waitingOnYou, conversation,
-  onShowSidebar, onUseModel, onManageModels, onKeep, onSettle, onToggleActivity, onToggleBrowser, onToggleArtifacts, onStop, onCloseAdmin, onError }) {
+function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, browserOpen, artifacts, artifactOpen, conversation,
+  onUseModel, onManageModels, onKeep, onSettle, onToggleActivity, onToggleBrowser, onToggleArtifacts, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   const settled = summary?.settled === true;
   const kept = summary?.kept === true;
   const routing = useRouting(summary?.id, summary?.selection, providers);
   return <header className="chat-header">
-    {sidebarCollapsed && <ShowSidebarButton waiting={waitingOnYou} onClick={onShowSidebar}><Icon name="panel" size={17} /></ShowSidebarButton>}
     <div className="chat-heading">
       {bot && <span className="chat-heading-bot" title="A chat with one of your bots"><Icon name="bot" size={17} /></span>}
       <h1 id="chat-title">{title}</h1>
@@ -243,7 +241,7 @@ function CopyConversation({ text, onError }) {
 }
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
-export const ChatView = memo(function ChatView({ chat, summary, bot = null, providers, overview, setupRequired, activityOpen, browserOpen, artifactOpen, sidebarCollapsed, waitingOnYou = 0, savedDraft, savedScroll,
+export const ChatView = memo(function ChatView({ chat, summary, bot = null, providers, overview, setupRequired, activityOpen, browserOpen, artifactOpen, savedDraft, savedScroll,
   composeRequest, attachRequest, revealRequest = null, actions }) {
   const conversation = useRef(null);
   const input = useRef(null);
@@ -357,7 +355,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
   return <section className="chat" aria-labelledby="chat-title">
     <ChatHeader title={title} summary={summary} bot={bot} busy={busy} usage={chat.sessionUsage} providers={providers} conversation={conversationText}
       activityOpen={activityOpen} browserOpen={browserOpen} artifacts={chat.artifacts.length} artifactOpen={artifactOpen} onToggleArtifacts={() => actions.toggleArtifacts?.(chat.id)}
-      sidebarCollapsed={sidebarCollapsed} waitingOnYou={waitingOnYou} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
+      onUseModel={actions.useModel}
       onManageModels={() => actions.navigate('settings', 'models')} onKeep={value => actions.keep(chat.id, value)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={report} />
     {bot && <BotBar bot={bot} onRun={() => actions.runBot(bot.id)} onManage={() => actions.manageBot(bot.id)} onClose={() => actions.closeChat(chat.id)} />}

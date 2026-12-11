@@ -24,7 +24,7 @@ const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { COMMANDS, COMMAND_DETAILS, DESKTOP_COMMAND_DETAILS, HELP_TEXT } = await import("../src/agent/command-catalog.js");
 const { commandSuggestions, busyInputAction, sentMessages, recallStep } = await import("../src/desktop/renderer/composer-input.js");
-const { SHORTCUTS, shortcutFor, shortcutKeys, withShortcut, chatAfterShortcut, allowedWhileDictating } = await import("../src/desktop/shortcuts.js");
+const { SHORTCUTS, shortcutFor, shortcutKeys, withShortcut, allowedWhileDictating } = await import("../src/desktop/shortcuts.js");
 const { nextZoomLevel, normalZoomLevel, scaleBounds, createZoomStore, zoomPercent, MIN_ZOOM_LEVEL, MAX_ZOOM_LEVEL } = await import("../src/desktop/zoom.js");
 const { contextMenuTemplate } = await import("../src/desktop/context-menu.js");
 const { filesFromResult, createFileRecord } = await import("../src/desktop/turn-files.js");
@@ -136,7 +136,7 @@ test("each key press maps to its own shortcut", () => {
     [ctrl("n"), "new-chat"], [ctrl("N", { shiftKey: true }), null], [ctrl("Tab"), "next-chat"], [ctrl("Tab", { shiftKey: true }), "previous-chat"],
     [ctrl("j"), "focus-composer"], [ctrl("."), "stop"], [ctrl("b"), "toggle-sidebar"], [ctrl("B", { shiftKey: true }), "toggle-browser"],
     [ctrl("k"), "history"], [ctrl(","), "settings"], [ctrl("/"), "shortcuts"], [ctrl("="), "zoom-in"], [ctrl("+", { shiftKey: true }), "zoom-in"],
-    [ctrl("-"), "zoom-out"], [ctrl("0"), "zoom-reset"], [ctrl("l"), null], [ctrl("w"), null], [ctrl("r"), null], [ctrl("c"), null], [ctrl("v"), null],
+    [ctrl("-"), "zoom-out"], [ctrl("0"), "zoom-reset"], [ctrl("l"), null], [ctrl("w"), "close-tab"], [ctrl("W", { shiftKey: true }), null], [ctrl("r"), null], [ctrl("c"), null], [ctrl("v"), null],
   ];
   for (const [event, id] of cases) assert.equal(shortcutFor(event)?.id ?? null, id, JSON.stringify(event));
   assert.deepEqual(shortcutFor(ctrl("3", { code: "Digit3" })), { id: "chat-number", index: 2 });
@@ -165,16 +165,13 @@ test("shortcut keys read as the platform says them, in tooltips and the list", (
   assert.deepEqual(SHORTCUTS.map((shortcut) => shortcut.id).filter(allowedWhileDictating), ["zoom-in", "zoom-out", "zoom-reset"]);
 });
 
-test("chat shortcuts move through the chats in sidebar order and wrap around", () => {
-  const ids = ["a", "b", "c"];
-  assert.equal(chatAfterShortcut(ids, "a", { step: 1 }), "b");
-  assert.equal(chatAfterShortcut(ids, "c", { step: 1 }), "a");
-  assert.equal(chatAfterShortcut(ids, "a", { step: -1 }), "c");
-  assert.equal(chatAfterShortcut(ids, null, { step: 1 }), "a", "from another page: the first");
-  assert.equal(chatAfterShortcut(ids, null, { step: -1 }), "c");
-  assert.equal(chatAfterShortcut(ids, "a", { index: 1 }), "b");
-  assert.equal(chatAfterShortcut(ids, "a", { index: 8 }), null, "no ninth chat");
-  assert.equal(chatAfterShortcut([], "a", { step: 1 }), null);
+test("the tab shortcuts are said as tabs", () => {
+  const label = id => SHORTCUTS.find((shortcut) => shortcut.id === id).label;
+  assert.equal(label("next-chat"), "Next tab");
+  assert.equal(label("previous-chat"), "Previous tab");
+  assert.equal(label("chat-number"), "Go to the first … ninth tab");
+  assert.match(label("close-tab"), /^Close the tab/);
+  assert.equal(allowedWhileDictating("close-tab"), false, "closing the tab would end the dictation");
 });
 
 test("text size steps within bounds, is remembered, and scales the browser panel's area", () => {

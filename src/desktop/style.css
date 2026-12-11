@@ -134,6 +134,33 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 /* Shell: sidebar | main pane | activity drawer */
 .app-shell { display: flex; width: 100%; height: 100dvh; overflow: hidden; }
 .main-pane { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* The workspace: the strip of open tabs (chats, pages, the browser and
+   documents) over the tab in front and, when there is room, the browser or
+   a document beside it. */
+.workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.workspace-body { flex: 1; min-height: 0; display: flex; }
+.workspace-bar { flex: none; display: flex; align-items: flex-end; gap: 4px; min-height: 42px; padding: 6px 8px 0 10px; background: var(--rail); border-bottom: 1px solid var(--line); }
+.workspace-bar > .icon-button { flex: none; margin-bottom: 4px; }
+.workspace-tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.workspace-tabs::-webkit-scrollbar { display: none; }
+.workspace-tab { position: relative; flex: 0 1 200px; min-width: 96px; display: flex; align-items: center; height: 34px; margin-bottom: -1px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; color: var(--faint); }
+.workspace-tab:hover:not(.selected) { background: var(--hover); color: var(--muted); }
+.workspace-tab.selected { background: var(--ground); border-color: var(--line); color: var(--ink); }
+.workspace-tab.beside { color: var(--muted); }
+.workspace-tab.beside::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px; border-radius: 1px; background: var(--line-strong); }
+.workspace-tab-open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 2px 0 10px; font-size: 12px; text-align: left; }
+.workspace-tab-open:focus-visible { outline-offset: -2px; }
+.workspace-tab-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-tab-mark { position: relative; flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; }
+.workspace-tab-mark .browser-agent-dot { position: absolute; right: -2px; bottom: -1px; width: 7px; height: 7px; flex-basis: 7px; box-shadow: 0 0 0 2px var(--ground); }
+.workspace-tab-alert { border-radius: 50%; background: var(--attention); color: var(--on-primary); font-size: 11px; font-weight: 700; line-height: 1; }
+.workspace-tab.tone-attention .workspace-tab-title { color: var(--attention); }
+.workspace-tab-beside { flex: none; display: inline-grid; place-items: center; color: var(--faint); }
+.workspace-tab-close { flex: none; width: 24px; height: 24px; margin-right: 4px; font-size: 15px; color: var(--faint); opacity: 0; }
+.workspace-tab:hover .workspace-tab-close, .workspace-tab.selected .workspace-tab-close, .workspace-tab-close:focus-visible { opacity: 1; }
+.workspace-new { width: 30px; height: 30px; }
+.workspace-empty { gap: 12px; align-content: center; }
+.workspace-empty .page-note { margin: 0; }
 .sidebar-scrim { display: none; }
 
 /* Sidebar */
@@ -218,9 +245,9 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .nav-menu-item:focus-visible { outline-offset: -2px; }
 .nav-menu-item[aria-current=page] { color: var(--ink); font-weight: 600; }
 .nav-menu-item[aria-current=page] svg { color: var(--ink); }
-.show-sidebar { position: absolute; top: 10px; left: 10px; z-index: 3; }
+.show-sidebar { position: relative; }
 /* How many chats wait on you, on a "Show sidebar" button while the sidebar is hidden. */
-.icon-button.has-badge:not(.show-sidebar) { position: relative; }
+.icon-button.has-badge { position: relative; }
 .sidebar-badge { position: absolute; top: -5px; right: -7px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; pointer-events: none; }
 
 /* Chat */
@@ -984,6 +1011,9 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .drawer { position: fixed; right: 0; top: 0; bottom: 0; z-index: 9; box-shadow: -20px 0 50px var(--shadow); }
 }
 @media (max-width: 760px) {
+  .workspace-bar { padding: 4px 6px 0; }
+  .workspace-tab { flex-basis: 150px; min-width: 72px; }
+  .workspace-tab-close { opacity: 1; }
   .sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: min(292px, 86vw); box-shadow: 20px 0 50px var(--shadow); }
   .sidebar-scrim { display: block; position: fixed; inset: 0; z-index: 5; background: var(--scrim); }
   .chat-header { padding: 6px 8px 6px 10px; gap: 4px; }
@@ -1104,7 +1134,9 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 @media (forced-colors: active) {
   .artifact-card { border: 1px solid CanvasText; }
   .browser-panel { border-left: 1px solid CanvasText; }
-  .browser-tab.selected { border: 1px solid CanvasText; border-bottom: 0; }
+  .browser-tab.selected, .workspace-tab.selected { border: 1px solid CanvasText; border-bottom: 0; }
+  .workspace-bar { border-bottom: 1px solid CanvasText; }
+  .workspace-tab-close { opacity: 1; }
 }
 /* Launch splash: the mark settles in over Wingman's glow, the name surfaces
    beneath it, then it all fades into the app. */

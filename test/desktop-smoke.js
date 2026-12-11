@@ -1724,17 +1724,35 @@ try {
   await checkChatConveniences(settledChat);
   await checkBrowser();
   await checkArtifacts();
+  // Everything opens as a tab: a section from the sidebar, then Ctrl+W
+  // closes it. Closing a chat's tab only hides it: the chat stays in the
+  // sidebar, which opens the tab again.
+  const tabKeys = () => js("[...document.querySelectorAll('#workspace-tabs .workspace-tab')].map(tab => tab.dataset.tabKey)");
+  const frontTab = "document.querySelector('#workspace-tabs .workspace-tab.selected')?.dataset.tabKey";
+  const tabbedChat = await selectedChat();
+  await until(`${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)}`);
+  await js("document.getElementById('nav-history').click()");
+  await until(`${frontTab} === 'page:history'`);
+  assert.ok((await tabKeys()).includes(`chat:${tabbedChat}`), 'the chat keeps its tab behind the section');
+  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }))");
+  await until("!document.querySelector('[data-tab-key=\"page:history\"]')");
+  await js(`document.querySelector('[data-tab-key=${JSON.stringify(`chat:${tabbedChat}`)}] .workspace-tab-close').click()`);
+  await until(`!document.querySelector('[data-tab-key=${JSON.stringify(`chat:${tabbedChat}`)}]')`);
+  assert.ok(await js(`!!${chatItem(tabbedChat)}`), 'the chat stays open in the sidebar');
+  await js(`${chatItem(tabbedChat)}.querySelector('.chat-open').click()`);
+  await until(`${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)} && !!document.getElementById('conversation')`);
+  await shot('tabs');
   window.setSize(520, 650);
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
   assert.equal(await js("document.getElementById('composer').getBoundingClientRect().bottom < innerHeight"), true);
   await shot('narrow');
-  // The sidebar collapses, and a chat header button brings it back.
+  // The sidebar collapses, and a button at the start of the tab strip brings it back.
   await js("document.querySelector('.sidebar-top .icon-button').click()");
   await until("!document.querySelector('#sidebar') || getComputedStyle(document.querySelector('#sidebar')).display === 'none'");
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
   await shot('narrow-collapsed');
-  await js("document.querySelector('.chat-header .icon-button').click()");
+  await js("document.querySelector('.workspace-bar .show-sidebar').click()");
   await until("getComputedStyle(document.querySelector('#sidebar')).display !== 'none'");
   assert.deepEqual(errors, []);
   console.log(`Desktop smoke passed${setupMode ? ' (first-run setup)' : ''}: streaming, cancellation, concurrent chats, inline risky approval, isolated IPC, safe Markdown (tables, links, copy), sessions, settings, providers, model picker, commands, the embedded browser, artifacts, responsive layout.`);

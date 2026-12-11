@@ -11,13 +11,14 @@
 // a Mac). match: the key and modifiers that trigger it, besides Ctrl/Cmd.
 export const SHORTCUTS = [
   { id: "new-chat", keys: "Ctrl+N", label: "New chat", match: { key: "n" } },
-  { id: "next-chat", keys: "Ctrl+Tab", label: "Next chat in the sidebar", match: { key: "tab" } },
-  { id: "previous-chat", keys: "Ctrl+Shift+Tab", label: "Previous chat in the sidebar", match: { key: "tab", shift: true } },
-  { id: "chat-number", keys: "Ctrl+1 … Ctrl+9", label: "Go to the first … ninth chat in the sidebar", match: { digit: true } },
+  { id: "next-chat", keys: "Ctrl+Tab", label: "Next tab", match: { key: "tab" } },
+  { id: "previous-chat", keys: "Ctrl+Shift+Tab", label: "Previous tab", match: { key: "tab", shift: true } },
+  { id: "chat-number", keys: "Ctrl+1 … Ctrl+9", label: "Go to the first … ninth tab", match: { digit: true } },
+  { id: "close-tab", keys: "Ctrl+W", label: "Close the tab (a chat keeps going in the sidebar)", match: { key: "w" } },
   { id: "focus-composer", keys: "Ctrl+J", label: "Go to the message box", match: { key: "j" } },
   { id: "stop", keys: "Ctrl+.", label: "Stop the shown chat's task", match: { key: "." } },
   { id: "toggle-sidebar", keys: "Ctrl+B", label: "Show or hide the sidebar", match: { key: "b" } },
-  { id: "toggle-browser", keys: "Ctrl+Shift+B", label: "Open or close the browser panel", match: { key: "b", shift: true } },
+  { id: "toggle-browser", keys: "Ctrl+Shift+B", label: "Open or close the browser", match: { key: "b", shift: true } },
   { id: "history", keys: "Ctrl+K", label: "Search saved conversations (History)", match: { key: "k" } },
   { id: "settings", keys: "Ctrl+,", label: "Settings", match: { key: "," } },
   { id: "shortcuts", keys: "Ctrl+/", label: "This list of shortcuts (Help)", match: { key: "/", anyShift: true } },
@@ -80,15 +81,4 @@ export function withShortcut(title, id, options) {
 const WHILE_DICTATING = new Set(["zoom-in", "zoom-out", "zoom-reset"]);
 export function allowedWhileDictating(id) {
   return WHILE_DICTATING.has(id);
-}
-
-// The chat a chat shortcut moves to. ids: the chats in sidebar order;
-// current: the shown one (or null). step: +1 next, -1 previous; index: a
-// position (Ctrl+1..9). Returns a chat id, or null when there is none.
-export function chatAfterShortcut(ids, current, { step = 0, index = null } = {}) {
-  if (!Array.isArray(ids) || !ids.length) return null;
-  if (index !== null) return ids[index] ?? null;
-  const at = ids.indexOf(current);
-  if (at < 0) return ids[step < 0 ? ids.length - 1 : 0];
-  return ids[(at + step + ids.length) % ids.length];
 }
