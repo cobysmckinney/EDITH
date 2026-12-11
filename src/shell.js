@@ -7,44 +7,36 @@ import { createOutputSpool } from "./output-files.js";
 import { stopChildTree } from "./process-tree.js";
 import { shellEnvironment } from "./shell-environment.js";
 import { psQuote } from "./powershell-quote.js";
-import { powerShellHost } from "./windows-system.js";
+import { withoutPowerShell7ModulePaths } from "./windows-system.js";
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
   MAX_SHELL_TIMEOUT_MS,
+  POWERSHELL_HOST,
   shellLabel,
 } from "./constants.js";
 
 // By full path: started by bare name, Windows would first look in the child's
 // working folder (the chat folder, or any cwd the model passes) for a planted copy.
-// PowerShell 7 when installed (src/windows-system.js), worked out once so a
-// process never mixes the two.
-export const POWERSHELL_HOST = powerShellHost();
+// PowerShell 7 when installed (src/windows-system.js), worked out once in
+// src/constants.js so a process never mixes the two.
+export { POWERSHELL_HOST };
 export const POWERSHELL_EXECUTABLE = POWERSHELL_HOST.path;
 const BASH_EXECUTABLE = "bash";
 
-// PowerShell 7 (pwsh) puts its own module folders on PSModulePath, and
-// processes started from it inherit them. Windows PowerShell 5.1 then loads
-// PowerShell 7's copies of built-in modules: Microsoft.PowerShell.Security
-// fails to load and Get-FileHash disappears. pwsh drops these folders when it
-// starts powershell.exe itself; Wingman's children need the same. pwsh adds
-// them back when it starts, so a pwsh run from Wingman is unaffected.
-const POWERSHELL_7_MODULE_PATHS = [
-  /\\powershell\\\d+(\.\d+)*(-preview)?\\modules\\?$/i,
-  /^[a-z]:\\program files( \(x86\))?\\powershell\\modules\\?$/i,
-  /\\documents\\powershell\\modules\\?$/i,
-];
+// withoutPowerShell7ModulePaths lives in src/windows-system.js, beside the
+// resolver, so modules that start PowerShell need not import this one.
+export { withoutPowerShell7ModulePaths };
 
-export function withoutPowerShell7ModulePaths(modulePath) {
-  if (typeof modulePath !== "string" || !modulePath) return modulePath;
-  return modulePath.split(";")
-    .filter((entry) => !POWERSHELL_7_MODULE_PATHS.some((pattern) => pattern.test(entry.trim())))
-    .join(";");
+// The PSModulePath this process passes on to its PowerShell children: without
+// PowerShell 7's module folders when Wingman runs Windows PowerShell 5.1, and
+// unchanged for PowerShell 7, which puts its own folders first.
+export function childModulePath(modulePath, host = POWERSHELL_HOST, platform = process.platform) {
+  return platform === "win32" && host?.edition === "desktop" ? withoutPowerShell7ModulePaths(modulePath) : modulePath;
 }
 
-// Loaded before anything starts powershell.exe, and children inherit it. Only
-// when Wingman runs Windows PowerShell 5.1: pwsh puts its own folders first.
-if (process.platform === "win32" && POWERSHELL_HOST.edition === "desktop" && process.env.PSModulePath) {
-  process.env.PSModulePath = withoutPowerShell7ModulePaths(process.env.PSModulePath);
+// Loaded before anything starts PowerShell, and children inherit it.
+if (process.env.PSModulePath && childModulePath(process.env.PSModulePath) !== process.env.PSModulePath) {
+  process.env.PSModulePath = childModulePath(process.env.PSModulePath);
 }
 const SUPPRESS_OUTPUT = "ignore";
 // Each stream keeps its first and last characters so both the start of the
@@ -62,8 +54,9 @@ export function shellForPlatform(platform = process.platform) {
     : { executable: BASH_EXECUTABLE, label: shellLabel(platform) };
 }
 
-// Arguments for a non-interactive powershell.exe run of `script`, passed
-// base64-encoded so it needs no command-line quoting.
+// Arguments for a non-interactive PowerShell run of `script` (pwsh.exe and
+// powershell.exe take the same ones), passed base64-encoded so it needs no
+// command-line quoting.
 export function powerShellArguments(script) {
   return ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
     "-EncodedCommand", encodePowerShellCommand(script)];
@@ -75,13 +68,23 @@ export function encodePowerShellCommand(command) {
 
 // Windows accepts a process command line of at most 32,767 characters, the
 // terminating null included. The encoded script is about 2.7 times as long as
-// the command, so a command of roughly 11,500 characters still fits.
+// the command, so a command of roughly 11,000 characters still fits.
 export const WINDOWS_COMMAND_LINE_CHARS = 32_766;
 
-// Whether Windows can start `executable` with these arguments (none of them
-// needs quoting: flags and base64).
+// The length of one argument as Node.js writes it on the command line: an
+// empty argument or one with a space or tab is put in quotes. The executable
+// counts too, so "C:\Program Files\PowerShell\7\pwsh.exe" is 2 longer.
+// (The arguments here are flags and base64, with no quotes to escape.)
+function commandLineLength(argument) {
+  const text = String(argument);
+  return text.length + (!text || /[ \t]/.test(text) ? 2 : 0);
+}
+
+// Whether Windows can start `executable` with these arguments.
 export function fitsWindowsCommandLine(executable, args) {
-  return [executable, ...args].join(" ").length <= WINDOWS_COMMAND_LINE_CHARS;
+  const parts = [executable, ...args];
+  const length = parts.reduce((total, part) => total + commandLineLength(part), parts.length - 1);
+  return length <= WINDOWS_COMMAND_LINE_CHARS;
 }
 
 function commandTooLongError(command) {
@@ -146,6 +149,19 @@ export function resolveShellCwd(value) {
 export const STOPPED_EARLY_MESSAGE = "The command stopped early: break or continue ran outside a loop, which in PowerShell ends " +
   "the whole command, so the statements after it did not run. Inside ForEach-Object use return to go on to the next item.";
 
+// Settings both wrappers (this file's and the persistent session's) start
+// with, valid in Windows PowerShell 5.1 and PowerShell 7 alike:
+// - a native program's nonzero exit code is its exit code, never a
+//   PowerShell error: with $PSNativeCommandUseErrorActionPreference on
+//   (PowerShell 7.3+), ErrorActionPreference Stop would throw on it. In 5.1
+//   this is an unused variable.
+// - output is plain text, without ANSI colour codes ($PSStyle is 7.2+).
+//   Constrained Language Mode may refuse the property set; it is skipped.
+export const POWERSHELL_PREAMBLE = [
+  "$PSNativeCommandUseErrorActionPreference = $false",
+  "try { if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' } } catch { }",
+];
+
 // Escalate cmdlet errors without treating native stderr as failure. Preserve
 // native exit codes, including failures followed by a successful cmdlet.
 //
@@ -159,7 +175,8 @@ export const STOPPED_EARLY_MESSAGE = "The command stopped early: break or contin
 export function buildPowerShellScript(command) {
   return [
     "$ProgressPreference = 'SilentlyContinue'",
-    "try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }",
+    ...POWERSHELL_PREAMBLE,
+    "try { $OutputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }",
     "$ErrorActionPreference = 'Stop'",
     "$LASTEXITCODE = 0",
     "$edithOk = $true",

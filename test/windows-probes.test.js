@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PENDING_REBOOT_SOURCES, pendingRebootReasons } from "../src/windows-probes.js";
+import { PENDING_REBOOT_SOURCES, pendingRebootReasons, LOCAL_ADMIN_MEMBERS } from "../src/windows-probes.js";
 import * as health from "../src/health.js";
 import { FACTS_SCRIPT, collectFacts } from "../src/host-facts.js";
 
@@ -28,6 +28,12 @@ test("each caller keeps the pending-reboot labels it always stored", () => {
   assert.throws(() => pendingRebootReasons({ windows_update: "x" }), /needs a label for component_based_servicing, pending_file_rename/);
   const quoted = pendingRebootReasons(Object.fromEntries(PENDING_REBOOT_SOURCES.map((source) => [source, "it's"])));
   assert.equal(quoted.split("'it''s'").length - 1, 3, "labels are PowerShell literals");
+});
+
+test("PowerShell 7 reads the Administrators group through the WinNT provider, never through the compatibility layer", () => {
+  // Get-LocalGroupMember may load through the Windows PowerShell compatibility layer (powershell.exe).
+  assert.match(LOCAL_ADMIN_MEMBERS, /if \(\$PSVersionTable\.PSEdition -ne 'Core'\) \{\s*try \{ \$edithList = @\(Get-LocalGroupMember/);
+  assert.match(LOCAL_ADMIN_MEMBERS, /if \(-not \$edithRead\) \{[\s\S]*\[ADSI\]\("WinNT:/);
 });
 
 test("health checks and host facts read the same reboot reasons and administrators on this machine", { skip: !windows, timeout: 240_000 }, async () => {

@@ -7,7 +7,7 @@
 // (main) process. Tool results carry credential_ref names only.
 import {
   readHosts, readInventory, getHost, addHost, updateHost, removeHost, normalizeHost, applyHostChanges, readFacts, saveObservedFacts, addHostNote, removeFacts,
-  factsView, environmentIndexText, isStale, isLocalHostName, HOSTS_PATH, STALE_FACT_DAYS, TRANSPORTS, HOST_OS, AUTH_MODES,
+  factsView, environmentIndexText, isStale, isLocalHostName, HOSTS_PATH, STALE_FACT_DAYS, TRANSPORTS, HOST_OS, AUTH_MODES, WINRM_ENDPOINTS, SSH_SHELLS,
 } from "../hosts.js";
 import { storeCredential, hasCredential, removeCredential } from "../credentials.js";
 import { assessRemoteCommand, runRemote, chatWinRm, hostTest, connectScript, FANOUT_ASK_THRESHOLD, MAX_PARALLEL } from "../remote.js";
@@ -30,6 +30,8 @@ const HOST_FIELDS = {
   auth: { type: "string", enum: AUTH_MODES, description: "default = the current Windows identity (Kerberos in a domain); credential = a stored credential (set with host_credential_set); key = SSH key." },
   credential_ref: { type: "string", description: "Name of a stored credential to share between hosts (default host-<name>)." },
   user: { type: "string", description: "SSH login name (ssh only)." },
+  endpoint: { type: "string", enum: WINRM_ENDPOINTS, description: "WinRM only: the PowerShell remoting endpoint. auto (default) uses PowerShell 7 (PowerShell.7) and falls back to Windows PowerShell 5.1 (Microsoft.PowerShell) when the host has no PowerShell 7 endpoint." },
+  shell: { type: "string", enum: SSH_SHELLS, description: "SSH to Windows only: the PowerShell the command runs in. auto (default) uses pwsh (PowerShell 7) and falls back to powershell (5.1) when pwsh is not installed." },
   tags: { type: "array", items: { type: "string" }, maxItems: 20, description: "Groups for run_remote, e.g. iis, dc, prod." },
   read_only: { type: "boolean", description: "Refuse any command that is not read-only on this host." },
   production: { type: "boolean", description: "Every run_remote on this host asks the user first." },
@@ -45,15 +47,15 @@ const definitions = [
     { name: { type: "string", description: "Short lowercase name, e.g. web01." }, ...HOST_FIELDS }, ["name", "address"]),
   definition("host_update", "Change fields of an inventory host (pass only what changes). The name cannot change. Turning read_only or production off, or changing the address, port or account, always asks the user first: do it only when they asked for it.",
     { name: { type: "string" }, ...HOST_FIELDS,
-      clear: { type: "array", items: { type: "string", enum: ["port", "credential_ref", "user", "notes", "os"] }, maxItems: 5, description: "Fields to reset to their defaults." } }, ["name"]),
+      clear: { type: "array", items: { type: "string", enum: ["port", "credential_ref", "user", "notes", "os", "endpoint", "shell"] }, maxItems: 7, description: "Fields to reset to their defaults." } }, ["name"]),
   definition("host_remove", "Remove a host from the inventory, and its stored credential when no other host uses it.",
     { name: { type: "string" }, keep_facts: { type: "boolean", description: "Keep ~/.edith/hosts/<name>/facts.json (default true)." } }, ["name"]),
-  definition("host_test", "Test connectivity to an inventory host without changing anything: TCP port, WinRM (Test-WSMan) with its authentication, or ssh (BatchMode, key auth) echo.",
+  definition("host_test", "Test connectivity to an inventory host without changing anything: TCP port, WinRM (Test-WSMan) with its authentication and a session on the host's endpoint, or ssh (BatchMode, key auth) echo. Reports which PowerShell edition and version the host runs Wingman's commands in.",
     { name: { type: "string" } }, ["name"]),
   definition("host_credential_set", "Ask the user for a WinRM host's user name and password in Wingman's secure prompt and store them encrypted for this Windows account (DPAPI). The password never appears in the chat or tool results. Never ask the user to type a password in chat.",
     { name: { type: "string" } }, ["name"]),
   definition("run_remote",
-    `Run a command on inventory hosts and get a per-host result table (ok, exit code, had_errors, duration, output head/tail, error); the complete output of every host is saved at full_output_path. WinRM hosts run Windows PowerShell 5.1 through PSSessions cached in this chat's session (reused across calls, recreated when broken); ssh hosts run bash (Linux) or PowerShell (Windows). The command is safety-checked like run_shell. Read-only hosts refuse anything not read-only; production hosts and more than ${FANOUT_ASK_THRESHOLD} hosts always ask the user.`,
+    `Run a command on inventory hosts and get a per-host result table (ok, exit code, had_errors, duration, output head/tail, error); the complete output of every host is saved at full_output_path. WinRM hosts run in the host's remoting endpoint (PowerShell 7 when it has one, else Windows PowerShell 5.1; each result names the endpoint and edition) through PSSessions cached in this chat's session (reused across calls, recreated when broken); ssh hosts run bash (Linux) or pwsh/powershell (Windows). Write PowerShell valid in both 5.1 and 7. The command is safety-checked like run_shell. Read-only hosts refuse anything not read-only; production hosts and more than ${FANOUT_ASK_THRESHOLD} hosts always ask the user.`,
     {
       hosts: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 500, description: "Host names and/or tag:<tag> entries." },
       command: { type: "string", description: "PowerShell (WinRM/Windows) or bash (Linux) command to run on each host." },
@@ -323,6 +325,7 @@ async function hostFacts(args = {}, { signal } = {}) {
     ...factsView(record), source: "observed", first_observation: first,
     changes_since_last: first ? null : changes,
     ...(collected.errors.length ? { collection_errors: collected.errors } : {}),
+    ...(collected.roles_unavailable ? { roles_unavailable: collected.roles_unavailable } : {}),
     ...(notRefreshed.length ? { not_refreshed: notRefreshed, note: "The facts in not_refreshed could not be read this time and keep their earlier values; each fact's observed_at says when it was last seen." } : {}),
   };
 }

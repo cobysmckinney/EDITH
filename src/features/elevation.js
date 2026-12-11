@@ -14,6 +14,10 @@
 import {
   runElevated, elevatedSessionStatus, elevatedSessionLocation, closeElevatedSession, createElevationState, disposeElevationState,
 } from "../elevation.js";
+import { powerShellHost } from "../windows-system.js";
+
+// The PowerShell the elevated session runs: PowerShell 7 when installed.
+const ELEVATED_SHELL = powerShellHost().edition === "core" ? "PowerShell 7 (pwsh)" : "Windows PowerShell 5.1";
 
 const RUN_SHELL_ELEVATED_DEFINITION = {
   type: "function",
@@ -25,7 +29,7 @@ const RUN_SHELL_ELEVATED_DEFINITION = {
   function: {
     name: "run_shell_elevated",
     description:
-      "Run a Windows PowerShell command as Administrator, in this chat's elevated PowerShell session. " +
+      `Run a PowerShell command as Administrator, in this chat's elevated ${ELEVATED_SHELL} session. ` +
       "Use it only after a normal run_shell command failed for lack of admin rights (Access is denied, " +
       "requires elevation, administrator privileges) or when the task clearly cannot work without them. " +
       "Every call needs the user's approval; the first call in a session also shows a Windows UAC prompt. " +

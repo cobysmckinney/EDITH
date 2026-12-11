@@ -365,6 +365,13 @@ Files\Wingman` with the SHA-256 it had when downloaded; its output is shown as i
 works. What `Invoke-Elevated` runs is itself copied there and
 checked the same way, since programs running as the user can change the
 temporary folder. Setup (shortcuts, the `edith` command) runs as the user.
+The PowerShell either starts is found as `src/windows-system.js` finds it
+(`Get-PowerShellProgram`): PowerShell 7 from Program Files when it is
+installed, else Windows PowerShell 5.1 from System32, by full path, since
+some organizations block 5.1. `install.ps1` itself runs in whichever the
+user has, so both scripts stay free of syntax and commands only one of
+them has (`test/site.test.js` checks), and their tests run in every
+PowerShell the Windows runner has. Neither installs PowerShell 7.
 `EDITH_PER_USER=1` installs both in the user's own folder and asks for
 nobody; a copy already in the user's own folder is updated there.
 Neither ever installs Node.js. A release from before #565 still sets itself
@@ -442,7 +449,10 @@ Output that is not a terminal gets the finished steps only, in ASCII, and
 Symbols follow the terminal: Windows Terminal and UTF-8 locales get `✓`, the
 classic Windows console gets the few its font has. The `.ps1` and `.sh` files
 themselves stay ASCII (a test checks), because `irm`, `curl.exe` and Windows
-PowerShell each assume a different encoding for anything else.
+PowerShell each assume a different encoding for anything else. Files they
+write for each other, or read from Node.js, are read with `-Encoding UTF8`:
+Windows PowerShell 5.1 and PowerShell 7 write and read UTF-8 differently
+by default.
 
 ## The live demo
 

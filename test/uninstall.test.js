@@ -191,11 +191,14 @@ test("a real Windows .lnk that runs this copy is found through the shortcut obje
   const { findShortcuts } = await import("../src/update/uninstall.js");
   const { spawnSync } = await import("node:child_process");
   const fixture = installed();
-  const folder = join(fixture.base, "Links");
+  const { powerShellChildEnv, powerShellHost } = await import("../src/windows-system.js");
+  // Not ASCII: the paths come back through PowerShell's output, read as UTF-8.
+  const folder = join(fixture.base, "Verkn\u00fcpfungen");
   mkdirSync(folder);
-  const make = (name, main) => spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+  const host = powerShellHost();
+  const make = (name, main) => spawnSync(host.path, ["-NoProfile", "-NonInteractive", "-Command",
     "$l = (New-Object -ComObject WScript.Shell).CreateShortcut($env:EDITH_LNK); $l.TargetPath = $env:EDITH_NODE; $l.Arguments = $env:EDITH_ARGS; $l.Save()"],
-  { encoding: "utf8", env: { ...process.env, EDITH_LNK: join(folder, name), EDITH_NODE: process.execPath, EDITH_ARGS: `"${main}" desktop` } });
+  { encoding: "utf8", env: powerShellChildEnv(host, { ...process.env, EDITH_LNK: join(folder, name), EDITH_NODE: process.execPath, EDITH_ARGS: `"${main}" desktop` }) });
   assert.equal(make("EDITH.lnk", join(fixture.root, "src", "main.js")).status, 0);
   assert.deepEqual(findShortcuts(fixture.root, { folders: [{ folder, admin: false }] }).map((entry) => entry.path), [join(folder, "EDITH.lnk")]);
   assert.equal(make("EDITH.lnk", join(fixture.base, "other", "src", "main.js")).status, 0);

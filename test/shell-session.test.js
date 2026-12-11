@@ -50,6 +50,22 @@ test("the one-off wrapper carries the command as a literal that its quotes canno
   assert.match(script, /\. \$edithBlock;/);
 });
 
+// Valid in Windows PowerShell 5.1 and PowerShell 7; each guarded where
+// Constrained Language Mode may refuse it.
+test("the one-off wrapper writes UTF-8 without a BOM, plain text, and keeps native exit codes out of errors", () => {
+  const lines = buildPowerShellScript("x").split("\n");
+  const stop = lines.indexOf("$ErrorActionPreference = 'Stop'");
+  for (const line of [
+    "$PSNativeCommandUseErrorActionPreference = $false",
+    "try { if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' } } catch { }",
+    "try { $OutputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }",
+  ]) {
+    assert.ok(lines.includes(line), line);
+    assert.ok(lines.indexOf(line) < stop, `${line} comes before ErrorActionPreference Stop`);
+  }
+  assert.equal(lines.some((line) => line.includes("[System.Text.Encoding]::UTF8")), false, "no UTF-8 with a BOM");
+});
+
 test("a one-off run accepts a command that starts with using or param", { skip: !windows }, async () => {
   const using = await runShellTool({ command: "using namespace System.IO\n[Path]::GetFileName('C:\\a\\b.txt')" });
   assert.equal(using.exit_code, 0, JSON.stringify(using));
@@ -90,8 +106,23 @@ test("a spawn call the system refuses outright is a result, not a rejection", as
     const result = await runShellTool({ command: "echo fixture" }, {}, { platform, spawn: refuse });
     assert.equal(result.not_executed, true, platform);
     // PowerShell is started by its full path (never a bare name the working folder could answer).
-    assert.match(result.error, /^Could not start ([A-Z]:\\.*\\powershell\.exe|bash): spawn ENAMETOOLONG$/i, platform);
+    assert.match(result.error, /^Could not start ([A-Z]:\\.+\\(pwsh|powershell)\.exe|bash): spawn ENAMETOOLONG$/i, platform);
   }
+});
+
+// Node.js puts an executable path with a space in quotes, as PowerShell 7's
+// "C:\Program Files\PowerShell\7\pwsh.exe": two characters more.
+test("the length check counts the quotes around an executable path with a space", () => {
+  const pwsh = "C:\\Program Files\\PowerShell\\7\\pwsh.exe";
+  const plain = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+  const fill = (executable, extra) => ["-x", "y".repeat(WINDOWS_COMMAND_LINE_CHARS - executable.length - 4 - extra)];
+  // executable + " -x " + filler is exactly the limit without quotes.
+  assert.equal(fitsWindowsCommandLine(plain, fill(plain, 0)), true);
+  assert.equal(fitsWindowsCommandLine(plain, fill(plain, -1)), false);
+  assert.equal(fitsWindowsCommandLine(pwsh, fill(pwsh, 2)), true);
+  assert.equal(fitsWindowsCommandLine(pwsh, fill(pwsh, 1)), false, "the quotes are counted");
+  // An empty argument is written as "".
+  assert.equal(fitsWindowsCommandLine(plain, ["", "y".repeat(WINDOWS_COMMAND_LINE_CHARS - plain.length - 1)]), false);
 });
 
 test("the longest one-off command that passes the length check really starts", { skip: !windows }, async () => {

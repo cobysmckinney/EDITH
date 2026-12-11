@@ -1,7 +1,7 @@
 // Built-in tool declarations and their host-side effect metadata. Kept apart
 // from constants.js so plain configuration values do not pull in the computer,
 // clipboard and notification modules (the search worker imports constants).
-import { SHELL_TOOL_NAME, SHELL_DESCRIPTION } from "./constants.js";
+import { SHELL_TOOL_NAME, SHELL_DESCRIPTION, SHELL_SYNTAX_NOTE } from "./constants.js";
 import { computerDefinition } from "./computer.js";
 import { computerOperationEffect } from "./computer/operations.js";
 import { CLIPBOARD_TOOL_DEFINITIONS, READ_CLIPBOARD_TOOL_NAME } from "./clipboard.js";
@@ -92,7 +92,7 @@ export const SHELL_TOOL_DEFINITION = {
           description:
             `Command text for ${SHELL_DESCRIPTION}. ` +
             (process.platform === "win32"
-              ? 'For example, "Get-ChildItem -Force" or "npm test". Do not prefix with powershell -Command.'
+              ? `For example, "Get-ChildItem -Force" or "npm test". Do not prefix with pwsh or powershell -Command. ${SHELL_SYNTAX_NOTE}`
               : 'For example, "ls -la" or "npm test". Do not prefix with bash -c.'),
         },
         cwd: {
@@ -432,7 +432,8 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
   LOAD_TOOLS_DEFINITION,
   computerDefinition,
   ...CLIPBOARD_TOOL_DEFINITIONS,
-  // Windows toast via powershell.exe, notify-send on Linux, osascript on macOS.
+  // Electron's or a Windows PowerShell 5.1 toast on Windows (src/notify.js),
+  // notify-send on Linux, osascript on macOS.
   NOTIFY_TOOL_DEFINITION,
   ...FEATURE_TOOL_DEFINITIONS,
 ]).map((definition) => ({

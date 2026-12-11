@@ -50,3 +50,40 @@ export function powerShellHost(env = process.env, exists = existsSync) {
 export function powerShellPath(env = process.env, exists = existsSync) {
   return powerShellHost(env, exists).path;
 }
+
+// PowerShell 7 (pwsh) puts its own module folders on PSModulePath, and
+// processes started from it inherit them. Windows PowerShell 5.1 then loads
+// PowerShell 7's copies of built-in modules: Microsoft.PowerShell.Security
+// fails to load and Get-FileHash disappears. pwsh drops these folders when it
+// starts powershell.exe itself; Wingman's children need the same. pwsh adds
+// them back when it starts, so a pwsh run from Wingman is unaffected.
+const POWERSHELL_7_MODULE_PATHS = [
+  /\\powershell\\\d+(\.\d+)*(-preview)?\\modules\\?$/i,
+  /^[a-z]:\\program files( \(x86\))?\\powershell\\modules\\?$/i,
+  /\\documents\\powershell\\modules\\?$/i,
+];
+
+export function withoutPowerShell7ModulePaths(modulePath) {
+  if (typeof modulePath !== "string" || !modulePath) return modulePath;
+  return modulePath.split(";")
+    .filter((entry) => !POWERSHELL_7_MODULE_PATHS.some((pattern) => pattern.test(entry.trim())))
+    .join(";");
+}
+
+// The environment for a child of host: env itself for PowerShell 7, and for
+// Windows PowerShell 5.1 a copy without PowerShell 7's module folders. The
+// name is matched as Windows does, without regard to case.
+export function powerShellChildEnv(host, env = process.env) {
+  if (host?.edition !== "desktop") return env;
+  const copy = { ...env };
+  for (const name of Object.keys(copy)) {
+    if (name.toLowerCase() === "psmodulepath") copy[name] = withoutPowerShell7ModulePaths(copy[name]);
+  }
+  return copy;
+}
+
+// Put first in a script whose output Node.js reads as UTF-8: PowerShell
+// otherwise writes it in the console's code page, which garbles other
+// characters in paths. Constrained Language Mode may refuse the assignment;
+// the output then stays as it was.
+export const POWERSHELL_UTF8_OUTPUT = "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }";

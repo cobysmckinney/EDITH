@@ -1,11 +1,14 @@
 // PowerShell script checking: the shared parse worker, the run_shell syntax
 // gate and AST findings, and the check_script tool. Parser tests need
-// Windows PowerShell 5.1 and skip elsewhere.
+// Windows (the worker runs in the host PowerShell: PowerShell 7 when it is
+// installed, else Windows PowerShell 5.1) and skip elsewhere; tests that
+// depend on the host's edition check scriptHost(). The PowerShell 7 worker
+// tests also run wherever a pwsh is on PATH.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-script-check-"));
 const originalCwd = process.cwd();
@@ -25,15 +28,22 @@ const { classifyCommand, classifyParsedCommands } = await import("../src/command
 const { diagnosticEvents } = await import("../src/diagnostics.js");
 const { TOOL_DEFINITIONS, isReadOnlyTool } = await import("../src/tool-definitions.js");
 const scriptCheck = await import("../src/script-check.js");
-const { parsePowerShell, checkScript, preflightShellCommand, configureScriptCheck, scriptCheckOptions, parseWorkerInfo, disposeScriptCheck } = scriptCheck;
+const { parsePowerShell, checkScript, preflightShellCommand, configureScriptCheck, scriptCheckOptions, parseWorkerInfo, disposeScriptCheck,
+  scriptHost, syntaxErrorsFor, powerShellCliScript, requiredTarget, targetForEdition, hostTarget } = scriptCheck;
 
 const WINDOWS = process.platform === "win32";
-const windowsOnly = { skip: !WINDOWS && "needs Windows PowerShell 5.1" };
+const windowsOnly = { skip: !WINDOWS && "needs Windows PowerShell" };
+// The edition of the PowerShell the worker runs in on this machine.
+const CORE_HOST = scriptHost().edition === "core";
 
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 const defaults = scriptCheckOptions();
-beforeEach(() => { writeFileSync(CONFIG_PATH, baseConfig); rmSync(APPROVALS_PATH, { force: true }); configureScriptCheck({ gateTimeoutMs: defaults.gateTimeoutMs, platform: defaults.platform }); });
+beforeEach(() => {
+  writeFileSync(CONFIG_PATH, baseConfig); rmSync(APPROVALS_PATH, { force: true });
+  configureScriptCheck({ gateTimeoutMs: defaults.gateTimeoutMs, startGateTimeoutMs: defaults.startGateTimeoutMs, platform: defaults.platform,
+    edition: defaults.edition, label: defaults.label });
+});
 after(() => {
   disposeScriptCheck();
   process.chdir(originalCwd);
@@ -177,14 +187,25 @@ test(".NET API use is matched against the same rule tables", windowsOnly, async 
   assert.ok(categories(classifyParsedCommands(parsed, { cwd: workspace, workspace }).findings).includes("desktop_takeover"));
 });
 
-test("PowerShell 7-only syntax is a 5.1 parse error marked ps7", windowsOnly, async () => {
-  for (const text of ["git status && echo ok", "$a ?? 'b'", "$x ? 1 : 2", "a || b", "$a ??= 3"]) {
+const PS7_ONLY = ["git status && echo ok", "$a ?? 'b'", "$x ? 1 : 2", "a || b", "$a ??= 3", "Get-Date &"];
+
+test("PowerShell 7-only syntax is a 5.1 parse error marked ps7, and valid in the 7 parser", windowsOnly, async () => {
+  for (const text of PS7_ONLY) {
     const parsed = await parsePowerShell(text);
-    assert.equal(parsed.ok, false, text);
-    assert.ok(parsed.errors.every((error) => error.ps7), text);
+    if (CORE_HOST) {
+      assert.equal(parsed.ok, true, text);
+      assert.ok(parsed.ps7Syntax.length >= 1, text);
+    } else {
+      assert.equal(parsed.ok, false, text);
+      assert.ok(parsed.errors.every((error) => error.ps7), text);
+    }
+    const for51 = syntaxErrorsFor(parsed, "5.1");
+    assert.ok(for51.length >= 1 && for51.every((error) => error.ps7), text);
+    assert.deepEqual(syntaxErrorsFor(parsed, "7"), [], text);
   }
   const plain = await parsePowerShell("if ($x { }");
   assert.equal(plain.errors.some((error) => error.ps7), false);
+  assert.ok(syntaxErrorsFor(plain, "7").length >= 1);
 });
 
 test("the worker never runs what it parses (including using module and #Requires)", windowsOnly, async () => {
@@ -227,27 +248,234 @@ test("a request that overruns its timeout falls back and the worker recovers", w
   assert.notEqual(parseWorkerInfo().pid, pid, "the busy worker was replaced");
 });
 
-// A stand-in worker run by Node: ready at once, never answers a request whose
-// text contains HANG, and records the environment it was given.
+// A stand-in worker run by Node: ready at once (after READY_DELAY_MS when
+// that is set), never answers a request whose text contains HANG, reports
+// && as PowerShell 7-only syntax the way the PowerShell 7 worker does, and
+// records the environment it was given.
 const FAKE_WORKER = join(fixture, "fake-worker.mjs");
 const FAKE_WORKER_ENV = join(fixture, "fake-worker-env.json");
 writeFileSync(FAKE_WORKER, `import { writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 writeFileSync(${JSON.stringify(FAKE_WORKER_ENV)}, JSON.stringify(Object.keys(process.env)));
 const send = (reply) => process.stdout.write("\\u0001EDITH " + JSON.stringify(reply) + "\\n");
-send({ id: 0, ok: true });
+setTimeout(() => send({ id: 0, ok: true }), Number(process.argv[2] ?? 0));
 createInterface({ input: process.stdin }).on("line", (line) => {
   const request = JSON.parse(line);
-  if (Buffer.from(request.textB64, "base64").toString("utf8").includes("HANG")) return;
-  send({ id: request.id, ok: true, result: {} });
+  const text = Buffer.from(request.textB64, "base64").toString("utf8");
+  if (text.includes("HANG")) return;
+  const chain = text.indexOf("&&");
+  send({ id: request.id, ok: true, result: chain >= 0 ? { ps7Syntax: [{ kind: "pipeline-chain", text: "&&", line: 1, column: chain + 1 }] } : {} });
 });
 `);
 
-async function withFakeWorker(run) {
-  configureScriptCheck({ executable: process.execPath, workerArguments: [FAKE_WORKER], platform: "win32" });
+async function withFakeWorker(run, { readyDelayMs = 0, ...changes } = {}) {
+  configureScriptCheck({ executable: process.execPath, workerArguments: [FAKE_WORKER, String(readyDelayMs)], platform: "win32", ...changes });
   try { return await run(); }
-  finally { configureScriptCheck({ executable: defaults.executable, workerArguments: undefined, platform: defaults.platform }); }
+  finally {
+    configureScriptCheck({ executable: defaults.executable, workerArguments: undefined, platform: defaults.platform, edition: defaults.edition,
+      label: defaults.label, gateTimeoutMs: defaults.gateTimeoutMs, startGateTimeoutMs: defaults.startGateTimeoutMs });
+  }
 }
+
+const CORE = { edition: "core", label: "PowerShell 7 (pwsh.exe)" };
+const DESKTOP = { edition: "desktop", label: "Windows PowerShell 5.1 (powershell.exe)" };
+
+test("the run_shell gate follows the host: && runs in PowerShell 7 and is blocked, with the hint, in Windows PowerShell 5.1", async () => {
+  await withFakeWorker(async () => {
+    const gate = await preflightShellCommand("git status && git log -1", { cwd: workspace, workspace });
+    assert.equal(gate.available, true);
+    assert.equal(gate.blocked, false);
+  }, CORE);
+  await withFakeWorker(async () => {
+    const gate = await preflightShellCommand("git status && git log -1", { cwd: workspace, workspace });
+    assert.equal(gate.blocked, true);
+    assert.equal(gate.errors[0].ps7, true);
+    assert.equal(gate.errors[0].column, 12);
+    assert.match(gate.message, /pipeline chain operator \('&&'\) needs PowerShell 7/);
+    assert.match(gate.message, /run_shell runs Windows PowerShell 5\.1 \(powershell\.exe\) here/);
+    assert.match(gate.message, /no &&, \|\|, \?\?/);
+  }, DESKTOP);
+});
+
+test("check_script defaults to the host's PowerShell and still checks an explicit 5.1", async () => {
+  await withFakeWorker(async () => {
+    const report = await checkScript({ text: "git status && git log -1" });
+    assert.equal(report.target_version, "7");
+    assert.deepEqual(report.errors, []);
+    assert.equal(report.ok, true, report.summary);
+    const for51 = await checkScript({ text: "git status && git log -1", target_version: "5.1" });
+    assert.equal(for51.ok, false);
+    assert.equal(for51.errors.length, 1);
+    assert.ok(for51.compatibility.some((issue) => issue.issue === "'&&' is PowerShell 7-only syntax" && issue.requires === "7"));
+  }, CORE);
+  await withFakeWorker(async () => {
+    assert.equal((await checkScript({ text: "Get-Date" })).target_version, "5.1");
+  }, DESKTOP);
+});
+
+test("the gate waits longer for the worker's first start, then keeps its short deadline", async () => {
+  await withFakeWorker(async () => {
+    disposeScriptCheck();
+    const first = await preflightShellCommand("Get-Date", { cwd: workspace, workspace });
+    assert.equal(first.available, true, "a slow first start is waited for");
+    assert.equal(parseWorkerInfo().ready, true);
+    const started = Date.now();
+    const busy = await preflightShellCommand("HANG", { cwd: workspace, workspace });
+    assert.equal(busy.available, false, "a running worker gets the short deadline");
+    assert.ok(Date.now() - started < 3_000);
+  }, { ...CORE, readyDelayMs: 600, gateTimeoutMs: 100, startGateTimeoutMs: 10_000 });
+});
+
+test("the host decides the default target; #Requires decides what a script needs", () => {
+  assert.equal(targetForEdition("core"), "7");
+  assert.equal(targetForEdition("desktop"), "5.1");
+  configureScriptCheck(CORE);
+  assert.deepEqual(scriptHost(), { ...CORE, target: "7" });
+  assert.equal(hostTarget(), "7");
+  configureScriptCheck(DESKTOP);
+  assert.equal(hostTarget(), "5.1");
+  assert.equal(requiredTarget({ editions: ["Desktop"] }), "5.1");
+  assert.equal(requiredTarget({ editions: ["Core"] }), "7");
+  assert.equal(requiredTarget({ editions: ["Desktop", "Core"] }), null);
+  assert.equal(requiredTarget({ editions: [], version: "7.2" }), "7");
+  assert.equal(requiredTarget({ editions: [], version: "5.1" }), null);
+  assert.equal(requiredTarget({}), null);
+});
+
+test("syntaxErrorsFor: 7-only syntax counts in 5.1 and not in 7", () => {
+  const fromSeven = { errors: [{ message: "x", line: 2, column: 1, text: "(", ps7: false }],
+    ps7Syntax: [{ kind: "null-coalescing", text: "??", line: 1, column: 4 }, { kind: "background", text: "&", line: 3, column: 9 }] };
+  assert.deepEqual(syntaxErrorsFor(fromSeven, "7"), fromSeven.errors);
+  const for51 = syntaxErrorsFor(fromSeven, "5.1");
+  assert.deepEqual(for51.map((error) => [error.line, error.text, error.ps7]), [[1, "??", true], [2, "(", false], [3, "&", true]]);
+  assert.match(for51[2].message, /background operator/);
+  const fromFive = { errors: [{ message: "&&", line: 1, column: 5, text: "&&", ps7: true }], ps7Syntax: [] };
+  assert.deepEqual(syntaxErrorsFor(fromFive, "7"), []);
+  assert.deepEqual(syntaxErrorsFor(fromFive, "5.1"), fromFive.errors);
+  assert.match(scriptCheck.formatParseErrors(fromFive.errors)[0], /PowerShell 7-only syntax; Windows PowerShell 5\.1 cannot run it/);
+  assert.doesNotMatch(scriptCheck.formatParseErrors(for51)[0], /\(PowerShell 7-only syntax/, "the message already says so");
+});
+
+// The elements the worker reports for a command (src/script-check-worker.ps1).
+function cliCommand(name, ...args) {
+  return { name, resolved: name, line: 1, elements: args.map((arg) => {
+    if (typeof arg !== "string") return arg;
+    const parameter = /^-([A-Za-z?][\w?]*)(?::(.+))?$/.exec(arg);
+    if (parameter) return parameter[2] === undefined ? { kind: "parameter", name: parameter[1] } : { kind: "parameter", name: parameter[1], value: parameter[2], constant: true };
+    return { kind: "argument", value: arg, constant: true, quoted: false };
+  }) };
+}
+
+test("a script given to pwsh or powershell by position is a -File script", () => {
+  const cases = [
+    [["pwsh", "x.ps1"], "x.ps1"],
+    [["pwsh.exe", "-NoProfile", ".\\x.ps1", "a", "b"], ".\\x.ps1"],
+    [["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "-nop", "-noni", "x.ps1"], "x.ps1"],
+    [["pwsh", "-ExecutionPolicy", "Bypass", "-WorkingDirectory", "C:\\w", "x.ps1"], "x.ps1"],
+    [["pwsh", "-ex", "Bypass", "-wd", "C:\\w", "-w", "Hidden", "-o", "Text", "-inp", "Text", "x.ps1"], "x.ps1"],
+    [["pwsh", "-ep:Bypass", "x.ps1"], "x.ps1"],
+    [["pwsh", "--nop", "/noni", "x.ps1"], "x.ps1"],
+    [["pwsh", "-File", "x.ps1"], "x.ps1"],
+    [["pwsh", "-f", "x.ps1", "-y"], "x.ps1"],
+    [["pwsh", "-fi:x.ps1"], "x.ps1"],
+    [["powershell", "-NoProfile", "-File", "x.ps1"], "x.ps1"],
+    [["powershell.exe", "-NoProfile", ".\\x.ps1"], ".\\x.ps1"],
+    [["powershell", "-Version", "2", "x.ps1"], "x.ps1"],
+    [["pwsh", "-Command", "x.ps1"], null],
+    [["pwsh", "-c", ".\\x.ps1"], null],
+    [["pwsh", "-e", "ZQBjAGgAbwA="], null],
+    [["pwsh", "-Version"], null],
+    [["pwsh", "-File", "-"], null],
+    [["powershell", "Get-Date"], null],
+    [["powershell", "-NoProfile", "Get-ChildItem", "x.ps1"], null],
+    [["pwsh"], null],
+    [["pwsh", { kind: "argument", value: "$script", constant: false, quoted: false }], null],
+    [["pwsh", { kind: "splat", variable: "a" }, "x.ps1"], null],
+    [["cmd", "/c", "x.ps1"], null],
+  ];
+  for (const [[name, ...args], expected] of cases) {
+    assert.equal(powerShellCliScript(cliCommand(name, ...args)), expected, [name, ...args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg)))].join(" "));
+  }
+});
+
+// A PowerShell 7 on PATH (Linux and macOS CI images often have one) runs the
+// real worker; on Windows the Windows-only tests above cover it.
+const PWSH = (process.env.PATH ?? "").split(delimiter).map((dir) => join(dir, WINDOWS ? "pwsh.exe" : "pwsh")).find((path) => existsSync(path));
+const withPwsh = { skip: !PWSH && "no pwsh on PATH", timeout: 120_000 };
+
+async function withPwshWorker(run) {
+  configureScriptCheck({ executable: PWSH, platform: "win32", ...CORE });
+  try { return await run(); }
+  finally { configureScriptCheck({ executable: defaults.executable, platform: defaults.platform, edition: defaults.edition, label: defaults.label }); }
+}
+
+test("the worker in PowerShell 7 reports 7-only syntax and says it is PowerShell 7", withPwsh, async () => {
+  await withPwshWorker(async () => {
+    for (const [text, kind] of [["git status && git log -1", "pipeline-chain"], ["a || b", "pipeline-chain"], ["$a ?? 'b'", "null-coalescing"],
+      ["$a ??= 3", "null-coalescing-assignment"], ["$x ? 1 : 2", "ternary"], ["${o}?.Name", "null-conditional"], ["${o}?[0]", "null-conditional"],
+      ["Get-Date &", "background"], ["function f { begin {} clean { 'x' } }", "clean-block"]]) {
+      const parsed = await parsePowerShell(text, { timeoutMs: 60_000 });
+      assert.equal(parsed.available, true, parsed.reason);
+      assert.equal(parsed.parser, "7");
+      assert.equal(parsed.ok, true, text);
+      assert.ok(parsed.ps7Syntax.some((item) => item.kind === kind), `${text}: ${JSON.stringify(parsed.ps7Syntax)}`);
+    }
+    assert.deepEqual((await parsePowerShell("Get-Date | Out-String; if ($x) { 1 } else { 2 }", { timeoutMs: 60_000 })).ps7Syntax, []);
+    assert.match(parseWorkerInfo().version, /^7\./);
+  });
+});
+
+test("the worker itself uses no PowerShell 7-only syntax, so it also runs in Windows PowerShell 5.1", withPwsh, async () => {
+  await withPwshWorker(async () => {
+    const worker = readFileSync(new URL("../src/script-check-worker.ps1", import.meta.url), "utf8");
+    const parsed = await parsePowerShell(worker, { timeoutMs: 60_000 });
+    assert.equal(parsed.ok, true, JSON.stringify(parsed.errors));
+    assert.deepEqual(parsed.ps7Syntax, []);
+    assert.deepEqual(syntaxErrorsFor(parsed, "5.1"), []);
+    const report = await checkScript({ text: worker, target_version: "5.1" });
+    assert.deepEqual(report.compatibility.filter((issue) => issue.requires === "7"), [], "no 7-only commands or parameters");
+  });
+});
+
+test("in PowerShell 7, code that runs in a job, another runspace or the background does not reach the script's own functions", withPwsh, async () => {
+  await withPwshWorker(async () => {
+    const kinds = async (text) => (await parsePowerShell(text, { timeoutMs: 60_000 })).commands.filter((command) => command.name === "ipconfig").map((command) => command.kind);
+    assert.deepEqual(await kinds("function ipconfig {}; ipconfig /release"), ["script-function"]);
+    assert.deepEqual(await kinds("function ipconfig {}; & { ipconfig /release }"), ["script-function"]);
+    for (const text of ["function ipconfig {}; ipconfig /release &", "function ipconfig {}; ipconfig /release && ipconfig /renew &",
+      "function ipconfig {}; Start-Job { ipconfig /release }", "function ipconfig {}; sajb { ipconfig /release }",
+      "function ipconfig {}; Start-ThreadJob -ScriptBlock { ipconfig /release }", "function ipconfig {}; 1 | ForEach-Object -Parallel { ipconfig /release }",
+      "function ipconfig {}; Invoke-Command -ComputerName srv { ipconfig /release }", "function ipconfig {}; Register-EngineEvent x -Action { ipconfig /release }",
+      "function ipconfig {}; Some-Command -ScriptBlock { ipconfig /release }"]) {
+      const found = await kinds(text);
+      assert.ok(found.length >= 1 && !found.includes("script-function"), `${text}: ${found.join(",")}`);
+    }
+  });
+});
+
+test("in PowerShell 7, curl and wget are programs, and a 5.1 check says what they would be there", withPwsh, async () => {
+  await withPwshWorker(async () => {
+    const parsed = await parsePowerShell("curl https://example.invalid; wget x; gwmi Win32_BIOS; ri x", { timeoutMs: 60_000 });
+    const byName = Object.fromEntries(parsed.commands.map((command) => [command.name, command]));
+    assert.equal(byName.curl.alias, false);
+    assert.equal(byName.curl.resolved, "curl");
+    assert.equal(byName.wget.alias, false);
+    assert.equal(byName.ri.resolved, "Remove-Item");
+    const for51 = await checkScript({ text: "curl https://example.invalid", target_version: "5.1" });
+    assert.ok(for51.compatibility.some((issue) => /alias of Invoke-WebRequest in Windows PowerShell 5\.1/.test(issue.issue)), JSON.stringify(for51.compatibility));
+    const for7 = await checkScript({ text: "curl https://example.invalid; gwmi Win32_BIOS" });
+    assert.equal(for7.target_version, "7");
+    assert.ok(!for7.compatibility.some((issue) => /curl/.test(issue.issue)));
+    assert.ok(for7.compatibility.some((issue) => /gwmi \(Get-WmiObject\) was removed in PowerShell 7/.test(issue.issue)));
+  });
+});
+
+test("in PowerShell 7, a script given to pwsh by position is inspected like -File", withPwsh, async () => {
+  await withPwshWorker(async () => {
+    const parsed = await parsePowerShell("pwsh -NoProfile .\\cleanup.ps1 -Days 3; powershell -nop -File other.ps1", { timeoutMs: 60_000 });
+    assert.deepEqual(parsed.scripts.map((script) => [script.path, script.via]), [[".\\cleanup.ps1", "-File"], ["other.ps1", "-File"]]);
+  });
+});
 
 test("cancelling a parse the worker is busy with keeps its deadline, so a hung worker is replaced", async () => {
   await withFakeWorker(async () => {
@@ -333,11 +561,16 @@ test("a syntax error blocks run_shell before dispatch", windowsOnly, async () =>
   assert.equal(JSON.stringify(event).includes("marker"), false, "diagnostics omit the command text");
 });
 
-test("PowerShell 7 syntax in run_shell is blocked with a 5.1 hint", windowsOnly, async () => {
+test("PowerShell 7 syntax in run_shell is blocked with a 5.1 hint only where run_shell runs Windows PowerShell 5.1", windowsOnly, async () => {
   const gate = await preflightShell({ name: "run_shell", args: { command: "git status && git log -1" } }, { shell: "powershell", workspace });
+  if (CORE_HOST) {
+    assert.notEqual(gate?.blocked, true, "&& is valid in PowerShell 7");
+    return;
+  }
   assert.equal(gate.blocked, true);
   assert.match(gate.message, /PowerShell 7-only syntax/);
   assert.match(gate.message, /no &&/);
+  assert.match(gate.message, /Windows PowerShell 5\.1 \(powershell\.exe\)/);
 });
 
 test("AST findings make run_shell ask where the text scanner alone would not", windowsOnly, async () => {
@@ -417,6 +650,7 @@ test("check_script is a registered read-only tool with guidance", { skip: !WINDO
   assert.ok(definition);
   assert.equal(isReadOnlyTool("check_script"), true);
   assert.deepEqual(definition.function.parameters.properties.target_version.enum, ["5.1", "7"]);
+  assert.match(definition.function.parameters.properties.target_version.description, /Default: the one run_shell uses/);
 });
 
 test("check_script validates its input", async () => {
@@ -490,8 +724,9 @@ test("check_script on a messy script", windowsOnly, async () => {
     "$x = $null ?? 'fallback'",
   ].join("\n");
   const report = await checkScript({ text, target_version: "5.1" });
+  assert.equal(report.target_version, "5.1");
   assert.equal(report.ok, false);
-  assert.equal(report.errors.length, 1);
+  assert.equal(report.errors.length, 1, JSON.stringify(report.errors));
   assert.equal(report.errors[0].line, 8);
   assert.ok(report.compatibility.some((issue) => /\?\?/.test(issue.issue)));
   assert.ok(report.compatibility.some((issue) => /ForEach-Object -parallel/i.test(issue.issue)));
@@ -507,10 +742,16 @@ test("check_script on a messy script", windowsOnly, async () => {
   assert.match(report.summary, /1 syntax error/);
   assert.match(report.summary, /missing modules: EdithNoSuchModule/);
 
+  if (CORE_HOST) assert.match(report.note, /PowerShell 7 parser/);
+
   const seven = await checkScript({ text, target_version: "7" });
   assert.deepEqual(seven.errors, [], "?? is valid in PowerShell 7");
   assert.ok(seven.compatibility.some((issue) => /Get-WmiObject was removed/.test(issue.issue)));
-  assert.match(seven.note, /5\.1 parser/);
+  if (CORE_HOST) assert.equal(seven.note, undefined, "the 7 parser validated it");
+  else assert.match(seven.note, /5\.1 parser/);
+
+  const byDefault = await checkScript({ text });
+  assert.equal(byDefault.target_version, CORE_HOST ? "7" : "5.1", "the default target is the host's PowerShell");
 });
 
 test("check_script runs through the agent as a read-only tool", windowsOnly, async () => {

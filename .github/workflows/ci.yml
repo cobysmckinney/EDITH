@@ -72,9 +72,31 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      # Windows steps start from pwsh 7, as a user's terminal might, so this
-      # also covers src/shell.js dropping pwsh 7's module folders.
+      # The runner has PowerShell 7 and Windows PowerShell 5.1. Wingman starts
+      # PowerShell 7 from Program Files when it is installed
+      # (src/windows-system.js, powerShellHost), so `npm test` runs its
+      # PowerShell children, and the installer tests run in both. Windows
+      # steps start from pwsh 7, as a user's terminal might.
       - run: npm test
+      # Machines without PowerShell 7 fall back to Windows PowerShell 5.1: the
+      # files that start PowerShell, again with PowerShell 7 hidden from the
+      # resolver: it looks in %ProgramW6432%\PowerShell\7 (else
+      # %ProgramFiles%), here an empty folder (Windows may give 64-bit
+      # children the same folder as ProgramFiles; the tests that use Program
+      # Files pass their own). Nothing in production reads an override: the
+      # resolver only ever looks where PowerShell 7's installer puts it. This
+      # step starts from pwsh 7 too, so it also covers dropping pwsh 7's
+      # module folders for the 5.1 children.
+      - name: Tests that start PowerShell, on Windows PowerShell 5.1
+        env:
+          ProgramW6432: ${{ runner.temp }}\no-powershell-7
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:ProgramW6432 | Out-Null
+          node --test test/shell-platform.test.js test/shell-session.test.js test/ps-session.test.js test/powershell-run.test.js `
+            test/powershell-reply.test.js test/script-check.test.js test/elevation.test.js test/health.test.js `
+            test/change-snapshots.test.js test/changes.test.js test/remote-hosts.test.js test/windows-system.test.js `
+            test/launch.test.js test/uninstall.test.js test/update-elevate.test.js test/install-shortcut.test.js `
+            test/installer-update.test.js test/site.test.js
       # The pinned desktop runtime (158 MB) is downloaded from Wingman's release
       # server and checked against the size and SHA-256 in
       # electron-runtime.json. Keep the unpacked copy between runs.

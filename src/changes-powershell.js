@@ -12,7 +12,17 @@
 // Paths starting with @@ROOT@@ are relative to the program's own folder: on a
 // remote host the program runs as main.ps1 in a private temp folder that
 // holds its input files and collects its output files (src/changes.js).
+//
+// Programs run on Windows PowerShell 5.1 and PowerShell 7 alike (this
+// machine's PowerShell, a remote endpoint's): JSON is read with
+// ConvertFrom-EdithJson, so text that looks like a date stays text; output
+// is plain text; and every saved state records the edition that took it
+// (ps_edition, ps_version), so a comparison can say when two states were
+// taken by different editions. Under PowerShell 7 no program loads a module
+// through the Windows PowerShell compatibility layer, which would start
+// powershell.exe: Windows features are read and changed through DISM.
 import { psEmbeddedText } from "./powershell-quote.js";
+import { PS_JSON_READER, PS_PLAIN_TEXT } from "./powershell-json.js";
 import { psReplyStatement } from "./powershell-reply.js";
 import { PS_IS_ADMIN } from "./windows-probes.js";
 
@@ -20,16 +30,25 @@ const PRELUDE = String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}
+__PLAIN_TEXT__
+__JSON_READER__
 $EdithRoot = $PSScriptRoot
+$EdithCore = $PSVersionTable.PSEdition -eq 'Core'
 function Resolve-EdithRoot($Value) {
   if ($EdithRoot) { foreach ($__p in @($Value.PSObject.Properties)) { if ($__p.Value -is [string] -and $__p.Value.StartsWith('@@ROOT@@')) { $__p.Value = Join-Path $EdithRoot $__p.Value.Substring(8) } } }
   $Value
 }
-$A = Resolve-EdithRoot (__ARGS__ | ConvertFrom-Json)
+$A = Resolve-EdithRoot (ConvertFrom-EdithJson (__ARGS__))
 $Utf8 = New-Object Text.UTF8Encoding $false
 $Elevated = ${PS_IS_ADMIN}
 function Save-Json($Value, [string]$Path) { [IO.File]::WriteAllText($Path, (ConvertTo-Json -InputObject $Value -Depth 12 -Compress), $Utf8) }
-function Read-Json([string]$Path) { [IO.File]::ReadAllText($Path, $Utf8) | ConvertFrom-Json }
+function Read-Json([string]$Path) { ConvertFrom-EdithJson ([IO.File]::ReadAllText($Path, $Utf8)) }
+# A target's state, with the PowerShell edition that read it.
+function Save-State($Value, [string]$Path) {
+  $Value | Add-Member -NotePropertyName ps_edition -NotePropertyValue ([string]$PSVersionTable.PSEdition) -Force
+  $Value | Add-Member -NotePropertyName ps_version -NotePropertyValue ([string]$PSVersionTable.PSVersion) -Force
+  Save-Json $Value $Path
+}
 function Quote-Arg([string]$Value) {
   if ($Value -ne '' -and $Value -notmatch '[\s"]') { return $Value }
   return '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
@@ -56,7 +75,7 @@ function ConvertTo-LiteralPattern([string]$Value) {
   $escape = [string][char]96
   $Value -replace ('[' + $escape + '\[\]*?]'), ($escape + '$0')
 }
-`;
+`.replace("__PLAIN_TEXT__", () => PS_PLAIN_TEXT).replace("__JSON_READER__", () => PS_JSON_READER.trim());
 
 const EPILOGUE = String.raw`
 try {
@@ -136,7 +155,7 @@ if ($exists) {
   $r = Invoke-Native 'reg.exe' @('export', $A.reg_path, $A.artifact, '/y')
   if ($r.code -eq 0) { $exported = $true } else { $exportError = ($r.err + ' ' + $r.out).Trim() }
 }
-Save-Json ([pscustomobject]@{ type = 'registry'; exists = $exists; keys = $keys }) $A.state_path
+Save-State ([pscustomobject]@{ type = 'registry'; exists = $exists; keys = $keys }) $A.state_path
 $valueCount = 0; foreach ($k in $keys) { $valueCount += @($k.values).Count }
 return @{ exists = $exists; keys = $keys.Count; values = $valueCount; exported = $exported; export_error = $exportError }
 `;
@@ -244,7 +263,7 @@ function Get-ServiceExtras([string]$Name) {
 const SNAPSHOT_SERVICE = String.raw`
 $s = Get-ServiceRecord $A.name
 if (-not $s) {
-  Save-Json ([pscustomobject]@{ type = 'service'; exists = $false }) $A.state_path
+  Save-State ([pscustomobject]@{ type = 'service'; exists = $false }) $A.state_path
   return @{ exists = $false }
 }
 $sddl = Get-ServiceSddl $s.Name
@@ -254,7 +273,7 @@ $state = [ordered]@{ type = 'service'; exists = $true; name = $s.Name; display_n
   delayed_auto_start = [bool]$s.DelayedAutoStart; start_name = $s.StartName; path_name = $s.PathName; state = $s.State;
   error_control = $s.ErrorControl; sddl = $sddl }
 foreach ($extra in (Get-ServiceExtras $s.Name).GetEnumerator()) { $state[$extra.Key] = $extra.Value }
-Save-Json ([pscustomobject]$state) $A.state_path
+Save-State ([pscustomobject]$state) $A.state_path
 return @{ exists = $true; state = $s.State; start_mode = $s.StartMode }
 `;
 
@@ -324,7 +343,7 @@ const SNAPSHOT_FILE = String.raw`
 $p = [string]$A.path
 if (Test-Path -LiteralPath $p -PathType Container) { throw 'This file target is a directory; list the individual files instead.' }
 if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {
-  Save-Json ([pscustomobject]@{ type = 'file'; exists = $false }) $A.state_path
+  Save-State ([pscustomobject]@{ type = 'file'; exists = $false }) $A.state_path
   return @{ exists = $false }
 }
 $item = Get-Item -LiteralPath $p -Force
@@ -334,7 +353,7 @@ try { $sddl = (Get-Acl -LiteralPath $p).Sddl } catch {}
 $copied = $false
 $copyLimit = if ($A.max_copy) { [long]$A.max_copy } else { 67108864 }
 if ($item.Length -le $copyLimit) { Copy-Item -LiteralPath $p -Destination $A.artifact -Force; $copied = $true }
-Save-Json ([pscustomobject]@{ type = 'file'; exists = $true; sha256 = $hash; size = $item.Length; attributes = $item.Attributes.ToString(); sddl = $sddl; copied = $copied }) $A.state_path
+Save-State ([pscustomobject]@{ type = 'file'; exists = $true; sha256 = $hash; size = $item.Length; attributes = $item.Attributes.ToString(); sddl = $sddl; copied = $copied }) $A.state_path
 return @{ exists = $true; size = $item.Length; copied = $copied }
 `;
 
@@ -420,15 +439,15 @@ if (-not $t) {
   $unreadable = Get-TaskReadError
   if ($unreadable -and $Elevated) { throw "Scheduled task $($A.path) exists but could not be read: $unreadable" }
   if ($unreadable) {
-    Save-Json ([pscustomobject]@{ type = 'scheduled_task'; available = $false; needs_admin = $true }) $A.state_path
+    Save-State ([pscustomobject]@{ type = 'scheduled_task'; available = $false; needs_admin = $true }) $A.state_path
     return @{ needs_admin = $true }
   }
-  Save-Json ([pscustomobject]@{ type = 'scheduled_task'; exists = $false }) $A.state_path
+  Save-State ([pscustomobject]@{ type = 'scheduled_task'; exists = $false }) $A.state_path
   return @{ exists = $false }
 }
 $xml = Export-Task
 [IO.File]::WriteAllText($A.artifact, $xml, $Utf8)
-Save-Json ([pscustomobject]@{ type = 'scheduled_task'; exists = $true; enabled = [bool]$t.Settings.Enabled; state = $t.State.ToString(); xml = $xml }) $A.state_path
+Save-State ([pscustomobject]@{ type = 'scheduled_task'; exists = $true; enabled = [bool]$t.Settings.Enabled; state = $t.State.ToString(); xml = $xml }) $A.state_path
 return @{ exists = $true; state = $t.State.ToString() }
 `;
 
@@ -533,11 +552,11 @@ function Get-RuleChanges($S, $now) {
 const SNAPSHOT_FIREWALL = String.raw`
 $r = Find-Rule $A.name
 if (-not $r) {
-  Save-Json ([pscustomobject]@{ type = 'firewall_rule'; exists = $false }) $A.state_path
+  Save-State ([pscustomobject]@{ type = 'firewall_rule'; exists = $false }) $A.state_path
   return @{ exists = $false }
 }
 $state = Get-RuleState $r
-Save-Json $state $A.state_path
+Save-State $state $A.state_path
 Save-Json $state $A.artifact
 return @{ exists = $true; enabled = $state.enabled; action = $state.action }
 `;
@@ -570,7 +589,7 @@ return @{ changed = $changed }
 
 const SNAPSHOT_POLICY = String.raw`
 if (-not $Elevated) {
-  Save-Json ([pscustomobject]@{ type = 'local_policy'; available = $false; needs_admin = $true }) $A.state_path
+  Save-State ([pscustomobject]@{ type = 'local_policy'; available = $false; needs_admin = $true }) $A.state_path
   return @{ needs_admin = $true }
 }
 $inf = $A.artifact + '.inf'; $csv = $A.artifact + '.csv'
@@ -584,7 +603,7 @@ $audit = [ordered]@{}; $auditError = ''
 $r = Invoke-Native 'auditpol.exe' @('/backup', "/file:$csv")
 if ($r.code -eq 0) { foreach ($row in Import-Csv -LiteralPath $csv) { if ($row.Subcategory) { $audit[[string]$row.Subcategory] = [string]$row.'Setting Value' } } }
 else { $auditError = ($r.err + ' ' + $r.out).Trim() }
-Save-Json ([pscustomobject]@{ type = 'local_policy'; available = $true; policy = $policy; audit = $audit; audit_error = $auditError }) $A.state_path
+Save-State ([pscustomobject]@{ type = 'local_policy'; available = $true; policy = $policy; audit = $audit; audit_error = $auditError }) $A.state_path
 return @{ settings = $policy.Count; audit = $audit.Count }
 `;
 
@@ -599,17 +618,33 @@ return @{ changed = 1; notes = @('secedit applies the settings exported before t
 `;
 
 // ---------------------------------------------------------------------------
-// Windows features (Server: Get-WindowsFeature; client: optional features)
+// Windows features. Windows PowerShell 5.1 on Server: ServerManager
+// (Get-WindowsFeature, role names such as Web-Server); otherwise DISM
+// optional features (IIS-WebServerRole). ServerManager is a Windows
+// PowerShell module: PowerShell 7 can only load it through the compatibility
+// layer, which starts powershell.exe (blocked by policy on some machines),
+// and its -SkipEditionCheck import does not work. So under PowerShell 7 only
+// DISM is used, its module imported in this process (-SkipEditionCheck: never
+// the compatibility layer), and a snapshot records which kind it read, so a
+// restore changes the feature the same way or says why it cannot.
 
 const FEATURE_HELPERS = String.raw`
-function Get-FeatureState([string]$Name) {
-  if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
+function Import-EdithDism {
+  if ($EdithCore) { Import-Module Dism -SkipEditionCheck -ErrorAction Stop }
+}
+function Get-FeatureState([string]$Name, [string]$Kind = '') {
+  if ($Kind -eq 'server' -and $EdithCore) {
+    throw "The before snapshot read $Name through ServerManager (Get-WindowsFeature) in Windows PowerShell 5.1. This PowerShell 7 cannot use ServerManager without starting Windows PowerShell, so the feature was left unchanged. Restore it from Windows PowerShell 5.1 (on a remote host, set its endpoint to Microsoft.PowerShell) or with Install-WindowsFeature / Uninstall-WindowsFeature."
+  }
+  if ($Kind -ne 'optional' -and -not $EdithCore -and (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue)) {
     $f = Get-WindowsFeature -Name $Name -ErrorAction SilentlyContinue
     if ($f) { return [pscustomobject]@{ kind = 'server'; state = [string]$f.InstallState } }
   }
   if (-not $Elevated) { return [pscustomobject]@{ kind = ''; needs_admin = $true } }
+  Import-EdithDism
   $f = Get-WindowsOptionalFeature -Online -FeatureName $Name -ErrorAction SilentlyContinue
   if ($f) { return [pscustomobject]@{ kind = 'optional'; state = [string]$f.State } }
+  if ($EdithCore) { throw "No Windows optional feature is named $Name. Under PowerShell 7 Wingman reads Windows features through DISM, which names them differently from Server Manager (IIS-WebServerRole, not Web-Server): use the DISM name (Get-WindowsOptionalFeature -Online lists them)." }
   throw "No Windows feature is named $Name."
 }
 `;
@@ -617,21 +652,27 @@ function Get-FeatureState([string]$Name) {
 const SNAPSHOT_FEATURE = String.raw`
 $f = Get-FeatureState $A.name
 if ($f.needs_admin) {
-  Save-Json ([pscustomobject]@{ type = 'windows_feature'; available = $false; needs_admin = $true }) $A.state_path
+  Save-State ([pscustomobject]@{ type = 'windows_feature'; available = $false; needs_admin = $true }) $A.state_path
   return @{ needs_admin = $true }
 }
-Save-Json ([pscustomobject]@{ type = 'windows_feature'; exists = $true; kind = $f.kind; state = $f.state }) $A.state_path
-return @{ state = $f.state }
+Save-State ([pscustomobject]@{ type = 'windows_feature'; exists = $true; kind = $f.kind; state = $f.state }) $A.state_path
+return @{ state = $f.state; kind = $f.kind }
 `;
 
 const RESTORE_FEATURE = String.raw`
 $S = Read-Json $A.before_path
-$f = Get-FeatureState $A.name
+# The way the before snapshot read the feature (ServerManager or DISM) is
+# the way it is compared and changed back.
+$f = Get-FeatureState $A.name ([string]$S.kind)
 if ($f.needs_admin) { throw 'Changing Windows features needs Wingman to run as administrator.' }
+# ServerManager and DISM name states differently (Installed, Enabled): a
+# state read one way is never applied the other way.
+if ($S.kind -and $f.kind -ne $S.kind) { throw "The before snapshot read $($A.name) through $(if ($S.kind -eq 'server') { 'ServerManager' } else { 'DISM' }), which this PowerShell cannot do the same way now; the feature was left unchanged." }
 if ($f.state -eq $S.state) { return @{ changed = 0 } }
 if ($f.kind -eq 'server') {
   if ($S.state -eq 'Installed') { Install-WindowsFeature -Name $A.name | Out-Null } else { Uninstall-WindowsFeature -Name $A.name | Out-Null }
 } else {
+  Import-EdithDism
   if ($S.state -eq 'Enabled') { Enable-WindowsOptionalFeature -Online -FeatureName $A.name -NoRestart | Out-Null } else { Disable-WindowsOptionalFeature -Online -FeatureName $A.name -NoRestart | Out-Null }
 }
 return @{ changed = 1; notes = @('A restart may be needed before the feature state settles.') }
@@ -650,7 +691,7 @@ $text = [string]$text
 [IO.File]::WriteAllText($A.artifact, $text, $Utf8)
 $truncated = $text.Length -gt 1000000
 if ($truncated) { $text = $text.Substring(0, 1000000) }
-Save-Json ([pscustomobject]@{ type = 'custom'; exists = $true; output = $text; truncated = $truncated }) $A.state_path
+Save-State ([pscustomobject]@{ type = 'custom'; exists = $true; output = $text; truncated = $truncated }) $A.state_path
 return @{ chars = $text.Length }
 `;
 

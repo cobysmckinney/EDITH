@@ -34,13 +34,13 @@ Search text, find paths, or inspect metadata. Name matching supports exact names
 
 ### run_shell(command, cwd, timeout_ms, fresh)
 
-Runs Windows PowerShell on Windows and bash on Linux and macOS, with your privileges, without a terminal and without profile scripts. The chat's folder is the starting directory.
+Runs PowerShell on Windows and bash on Linux and macOS, with your privileges, without a terminal and without profile scripts. The chat's folder is the starting directory. On Windows that is PowerShell 7 (`pwsh.exe` from `Program Files\PowerShell\7`) when it is installed, otherwise Windows PowerShell 5.1 (`powershell.exe` from System32); Wingman never starts a `pwsh` found on PATH or in your own folders. Where policy blocks Windows PowerShell 5.1, install PowerShell 7 (see [Installing and updating](installing.md#powershell-7)).
 
 On Windows, the calls of one chat share one persistent PowerShell session. Variables, functions, imported modules, PSSessions and the location set by Set-Location or `cwd` carry over to later calls. A command therefore runs wherever an earlier one left the session: a relative path means relative to the session's current location, not the workspace. `fresh: true` runs one command in a separate one-off process instead. `/new` starts a new conversation with a clean session, and a command that could not be stopped restarts it; the result says so.
 
 On Linux and macOS every call is a new bash process, so directory changes and variables do not persist between calls. Chain related statements with `;` or pass `cwd`.
 
-Results include stdout, stderr and the process exit code, which is the shell's result: PowerShell keeps the last native program's exit code and escalates cmdlet errors. Native stderr alone does not mean failure. Output is cut at 60,000 characters per stream, keeping the head and the tail. `timeout_ms` defaults to 60000 and is capped at 300000. A timeout or Stop ends the process tree, but cannot prove every descendant died: inspect state before retrying. Before running a PowerShell command Wingman parses it and refuses one that would not parse.
+Results include stdout, stderr and the process exit code, which is the shell's result: PowerShell keeps the last native program's exit code and escalates cmdlet errors. Native stderr alone does not mean failure. Output is cut at 60,000 characters per stream, keeping the head and the tail. `timeout_ms` defaults to 60000 and is capped at 300000. A timeout or Stop ends the process tree, but cannot prove every descendant died: inspect state before retrying. Before running a PowerShell command Wingman parses it, in the same PowerShell, and refuses one that would not parse.
 
 ### shell_session(action)
 

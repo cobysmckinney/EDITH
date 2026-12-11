@@ -526,7 +526,9 @@ export async function defineCustomCheck({ name, command, expect, description } =
 // Every custom check of a run in one PowerShell process (and, on a host, one
 // connection). Each command runs in its own runspace, so one check's
 // variables, `exit` or hang cannot reach the next: it is stopped after
-// $params.timeout_ms. Output is the command's output followed by its errors.
+// $params.timeout_ms. Output is the command's output followed by its errors,
+// as plain text on every edition (runPowerShellJson turns PowerShell 7's
+// ANSI colours off, PS_PLAIN_TEXT).
 const CUSTOM_BATCH_SCRIPT = String.raw`
 $results = @{}
 foreach ($check in @($params.checks)) {
@@ -625,7 +627,7 @@ function batchScript(checks) {
     `$isAdmin = ${PS_IS_ADMIN}`,
     "$results = @{}",
     ...blocks,
-    "Write-EdithResult @{ is_admin = $isAdmin; checks = $results }",
+    "Write-EdithResult @{ is_admin = $isAdmin; ps_edition = [string]$PSVersionTable.PSEdition; checks = $results }",
   ].join("\n");
 }
 
@@ -679,6 +681,9 @@ export async function runHealthChecks({ checks, thresholds: overrides, signal, r
   const customRun = selected.custom.length ? runCustomChecks(selected.custom, { signal, run, remote, parse }) : Promise.resolve([]);
   const [batchResult, runResults, custom] = await Promise.all([batch, ran, customRun]);
   const isAdmin = typeof batchResult.value?.is_admin === "boolean" ? batchResult.value.is_admin : null;
+  // The PowerShell edition that ran the checks ("Core" or "Desktop"), kept
+  // with a baseline: output read by another edition may differ for that alone.
+  const psEdition = typeof batchResult.value?.ps_edition === "string" && batchResult.value.ps_edition ? batchResult.value.ps_edition.slice(0, 20) : undefined;
   const batchError = batchResult.error ?? batchResult.value?.__error;
   const now = Date.now();
   const byName = new Map();
@@ -688,7 +693,7 @@ export async function runHealthChecks({ checks, thresholds: overrides, signal, r
   }
   runners.forEach((check, index) => byName.set(check.name, finishCheck(check, runResults[index], { isAdmin, thresholds, now })));
   const results = [...selected.builtin.map((check) => byName.get(check.name)), ...custom];
-  return { ...base, is_admin: isAdmin, summary: summarize(results), results };
+  return { ...base, is_admin: isAdmin, ...(psEdition ? { ps_edition: psEdition } : {}), summary: summarize(results), results };
 }
 
 // ---------------------------------------------------------------------------
@@ -746,6 +751,15 @@ export function diffResults(reference, current) {
   return changes;
 }
 
+// A note when a run and its baseline were taken by different PowerShell
+// editions (Windows PowerShell 5.1, PowerShell 7), or null.
+export function editionChangeNote(baseline, run) {
+  const from = baseline?.ps_edition, to = run?.ps_edition;
+  if (!from || !to || from === to) return null;
+  const name = (edition) => (edition === "Core" ? "PowerShell 7" : "Windows PowerShell 5.1");
+  return `The baseline was taken in ${name(from)} and this run in ${name(to)}; a difference, especially in a custom check's output, may come from that alone.`;
+}
+
 export function readBaseline(path = BASELINE_PATH) {
   const data = readJson(path, null);
   return data && typeof data === "object" && data.checks && typeof data.checks === "object" ? data : null;
@@ -772,7 +786,7 @@ export function hostBaselineNames(directory = HOST_BASELINES_DIR) {
 export function saveBaseline(run, path = BASELINE_PATH) {
   const existing = readBaseline(path);
   const checks = { ...(existing?.checks ?? {}), ...compactResults(run.results) };
-  const baseline = { created_at: run.at, updated_at: new Date().toISOString(), computer: run.computer, checks };
+  const baseline = { created_at: run.at, updated_at: new Date().toISOString(), computer: run.computer, ...(run.ps_edition ? { ps_edition: run.ps_edition } : {}), checks };
   writeJson(path, baseline);
   return baseline;
 }

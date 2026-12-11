@@ -11,7 +11,7 @@ import { closeSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdir
   renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
-import { windowsPowerShell } from "../windows-system.js";
+import { powerShellChildEnv, powerShellHost } from "../windows-system.js";
 import { asNodeEnvironment } from "../launcher-executable.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { renameWithRetry } from "../store-file.js";
@@ -121,9 +121,12 @@ export function extractZip(archive, destination, { run = spawnSync, env = proces
       mkdirSync(destination, { recursive: true });
     }
   }
-  const result = run(windowsPowerShell(env), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+  // PowerShell 7 when installed (src/windows-system.js): Windows PowerShell
+  // 5.1 may be blocked by policy.
+  const host = powerShellHost(env, exists);
+  const result = run(host.path, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
     "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:EDITH_ZIP -DestinationPath $env:EDITH_DEST -Force"],
-  { ...options, env: { ...env, EDITH_ZIP: archive, EDITH_DEST: destination } });
+  { ...options, env: powerShellChildEnv(host, { ...env, EDITH_ZIP: archive, EDITH_DEST: destination }) });
   if (result.error || result.status !== 0) throw new Error(`Could not unpack ${basename(archive)} (${tarFailure}; Expand-Archive: ${failure(result)}).`);
   return "Expand-Archive";
 }

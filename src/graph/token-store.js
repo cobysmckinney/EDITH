@@ -4,8 +4,10 @@
 // included) encrypted with current-user DPAPI, so only this Windows account
 // on this machine can read it. The folder and file get the same protected
 // ACL as stored host credentials (shared helpers in src/protected-store.js).
-// A powershell.exe child does the encryption; the record crosses to it on
-// stdin, never on a command line or in the environment.
+// A PowerShell child does the encryption; the record crosses to it on stdin,
+// never on a command line or in the environment. Both editions use the same
+// DPAPI call (current user, same entropy), so a record saved by Windows
+// PowerShell 5.1 is read by PowerShell 7 and the other way round.
 //
 // account.json beside it is a non-secret summary (who is signed in, which
 // cloud, which permissions) so status checks need no decryption.
@@ -26,15 +28,27 @@ const ENTROPY = "EDITH Microsoft Graph sign-in v1";
 const MAX_RECORD_CHARS = 100_000;
 const DATA_MARKER = "edith-data:";
 
+// Loads [Security.Cryptography.ProtectedData]: in PowerShell 7 (.NET) it is
+// its own assembly, shipped with pwsh; in Windows PowerShell 5.1 it is in
+// System.Security.
+const PROTECTED_DATA_FUNCTION = String.raw`
+function Import-EdithProtectedData {
+  if ('System.Security.Cryptography.ProtectedData' -as [type]) { return }
+  try { Add-Type -AssemblyName System.Security.Cryptography.ProtectedData } catch { }
+  if (-not ('System.Security.Cryptography.ProtectedData' -as [type])) { Add-Type -AssemblyName System.Security }
+}
+`;
+
 // Reads { path, directory, data (base64), entropy } as JSON from stdin.
 const PROTECT_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 ${ACL_FUNCTION}
+${PROTECTED_DATA_FUNCTION}
 $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
 $temporary = $null
 try {
-  Add-Type -AssemblyName System.Security
+  Import-EdithProtectedData
   if (-not (Test-Path -LiteralPath $request.directory)) { New-Item -ItemType Directory -Path $request.directory -Force | Out-Null }
   Protect-EdithPath $request.directory $true
   $plain = [Convert]::FromBase64String([string]$request.data)
@@ -59,9 +73,10 @@ try {
 const UNPROTECT_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+${PROTECTED_DATA_FUNCTION}
 $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
 try {
-  Add-Type -AssemblyName System.Security
+  Import-EdithProtectedData
   $sealed = [IO.File]::ReadAllBytes([string]$request.path)
   $entropy = [Text.Encoding]::UTF8.GetBytes([string]$request.entropy)
   $plain = [Security.Cryptography.ProtectedData]::Unprotect($sealed, $entropy, [Security.Cryptography.DataProtectionScope]::CurrentUser)

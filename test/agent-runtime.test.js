@@ -799,7 +799,9 @@ test("mock PowerShell cancellation requests tree kill before direct root termina
   const resultPromise = runShellTool({ command: "Write-Output fixture", cwd: workspace }, { signal: controller.signal }, { platform: "win32", spawn: (exe, args) => { spawns.push([exe, args]); return /\\taskkill\.exe$/i.test(exe) ? killer : child; } });
   controller.abort(); assert.equal(rootKills, 0);
   // Both by full path, never a bare name a planted file in the working folder could answer.
-  assert.match(spawns[0][0], /^[A-Z]:\\.*\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i);
+  const { powerShellPath } = await import("../src/windows-system.js");
+  assert.equal(spawns[0][0], powerShellPath());
+  assert.match(spawns[0][0], /^[A-Z]:\\.+\\(pwsh|powershell)\.exe$/i);
   assert.match(spawns[1][0], /^[A-Z]:\\.*\\System32\\taskkill\.exe$/i); assert.deepEqual(spawns[1][1], ["/PID", "123", "/T", "/F"]);
   killer.emit("close", 0); child.emit("close", null, "SIGKILL");
   const result = await resultPromise; assert(result.cancelled); assert.match(result.error, /termination was requested/);
