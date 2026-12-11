@@ -353,29 +353,31 @@ test("the demo takes focus only after the visitor's own click or key, not after 
 
 // --- The browser with the whole pane (#105) -------------------------------------
 
-const { isBrowserSolo, panelShowingMain, fitsBesideChat, SIDEBAR_WIDTH, SIDE_BY_SIDE_MIN_WIDTH } = await import("../src/desktop/renderer/browser-panel-view.js");
+const { fitsBesideChat, SIDEBAR_WIDTH, SIDE_BY_SIDE_MIN_WIDTH } = await import("../src/desktop/renderer/browser-panel-view.js");
+const tabsView = await import("../src/desktop/renderer/tabs-view.js");
 
-test("asking for a chat or a page brings the main pane back from behind the browser", () => {
+test("asking for a chat or a page brings it in front of the browser, whose tab stays open", async () => {
   const roomy = SIDE_BY_SIDE_MIN_WIDTH + SIDEBAR_WIDTH + 100, snug = SIDE_BY_SIDE_MIN_WIDTH + 100, tight = SIDE_BY_SIDE_MIN_WIDTH - 50;
-  // The user gave the browser the whole pane in a window with room for both.
-  assert.equal(isBrowserSolo({ open: true, wide: true }, fitsBesideChat(roomy, false)), true);
-  assert.deepEqual(panelShowingMain({ open: true, wide: true }, roomy, false), { open: true, wide: false, collapseSidebar: false });
-  // Room for chat and browser only without the sidebar: the sidebar gives way.
-  assert.equal(isBrowserSolo({ open: true, wide: false }, fitsBesideChat(snug, false)), true);
-  assert.deepEqual(panelShowingMain({ open: true, wide: false }, snug, false), { open: true, wide: false, collapseSidebar: true });
-  assert.deepEqual(panelShowingMain({ open: true, wide: true }, snug, true), { open: true, wide: false, collapseSidebar: false });
-  // No room for both at all (the 850 px window): the panel closes.
-  assert.equal(isBrowserSolo({ open: true, wide: false }, fitsBesideChat(tight, true)), true);
-  assert.deepEqual(panelShowingMain({ open: true, wide: false }, tight, true), { open: false, wide: false, collapseSidebar: false });
-  assert.deepEqual(panelShowingMain({ open: true, wide: true }, tight, false), { open: false, wide: false, collapseSidebar: false });
-  // Whatever it did, the main pane is in view afterwards.
-  for (const width of [roomy, snug, tight]) for (const collapsed of [true, false]) for (const wide of [true, false]) {
-    const next = panelShowingMain({ open: true, wide }, width, collapsed);
-    assert.equal(isBrowserSolo(next, fitsBesideChat(width, collapsed || next.collapseSidebar)), false, `${width}px, sidebar ${collapsed ? "hidden" : "shown"}, wide ${wide}`);
+  // Room for chat and browser side by side, with the sidebar or without it.
+  assert.equal(fitsBesideChat(roomy, false), true);
+  assert.equal(fitsBesideChat(snug, false), false);
+  assert.equal(fitsBesideChat(snug, true), true);
+  assert.equal(fitsBesideChat(tight, true), false);
+  // The browser in front of everything: a chat or a page comes to the front.
+  const chat = tabsView.chatTab("chat-00000000000a");
+  let state = tabsView.activateTab(tabsView.activateTab(tabsView.EMPTY_TABS, chat), tabsView.BROWSER_TAB);
+  assert.equal(state.active, tabsView.BROWSER_TAB);
+  for (const key of [chat, tabsView.pageTab("settings")]) {
+    const next = tabsView.activateTab(state, key);
+    assert.equal(next.active, key);
+    assert.ok(next.keys.includes(tabsView.BROWSER_TAB), "the browser's tab stays open");
   }
-  // Nothing changes when the browser is beside the chat already, or closed.
-  assert.deepEqual(panelShowingMain({ open: true, wide: false }, roomy, false), { open: true, wide: false, collapseSidebar: false });
-  assert.deepEqual(panelShowingMain({ open: false, wide: true }, tight, false), { open: false, wide: true, collapseSidebar: false });
+  // The browser opens beside the chat when the window has room for both
+  // without the sidebar (which gives way), otherwise in front.
+  const app = (await import("node:fs")).readFileSync(new URL("../src/desktop/renderer/App.jsx", import.meta.url), "utf8");
+  assert.match(app, /const openSideTab = key => changeTabs\(state => \(fitsBesideChat\(window\.innerWidth, true\) \? showBeside\(state, key\) : activateTab\(state, key\)\)\);/);
+  assert.match(app, /if \(wantsBeside && !collapsed && !fitsBesideChat\(window\.innerWidth, false\) && fitsBesideChat\(window\.innerWidth, true\)\) \{/);
+  assert.match(app, /const besideShown = wantsBeside && fitsBesideChat\(browser\.windowWidth, collapsed\);/);
 });
 
 test("a chat hidden behind the browser that waits on the user is named, the shown chat first", () => {
@@ -462,14 +464,13 @@ test("a chat hidden behind an artifact that waits on the user is named there, an
   const element = (name) => app.slice(app.indexOf(`<${name} `), app.indexOf("/>}", app.indexOf(`<${name} `)));
   for (const name of ["ArtifactPanel", "BrowserPanel"]) assert.match(element(name), /waiting=\{hiddenRequest\} onShowChat=\{select\}/, name);
   for (const panel of [artifactPanel, browserPanel]) assert.match(panel, /<WaitingBar waiting=\{waiting\} onShowChat=\{onShowChat\} \/>/);
-  // Selecting a chat makes room for it whether the browser or its artifact has the pane.
-  assert.match(app, /openPage\('chat', chatId\);/);
-  assert.match(app, /browser\.showMain\(collapsedRef\.current, artifactOpen\)/);
-  assert.match(app, /if \(artifactOpen && !next\.open\) artifactsRef\.current\.closeArtifact\(chatId\);/);
-  // What showMain decides for an artifact alone (the browser closed): it is
-  // the side pane panelShowingMain moves beside the chat, or closes.
-  assert.deepEqual(panelShowingMain({ open: true, wide: true }, 1600, false), { open: true, wide: false, collapseSidebar: false });
-  assert.equal(panelShowingMain({ open: true, wide: true }, 400, false).open, false);
+  // Showing the chat brings its tab in front of the browser or the document.
+  assert.match(app, /const select = useCallback\(chatId => \{\n\s+showChat\(chatId\);/);
+  assert.match(app, /updateTabs\(state => activateTab\(state, chatTab\(chatId\)\)\);/);
+  const state = tabsView.activateTab(tabsView.showBeside(tabsView.activateTab(tabsView.EMPTY_TABS, tabsView.chatTab("chat-00000000000a")),
+    tabsView.artifactTab("chat-00000000000a", 0, "a1")), tabsView.artifactTab("chat-00000000000a", 0, "a1"));
+  assert.equal(state.active, tabsView.artifactTab("chat-00000000000a", 0, "a1"));
+  assert.equal(tabsView.activateTab(state, tabsView.chatTab("chat-00000000000a")).active, tabsView.chatTab("chat-00000000000a"));
 });
 
 test("a loader shows only the newest request's reply", async () => {
