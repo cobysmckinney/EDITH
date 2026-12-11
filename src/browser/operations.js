@@ -5,10 +5,10 @@
 import { createOperationCatalog, operation, isPlainRecord, checkLocalFiles, checkWaitCondition, checkWaitTimeout, COMMON_KINDS, MAX_SCROLL_DELTA,
   scrollsSomewhere } from "../operation-catalog.js";
 
-// Operations that only look (scrolling moves the view, nothing more; show
-// brings a tab to the user's panel). Everything else can change a page or
-// the tabs.
-const OBSERVE = new Set(["status", "tabs", "snapshot", "read", "screenshot", "scroll", "wait_for", "downloads", "show", "bookmarks"]);
+// Operations that only look (scrolling moves the view and hovering the
+// pointer, nothing more; show brings a tab to the user's panel). Everything
+// else can change a page or the tabs.
+const OBSERVE = new Set(["status", "tabs", "snapshot", "read", "screenshot", "scroll", "hover", "wait_for", "downloads", "show", "bookmarks"]);
 
 // An action that can return the page's outline with its result (snapshot:
 // true, optionally only the lines with query, with links' addresses).
@@ -28,13 +28,15 @@ const CATALOG = {
   read: operation({ tab: "tab", ref: "ref", offset: "uint", max_chars: "uint", format: "read_format", save: "boolean", links: "boolean" }, ["tab"]),
   screenshot: operation({ tab: "tab" }, ["tab"]),
   click: acting({ tab: "tab", ref: "ref", x: "coordinate", y: "coordinate", button: "button", double: "boolean" }, ["tab"]),
+  // The pointer rests on a control or point: menus and tips that open on hover.
+  hover: acting({ tab: "tab", ref: "ref", x: "coordinate", y: "coordinate" }, ["tab"]),
   type: acting({ tab: "tab", ref: "ref", text: "text", replace: "boolean", submit: "boolean" }, ["tab", "ref", "text"]),
   press: acting({ tab: "tab", key: "key", ref: "ref" }, ["tab", "key"]),
   select: acting({ tab: "tab", ref: "ref", options: "options" }, ["tab", "ref", "options"]),
   fill: acting({ tab: "tab", fields: "fields", submit_ref: "ref" }, ["tab", "fields"]),
   scroll: operation({ tab: "tab", ref: "ref", delta_x: "delta", delta_y: "delta" }, ["tab"]),
   upload: operation({ tab: "tab", ref: "ref", files: "files" }, ["tab", "ref", "files"]),
-  wait_for: acting({ tab: "tab", text: "query", url_contains: "query", settled: "boolean", download: "boolean", timeout_ms: "uint" }, ["tab"]),
+  wait_for: acting({ tab: "tab", text: "query", text_gone: "query", url_contains: "query", settled: "boolean", download: "boolean", timeout_ms: "uint" }, ["tab"]),
   dialog: acting({ tab: "tab", accept: "boolean", text: "text" }, ["tab", "accept"]),
   downloads: operation({}),
   // Pages saved for later (src/browser/bookmarks.js): the list, saving a
@@ -143,10 +145,10 @@ function checkFillFields(fields, submitRef) {
 
 // Constraints that span several fields or bound a value's range.
 function checkOperationRules(name, args) {
-  if (name === "click") {
+  if (name === "click" || name === "hover") {
     const hasPoint = args.x !== undefined || args.y !== undefined;
     if (args.ref !== undefined ? hasPoint : args.x === undefined || args.y === undefined) {
-      throw new Error("click needs either a ref from a snapshot, or both x and y from a screenshot, not both.");
+      throw new Error(`${name} needs either a ref from a snapshot, or both x and y from a screenshot, not both.`);
     }
   }
   if (name === "scroll") {
@@ -166,7 +168,7 @@ function checkOperationRules(name, args) {
     throw new Error(`${name}: query and links go with snapshot: true.`);
   }
   if (name === "wait_for") {
-    checkWaitCondition(args, { label: "wait_for", values: ["text", "url_contains"], flags: ["settled", "download"] });
+    checkWaitCondition(args, { label: "wait_for", values: ["text", "text_gone", "url_contains"], flags: ["settled", "download"] });
     if (args.download && args.snapshot !== undefined) throw new Error("wait_for download does not take snapshot.");
     checkWaitTimeout(args, { label: "wait_for", maxMs: MAX_WAIT_MS });
   }

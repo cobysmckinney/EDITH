@@ -38,7 +38,7 @@ const BOUNDS_KEYS = ['x', 'y', 'width', 'height'];
 const validBounds = bounds => bounds === null || (bounds && typeof bounds === 'object'
   && BOUNDS_KEYS.every(key => Number.isSafeInteger(bounds[key]) && bounds[key] >= 0 && bounds[key] <= 20000));
 const browser = Object.freeze({
-  // { tabs: [{ id, title, url, loading, canGoBack, canGoForward, agent, crashed, bookmark, dialog, certificate, handoff }], activeTabId, downloads }
+  // { tabs: [{ id, title, url, loading, canGoBack, canGoForward, agent, crashed, bookmark, dialog, failed, certificate, handoff }], activeTabId, downloads }
   state: () => invoke('browser:state'),
   // A new tab; an empty address opens a blank one. Resolves the tab id.
   open: (address = '') => (validAddress(address) ? invoke('browser:open', address) : Promise.reject(new Error('Invalid address.'))),
@@ -50,6 +50,13 @@ const browser = Object.freeze({
   stop: tabId => callTab('browser:stop', tabId),
   close: tabId => callTab('browser:close', tabId),
   activate: tabId => callTab('browser:activate', tabId),
+  // Opens the tab closed last again. Resolves its tab id, or null.
+  reopen: () => invoke('browser:reopen'),
+  // Finds text in a tab's page: a new search (next false), or the next match
+  // forward or back. Matches arrive as browser-find events.
+  find: (tabId, text, forward = true, next = false) => (typeof text === 'string' && text.length > 0 && text.length <= 200 && typeof forward === 'boolean' && typeof next === 'boolean'
+    ? callTab('browser:find', tabId, text, forward, next) : Promise.reject(new Error('Invalid find.'))),
+  stopFind: tabId => callTab('browser:find-stop', tabId),
   // Where the panel shows the active tab, in window coordinates; null hides it.
   setBounds: bounds => (validBounds(bounds)
     ? invoke('browser:bounds', bounds === null ? null : { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })

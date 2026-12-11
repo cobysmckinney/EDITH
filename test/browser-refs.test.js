@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 const { pageAgent } = await import("../src/browser/page-agent.js");
 const { createPageDriver } = await import("../src/desktop/browser-driver.js");
 const { validateBrowserCall, isWebUrl, MAX_URL_CHARS } = await import("../src/browser/operations.js");
+const { pageOutline } = await import("../src/browser/outline.js");
 
 // --- A stand-in page ---------------------------------------------------------
 
@@ -115,7 +116,9 @@ function inPage(page, run) {
 }
 
 const agent = (page, method, args = {}) => inPage(page, () => pageAgent({ ...args, method }));
-const outline = (build) => agent(standInDocument(build), "snapshot").content.split("\n");
+// A snapshot's first page, as the driver makes it from the page agent's outline.
+const snapshotOf = (page, args = {}) => pageOutline(agent(page, "outline", args));
+const outline = (build) => snapshotOf(standInDocument(build)).content.split("\n");
 
 // --- A stand-in tab ----------------------------------------------------------
 
@@ -206,9 +209,9 @@ test("refs keep their control within one document, and an upload cannot restart 
 
 test("the page agent numbers a new document's refs from the number it is given", () => {
   const page = accountPage("Cancel");
-  assert.deepEqual(agent(page, "snapshot", { firstRef: 41, reportRefs: true }).nextRef, 42);
-  assert.equal(agent(page, "snapshot", { firstRef: 90 }).content, 'heading "Account"\n[e41] button "Cancel"', "only a new document takes the number");
-  assert.equal(agent(accountPage("Cancel"), "snapshot").content, 'heading "Account"\n[e1] button "Cancel"');
+  assert.deepEqual(agent(page, "outline", { firstRef: 41, reportRefs: true }).nextRef, 42);
+  assert.equal(snapshotOf(page, { firstRef: 90 }).content, 'heading "Account"\n[e41] button "Cancel"', "only a new document takes the number");
+  assert.equal(snapshotOf(accountPage("Cancel")).content, 'heading "Account"\n[e1] button "Cancel"');
   assert.deepEqual(validateBrowserCall({ operation: "click", tab: "t1", ref: "e123456789" }).args, { tab: "t1", ref: "e123456789" });
   assert.throws(() => validateBrowserCall({ operation: "click", tab: "t1", ref: "e1234567890" }), /invalid ref/);
 });
@@ -246,7 +249,7 @@ test("a click on a control with controls inside lands on the control's own text"
       el("span", { rect: { left: 0, top: 0, width: 200, height: 20 } }, text("src", { left: 20, top: 0, width: 30, height: 20 })),
       el("ul", { role: "group", rect: { left: 0, top: 20, width: 200, height: 40 } },
         el("li", { role: "treeitem", rect: { left: 0, top: 20, width: 200, height: 40 } }, "main.js")))));
-  assert.deepEqual(refsIn(agent(page, "snapshot").content), ["e1", "e2"]);
+  assert.deepEqual(refsIn(snapshotOf(page).content), ["e1", "e2"]);
   const folder = agent(page, "locate", { ref: "e1" });
   assert.deepEqual([folder.x, folder.y, folder.target], [35, 10, '[e1] treeitem "src"'], "not the middle of the box, where the child item is");
   const file = agent(page, "locate", { ref: "e2" });
@@ -486,9 +489,9 @@ test("an action returns the page's outline when asked, and its result is unchang
 test("a snapshot gives link addresses only when asked", () => {
   const page = standInDocument((el) => el("body", {}, el("a", { href: "/orders/7?view=full" }, "Order 7"), el("a", { href: "javascript:void(0)" }, "Menu"),
     el("a", { href: "mailto:help@example.test" }, "Help")));
-  assert.deepEqual(agent(page, "snapshot", { links: true }).content.split("\n"),
+  assert.deepEqual(snapshotOf(page, { links: true }).content.split("\n"),
     ['[e1] link "Order 7" href="https://example.test/orders/7?view=full"', '[e2] link "Menu"', '[e3] link "Help"']);
-  assert.deepEqual(agent(page, "snapshot").content.split("\n"), ['[e1] link "Order 7"', '[e2] link "Menu"', '[e3] link "Help"']);
+  assert.deepEqual(snapshotOf(page).content.split("\n"), ['[e1] link "Order 7"', '[e2] link "Menu"', '[e3] link "Help"']);
 });
 
 // Invoices: a header row and `count` rows, row 5 with a long note, row 3
@@ -760,4 +763,116 @@ test("press with a ref sends the key only when that control took focus", async (
   }
   // Without a ref the key goes to whatever has focus, as before.
   assert.equal((await tab.driver.run("press", { key: "Tab" })).ok, true);
+});
+
+// --- Frames of other origins and site dropdowns ------------------------------
+
+const { withFrameLines, createRefSpans } = await import("../src/browser/outline.js");
+
+const checkoutPage = () => standInDocument((el) => {
+  const tracker = el("iframe", { title: "tracker" });
+  tracker.clientWidth = 1; tracker.clientHeight = 1;
+  return el("body", {}, el("h1", {}, "Checkout"), el("iframe", { title: "Card details" }), tracker, el("button", {}, "Pay"));
+}, { url: "https://shop.example/checkout" });
+
+test("a frame of another origin leaves a slot in the outline that its own lines fill", async () => {
+  const page = checkoutPage();
+  const whole = agent(page, "outline", {});
+  assert.deepEqual(whole.lines, ['heading "Checkout"', 'frame "Card details" (content not readable here: use screenshot and click by x, y)', '[e1] button "Pay"'],
+    "a frame too small to see gets no line");
+  assert.deepEqual(whole.frames, [{ at: 1, slot: 0, header: 'frame "Card details"' }]);
+  assert.equal(pageOutline(whole).frames, undefined, "the slots stay between the agent and the driver");
+  const filled = await withFrameLines(whole, async () => ({ lines: ['[e2] textbox "Card number"'], truncated: true }));
+  assert.deepEqual(filled, { lines: ['heading "Checkout"', 'frame "Card details"', '[e2] textbox "Card number"', "end of frame", '[e1] button "Pay"'], truncated: true });
+  const unread = await withFrameLines(whole, async () => null);
+  assert.deepEqual(unread.lines, whole.lines, "a frame that cannot be read keeps the line that says so");
+  assert.throws(() => agent(page, "frameSlot", { slot: 5 }), /That frame is not on the page any more/, "a slot the outline did not hand out names nothing");
+});
+
+test("each frame's refs are known by their numbers, until its document goes", () => {
+  const spans = createRefSpans();
+  spans.add(1, 4, null);
+  spans.add(4, 9, "card");
+  spans.add(9, 12, "card");
+  spans.add(12, 12, "empty");
+  spans.add(12, 15, "map");
+  assert.deepEqual(["e1", "e3", "e4", "e11", "e12", "e14", "e15", "bad"].map((ref) => spans.frameOf(ref)), [null, null, "card", "card", "map", "map", null, null]);
+  spans.forget((frame) => frame === "card");
+  assert.equal(spans.frameOf("e5"), null);
+  assert.equal(spans.frameOf("e13"), "map");
+  spans.clear();
+  assert.equal(spans.frameOf("e13"), null);
+});
+
+test("a ref number given for a frame's document is never handed out twice in the page", () => {
+  const page = accountPage("Cancel");
+  assert.equal(snapshotOf(page).content, 'heading "Account"\n[e1] button "Cancel"');
+  page.document.body.childNodes.push(page.document.body.childNodes[1]);
+  const added = standInDocument((el) => el("body", {}, el("button", {}, "Delete"))).document.body.childNodes[0];
+  added.parentNode = added.parentElement = page.document.body; added.root = page.document; added.ownerDocument = page.document;
+  page.document.body.childNodes.splice(-1, 1, added);
+  // The driver gave refs e2 to e30 to a frame's document meanwhile.
+  assert.equal(snapshotOf(page, { firstRef: 31 }).content, 'heading "Account"\n[e1] button "Cancel"\n[e31] button "Delete"');
+});
+
+const shippingPage = () => standInDocument((el) => el("body", {},
+  el("button", { "aria-haspopup": "listbox", "aria-expanded": "false" }, "Shipping"),
+  el("input", { role: "combobox", "aria-label": "Country" }),
+  el("div", { role: "listbox", "aria-label": "Speed" },
+    el("div", { role: "option" }, "Standard"), el("div", { role: "option" }, "Express"),
+    el("div", { role: "option" }, "Express overnight"), el("div", { role: "option", "aria-disabled": "true" }, "Drone")),
+  el("button", {}, "Continue")));
+
+test("select tells a site's own dropdowns apart, and refuses what is not one", () => {
+  const page = shippingPage();
+  const content = snapshotOf(page).content;
+  const kind = (line) => agent(page, "choiceKind", { ref: refOf(content, line) });
+  assert.deepEqual(kind('button "Shipping" collapsed'), { kind: "opener", target: `[${refOf(content, 'button "Shipping"')}] button "Shipping" collapsed`, expanded: false });
+  assert.equal(kind('combobox "Country"').kind, "field");
+  assert.deepEqual({ ...kind('listbox "Speed"'), target: undefined }, { kind: "listbox", target: undefined, multiple: false });
+  assert.match(kind('button "Continue"').refused, /neither a dropdown nor a list of options/);
+});
+
+test("an option is found by its text, then ignoring case, then by the only one it starts", () => {
+  const page = shippingPage();
+  const content = snapshotOf(page).content;
+  const find = (label) => agent(page, "findOption", { ref: refOf(content, 'listbox "Speed"'), label });
+  assert.equal(find("Express").label, "Express", "the exact text wins over a longer one it starts");
+  assert.equal(find("express").label, "Express");
+  assert.equal(find("stan").label, "Standard");
+  assert.deepEqual(find("Exp"), { shown: ["Standard", "Express", "Express overnight", "Drone"], count: 4 }, "two options start with it: none is picked");
+  assert.match(find("Drone").refused, /Option "Drone" is disabled/);
+  assert.match(find("Express").ref, /^e\d+$/);
+});
+
+test("a document the agent cannot watch for changes is not called quiet", () => {
+  assert.deepEqual(agent(accountPage("Cancel"), "quiet"), { age: null });
+});
+
+test("hover moves the pointer onto a control and says what it rests on", async () => {
+  const page = standInDocument((el) => el("body", {}, el("button", { rect: { left: 300, top: 40, width: 120, height: 30 } }, "Account")), { url: "https://shop.example/" });
+  const tab = standInTab(page);
+  const moves = [];
+  tab.onInput = (method, params) => { if (method === "Input.dispatchMouseEvent") moves.push(params); };
+  const ref = refOf((await tab.driver.run("snapshot", {})).content, 'button "Account"');
+  const result = await tab.driver.run("hover", { ref });
+  assert.equal(result.ok, true);
+  assert.match(JSON.stringify(result.hovering), /Account/);
+  assert.ok(moves.length >= 1 && moves.every((move) => move.type === "mouseMoved" && move.button === "none"), "nothing is pressed");
+  assert.deepEqual([moves.at(-1).x, moves.at(-1).y], [360, 55]);
+  const byPoint = await tab.driver.run("hover", { x: 10, y: 12 });
+  assert.deepEqual([byPoint.hovering, moves.at(-1).x, moves.at(-1).y], [{ x: 10, y: 12 }, 10, 12]);
+});
+
+test("wait_for text_gone waits until the text has left the page", async () => {
+  const page = standInDocument((el) => el("body", {}, el("p", {}, "Loading orders"), el("p", {}, "Orders")), { url: "https://shop.example/orders" });
+  Object.defineProperty(page.document.body, "innerText", { get() { return this.textContent; } });
+  const tab = standInTab(page);
+  const gone = await tab.driver.run("wait_for", { text_gone: "Nothing like this", timeout_ms: 2_000 });
+  assert.deepEqual([gone.satisfied, gone.url], [true, "https://shop.example/orders"]);
+  const stays = await tab.driver.run("wait_for", { text_gone: "loading", timeout_ms: 600 });
+  assert.deepEqual([stays.satisfied, stays.timed_out], [false, true], "case is ignored, as text's is");
+  setTimeout(() => { page.document.body.childNodes.shift(); }, 300);
+  const leaves = await tab.driver.run("wait_for", { text_gone: "Loading", timeout_ms: 3_000 });
+  assert.equal(leaves.satisfied, true);
 });

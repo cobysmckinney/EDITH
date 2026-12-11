@@ -2,8 +2,10 @@ import React, { useEffect, useRef, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { ConfirmButton, SearchField } from './ui.jsx';
 import { useStage } from './use-stage.js';
-import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDetail, defaultCertificate, bookmarkDetail, filterBookmarks, canBookmark, BOOKMARK_FILTER_FROM } from './browser-panel-view.js';
+import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDetail, defaultCertificate, bookmarkDetail, filterBookmarks, canBookmark, BOOKMARK_FILTER_FROM,
+  loadFailure, findStatus, neighborTab } from './browser-panel-view.js';
 import { mayTakeFocus, usePromptFocus } from './focus-policy.js';
+import { IS_MAC } from './app-shortcuts.js';
 
 const api = window.edith;
 
@@ -12,7 +14,10 @@ function TabStrip({ view, onError }) {
     {view.tabs.map(tab => {
       const label = tabLabel(tab);
       const selected = tab.id === view.activeTabId;
-      return <div key={tab.id} className={`browser-tab${selected ? ' selected' : ''}`} data-tab-id={tab.id}>
+      // A middle click closes a tab, as in other browsers (and does not start autoscroll).
+      return <div key={tab.id} className={`browser-tab${selected ? ' selected' : ''}`} data-tab-id={tab.id}
+        onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
+        onAuxClick={event => { if (event.button === 1) { event.preventDefault(); api.browser.close(tab.id).catch(onError); } }}>
         <button type="button" role="tab" aria-selected={selected} className="browser-tab-open" title={tab.agent ? `${label} — Wingman is working here` : label}
           onClick={() => api.browser.activate(tab.id).catch(onError)}>
           {tab.dialog || tab.certificate || tab.handoff?.waiting ? <span className="browser-tab-alert" title={tab.dialog ? 'This page is waiting for an answer' : tab.certificate ? 'This site is waiting for you to choose a certificate' : 'Wingman needs you in this tab'}>!</span>
@@ -29,7 +34,8 @@ function TabStrip({ view, onError }) {
 }
 
 // The address bar follows the shown tab, except while it is being edited.
-function AddressBar({ tab, focusRequest, onError }) {
+// It suggests the bookmarks as the user types.
+function AddressBar({ tab, bookmarks, focusRequest, onError }) {
   const [text, setText] = useState(addressOf(tab));
   const [editing, setEditing] = useState(false);
   const field = useRef(null);
@@ -63,13 +69,55 @@ function AddressBar({ tab, focusRequest, onError }) {
     {security !== 'none' && <span className={`browser-security ${security}`} title={security === 'secure' ? 'Secure connection (HTTPS)' : 'Not secure: this page is not encrypted'}>
       <Icon name={security === 'secure' ? 'lock' : 'globe'} size={13} /><span className="sr-only">{security === 'secure' ? 'Secure connection' : 'Not secure'}</span>
     </span>}
-    <input ref={field} id="browser-address" type="text" inputMode="url" spellCheck={false} autoComplete="off" maxLength={4096}
+    <input ref={field} id="browser-address" type="text" inputMode="url" spellCheck={false} autoComplete="off" maxLength={4096} list="browser-suggestions"
       aria-label="Web address or search" placeholder="Search or enter an address" value={text}
       onChange={event => setText(event.target.value)}
       onFocus={event => { setEditing(true); event.target.select(); }}
       onBlur={() => setEditing(false)}
       onKeyDown={event => { if (event.key === 'Escape') { setText(addressOf(tab)); event.currentTarget.blur(); } }} />
+    <datalist id="browser-suggestions">
+      {bookmarks.slice(0, 50).map(bookmark => <option key={bookmark.id} value={bookmark.url} label={bookmark.title} />)}
+    </datalist>
   </form>;
+}
+
+// Find in page: the matches are highlighted in the page; Enter goes to the
+// next one, Shift+Enter to the one before, Escape closes the bar.
+// request: a count that grows each time find is asked for again (Ctrl+F).
+function FindBar({ tab, result, request, onClose, onError }) {
+  const [text, setText] = useState('');
+  const field = useRef(null);
+  useEffect(() => { field.current?.focus(); field.current?.select(); }, [request]);
+  // The highlights go when the bar does (or the tab it searched changes).
+  useEffect(() => () => { api.browser.stopFind(tab.id).catch(() => { /* the tab closed */ }); }, [tab.id]);
+  const search = (value, next, forward = true) => (value
+    ? api.browser.find(tab.id, value, forward, next) : api.browser.stopFind(tab.id)).catch(onError);
+  const status = findStatus(result, tab.id, text);
+  return <div className="browser-find" role="search">
+    <input ref={field} type="text" aria-label="Find in page" placeholder="Find in page" maxLength={200} value={text} spellCheck={false}
+      onChange={event => { setText(event.target.value); search(event.target.value, false); }}
+      onKeyDown={event => {
+        if (event.key === 'Enter') { event.preventDefault(); if (text) search(text, true, !event.shiftKey); }
+        else if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+      }} />
+    <span className="browser-find-status" role="status">{status}</span>
+    <button type="button" className="icon-button browser-find-previous" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={!text} onClick={() => search(text, true, false)}><Icon name="chevron" size={16} /></button>
+    <button type="button" className="icon-button" aria-label="Next match" title="Next match (Enter)" disabled={!text} onClick={() => search(text, true, true)}><Icon name="chevron" size={16} /></button>
+    <button type="button" className="icon-button" aria-label="Close find" title="Close (Escape)" onClick={onClose}>×</button>
+  </div>;
+}
+
+// A page that could not be loaded: what went wrong, and a way to try again.
+// The page itself is out of view meanwhile (the main process holds it back).
+function LoadFailed({ tab, onError }) {
+  const { title, detail } = loadFailure(tab.failed);
+  return <div className="browser-failed" role="alert">
+    <Icon name="globe" size={28} />
+    <h2>{title}</h2>
+    <p>{detail}</p>
+    {tab.failed.url && <p className="browser-failed-address">{tab.failed.url}</p>}
+    <button type="button" className="primary-button small-button" onClick={() => api.browser.reload(tab.id).catch(onError)}>Try again</button>
+  </div>;
 }
 
 // A page's alert, confirm or prompt, answered here instead of in a native
@@ -204,17 +252,55 @@ export function ToastBar({ text, onDismiss }) {
 // waiting: { chatId, text } while a chat hidden that way waits on the user;
 // onShowChat(chatId) brings that chat back into view.
 // toast, onDismissToast: the window's toast while solo (ToastBar).
-export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], solo, canSplit, wide, focusAddress, waiting = null, toast = '', onDismissToast, onShowChat, onWide, onClose, onError }) {
+// shortcut: { action, count }, a browser key pressed while a page had the
+// keyboard (new-tab, reopen, find, next-tab, previous-tab); findResult: the
+// latest browser-find event ({ tab, active, matches }).
+export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], solo, canSplit, wide, focusAddress, shortcut = null, findResult = null, waiting = null, toast = '',
+  onDismissToast, onShowChat, onWide, onClose, onError }) {
   const stage = useRef(null);
   // What is open under the toolbar: 'bookmarks', 'more' (the options) or nothing.
   const [drawer, setDrawer] = useState(null);
+  // Find in page: open or not, and how many times it was asked for (focus).
+  const [finding, setFinding] = useState(false);
+  const [findRequest, setFindRequest] = useState(0);
   const toggleDrawer = name => () => setDrawer(value => (value === name ? null : name));
   const tab = view.tabs.find(item => item.id === view.activeTabId) ?? null;
+  const openFind = () => { setFinding(true); setFindRequest(value => value + 1); };
+  // The browser's own keys: in a page they arrive as shortcut events, in the
+  // panel as key presses (Ctrl, or Cmd on a Mac).
+  const runShortcut = action => {
+    if (action === 'new-tab') api.browser.open('').catch(onError);
+    else if (action === 'reopen') api.browser.reopen().catch(onError);
+    else if (action === 'find') { if (tab && !tab.failed) openFind(); }
+    else if (action === 'next-tab' || action === 'previous-tab') {
+      const next = neighborTab(view, action === 'next-tab' ? 1 : -1);
+      if (next) api.browser.activate(next).catch(onError);
+    }
+  };
+  // Only a key pressed while the panel is shown: the app keeps the count, so
+  // the one the panel mounts with is left over from an earlier showing.
+  const shortcutCount = shortcut?.count;
+  const shownShortcut = useRef(shortcutCount);
+  useEffect(() => {
+    if (shortcutCount === shownShortcut.current) return;
+    shownShortcut.current = shortcutCount;
+    runShortcut(shortcut.action);
+  }, [shortcutCount]);
+  const onPanelKey = event => {
+    const command = IS_MAC ? event.metaKey : event.ctrlKey && !event.metaKey;
+    if (!command || event.altKey) return;
+    const key = event.key.toLowerCase();
+    const action = key === 'f' && !event.shiftKey ? 'find' : key === 't' ? (event.shiftKey ? 'reopen' : 'new-tab')
+      : key === 'pagedown' ? 'next-tab' : key === 'pageup' ? 'previous-tab' : null;
+    if (!action) return;
+    event.preventDefault();
+    runShortcut(action);
+  };
   const covered = useStage(stage, Boolean(tab), api.browser.setBounds);
   const act = name => () => { if (tab) api.browser[name](tab.id).catch(onError); };
   const saved = Boolean(tab?.bookmark);
   const toggleBookmark = () => (saved ? api.browser.removeBookmark(tab.bookmark) : api.browser.addBookmark(tab.id)).catch(onError);
-  return <section id="browser-panel" className="browser-panel" aria-label="Wingman's browser">
+  return <section id="browser-panel" className="browser-panel" aria-label="Wingman's browser" onKeyDown={onPanelKey}>
     <header className="browser-head">
       <TabStrip view={view} onError={onError} />
       <div className="browser-head-actions">
@@ -229,7 +315,9 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
       <button type="button" className="icon-button browser-forward" onClick={act('forward')} disabled={!tab?.canGoForward} aria-label="Forward" title="Forward"><Icon name="arrow" size={16} /></button>
       <button type="button" className="icon-button" onClick={act(tab?.loading ? 'stop' : 'reload')} disabled={!tab} aria-label={tab?.loading ? 'Stop loading' : 'Reload'} title={tab?.loading ? 'Stop loading' : 'Reload'}>
         <Icon name={tab?.loading ? 'stop' : 'reload'} size={16} /></button>
-      <AddressBar tab={tab} focusRequest={focusAddress} onError={onError} />
+      <AddressBar tab={tab} bookmarks={bookmarks} focusRequest={focusAddress} onError={onError} />
+      <button type="button" id="browser-find-toggle" className="icon-button" onClick={() => (finding ? setFinding(false) : openFind())} disabled={!tab || Boolean(tab.failed)}
+        aria-pressed={finding} aria-label="Find in page" title={`Find in page (${IS_MAC ? 'Cmd' : 'Ctrl'}+F)`}><Icon name="search" size={15} /></button>
       <button type="button" id="browser-bookmark" className="icon-button browser-star" onClick={toggleBookmark} disabled={!canBookmark(tab)} aria-pressed={saved}
         aria-label={saved ? 'Remove this page from bookmarks' : 'Bookmark this page'} title={saved ? 'Bookmarked. Press to remove it' : 'Bookmark this page'}><Icon name="star" size={16} /></button>
       <button type="button" id="browser-bookmarks-toggle" className="icon-button" onClick={toggleDrawer('bookmarks')} aria-expanded={drawer === 'bookmarks'} aria-controls="browser-bookmarks" aria-label="Bookmarks" title="Bookmarks"><Icon name="bookmarks" size={16} /></button>
@@ -242,6 +330,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
       <p>Sign-ins are kept in Wingman's own browser profile on this computer. Wingman works in these tabs with you: the model sees a page's content when Wingman reads that page, and is never given your cookies or what a password field holds. Clearing browsing data keeps your bookmarks.</p>
       <ConfirmButton confirmLabel="Sign out of every site?" onConfirm={() => api.browser.clearData().then(() => setDrawer(null), onError)}>Clear browsing data</ConfirmButton>
     </div>}
+    {finding && tab && !tab.failed && <FindBar key={tab.id} tab={tab} result={findResult} request={findRequest} onClose={() => setFinding(false)} onError={onError} />}
     <ToastBar text={toast} onDismiss={onDismissToast} />
     <WaitingBar waiting={waiting} onShowChat={onShowChat} />
     {tab?.dialog && <PageDialog key={`${tab.id}:${tab.dialog.message}`} tab={tab} onError={onError} />}
@@ -250,7 +339,8 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
     {tab?.agent && !tab.handoff?.waiting && <div className="browser-agent-bar" role="status"><span className="browser-agent-dot" aria-hidden="true" />Wingman is working in this tab. You can still click and type.</div>}
     {tab
       ? <div ref={stage} id="browser-stage" className="browser-stage">
-        <p className="browser-stage-note">{covered ? 'The page is hidden while something is open over it.' : tab.crashed ? 'This page stopped working. Reload it to continue.' : ''}</p>
+        {tab.failed ? <LoadFailed tab={tab} onError={onError} />
+          : <p className="browser-stage-note">{covered ? 'The page is hidden while something is open over it.' : tab.crashed ? 'This page stopped working. Reload it to continue.' : ''}</p>}
       </div>
       : <div className="browser-empty">
         <Icon name="globe" size={30} />

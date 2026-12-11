@@ -120,6 +120,9 @@ function useBrowserPanel(onShow) {
   // The pages saved for later, by the user in the panel or by Wingman.
   const [bookmarks, setBookmarks] = useState([]);
   const [focusAddress, setFocusAddress] = useState(0);
+  // A browser key pressed in a page ({ action, count }) and the latest find result.
+  const [shortcut, setShortcut] = useState(null);
+  const [findResult, setFindResult] = useState(null);
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
   useEffect(() => {
     api.browser.state().then(state => setView(browserViewOf(state) ?? EMPTY_BROWSER_VIEW)).catch(() => { /* the panel stays empty */ });
@@ -129,12 +132,16 @@ function useBrowserPanel(onShow) {
       else if (event?.type === 'browser-bookmarks') setBookmarks(bookmarksOf(event.bookmarks));
       else if (event?.type === 'browser-show') onShow(event.requested === true);
       else if (event?.type === 'browser-focus-address') setFocusAddress(value => value + 1);
+      else if (event?.type === 'browser-shortcut' && typeof event.action === 'string') setShortcut(value => ({ action: event.action, count: (value?.count ?? 0) + 1 }));
+      else if (event?.type === 'browser-find' && typeof event.tab === 'string') {
+        setFindResult({ tab: event.tab, active: Number(event.active) || 0, matches: Number(event.matches) || 0 });
+      }
     });
     const onResize = () => setWindowWidth(window.innerWidth);
     window.addEventListener('resize', onResize);
     return () => { unsubscribe(); window.removeEventListener('resize', onResize); };
   }, []);
-  return { view, bookmarks, focusAddress, windowWidth };
+  return { view, bookmarks, focusAddress, shortcut, findResult, windowWidth };
 }
 
 function readTabs() {
@@ -803,6 +810,7 @@ export function App() {
             updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} saving={savingSettings} error={settingsError} />}
         </div>
         {browserShown && <BrowserPanel view={browser.view} bookmarks={browser.bookmarks} solo={browserSolo} canSplit={browserFits} wide={browserSolo} focusAddress={browser.focusAddress}
+          shortcut={browser.shortcut} findResult={browser.findResult}
           waiting={hiddenRequest} onShowChat={select} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onWide={toggleWide} onClose={closeBrowser} onError={report} />}
         {artifactShown && <ArtifactPanel key={`${artifactChat.id}:${artifactChat.conversation}`} chatId={artifactChat.id} artifact={shownArtifactItem} artifacts={artifactChat.artifacts} solo={browserSolo} canSplit={browserFits} wide={browserSolo}
           onWide={toggleWide} onPick={pickArtifact} onClose={closeShownArtifact}
