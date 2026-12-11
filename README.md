@@ -6,7 +6,7 @@ Wingman works with any OpenAI-compatible model API, or with your Codex or Claude
 
 ## Install
 
-Windows needs nothing else: the installer downloads Wingman's signed desktop runtime, which contains Node.js. macOS and Linux need Node.js 22.13 or newer (https://nodejs.org). The installers never install Node.js for you.
+Windows needs nothing else: the installer downloads Wingman's signed desktop runtime, which contains Node.js. Wingman uses PowerShell 7 when it is installed and Windows PowerShell 5.1 otherwise; where policy blocks 5.1, install PowerShell 7 first (`winget install Microsoft.PowerShell`; see [Installing](docs/installing.md#powershell-7)). macOS and Linux need Node.js 22.13 or newer (https://nodejs.org). The installers never install Node.js for you.
 
 Windows (PowerShell; Wingman goes in Program Files, so Windows asks for an administrator once):
 

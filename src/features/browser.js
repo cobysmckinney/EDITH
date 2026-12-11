@@ -32,9 +32,13 @@ const definition = {
       "to watch a tab or take over (sign in, pass a CAPTCHA). Use it for websites instead of the user's browser. " +
       "Flow: open a url (returns a tab id); snapshot the tab (an outline in which each control has a ref such as [e12]); act on a ref with " +
       "click, type, select or press; read the result (url, navigated, now, dialog, downloads) and snapshot again only when you need new refs. " +
+      "An action's result comes once the page has stopped changing for a moment. Frames from other sites (sign-in, payment, embedded apps) are " +
+      "in the outline between frame and end of frame, and their refs work like any other. " +
       "Operations marked + take snapshot: true to return the new outline with the result, saving a round. " +
       "For a form, fill enters all its fields in one call with one approval: text, native dropdowns and checkboxes. Every field is " +
       "checked first, and a ref or option that does not fit refuses the whole call. It submits only when you give submit_ref. " +
+      "select also works on dropdowns a site draws itself (a combobox or a button that opens a list): it opens the list and clicks the option. " +
+      "hover rests the pointer on a control, for menus that open on hover. " +
       "Refs belong to one page: after a navigation take a new snapshot. read returns the page's text, paged, or with a ref only that " +
       "table, main or dialog; format table returns a table's rows. screenshot shows the page; " +
       "click by x, y only at a point from a screenshot. Reuse your tab with navigate; open another only to keep two sites side by side, " +
@@ -49,10 +53,11 @@ const definition = {
         url: { type: "string", description: "open, navigate, bookmark: an http or https address." },
         ref: { type: "string", description: "A control's ref from the latest snapshot of this page, e.g. e12." },
         text: { type: "string", description: "type: the text to enter. wait_for: text that should appear. dialog: the answer to a prompt." },
+        text_gone: { type: "string", description: "wait_for: text that should go away, e.g. Loading." },
         replace: { type: "boolean", description: "type: replace what the field holds (default: add to it). With empty text, clears it." },
         submit: { type: "boolean", description: "type: press Enter afterwards." },
         key: { type: "string", description: `press: one key, with modifiers joined by +, e.g. Enter, Escape, Control+A. Keys: a letter or digit, ${KEY_NAMES.slice(0, 15).join(", ")}, F1-F12.` },
-        options: { type: "array", items: { type: "string" }, description: "select: the labels or values to choose in a native dropdown." },
+        options: { type: "array", items: { type: "string" }, description: "select: the labels to choose (or a native dropdown's values). A site's own dropdown takes one, a multi-select list several." },
         fields: {
           type: "array", minItems: 1, maxItems: MAX_FILL_FIELDS,
           description: "fill: the form's fields, entered in this order. Each has a ref and exactly one of text, options or checked.",
@@ -70,7 +75,7 @@ const definition = {
           },
         },
         submit_ref: { type: "string", description: "fill: a control to click after the fields, e.g. the form's Save button. Without it nothing is submitted." },
-        x: { type: "number", description: "click: a point in the latest screenshot (CSS pixels)." },
+        x: { type: "number", description: "click, hover: a point in the latest screenshot (CSS pixels)." },
         y: { type: "number" },
         button: { type: "string", enum: ["left", "right", "middle"] },
         double: { type: "boolean", description: "click: double-click." },
@@ -130,7 +135,7 @@ definition.approvalDetail = approvalDetail;
 const BROWSER_LABELS = {
   status: "Checking browser", tabs: "Listing tabs", open: "Opening page", navigate: "Opening page", back: "Going back",
   forward: "Going forward", reload: "Reloading page", close_tab: "Closing tab", show: "Showing tab", snapshot: "Reading page",
-  read: "Reading page text", screenshot: "Looking at page", click: "Clicking on page", type: "Typing on page", fill: "Filling in form",
+  read: "Reading page text", screenshot: "Looking at page", click: "Clicking on page", hover: "Pointing at page", type: "Typing on page", fill: "Filling in form",
   press: "Pressing key", select: "Choosing option", scroll: "Scrolling page", upload: "Attaching files",
   wait_for: "Waiting for page", dialog: "Answering page dialog", downloads: "Checking downloads",
   bookmarks: "Checking bookmarks", bookmark: "Saving bookmark", remove_bookmark: "Removing bookmark",
@@ -177,7 +182,8 @@ export default {
   },
   guidance:
     "Browser: work on websites with the browser tool (Wingman's own browser), not the user's browser. Snapshot before acting and act on its refs; " +
-    "an action's result says where the page is now, so snapshot again only for new refs. Enter a form's fields with one fill, not field by field. When a site needs a sign-in, a CAPTCHA or a " +
+    "an action's result says where the page is now, so snapshot again only for new refs (or pass snapshot: true). Enter a form's fields with one fill, not field by field; " +
+    "choose in any dropdown with select, the site's own ones too. Wait for a spinner with wait_for text_gone instead of snapshotting again and again. When a site needs a sign-in, a CAPTCHA or a " +
     "verification code, call show for that tab with a reason and wait: true, then continue from its result; never type a password or code the user did not " +
     "give you for this. A result with certificate_request means the site wants the user's client certificate (a smart card such as a CAC): " +
     "only the user can choose it, in the Browser panel, so show the tab, ask them, and continue once they have. When the user wants a site " +

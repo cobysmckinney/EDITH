@@ -1,4 +1,5 @@
-// What Wingman's DPAPI-protected stores share: a powershell.exe child that is
+// What Wingman's DPAPI-protected stores share: a PowerShell child (PowerShell 7
+// when installed, else Windows PowerShell 5.1; src/windows-system.js) that is
 // handed its secret on stdin (never on a command line or in the environment)
 // and the ACL that restricts a file or folder to the current Windows user.
 //
@@ -8,10 +9,13 @@
 // pack.
 import { spawn } from "node:child_process";
 import { POWERSHELL_EXECUTABLE, powerShellArguments } from "./shell.js";
+import { shellEnvironment } from "./shell-environment.js";
 
 const STORE_TIMEOUT_MS = 30_000;
 
-// Restricts a path to the current user (inheritance removed).
+// Restricts a path to the current user (inheritance removed). Windows
+// PowerShell 5.1's FileInfo and DirectoryInfo have SetAccessControl; in
+// PowerShell 7 (.NET) it is the static FileSystemAclExtensions method.
 export const ACL_FUNCTION = String.raw`
 function Protect-EdithPath([string]$Path, [bool]$Directory) {
   $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -25,11 +29,16 @@ function Protect-EdithPath([string]$Path, [bool]$Directory) {
   $acl.SetAccessRuleProtection($true, $false)
   $acl.AddAccessRule($rule)
   # Only the DACL is written (Set-Acl with a new object would also try the SACL).
-  (Get-Item -LiteralPath $Path -Force).SetAccessControl($acl)
+  $item = Get-Item -LiteralPath $Path -Force
+  if ($item.PSObject.Methods['SetAccessControl']) { $item.SetAccessControl($acl) }
+  else {
+    if (-not ('System.IO.FileSystemAclExtensions' -as [type])) { Add-Type -AssemblyName System.IO.FileSystem.AccessControl }
+    [System.IO.FileSystemAclExtensions]::SetAccessControl($item, $acl)
+  }
 }
 `;
 
-// JSON for a powershell.exe child's stdin. ASCII only: Windows PowerShell
+// JSON for a PowerShell child's stdin. ASCII only: Windows PowerShell
 // decodes redirected stdin with the OEM code page, which would silently turn
 // "ä" or "€" into different characters.
 export function asciiJson(value) {
@@ -42,7 +51,7 @@ export function runWithStdin(script, input, { timeoutMs = STORE_TIMEOUT_MS, spaw
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawnProcess(POWERSHELL_EXECUTABLE, powerShellArguments(script), { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      child = spawnProcess(POWERSHELL_EXECUTABLE, powerShellArguments(script), { env: shellEnvironment(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     } catch (error) { resolve({ code: -1, stdout: "", stderr: error.message }); return; }
     let stdout = "";
     let stderr = "";

@@ -45,6 +45,7 @@ const { createDesktopUI } = await import("../src/desktop/ui.js");
 const { approvalView } = await import("../src/desktop/renderer/chat-store.js");
 const { createReplUI } = await import("../src/repl.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
+const { powerShellHost } = await import("../src/windows-system.js");
 const { buildRuntimeContext } = await import("../src/protocol.js");
 
 const {
@@ -219,17 +220,32 @@ test("the REPL marks elevated approvals with [ADMIN]", async () => {
 });
 
 test("verifyHelper refuses a helper that is not elevated or not the launched process", async () => {
-  const inspect = async () => ({ me: "S-1-5-21-1", found: true, name: "powershell.exe", parent: 100, owner: null });
-  const good = { pid: 5, elevated: true, user_sid: "S-1-5-21-1" };
-  await verifyHelper(good, { launcherPid: 100, inspect });
-  const refuse = (info, options = {}) => assert.rejects(verifyHelper(info, { launcherPid: 100, inspect, ...options }), (error) => error.code === "verification_failed");
-  await refuse({ ...good, elevated: false });
-  await refuse({ ...good, user_sid: "S-1-5-21-2" });
-  await refuse(good, { launcherPid: 101 });
-  await refuse(good, { inspect: async () => ({ me: "S-1-5-21-1", found: true, name: "cmd.exe", parent: 100 }) });
-  await refuse(good, { inspect: async () => ({ me: "S-1-5-21-1", found: true, name: "powershell.exe", parent: 100, owner: "S-1-5-18" }) });
-  // Only a test launcher skips the elevation check.
-  await verifyHelper({ ...good, elevated: false }, { launcherPid: 100, inspect, requireElevated: false });
+  // Whichever PowerShell the resolver picked is the one launched and verified.
+  for (const host of [
+    powerShellHost({ ProgramFiles: "C:\\Program Files", SystemRoot: "C:\\Windows" }, () => true),
+    powerShellHost({ ProgramFiles: "C:\\Program Files", SystemRoot: "C:\\Windows" }, () => false),
+  ]) {
+    const inspect = async () => ({ me: "S-1-5-21-1", found: true, name: host.image, path: host.path, parent: 100, owner: null });
+    const good = { pid: 5, elevated: true, user_sid: "S-1-5-21-1" };
+    await verifyHelper(good, { launcherPid: 100, inspect, host });
+    // A non-elevated caller may not read an elevated process's path: the image name then decides.
+    await verifyHelper(good, { launcherPid: 100, inspect: async () => ({ ...(await inspect()), path: "" }), host });
+    // The path is compared as Windows does, without regard to case.
+    await verifyHelper(good, { launcherPid: 100, inspect: async () => ({ ...(await inspect()), path: host.path.toUpperCase() }), host });
+    const refuse = (info, options = {}) => assert.rejects(verifyHelper(info, { launcherPid: 100, inspect, host, ...options }), (error) => error.code === "verification_failed");
+    await refuse({ ...good, elevated: false });
+    await refuse({ ...good, user_sid: "S-1-5-21-2" });
+    await refuse(good, { launcherPid: 101 });
+    await refuse(good, { inspect: async () => ({ me: "S-1-5-21-1", found: true, name: "cmd.exe", parent: 100 }) });
+    await refuse(good, { inspect: async () => ({ ...(await inspect()), owner: "S-1-5-18" }) });
+    // The other edition's PowerShell is not the one that was launched.
+    const other = host.image === "pwsh.exe" ? "powershell.exe" : "pwsh.exe";
+    await refuse(good, { inspect: async () => ({ ...(await inspect()), name: other, path: "" }) });
+    // A program of the same name in another folder (one the user can change) is refused.
+    await refuse(good, { inspect: async () => ({ ...(await inspect()), path: `C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\${host.image}` }) });
+    // Only a test launcher skips the elevation check.
+    await verifyHelper({ ...good, elevated: false }, { launcherPid: 100, inspect, host, requireElevated: false });
+  }
 });
 
 // --- real helper (Windows) ---------------------------------------------------

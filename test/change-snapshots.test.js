@@ -27,10 +27,12 @@ const records = await import("../src/change-records.js");
 const targets = await import("../src/change-targets.js");
 const runners = await import("../src/change-runners.js");
 const { readReply, REPLY_MARK } = await import("../src/powershell-reply.js");
+// The PowerShell Wingman itself starts (PowerShell 7 when installed).
+const { powerShellPath } = await import("../src/windows-system.js");
 
 const windows = process.platform === "win32";
 const skipWindows = windows ? false : "safe changes are Windows-only";
-const run = (script) => spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8" });
+const run = (script) => spawnSync(powerShellPath(), ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8" });
 const testKeys = [];
 function newKey() {
   const key = `HKCU:\\Software\\Wingman-Test-${randomBytes(4).toString("hex")}`;
@@ -87,7 +89,7 @@ function runWithStandIns(build, args, standIns, { elevated } = {}) {
   const setup = `\n$CallLog = ${psString(callLog)}\n${elevated === undefined ? "" : `$Elevated = $${elevated}\n`}${STAND_IN_BASE}${standIns}\n`;
   const file = join(fixture, `program-${tag}.ps1`);
   writeFileSync(file, `﻿${program.slice(0, body)}${setup}${program.slice(body)}`);
-  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { encoding: "utf8" });
+  const result = spawnSync(powerShellPath(), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { encoding: "utf8" });
   const reply = readReply(result.stdout);
   assert.ok(reply.value, `the program replied: ${result.stdout} ${result.stderr}`);
   let calls = [], state = null;
@@ -432,13 +434,19 @@ test("a task snapshot says when the task is hidden from this user instead of rec
   const snapshot = (message, elevated) => runWithStandIns(snapshotOf("scheduled_task"), { path: "\\Vendor\\Backup" }, taskStandIns([]) + taskReadError(message), { elevated });
   const hidden = snapshot("Access is denied.", false);
   assert.deepEqual(hidden.reply, { ok: true, result: { needs_admin: true } });
-  assert.deepEqual(hidden.state, { type: "scheduled_task", available: false, needs_admin: true });
+  // Every saved state records the PowerShell that took it (Save-State).
+  const withoutEdition = ({ ps_edition, ps_version, ...state }) => {
+    assert.match(String(ps_edition), /^(Desktop|Core)$/);
+    assert.match(String(ps_version), /^\d+\.\d+/);
+    return state;
+  };
+  assert.deepEqual(withoutEdition(hidden.state), { type: "scheduled_task", available: false, needs_admin: true });
 
   const unreadable = snapshot("Access is denied.", true);
   assert.equal(unreadable.reply.ok, false);
   assert.match(unreadable.reply.error, /\\Vendor\\Backup exists but could not be read: Access is denied\./);
 
-  assert.deepEqual(snapshot("", false).state, { type: "scheduled_task", exists: false }, "Task Scheduler says there is no such task");
+  assert.deepEqual(withoutEdition(snapshot("", false).state), { type: "scheduled_task", exists: false }, "Task Scheduler says there is no such task");
 });
 
 // Read-only against the real Task Scheduler.

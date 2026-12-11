@@ -1,4 +1,8 @@
-// Admin rights helper: one elevated Windows PowerShell session per chat.
+// Admin rights helper: one elevated PowerShell session per chat, in the
+// PowerShell the resolver picks (src/windows-system.js powerShellHost):
+// PowerShell 7 from %ProgramFiles%\PowerShell\7 when it is installed (a folder
+// only administrators can change), else Windows PowerShell 5.1 from System32.
+// Nothing else is ever elevated.
 //
 // When a task needs administrator rights, Wingman starts ONE elevated helper
 // for the chat (the user answers one UAC prompt) and runs approved commands
@@ -8,7 +12,7 @@
 // Launch. An elevated process cannot inherit Wingman's pipes or environment,
 // so the helper is started as
 //   Start-Process cmd.exe -Verb RunAs -WindowStyle Hidden -ArgumentList
-//     '/d /s /c ""<powershell.exe>" ... -Command <loader> <NUL 1>\\.\pipe\<out> 2>\\.\pipe\<err>"'
+//     '/d /s /c ""<pwsh.exe or powershell.exe>" ... -Command <loader> <NUL 1>\\.\pipe\<out> 2>\\.\pipe\<err>"'
 // cmd connects the helper's stdout/stderr to two output pipes Wingman listens
 // on, so command output, native programs and the end markers travel exactly
 // as in the normal session. The short loader on the command line connects to
@@ -27,9 +31,11 @@
 // - After the handshake Wingman verifies what the helper reports and what
 //   Windows reports about it: the helper runs as the same user SID as Wingman,
 //   its token is elevated (Administrators role active), and the reported PID
-//   is a powershell.exe whose parent is the cmd.exe the launch returned and
-//   whose owner (when Windows lets a non-elevated caller read it) is the same
-//   user. Any mismatch ends the helper and fails the start.
+//   is the PowerShell that was launched (its image name, and its full path
+//   whenever Windows lets a non-elevated caller read it, equal to the
+//   resolver's), whose parent is the cmd.exe the launch returned and whose
+//   owner (when Windows lets a non-elevated caller read it) is the same user.
+//   Any mismatch ends the helper and fails the start.
 // - The UAC consent is the user's explicit approval to elevate; declining it
 //   ("The operation was canceled by the user") returns a clear result. No
 //   UAC prompt is attempted while the screen is locked (nobody can answer it)
@@ -77,7 +83,7 @@ import { psReplyStatement, readReply } from "./powershell-reply.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { isScreenLocked } from "./screen-lock.js";
 import { recordDiagnostic } from "./diagnostics.js";
-import { windowsPowerShell, windowsSystemTool } from "./windows-system.js";
+import { powerShellHost, windowsSystemTool } from "./windows-system.js";
 import { readSavedConfig } from "./config.js";
 import { DEFAULT_ADMIN_IDLE_MINUTES, readSetting } from "./settings-registry.js";
 
@@ -88,9 +94,9 @@ const ERROR_CANCELLED = 1223;
 
 const systemRoot = () => process.env.SystemRoot || process.env.windir || "C:\\Windows";
 const CMD_PATH = () => windowsSystemTool("cmd.exe");
-const POWERSHELL_PATH = () => windowsPowerShell();
 
-const ELEVATED_LABEL = "Windows PowerShell 5.1, elevated (Administrator) session";
+// "PowerShell 7 (pwsh.exe), elevated (Administrator) session"
+const elevatedLabel = (host) => `${host.label}, elevated (Administrator) session`;
 const ELEVATED_REPLACED_NOTE = "The elevated session had ended since the previous command (Wingman did not end it), so this command ran in a new one, after Windows asked for UAC consent again: variables, location and imported modules from earlier commands are gone.";
 const ELEVATED_LOST_NOTE ="The elevated session ended, so its state (variables, location, imported modules) was lost; the next run_shell_elevated call starts a new one and Windows asks for UAC consent again.";
 
@@ -123,6 +129,10 @@ const count = (outcome, extra = {}) => {
 
 // The helper's loader: runs elevated, connects to the control pipe, checks the
 // pipe server is Wingman, authenticates and runs the host script it receives.
+// It stays short (cmd.exe limits its command line to 8191 characters), so it
+// reads the boot message with plain ConvertFrom-Json: its two strings, the
+// host script and the base64 settings, can never look like a date, which is
+// what PowerShell 7's ConvertFrom-Json would change (see PS_JSON_READER).
 function buildHelperLoader({ pipeName, token, serverPid }) {
   return [
     "$ErrorActionPreference = 'Stop'",
@@ -146,9 +156,9 @@ function buildHelperLoader({ pipeName, token, serverPid }) {
 // The cmd.exe argument string that starts the helper with its stdout and
 // stderr connected to Wingman's output pipes. Everything variable is hex or
 // base64, so nothing in it is special to cmd.
-function buildHelperArguments({ pipeName, token, serverPid, outName, errName }) {
+function buildHelperArguments({ pipeName, token, serverPid, outName, errName, host }) {
   const command = `iex (${psEmbeddedText(buildHelperLoader({ pipeName, token, serverPid }))})`;
-  const powershell = `"${POWERSHELL_PATH()}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ${command}`;
+  const powershell = `"${host.path}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ${command}`;
   return `/d /s /c "${powershell} <NUL 1>${PIPE_PREFIX}${outName} 2>${PIPE_PREFIX}${errName}"`;
 }
 
@@ -242,7 +252,7 @@ async function inspectHelperProcess(pid) {
     `$p = Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId = ' + ${Number(pid)})`,
     "$owner = $null",
     "if ($null -ne $p) { try { $r = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid; if ($r.ReturnValue -eq 0) { $owner = [string]$r.Sid } } catch { } }",
-    "$out = @{ me = $me; found = ($null -ne $p); name = [string]$p.Name; parent = [int]$p.ParentProcessId; owner = $owner }",
+    "$out = @{ me = $me; found = ($null -ne $p); name = [string]$p.Name; path = [string]$p.ExecutablePath; parent = [int]$p.ParentProcessId; owner = $owner }",
     "[Console]::Out.Write((ConvertTo-Json -Compress -InputObject $out))",
   ].join("\n");
   const result = await runPowerShellScript(script, 30_000);
@@ -250,14 +260,20 @@ async function inspectHelperProcess(pid) {
   return JSON.parse(String(result.stdout).trim());
 }
 
-// Throws unless the helper is the expected elevated powershell.exe of this user.
-export async function verifyHelper(info, { launcherPid, requireElevated = true, inspect = inspectHelperProcess }) {
+const samePath = (a, b) => String(a).replace(/\//g, "\\").toLowerCase() === String(b).replace(/\//g, "\\").toLowerCase();
+
+// Throws unless the helper is the elevated PowerShell that was launched
+// (host: the resolver's { path, image }) and runs as this user. Its full path
+// is compared whenever Windows reports it; a non-elevated caller may not be
+// allowed to read an elevated process's path, and then the image name is.
+export async function verifyHelper(info, { launcherPid, requireElevated = true, inspect = inspectHelperProcess, host = powerShellHost() }) {
   const fail = (why) => { throw new ElevationError("verification_failed", `The elevated helper failed verification (${why}); it was stopped and nothing ran.`); };
   if (!Number.isSafeInteger(info?.pid)) fail("no process id reported");
   if (requireElevated && info.elevated !== true) fail("its token is not elevated");
   const facts = await inspect(info.pid);
   if (!facts?.found) fail("the reported process does not exist");
-  if (String(facts.name).toLowerCase() !== "powershell.exe") fail("the reported process is not powershell.exe");
+  if (String(facts.name).toLowerCase() !== String(host.image).toLowerCase()) fail(`the reported process is not ${host.image}`);
+  if (facts.path && !samePath(facts.path, host.path)) fail(`the reported process is not ${host.path}`);
   if (Number.isSafeInteger(launcherPid) && facts.parent !== launcherPid) fail("the reported process was not started by the launched cmd.exe");
   if (!facts.me || info.user_sid !== facts.me) fail("it runs as a different user");
   if (facts.owner && facts.owner !== facts.me) fail("the process owner is a different user");
@@ -302,12 +318,15 @@ async function launchElevatedHost({ config, token, pipeName, signal }) {
     throw new ElevationError("screen_locked", "The screen is locked, so nobody can answer a UAC prompt; the elevated session was not started. Try again when the user is back.");
   }
   const { start, requireElevated } = launchOptions();
+  // Resolved once: the program launched is the program verified.
+  const host = powerShellHost();
+  if (!host.installed) throw new ElevationError("failed", `Windows could not start the elevated session: PowerShell was not found at ${host.path}.`);
   const outName = `edith-out-${process.pid}-${randomBytes(16).toString("hex")}`;
   const errName = `edith-err-${process.pid}-${randomBytes(16).toString("hex")}`;
   const out = await listenForOutput(outName);
   const err = await listenForOutput(errName).catch((error) => { out.close(); throw error; });
   const closePipes = () => { out.close(); err.close(); };
-  const args = buildHelperArguments({ pipeName, token, serverPid: process.pid, outName, errName });
+  const args = buildHelperArguments({ pipeName, token, serverPid: process.pid, outName, errName, host });
   count("requested");
   let launched;
   try {
@@ -336,7 +355,7 @@ async function launchElevatedHost({ config, token, pipeName, signal }) {
       const boot = { script: SESSION_HOST_SCRIPT, config: Buffer.from(JSON.stringify(config), "utf8").toString("base64") };
       socket.write(`${Buffer.from(JSON.stringify(boot), "utf8").toString("base64")}\n`);
     },
-    verify: (info) => verifyHelper(info, { launcherPid, requireElevated }),
+    verify: (info) => verifyHelper(info, { launcherPid, requireElevated, host }),
     hostPid: (info) => info.pid,
     get handles() { return [out.socket, err.socket]; },
     async kill() {
@@ -406,7 +425,7 @@ function sessionFor(state) {
     cwd: workspaceDirectory(),
     launcher: launchElevatedHost,
     onStartFailure: startFailureResult,
-    label: ELEVATED_LABEL,
+    label: elevatedLabel(powerShellHost()),
     lostNote: ELEVATED_LOST_NOTE,
     replacedNote: ELEVATED_REPLACED_NOTE,
     diagnosticName: "admin_session",

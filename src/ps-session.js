@@ -1,6 +1,8 @@
-// A persistent Windows PowerShell 5.1 session for one agent (one desktop chat).
+// A persistent PowerShell session for one agent (one desktop chat), in the
+// PowerShell src/windows-system.js resolves: PowerShell 7 when installed,
+// else Windows PowerShell 5.1. The host script runs in both.
 //
-// A long-lived powershell.exe runs a small host script (SESSION_HOST_SCRIPT)
+// A long-lived pwsh.exe (or powershell.exe) runs a small host script (SESSION_HOST_SCRIPT)
 // that owns a second runspace. Every run_shell command executes in that
 // runspace's global scope, so variables, functions, imported modules,
 // PSSessions and the current location persist between calls.
@@ -11,7 +13,7 @@
 //   authenticated by a random token the host sends first. stdin is NUL, so
 //   native programs that read input see end-of-file instead of the protocol.
 // - Command output reaches Node on the host's real stdout/stderr, exactly as
-//   it would from a one-off powershell.exe. When a request finishes, the host
+//   it would from a one-off PowerShell process. When a request finishes, the host
 //   writes "\n\x01EDITH-END:<id>:\n" to stderr and
 //   "\n\x01EDITH-END:<id>:<base64 JSON reply>\n" to stdout. The id is random
 //   per request, so command output cannot forge the end of a request.
@@ -32,7 +34,7 @@ import { shellLabel, MAX_SHELL_TIMEOUT_MS, MAX_INTERNAL_TIMEOUT_MS } from "./con
 import { shellEnvironment } from "./shell-environment.js";
 import { workspaceDirectory } from "./workspace.js";
 import {
-  POWERSHELL_EXECUTABLE, STOPPED_EARLY_MESSAGE, createShellCapture, fullOutputHeader, normalizeShellTimeout,
+  POWERSHELL_EXECUTABLE, POWERSHELL_PREAMBLE, STOPPED_EARLY_MESSAGE, createShellCapture, fullOutputHeader, normalizeShellTimeout,
   liveShellOutput, resolveShellCwd, runShellTool, validateShellCommand,
 } from "./shell.js";
 
@@ -51,7 +53,7 @@ const EXIT_WAIT_MS = 5_000;
 const END_MARKER = "\n\u0001EDITH-END:";
 const STARTUP_STDERR_CHARS = 2_000;
 
-// Runs inside powershell.exe. Kept free of backticks and "${" so it can live
+// Runs inside pwsh.exe or powershell.exe. Kept free of backticks and "${" so it can live
 // in a raw template literal. Reads its settings from EDITH_PS_CONFIG and
 // removes both environment variables so child processes never inherit them.
 export const SESSION_HOST_SCRIPT = String.raw`
@@ -59,6 +61,9 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $edithUtf8 = New-Object System.Text.UTF8Encoding $false
 try { [Console]::OutputEncoding = $edithUtf8 } catch { }
+# PowerShell 7.2+: plain text, no ANSI colour codes, in what Wingman reads
+# ($PSStyle is one per process, so this covers the session runspace too).
+try { if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' } } catch { }
 $edithStdout = [Console]::OpenStandardOutput()
 $edithStderr = [Console]::OpenStandardError()
 $edithConfig = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:EDITH_PS_CONFIG)) | ConvertFrom-Json
@@ -69,6 +74,8 @@ $edithFlags = [Reflection.BindingFlags]'Instance,NonPublic,Public'
 # the console encoding of that moment, and keeps it. Create it now, as UTF-8:
 # had the first command with output changed [Console]::OutputEncoding first,
 # all later PowerShell output of the session would arrive in that encoding.
+# The property is internal to the console host (Windows PowerShell 5.1 and
+# PowerShell 7 both have it); where it is missing this does nothing.
 try {
   $edithConsoleHost = $Host.GetType().GetProperty('ExternalHost', $edithFlags).GetValue($Host)
   [void]$edithConsoleHost.GetType().GetProperty('OutputSerializer', $edithFlags).GetValue($edithConsoleHost)
@@ -151,15 +158,23 @@ function Test-EdithFileSystemLocation {
   try { return [string]$edithRunspace.SessionStateProxy.Path.CurrentLocation.Provider.Name -eq 'FileSystem' } catch { return $false }
 }
 
+# A private field of the console host, by either of its names: Windows
+# PowerShell 5.1 names it 'name', PowerShell 7 '_name'.
+function Get-EdithHostField($Type, [string]$Name) {
+  $field = $Type.GetField($Name, $edithFlags)
+  if ($null -eq $field) { $field = $Type.GetField('_' + $Name, $edithFlags) }
+  return $field
+}
+
 # The code passed to 'exit' by the last command, or null. 'exit' in a hosted
 # pipeline asks the console host to exit later; read and clear that request.
 function Read-EdithExitRequest {
   try {
     $consoleHost = $Host.GetType().GetProperty('ExternalHost', $edithFlags).GetValue($Host)
     $type = $consoleHost.GetType()
-    $called = $type.GetField('setShouldExitCalled', $edithFlags)
+    $called = Get-EdithHostField $type 'setShouldExitCalled'
     if (-not $called.GetValue($consoleHost)) { return $null }
-    $codeField = $type.GetField('exitCodeFromRunspace', $edithFlags)
+    $codeField = Get-EdithHostField $type 'exitCodeFromRunspace'
     $code = [int]$codeField.GetValue($consoleHost)
     $called.SetValue($consoleHost, $false)
     $codeField.SetValue($consoleHost, 0)
@@ -270,7 +285,7 @@ $edithInit.Runspace = $edithRunspace
 [void]$edithInit.AddCommand('Set-Location').AddParameter('LiteralPath', [string]$edithConfig.cwd)
 [void]$edithInit.Invoke()
 $edithInit.Commands.Clear()
-[void]$edithInit.AddScript('$ProgressPreference = ''SilentlyContinue''; $OutputEncoding = New-Object System.Text.UTF8Encoding $false', $false)
+[void]$edithInit.AddScript('$ProgressPreference = ''SilentlyContinue''; $PSNativeCommandUseErrorActionPreference = $false; $OutputEncoding = New-Object System.Text.UTF8Encoding $false', $false)
 [void]$edithInit.Invoke()
 $edithInit.Dispose()
 
@@ -292,7 +307,7 @@ while ($true) {
 }
 # The pipe closed: Wingman ended this session. Ending only this process (not
 # its tree) leaves programs that earlier commands started, as a one-off
-# powershell.exe would; a clean runspace shutdown here takes seconds.
+# PowerShell process would; a clean runspace shutdown here takes seconds.
 [System.Diagnostics.Process]::GetCurrentProcess().Kill()
 `;
 
@@ -317,6 +332,7 @@ const HOST_LOADER = "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64S
 export function buildSessionScript(command, cwd) {
   return [
     "$ProgressPreference = 'SilentlyContinue'",
+    ...POWERSHELL_PREAMBLE,
     "$ErrorActionPreference = 'Stop'",
     "$global:LASTEXITCODE = 0",
     "$global:__edith_ok = $true",

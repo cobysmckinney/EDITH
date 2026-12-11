@@ -33,7 +33,13 @@ async function run(output, ...args) {
 test("runPowerShellScript returns stdout, reports stderr on failure, and stops on oversized output", async () => {
   const ok = await run({ stdout: "ok\n" });
   assert.deepEqual(ok.result, { stdout: "ok\n" });
-  assert.match(ok.spawn.mock.calls[0].arguments[0], /^[A-Z]:\\.*\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i);
+  // The resolver's PowerShell, by full path (never a bare name a planted file could answer).
+  const { powerShellPath } = await import("../src/windows-system.js");
+  assert.equal(ok.spawn.mock.calls[0].arguments[0], powerShellPath());
+  assert.match(ok.spawn.mock.calls[0].arguments[0], /^[A-Z]:\\.+\\(pwsh|powershell)\.exe$/i);
+  // PowerShell 7 sends no telemetry and checks for no update.
+  assert.equal(ok.spawn.mock.calls[0].arguments[2].env.POWERSHELL_TELEMETRY_OPTOUT, "1");
+  assert.equal(ok.spawn.mock.calls[0].arguments[2].env.POWERSHELL_UPDATECHECK, "Off");
   assert.deepEqual(ok.spawn.mock.calls[0].arguments[1].slice(0, 6),
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"]);
 

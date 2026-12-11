@@ -42,6 +42,9 @@ const { writeOutputFile } = await import("../src/output-files.js");
 const { parsePowerShell, disposeScriptCheck } = await import("../src/script-check.js");
 const events = await import("../src/windows-events.js");
 const health = await import("../src/health.js");
+// The PowerShell Wingman itself starts (PowerShell 7 when installed).
+const { powerShellPath } = await import("../src/windows-system.js");
+const { remotePowerShellBody } = await import("../src/powershell-json.js");
 for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 
 const sessions = [];
@@ -203,7 +206,9 @@ test("DPAPI credential store/load round trip; the file is not plaintext and only
   assert.ok(path.startsWith(home));
   const bytes = readFileSync(path);
   for (const encoding of ["utf8", "utf16le"]) assert.ok(!bytes.toString(encoding).includes(SECRET), `password is not stored as ${encoding} text`);
-  assert.match(bytes.toString("utf16le"), /System\.Management\.Automation\.PSCredential/);
+  // Export-Clixml writes UTF-16 in Windows PowerShell 5.1 and UTF-8 in PowerShell 7.
+  const clixml = bytes[0] === 0xff && bytes[1] === 0xfe ? bytes.toString("utf16le") : bytes.toString("utf8");
+  assert.match(clixml, /System\.Management\.Automation\.PSCredential/);
   assert.ok(!JSON.stringify(hosts.readHosts()).includes(SECRET));
   assert.equal(hosts.getHost("sql01").auth, "credential");
   assert.equal(feature.handlers.host_list({}).hosts.find((host) => host.name === "sql01").credential_stored, true);
@@ -216,7 +221,7 @@ $acl = Get-Acl -LiteralPath '${path.replace(/'/g, "''")}'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $rules = @($acl.Access)
 Write-Output ([string]($c.GetNetworkCredential().Password -ceq $expected) + ' ' + [string]($c.UserName -eq '${USER.replace(/'/g, "''")}') + ' ' + [string]$acl.AreAccessRulesProtected + ' ' + $rules.Count + ' ' + [string]($rules[0].IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $sid))`;
-  const verify = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { input: SECRET, encoding: "utf8" });
+  const verify = spawnSync(powerShellPath(), ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { input: SECRET, encoding: "utf8" });
   assert.equal(verify.stdout.trim(), "True True True 1 True", verify.stderr);
 
   // Validation never echoes the value and rejects malformed answers.
@@ -371,11 +376,11 @@ const FAKE_REMOTING = String.raw`
 $global:FakeCreated = 0
 $global:FakeRemoved = 0
 function global:New-PSSession {
-  [CmdletBinding()] param([string[]]$ComputerName, $SessionOption, $ThrottleLimit, $Port, [switch]$UseSSL, $Credential)
+  [CmdletBinding()] param([string[]]$ComputerName, [string]$ConfigurationName, $SessionOption, $ThrottleLimit, $Port, [switch]$UseSSL, $Credential)
   foreach ($c in $ComputerName) {
     if ($c -like 'down*') { Write-Error -Message ('[' + $c + '] Connecting to remote server ' + $c + ' failed: WinRM cannot complete the operation.') -TargetObject $c; continue }
     $global:FakeCreated += 1
-    [pscustomobject]@{ ComputerName = $c; State = 'Opened'; Availability = 'Available'; Fail = ($c -like 'flaky*'); Account = [string]$Credential }
+    [pscustomobject]@{ ComputerName = $c; ConfigurationName = $ConfigurationName; State = 'Opened'; Availability = 'Available'; Fail = ($c -like 'flaky*'); Account = [string]$Credential }
   }
 }
 function global:Remove-PSSession { [CmdletBinding()] param($Session) $global:FakeRemoved += 1 }
@@ -553,6 +558,73 @@ test("the session key follows the stored credential file, not only its name", ()
   assert.equal(credentials.credentialStamp("not a ref", directory), "");
 });
 
+test("a host's PowerShell endpoint: validated, stored only when chosen, part of the session key and of every connection", () => {
+  // Validation: WinRM endpoints and Windows SSH shells, any case, stored as listed.
+  assert.equal(winHost("e1").endpoint, undefined, "auto is the default and is not stored");
+  assert.equal(winHost("e2", { endpoint: "auto" }).endpoint, undefined);
+  assert.equal(winHost("e3", { endpoint: "powershell.7" }).endpoint, "PowerShell.7");
+  assert.equal(winHost("e4", { endpoint: "Microsoft.PowerShell" }).endpoint, "Microsoft.PowerShell");
+  assert.throws(() => winHost("e5", { endpoint: "JEA.Admin" }), /endpoint must be one of auto, PowerShell\.7, Microsoft\.PowerShell/);
+  assert.throws(() => sshHost("e6", { endpoint: "PowerShell.7" }), /endpoint applies to WinRM hosts only/);
+  assert.equal(sshHost("s1", { os: "windows", shell: "PWSH" }).shell, "pwsh");
+  assert.equal(sshHost("s2", { os: "windows", shell: "auto" }).shell, undefined);
+  assert.throws(() => sshHost("s3", { shell: "pwsh" }), /shell applies to SSH hosts running Windows only/);
+  assert.throws(() => winHost("s4", { shell: "pwsh" }), /shell applies to SSH hosts running Windows only/);
+  assert.throws(() => sshHost("s5", { os: "windows", shell: "cmd" }), /shell must be one of/);
+  // A transport or OS switch drops the choice that no longer applies; clear resets it.
+  const pinned = winHost("e7", { endpoint: "Microsoft.PowerShell" });
+  assert.equal(hosts.applyHostChanges(pinned, { transport: "ssh" }).endpoint, undefined);
+  assert.equal(hosts.applyHostChanges(pinned, { endpoint: null }).endpoint, undefined);
+  assert.equal(hosts.applyHostChanges(sshHost("s6", { os: "windows", shell: "powershell" }), { os: "linux" }).shell, undefined);
+
+  // The endpoints tried, in order.
+  assert.deepEqual(remote.winRmEndpoints(undefined), ["PowerShell.7", "Microsoft.PowerShell"]);
+  assert.deepEqual(remote.winRmEndpoints("auto"), ["PowerShell.7", "Microsoft.PowerShell"]);
+  assert.deepEqual(remote.winRmEndpoints("Microsoft.PowerShell"), ["Microsoft.PowerShell"]);
+  // Session key: auto keeps the key sessions were cached under before; a
+  // chosen endpoint is part of it, so switching opens a new session.
+  const key = (host) => remote.winRmHostSpec(host, { credentialDir: join(root, "no-credentials") }).key;
+  assert.equal(key(winHost("web02")), "web02.corp.example||0|default||");
+  assert.equal(key(winHost("web02", { endpoint: "PowerShell.7" })), "web02.corp.example||0|default|||PowerShell.7");
+  assert.notEqual(key(winHost("web02", { endpoint: "PowerShell.7" })), key(winHost("web02", { endpoint: "Microsoft.PowerShell" })));
+  assert.deepEqual(remote.winRmHostSpec(winHost("web02", { endpoint: "Microsoft.PowerShell" })).endpoints, ["Microsoft.PowerShell"]);
+
+  // One-off collection (health, events, facts): a chosen endpoint is named in
+  // the splat; auto opens the session itself, falling back only when the
+  // host has no PowerShell.7 configuration.
+  const fixed = remote.connectScript(winHost("web03", { endpoint: "PowerShell.7" }));
+  assert.match(fixed, /\$__connect\.ConfigurationName = 'PowerShell\.7'/);
+  assert.doesNotMatch(fixed, /New-PSSession @/);
+  const auto = remote.connectScript(winHost("web03"));
+  assert.match(auto, /\$__connectEndpoints = @\('PowerShell\.7', 'Microsoft\.PowerShell'\)/);
+  assert.match(auto, /New-PSSession @__connect -ConfigurationName/);
+  assert.match(auto, /Test-EdithMissingEndpoint \$_/);
+  assert.match(auto, /\$__connect = @\{ Session = \$__connectSession; ErrorAction = 'Stop' \}/);
+  // remotePowerShellBody closes a session connectScript opened.
+  assert.match(remotePowerShellBody("Write-EdithResult 1", { connect: auto }), /finally \{[\s\S]*Remove-PSSession -Session \$__connectSession/);
+});
+
+test("host_test reports the endpoint and the edition a WinRM host runs", async () => {
+  const seen = [];
+  const runJson = (value) => async (script, options) => { seen.push(options.params); return { value }; };
+  const probe = async () => ({ open: true });
+  const host = winHost("web04");
+  const seven = await remote.hostTest(host, { probe, runJson: runJson({ wsman: true, authenticated: true, endpoint: "PowerShell.7", ps_edition: "Core", ps_version: "7.4.6" }) });
+  assert.deepEqual(seen[0].endpoints, ["PowerShell.7", "Microsoft.PowerShell"]);
+  assert.equal(seven.ok, true);
+  assert.equal(seven.endpoint, "PowerShell.7");
+  assert.equal(seven.ps_edition, "Core");
+  assert.equal(seven.ps_version, "7.4.6");
+  assert.equal(seven.endpoint_choice, "auto");
+  const fallback = await remote.hostTest(host, { probe, runJson: runJson({ wsman: true, authenticated: true, endpoint: "Microsoft.PowerShell", endpoints_missing: ["PowerShell.7"], ps_edition: "Desktop", ps_version: "5.1.20348.1" }) });
+  assert.equal(fallback.ok, true);
+  assert.match(fallback.note, /no PowerShell\.7 remoting endpoint/);
+  const refused = await remote.hostTest(winHost("web05", { endpoint: "PowerShell.7" }), { probe, runJson: runJson({ wsman: true, authenticated: true, session_error: "Access is denied." }) });
+  assert.deepEqual(seen[2].endpoints, ["PowerShell.7"]);
+  assert.equal(refused.ok, false, "authenticated but no session on the endpoint is not ok");
+  assert.match(refused.error, /session could not be opened: Access is denied/);
+});
+
 test("a cached session is not reused after the host's stored credential is replaced or removed", { skip: !windows, timeout: 240_000 }, async () => {
   const session = new PowerShellSession({ cwd: root, stopGraceMs: 2_000 });
   sessions.push(session);
@@ -668,6 +740,14 @@ test("read-only hosts refuse mutating or risky commands and allow read-only ones
   hosts.addHost({ name: "ro01", address: "ro01.corp.example", read_only: true });
   const handled = await feature.handlers.run_remote({ hosts: ["ro01"], command: "Stop-Computer -Force" }, { headless: () => false });
   assert.match(handled.error, /read-only/);
+});
+
+test("remote commands parse as Windows PowerShell 5.1 unless every host is pinned to PowerShell 7", () => {
+  assert.equal(remote.remoteSyntaxTarget([winHost("web01")]), "5.1");
+  assert.equal(remote.remoteSyntaxTarget([winHost("web01", { endpoint: "Microsoft.PowerShell" })]), "5.1");
+  assert.equal(remote.remoteSyntaxTarget([winHost("web01", { endpoint: "PowerShell.7" })]), "7");
+  assert.equal(remote.remoteSyntaxTarget([winHost("web01", { endpoint: "PowerShell.7" }), winHost("web02")]), "5.1");
+  assert.equal(remote.remoteSyntaxTarget([winHost("web01", { endpoint: "PowerShell.7" }), sshHost("lin01", { os: "linux" })]), "7");
 });
 
 test("syntax errors are refused before any remote run", { skip: !windows, timeout: 60_000 }, async () => {
@@ -847,8 +927,10 @@ test("ssh arguments are an array with a validated address after --", () => {
   assert.equal(args.at(-1), `bash -c 'echo '\\''it'\\'''\\''s'\\''; uptime && df -h $HOME'`);
   const windowsTarget = hosts.normalizeHost({ name: "win10", address: "10.0.0.10", transport: "ssh", os: "windows" });
   const winArgs = remote.sshArguments(windowsTarget, "Get-Date");
-  assert.match(winArgs.at(-1), /^powershell -NoProfile -NonInteractive -EncodedCommand [A-Za-z0-9+/=]+$/);
+  assert.match(winArgs.at(-1), /^pwsh -NoProfile -NonInteractive -EncodedCommand [A-Za-z0-9+/=]+$/, "PowerShell 7 unless told otherwise");
   assert.equal(Buffer.from(winArgs.at(-1).split(" ").at(-1), "base64").toString("utf16le"), "Get-Date");
+  assert.match(remote.sshArguments(windowsTarget, "Get-Date", { shell: "powershell" }).at(-1), /^powershell -NoProfile -NonInteractive -EncodedCommand /);
+  assert.throws(() => remote.sshArguments(windowsTarget, "Get-Date", { shell: "cmd /c calc &" }), /Invalid shell/);
   assert.throws(() => remote.sshArguments({ name: "x", address: "-oProxyCommand=calc", transport: "ssh" }, "id"), /Invalid address/);
   assert.throws(() => remote.sshArguments({ name: "x", address: "ok.example", user: "a b", transport: "ssh" }, "id"), /Invalid user/);
 });
@@ -878,12 +960,59 @@ test("runSsh spawns ssh without a shell and reports exit codes and auth failures
   assert.match(denied.error, /key authentication only/);
 });
 
+test("Windows SSH hosts run pwsh, fall back to powershell only when pwsh is missing, and remember it", async () => {
+  // A fake ssh: pwsh is missing on old*, the command fails on fail*.
+  const calls = [];
+  const fakeSpawn = (exe, args) => {
+    const remoteCommand = args.at(-1);
+    calls.push({ address: args.at(-2), shell: remoteCommand.split(" ")[0] });
+    const child = new EventEmitter();
+    child.stdout = new PassThrough(); child.stderr = new PassThrough();
+    child.kill = () => {};
+    setImmediate(() => {
+      if (args.at(-2).startsWith("old") && remoteCommand.startsWith("pwsh ")) {
+        child.stdout.end(); child.stderr.end("'pwsh' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n"); child.emit("close", 1);
+      } else if (args.at(-2).startsWith("fail")) {
+        child.stdout.end(); child.stderr.end("Get-Thing : The term 'Get-Thing' is not recognized as the name of a cmdlet\r\n"); child.emit("close", 1);
+      } else { child.stdout.end("edith-ok\n"); child.stderr.end(); child.emit("close", 0); }
+    });
+    return child;
+  };
+  const windowsHost = (name, extra = {}) => sshHost(name, { os: "windows", ...extra });
+  const modern = await remote.runSsh(windowsHost("new01"), "Get-Date", { spawnProcess: fakeSpawn });
+  assert.equal(modern.shell, "pwsh");
+  assert.deepEqual(calls.map((call) => call.shell), ["pwsh"]);
+  calls.length = 0;
+  const live = [];
+  const old = await remote.runSsh(windowsHost("old01"), "Get-Date", { spawnProcess: fakeSpawn, onOutput: (text) => live.push(text) });
+  assert.equal(old.shell, "powershell");
+  assert.equal(old.exit_code, 0);
+  assert.deepEqual(calls.map((call) => call.shell), ["pwsh", "powershell"]);
+  assert.ok(!live.join("").includes("not recognized"), "the missing-pwsh message is not shown as the command's output");
+  assert.deepEqual(remote.sshShells(windowsHost("old01")), ["powershell"], "found once per host");
+  calls.length = 0;
+  await remote.runSsh(windowsHost("old01"), "Get-Date", { spawnProcess: fakeSpawn });
+  assert.deepEqual(calls.map((call) => call.shell), ["powershell"]);
+  // A command that fails in pwsh is the command's failure: never run again in powershell.
+  calls.length = 0;
+  const failed = await remote.runSsh(windowsHost("fail01"), "Get-Thing", { spawnProcess: fakeSpawn });
+  assert.equal(failed.exit_code, 1);
+  assert.deepEqual(calls.map((call) => call.shell), ["pwsh"]);
+  // A host's own choice is used as it is.
+  calls.length = 0;
+  await remote.runSsh(windowsHost("new02", { shell: "powershell" }), "Get-Date", { spawnProcess: fakeSpawn });
+  assert.deepEqual(calls.map((call) => call.shell), ["powershell"]);
+  assert.equal(remote.pwshMissing({ output: "", stderr: "pwsh : The term 'pwsh' is not recognized as the name of a cmdlet" }), true);
+  assert.equal(remote.pwshMissing({ output: "", stderr: "x", error: "ssh could not connect" }), false);
+  assert.equal(remote.pwshMissing({ output: "something ran", stderr: "'pwsh' is not recognized" }), false);
+});
+
 // ---------------------------------------------------------------------------
 // Connectivity and real remoting
 
 function wsmanLocalhost() {
   if (!windows) return false;
-  const probe = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "try { Test-WSMan localhost -ErrorAction Stop | Out-Null; 'yes' } catch { 'no' }"], { encoding: "utf8", timeout: 60_000 });
+  const probe = spawnSync(powerShellPath(), ["-NoProfile", "-NonInteractive", "-Command", "try { Test-WSMan localhost -ErrorAction Stop | Out-Null; 'yes' } catch { 'no' }"], { encoding: "utf8", timeout: 60_000 });
   return probe.stdout.trim() === "yes";
 }
 const wsman = wsmanLocalhost();
@@ -1056,6 +1185,18 @@ test("host facts: a note is not an earlier observation, and removing facts remov
   assert.equal(hosts.removeFacts("web01", root), true);
   assert.equal(existsSync(hosts.factsPath("web01", root)), false);
   assert.equal(hosts.removeFacts("web01", root), false);
+});
+
+test("host facts record the PowerShell edition and endpoint, and PowerShell 7 never loads ServerManager for roles", async () => {
+  // ServerManager is reached only in Windows PowerShell; PowerShell 7 says why roles were not read.
+  assert.match(facts.FACTS_SCRIPT, /if \(\$PSVersionTable\.PSEdition -eq 'Core'\) \{\s*\$f\.roles_unavailable = /);
+  assert.match(facts.FACTS_SCRIPT, /\} elseif \(Get-Command Get-WindowsFeature/);
+  assert.match(facts.FACTS_SCRIPT, /\$f\.ps_endpoint = \[string\]\$PSSenderInfo\.ConfigurationName/);
+  const runJson = async () => ({ value: { computer_name: "WEB01", ps_version: "7.4.6", ps_edition: "Core", ps_endpoint: "PowerShell.7", roles_unavailable: "not read under PowerShell 7" } });
+  const gathered = await facts.collectFacts({ runJson, platform: "win32" });
+  assert.deepEqual(gathered.facts, { computer_name: "WEB01", ps_version: "7.4.6", ps_edition: "Core", ps_endpoint: "PowerShell.7" });
+  assert.equal(gathered.roles_unavailable, "not read under PowerShell 7");
+  assert.equal(gathered.facts.roles, undefined, "roles stored earlier are kept, not replaced by an empty list");
 });
 
 test("host facts: a section that failed leaves its fact as it was, not as an empty list", async () => {

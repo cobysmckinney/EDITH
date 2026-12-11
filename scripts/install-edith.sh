@@ -101,11 +101,29 @@ esac
 
 to_native() { if [[ $platform == windows ]]; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
 
+# Windows: PowerShell 7 where its installer puts it, else Windows PowerShell
+# 5.1 from System32 (as src/windows-system.js finds it). Some organizations
+# block 5.1, and a bare name could find a copy planted in the current folder.
+windows_powershell() {
+  local program_files=${ProgramW6432:-${PROGRAMW6432:-${ProgramFiles:-${PROGRAMFILES:-'C:\Program Files'}}}}
+  local pwsh
+  pwsh="$(cygpath -u "$program_files")/PowerShell/7/pwsh.exe"
+  if [[ -f $pwsh ]]; then printf '%s' "$pwsh"; return; fi
+  printf '%s/System32/WindowsPowerShell/v1.0/powershell.exe' "$(cygpath -u "${SYSTEMROOT:-${SystemRoot:-C:\Windows}}")"
+}
+
+# Runs PowerShell commands ($1), their output in UTF-8 so folder names with
+# other characters arrive intact.
+run_powershell() {
+  "$(windows_powershell)" -NoProfile -NonInteractive -Command \
+    'try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }; '"$1"
+}
+
 default_dirs() {
   if [[ $platform == windows ]]; then
     local desktop start_menu
-    desktop=$(powershell.exe -NoProfile -NonInteractive -Command "[Environment]::GetFolderPath('Desktop')" | tr -d '\r')
-    start_menu=$(powershell.exe -NoProfile -NonInteractive -Command "[Environment]::GetFolderPath('Programs')" | tr -d '\r')
+    desktop=$(run_powershell "[Environment]::GetFolderPath('Desktop')" | tr -d '\r')
+    start_menu=$(run_powershell "[Environment]::GetFolderPath('Programs')" | tr -d '\r')
     printf '%s;%s' "$desktop" "$start_menu"
   else
     printf '%s' "${XDG_DATA_HOME:-${HOME:?HOME must be set}/.local/share}/applications"
@@ -192,7 +210,7 @@ write_windows_shortcut() {
   # has started.
   EDITH_LNK=$path_native EDITH_TARGET=$node_native EDITH_ARGS="\"$main_native\" desktop --detach" \
   EDITH_CWD=$home_native EDITH_ICON="$icon_ico_native,0" \
-    powershell.exe -NoProfile -NonInteractive -Command '
+    run_powershell '
       $shell = New-Object -ComObject WScript.Shell
       $link = $shell.CreateShortcut($env:EDITH_LNK)
       $link.TargetPath = $env:EDITH_TARGET

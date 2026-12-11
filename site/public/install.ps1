@@ -288,16 +288,41 @@ function Install-Edith {
     return "'" + ($Text -replace "([$quotes])", '$1$1') + "'"
   }
 
+  # The PowerShell this starts, as src\windows-system.js (powerShellHost)
+  # finds it: PowerShell 7 where its installer puts it, else Windows
+  # PowerShell 5.1 in System32. Some organizations block 5.1, so 7 comes
+  # first. Both folders are found through Windows, not the environment, and
+  # only an administrator can change them, so either may be run as one; a
+  # pwsh on PATH, from the Microsoft Store or in the user's own folders never
+  # is. @{ Path; Core }, or $null when neither is there.
+  function Get-PowerShellProgram {
+    $pwsh = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'PowerShell\7\pwsh.exe'
+    if (Test-Path -LiteralPath $pwsh -PathType Leaf) { return @{ Path = $pwsh; Core = $true } }
+    $desktop = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+    if (Test-Path -LiteralPath $desktop -PathType Leaf) { return @{ Path = $desktop; Core = $false } }
+    return $null
+  }
+  $noPowerShell = @('Neither PowerShell 7 (Program Files\PowerShell\7\pwsh.exe) nor Windows PowerShell (System32) was found.',
+    'Install PowerShell 7 (winget install Microsoft.PowerShell, or its MSI from https://aka.ms/powershell-release?tag=stable) and run this again.')
+
   # Runs $Lines (PowerShell) as an administrator: Windows asks for one. They
   # are saved in the temporary folder, which programs running as this user
   # can change, so the elevated PowerShell first copies them into Program
   # Files\Wingman (found through Windows, not an environment variable) and runs that
   # copy only if it has the SHA-256 they had here. Waits, redrawing $Doing
   # and showing each new line of $Follow (what the elevated program prints,
-  # which no console shows). Returns $false when nobody approved it.
+  # which no console shows). Returns $false when nobody approved it; ends
+  # the install when there is no PowerShell to run or Windows refuses it.
   function Invoke-Elevated([string[]]$Lines, [string]$Work, [string]$Doing, [string]$Follow) {
+    $program = Get-PowerShellProgram
+    if (-not $program) { Stop-Install 'There is no PowerShell to run as an administrator.' $noPowerShell }
     $steps = Join-Path $Work "elevated-$(Get-Random).ps1"
-    Set-Content -LiteralPath $steps -Encoding UTF8 -Value $Lines
+    # UTF-8 with a byte-order mark, the same from Windows PowerShell and
+    # PowerShell 7 (whose Set-Content writes none), so other characters in
+    # paths survive. Constrained Language Mode refuses the .NET call; the
+    # copy is then read as UTF-8 either way.
+    try { [IO.File]::WriteAllText($steps, (($Lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $true)) }
+    catch { Set-Content -LiteralPath $steps -Encoding UTF8 -Value $Lines }
     $hash = (Get-FileHash -LiteralPath $steps -Algorithm SHA256).Hash
     # No double quotes: this is one argument of the command line.
     $command = '$ErrorActionPreference = ''Stop''; ' +
@@ -305,12 +330,19 @@ function Install-Edith {
       'New-Item -ItemType Directory -Force -Path $folder | Out-Null; ' +
       '$elevatedStepsCopy = Join-Path $folder (''.elevated-'' + [guid]::NewGuid() + ''.ps1''); ' +
       "Copy-Item -LiteralPath $(ConvertTo-Literal $steps) -Destination `$elevatedStepsCopy; " +
-      "try { if ((Get-FileHash -LiteralPath `$elevatedStepsCopy -Algorithm SHA256).Hash -ne '$hash') { exit 87 }; Get-Content -LiteralPath `$elevatedStepsCopy -Raw | Invoke-Expression } " +
+      "try { if ((Get-FileHash -LiteralPath `$elevatedStepsCopy -Algorithm SHA256).Hash -ne '$hash') { exit 87 }; Get-Content -LiteralPath `$elevatedStepsCopy -Raw -Encoding UTF8 | Invoke-Expression } " +
       'finally { Remove-Item -LiteralPath $elevatedStepsCopy -Force -ErrorAction SilentlyContinue }'
-    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     Clear-Running
-    try { $process = Start-Process -FilePath $powershell -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command `"$command`"" -Verb RunAs -WindowStyle Hidden -PassThru }
-    catch { return $false }
+    try { $process = Start-Process -FilePath $program.Path -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command `"$command`"" -Verb RunAs -WindowStyle Hidden -PassThru }
+    catch {
+      # ERROR_CANCELLED (1223), or no code: nobody approved the prompt.
+      # Another code is Windows refusing the program (a policy that blocks it).
+      $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
+      if ($e.NativeErrorCode -and $e.NativeErrorCode -ne 1223) {
+        Stop-Install 'Windows would not start PowerShell as an administrator.' @("$($e.Message)", "PowerShell: $($program.Path)")
+      }
+      return $false
+    }
     $null = $process.Handle
     $shown = 0
     while ($true) {
@@ -332,7 +364,7 @@ function Install-Edith {
     try {
       $stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
       try { $text = (New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)).ReadToEnd() } finally { $stream.Dispose() }
-    } catch { try { $text = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop } catch { return $Shown } }
+    } catch { try { $text = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 -ErrorAction Stop } catch { return $Shown } }
     $lines = @("$text" -split "`r?`n")
     # The last piece is a line still being written, unless the program has ended.
     $complete = if ($All) { $lines.Count } else { $lines.Count - 1 }
@@ -354,7 +386,7 @@ function Install-Edith {
     $approved = Invoke-Elevated @(
       "function Remove-PowerShell7ModulePaths {${function:Remove-PowerShell7ModulePaths}}",
       "function Install-RuntimeArchive {${function:Install-RuntimeArchive}}",
-      'if ($env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }',
+      'if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }',
       "`$reason = $call",
       "Set-Content -LiteralPath $(ConvertTo-Literal $outcome) -Encoding UTF8 -Value `$(if (`$reason) { `$reason } else { 'installed' })") $work 'Desktop runtime: unpacking as an administrator'
     if (-not $approved) {
@@ -362,7 +394,7 @@ function Install-Edith {
         "It goes in $Directory, so that no program is kept in your user folder.",
         "Without an administrator, set  `$env:EDITH_PER_USER = '1'  and run this again: it then goes in $userRuntimes.")
     }
-    $said = "$(Get-Content -LiteralPath $outcome -TotalCount 1 -ErrorAction SilentlyContinue)".Trim() -replace '[^\x20-\x7E]', '?'
+    $said = "$(Get-Content -LiteralPath $outcome -TotalCount 1 -Encoding UTF8 -ErrorAction SilentlyContinue)".Trim() -replace '[^\x20-\x7E]', '?'
     if ($said -eq 'installed') { return }
     if ($said.Length -gt 400) { $said = $said.Substring(0, 400) }
     if ($said) { return $said }
@@ -507,7 +539,7 @@ function Install-Edith {
       $lines = @(
         "function Remove-PowerShell7ModulePaths {${function:Remove-PowerShell7ModulePaths}}",
         "function Install-RuntimeArchive {${function:Install-RuntimeArchive}}",
-        'if ($env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }',
+        'if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }',
         '$reason = $null')
       if ($pending.Archive) {
         $lines += "`$reason = Install-RuntimeArchive -Archive $(ConvertTo-Literal $pending.Archive) -Directory $(ConvertTo-Literal $runtimes) -Name $(ConvertTo-Literal $runtimeName)" +
@@ -540,13 +572,13 @@ function Install-Edith {
           "Without an administrator, set  `$env:EDITH_PER_USER = '1'  and run this again: it then goes in $userCopy.")
       }
       if ($pending.Archive) {
-        $said = "$(Get-Content -LiteralPath $files.Runtime -TotalCount 1 -ErrorAction SilentlyContinue)".Trim() -replace '[^\x20-\x7E]', '?'
+        $said = "$(Get-Content -LiteralPath $files.Runtime -TotalCount 1 -Encoding UTF8 -ErrorAction SilentlyContinue)".Trim() -replace '[^\x20-\x7E]', '?'
         if ($said -ne 'installed') { Stop-Install $(if ($said) { $said } else { "The administrator's PowerShell ended before it had put the desktop runtime in $runtimes." }) }
         Write-StepLine $marks.Ok 'Green' 'Desktop runtime' "Electron $($runtimePin.Version), signed by $(Get-RuntimeSigner $runtime.Path)"
       }
       $code = "$(Get-Content -LiteralPath $files.Code -TotalCount 1 -ErrorAction SilentlyContinue)".Trim()
       if ($code -match '^-?\d+$') { return [int]$code }
-      foreach ($line in @(Get-Content -LiteralPath $files.Errors -ErrorAction SilentlyContinue | Select-Object -Last 5)) { if ("$line".Trim()) { Write-Host "    $line" } }
+      foreach ($line in @(Get-Content -LiteralPath $files.Errors -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Last 5)) { if ("$line".Trim()) { Write-Host "    $line" } }
       return 1
     } finally {
       Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
@@ -620,11 +652,24 @@ function Install-Edith {
       $node = Find-Node
       $setupArguments = if ($node) { @('-Node', $node) } else { $null }
     }
-    if ($setupArguments) {
+    $setupPowerShell = Get-PowerShellProgram
+    if (-not $setupPowerShell) {
+      Write-StepLine $marks.Fail 'Red' 'There is no PowerShell to set Wingman up with.'
+      foreach ($line in $noPowerShell) { Write-Host "    $line" }
+    } elseif ($setupArguments) {
       $env:EDITH_SETUP_NESTED = '1'
-      # A child PowerShell: the execution policy may not allow running a .ps1 directly.
-      try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup @setupArguments; $setupCode = $LASTEXITCODE }
-      finally { Remove-Item -LiteralPath Env:\EDITH_SETUP_NESTED -ErrorAction SilentlyContinue }
+      # Windows PowerShell 5.1 started from PowerShell 7 would load 7's copies
+      # of its modules; pwsh puts its own folders back itself.
+      $modulePath = $env:PSModulePath
+      if (-not $setupPowerShell.Core -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }
+      # A child PowerShell, by its full path (the one Get-PowerShellProgram
+      # picks for the administrator too): the execution policy may not allow
+      # running a .ps1 directly.
+      try { & $setupPowerShell.Path -NoProfile -ExecutionPolicy Bypass -File $setup @setupArguments; $setupCode = $LASTEXITCODE }
+      finally {
+        Remove-Item -LiteralPath Env:\EDITH_SETUP_NESTED -ErrorAction SilentlyContinue
+        $env:PSModulePath = $modulePath
+      }
     } else {
       Write-StepLine $marks.Fail 'Red' 'This release still needs Node.js 22.13 or newer to set up.'
       Write-Host '    Install the LTS release from https://nodejs.org, open a new PowerShell window and run this again.'
@@ -664,7 +709,8 @@ function Install-Edith {
       'The shortcuts are in place and will work once that is resolved.')
   } else {
     Write-Closing 'Yellow' "$outcome, but its setup did not finish (the reason is above)." @(
-      "Run it again with: powershell -ExecutionPolicy Bypass -File '$setup'")
+      "Run it again with: pwsh -ExecutionPolicy Bypass -File '$setup'",
+      '(powershell in place of pwsh where PowerShell 7 is not installed)')
     throw $stopped
   }
 }

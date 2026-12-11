@@ -30,11 +30,17 @@ export function pendingRebootReasons(labels) {
 // An expression whose value is the names of the local Administrators group's
 // members (DOMAIN\name). Get-LocalGroupMember fails on a group that holds an
 // orphaned SID; the WinNT provider still lists it. Throws when neither can
-// read the group (a domain controller has none).
+// read the group (a domain controller has none). PowerShell 7 may load
+// Microsoft.PowerShell.LocalAccounts through the Windows PowerShell
+// compatibility layer, which starts powershell.exe (blocked by policy on
+// some machines), so there only the WinNT provider is asked.
 export const LOCAL_ADMIN_MEMBERS = String.raw`@(& {
   $edithSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
-  try { @(Get-LocalGroupMember -SID $edithSid -ErrorAction Stop | ForEach-Object { [string]$_.Name }) }
-  catch {
+  $edithRead = $false
+  if ($PSVersionTable.PSEdition -ne 'Core') {
+    try { $edithList = @(Get-LocalGroupMember -SID $edithSid -ErrorAction Stop | ForEach-Object { [string]$_.Name }); $edithRead = $true; $edithList } catch { }
+  }
+  if (-not $edithRead) {
     $edithGroup = $edithSid.Translate([System.Security.Principal.NTAccount]).Value.Split('\')[-1]
     @(([ADSI]("WinNT://$env:COMPUTERNAME/$edithGroup,group")).psbase.Invoke('Members') | ForEach-Object { ([string]$_.GetType().InvokeMember('ADsPath', 'GetProperty', $null, $_, $null)) -replace '^WinNT://', '' -replace '/', '\' })
   }

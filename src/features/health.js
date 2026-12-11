@@ -2,7 +2,7 @@
 import {
   runHealthChecks, readBaseline, saveBaseline, diffResults, defineCustomCheck, healthCatalog, normalizeHealthJobOptions,
   runScheduledHealth, selectChecks, DEFAULT_THRESHOLDS, NOTIFY_POLICIES, BASELINE_PATH, baselinePathFor, hostBaselineNames,
-  normalizeHostEntries, LOCAL_HOST, MAX_JOB_HOST_ENTRIES,
+  normalizeHostEntries, LOCAL_HOST, MAX_JOB_HOST_ENTRIES, editionChangeNote,
 } from "../health.js";
 import { addJob } from "../schedule.js";
 import { remoteTargets, assessRemoteCommand, connectScript } from "../remote.js";
@@ -112,7 +112,9 @@ function baselineComparison(run, path) {
   let baseline;
   try { baseline = readBaseline(path); } catch (error) { return { error: error.message }; }
   if (!baseline) return null;
-  return { created_at: baseline.created_at, changes: diffResults(baseline.checks, run.results).map(({ check, type, message, added, removed }) => ({ check, type, message, added, removed })) };
+  const note = editionChangeNote(baseline, run);
+  return { created_at: baseline.created_at, ...(note ? { note } : {}),
+    changes: diffResults(baseline.checks, run.results).map(({ check, type, message, added, removed }) => ({ check, type, message, added, removed })) };
 }
 
 // health_check_run on inventory hosts: the same checks run remotely

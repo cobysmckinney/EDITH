@@ -1,12 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runShellTool, shellForPlatform, withoutPowerShell7ModulePaths } from '../src/shell.js';
-import { windowsPowerShell } from '../src/windows-system.js';
+import { runShellTool, shellForPlatform, withoutPowerShell7ModulePaths, childModulePath, POWERSHELL_EXECUTABLE, POWERSHELL_HOST } from '../src/shell.js';
+import { powerShellPath, powerShell7, windowsPowerShell, powerShellHost } from '../src/windows-system.js';
+import { shellLabel, shellSyntaxNote, POWERSHELL_HOST as CONSTANTS_HOST } from '../src/constants.js';
 
 test('shell selection follows the host platform', () => {
   // By full path: a bare name is looked up in the child's working folder first.
-  assert.equal(shellForPlatform('win32').executable, windowsPowerShell());
-  assert.match(shellForPlatform('win32').executable, /^[A-Z]:\\.*\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i);
+  // The resolver's PowerShell: 7 from Program Files, else 5.1 from System32.
+  assert.equal(shellForPlatform('win32').executable, powerShellPath());
+  assert.equal(POWERSHELL_EXECUTABLE, powerShellPath());
+  assert.equal(POWERSHELL_HOST, CONSTANTS_HOST, 'one resolved host per process');
+  assert.ok([powerShell7(), windowsPowerShell()].includes(POWERSHELL_EXECUTABLE));
+  assert.match(shellForPlatform('win32').executable, /^[A-Z]:\\.+\\(pwsh|powershell)\.exe$/i);
+  assert.equal(shellForPlatform('win32').label, POWERSHELL_HOST.label);
   assert.equal(shellForPlatform('linux').executable, 'bash');
   assert.equal(shellForPlatform('darwin').executable, 'bash');
 });
@@ -32,6 +38,28 @@ test('Windows PowerShell children do not inherit PowerShell 7 module folders', (
   assert.equal(withoutPowerShell7ModulePaths(inherited), windowsPowerShell.join(';'));
   assert.equal(withoutPowerShell7ModulePaths(undefined), undefined);
   assert.equal(withoutPowerShell7ModulePaths(''), '');
+
+  // Only a Windows PowerShell 5.1 child loses them; PowerShell 7 puts its own
+  // folders first and keeps what it was given.
+  const desktop = powerShellHost({ SystemRoot: 'C:\\Windows' }, () => false);
+  const core = powerShellHost({ ProgramFiles: 'C:\\Program Files' }, () => true);
+  assert.equal(childModulePath(inherited, desktop, 'win32'), windowsPowerShell.join(';'));
+  assert.equal(childModulePath(inherited, core, 'win32'), inherited);
+  assert.equal(childModulePath(inherited, desktop, 'linux'), inherited);
+});
+
+test('the model is told which PowerShell syntax works', () => {
+  const core = powerShellHost({ ProgramFiles: 'C:\\Program Files' }, () => true);
+  const desktop = powerShellHost({ SystemRoot: 'C:\\Windows' }, () => false);
+  assert.match(shellSyntaxNote('win32', core), /^PowerShell 7 syntax works: && and \|\|, \?\? and \?\?=, and the ternary a \? b : c\.$/);
+  assert.match(shellSyntaxNote('win32', desktop), /Windows PowerShell 5\.1: &&, \|\|, \?\? and the ternary operator are parse errors/);
+  // A fresh env object is resolved on its own; these paths do not exist here.
+  assert.equal(shellLabel('win32', { ProgramFiles: 'Z:\\none', SystemRoot: 'Z:\\none' }), 'Windows PowerShell 5.1 (powershell.exe)');
+  assert.equal(shellSyntaxNote('linux'), '');
+  assert.equal(shellLabel('linux'), 'bash');
+  // The process's own note matches the process's own host.
+  assert.match(shellSyntaxNote('win32'), POWERSHELL_HOST.edition === 'core' ? /PowerShell 7 syntax works: && and \|\|/ : /Windows PowerShell 5\.1/);
+  assert.equal(shellLabel('win32'), POWERSHELL_HOST.label);
 });
 
 test('bash reports output, exit status, and the selected shell', { skip: process.platform === 'win32' }, async () => {
@@ -57,7 +85,9 @@ test('bash cancellation ends a running command', { skip: process.platform === 'w
 test('commands run for the model do not inherit Wingman\'s API keys', async () => {
   const { shellEnvironment } = await import('../src/shell-environment.js');
   const env = shellEnvironment({ EDITH_PS_BOOT: 'x' }, { PATH: '/bin', API_KEY: 'sk-fixture', Api_Key: 'sk-fixture', SEARCH_API_KEY: 'search-fixture', OPENAI_API_KEY: 'the-users-own', MODEL: 'm' });
-  assert.deepEqual(env, { PATH: '/bin', OPENAI_API_KEY: 'the-users-own', MODEL: 'm', EDITH_PS_BOOT: 'x' });
+  // PowerShell 7 sends no telemetry and checks for no update in a child.
+  assert.deepEqual(env, { PATH: '/bin', OPENAI_API_KEY: 'the-users-own', MODEL: 'm', POWERSHELL_TELEMETRY_OPTOUT: '1', POWERSHELL_UPDATECHECK: 'Off', EDITH_PS_BOOT: 'x' });
+  assert.equal(shellEnvironment({}, { POWERSHELL_TELEMETRY_OPTOUT: '0' }).POWERSHELL_TELEMETRY_OPTOUT, '1');
 
   const saved = { key: process.env.API_KEY, search: process.env.SEARCH_API_KEY, kept: process.env.EDITH_FIXTURE_KEPT };
   process.env.API_KEY = 'sk-fixture-not-a-secret';

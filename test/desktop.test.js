@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, win32 } from 'node:path';
+import { powerShellPath } from '../src/windows-system.js';
 
 function harness() {
   const events = [];
@@ -212,13 +213,18 @@ test('the runtime is unpacked with tar.exe, falling back to Expand-Archive', t =
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const env = { SystemRoot: 'C:\\Windows' };
   const tar = win32.join('C:\\Windows', 'System32', 'tar.exe');
+  // The resolver's PowerShell, by full path: PowerShell 7 from Program Files
+  // when it is there, else Windows PowerShell 5.1 from System32.
+  const pwsh = win32.join('C:\\Program Files', 'PowerShell', '7', 'pwsh.exe');
   const powershell = win32.join('C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  assert.equal(powerShellPath(env, () => true), pwsh);
+  assert.equal(powerShellPath(env, () => false), powershell);
   const commands = [];
   const run = results => (command, args) => { commands.push(command); if (command === tar) assert.deepEqual(args.slice(0, 2), ['-xf', 'a.zip']); return results.shift(); };
   assert.equal(unpackElectronArchive('a.zip', join(root, 'one'), { env, exists: () => true, run: run([{ status: 0 }]) }), 'tar');
   assert.deepEqual(commands.splice(0), [tar]);
   assert.equal(unpackElectronArchive('a.zip', join(root, 'two'), { env, exists: () => true, run: run([{ status: 1, stderr: 'bad' }, { status: 0 }]) }), 'Expand-Archive');
-  assert.deepEqual(commands.splice(0), [tar, powershell]);
+  assert.deepEqual(commands.splice(0), [tar, pwsh]);
   assert.equal(unpackElectronArchive('a.zip', join(root, 'three'), { env, exists: () => false, run: run([{ status: 0 }]) }), 'Expand-Archive');
   assert.deepEqual(commands.splice(0), [powershell]);
   assert.throws(() => unpackElectronArchive('a.zip', join(root, 'four'), { env, exists: () => true,

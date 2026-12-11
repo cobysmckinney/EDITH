@@ -1,5 +1,5 @@
 // The Windows admin pack: IT-admin features that only work on Windows
-// (Windows PowerShell, WinRM, DPAPI, UAC, the Windows event log). They are
+// (PowerShell on Windows, WinRM, DPAPI, UAC, the Windows event log). They are
 // ordinary feature modules with `platforms: ["win32"]`; this file is the
 // only place that imports them, and it does so with import() only on a
 // supported platform, so other platforms never load the ~7,000 lines of

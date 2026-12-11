@@ -8,9 +8,15 @@ import { SETTINGS } from "./settings-registry.js";
 // name it can have in the environment.
 const CREDENTIAL_NAMES = new Set(SETTINGS.filter((entry) => entry.type === "secret").flatMap((entry) => [entry.key, entry.env].filter(Boolean)));
 
+// PowerShell 7 reads these when it starts: no telemetry sent, and no check
+// for (or notice of) a newer release in the output Wingman reads. Windows
+// PowerShell 5.1 and bash ignore them. Every PowerShell Wingman starts gets
+// its environment from here.
+export const POWERSHELL_QUIET_ENV = Object.freeze({ POWERSHELL_TELEMETRY_OPTOUT: "1", POWERSHELL_UPDATECHECK: "Off" });
+
 // Windows environment names are case-insensitive, so `Api_Key` is removed too.
 export function shellEnvironment(extra = {}, env = process.env) {
-  const result = { ...env, ...extra };
+  const result = { ...env, ...POWERSHELL_QUIET_ENV, ...extra };
   for (const name of Object.keys(result)) {
     if (CREDENTIAL_NAMES.has(name.toUpperCase())) delete result[name];
   }

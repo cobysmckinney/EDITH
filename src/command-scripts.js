@@ -7,7 +7,8 @@
 //   { "<canonical path>": "<sha256 hex>" | "missing" }   possibly empty
 //   null   what the command runs cannot be established (a program or file
 //          named through a variable, substitution or wildcard, a relative
-//          file after the command changed folder, a shell fed another
+//          file after the command changed folder or in a folder named that
+//          way (pwsh -WorkingDirectory $d), a shell fed another
 //          command's output, eval of a variable, text that cannot be read to
 //          its end or is nested too deeply, too many or too large files, an
 //          unreadable file)
@@ -17,7 +18,8 @@
 // (commandsRun, src/command-safety.js): every simple command, the command
 // behind a control word or a prefix (then, !, sudo -u deploy, timeout 60,
 // xargs, find -exec), the command line of a nested shell (bash -c '...',
-// eval '...') and the body of a here-document a shell reads. A file counts
+// eval '...', pwsh -Command '...', found from the folder -WorkingDirectory
+// names) and the body of a here-document a shell reads. A file counts
 // as run by a command when it is
 //   - the command word and written as a path (./deploy, .\build.ps1,
 //     C:\tools\x.exe);
@@ -154,6 +156,20 @@ function sha256OfFile(path) {
   return hash.digest("hex");
 }
 
+// The folder a command's relative words are found from: the folders it was
+// started in (pwsh -WorkingDirectory, Start-Process -WorkingDirectory; as
+// written, outermost first) from the command's own folder. null when one is
+// named through a variable or wildcard. A change of folder before it still
+// makes relative words unknown (candidateFiles' moved).
+function startFolder(folder, folders = []) {
+  let at = folder;
+  for (const text of folders) {
+    if (!text || EXPANSION.test(text)) return null;
+    at = resolve(at, expandHome(text));
+  }
+  return at;
+}
+
 export function commandScripts(command, folder, shell = defaultShell()) {
   if (typeof command !== "string" || typeof folder !== "string" || !folder) return null;
   const commands = commandsRun(command, { shell, cwd: folder });
@@ -164,8 +180,9 @@ export function commandScripts(command, folder, shell = defaultShell()) {
   for (const run of commands) {
     const candidates = fileWords(run);
     if (!candidates) return null;
+    const started = startFolder(folder, run.folders);
     for (const candidate of candidates) {
-      const files = candidateFiles(candidate, folder, moved);
+      const files = candidateFiles(candidate, started ?? folder, moved || started === null);
       if (!files) return null;
       for (const { path, stats } of files) {
         const key = toSlashes(canonicalPath(path));

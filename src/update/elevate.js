@@ -12,10 +12,10 @@
 // exit code come back through files in that temporary folder.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { windowsPowerShell } from "../windows-system.js";
+import { powerShell7, powerShellChildEnv, powerShellHost } from "../windows-system.js";
 
 // ERROR_CANCELLED: nobody approved the prompt.
 export const DECLINED = 1223;
@@ -83,6 +83,21 @@ export function requestScript(powershell, command, { wait = true } = {}) {
   ].join("\r\n");
 }
 
+// The PowerShell that asks for, and then is, the administrator: PowerShell 7
+// from Program Files when it is installed, else Windows PowerShell 5.1 from
+// System32 (src/windows-system.js). Both folders only an administrator can
+// change; a pwsh on PATH or in the user's own folders is never elevated.
+// The same program does both, so the steps run in the PowerShell the
+// unelevated one was. Throws when neither is there.
+export function elevationHost(systemEnv = process.env, exists = existsSync) {
+  const host = powerShellHost(systemEnv, exists);
+  if (!host.installed) {
+    throw new Error(`No PowerShell to run as an administrator: neither ${powerShell7(systemEnv)} nor ${host.path} is there. ` +
+      "Install PowerShell 7 (winget install Microsoft.PowerShell).");
+  }
+  return host;
+}
+
 const readText = (path) => {
   try { return readFileSync(path, "utf8").slice(-MAX_OUTPUT_CHARS); } catch { return ""; }
 };
@@ -94,8 +109,10 @@ const readText = (path) => {
 // wait false: resolves once Windows has started it (for steps that wait for
 // this process to end); its few files then stay in the temporary folder,
 // which it may not have copied yet. Windows only.
-export async function runElevated({ program, args = [], env = {}, script = null, wait = true, platform = process.platform, run = spawn, systemEnv = process.env } = {}) {
+export async function runElevated({ program, args = [], env = {}, script = null, wait = true, platform = process.platform, run = spawn, systemEnv = process.env, exists = existsSync } = {}) {
   if (platform !== "win32") throw new Error("Running as an administrator is only for Windows.");
+  // Before anything is written: without a PowerShell there is nothing to ask.
+  const host = elevationHost(systemEnv, exists);
   const work = mkdtempSync(join(tmpdir(), "wingman-elevated-"));
   let keep = false;
   try {
@@ -106,11 +123,10 @@ export async function runElevated({ program, args = [], env = {}, script = null,
     const stepsPath = join(work, "steps.ps1");
     writeFileSync(stepsPath, steps);
     const sha256 = createHash("sha256").update(steps).digest("hex");
-    const powershell = windowsPowerShell(systemEnv);
-    const request = requestScript(powershell, elevatedCommand(stepsPath, sha256), { wait });
+    const request = requestScript(host.path, elevatedCommand(stepsPath, sha256), { wait });
     const code = await new Promise((done, fail) => {
-      const child = run(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(request, "utf16le").toString("base64")],
-        { windowsHide: true, stdio: "ignore" });
+      const child = run(host.path, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(request, "utf16le").toString("base64")],
+        { windowsHide: true, stdio: "ignore", env: powerShellChildEnv(host, process.env) });
       child.once("error", fail);
       child.once("close", (status) => done(status));
     });

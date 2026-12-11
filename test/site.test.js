@@ -14,6 +14,7 @@ import { arrivedInstead, checkManifest, createReporter, download, glyphsFor, ins
   INSTALLER_ENTRY, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
 import { installerSources, releaseFiles, INSTALLER_ENTRY as RELEASE_INSTALLER } from "./installer-release.js";
 import { zipFiles } from "../scripts/zip.js";
+import { everyPowerShell, spawnPowerShell } from "./powershells.js";
 import { createDemoBackend, readOnlyFallback, shiftDates, titleFor, SIDE_ANSWER } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
@@ -150,6 +151,50 @@ test("the installer scripts are plain ASCII, however they are downloaded and rea
   // each assume a different encoding for anything else.
   for (const file of ["../site/public/install.ps1", "../site/public/install.sh", "../site/public/install.mjs", "../scripts/install-edith.ps1", "../scripts/install-edith.sh"]) {
     assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /[^\x09\x0A\x0D\x20-\x7E]/, file);
+  }
+});
+
+// The PowerShell installers run in Windows PowerShell 5.1 (machines without
+// PowerShell 7) and in PowerShell 7 (where policy blocks 5.1), so they use
+// nothing only one of them has. Comments are left out; what is checked is
+// the code, here on any platform.
+test("the PowerShell installers use no syntax or parameter only one of Windows PowerShell 5.1 and PowerShell 7 has", () => {
+  const arg = String.raw`(?:\((?:[^()]|\([^()]*\))*\)|'[^']*'|"[^"]*"|\$[\w:.]+|(?![-|])[\w\\.]+)`;
+  const sevenOnly = [
+    ["?? or ??= (null coalescing)", /\s\?\?=?\s/],
+    ["?. or ?[ (null-conditional)", /\}\?[.[]/],
+    ["a ? b : c (ternary)", /[ \t]\?[ \t]+(?!\{)\S[^\r\n]*?[ \t]:[ \t]/],
+    ["&& or || (pipeline chains)", /\s(&&|\|\|)\s/],
+    ["-AsByteStream", /-AsByteStream\b/i],
+    ["utf8NoBOM / utf8BOM encodings", /\butf8(No)?BOM\b/i],
+    ["-AsHashtable", /-AsHashtable\b/i],
+    ["$PSStyle", /\$PSStyle\b/i],
+    ["ForEach-Object -Parallel", /-Parallel\b/i],
+    ["-SkipCertificateCheck", /-SkipCertificateCheck\b/i],
+    ["Join-Path with more than two paths", new RegExp(String.raw`Join-Path[ \t]+${arg}[ \t]+${arg}[ \t]+${arg}|-AdditionalChildPath`, "i")],
+  ];
+  const fiveOnly = [
+    ["Get-WmiObject (Get-CimInstance works in both)", /\bGet-WmiObject\b|\bgwmi\b/i],
+    ["-Encoding Byte", /-Encoding\s+Byte\b/i],
+    ["ParsedHtml", /\.ParsedHtml\b/i],
+    ["New-WebServiceProxy", /\bNew-WebServiceProxy\b/i],
+    ["Add-PSSnapin", /\bAdd-PSSnapin\b/i],
+  ];
+  for (const file of ["../site/public/install.ps1", "../scripts/install-edith.ps1"]) {
+    const code = readFileSync(new URL(file, import.meta.url), "utf8").replace(/<#[\s\S]*?#>/g, "")
+      .split(/\r?\n/).filter((line) => !/^\s*#/.test(line)).join("\n");
+    for (const [what, pattern] of sevenOnly) assert.doesNotMatch(code, pattern, `${file} uses ${what}, which Windows PowerShell 5.1 does not have`);
+    for (const [what, pattern] of fiveOnly) assert.doesNotMatch(code, pattern, `${file} uses ${what}, which PowerShell 7 does not have`);
+    // pwsh 7 already drops its module folders; 5.1 started from pwsh must.
+    assert.match(code, /if \(\$PSVersionTable\.PSVersion\.Major -lt 6 -and \$env:PSModulePath\) \{ \$env:PSModulePath = Remove-PowerShell7ModulePaths \$env:PSModulePath \}/, file);
+  }
+  // The check itself finds each of them.
+  for (const sample of ["$a = $b ?? 'c'", "${a}?.Name", "$x = $y ? 1 : 2", "git pull && npm ci", "Get-Content $p -AsByteStream",
+    "Set-Content -Encoding utf8NoBOM", "ConvertFrom-Json -AsHashtable", "$PSStyle.Reset", "Join-Path $a 'b' 'c'", "Join-Path (Get-X 'a') b c"]) {
+    assert.ok(sevenOnly.some(([, pattern]) => pattern.test(` ${sample} `)), sample);
+  }
+  for (const sample of ["Join-Path $a 'b'", "Join-Path (Join-Path $a 'b') 'c'", "Join-Path $a 'b' -Resolve", "$items | ? { $_ }", "if ($a -or $b) { }"]) {
+    assert.ok(!sevenOnly.some(([, pattern]) => pattern.test(` ${sample} `)), sample);
   }
 });
 
@@ -332,9 +377,10 @@ test("install.ps1 recognises install.mjs by its first line", () => {
   assert.ok(installPs1.includes(`'${INSTALLER_MARK}'`), "install.ps1 checks for the same first line");
 });
 
-// Runs install.ps1 in Windows PowerShell against a local stand-in for the
-// site whose `answer(userAgent)` decides what each client is sent.
-async function runInstallPs1(t, answer, installDirectory = (directory) => join(directory, "EDITH")) {
+// Runs install.ps1 in host (each PowerShell this computer has,
+// test/powershells.js) against a local stand-in for the site whose
+// `answer(userAgent)` decides what each client is sent.
+async function runInstallPs1(t, host, answer, installDirectory = (directory) => join(directory, "EDITH")) {
   const listener = http.createServer((request, response) => {
     const reply = answer(request.headers["user-agent"] ?? "");
     response.writeHead(reply.status, { "Content-Type": reply.status === 200 && !reply.page ? "text/javascript" : "text/html" });
@@ -350,7 +396,7 @@ async function runInstallPs1(t, answer, installDirectory = (directory) => join(d
   // Not spawnSync: the stand-in site above answers from this process. This
   // Node.js stands in for the desktop runtime (EDITH_ELECTRON_PATH), which
   // runs install.mjs as Node; nothing is downloaded.
-  const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script],
+  const child = spawnPowerShell(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script],
     { env: { ...process.env, EDITH_INSTALL_DIR: installDirectory(directory), EDITH_CHANNEL: "stable", EDITH_ELECTRON_PATH: process.execPath }, windowsHide: true });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { output += text; });
@@ -361,18 +407,20 @@ async function runInstallPs1(t, answer, installDirectory = (directory) => join(d
 // Stands in for install.mjs: says it ran, installs nothing.
 const STUB = { status: 200, body: `${INSTALLER_MARK} (test stand-in)\nconsole.log("STAND-IN RAN " + process.argv.slice(2).join(" "));\nprocess.exit(1);\n` };
 const REFUSED = { status: 403, body: BLOCK_PAGE };
-const windowsOnly = { skip: process.platform !== "win32" && "install.ps1 runs in Windows PowerShell" };
+const windowsOnly = { skip: process.platform !== "win32" && "install.ps1 runs in PowerShell on Windows" };
 
-test("install.ps1 downloads the installer where the network refuses PowerShell's web client", windowsOnly, async (t) => {
-  const { output } = await runInstallPs1(t, (agent) => (/PowerShell/i.test(agent) ? REFUSED : STUB));
+for (const host of everyPowerShell()) {
+test(`install.ps1 downloads the installer where the network refuses PowerShell's web client (${host.image})`, windowsOnly, async (t) => {
+  const { output } = await runInstallPs1(t, host, (agent) => (/PowerShell/i.test(agent) ? REFUSED : STUB));
   assert.match(output, /STAND-IN RAN --dir .*EDITH --channel stable/);
   assert.doesNotMatch(output, /block-body|Website Blocked/);
 });
 
-test("install.ps1 passes an install folder with a space and a trailing backslash as one argument", windowsOnly, async (t) => {
-  const { output } = await runInstallPs1(t, () => STUB, (directory) => `${join(directory, "My Apps", "EDITH")}\\`);
+test(`install.ps1 passes an install folder with a space and a trailing backslash as one argument (${host.image})`, windowsOnly, async (t) => {
+  const { output } = await runInstallPs1(t, host, () => STUB, (directory) => `${join(directory, "My Apps", "EDITH")}\\`);
   assert.match(output, /STAND-IN RAN --dir [^"]*My Apps\\EDITH --channel stable/);
 });
+}
 
 // #565: install.ps1 fetches the desktop runtime before any JavaScript runs,
 // so it pins the runtime itself. It must be the one Wingman pins.
@@ -390,7 +438,7 @@ test("install.ps1 pins the same desktop runtime as src/desktop/electron-runtime.
 // refuses, before anything runs. The archive holds a stand-in electron.exe
 // (not signed) and its version file. ProgramFiles is a folder of the test's,
 // which this account can write, so nothing asks for an administrator.
-async function runRuntimeDownload(t, { pin = (archive) => archive, env: extra = {} } = {}) {
+async function runRuntimeDownload(t, host, { pin = (archive) => archive, env: extra = {} } = {}) {
   const archive = zipFiles([{ path: "electron.exe", content: Buffer.from("not a program") }, { path: "version", content: Buffer.from("1.2.3") }]);
   const served = [];
   const listener = http.createServer((request, response) => {
@@ -408,7 +456,7 @@ async function runRuntimeDownload(t, { pin = (archive) => archive, env: extra = 
   writeFileSync(join(directory, "install.ps1"), local);
   mkdirSync(join(directory, "Temp"));
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !["EDITH_ELECTRON_PATH", "EDITH_PER_USER"].includes(name.toUpperCase())));
-  const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
+  const child = spawnPowerShell(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
     // Windows sets ProgramFiles from ProgramW6432 when it starts a 64-bit
     // process, so both point at the test's folder; otherwise the installer
     // would use the real Program Files and ask for an administrator.
@@ -424,8 +472,9 @@ async function runRuntimeDownload(t, { pin = (archive) => archive, env: extra = 
   return { status, output: output.replace(/\s+/g, " "), served, machine, user, unpacked: [...(machine ?? []), ...(user ?? [])], temp: list(join(directory, "Temp")) };
 }
 
-test("install.ps1 refuses a desktop runtime that does not match its pin, and runs nothing", windowsOnly, async (t) => {
-  const { status, output, served, unpacked } = await runRuntimeDownload(t, { pin: (archive) => ({ ...archive, sha256: "0".repeat(64) }) });
+for (const host of everyPowerShell()) {
+test(`install.ps1 refuses a desktop runtime that does not match its pin, and runs nothing (${host.image})`, windowsOnly, async (t) => {
+  const { status, output, served, unpacked } = await runRuntimeDownload(t, host, { pin: (archive) => ({ ...archive, sha256: "0".repeat(64) }) });
   assert.notEqual(status, 0);
   assert.match(output, /does not match its pinned size and SHA-256, so it was not used/);
   assert.match(output, /Nothing was installed/);
@@ -433,8 +482,8 @@ test("install.ps1 refuses a desktop runtime that does not match its pin, and run
   assert.deepEqual(unpacked, [], "nothing is left unpacked");
 });
 
-test("install.ps1 refuses a desktop runtime Windows does not find validly signed, and runs nothing", windowsOnly, async (t) => {
-  const { status, output, served, unpacked } = await runRuntimeDownload(t);
+test(`install.ps1 refuses a desktop runtime Windows does not find validly signed, and runs nothing (${host.image})`, windowsOnly, async (t) => {
+  const { status, output, served, unpacked } = await runRuntimeDownload(t, host);
   assert.notEqual(status, 0);
   // Not a program at all: Windows says UnknownError; an unsigned one, NotSigned.
   assert.match(output, /digital signature is not valid \((NotSigned|UnknownError)\), so it was not used/);
@@ -444,18 +493,19 @@ test("install.ps1 refuses a desktop runtime Windows does not find validly signed
 
 // The runtime is a program: it is downloaded to the temporary folder and
 // unpacked under Program Files, not kept in the user's own folders.
-test("install.ps1 puts the desktop runtime under Program Files, or with EDITH_PER_USER in the user's own folder", windowsOnly, async (t) => {
-  const standard = await runRuntimeDownload(t);
+test(`install.ps1 puts the desktop runtime under Program Files, or with EDITH_PER_USER in the user's own folder (${host.image})`, windowsOnly, async (t) => {
+  const standard = await runRuntimeDownload(t, host);
   assert.match(standard.output, /digital signature is not valid/, standard.output);
   assert.deepEqual(standard.machine, [], `unpacked under Program Files, where the signature check then refused it: ${standard.output}`);
   assert.equal(standard.user, null, "nothing is written to the user's own runtime folder");
   assert.deepEqual(standard.temp, [], "the download is removed from the temporary folder");
-  const perUser = await runRuntimeDownload(t, { env: { EDITH_PER_USER: "1" } });
+  const perUser = await runRuntimeDownload(t, host, { env: { EDITH_PER_USER: "1" } });
   assert.match(perUser.output, /digital signature is not valid/, perUser.output);
   assert.deepEqual(perUser.user, [], perUser.output);
   assert.equal(perUser.machine, null, "EDITH_PER_USER leaves Program Files alone");
   assert.deepEqual(perUser.temp, []);
 });
+}
 
 // Where Program Files needs an administrator, an elevated PowerShell runs
 // the text of two of install.ps1's functions: they must stand on their own.
@@ -476,7 +526,13 @@ test("install.ps1 runs as an administrator only a copy under Program Files with 
   const runner = /function Invoke-Elevated[\s\S]*?\n  \}\r?\n/.exec(installPs1)?.[0] ?? "";
   assert.match(runner, /Join-Path \(\[Environment\]::GetFolderPath\(''ProgramFiles''\)\) ''Wingman''/, "Program Files is found through Windows, not the environment");
   assert.match(runner, /Copy-Item -LiteralPath \$\(ConvertTo-Literal \$steps\) -Destination `\$elevatedStepsCopy/);
-  assert.match(runner, /Get-FileHash -LiteralPath `\$elevatedStepsCopy -Algorithm SHA256\)\.Hash -ne '\$hash'\) \{ exit 87 \}; Get-Content -LiteralPath `\$elevatedStepsCopy -Raw \| Invoke-Expression/);
+  assert.match(runner, /Get-FileHash -LiteralPath `\$elevatedStepsCopy -Algorithm SHA256\)\.Hash -ne '\$hash'\) \{ exit 87 \}; Get-Content -LiteralPath `\$elevatedStepsCopy -Raw -Encoding UTF8 \| Invoke-Expression/);
+  // Written and read as UTF-8 by Windows PowerShell and PowerShell 7 alike, so other characters in paths survive.
+  assert.match(runner, /\[IO\.File\]::WriteAllText\(\$steps, .*New-Object Text\.UTF8Encoding \$true/);
+  // PowerShell 7 from Program Files, else Windows PowerShell from System32, never by bare name.
+  assert.match(runner, /\$program = Get-PowerShellProgram/);
+  assert.match(runner, /Start-Process -FilePath \$program\.Path /);
+  assert.doesNotMatch(runner, /SystemRoot|FilePath (powershell|pwsh)/i);
   assert.doesNotMatch(runner, /Invoke-Expression[^;]*\$steps/, "the file in the temporary folder is never run itself");
 });
 
@@ -516,14 +572,15 @@ test("install.sh writes absolute paths into the edith command when given relativ
   assert.match(result.stdout, /Wingman is installed\./);
 });
 
-test("install.ps1 downloads the installer where the network refuses curl", windowsOnly, async (t) => {
-  const { output } = await runInstallPs1(t, (agent) => (/curl/i.test(agent) ? REFUSED : STUB));
+for (const host of everyPowerShell()) {
+test(`install.ps1 downloads the installer where the network refuses curl (${host.image})`, windowsOnly, async (t) => {
+  const { output } = await runInstallPs1(t, host, (agent) => (/curl/i.test(agent) ? REFUSED : STUB));
   assert.match(output, /STAND-IN RAN --dir .*EDITH --channel stable/);
   assert.doesNotMatch(output, /block-body/);
 });
 
-test("install.ps1 says in a few lines when the network refuses the download, and runs nothing", windowsOnly, async (t) => {
-  const refused = await runInstallPs1(t, () => REFUSED);
+test(`install.ps1 says in a few lines when the network refuses the download, and runs nothing (${host.image})`, windowsOnly, async (t) => {
+  const refused = await runInstallPs1(t, host, () => REFUSED);
   assert.notEqual(refused.status, 0);
   assert.match(refused.output, /could not download http:\/\/127\.0\.0\.1:\d+\/install\.mjs/i);
   assert.match(refused.output, /403/);
@@ -531,11 +588,12 @@ test("install.ps1 says in a few lines when the network refuses the download, and
   assert.match(refused.output, /ask IT to allow/i);
   assert.doesNotMatch(refused.output, /block-body|STAND-IN RAN/);
   // A block page sent as a normal answer (HTTP 200) is not run as the installer.
-  const page = await runInstallPs1(t, () => ({ status: 200, page: true, body: BLOCK_PAGE }));
+  const page = await runInstallPs1(t, host, () => ({ status: 200, page: true, body: BLOCK_PAGE }));
   assert.notEqual(page.status, 0);
   assert.match(page.output, /instead of the installer/i);
   assert.doesNotMatch(page.output, /block-body|SyntaxError|STAND-IN RAN/);
 });
+}
 
 // --- The live demo ----------------------------------------------------------
 

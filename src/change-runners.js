@@ -44,7 +44,7 @@ export const isRemoteRecord = (record) => Boolean(record?.host) && record.host !
 // and on a remote host too, not run_shell's 300 s.
 const runTimeout = (ms) => ms ?? DEFAULT_PROGRAM_TIMEOUT_MS;
 
-// Runs a generated program in its own powershell.exe. A program too long for
+// Runs a generated program in its own PowerShell process. A program too long for
 // -EncodedCommand (Windows limits a command line to 32,766 characters; a
 // service restore is about 12,000 characters before encoding) is written to a
 // private temp file, and the command line only loads and runs it.
@@ -98,15 +98,26 @@ function sessionOutput(run) {
 }
 
 // The command that runs a change script from the chat's elevated session: a
-// child powershell.exe -File, which inherits the session's elevation. The
-// script's preferences ($WhatIfPreference, $ConfirmPreference, ...) are then
-// that process's global ones. Module functions, which is what the CDXML
-// cmdlets are (Set-NetFirewallRule, Register-ScheduledTask, ...), read
-// preferences from the global scope and never from a calling script's scope,
-// so a script run as `& file.ps1` inside the session would really apply them
-// during a preview.
-function elevatedScriptCommand(scriptPath) {
-  return `& (Join-Path $PSHOME 'powershell.exe') -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${psQuote(scriptPath)}`;
+// child PowerShell -File of the session's own edition (pwsh.exe or
+// powershell.exe from $PSHOME, so a PowerShell 7 session never starts
+// Windows PowerShell), which inherits the session's elevation. The script's
+// preferences ($WhatIfPreference, $ConfirmPreference, ...) are then that
+// process's global ones. Module functions, which is what the CDXML cmdlets
+// are (Set-NetFirewallRule, Register-ScheduledTask, ...), read preferences
+// from the global scope and never from a calling script's scope, so a script
+// run as `& file.ps1` inside the session would really apply them during a
+// preview. A child that is missing or did not start is an error (exit 1),
+// never exit 0. Its own scope keeps $edithExe out of the session.
+export function elevatedScriptCommand(scriptPath) {
+  return [
+    "& {",
+    "  $edithExe = Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })",
+    "  if (-not (Test-Path -LiteralPath $edithExe -PathType Leaf)) { throw ('PowerShell was not found at ' + $edithExe + '; the change script did not run.') }",
+    "  $global:LASTEXITCODE = $null",
+    `  & $edithExe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${psQuote(scriptPath)}`,
+    "  if ($null -eq $global:LASTEXITCODE) { throw ('PowerShell (' + $edithExe + ') did not start; the change script did not run.') }",
+    "}",
+  ].join("\n");
 }
 
 // Programs and scripts in the chat's elevated session (one UAC prompt per
@@ -272,7 +283,7 @@ function decodeCliXml(textValue) {
   return lines.join("");
 }
 
-// Runs a change script in its own powershell.exe, streaming all output to
+// Runs a change script in its own PowerShell process, streaming all output to
 // logPath. Resolves { exit_code, output_head, output_tail, bytes } or an
 // error with timed_out / cancelled / not_executed.
 async function runScriptProcess({ script, scriptPath, logPath, timeoutMs = DEFAULT_SCRIPT_TIMEOUT_MS, signal }) {

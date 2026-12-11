@@ -26,7 +26,8 @@ process.chdir(workspace);
 
 const { CONFIG_DIR, MAX_TOOL_RESULT_CHARS } = await import("../src/constants.js");
 const { PowerShellSession, createMarkerReader, buildSessionScript, launchLocalHost, SESSION_HOST_SCRIPT } = await import("../src/ps-session.js");
-const { windowsPowerShell } = await import("../src/windows-system.js");
+const { powerShellPath } = await import("../src/windows-system.js");
+const { POWERSHELL_HOST } = await import("../src/constants.js");
 const { createOutputSpool, OUTPUT_DIR } = await import("../src/output-files.js");
 const { boundToolResult } = await import("../src/tool-results.js");
 const features = await import("../src/features/index.js");
@@ -101,7 +102,7 @@ test("embedded text reaches PowerShell unchanged, as letters, digits and + / = o
   assert.match(expression, /FromBase64String\('[A-Za-z0-9+/=]*'\)/);
   assert.doesNotMatch(expression, /calc/);
   const script = `[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; [Console]::Out.Write(${expression})`;
-  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8" });
+  const result = spawnSync(powerShellPath(), ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8" });
   assert.equal(result.stdout, text, result.stderr);
 });
 
@@ -184,7 +185,8 @@ test("state persists: variables, functions, location and imported modules", { sk
   assert.equal(status.running, true);
   assert.equal(status.cwd, sub);
   assert.ok(status.modules.includes("EdithFixture"), JSON.stringify(status));
-  assert.match(status.ps_version, /^5\.1\./);
+  // The resolver's edition: PowerShell 7 when installed, else 5.1.
+  assert.match(status.ps_version, POWERSHELL_HOST.edition === "core" ? /^7\./ : /^5\.1\./);
 });
 
 test("the session host starts without Wingman's API key in its environment", { skip: !windows }, async () => {
@@ -468,5 +470,28 @@ test("the session host and its child kills start programs by full path", async (
     throw new Error("not started in this test");
   };
   await assert.rejects(launchLocalHost({ config: {}, cwd: workspace, spawn: fakeSpawn }), /not started/);
-  assert.deepEqual(calls, [{ executable: windowsPowerShell(), cwd: workspace }]);
+  assert.deepEqual(calls, [{ executable: powerShellPath(), cwd: workspace }]);
+  assert.match(calls[0].executable, /^[A-Z]:\\.+\\(pwsh|powershell)\.exe$/i);
+});
+
+// The host script and the per-command wrapper run in Windows PowerShell 5.1
+// and PowerShell 7 alike (checked by text here; Windows CI runs them).
+test("the session runs under either PowerShell edition", async () => {
+  // The console host's private fields: 'name' in 5.1, '_name' in 7.
+  assert.match(SESSION_HOST_SCRIPT, /GetField\(\$Name, \$edithFlags\)/);
+  assert.match(SESSION_HOST_SCRIPT, /GetField\('_' \+ \$Name, \$edithFlags\)/);
+  assert.match(SESSION_HOST_SCRIPT, /Get-EdithHostField \$type 'setShouldExitCalled'/);
+  assert.match(SESSION_HOST_SCRIPT, /Get-EdithHostField \$type 'exitCodeFromRunspace'/);
+  // Plain text, and a native exit code never becomes a PowerShell error.
+  assert.match(SESSION_HOST_SCRIPT, /try \{ if \(\$PSStyle\) \{ \$PSStyle\.OutputRendering = 'PlainText' \} \} catch \{ \}/);
+  assert.match(SESSION_HOST_SCRIPT, /\$PSNativeCommandUseErrorActionPreference = \$false/);
+  const wrapper = buildSessionScript("x", null);
+  assert.ok(wrapper.indexOf("$PSNativeCommandUseErrorActionPreference = $false") < wrapper.indexOf("$ErrorActionPreference = 'Stop'"));
+  assert.match(wrapper, /\$PSStyle\.OutputRendering = 'PlainText'/);
+  // PowerShell 7 sends no telemetry and checks for no update.
+  let env = null;
+  const fakeSpawn = (executable, args, options) => { env = options.env; throw new Error("not started in this test"); };
+  await assert.rejects(launchLocalHost({ config: {}, cwd: workspace, spawn: fakeSpawn }), /not started/);
+  assert.equal(env.POWERSHELL_TELEMETRY_OPTOUT, "1");
+  assert.equal(env.POWERSHELL_UPDATECHECK, "Off");
 });

@@ -4,6 +4,8 @@ The desktop app is Wingman's main interface: `npm start desktop` from a checkout
 
 ## The window
 
+Everything you open is a tab in the strip along the top: chats, Wingman's browser, documents (artifacts), and the sections below. Picking a chat or a section in the left rail opens its tab, or brings it to the front if it is open already. The browser and documents can also sit beside the chat or section in front when the window is wide enough (the sidebar makes room if it has to): their split button moves them between the front and the side, and a line under a tab marks the one shown beside. Closing a chat's tab (its ×, a middle click or Ctrl+W) only hides it: the chat keeps working and stays in the sidebar; Close chat there ends it. Closing the browser's tab keeps its pages open. A tab shows when its chat is working or waits on you. The open tabs are kept across launches.
+
 The left rail holds New chat and the sections, with live counts:
 
 - **Chat**: your conversations.
@@ -57,9 +59,11 @@ The top bar shows the tokens used in the conversation; each finished reply's sum
 
 ## Wingman's browser
 
-Browser (the globe in the chat header and in the sidebar's icon row) opens Wingman's own browser as a panel beside the chat, or in its place when the window is narrow. It has tabs, an address bar (a web address, or words to search for), back, forward and reload.
+Browser (the globe in the chat header and in the sidebar's icon row) opens Wingman's own browser in its tab, beside the chat, or in front when the window is narrow. It has its own page tabs, an address bar (a web address, or words to search for; your bookmarks are suggested as you type), back, forward and reload.
 
-Sign in to a site there once and Wingman can work on it: the browser keeps its own profile in `~/.edith/browser`, apart from your other browsers. Wingman works in the same tabs with the `browser` tool and you can watch it, and click and type yourself at any time; a tab Wingman is working in is marked. Wingman opening a page opens the panel until you close it; the tabs stay open either way and Wingman keeps working in them out of sight. A page's own alert, confirm or prompt appears in the panel, for you or Wingman to answer. Downloads go to your Downloads folder. Browser options has "Clear browsing data", which signs you out of every site.
+Keys in the browser: Ctrl+T opens a new tab, Ctrl+W closes the tab, Ctrl+Shift+T opens the tab closed last again (the last 10 are remembered while Wingman runs), Ctrl+PageDown and Ctrl+PageUp go to the next and previous tab, Ctrl+L goes to the address bar, Ctrl+R or F5 reloads, Alt+Left and Alt+Right go back and forward, and Ctrl+F finds text in the page (Enter and Shift+Enter go to the next and previous match, Esc closes it; the magnifier in the panel does the same). On macOS, Cmd works as Ctrl. A middle click on a tab closes it. Right-click in a page for its menu: open a link in a new tab or copy its address, copy or open an image, cut, copy and paste in a field (with spelling suggestions), search the web for the selected text, or back, forward, reload and copy the page's address. When a page cannot be opened (no connection, a site that does not exist or refuses, a certificate problem) the panel says why, keeps the address, and "Try again" loads it again.
+
+Sign in to a site there once and Wingman can work on it: the browser keeps its own profile in `~/.edith/browser`, apart from your other browsers. Wingman works in the same tabs with the `browser` tool and you can watch it, and click and type yourself at any time; a tab Wingman is working in is marked. Wingman opening a page opens the browser until you close its tab; the page tabs stay open either way and Wingman keeps working in them out of sight. A page's own alert, confirm or prompt appears in the panel, for you or Wingman to answer. Downloads go to your Downloads folder. Browser options has "Clear browsing data", which signs you out of every site.
 
 The star beside the address bar bookmarks the page you are on (press it again to remove the bookmark), and Bookmarks next to it lists the saved pages; with no tab open the list is on the panel itself. Opening one uses the tab you are on while it is blank, otherwise a new tab. Wingman saves pages to the same list when you ask it to keep a site for later, and can open them again; those are marked "Wingman". Each bookmark shows the site it leads to under its title. Bookmarks are kept in `~/.edith/bookmarks.json`, apart from the sign-ins, so clearing browsing data keeps them.
 
@@ -69,11 +73,11 @@ The browser exists only in the desktop app. Scheduled tasks and bots the open de
 
 ## Artifacts
 
-Artifacts are documents Wingman makes for you as real files and shows beside the chat: an HTML page, a PDF, a PowerPoint presentation, or an Excel workbook. Ask for a report, a one-pager or a slide deck; the reply that made one shows a card for it, and the document opens in the Artifacts panel (the document icon in the chat header, which appears once a chat has artifacts and counts them). A workbook Wingman saves with `write_document` opens there too.
+Artifacts are documents Wingman makes for you as real files and shows beside the chat: an HTML page, a PDF, a PowerPoint presentation, or an Excel workbook. Ask for a report, a one-pager or a slide deck; the reply that made one shows a card for it, and the document opens in its own tab, beside the chat when there is room (the document icon in the chat header, which appears once a chat has artifacts and counts them). A workbook Wingman saves with `write_document` opens there too.
 
 A page is shown live, a PDF in the built-in PDF viewer, and a presentation or workbook as a preview drawn from the file: slides with their text, tables, charts and pictures, or sheets as a grid with number formats and the results stored for formulas. The preview is simplified; Open shows the file in PowerPoint, Excel, your PDF reader or your browser. The panel also reloads the file, saves a copy where you choose, shows it in its folder, and lists every artifact of the chat. Ask Wingman to change a document and the panel shows the new version.
 
-The panel's page is offline and separate from the app: it cannot load anything from the internet, reach Wingman or leave for another address. A link it follows is offered to you to open in Wingman's browser. The panel shares the place beside the chat with the browser; whichever was asked for last is in front.
+The panel's page is offline and separate from the app: it cannot load anything from the internet, reach Wingman or leave for another address. A link it follows is offered to you to open in Wingman's browser. The browser and a document take turns beside the chat: whichever was asked for last is shown there, and the other keeps its tab.
 
 Files are saved in `~/.edith/artifacts` unless you name a place or the chat works in a folder you chose, and they stay there when a chat is closed. The terminal and scheduled runs create the same files and say where they are. A resumed conversation lists its artifacts again in the panel, without their cards. What the tools take is in [Tools](tools.md#artifacts).
 
@@ -93,17 +97,18 @@ Wingman's browser stays with the process that is finishing: tabs only you used c
 
 ## Keyboard shortcuts
 
-Use Cmd instead of Ctrl on a Mac, except for Ctrl+Tab. Each works anywhere in the window, also while a page in the browser panel has the keyboard; none approves or denies a request. Help lists them too.
+Use Cmd instead of Ctrl on a Mac, except for Ctrl+Tab. Each works anywhere in the window, also while a page in the browser has the keyboard; none approves or denies a request. Help lists them too.
 
 | Keys | Action |
 | --- | --- |
 | Ctrl+N | New chat |
-| Ctrl+Tab | Next chat in the sidebar (Ctrl+Shift+Tab: previous) |
-| Ctrl+1 … Ctrl+9 | The first … ninth chat in the sidebar |
+| Ctrl+Tab | Next tab (Ctrl+Shift+Tab: previous) |
+| Ctrl+1 … Ctrl+9 | The first … ninth tab |
+| Ctrl+W | Close the tab (a chat keeps going in the sidebar) |
 | Ctrl+J | Go to the message box |
 | Ctrl+. | Stop the shown chat's task |
 | Ctrl+B | Show or hide the sidebar |
-| Ctrl+Shift+B | Open or close the browser panel |
+| Ctrl+Shift+B | Open or close the browser |
 | Ctrl+K | Search saved conversations (History) |
 | Ctrl+, | Settings |
 | Ctrl+/ | The list of shortcuts (Help) |

@@ -9,10 +9,10 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
-import { probeWindowsLaunch, relaunchCommand, resolveElectronExecutable, createGracefulStop } from '../src/desktop/launch.js';
+import { probeWindowsLaunch, relaunchCommand, resolveElectronExecutable, createGracefulStop, unpackElectronArchive } from '../src/desktop/launch.js';
 import { isEntryPoint } from '../src/entry-point.js';
 import { extractZip } from '../src/update/updater.js';
-import { windowsPowerShell, windowsSystemTool } from '../src/windows-system.js';
+import { powerShellHost, powerShellPath, windowsPowerShell, windowsSystemTool } from '../src/windows-system.js';
 
 function folder(t, prefix = 'edith-launch-test-') {
   const directory = mkdtempSync(join(tmpdir(), prefix));
@@ -200,23 +200,41 @@ test('system programs resolve under %SystemRoot%, never by bare name', () => {
   assert.equal(windowsPowerShell({}), String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`);
 });
 
-test('the update unpack fallback and the launch probe start System32\'s PowerShell', t => {
-  const env = { SystemRoot: String.raw`D:\Windows` };
+test('the update unpack fallback and the launch probe start PowerShell 7 from Program Files, else System32\'s Windows PowerShell', t => {
+  const env = { SystemRoot: String.raw`D:\Windows`, ProgramW6432: String.raw`D:\Program Files`,
+    PSModulePath: String.raw`D:\Program Files\PowerShell\7\Modules;D:\Windows\system32\WindowsPowerShell\v1.0\Modules` };
+  const pwsh = String.raw`D:\Program Files\PowerShell\7\pwsh.exe`;
+  const desktop = String.raw`D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`;
   const started = [];
-  const run = (command) => { started.push(command); return { status: 0, stdout: '{"started":true}' }; };
+  const run = (command, args, options) => { started.push({ command, env: options?.env }); return { status: 0, stdout: '{"started":true}' }; };
+  const onlyPwsh = (path) => path === pwsh;
+  assert.equal(extractZip('release.zip', join(folder(t), 'out'), { run, env, platform: 'win32', exists: onlyPwsh }), 'Expand-Archive');
+  assert.equal(unpackElectronArchive('runtime.zip', join(folder(t), 'runtime'), { run, env, exists: onlyPwsh }), 'Expand-Archive');
+  for (const call of started.splice(0)) {
+    assert.equal(call.command, pwsh);
+    assert.equal(call.env.PSModulePath, env.PSModulePath, 'pwsh keeps its own module folders');
+  }
+  // Without PowerShell 7: Windows PowerShell 5.1, without PowerShell 7's module folders.
   assert.equal(extractZip('release.zip', join(folder(t), 'out'), { run, env, platform: 'win32', exists: () => false }), 'Expand-Archive');
-  assert.deepEqual(started.splice(0), [String.raw`D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`]);
+  assert.equal(unpackElectronArchive('runtime.zip', join(folder(t), 'runtime'), { run, env, exists: () => false }), 'Expand-Archive');
+  for (const call of started.splice(0)) {
+    assert.equal(call.command, desktop);
+    assert.equal(call.env.PSModulePath, String.raw`D:\Windows\system32\WindowsPowerShell\v1.0\Modules`);
+  }
+  assert.deepEqual(probeWindowsLaunch('electron.exe', run, powerShellHost(env, onlyPwsh)), { started: true });
+  assert.equal(started.pop().command, pwsh);
   assert.deepEqual(probeWindowsLaunch('electron.exe', run), { started: true });
-  assert.deepEqual(started, [windowsPowerShell(process.env)]);
-  assert.match(started[0], /[\\/]System32[\\/]WindowsPowerShell[\\/]v1\.0[\\/]powershell\.exe$/);
+  assert.equal(started.pop().command, powerShellPath(process.env));
+  assert.match(powerShellPath(process.env), /([\\/]PowerShell[\\/]7[\\/]pwsh\.exe|[\\/]System32[\\/]WindowsPowerShell[\\/]v1\.0[\\/]powershell\.exe)$/);
 });
 
 // With Windows' default settings a bare program name is looked for in the
 // current folder first. NoDefaultCurrentDirectoryInExePath turns that off,
 // so it is removed here to test the default.
-test('a powershell.exe planted in the folder Wingman was started in is not the one that runs', windowsOnly, t => {
+test('a powershell.exe or pwsh.exe planted in the folder Wingman was started in is not the one that runs', windowsOnly, t => {
   const planted = folder(t);
   copyFileSync(process.execPath, join(planted, 'powershell.exe'));
+  copyFileSync(process.execPath, join(planted, 'pwsh.exe'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'nodefaultcurrentdirectoryinexepath'));
   const script = `import { probeWindowsLaunch } from ${JSON.stringify(new URL('../src/desktop/launch.js', import.meta.url).href)};
     console.log(JSON.stringify(probeWindowsLaunch(process.execPath)));`;

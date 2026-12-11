@@ -11,7 +11,7 @@
 // at the bounds the renderer reports. Every other tab sits in a hidden
 // holder window: a view outside any window (or in a minimized one) stops
 // rendering and answering input, a view in a hidden window does not.
-import { app, BrowserWindow, WebContentsView, dialog, session, shell } from "electron";
+import { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, session, shell } from "electron";
 import { mkdirSync } from "node:fs";
 import { basename } from "node:path";
 import { createPageDriver, PageRefusal } from "./browser-driver.js";
@@ -25,6 +25,7 @@ import { certificateChoices, certificateSite, certificateWaitNote, checkCertific
 import { recordDiagnostic } from "../diagnostics.js";
 import { shortcutFor } from "./shortcuts.js";
 import { fillApprovalText, typedText } from "../browser/fill-form.js";
+import { pageMenuTemplate } from "../browser/page-menu.js";
 import { createBookmarkStore, bookmarkMatches, MAX_LISTED_BOOKMARKS } from "../browser/bookmarks.js";
 import { writeOutputFile } from "../output-files.js";
 import { notExecuted, outcomeUnknown } from "../tool-results.js";
@@ -32,6 +33,12 @@ import { notExecuted, outcomeUnknown } from "../tool-results.js";
 const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
 const MAX_TABS = 12;
 const MAX_DOWNLOADS = 20;
+// Closed tabs the user can open again (Ctrl+Shift+T), newest last.
+const MAX_CLOSED_TABS = 10;
+// The longest text find in page looks for.
+export const MAX_FIND_CHARS = 200;
+// A load that did not fail: the page itself stopped it, or it was a download.
+const LOAD_ABORTED = -3;
 // Certificate requests one tab may have waiting; a later one is declined.
 const MAX_CERTIFICATE_REQUESTS = 8;
 const AGENT_ACTIVE_MS = 4_000;
@@ -73,6 +80,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   bookmarks = createBookmarkStore() } = {}) {
   const tabs = new Map();
   const downloads = [];
+  // Addresses of the tabs closed lately, for reopen.
+  const closedTabs = [];
   let mainWindow = null, holder = null, browserSession = null;
   let activeTabId = null, panelBounds = null, nextTab = 1, nextDownload = 1, nextCertificateRequest = 1, disposed = false, stateTimer = null, choosingFiles = false;
   // The window closed while chats keep working: nobody can see or hear a page.
@@ -138,10 +147,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   const displayed = (tab) => tab.id === activeTabId && panelBounds !== null && mainUsable();
 
   // Puts a tab's view where it belongs: on display in the main window, or
-  // alive but out of sight in the holder.
+  // alive but out of sight in the holder. A page that failed to load leaves
+  // the panel's own message about it in view, with a way to try again.
   function place(tab) {
     if (tab.view.webContents.isDestroyed()) return;
-    const target = displayed(tab) ? mainWindow : holderWindow();
+    const target = displayed(tab) && !tab.loadError ? mainWindow : holderWindow();
     if (tab.host !== target) {
       if (tab.host && !tab.host.isDestroyed()) tab.host.contentView.removeChildView(tab.view);
       target.contentView.addChildView(tab.view);
@@ -155,7 +165,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     const contents = tab.view.webContents;
     const history = contents.navigationHistory;
     return {
-      id: tab.id, title: String(contents.getTitle() || "").slice(0, 200), url: contents.getURL(), loading: contents.isLoadingMainFrame(),
+      // A tab opened for an address is loading from the start, not a blank
+      // page waiting for one (the panel puts the keyboard in a blank tab's address bar).
+      id: tab.id, title: String(contents.getTitle() || "").slice(0, 200), url: contents.getURL(), loading: tab.opening || contents.isLoadingMainFrame(),
       canGoBack: history.canGoBack(), canGoForward: history.canGoForward(),
       // Wingman acted in this tab moments ago.
       agent: Date.now() - tab.agentAt < AGENT_ACTIVE_MS,
@@ -164,6 +176,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       bookmark: bookmarks.find(contents.getURL())?.id ?? null,
       // A page dialog (alert, confirm, prompt) waiting for an answer.
       dialog: tab.driver.pendingDialog(),
+      // The page could not be loaded: { error (Chromium's code), url }, or null.
+      failed: tab.loadError ? { ...tab.loadError } : null,
       // A site waiting for the user to choose a client certificate.
       certificate: certificateView(tab),
       // Wingman handed this tab to the user: { reason, waiting } (waiting: it
@@ -332,8 +346,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // run: the scheduled or bot run that opened it (src/browser/run-channel.js),
   // the only one that sees it; null for the user's and the chats' tabs.
   // fromPage: the view is a window a page opened, about to load its page.
-  function adopt(viewInstance, { activate = true, owner = "user", run = null, fromPage = false } = {}) {
-    const tab = { id: `t${nextTab++}`, view: viewInstance, host: null, owner, run, handoff: null, agentAt: 0, agentRunning: 0, crashed: false, queue: Promise.resolve(), lastStatus: 0,
+  function adopt(viewInstance, { activate = true, owner = "user", run = null, fromPage = false, opening = false } = {}) {
+    const tab = { id: `t${nextTab++}`, view: viewInstance, host: null, owner, run, handoff: null, agentAt: 0, agentRunning: 0, crashed: false, queue: Promise.resolve(), lastStatus: 0, opening,
       // Wingman's actions running in the tab, and when the last one ended.
       acting: 0, actedAt: 0, refusedRequests: new Set(),
       // Page loads so far: what was asked of one page is not given to the next.
@@ -380,8 +394,26 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.on("will-redirect", blockUnlessWeb);
     // A page's "leave this page?" prompt must not strand a tab: leaving goes ahead.
     contents.on("will-prevent-unload", (event) => event.preventDefault());
-    // A new page load replaces the one that was waiting for a certificate.
-    contents.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) dropCertificateRequests(tab); });
+    // A new page load replaces the one that was waiting for a certificate,
+    // and the message about one that failed.
+    contents.on("did-start-navigation", (details) => {
+      if (!details.isMainFrame || details.isSameDocument) return;
+      if (details.url !== BLANK) tab.opening = false;
+      dropCertificateRequests(tab);
+      if (tab.loadError) { tab.loadError = null; place(tab); publishSoon(); }
+    });
+    // The page could not be loaded (no such site, no connection, a bad
+    // certificate): the panel says so instead of showing an empty page.
+    contents.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
+      if (!isMainFrame || code === LOAD_ABORTED) return;
+      tab.opening = false;
+      tab.loadError = { error: String(description || `error ${code}`).slice(0, 80), url: isWebUrl(url) ? url.slice(0, 4_096) : "" };
+      place(tab);
+      publish();
+    });
+    contents.on("found-in-page", (_event, result) => foundInPage(tab, result));
+    // The user's right-click in the page they are looking at.
+    contents.on("context-menu", (_event, params) => showPageMenu(tab, params));
     contents.on("did-navigate", (_event, _url, status) => { tab.loads++; tab.lastStatus = status; tab.crashed = false; publishSoon(); });
     for (const name of ["did-navigate-in-page", "page-title-updated", "did-start-loading", "did-stop-loading"]) contents.on(name, publishSoon);
     contents.on("render-process-gone", (_event, details) => {
@@ -400,9 +432,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return tab;
   }
 
-  function createTab({ activate = true, owner = "user", run = null } = {}) {
+  // opening: the tab is for an address, loaded once it is ready.
+  function createTab({ activate = true, owner = "user", run = null, opening = false } = {}) {
     if (tabs.size >= MAX_TABS) throw new Error(`The browser has ${MAX_TABS} tabs open, the most allowed. Close one first.`);
-    const tab = adopt(new WebContentsView({ webPreferences: { session: profile(), ...TAB_PREFERENCES } }), { activate, owner, run });
+    const tab = adopt(new WebContentsView({ webPreferences: { session: profile(), ...TAB_PREFERENCES } }), { activate, owner, run, opening });
     tab.view.webContents.loadURL(BLANK).catch(() => {});
     return tab;
   }
@@ -423,6 +456,15 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       return true;
     }
     if (command && key === "w") { closeTab(tab.id); return true; }
+    // New tab, the tab closed last, find in page, the next or previous tab:
+    // the panel (in the app's own page) carries them out.
+    const browserAction = !command ? null : input.shift && key === "t" ? "reopen" : !input.shift && key === "t" ? "new-tab"
+      : !input.shift && key === "f" ? "find" : key === "pagedown" ? "next-tab" : key === "pageup" ? "previous-tab" : null;
+    if (browserAction) {
+      if (mainUsable()) mainWindow.webContents.focus();
+      send({ type: "browser-shortcut", action: browserAction });
+      return true;
+    }
     // The app's own shortcuts (src/desktop/shortcuts.js) work here too: the
     // app's page gets the keyboard and runs the action.
     const app = shortcutFor(input, { mac: process.platform === "darwin" });
@@ -496,6 +538,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   function closeTab(id) {
     const tab = requireTab(id);
+    rememberClosed(tab);
     detachView(tab);
     tab.view.webContents.close({ waitForBeforeUnload: false });
     forget(tab);
@@ -509,6 +552,44 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return true;
   }
 
+  // A tab the user can see is closed: its page can be opened again. A run's
+  // tabs were never the user's to see.
+  function rememberClosed(tab) {
+    if (disposed || tab.run || tab.view.webContents.isDestroyed()) return;
+    const url = tab.loadError?.url || tab.view.webContents.getURL();
+    if (!isWebUrl(url) || url === BLANK) return;
+    closedTabs.push(url);
+    if (closedTabs.length > MAX_CLOSED_TABS) closedTabs.shift();
+  }
+
+  // --- Find in page and the page's menu (the user's) ------------------------
+
+  // Chromium's answer to a find: how many matches, and which one is shown.
+  function foundInPage(tab, { activeMatchOrdinal = 0, matches = 0 } = {}) {
+    if (disposed) return;
+    send({ type: "browser-find", tab: tab.id, active: Number(activeMatchOrdinal) || 0, matches: Number(matches) || 0 });
+  }
+
+  // The menu for the user's right-click on a page on display. Not for a
+  // right-click Wingman sent: that one is the page's.
+  function showPageMenu(tab, params) {
+    if (disposed || agentCaused(tab) || tab.agentRunning || !displayed(tab)) return;
+    const contents = tab.view.webContents;
+    const history = contents.navigationHistory;
+    const live = (work) => () => { if (!contents.isDestroyed()) work(); };
+    const template = pageMenuTemplate(params, { canGoBack: history.canGoBack(), canGoForward: history.canGoForward() }, {
+      openInNewTab: (url) => { try { user.open(url); } catch { /* the tab limit: nothing opens */ } },
+      search: (text) => { try { user.open(text); } catch { /* the tab limit */ } },
+      copyText: (text) => clipboard.writeText(text),
+      copyImage: live(() => contents.copyImageAt(Math.round(params.x), Math.round(params.y))),
+      replaceMisspelling: (word) => { if (!contents.isDestroyed()) contents.replaceMisspelling(word); },
+      cut: live(() => contents.cut()), copy: live(() => contents.copy()), paste: live(() => contents.paste()), selectAll: live(() => contents.selectAll()),
+      back: live(() => { if (history.canGoBack()) history.goBack(); }), forward: live(() => { if (history.canGoForward()) history.goForward(); }),
+      reload: live(() => contents.reload()),
+    });
+    if (template.length) Menu.buildFromTemplate(template).popup({ window: mainWindow });
+  }
+
   // --- The user's side (the Browser panel, over IPC) ------------------------
 
   const user = {
@@ -516,7 +597,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     open(address) {
       const url = address === undefined || address === "" ? BLANK : addressToUrl(address);
       if (!url) throw new Error("Enter a web address.");
-      const tab = createTab();
+      const tab = createTab({ opening: url !== BLANK });
       if (url !== BLANK) tab.ready.then(() => { if (!tab.view.webContents.isDestroyed()) tab.view.webContents.loadURL(url).catch(() => {}); });
       return tab.id;
     },
@@ -530,7 +611,26 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     },
     back: (id) => { const history = requireTab(id).view.webContents.navigationHistory; if (history.canGoBack()) history.goBack(); return true; },
     forward: (id) => { const history = requireTab(id).view.webContents.navigationHistory; if (history.canGoForward()) history.goForward(); return true; },
-    reload: (id) => { requireTab(id).view.webContents.reload(); return true; },
+    // Reloads the page, or tries again the address that failed to load.
+    reload: (id) => {
+      const tab = requireTab(id);
+      if (tab.loadError?.url) tab.view.webContents.loadURL(tab.loadError.url).catch(() => {});
+      else tab.view.webContents.reload();
+      return true;
+    },
+    // Finds text in the page: a new search, or the next (or previous) match.
+    // Chromium reports the matches with a browser-find event.
+    find(id, text, { forward = true, next = false } = {}) {
+      if (typeof text !== "string" || !text || text.length > MAX_FIND_CHARS) throw new Error("Enter text to find.");
+      requireTab(id).view.webContents.findInPage(text, { forward: forward !== false, findNext: next !== true, matchCase: false });
+      return true;
+    },
+    stopFind(id) { requireTab(id).view.webContents.stopFindInPage("keepSelection"); return true; },
+    // Opens the tab closed last again. Resolves its tab id, or null when none is left.
+    reopen() {
+      const url = closedTabs.pop();
+      return url ? user.open(url) : null;
+    },
     stop: (id) => { const tab = requireTab(id); tab.view.webContents.stop(); dropCertificateRequests(tab); return true; },
     close: closeTab,
     activate,
@@ -778,7 +878,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (operation === "open") {
       const known = new Set(tabs.keys());
       // A run's tab opens out of the way: nobody asked to watch it.
-      const tab = createTab({ owner: "agent", run, activate: !run });
+      const tab = createTab({ owner: "agent", run, activate: !run, opening: true });
       markAgent(tab);
       // The user sees what Wingman opened (unless they closed the panel).
       if (!run) send({ type: "browser-show", tab: tab.id, requested: false });

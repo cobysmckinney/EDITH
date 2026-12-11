@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { USAGE, versionText } from "../src/cli-usage.js";
-import { describeDebugPack, formatDebugPack, parseDebugPackFile, readDebugPackFile, PACK_BEGIN, DEBUG_USAGE } from "../src/debug.js";
+import { describeDebugPack, formatDebugPack, parseDebugPackFile, readDebugPackFile, powerShellFacts, PACK_BEGIN, DEBUG_USAGE } from "../src/debug.js";
 import { sanitizeDiagnostic, NAME_FIELDS, NUMBER_FIELDS, ERROR_FIELDS } from "../src/diagnostics.js";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
@@ -216,6 +216,44 @@ test("the reader shows the version, the incident with its frames, settings flags
   assert.ok(describeDebugPack(incidentPack(), { events: 0 }).split("\n").includes("Events:    50 in the pack"));
   // It reads what a real pack file holds.
   assert.equal(describeDebugPack(parseDebugPackFile(formatDebugPack(incidentPack()))), text);
+});
+
+// Which PowerShell Wingman uses, and which of the two is installed. Packs
+// from before PowerShell 7 had only the version.
+test("the reader shows the PowerShell edition, its version and which PowerShells are installed", () => {
+  const line = (powershell) => describeDebugPack({ ...incidentPack(), powershell }).split("\n").find((text) => text.startsWith("PowerShell: "));
+  assert.equal(line({ supported_platform: true, edition: "core", version: "7.4.6", pwsh_installed: true, windows_powershell_installed: false }),
+    "PowerShell: 7.4.6 (PowerShell 7); pwsh.exe present, powershell.exe absent");
+  assert.equal(line({ supported_platform: true, edition: "desktop", version: "5.1.26100.1", pwsh_installed: false, windows_powershell_installed: true }),
+    "PowerShell: 5.1.26100.1 (Windows PowerShell 5.1); pwsh.exe absent, powershell.exe present");
+  assert.equal(line({ supported_platform: true, edition: "desktop", failure: "not_installed", pwsh_installed: false, windows_powershell_installed: false }),
+    "PowerShell: not installed (Windows PowerShell 5.1); pwsh.exe absent, powershell.exe absent");
+  assert.equal(line({ supported_platform: true, edition: "core", failure: "timeout", pwsh_installed: true, windows_powershell_installed: true }),
+    "PowerShell: could not be started (timeout) (PowerShell 7); pwsh.exe present, powershell.exe present");
+  assert.equal(line({ supported_platform: true, version: "5.1.26100.1" }), "PowerShell: 5.1.26100.1");
+  assert.equal(line({ supported_platform: false }), undefined);
+});
+
+test("a debug pack starts the resolver's PowerShell by full path and keeps only its version", async () => {
+  const env = { SystemRoot: "C:\\Windows", ProgramFiles: "C:\\Program Files", API_KEY: "sk-DO-NOT-PASS" };
+  const pwsh = "C:\\Program Files\\PowerShell\\7\\pwsh.exe";
+  const host = { edition: "core", path: pwsh, installed: true };
+  const calls = [];
+  const run = (reply) => async (file, args, options) => { calls.push({ file, args, options }); if (reply instanceof Error) throw reply; return { stdout: reply }; };
+  const facts = await powerShellFacts({ host, env, exists: (path) => path === pwsh, run: run("7.4.6\r\n") });
+  assert.deepEqual(facts, { supported_platform: true, edition: "core", pwsh_installed: true, windows_powershell_installed: false, version: "7.4.6" });
+  assert.equal(calls[0].file, pwsh);
+  assert.ok(calls[0].options.timeout >= 20_000, "PowerShell 7 starts slower than 5.1");
+  assert.equal(calls[0].options.env.API_KEY, undefined);
+  assert.equal(calls[0].options.env.POWERSHELL_TELEMETRY_OPTOUT, "1");
+  assert.equal((await powerShellFacts({ host, env, exists: () => true, run: run("C:\\Users\\someone said hello") })).version, "unknown");
+  assert.equal((await powerShellFacts({ host, env, exists: () => true, run: run("7.5.0-preview.3") })).version, "7.5.0-preview.3");
+  assert.equal((await powerShellFacts({ host, env, exists: () => true, run: run(Object.assign(new Error("x"), { code: "ENOENT" })) })).version, undefined);
+  calls.length = 0;
+  const missing = await powerShellFacts({ host: { edition: "desktop", path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", installed: false },
+    env, exists: () => false, run: run("5.1") });
+  assert.deepEqual(missing, { supported_platform: true, edition: "desktop", pwsh_installed: false, windows_powershell_installed: false, failure: "not_installed" });
+  assert.equal(calls.length, 0, "nothing is started when no PowerShell is installed");
 });
 
 test("the reader prints a pack from anyone as bounded plain lines and shows nothing a pack is not built from", () => {

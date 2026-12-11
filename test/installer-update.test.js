@@ -19,6 +19,7 @@ import { checkChannel, lockFingerprint, pruneVersions } from "../src/update/upda
 import { activeVersionEntry, activeVersionRoot, lockStaging, readActive, versionPath } from "../src/update/versions.js";
 import { install, reportResult, silentReporter, NOTHING_TO_DO } from "../site/public/install.mjs";
 import { installerSources, releaseFiles } from "./installer-release.js";
+import { everyPowerShell, spawnPowerShell } from "./powershells.js";
 import { installerDownloads } from "../src/update/install-release.js";
 import { findCurl } from "../src/update/curl.js";
 
@@ -356,11 +357,12 @@ test("install.sh writes the edith command with the install folder's real path", 
   assert.ok(command.includes(` ${realpathSync(join(result.directory, "edith"))}/src/main.js "$@"`), command);
 });
 
-// install.ps1 in Windows PowerShell against a local stand-in for the site,
-// whose install.mjs says what it was given and exits with the given code.
-const windowsOnly = { skip: process.platform !== "win32" && "install.ps1 runs in Windows PowerShell" };
+// install.ps1 in each PowerShell this computer has (test/powershells.js)
+// against a local stand-in for the site, whose install.mjs says what it was
+// given and exits with the given code.
+const windowsOnly = { skip: process.platform !== "win32" && "install.ps1 runs in PowerShell on Windows" };
 
-async function runInstallPs1(t, exitCode, env = {}) {
+async function runInstallPs1(t, host, exitCode, env = {}) {
   const standIn = `// EDITH installer (test stand-in)\nconsole.log("STAND-IN RAN " + process.argv.slice(2).join(" ") + " END");\nprocess.exit(${exitCode});\n`;
   const listener = http.createServer((request, response) => { response.writeHead(200, { "Content-Type": "text/javascript" }); response.end(standIn); });
   await new Promise((done) => listener.listen(0, "127.0.0.1", done));
@@ -374,8 +376,7 @@ async function runInstallPs1(t, exitCode, env = {}) {
   writeFileSync(join(directory, "install.ps1"), local);
   const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "EDITH_CHANNEL"));
   // Not spawnSync: the stand-in site above answers from this process.
-  const { spawn } = await import("node:child_process");
-  const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
+  const child = spawnPowerShell(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
     { env: { ...environment, EDITH_INSTALL_DIR: join(directory, "EDITH"), EDITH_ELECTRON_PATH: process.execPath, ...env }, windowsHide: true });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { output += text; });
@@ -383,16 +384,18 @@ async function runInstallPs1(t, exitCode, env = {}) {
   return output.replace(/\s+/g, " ");
 }
 
-test("install.ps1 run again updates: it asks for a channel only when one was given, and says what happened", windowsOnly, async (t) => {
-  const failed = await runInstallPs1(t, 1);
+for (const host of everyPowerShell()) {
+test(`install.ps1 run again updates: it asks for a channel only when one was given, and says what happened (${host.image})`, windowsOnly, async (t) => {
+  const failed = await runInstallPs1(t, host, 1);
   assert.match(failed, /Updating Wingman/);
   assert.match(failed, /STAND-IN RAN --dir \S+EDITH END/, "no --channel: the copy keeps the one it follows");
   assert.match(failed, /Nothing was changed\./);
   assert.doesNotMatch(failed, /Nothing was installed/);
   // Updated, then the installed copy's own setup is looked for (this stand-in has none).
-  const updated = await runInstallPs1(t, 0, { EDITH_CHANNEL: "beta" });
+  const updated = await runInstallPs1(t, host, 0, { EDITH_CHANNEL: "beta" });
   assert.match(updated, /STAND-IN RAN --dir \S+EDITH --channel beta END/);
   assert.match(updated, /Wingman is updated, but its setup did not finish/);
-  const current = await runInstallPs1(t, 3);
+  const current = await runInstallPs1(t, host, 3);
   assert.match(current, /Wingman is installed, but its setup did not finish/);
 });
+}
