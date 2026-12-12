@@ -17,7 +17,8 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { renameWithRetry } from "../store-file.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
 import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
-import { currentRelease, isExpired, isNewer, parseChannelManifest, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
+import { currentRelease, isExpired, isNewer, parseChannelManifest, sameCommit, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
+import { outranksAcrossChannels, preferredRelease } from "./version-scheme.js";
 import { CHANNELS, channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 
 // The release tree on the Wingman website (channels/, source/, objects/, modules/,
@@ -226,8 +227,10 @@ export async function channelManifest(channel, { baseUrl = updateBaseUrl(), down
 
 const releasedAt = (manifest) => Date.parse(manifest?.releasedAt ?? "") || 0;
 
-// The release a channel should run: stable's newest, or for beta whichever
-// of beta and stable is newer (a promoted release reaches beta users too).
+// The release a channel should run: stable's newest, or for beta the
+// preferred of beta's and stable's (preferredRelease: the higher calendar
+// version, else the later published; a promoted release reaches beta users
+// too).
 // Beta reads two manifests, so one that is missing or has expired leaves the
 // other: a channel nothing was published to for a while does not stop the
 // other channel's releases. An expired manifest is never the answer itself.
@@ -250,7 +253,16 @@ export async function latestForChannel(channel, options = {}) {
   const stable = await usable("stable");
   const beta = await usable("beta");
   if (!stable && !beta) throw expired.beta ?? expired.stable ?? unpublished();
-  return beta && releasedAt(beta) > releasedAt(stable) ? beta : stable;
+  return preferredRelease(stable, beta);
+}
+
+// Whether a copy running installed should take latest: a later published
+// release of another commit (isNewer, as every copy decides inside a
+// channel, so a rollback reaches it), or another channel's release that
+// outranks it by version (a beta copy that ran a stable fix goes back to
+// beta's higher version).
+export function isUpdate(latest, installed) {
+  return isNewer(latest, installed) || (!sameCommit(latest.commit, installed.commit) && outranksAcrossChannels(latest, installed));
 }
 
 // The folder a channel runs from: its complete release, else the install
@@ -265,7 +277,7 @@ export function channelRoot(root, channel, active = readActive(root)) {
 export async function checkChannel(root, channel, options = {}) {
   const latest = await latestForChannel(channel, options);
   const installed = currentRelease(channelRoot(root, channel));
-  return { latest, installed, available: isNewer(latest, installed) };
+  return { latest, installed, available: isUpdate(latest, installed) };
 }
 
 // --- Staging ----------------------------------------------------------------
@@ -534,17 +546,18 @@ export function completeVersions(root) {
   return names.filter(validCommit).map((name) => versionPath(root, name)).filter(isCompleteVersion);
 }
 
-// Beta runs the newer of the two channels' releases, but the launcher (an
-// install keeps the one it was installed with) starts beta's own release
-// whenever active.json names one. So a beta release that stable has overtaken
-// stops being beta's: beta then runs stable's, and the old one is pruned.
-// Without both release dates nothing changes.
+// Beta runs the preferred of the two channels' releases (preferredRelease),
+// but the launcher (an install keeps the one it was installed with) starts
+// beta's own release whenever active.json names one. So a beta release that
+// stable has overtaken stops being beta's: beta then runs stable's, and the
+// old one is pruned. Without both release dates nothing changes.
 function withoutOvertakenBeta(root, active) {
   if (!active.beta || active.beta === active.stable) return active;
   const betaFolder = versionPath(root, active.beta);
-  const betaTime = isCompleteVersion(betaFolder) ? releasedAt(currentRelease(betaFolder)) : 0;
-  const stableTime = releasedAt(currentRelease(channelRoot(root, "stable", active)));
-  return betaTime && stableTime > betaTime ? { ...active, beta: null } : active;
+  const beta = isCompleteVersion(betaFolder) ? currentRelease(betaFolder) : null;
+  const stable = currentRelease(channelRoot(root, "stable", active));
+  if (!releasedAt(beta) || !releasedAt(stable)) return active;
+  return preferredRelease(beta, stable) === stable ? { ...active, beta: null } : active;
 }
 
 // previous for each channel whose release changes from `before` to `after`:
