@@ -1060,6 +1060,8 @@ const SEGMENT_RULES = [
     test: (a) => a.includes("key=clear") && "shows saved Wi-Fi passwords" },
   { category: "credentials", commands: ["security"], label: "Accesses saved credentials or secrets",
     test: (a) => a.some((arg) => /^(find-generic-password|find-internet-password|dump-keychain)$/.test(arg)) && "reads the macOS keychain" },
+  { category: "credentials", commands: ["secret-tool"], label: "Accesses saved credentials or secrets",
+    test: (a) => a.some((arg) => /^(lookup|search)$/.test(arg)) && "reads the desktop keyring" },
 
   // Accounts
   { category: "accounts", commands: ["net", "net1"], label: "Changes user accounts",

@@ -79,14 +79,14 @@ export function createGraphFeature({ connection = sharedGraphConnection() } = {}
   const { session } = connection;
 
   function statusView() {
-    const { signedIn, account, problem, persistent } = session.status();
+    const { signedIn, account, problem, persistent, storage } = session.status();
     if (!account) {
       return { signed_in: false, ...(problem ? { problem } : {}), clouds: CLOUD_NAMES, note: "Call graph_sign_in to connect the user's Microsoft 365 account." };
     }
     return {
       signed_in: signedIn, account: account.username, name: account.name, cloud: account.cloud, tenant: account.tenant,
       permissions: account.permissions, signed_in_at: account.signed_in_at,
-      storage: persistent ? "saved encrypted for this Windows account (DPAPI); kept across restarts" : "kept in memory until Wingman closes (no encrypted store on this platform yet)",
+      storage: storage || (persistent ? "saved encrypted for this Windows account (DPAPI); kept across restarts" : "kept in memory until Wingman closes (no encrypted store on this platform yet)"),
       ...(problem ? { problem, sign_in_required: true } : {}),
     };
   }

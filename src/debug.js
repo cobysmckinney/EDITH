@@ -14,6 +14,7 @@ import { powerShell7, windowsPowerShell } from "./windows-system.js";
 import { shellEnvironment } from "./shell-environment.js";
 import { isEntryPoint } from "./entry-point.js";
 import { SETTINGS } from "./settings-registry.js";
+import { storedKeyNames } from "./key-store.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -37,7 +38,9 @@ const NUMERIC_KEYS = SAFE_SETTINGS.filter((entry) => entry.type === "integer" ||
 const DECIMAL_KEYS = SAFE_SETTINGS.filter((entry) => entry.type === "number").map((entry) => entry.key);
 const ENUM_KEYS = Object.fromEntries(SAFE_SETTINGS.filter((entry) => entry.type === "enum").map((entry) => [entry.key, entry.values]));
 
-export function safeConfig(text, env = {}) {
+// stored: the names of the keys held in the protected store (src/key-store.js
+// storedKeyNames), which say a key is saved without reading it.
+export function safeConfig(text, env = {}, stored = []) {
   const config = Object.fromEntries(String(text).split(/\r?\n/).flatMap((line) => {
     const match = /^\s*([A-Z_]+)\s*=(.*)$/.exec(line);
     return match ? [[match[1], match[2].trim()]] : [];
@@ -48,8 +51,8 @@ export function safeConfig(text, env = {}) {
     endpoint = { protocol: url.protocol, loopback: ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname),
       openai: url.hostname === "api.openai.com" };
   } catch { endpoint = { valid: false }; }
-  const result = { endpoint, api_key_present: Boolean(env.API_KEY || config.API_KEY), model_configured: Boolean(env.MODEL || config.MODEL),
-    search_api_key_present: Boolean(config.SEARCH_API_KEY) };
+  const result = { endpoint, api_key_present: Boolean(env.API_KEY || config.API_KEY || stored.includes("config:API_KEY")), model_configured: Boolean(env.MODEL || config.MODEL),
+    search_api_key_present: Boolean(config.SEARCH_API_KEY || stored.includes("config:SEARCH_API_KEY")) };
   for (const key of NUMERIC_KEYS) {
     if (/^\d{1,8}$/.test(config[key] ?? "")) result[key] = Number(config[key]);
   }
@@ -163,6 +166,10 @@ function agentState() {
   try { return stateProvider() ?? null; } catch { return { unavailable: true }; }
 }
 
+function storedKeys(configDir) {
+  try { return storedKeyNames(join(configDir, "keys")); } catch { return []; }
+}
+
 // Synchronous so it also works while the process is crashing.
 export function buildDebugPack({ incident = null } = {}) {
   const configDir = CONFIG_DIR;
@@ -187,7 +194,7 @@ export function buildDebugPack({ incident = null } = {}) {
     // watchdog measured (src/watchdog.js).
     event_log: eventLogHealth(),
     stalls: stallSummary(),
-    config_readable: configReadable, settings: safeConfig(configText, process.env),
+    config_readable: configReadable, settings: safeConfig(configText, process.env, storedKeys(configDir)),
     interface: process.versions.electron ? "desktop" : "terminal",
     edith_dir: edithDirectorySummary(configDir),
     agent: agentState(),
