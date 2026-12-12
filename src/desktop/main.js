@@ -46,7 +46,7 @@ import { createConnectionsController } from './connections.js';
 import { createProvidersController, settingsGuards } from './providers-controller.js';
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
-import { createBrowserManager, MAX_FIND_CHARS } from './browser-view.js';
+import { createBrowserManager, MAX_FIND_CHARS, MAX_HAND_BACK_NOTE_CHARS } from './browser-view.js';
 import { hardenRendererProcesses } from './page-hardening.js';
 import { isTabId } from '../browser/operations.js';
 import { checkCertificateAnswer } from '../browser/client-certificates.js';
@@ -745,6 +745,12 @@ function installBrowserHandlers() {
   handle('browser:handoff', (id, done) => {
     if (typeof done !== 'boolean') throw new Error('Invalid hand-off answer.');
     return browser.user.handoff(tab(id), done);
+  });
+  // Take over and hand back (#848): the note is plain text for Wingman.
+  handle('browser:take-over', id => browser.user.takeOver(tab(id)));
+  handle('browser:hand-back', (id, note = '') => {
+    if (typeof note !== 'string' || note.length > MAX_HAND_BACK_NOTE_CHARS) throw new Error('Invalid note.');
+    return browser.user.handBack(tab(id), note);
   });
   handle('browser:clear-data', () => browser.user.clearData());
   const download = id => {
