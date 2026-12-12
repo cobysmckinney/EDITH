@@ -1056,13 +1056,24 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-open:not(.browser-solo) .chat-header { padding-left: 18px; gap: 6px; }
 .browser-open:not(.browser-solo) .model-trigger { max-width: 150px; }
 .nav-icon[aria-pressed=true], #browser-toggle[aria-pressed=true] { background: var(--raised); color: var(--ink); }
-.browser-head { flex: none; display: flex; align-items: flex-end; gap: 6px; min-height: 44px; padding: 8px 8px 0 10px; }
+/* The tab strip (direction C, #848): Wingman's tabs with its count, then the
+   user's after a line. Close shows on the shown tab and on hover. */
+.browser-head { flex: none; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 8px 0 10px; }
 .browser-tabs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; overflow: hidden; }
-.browser-tab { flex: 0 1 190px; min-width: 56px; display: flex; align-items: center; height: 34px; border-radius: var(--radius) var(--radius) 0 0; color: var(--faint); }
-.browser-tab.selected { background: var(--ground); color: var(--ink); }
-.browser-tab:hover:not(.selected) { background: var(--hover); color: var(--muted); }
-.browser-tab-open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 2px 0 10px; font-size: 12px; text-align: left; }
-.browser-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-tab { flex: 0 1 170px; min-width: 56px; display: flex; align-items: center; height: 30px; border-radius: var(--radius); color: var(--muted); }
+.browser-tab.selected { background: var(--raised); color: var(--ink); }
+.browser-tab:hover:not(.selected) { background: var(--hover); color: var(--ink); }
+.browser-tab:not(.selected):not(:hover):not(:focus-within) .browser-tab-close { visibility: hidden; }
+.browser-tab-open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 2px 0 8px; font-size: 12px; text-align: left; }
+.browser-tab-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-tab-open .browser-agent-dot { flex-basis: 7px; width: 7px; height: 7px; }
+/* A site's letter, in place of a favicon. */
+.browser-site-letter { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; background: var(--raised); color: var(--muted); font: 700 10px/1 var(--sans); }
+.browser-tab.selected .browser-site-letter { background: var(--line); color: var(--ink); }
+.browser-tab.unloaded .browser-site-letter { opacity: .55; }
+.browser-tab-group { flex: none; display: inline-flex; align-items: center; gap: 4px; margin: 0 4px 0 2px; color: var(--faint); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.browser-tab-sep { flex: none; width: 1px; height: 18px; margin: 0 4px; background: var(--line-strong); }
+@media (max-width: 760px) { .browser-tab-sep + .browser-tab-group { display: none; } }
 /* A tab whose page was unloaded to save memory: its title in italics. */
 .browser-tab.unloaded .browser-tab-title { font-style: italic; }
 /* "+n": the tabs the strip has no room for, in a native list. */
@@ -1106,8 +1117,10 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 /* The line under the page: the link under the pointer (the user's or
    Wingman's), what Wingman is doing, loading, downloads, zoom. Always there
    while a tab is shown, so the page never jumps. */
-.browser-status { flex: none; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px 0 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.browser-status { flex: none; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 12px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
 .browser-status.working, .browser-status.agent-link { color: var(--working); }
+.browser-status .browser-agent-dot { flex-basis: 7px; width: 7px; height: 7px; }
+.browser-status-clock { font-variant-numeric: tabular-nums; }
 .browser-status-lead { flex: none; color: var(--faint); }
 .browser-status-lead.agent { color: var(--working); font-weight: 600; }
 .browser-status-host { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600; }
