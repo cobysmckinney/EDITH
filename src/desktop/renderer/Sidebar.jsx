@@ -1,11 +1,11 @@
-import React, { memo, useEffect, useRef, useState } from 'react';
+import React, { createContext, memo, useContext, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { LogoMark } from './Logo.jsx';
 import { chatStatusView, chatTitle, relativeTime, canSettle, sidebarSections } from './chat-store.js';
-import { botSidebarView, botChatOf, botChatsWaiting, chatsWithoutBots } from './bots-view.js';
+import { botSidebarView, botChatOf, botChatsWaiting, chatsWithoutBots, taskSidebarView } from './bots-view.js';
 import { whenLabel, useStoredFlag, useDismiss, useFocusAfterRender, RenameField } from './ui.jsx';
-import { BOT_PLACES, navLayout } from './nav-view.js';
+import { BOT_LINKS, navLayout } from './nav-view.js';
 import { shortcutKeys, withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
 
@@ -21,9 +21,21 @@ export function ShowSidebarButton({ waiting = 0, onClick, className = 'icon-butt
   </button>;
 }
 
+// The hidden sidebar, for the button that brings it back wherever the
+// window's top left is (the chat's header, a place, the panel with the whole
+// place): { collapsed, waiting, onShow }, from App.
+export const SidebarOpenerContext = createContext(null);
+
+// The "Show sidebar" button, while the sidebar is hidden; nothing otherwise.
+export function SidebarOpener() {
+  const opener = useContext(SidebarOpenerContext);
+  if (!opener?.collapsed) return null;
+  return <ShowSidebarButton className="icon-button show-sidebar" waiting={opener.waiting} onClick={opener.onShow}><Icon name="panel" size={17} /></ShowSidebarButton>;
+}
+
 function StatusIcon({ view }) {
   if (view.status === 'working') return <span className="chat-icon chat-icon-working" aria-hidden="true"><span className="spinner" /></span>;
-  const glyph = { awaiting_approval: '!', done: '✓', error: '✗', settled: '✓' }[view.status];
+  const glyph = { awaiting_approval: '!', done: '✓', error: '✗' }[view.status];
   return <span className={`chat-icon chat-icon-${view.tone}`} aria-hidden="true">{glyph ?? ''}</span>;
 }
 
@@ -37,21 +49,25 @@ function useMinuteClock() {
   return now;
 }
 
-const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRename, onClose, onSettle }) {
+// A chat's row: its state, title and age. Its menu (right-click) has Done,
+// Pin or Unpin and Rename; Delete is in the chat's own "⋯" menu and in
+// History, where it asks first (board M2).
+const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRename, onSettle, onPin }) {
   const [renaming, setRenaming] = useState(false);
   const [menu, setMenu] = useState(false);
-  const view = summary.settled && summary.status === 'idle' ? { status: 'settled', tone: 'settled', label: '' } : chatStatusView(summary);
+  const view = chatStatusView(summary);
   const title = chatTitle(summary);
-  const time = relativeTime(summary.settled ? summary.settledAt : summary.lastActivity, now);
-  const sub = view.detail || view.label || (summary.settled ? `Settled${time ? ` · ${time}` : ''}` : time) || 'Idle';
-  const settleLabel = summary.settled ? 'Reopen' : 'Settle';
+  const pinned = summary.kept === true;
+  const time = relativeTime(summary.lastActivity, now);
+  const sub = view.detail || view.label || (pinned ? `Pinned${time ? ` · ${time}` : ''}` : time) || 'Idle';
   // One menu at a time: any press outside it closes it (a right-click on
   // another chat too), and so does Escape wherever focus is.
   const menuRef = useRef(null);
   const openRef = useRef(null);
   const focusOpen = useFocusAfterRender(openRef);
   useDismiss(menu, menuRef, () => setMenu(false), { escape: true, returnTo: openRef });
-  return <li className={`chat-item status-${view.status}${summary.settled ? ' settled' : ''}${selected ? ' selected' : ''}`} data-chat-id={summary.id}
+  const act = action => () => { setMenu(false); action(); };
+  return <li className={`chat-item status-${view.status}${pinned ? ' pinned' : ''}${selected ? ' selected' : ''}`} data-chat-id={summary.id}
     onContextMenu={event => { event.preventDefault(); setMenu(true); }}>
     {renaming
       ? <RenameField className="chat-rename" label="Chat name" title={title} onDone={(value, byKey) => { setRenaming(false); if (byKey) focusOpen(); if (value) onRename(summary.id, value); }} />
@@ -59,21 +75,17 @@ const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRe
         title={view.label ? `${title} — ${view.label}` : title}>
         <StatusIcon view={view} />
         <span className="chat-text">
-          <span className="chat-title">{title}</span>
+          <span className="chat-title">{title}{pinned && <span className="chat-pin" aria-hidden="true"><Icon name="pin" size={12} /></span>}</span>
           <span className="chat-sub">{sub}{view.label && time ? <span className="chat-time"> · {time}</span> : null}</span>
         </span>
       </button>}
     {!renaming && <span className="chat-actions">
-      {(summary.settled || canSettle(summary)) && <button type="button" className="icon-button" aria-label={`${settleLabel} ${title}`}
-        title={summary.settled ? 'Reopen: move back to Chats' : 'Settle: work is complete'} onClick={() => onSettle(summary.id, !summary.settled)}>
-        <Icon name={summary.settled ? 'back' : 'check'} size={13} /></button>}
       <button type="button" className="icon-button" aria-label={`Rename ${title}`} title="Rename" onClick={() => setRenaming(true)}><Icon name="pencil" size={13} /></button>
-      <button type="button" className="icon-button chat-close" aria-label={`Close ${title}`} title="Close chat" onClick={() => onClose(summary.id)}>×</button>
     </span>}
     {menu && <div ref={menuRef} className="chat-menu" role="menu" aria-label={`${title} actions`}>
-      {(summary.settled || canSettle(summary)) && <button type="button" role="menuitem" onClick={() => { setMenu(false); onSettle(summary.id, !summary.settled); }}>{settleLabel}</button>}
-      <button type="button" role="menuitem" autoFocus onClick={() => { setMenu(false); setRenaming(true); }}>Rename</button>
-      <button type="button" role="menuitem" onClick={() => { setMenu(false); onClose(summary.id); }}>Close chat</button>
+      {canSettle(summary) && <button type="button" role="menuitem" onClick={act(() => onSettle(summary.id, true))}>Done</button>}
+      {summary.sessionId && <button type="button" role="menuitem" onClick={act(() => onPin(summary.id, !pinned))}>{pinned ? 'Unpin' : 'Pin'}</button>}
+      <button type="button" role="menuitem" autoFocus onClick={act(() => setRenaming(true))}>Rename</button>
     </div>}
   </li>;
 });
@@ -97,16 +109,17 @@ function SidebarGroup({ id, label, count, urgent, storageKey, openByDefault = tr
   </section>;
 }
 
-function ChatList({ id, items, selectedChatId, page, now, onSelect, onRename, onClose, onSettle }) {
+function ChatList({ id, items, selectedChatId, page, now, onSelect, onRename, onSettle, onPin }) {
   return <ul id={id} className="side-list">
     {items.map(summary => <ChatItem key={summary.id} summary={summary} selected={page === 'chat' && summary.id === selectedChatId} now={now}
-      onSelect={onSelect} onRename={onRename} onClose={onClose} onSettle={onSettle} />)}
+      onSelect={onSelect} onRename={onRename} onSettle={onSettle} onPin={onPin} />)}
   </ul>;
 }
 
-function BotIcon({ tone }) {
+// A bot's icon, or a clock for a scheduled task, toned by what it is doing.
+function BotIcon({ tone, icon = 'bot' }) {
   if (tone === 'working') return <span className="bot-icon bot-icon-working" aria-hidden="true"><span className="spinner" /></span>;
-  return <span className={`bot-icon bot-icon-${tone}`} aria-hidden="true"><Icon name="bot" size={14} /></span>;
+  return <span className={`bot-icon bot-icon-${tone}`} aria-hidden="true"><Icon name={icon} size={14} /></span>;
 }
 
 // A bot's row opens the chat with that bot. chat: its open chat, if any,
@@ -129,24 +142,46 @@ const BotItem = memo(function BotItem({ bot, chat, selected, onOpen, onRun, onMa
   </li>;
 });
 
-// Bots, under the chats: what each is doing, or when it runs next. Below the
-// list, labelled links to all bots and to Schedule (one list with the bots
-// once #757 lands).
-function BotsGroup({ bots, list, selectedChatId, page, onOpenBot, onRunBot, onManageBot, onNewBot, onNavigate }) {
+// A scheduled task's row (#757): a task has no chat, so the row shows it on
+// the Bots page (onManage), where its runs and reports are.
+const TaskItem = memo(function TaskItem({ job, onRun, onManage }) {
+  const view = taskSidebarView(job, whenLabel);
+  const running = job.lastStatus === 'running';
+  return <li className={`bot-item task-item bot-${view.tone}`} data-task-id={job.id}>
+    <button type="button" className="chat-open" onClick={() => onManage(job.id)} title={`${job.name} — ${view.sub}`}>
+      <BotIcon tone={view.tone} icon="clock" />
+      <span className="chat-text">
+        <span className="chat-title">{job.name}</span>
+        <span className="chat-sub">{view.sub}</span>
+      </span>
+    </button>
+    {!running && <span className="chat-actions">
+      <button type="button" className="icon-button" aria-label={`Run ${job.name} now`} title="Run now" onClick={() => onRun(job.id)}><Icon name="play" size={13} /></button>
+    </span>}
+  </li>;
+});
+
+// Bots, under the chats, and the scheduled tasks with them (board M9): what
+// each is doing, or when it runs next. Below the list, labelled links to the
+// Bots page and to its Upcoming view. tasks: the scheduled tasks, null while
+// they load.
+function BotsGroup({ bots, tasks, botsView, list, selectedChatId, page, onOpenBot, onRunBot, onManageBot, onRunTask, onNewBot, onNavigate }) {
   const actions = <button type="button" className="icon-button" aria-label="New bot" title="New bot" onClick={onNewBot}><Icon name="plus" size={14} /></button>;
   // A bot's chat that waits on the user is in no chat band: say so here.
   const waiting = botChatsWaiting(bots, list);
-  return <SidebarGroup id="bots" label="Bots" count={waiting || (bots?.length ?? 0)} urgent={waiting > 0} storageKey="edith.botsOpen" actions={actions}>
-    {bots?.length
-      ? <ul id="bots-list" className="side-list">{bots.map(bot => {
+  const jobs = Array.isArray(tasks) ? tasks : [];
+  const count = (bots?.length ?? 0) + jobs.length;
+  return <SidebarGroup id="bots" label="Bots" count={waiting || count} urgent={waiting > 0} storageKey="edith.botsOpen" actions={actions}>
+    {count > 0
+      ? <ul id="bots-list" className="side-list">{(bots ?? []).map(bot => {
         const chat = botChatOf(list, bot.id);
         return <BotItem key={bot.id} bot={bot} chat={chat} selected={page === 'chat' && Boolean(chat) && chat.id === selectedChatId}
           onOpen={onOpenBot} onRun={onRunBot} onManage={onManageBot} />;
-      })}</ul>
+      })}{jobs.map(job => <TaskItem key={job.id} job={job} onRun={onRunTask} onManage={onManageBot} />)}</ul>
       : bots && <button type="button" id="bots-list" className="side-empty" onClick={onNewBot}>Make a bot for a job Wingman should keep doing</button>}
     <p className="side-links">
-      {BOT_PLACES.map(({ id, label }) => <button key={id} type="button" id={`nav-${id}`} className="side-link" aria-current={page === id ? 'page' : undefined}
-        onClick={() => onNavigate(id)}>{label}</button>)}
+      {BOT_LINKS.map(({ id, label, request, view }) => <button key={id} type="button" id={`nav-${id}`} className="side-link" aria-current={page === 'bots' && botsView === view ? 'page' : undefined}
+        onClick={() => onNavigate(request)}>{label}</button>)}
     </p>
   </SidebarGroup>;
 }
@@ -173,18 +208,18 @@ function SearchButton({ onSearch }) {
   </button>;
 }
 
-// The sidebar (board M1): search and New chat; then Needs you, Chats and
-// Bots; then the places as labelled rows (Skills, Memory, History, and
+// The sidebar (boards M1, M2): search and New chat; then Needs you, Chats
+// (Done chats are in History) and Bots; then the places as labelled rows (Skills, Memory, History, and
 // Scripts and Changes with the Windows admin pack); Help and Settings at the
 // foot. Places open in the main area and are never tabs. settingsDot: an
 // update waits for an administrator (updates-view.js settingsDot).
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, featurePacks, collapsed, onToggle, onSearch, settingsDot = false,
-  onNewChat, onSelect, onRename, onClose, onSettle, onClearSettled, onNavigate, onOpenBot, onRunBot, onManageBot, onNewBot }) {
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, tasks = null, botsView = 'all', featurePacks, collapsed, onToggle, onSearch, settingsDot = false,
+  onNewChat, onSelect, onRename, onSettle, onPin, onNavigate, onOpenBot, onRunBot, onManageBot, onRunTask, onNewBot }) {
   const now = useMinuteClock();
   // A bot's chat opens from the bot's row, not from the chat bands.
-  const { attention, chats, settled } = sidebarSections(chatsWithoutBots(list, bots));
+  const { attention, chats } = sidebarSections(chatsWithoutBots(list, bots));
   const { places, foot } = navLayout(featurePacks);
-  const listProps = { selectedChatId, page, now, onSelect, onRename, onClose, onSettle };
+  const listProps = { selectedChatId, page, now, onSelect, onRename, onSettle, onPin };
   const placeProps = { page, onNavigate };
   return <aside id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}`} aria-label="Chats and places">
     <div className="sidebar-top">
@@ -200,12 +235,9 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots,
         <SidebarGroup id="chats" label="Chats" count={chats.length} storageKey="edith.openChatsOpen">
           <ChatList id="chats-list" items={chats} {...listProps} />
         </SidebarGroup>
-        {settled.length > 0 && <SidebarGroup id="settled" label="Settled" count={settled.length} storageKey="edith.settledOpen" openByDefault={false}
-          actions={<button type="button" className="text-button small-button settled-clear" title="Close settled chats; their conversations stay in History" onClick={onClearSettled}>Clear</button>}>
-          <ChatList id="settled-list" items={settled} {...listProps} /></SidebarGroup>}
       </nav>
-      <BotsGroup bots={bots} list={list} selectedChatId={selectedChatId} page={page}
-        onOpenBot={onOpenBot} onRunBot={onRunBot} onManageBot={onManageBot} onNewBot={onNewBot} onNavigate={onNavigate} />
+      <BotsGroup bots={bots} tasks={tasks} botsView={botsView} list={list} selectedChatId={selectedChatId} page={page}
+        onOpenBot={onOpenBot} onRunBot={onRunBot} onManageBot={onManageBot} onRunTask={onRunTask} onNewBot={onNewBot} onNavigate={onNavigate} />
     </div>
     <nav id="places" className="places" aria-label="Places">
       {places.map(place => <PlaceRow key={place.id} {...place} {...placeProps} />)}

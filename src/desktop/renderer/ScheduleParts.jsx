@@ -1,5 +1,5 @@
-// The pieces the Schedule and Bots pages share: the schedule controls, the
-// scheduler line and a run in a run list.
+// The pieces of the Bots page that bots and scheduled tasks share: the
+// schedule controls, the scheduler line and a run in a run list.
 import React, { useEffect, useState } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { Field, whenLabel, LineDiff } from './ui.jsx';
@@ -9,7 +9,7 @@ import { outcomeTagClass } from './outcome-tags.js';
 
 const api = window.edith;
 
-// The schedule controls shared by the Schedule and Bots editors.
+// The schedule controls of the Bots page's editor, for bots and tasks alike.
 export function WhenFields({ form, change, allowManual = false }) {
   return <>
     <Field label="When">
@@ -44,7 +44,7 @@ export function WhenFields({ form, change, allowManual = false }) {
   </>;
 }
 
-// The quiet banner at the top of the Schedule and Bots pages when
+// The quiet banner at the top of the Bots page when
 // schedule.json could not be read and was set aside (#778). notice:
 // scheduler.fileNotice from main.
 export function ScheduleFileNotice({ notice }) {
@@ -58,7 +58,7 @@ export function ScheduleFileNotice({ notice }) {
   </div>;
 }
 
-// The scheduler line under the Schedule and Bots lists (Bots renames it).
+// The scheduler line under the Bots page's list (rename: botsPageNotice).
 export function SchedulerLine({ scheduler, background, count = 0, rename = text => text }) {
   const notice = schedulerNotice(scheduler, background);
   // Only the dismissal is state: the first task or bot may be created while

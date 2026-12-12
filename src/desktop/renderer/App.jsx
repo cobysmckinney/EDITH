@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Sidebar } from './Sidebar.jsx';
-import { WorkspaceTabs } from './WorkspaceTabs.jsx';
+import { Sidebar, SidebarOpenerContext } from './Sidebar.jsx';
 import { ChatView } from './ChatView.jsx';
 import { SectionPage } from './SectionPage.jsx';
 import { useAppShortcuts } from './app-shortcuts.js';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
 import { BrowserPanel } from './BrowserPanel.jsx';
-import { ArtifactPanel } from './ArtifactPanel.jsx';
+import { FilesPanel } from './ArtifactPanel.jsx';
 import { EMPTY_BROWSER_VIEW, browserViewOf, bookmarksOf } from './browser-panel-view.js';
 import { Splash } from './Splash.jsx';
 import { ErrorBoundary } from './ErrorBoundary.jsx';
@@ -15,20 +14,22 @@ import { Tour } from './Tour.jsx';
 import { UpdateBar, FallbackBar } from './UpdateBars.jsx';
 import { settingsDot } from './updates-view.js';
 import { startupTour } from './tour-steps.js';
-import { useStableCallback, NavigationContext } from './ui.jsx';
-import { createStore, awaitingUserNotice, waitingOnUser } from './chat-store.js';
+import { useStableCallback, NavigationContext, PreferencesContext } from './ui.jsx';
+import { createStore, awaitingUserNotice, waitingOnUser, withBrowserWaits } from './chat-store.js';
 import { storeReducer, useChatEvents, useSnapshots, useProblems, useOverview, useBots, useProviders } from './window-store.js';
 import { useWorkspaceLayout } from './workspace-layout.js';
 import { usePageRequests } from './page-requests.js';
 import { ChatActionsContext, useChatHandlers } from './chat-actions.js';
 import { uncleanExitDetail, uncleanExitHeadline } from './unclean-exit-view.js';
 
-// The window: the sidebar, the chat or a place in the main pane, the browser
-// or a document beside it, the Activity drawer and what lies over them. What
+// The window: the sidebar, the chat or a place in the main pane, the right
+// panel with the chat's browser or its files beside it, the Activity drawer
+// and what lies over them. There is no tab strip (#754). What
 // is where is useWorkspaceLayout's (workspace-layout.js), what a page opens on
 // is usePageRequests' (page-requests.js), and what is done with chats is
 // useChatHandlers' (chat-actions.js); this puts them together.
 const api = window.edith;
+const NO_ARTIFACTS = Object.freeze([]);
 
 // Wingman's browser: its page tabs and bookmarks, kept current by events
 // from the main process. onShow(requested) when Wingman opened a page
@@ -95,6 +96,25 @@ function useUncleanExitNotice(onDetails) {
   return { notice, dismiss, details };
 }
 
+// The window's own preferences (automatic Done, usage figures), read once
+// and replaced by what Settings saves.
+function useWindowPreferences() {
+  const [preferences, setPreferences] = useState({ autoDoneDays: 7, showUsage: false });
+  useEffect(() => { api.preferences().then(setPreferences, () => { /* the defaults stay */ }); }, []);
+  const save = useCallback(changes => api.setPreferences(changes).then(view => { setPreferences(view); return view; }), []);
+  return { preferences, save };
+}
+
+// "<title>" is Done and in History, with Undo (board M2).
+function DoneNotice({ notice, onUndo, onDismiss }) {
+  if (!notice) return null;
+  return <div className="toast done-toast" role="status">
+    <span>"{notice.title}" is Done and in History.</span>
+    <button id="done-undo" type="button" className="text-button small-button" onClick={onUndo}>Undo</button>
+    <button type="button" className="icon-button" onClick={onDismiss} aria-label="Dismiss">×</button>
+  </div>;
+}
+
 export function App() {
   const [store, dispatch] = useReducer(storeReducer, undefined, createStore);
   // A debug pack the Activity drawer opens on: { name, nonce }.
@@ -109,21 +129,26 @@ export function App() {
   const [tour, setTour] = useState(null);
   const showBrowserRef = useRef(null);
   const browser = useBrowserPanel(requested => showBrowserRef.current(requested));
-  const { toast, setToast, dismissToast, report, shownRef } = useProblems(storeRef, dispatch);
+  const { toast, toastKind, setToast, dismissToast, report, shownRef } = useProblems(storeRef, dispatch);
   const refresh = store.scheduleVersion + store.runsFinished;
   const overview = useOverview(refresh);
-  const { bots: sidebarBots, reloadBots } = useBots(refresh);
-  const layout = useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth: browser.windowWidth, launched, featurePacks: overview?.featurePacks, shownRef });
+  const { bots: sidebarBots, tasks: sidebarTasks, reloadBots } = useBots(refresh);
+  // The chats, each with what its browser waits on the user for (#809): a
+  // chat out of view whose page needs the user is marked Needs you; the
+  // panel stays with the chat in view.
+  const list = useMemo(() => withBrowserWaits(store.list, browser.view.waiting), [store.list, browser.view.waiting]);
+  const layout = useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth: browser.windowWidth, featurePacks: overview?.featurePacks, list, bots: sidebarBots, shownRef });
   showBrowserRef.current = layout.followBrowser;
-  const { page, collapsed, sideKey, solo } = layout;
+  const { page, collapsed, solo } = layout;
   const requests = usePageRequests({ page, openPage: layout.openPage, closeSidebarIfNarrow: layout.closeSidebarIfNarrow, storeRef });
   const { navigate } = requests;
 
   const selectedId = store.selectedChatId;
   const chat = selectedId ? store.chats[selectedId] : null;
-  const summary = store.list.find(item => item.id === selectedId) ?? null;
+  const summary = list.find(item => item.id === selectedId) ?? null;
   const { providers, setProviders, loadProviders } = useProviders(report, chat?.model, refresh);
   const handlers = useChatHandlers({ storeRef, dispatch, report, layout, pages: requests, reloadBots, setProviders });
+  const windowPreferences = useWindowPreferences();
   // An update view a request returned, held like one main sent (the one
   // copy: the bar and Settings, Updates both read store.updateStatus).
   const receiveUpdateStatus = useCallback(view => dispatch({ type: 'events', events: [{ type: 'update-status', view }], now: Date.now() }), []);
@@ -157,16 +182,16 @@ export function App() {
 
   const shownBot = summary?.botId ? sidebarBots?.find(bot => bot.id === summary.botId) ?? null : null;
   // Keyboard shortcuts (src/desktop/shortcuts.js): Ctrl+Tab and Ctrl+1..9
-  // move along the tab strip; Ctrl+W on a place goes back to the chat.
-  const activate = layout.activate;
+  // walk the sidebar's chats; Ctrl+W on a place goes back to the chat,
+  // otherwise it closes the panel.
   const focusComposer = () => { layout.openPage('chat'); requestAnimationFrame(() => document.getElementById('input')?.focus()); };
   useAppShortcuts((id, index) => {
-    const goTo = key => { if (key) activate(key); };
+    const goTo = chatId => { if (chatId) layout.select(chatId); };
     switch (id) {
       case 'new-chat': handlers.newChat(); break;
-      case 'next-chat': goTo(layout.tabForShortcut({ step: 1 })); break;
-      case 'previous-chat': goTo(layout.tabForShortcut({ step: -1 })); break;
-      case 'chat-number': goTo(layout.tabForShortcut({ index })); break;
+      case 'next-chat': goTo(layout.chatForKeys({ step: 1 })); break;
+      case 'previous-chat': goTo(layout.chatForKeys({ step: -1 })); break;
+      case 'chat-number': goTo(layout.chatForKeys({ index })); break;
       case 'close-tab': layout.closeFront(); break;
       case 'focus-composer': focusComposer(); break;
       case 'stop': { const shown = storeRef.current.chats[storeRef.current.selectedChatId]; if (shown?.busy) handlers.chatActions.stop(shown.id); break; }
@@ -180,7 +205,10 @@ export function App() {
       default: break;
     }
   });
-  const openSessionIds = useMemo(() => new Set(store.list.map(item => item.sessionId).filter(Boolean)), [store.list]);
+  // The conversations open in a chat, for History: session id -> { done, auto }
+  // (done: the chat is Done; auto: it became Done by itself).
+  const openSessionIds = useMemo(() => new Map(store.list.filter(item => item.sessionId)
+    .map(item => [item.sessionId, { done: item.settled === true, auto: item.settledAuto === true }])), [store.list]);
   const activity = useMemo(() => {
     const own = (chat?.activity ?? []).filter(entry => chat?.reasoning || entry.role !== 'THINKING');
     return [...store.globalActivity, ...own].sort((a, b) => a.at - b.at);
@@ -189,77 +217,76 @@ export function App() {
   // The drawer is memoized: its handlers keep one identity, so a streamed
   // frame (a new store) does not re-render it.
   // Closing the drawer with its own button gives the keyboard back to the
-  // header button that opens it (on the chat page), not to the page body.
+  // header's "⋯" button, whose menu opens it (on the chat page), not to the page body.
   const closeActivity = useCallback(() => {
     dispatch({ type: 'drawer', open: false });
-    document.getElementById('activity-toggle')?.focus();
+    document.getElementById('chat-menu-toggle')?.focus();
   }, []);
   const openUsage = useCallback(() => navigate('usage'), []);
   const changeReasoning = useStableCallback(visible => handlers.setReasoningVisible(selectedId, visible));
 
-  // The side panels: browser or a document, beside or with the whole place (solo).
+  // The right panel: the chat's browser or its files, beside the chat or
+  // with the whole place (solo).
   const browserSolo = solo;
-  const browserShown = layout.browserShown;
-  const browserFits = layout.canSplit;
-  const artifactChat = layout.artifactChat;
-  const shownArtifactItem = layout.artifact;
-  const artifactShown = Boolean(shownArtifactItem);
-  const { select, toggleWide, closeBrowser, pickArtifact, closeShownArtifact, openLink: openArtifactLink } = layout;
+  const { browserShown, filesShown, panelShown } = layout;
+  const { toggleWide, closeBrowser, pickArtifact, switchPanel, showChatInView, openLink: openArtifactLink } = layout;
+  const artifactCount = chat?.artifacts.length ?? 0;
+  // The panel's head: one object per change, so the memoized panels keep still.
+  const panelHead = useMemo(() => ({ kind: layout.panel.kind, files: artifactCount, solo: browserSolo, canSplit: layout.canSplit, wide: layout.panel.wide,
+    onKind: switchPanel, onWide: toggleWide, onClose: closeBrowser, onChat: showChatInView }), [layout.panel.kind, layout.panel.wide, artifactCount, browserSolo, layout.canSplit]);
   // "Ask Wingman" in the browser's suggestions: the text goes to the shown
   // chat's message box (nothing is sent), and the chat comes into view.
-  const askWingman = useStableCallback(text => { requests.compose(text); if (browserSolo && selectedId) select(selectedId); });
+  const askWingman = useStableCallback(text => { requests.compose(text); if (browserSolo) showChatInView(null); });
   // A request for approval is in a chat, which solo mode hides: the panel says so.
-  const hiddenRequest = useMemo(() => (browserSolo ? awaitingUserNotice(store.list, selectedId, sidebarBots) : null), [browserSolo, store.list, selectedId, sidebarBots]);
-  const chatArtifactShown = Boolean(artifactShown && chat && artifactChat?.id === chat.id);
-  return <NavigationContext.Provider value={navigate}><ChatActionsContext.Provider value={handlers.chatActions}>
-    <div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}${sideKey ? ' browser-open' : ''}${browserSolo ? ' browser-solo' : ''}`}>
+  const hiddenRequest = useMemo(() => (browserSolo ? awaitingUserNotice(list, selectedId, sidebarBots) : null), [browserSolo, list, selectedId, sidebarBots]);
+  // The sidebar's button where the window's top left is, while it is hidden.
+  const waitingCount = waitingOnUser(list);
+  const sidebarOpener = useMemo(() => ({ collapsed, waiting: waitingCount, onShow: layout.showSidebar }), [collapsed, waitingCount]);
+  return <NavigationContext.Provider value={navigate}><PreferencesContext.Provider value={windowPreferences.preferences}><ChatActionsContext.Provider value={handlers.chatActions}><SidebarOpenerContext.Provider value={sidebarOpener}>
+    <div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}${panelShown ? ' browser-open' : ''}${browserSolo ? ' browser-solo' : ''}`}>
     <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>
     {/* Each part of the window fails on its own (#771): the rest, and the composer, keep working. */}
     <ErrorBoundary area="sidebar">
-    <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots} featurePacks={overview?.featurePacks}
-      collapsed={collapsed} onToggle={layout.toggleSidebar} onNewChat={handlers.newChat} onSelect={select} onSearch={requests.searchHistory}
-      onRename={handlers.rename} onClose={handlers.closeChat} onSettle={handlers.settle} onClearSettled={handlers.clearSettled} onNavigate={navigate}
-      onOpenBot={handlers.openBot} onRunBot={handlers.runBot} onManageBot={handlers.manageBot} onNewBot={handlers.newBot} settingsDot={settingsDot(store.updateStatus)} />
+    <Sidebar list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} tasks={sidebarTasks} botsView={requests.botsView} featurePacks={overview?.featurePacks}
+      collapsed={collapsed} onToggle={layout.toggleSidebar} onNewChat={handlers.newChat} onSelect={layout.select} onSearch={requests.searchHistory}
+      onRename={handlers.rename} onSettle={handlers.settle} onPin={handlers.pin} onNavigate={navigate}
+      onOpenBot={handlers.openBot} onRunBot={handlers.runBot} onManageBot={handlers.manageBot} onRunTask={handlers.runTask} onNewBot={handlers.newBot} settingsDot={settingsDot(store.updateStatus)} />
     </ErrorBoundary>
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={layout.hideSidebar} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="workspace">
-      <ErrorBoundary area="tabs">
-      <WorkspaceTabs state={layout.tabs} front={layout.place ? null : browserSolo ? sideKey : layout.tabs.active} shownBeside={layout.besideShown} list={store.list} chats={store.chats} bots={sidebarBots} browserView={browser.view}
-        collapsed={collapsed} waitingOnYou={waitingOnUser(store.list)} onActivate={activate} onClose={layout.closeTabKey} onNewChat={handlers.newChat} onShowSidebar={layout.showSidebar} />
-      </ErrorBoundary>
       <div className="workspace-body">
         <div className="main-pane">
           {/* Solo hides this pane: the side pane shows the toast then (ToastBar). */}
-          {toast && !browserSolo && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={dismissToast} aria-label="Dismiss">×</button></div>}
+          {toast && !browserSolo && <div className="toast" role={toastKind === 'error' ? 'alert' : 'status'}><span>{toast}</span><button type="button" className="icon-button" onClick={dismissToast} aria-label="Dismiss">×</button></div>}
+          {!toast && <DoneNotice notice={handlers.doneNotice} onUndo={handlers.undoDone} onDismiss={handlers.dismissDone} />}
           <UpdateBar view={store.updateStatus} onStatus={receiveUpdateStatus} onError={report} />
           <FallbackBar view={store.updateStatus} onError={report} />
           <UncleanExitBar notice={unclean.notice} onDetails={unclean.details} onDismiss={unclean.dismiss} />
           {page === 'chat' && (chat
             ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}
-              setupRequired={store.setupRequired} activityOpen={store.drawerOpen} browserOpen={browserShown} artifactOpen={chatArtifactShown}
+              setupRequired={store.setupRequired} activityOpen={store.drawerOpen} browserOpen={browserShown} artifactOpen={filesShown}
               savedDraft={handlers.savedDraft(chat.id)} savedScroll={handlers.savedScroll(chat.id)}
               composeRequest={requests.composeRequest} attachRequest={requests.attachRequest?.chatId === chat.id ? requests.attachRequest.nonce : 0}
               revealRequest={requests.revealRequest?.chatId === chat.id ? requests.revealRequest : null} /></ErrorBoundary>
-            : <main className="chat chat-loading" aria-busy="true"><p className="page-note">Starting Wingman…</p></main>)}
-          {page === 'none' && <main className="chat chat-loading workspace-empty" aria-busy={!launched}>
-            {launched
-              ? <><p className="page-note">No tabs are open. Pick a chat in the sidebar, or start a new one.</p>
-                <button type="button" className="primary-button small-button" onClick={handlers.newChat}>New chat</button></>
-              : <p className="page-note">Starting Wingman…</p>}
-          </main>}
+            : <main className="chat chat-loading workspace-empty" aria-busy={!launched}>
+              {launched
+                ? <><p className="page-note">Pick a chat in the sidebar, or start a new one.</p>
+                  <button type="button" className="primary-button small-button" onClick={handlers.newChat}>New chat</button></>
+                : <p className="page-note">Starting Wingman…</p>}
+            </main>)}
           <ErrorBoundary area="page" resetKey={page}>
           <SectionPage page={page} onBack={layout.back} refresh={refresh} featurePacks={overview?.featurePacks} sessions={store.sessions} openSessionIds={openSessionIds}
             requests={requests} handlers={handlers} onError={report} onBotsChanged={reloadBots}
-            providers={providers} onProvidersChanged={setProviders} updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} onStartTour={startTour} />
+            providers={providers} onProvidersChanged={setProviders} updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} onStartTour={startTour}
+            preferences={windowPreferences.preferences} onPreferences={windowPreferences.save} />
           </ErrorBoundary>
         </div>
-        {browserShown && <ErrorBoundary area="browser"><BrowserPanel view={browser.view} bookmarks={browser.bookmarks} solo={browserSolo} canSplit={browserFits} wide={browserSolo} focusAddress={browser.focusAddress}
+        {browserShown && <ErrorBoundary area="browser"><BrowserPanel view={browser.view} bookmarks={browser.bookmarks} head={panelHead} focusAddress={browser.focusAddress}
           shortcut={browser.shortcut} findResult={browser.findResult}
-          waiting={hiddenRequest} onShowChat={select} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onWide={toggleWide} onClose={closeBrowser} onAsk={askWingman} onError={report} /></ErrorBoundary>}
-        {artifactShown && <ErrorBoundary key={`${artifactChat.id}:${artifactChat.conversation}`} area="artifact"><ArtifactPanel key={`${artifactChat.id}:${artifactChat.conversation}`} chatId={artifactChat.id} artifact={shownArtifactItem} artifacts={artifactChat.artifacts} solo={browserSolo} canSplit={browserFits} wide={browserSolo}
-          onWide={toggleWide} onPick={pickArtifact} onClose={closeShownArtifact}
-          onOpenLink={openArtifactLink} waiting={hiddenRequest} onShowChat={select} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onError={report} /></ErrorBoundary>}
-        {page === 'artifact' && !artifactShown && <main className="chat chat-loading" aria-busy="true"><p className="page-note">Opening the document…</p></main>}
+          waiting={hiddenRequest} onShowChat={showChatInView} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onAsk={askWingman} onError={report} /></ErrorBoundary>}
+        {filesShown && <ErrorBoundary key={chat ? `${chat.id}:${chat.conversation}` : 'none'} area="artifact"><FilesPanel chatId={chat?.id ?? null} conversation={chat?.conversation ?? 0}
+          artifact={layout.artifact} artifacts={chat?.artifacts ?? NO_ARTIFACTS} head={panelHead} onPick={pickArtifact}
+          onOpenLink={openArtifactLink} waiting={hiddenRequest} onShowChat={showChatInView} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onError={report} /></ErrorBoundary>}
       </div>
     </div>
     <ErrorBoundary area="activity" overlay>
@@ -270,5 +297,5 @@ export function App() {
     {handlers.workspacePrompt && <WorkspacePrompt onCancel={handlers.cancelWorkspacePrompt}
       onResumeHere={() => handlers.resume(handlers.workspacePrompt.sessionId, true, handlers.workspacePrompt.query)} />}
     {tour && page === 'chat' && <ErrorBoundary area="tour" overlay><Tour tour={tour} onStep={tourStep} onClose={closeTour} /></ErrorBoundary>}
-  </div></ChatActionsContext.Provider></NavigationContext.Provider>;
+  </div></SidebarOpenerContext.Provider></ChatActionsContext.Provider></PreferencesContext.Provider></NavigationContext.Provider>;
 }

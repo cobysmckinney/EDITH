@@ -318,7 +318,7 @@ writeFileSync(join(fixture, '.edith/learning/suggestions.json'), JSON.stringify(
   memory: { name: 'prefers-tea', description: 'Prefers green tea', type: 'preference', content: 'Green tea, no sugar.' } }]));
 // Saved as 6.4 saves them: allow_computer stays in the file and is ignored (#828).
 writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
-  id: 'fixture1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
+  id: 'f1f1f1f1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
   allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: '2099-01-01T08:00:00.000Z',
   last_run_at: null, last_status: null, runs: 0 }, {
   id: 'b0b0b0b0', kind: 'bot', name: 'Supplier portal bot', schedule: null, prompt: 'Check the supplier portal for new orders.', workspace: fixture,
@@ -428,6 +428,23 @@ try {
     for (let i = 0; i < tries; i++) { if (await js(code)) return; await new Promise(resolve => setTimeout(resolve, 25)); }
     throw new Error(`Timed out: ${code}`);
   }
+  // The chat's "⋯" menu (#chat-menu-toggle) and the attach menu (#attach)
+  // show their items only while open (#749): open the menu if the item is
+  // not there yet, then wait for it.
+  async function openMenuFor(itemId, toggleId = 'chat-menu-toggle') {
+    const item = `document.getElementById(${JSON.stringify(itemId)})`;
+    if (!await js(`!!${item}`)) await js(`document.getElementById(${JSON.stringify(toggleId)}).click()`);
+    await until(`!!${item}`);
+  }
+  async function chooseInMenu(itemId, toggleId = 'chat-menu-toggle') {
+    await openMenuFor(itemId, toggleId);
+    await js(`document.getElementById(${JSON.stringify(itemId)}).click()`);
+  }
+  async function closeMenu(toggleId = 'chat-menu-toggle') {
+    const toggle = `document.getElementById(${JSON.stringify(toggleId)})`;
+    if (await js(`${toggle}?.getAttribute('aria-expanded') === 'true'`)) await js(`${toggle}.click()`);
+    await until(`${toggle}?.getAttribute('aria-expanded') !== 'true'`);
+  }
   // What a click copies. With --os-focus: the system clipboard, which a page
   // writes only while its window has the operating system's focus; the
   // user's clipboard is put back afterwards, and its contents are never
@@ -500,7 +517,7 @@ try {
     const errorsBefore = errors.length;
     const answers = await js("document.querySelectorAll('#messages .answer').length");
     await js("window.__wingmanTestFault = 'activity'");
-    await js("document.getElementById('activity-toggle').click()");
+    await chooseInMenu('activity-toggle');
     await until("!!document.querySelector('.view-error[data-area=activity]')");
     assert.equal(await js("document.querySelectorAll('.view-error').length"), 1, 'only the drawer failed');
     assert.equal(await js("document.querySelector('.view-error[data-area=activity] p').textContent"), 'This part of Wingman hit an error.');
@@ -517,7 +534,7 @@ try {
     await js("window.__wingmanTestFault = null");
     await js("document.querySelector('.view-error[data-area=activity] button').click()");
     await until("!document.querySelector('.view-error') && !document.getElementById('activity').hidden");
-    await js("document.getElementById('activity-toggle').click()");
+    await chooseInMenu('activity-toggle');
     await until("document.getElementById('activity').hidden");
     // React logs the error it caught; nothing else may have gone wrong meanwhile.
     assert.deepEqual(errors.splice(errorsBefore).filter(message => !/Test fault|error boundary/i.test(message)), []);
@@ -602,13 +619,17 @@ try {
       // reply) copies as its Markdown source, not the rendered text.
       const lines = text => text.replace(/\r\n/g, '\n');
       assert.ok(await copiedBecomes(copied, text => lines(text).startsWith('## Ready\n\nA **clean** reply with [the docs](https://example.com/docs)')), 'a reply copies as its Markdown');
+      await openMenuFor('copy-conversation');
       await window.webContents.executeJavaScript("document.getElementById('copy-conversation').click()", true);
       assert.ok(await copiedBecomes(copied, text => lines(text).includes('### You\n\nWrite the summary file\n\n### Wingman\n\n## Ready\n\nA **clean** reply')),
         'the conversation copies as Markdown, without the work steps');
     });
+    await closeMenu();
     // Show in folder takes only an id this chat recorded.
     assert.match(await js(`window.edith.chats.revealFile(${JSON.stringify(chatId)}, 987654).then(() => 'revealed', error => error.message)`), /not one this chat recorded/);
-    assert.equal(await js("!!document.getElementById('folder-open')"), true, 'the folder bar opens its folder');
+    await openMenuFor('folder-open', 'attach');
+    assert.match(await js("document.getElementById('folder-open').textContent"), /^Open /, 'the attach menu opens the folder');
+    await closeMenu('attach');
     // Up in the empty box brings back the message sent before.
     await fill('#input', '');
     await key("document.getElementById('input')", { key: 'ArrowUp' });
@@ -669,7 +690,7 @@ try {
       throw new Error('The browser run did not finish.');
     };
     assert.equal(window.contentView.children.length, 0, 'no page is shown before the panel opens');
-    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8 });
+    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [] });
     assert.match(await js("window.edith.browser.navigate('tab-1', 'x').then(() => 'accepted', error => error.message)"), /Invalid tab/);
     assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 999999, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
     assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
@@ -997,7 +1018,7 @@ try {
 
     // Something drawn over the stage (the activity drawer) hides the page.
     window.setSize(1000, 800);
-    await js("document.getElementById('activity-toggle').click()");
+    await chooseInMenu('activity-toggle');
     await until("!document.getElementById('activity').hidden");
     for (let i = 0; i < 80 && window.contentView.children.length !== 0; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(window.contentView.children.length, 0, 'the page hides under the drawer');
@@ -1050,7 +1071,7 @@ try {
 
     // Closing the panel keeps the tabs; Wingman still works in them, and the
     // panel stays closed because the user closed it.
-    await js("document.getElementById('browser-close').click()");
+    await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
     for (let i = 0; i < 80 && window.contentView.children.length !== 0; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(window.contentView.children.length, 0, 'no page is shown with the panel closed');
@@ -1262,7 +1283,7 @@ try {
     assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`wingman-browser-pages-${process.pid}-`)).length, 1);
     for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
     await until("!!document.querySelector('#browser-panel .browser-empty')");
-    await js("document.getElementById('browser-close').click()");
+    await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
     await js(`window.edith.chats.setMode(${JSON.stringify(browserChat)}, 'auto')`);
 
@@ -1330,7 +1351,7 @@ try {
     // of its own: it has the user's sign-in but not their tabs, its tab does
     // not open the panel and closes when it ends, and nobody can take over
     // for it. (The scheduler's own spawnJobProcess with the desktop's serve.)
-    await js("document.getElementById('browser-close').click()");
+    await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('browser-panel')");
     const { spawnJobProcess } = await import('../src/scheduler.js');
     const { browserRunServer } = await import('../src/browser/run-channel.js');
@@ -1405,8 +1426,8 @@ try {
   let sawBots = false;
   for (let i = 0; i < 40 && await js("!!document.querySelector('.tour-card')"); i++) {
     if (await js("document.querySelector('.tour-card').dataset.step === 'schedule'")) {
-      // Schedule has its own labelled link under the bots: the tour points at it.
-      await until("!!document.querySelector('.bots-group #nav-schedule') && !!document.querySelector('.tour-spotlight')");
+      // Upcoming (the Schedule page before) has its own labelled link under the bots: the tour points at it.
+      await until("!!document.querySelector('.bots-group #nav-upcoming') && !!document.querySelector('.tour-spotlight')");
       assert.equal(await js("document.activeElement?.classList.contains('tour-next')"), true, 'the tour keeps the keyboard');
       await shot('tour-sidebar');
     }
@@ -1453,7 +1474,7 @@ try {
       } catch (error) { console.error(`No screenshot of ${name}: ${error.message}`); }
     };
     const viewCount = async count => { for (let i = 0; i < 80 && window.contentView.children.length !== count; i++) await new Promise(resolve => setTimeout(resolve, 25)); return window.contentView.children.length; };
-    assert.equal(await js("!!document.getElementById('artifact-toggle')"), false, 'a chat without artifacts has no Artifacts button');
+    assert.equal(await js("!!document.getElementById('artifact-toggle')"), false, 'a chat without documents has no Files button');
     workbookPath = join(fixture, 'Supplier spend.xlsx');
     await send('Make the artifacts');
     try { await until(`(${answerText}).includes('Made the documents')`, 1600); }
@@ -1464,14 +1485,17 @@ try {
     assert.deepEqual(await js("[...lastTurn().querySelectorAll('.artifact-card .artifact-card-title')].map(node => node.textContent)"),
       ['Supplier summary', 'Supplier spend.xlsx', 'Supplier review', 'Supplier report']);
     assert.match(await js("lastTurn().querySelector('.artifact-card .artifact-card-detail').textContent"), /^Page · \d+ (B|KB)$/);
-    assert.equal(await js("document.getElementById('artifact-toggle').textContent"), '4');
+    assert.equal(await js("document.querySelector('#artifact-toggle .artifact-count').textContent"), '4');
+    assert.equal(await js("document.getElementById('artifact-toggle').getAttribute('aria-label')"), 'Files (4)');
     for (const name of ['Supplier summary.html', 'Supplier review.pptx', 'Supplier report.pdf']) {
       assert.ok(existsSync(join(fixture, '.edith/artifacts', name)), `${name} is a file in Wingman's artifacts folder`);
     }
     assert.ok(existsSync(workbookPath), 'the workbook is where write_document was told to save it');
     // The panel opened on the newest one, as a native page over its stage.
     await until("!!document.getElementById('artifact-panel')");
-    assert.equal(await js("document.getElementById('artifact-pick').selectedOptions[0].textContent"), 'Supplier report');
+    assert.equal(await js("document.querySelector('#files-list [aria-pressed=true]')?.textContent"), 'Supplier report');
+    assert.equal(await js("document.getElementById('panel-files').getAttribute('aria-pressed')"), 'true', 'the panel is on Files');
+    assert.equal(await js("document.querySelector('#artifact-panel .panel-scope').textContent"), 'Documents this chat made');
     assert.equal(await viewCount(1), 1, 'the artifact is a view in the window');
     const stage = await js("(({ left, top, width, height }) => ({ x: Math.round(left), y: Math.round(top), width: Math.floor(width), height: Math.floor(height) }))(document.getElementById('artifact-stage').getBoundingClientRect())");
     assert.deepEqual(window.contentView.children[0].getBounds(), stage, 'the page covers exactly the stage');
@@ -1517,7 +1541,7 @@ try {
     await until("!document.querySelector('.artifact-link')");
 
     // The workbook write_document saved: a preview built from the file.
-    await js("(pick => { pick.value = 'a2'; pick.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('artifact-pick'))");
+    await js("document.querySelector('#files-list [data-artifact-id=a2]').click()");
     await pageUntil("document.querySelectorAll('.tabs label').length === 2");
     assert.deepEqual(await pageJs("[...document.querySelectorAll('.sheet:first-child tbody tr')].map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent).join('|'))"),
       ['Supplier|Q1|Q2', 'Northwind|1200|1500', 'Fabrikam|800|760.5']);
@@ -1527,7 +1551,7 @@ try {
     await pageShot('artifact-page-xlsx');
 
     // The presentation: its slides, drawn from the file.
-    await js("(pick => { pick.value = 'a3'; pick.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('artifact-pick'))");
+    await js("document.querySelector('#files-list [data-artifact-id=a3]').click()");
     await pageUntil("document.querySelectorAll('.slide').length === 3");
     assert.match(await pageJs("document.querySelector('.slide').textContent"), /Supplier reviewSmoke test/);
     assert.match(await pageJs("document.querySelectorAll('.slide')[1].textContent"), /Spend is up 13%.*Northwind leads.*<img src=x onerror=alert\(1\)>/);
@@ -1537,9 +1561,9 @@ try {
     await pageShot('artifact-page-pptx');
 
     // Something drawn over the panel hides the page; it comes back after.
-    await js("document.getElementById('activity-toggle').click()");
+    await chooseInMenu('activity-toggle');
     assert.equal(await viewCount(0), 0, 'the page hides under the drawer');
-    await js("document.getElementById('activity-toggle').click()");
+    await chooseInMenu('activity-toggle');
     assert.equal(await viewCount(1), 1, 'the page comes back');
 
     // A revision is a new version of the same artifact: the card says so and
@@ -1548,7 +1572,7 @@ try {
     await until(`(${answerText}).includes('Revised: artifact_updated.')`, 800);
     await until(idle);
     assert.match(await js("lastTurn().querySelector('.artifact-card .artifact-card-detail').textContent"), /version 2$/);
-    assert.equal(await js("document.getElementById('artifact-toggle').textContent"), '4');
+    assert.equal(await js("document.querySelector('#artifact-toggle .artifact-count').textContent"), '4');
     await pageUntil("document.getElementById('title')?.textContent === 'Supplier summary v2'");
 
     // In Ask mode the approval names the document and its file, not its content.
@@ -1565,15 +1589,15 @@ try {
     await until(idle);
     await pageUntil("document.body.textContent.includes('content-not-shown-in-approval')");
     await js(`window.edith.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
-    // The browser comes in front when asked for, and the artifact returns when it closes.
+    // The header's Browser switches the panel to the browser, and its switch back to Files.
     await js("document.getElementById('browser-toggle').click()");
     await until("!!document.getElementById('browser-panel') && !document.getElementById('artifact-panel')");
     assert.equal(await viewCount(0), 0, 'the artifact page is gone with its panel');
-    await js("document.getElementById('browser-close').click()");
+    await js("document.getElementById('panel-files').click()");
     await until("!!document.getElementById('artifact-panel') && !document.getElementById('browser-panel')");
     assert.equal(await viewCount(1), 1);
     // Closing the panel removes the page; the header button brings it back.
-    await js("document.getElementById('artifact-close').click()");
+    await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('artifact-panel')");
     assert.equal(await viewCount(0), 0, 'no page is shown with the panel closed');
     assert.equal(await js("document.getElementById('artifact-toggle').getAttribute('aria-pressed')"), 'false');
@@ -1606,23 +1630,21 @@ try {
   const dialogRequests = [];
   dialog.showOpenDialog = async (_window, options) => { dialogRequests.push(options); return { canceled: dialogRequests.length === 1, filePaths: [projectFolder] }; };
   try {
-    await until("!!document.getElementById('folder-pick') && !document.querySelector('.folder-bar.chosen')");
+    await until("!!document.getElementById('attach') && !document.querySelector('.folder-chip')");
     // The chat on screen: after first-run setup New chat opens a second
     // chat (the first one holds the setup messages) (#292).
     const folderChat = JSON.stringify(await selectedChat());
-    // (The composer sits in its dock, which also anchors the side answer.)
-    assert.equal(await js("document.querySelector('.chat-footer .folder-bar').nextElementSibling?.firstElementChild?.id"), 'composer', 'the folder bar sits just above the composer');
     // A cancelled dialog changes nothing.
     assert.equal(await js(`window.edith.chats.pickDirectory(${folderChat})`), null);
     assert.deepEqual(dialogRequests[0].properties, ['openDirectory', 'createDirectory']);
-    await js("document.getElementById('folder-pick').click()");
-    await until("!!document.querySelector('.folder-bar.chosen')");
-    assert.equal(await js("document.querySelector('.folder-name').textContent"), 'Smoke project');
-    assert.equal(await js("document.querySelector('.folder-path').textContent"), projectFolder);
+    await chooseInMenu('folder-pick', 'attach');
+    await until("!!document.querySelector('#composer .composer-tools .folder-chip')");
+    assert.equal(await js("document.querySelector('.folder-chip .folder-name').textContent"), 'Smoke project');
+    assert.equal(await js("document.getElementById('folder-clear').getAttribute('aria-label')"), `Stop working in ${projectFolder}`);
     assert.equal(await js(`window.edith.chats.snapshot(${folderChat}).then(view => view.events.findLast(event => event.type === 'meta').meta.directory)`), projectFolder, "the folder is the shown chat's");
     await shot('folder');
     await js("document.getElementById('folder-clear').click()");
-    await until("!document.querySelector('.folder-bar.chosen') && !!document.getElementById('folder-pick')");
+    await until("!document.querySelector('.folder-chip')");
   } finally { dialog.showOpenDialog = realOpenDialog; }
 
   // Slash commands.
@@ -1651,17 +1673,15 @@ try {
   assert.equal(await js("document.getElementById('activity').hidden"), true);
   await shot('conversation');
 
-  // The chat model picker lists the provider's models and marks the current one.
-  await js("document.querySelector('.model-picker .model-trigger').click()");
-  await until("document.querySelector('.model-option[aria-selected=true]')?.textContent.includes('fixture')");
-  await shot('model-picker');
-  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
-  await until("!document.querySelector('.model-menu')");
+  // With one model to choose there is no model picker beside Send (#749).
+  assert.equal(await js("!!document.querySelector('#composer .model-picker')"), false, 'no picker with one model');
 
-  // Sessions: keep, clear the chat, resume from History, rename, delete.
-  await js("document.getElementById('keep-conversation').click()");
+  // Sessions: pin, clear the chat, resume from History, rename, delete.
+  await chooseInMenu('keep-conversation');
   await until("window.edith.sessions().then(items => items.length === 1 && items[0].kept === true)");
-  await until("document.getElementById('keep-conversation').getAttribute('aria-pressed') === 'true'");
+  await openMenuFor('keep-conversation');
+  await until("document.getElementById('keep-conversation').getAttribute('aria-checked') === 'true'");
+  await closeMenu();
   await fill('#input', '/new'); await js("document.getElementById('composer').requestSubmit()");
   await until("document.querySelectorAll('#messages .turn, #messages .message-user').length === 0");
   await js("document.getElementById('nav-history').click()");
@@ -1673,7 +1693,7 @@ try {
   await fill('main[aria-label=History] .search-field input', '');
   await until("document.querySelectorAll('.session-row').length === 1");
   await shot('history');
-  assert.ok(await js("!!document.querySelector('.session-group[aria-label=Kept] .session-keep.kept')"), 'the kept conversation is listed first, pinned');
+  assert.ok(await js("!!document.querySelector('.session-group[aria-label=Pinned] .session-keep.kept')"), 'the pinned conversation is listed first');
   // Renaming a row names the conversation.
   await js("document.querySelector('.session-row .session-action').click()");
   await until("!!document.querySelector('.session-rename')");
@@ -1758,6 +1778,13 @@ try {
   assert.deepEqual(JSON.parse(await selectionOf(secondChat)), { providerId: fixtureProvider, model: 'fixture-two' });
   assert.deepEqual(JSON.parse(await selectionOf(firstChat)), { providerId: fixtureProvider, model: 'fixture' });
   await until("document.querySelector('.model-trigger .model-name')?.textContent === 'fixture-two'");
+  // With two, the picker beside Send lists them and marks the current one.
+  assert.ok(await js("!!document.querySelector('#composer .composer-tools .model-picker')"), 'the picker sits under the message box');
+  await js("document.querySelector('.model-picker .model-trigger').click()");
+  await until("document.querySelector('.model-option[aria-selected=true]')?.textContent.includes('fixture-two')");
+  await shot('model-picker');
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await until("!document.querySelector('.model-menu')");
   assert.match(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(firstChat)}).then(() => 'changed', error => error.message)`), /Finish or stop the current task in this chat/);
   await shot('per-chat-model');
   assert.equal(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
@@ -1768,9 +1795,16 @@ try {
   const browserTabs = 'window.edith.browser.state().then(view => view.tabs.map(tab => tab.id).join())';
   const blankTab = await js("window.edith.browser.open('')");
   await until(`${browserTabs}.then(ids => ids === ${JSON.stringify(blankTab)})`);
+  // The panel stays open and shows the tabs of the chat in view (#809).
+  await js("document.getElementById('browser-toggle').click()");
+  await until("document.querySelectorAll('#browser-panel .browser-tab').length === 1");
+  assert.equal(await js("document.querySelector('#browser-panel .panel-scope').textContent"), "This chat's browser · 1 tab");
   await js(`${chatItem(firstChat)}.querySelector('.chat-open').click()`);
   await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(firstChat)}`);
   await until(`${browserTabs}.then(ids => ids === '')`);
+  await until("!!document.querySelector('#browser-panel .browser-empty') && document.querySelector('#browser-panel .panel-scope').textContent === \"This chat's browser\"");
+  await js("document.getElementById('panel-close').click()");
+  await until("!document.getElementById('browser-panel')");
   assert.match(await js(`window.edith.browser.close(${JSON.stringify(blankTab)}).then(() => 'closed', error => error.message)`), /not open in this chat/);
   await js(`${chatItem(secondChat)}.querySelector('.chat-open').click()`);
   await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(secondChat)}`);
@@ -1834,7 +1868,7 @@ try {
   await until(`${idle} && (${answerText}).includes('Streaming finished')`, 1_200);
   assert.equal(await js("!!lastTurn().querySelector('.step-live')"), false, 'the result replaces the live output');
   await until(`window.edith.chats.list().then(view => view.working === 0)`);
-  await js(`${chatItem(secondChat)}.querySelector('.chat-close').click()`);
+  await js(`window.edith.chats.close(${JSON.stringify(secondChat)})`);
   await until(`!${chatItem(secondChat)} && document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(firstChat)}`);
 
   // Settings: one tab at a time; changes save as they are made.
@@ -1921,12 +1955,12 @@ try {
   await shot('welcome');
   // Every place is reachable from a labelled row and renders its data. The
   // places are listed by name (no More menu, no icon row); Help and Settings
-  // are at the foot; All bots and Schedule are under the bots.
+  // are at the foot; All bots and Upcoming are under the bots.
   await until("document.querySelectorAll('#places .place-row').length >= 3");
   assert.equal(await js("[...document.querySelectorAll('#places .place-row')].map(row => row.textContent).join('|')"),
     process.platform === 'win32' ? 'Skills|Memory|History|Scripts|Changes' : 'Skills|Memory|History');
   assert.equal(await js("[...document.querySelectorAll('.sidebar-foot .place-row')].map(row => row.textContent).join('|')"), 'Help|Settings');
-  assert.equal(await js("[...document.querySelectorAll('.bots-group .side-link')].map(link => link.textContent).join('|')"), 'All bots|Schedule');
+  assert.equal(await js("[...document.querySelectorAll('.bots-group .side-link')].map(link => link.textContent).join('|')"), 'All bots|Upcoming');
   assert.equal(await js("!!document.querySelector('#nav-more, #nav-menu, .page-nav, #nav-browser')"), false, 'no More menu and no icon row');
   assert.equal(await js("[...document.querySelectorAll('#sidebar nav button, #sidebar .side-link')].every(button => button.textContent.trim() || button.getAttribute('aria-label'))"), true,
     'nothing in the navigation is unlabelled');
@@ -1934,7 +1968,7 @@ try {
   await openPlace('memory');
   assert.equal(await js("document.getElementById('nav-memory').getAttribute('aria-current')"), 'page');
   assert.equal(await js("document.getElementById('place-back')?.textContent"), 'Back to chat');
-  assert.equal(await js("[...document.querySelectorAll('#workspace-tabs .workspace-tab')].some(tab => !/^(chat:|browser$|artifact:)/.test(tab.dataset.tabKey))"), false, 'a place is never a tab');
+  assert.equal(await js("!!document.querySelector('#workspace-tabs, .workspace-tab')"), false, 'there is no tab strip');
   // The suggested memory comes first; the remembered ones follow, newest first.
   const memoryRows = "[...document.querySelectorAll('main[aria-label=Memory] > .rows > .row')]";
   await until(`${memoryRows}[0]?.querySelector('.row-title')?.textContent.includes('Prefers short') && !!document.querySelector('section[aria-label="Suggested memories"]')`);
@@ -1956,34 +1990,69 @@ try {
   await js("[...document.querySelectorAll('section[aria-label=\"Suggested memories\"] button')].find(button => button.textContent === 'Remember this').click()");
   await until(`!document.querySelector('section[aria-label="Suggested memories"]') && ${memoryRows}.some(row => row.textContent.includes('Prefers green tea'))`);
   assert.equal(await js(`${memoryRows}.find(row => row.textContent.includes('Prefers green tea')).querySelector('.tag-brass')?.textContent`), 'Wingman inferred');
-  await openPlace('schedule');
-  await until("document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent.startsWith('Weekdays at')");
-  await js("[...document.querySelectorAll('.page-actions button')].at(-1).click()");
-  await until("!!document.querySelector('.editor')");
-  // Bots live on their own page, not in the schedule list.
-  assert.equal(await js("document.querySelectorAll('main[aria-label=Schedule] .row').length"), 1);
-  // The list can be searched, like every list page.
-  await fill('main[aria-label=Schedule] .search-field input', 'no task is called this');
-  await until("document.querySelectorAll('main[aria-label=Schedule] .row').length === 0 && document.querySelector('main[aria-label=Schedule] .empty')?.textContent.startsWith('Nothing matches')");
-  await fill('main[aria-label=Schedule] .search-field input', '');
-  await until("document.querySelectorAll('main[aria-label=Schedule] .row').length === 1");
-  await shot('schedule');
-  await js("document.getElementById('nav-bots').click()");
-  await until("document.querySelector('main[aria-label=Bots] .row-sub')?.textContent.startsWith('On demand · 3 runs')");
-  const botRows = await js("document.querySelectorAll('main[aria-label=Bots] .row').length");
-  assert.ok(botRows > 1, 'the fixture has more than one bot');
-  await fill('main[aria-label=Bots] .search-field input', 'supplier portal');
-  await until("[...document.querySelectorAll('main[aria-label=Bots] .row-title > span:first-child')].map(node => node.textContent).join() === 'Supplier portal bot'");
-  await fill('main[aria-label=Bots] .search-field input', '');
-  await until(`document.querySelectorAll('main[aria-label=Bots] .row').length === ${botRows}`);
-  await js("document.querySelector('main[aria-label=Bots] .row-head').click()");
-  await until("document.querySelector('main[aria-label=Bots] .report')?.textContent.includes('Orders tab')");
-  assert.equal(await js("!!document.querySelector('main[aria-label=Bots] .report b')"), false);
-  assert.ok(await js("[...document.querySelectorAll('main[aria-label=Bots] button')].some(button => button.textContent.includes('Teach in chat'))"));
-  await js("[...document.querySelectorAll('main[aria-label=Bots] .page-actions button')].at(-1).click()");
-  await until("document.querySelector('main[aria-label=Bots] .editor select')?.value === 'manual'");
+  // Bots and scheduled tasks are one list (#757, board M9). The sidebar lists
+  // the task after the bots, with a clock, and its row shows it on the Bots
+  // page, where every bot and task is a row once and says what it is.
+  const botsPage = 'main[aria-label=Bots]';
+  const rowNames = `[...document.querySelectorAll('${botsPage} .rows > .row .row-title > span:first-child')].map(node => node.textContent).join('|')`;
+  assert.equal(await js("[...document.querySelectorAll('#bots-list > li')].map(row => row.dataset.botId ?? `task:${row.dataset.taskId}`).join('|')"),
+    'b0b0b0b0|b1b1b1b1|task:f1f1f1f1');
+  await js("document.querySelector('.task-item[data-task-id=f1f1f1f1] .chat-open').click()");
+  await until(`document.querySelector('.place')?.dataset.place === 'bots' && document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
+  assert.match(await js(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-sub').textContent`), /^Scheduled task · learns from each run: off · Weekdays at/);
+  await until(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .row-sub')?.textContent.startsWith('Bot · learns from each run · On demand · 3 runs')`);
+  assert.equal(await js(rowNames), 'Supplier portal bot|Price watch bot|Morning inbox summary', 'every bot and task once, the bots first');
+  // One footnote about running while Wingman is closed, for both.
+  assert.equal(await js(`document.querySelectorAll('${botsPage} > .page-note, ${botsPage} > .page-warning').length`), 1);
+  assert.match(await js(`document.querySelector('${botsPage} > .page-note, ${botsPage} > .page-warning').textContent`), /[Bb]ots and scheduled tasks/);
+  // Upcoming, under the bots in the sidebar (the Schedule page before): what
+  // runs next, by day. The on-demand bots have no next run.
+  await js("document.getElementById('nav-upcoming').click()");
+  await until("document.getElementById('bots-view-upcoming')?.getAttribute('aria-pressed') === 'true'");
+  assert.equal(await js(`[...document.querySelectorAll('${botsPage} .upcoming-list button')].map(button => button.querySelector('span').textContent + ':' + button.querySelector('small').textContent).join('|')`),
+    'Morning inbox summary:Scheduled task');
+  await shot('bots-upcoming');
+  // Picking one shows its row in the list.
+  await js(`document.querySelector('${botsPage} .upcoming-list button').click()`);
+  await until(`document.getElementById('bots-view-all')?.getAttribute('aria-pressed') === 'true' && document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
+  // The list can be searched, like every list page: bots and tasks alike.
+  await fill(`${botsPage} .search-field input`, 'no bot or task is called this');
+  await until(`document.querySelectorAll('${botsPage} .rows > .row').length === 0 && document.querySelector('${botsPage} .empty')?.textContent.startsWith('Nothing matches')`);
+  await fill(`${botsPage} .search-field input`, 'supplier portal');
+  await until(`${rowNames} === 'Supplier portal bot'`);
+  await fill(`${botsPage} .search-field input`, 'unread email');
+  await until(`${rowNames} === 'Morning inbox summary'`);
+  await fill(`${botsPage} .search-field input`, '');
+  await until(`document.querySelectorAll('${botsPage} .rows > .row').length === 3`);
+  await js(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .row-head').click()`);
+  await until(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .report')?.textContent.includes('Orders tab')`);
+  assert.equal(await js(`!!document.querySelector('${botsPage} .report b')`), false);
+  assert.ok(await js(`[...document.querySelectorAll('${botsPage} button')].some(button => button.textContent.includes('Teach in chat'))`));
+  // New bot makes either: Learns from each run is on for a bot, which can
+  // wait to be run; off, it is a scheduled task, which needs a schedule.
+  await js(`[...document.querySelectorAll('${botsPage} .page-actions button')].at(-1).click()`);
+  await until(`document.querySelector('${botsPage} .editor select')?.value === 'manual' && document.getElementById('bot-learns')?.checked === true`);
+  await js("document.getElementById('bot-learns').click()");
+  await until(`document.querySelector('${botsPage} .editor select')?.value === 'weekdays' && ![...document.querySelectorAll('${botsPage} .editor select option')].some(option => option.value === 'manual')`);
+  assert.equal(await js(`document.querySelector('${botsPage} .editor button[type=submit]').textContent`), 'Schedule task');
+  assert.equal(await js(`document.querySelector('${botsPage} .editor textarea').closest('label').querySelector('span').textContent`), 'Instructions');
   await shot('bots');
-  await js("[...document.querySelectorAll('main[aria-label=Bots] .editor button')].find(button => button.textContent === 'Cancel').click()");
+  await js(`[...document.querySelectorAll('${botsPage} .editor button')].find(button => button.textContent === 'Cancel').click()`);
+  await until(`!document.querySelector('${botsPage} .editor')`);
+  // Editing the task: Learns from each run is off; turning it on and saving
+  // makes it a bot with the same id (the task's "Make this a bot"), listed
+  // with the bots, here and in the sidebar.
+  const taskButton = label => `[...document.querySelectorAll('${botsPage} .row[data-task-id=f1f1f1f1] button')].find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
+  await until(`!!${taskButton('Edit')}`);
+  await js(`${taskButton('Edit')}.click()`);
+  await until(`document.querySelector('${botsPage} .editor input')?.value === 'Morning inbox summary' && document.getElementById('bot-learns')?.checked === false`);
+  await js("document.getElementById('bot-learns').click()");
+  await until(`document.querySelector('${botsPage} .editor button[type=submit]')?.textContent === 'Save as a bot'`);
+  await js(`document.querySelector('${botsPage} .editor button[type=submit]').click()`);
+  await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-sub')?.textContent.startsWith('Bot · learns from each run · Weekdays at')`);
+  assert.equal(await js(`document.querySelectorAll('${botsPage} .rows > .row').length`), 3, 'still listed once');
+  await until("!!document.querySelector('#bots-list .bot-item[data-bot-id=f1f1f1f1]') && !document.querySelector('#bots-list [data-task-id]')");
+  assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.id === 'f1f1f1f1').kind, 'bot');
   // A bot's row opens the chat with that bot: its bar and intro, and no row
   // among the other chats. Closing it goes back to the chat shown before.
   assert.ok(await js("[...document.querySelectorAll('main[aria-label=Bots] .row-actions button')].some(button => button.textContent.trim() === 'Chat')"));
@@ -2024,17 +2093,39 @@ try {
   await js("document.querySelector('.bot-bar-close').click()");
   await until("!document.querySelector('.bot-bar')");
   await js(`document.querySelector('.chat-item[data-chat-id="${shownBeforeBot}"] .chat-open')?.click()`);
+  // /schedule typed in a chat opens the Bots page's Upcoming view and adds nothing to the conversation.
+  await until("!!document.getElementById('conversation') && !document.querySelector('.place')");
+  const entriesBeforeSchedule = await js("document.querySelectorAll('#messages .message, #messages .turn').length");
+  await send('/schedule');
+  await until("document.querySelector('.place')?.dataset.place === 'bots' && document.getElementById('bots-view-upcoming')?.getAttribute('aria-pressed') === 'true'");
+  await until("[...document.querySelectorAll('main[aria-label=Bots] .upcoming-list span')].some(node => node.textContent === 'Morning inbox summary')");
+  await js("document.getElementById('place-back').click()");
+  await until("!document.querySelector('.place') && !!document.getElementById('conversation')");
+  assert.equal(await js("document.querySelectorAll('#messages .message, #messages .turn').length"), entriesBeforeSchedule);
   await openPlace('skills');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
+  // Skills are named for people (#753): a title and a plain summary, the id
+  // beside a title that does not already say it. A built-in skill gives
+  // both; the fixture skill's title is its own first heading.
+  const skillTitleOf = name => `document.querySelector('main[aria-label=Skills] .row[data-skill-name=${name}] .row-title > span:first-child')?.textContent`;
+  assert.equal(await js(skillTitleOf('browser-research')), 'Web research');
+  assert.equal(await js("document.querySelector('main[aria-label=Skills] .row[data-skill-name=browser-research] .skill-id')?.textContent"), 'browser-research');
+  assert.equal(await js("document.querySelector('main[aria-label=Skills] .row[data-skill-name=browser-research] .row-sub').textContent"),
+    'Answers a question from sources it reads and checks, with dated links you can follow.');
+  assert.equal(await js(skillTitleOf('smoke-steps')), 'Smoke steps');
+  assert.equal(await js("!!document.querySelector('main[aria-label=Skills] .row[data-skill-name=smoke-steps] .skill-id')"), false);
+  // One Learning control, in Settings: the page names the mode and links there.
+  assert.equal(await js("!!document.querySelector('main[aria-label=Skills] select')"), false);
+  assert.equal(await js("document.querySelector('main[aria-label=Skills] .learning-mode .settings-link')?.textContent"), 'Settings, General');
   await shot('skills');
   await fill('main[aria-label=Skills] .search-field input', 'smoke-steps');
-  await until("[...document.querySelectorAll('main[aria-label=Skills] .row-title > span:first-child')].map(node => node.textContent).join() === 'smoke-steps'");
+  await until("[...document.querySelectorAll('main[aria-label=Skills] .row')].map(row => row.dataset.skillName).join() === 'smoke-steps'");
   await fill('main[aria-label=Skills] .search-field input', '');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   // A personal skill is corrected in the app: main refuses an unsafe edit,
   // a saved one is version 2 with its change in History, and the changed
   // text shows as text.
-  const skillRow = "[...document.querySelectorAll('main[aria-label=Skills] .row')].find(row => row.querySelector('.row-title span')?.textContent === 'smoke-steps')";
+  const skillRow = "document.querySelector('main[aria-label=Skills] .row[data-skill-name=smoke-steps]')";
   const skillButton = label => `[...${skillRow}.querySelectorAll('button')].find(button => button.textContent.startsWith(${JSON.stringify(label)}))`;
   const typeSkill = text => js(`(() => { const area = ${skillRow}.querySelector('.skill-editor textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, ${JSON.stringify(text)}); area.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await until(`!!${skillRow}`);
@@ -2138,8 +2229,8 @@ try {
   // The chat with a conversation (the oldest, unless first-run setup ran in
   // a chat of its own before it).
   await js(`${chatItem(firstChat)}.querySelector('.chat-open').click()`);
-  await until("!!document.getElementById('activity-toggle')");
-  await js("document.getElementById('activity-toggle').click()");
+  await until("!!document.getElementById('chat-menu-toggle')");
+  await chooseInMenu('activity-toggle');
   await until("!document.getElementById('activity').hidden && !!document.querySelector('.usage-table')");
   // The context meter: the chat has had requests, so it shows how full it is.
   await until("!!document.querySelector('section[aria-label=Context] .context-meter')");
@@ -2151,9 +2242,9 @@ try {
   assert.equal(await js("document.querySelectorAll('section[aria-label=Usage] .stat-tile').length"), 3);
   assert.equal(await js("document.querySelectorAll('#activity-log .log-detail').length"), 0);
   assert.equal(await js("document.querySelectorAll('.log-fold .log-line:not(.log-detail)').length"), 0);
-  await js("[...document.querySelectorAll('section[aria-label=Log] .chip')].find(chip => chip.textContent.startsWith('Problems')).click()");
+  await js("[...document.querySelectorAll('section[aria-label^=What] .chip')].find(chip => chip.textContent.startsWith('Problems')).click()");
   assert.equal(await js("document.querySelectorAll('#activity-log .log-line:not(.log-warning):not(.log-error)').length"), 0);
-  await js("[...document.querySelectorAll('section[aria-label=Log] .chip')].find(chip => chip.textContent === 'All').click()");
+  await js("[...document.querySelectorAll('section[aria-label^=What] .chip')].find(chip => chip.textContent === 'All').click()");
   await shot('activity');
   await js("document.querySelector('#activity .drawer-body').scrollTo(0, 1e6)");
   await shot('activity-log');
@@ -2161,21 +2252,36 @@ try {
   await js("document.querySelector('.drawer-foot [aria-controls=debug-packs]').click()");
   await until("!!document.getElementById('debug-packs')");
   await shot('activity-packs');
-  await js("document.getElementById('activity-toggle').click()");
+  await chooseInMenu('activity-toggle');
   await until("document.getElementById('activity').hidden");
   await checkPanelFault();
-  // Settling: the chat moves to the Settled group and Wingman shows the most
-  // recent open chat (none is created); reopening it moves it back.
+  // Done (#748): the chat leaves Chats for History and Wingman shows a new
+  // chat; Undo on the notice brings it back. Opened from History, a Done
+  // chat says so, and a message brings it back to Chats.
   const settledChat = await selectedChat();
   await js("document.getElementById('settle-chat').click()");
-  await until(`document.querySelector('.chat-item.selected')?.dataset.chatId !== ${JSON.stringify(settledChat)} && !!document.querySelector('.settled-group')`);
-  await js("document.querySelector('.settled-toggle').click()");
-  await until(`!!document.querySelector('#settled-list ${'.chat-item'}[data-chat-id=${JSON.stringify(settledChat)}]')`);
-  await shot('settled');
-  await js(`${chatItem(settledChat)}.querySelector('.chat-open').click()`);
-  await until("document.querySelector('.status-pill.tone-settled') && document.getElementById('settle-chat')?.textContent.includes('Reopen')");
+  await until(`!${chatItem(settledChat)} && !!document.querySelector('.done-toast') && document.querySelector('.chat-item.selected')?.dataset.chatId !== ${JSON.stringify(settledChat)}`);
+  assert.equal(await js("document.querySelectorAll('#messages .turn, #messages .message-user').length"), 0, 'a new chat is shown');
+  assert.equal(await js("!!document.querySelector('.settled-group, #settled-list')"), false, 'there is no Settled group');
+  await shot('done');
+  await js("document.getElementById('done-undo').click()");
+  await until(`!!${chatItem(settledChat)} && document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(settledChat)} && !document.querySelector('.done-toast')`);
+  const doneTitle = (await js("window.edith.chats.list()")).chats.find(chat => chat.id === settledChat).title;
   await js("document.getElementById('settle-chat').click()");
-  await until(`!document.querySelector('.settled-group') && !!${chatItem(settledChat)}`);
+  await until(`!${chatItem(settledChat)}`);
+  // History lists the conversation (the newest row with its title: with
+  // recovery off, as in this fixture, it is saved under an id of its own).
+  const rowOfDone = `window.edith.sessions().then(items => items.filter(item => item.title === ${JSON.stringify(doneTitle)}).sort((a, b) => b.savedAt.localeCompare(a.savedAt))[0]?.id ?? null)`;
+  await until(rowOfDone);
+  const doneRow = await js(rowOfDone);
+  await js("document.getElementById('nav-history').click()");
+  await until(`!!document.querySelector('.session-row[data-session-id=${JSON.stringify(doneRow)}] .session-open')`);
+  assert.equal(await js(`!!document.querySelector('.session-row[data-session-id=${JSON.stringify(doneRow)}] .tag')`), false, 'a Done row is not tagged In Chats');
+  await js(`document.querySelector('.session-row[data-session-id=${JSON.stringify(doneRow)}] .session-open').click()`);
+  await until("!!document.querySelector('.done-banner') && !document.getElementById('settle-chat')");
+  assert.match(await js("document.getElementById('input').placeholder"), /to continue this chat/);
+  await send('Back to this one');
+  await until(`!!${chatItem(settledChat)} && !document.querySelector('.done-banner') && ${idle}`);
   // Usage limit: the only provider switched off for the day fails a message
   // at once with the reason; Settings shows it and Re-enable restores it.
   const { disableProvider } = await import('../src/providers.js');
@@ -2195,55 +2301,66 @@ try {
   await checkChatConveniences(settledChat);
   await checkBrowser();
   await checkArtifacts();
-  // A place opens in the main area and is never a tab: visiting every place
-  // adds none, the next place replaces the last, and Ctrl+W, Escape or Back
-  // to chat return to the chat in view. Chats are tabs: closing a chat's tab
-  // only hides it, and the sidebar opens it again.
-  const tabKeys = () => js("[...document.querySelectorAll('#workspace-tabs .workspace-tab')].map(tab => tab.dataset.tabKey)");
-  const frontTab = "document.querySelector('#workspace-tabs .workspace-tab.selected')?.dataset.tabKey";
+  // A place opens in the main area: visiting every place shows one at a
+  // time, the next place replaces the last, and Ctrl+W, Escape or Back to
+  // chat return to the chat in view. There is no tab strip (#754).
   const shownPlace = "document.querySelector('.place')?.dataset.place";
-  const tabbedChat = await selectedChat();
-  await until(`${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)}`);
-  const tabsBefore = await tabKeys();
+  const chatInView = `!${shownPlace} && !!document.getElementById('conversation')`;
+  const shownChat = await selectedChat();
+  assert.equal(await js("!!document.querySelector('#workspace-tabs, .workspace-tab')"), false, 'no tab strip');
   const places = await js("[...document.querySelectorAll('#places .place-row, .sidebar-foot .place-row, .bots-group .side-link')].map(row => row.id)");
   for (const id of places) {
     await js(`document.getElementById(${JSON.stringify(id)}).click()`);
     await until(`!!${shownPlace} && document.getElementById(${JSON.stringify(id)}).getAttribute('aria-current') === 'page'`);
     assert.equal(await js("document.querySelectorAll('.place').length"), 1, `${id} replaces the place before it`);
   }
-  assert.deepEqual(await tabKeys(), tabsBefore, 'visiting every place leaves no extra tab');
-  assert.equal(await js(frontTab), undefined, 'no tab is in front while a place shows');
-  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }))");
-  await until(`!${shownPlace} && ${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)} && !!document.getElementById('conversation')`);
-  assert.deepEqual(await tabKeys(), tabsBefore, 'Ctrl+W on a place went back and closed no tab');
+  const key = (init) => js(`window.dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify({ bubbles: true, cancelable: true, ...init })}))`);
+  await key({ key: 'w', ctrlKey: true });
+  await until(chatInView);
+  assert.equal(await selectedChat(), shownChat, 'Ctrl+W on a place went back to the chat in view');
   await js("document.getElementById('nav-history').click()");
   await until(`${shownPlace} === 'history'`);
   await js("document.body.focus(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
-  await until(`!${shownPlace} && ${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)}`);
+  await until(chatInView);
   // Ctrl+, and Ctrl+/ still open Settings and the shortcuts in Help.
-  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true, cancelable: true }))");
+  await key({ key: ',', ctrlKey: true });
   await until(`${shownPlace} === 'settings'`);
-  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', ctrlKey: true, bubbles: true, cancelable: true }))");
+  await key({ key: '/', ctrlKey: true });
   await until(`${shownPlace} === 'help'`);
   await js("document.getElementById('place-back').click()");
-  await until(`!${shownPlace} && ${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)} && document.activeElement?.id === 'input'`);
-  await js(`document.querySelector('[data-tab-key=${JSON.stringify(`chat:${tabbedChat}`)}] .workspace-tab-close').click()`);
-  await until(`!document.querySelector('[data-tab-key=${JSON.stringify(`chat:${tabbedChat}`)}]')`);
-  assert.ok(await js(`!!${chatItem(tabbedChat)}`), 'the chat stays open in the sidebar');
-  await js(`${chatItem(tabbedChat)}.querySelector('.chat-open').click()`);
-  await until(`${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)} && !!document.getElementById('conversation')`);
-  await shot('tabs');
+  await until(`${chatInView} && document.activeElement?.id === 'input'`);
+  // Ctrl+W with the panel open closes it; with nothing to close it does nothing.
+  await js("document.getElementById('browser-toggle').click()");
+  await until("!!document.getElementById('browser-panel')");
+  await key({ key: 'w', ctrlKey: true });
+  await until("!document.getElementById('browser-panel')");
+  await key({ key: 'w', ctrlKey: true });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(await selectedChat(), shownChat, 'Ctrl+W without a place or panel does nothing');
+  assert.equal(await js(chatInView), true);
+  // Ctrl+Tab and Ctrl+1..9 walk the sidebar's chats in its order.
+  const order = await js("[...document.querySelectorAll('#attention-list .chat-item, #chats-list .chat-item')].map(item => item.dataset.chatId)");
+  if (order.length >= 2) {
+    const next = order[(order.indexOf(shownChat) + 1) % order.length];
+    await key({ key: 'Tab', code: 'Tab', ctrlKey: true });
+    await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(next)}`);
+    await key({ key: '1', code: 'Digit1', ctrlKey: true });
+    await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(order[0])}`);
+    await js(`${chatItem(shownChat)}.querySelector('.chat-open').click()`);
+    await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(shownChat)} && !!document.getElementById('conversation')`);
+  }
+  await shot('no-tab-strip');
   window.setSize(520, 650);
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
   assert.equal(await js("document.getElementById('composer').getBoundingClientRect().bottom < innerHeight"), true);
   await shot('narrow');
-  // The sidebar collapses, and a button at the start of the tab strip brings it back.
+  // The sidebar collapses, and a button at the start of the chat's header brings it back.
   await js("document.querySelector('.sidebar-top .icon-button').click()");
   await until("!document.querySelector('#sidebar') || getComputedStyle(document.querySelector('#sidebar')).display === 'none'");
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
   await shot('narrow-collapsed');
-  await js("document.querySelector('.workspace-bar .show-sidebar').click()");
+  await js("document.querySelector('.chat-header .show-sidebar').click()");
   await until("getComputedStyle(document.querySelector('#sidebar')).display !== 'none'");
   await checkCrashLoop();
   assert.deepEqual(errors, []);

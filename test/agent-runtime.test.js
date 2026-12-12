@@ -536,6 +536,8 @@ test("/stop detaches an uncooperative tool and ignores late completion, preservi
   const { agent, ui } = await agentWith(async () => calls("slow", "second"), [custom("slow", (_args, context) => { entered.resolve(context); return completion.promise; }), custom("second", () => { second++; })]);
   const turn = agent.submit("cancel fixture"); const context = await entered.promise;
   agent.cancel(); await turn; assert(context.signal.aborted); assert.equal(second, 0);
+  // A stopped turn is not offered as one to try again (#752).
+  assert(!ui.events.some((e) => e[0] === "message" && e[3]?.retry), "only a failed turn carries retry");
   const saved = JSON.stringify(agent.conversation); const eventCount = ui.events.length;
   completion.resolve({ action: "late" }); await new Promise(setImmediate);
   assert.equal(JSON.stringify(agent.conversation), saved); assert.equal(ui.events.length, eventCount);
@@ -564,6 +566,9 @@ test("three identical failing operations stop with actionable error and valid na
   assert.equal(executed, 3); assert.equal(requests, 3);
   assert.equal(agent.conversation.filter((m) => m.role === "tool").length, 3);
   assert(ui.events.some((e) => e[1] === "ERROR" && e[2].includes("change the arguments")));
+  // A failed chat turn can be tried again (#752): the problem says so.
+  const problem = ui.events.find((e) => e[1] === "ERROR" && e[2].includes("change the arguments"));
+  assert.deepEqual(problem[3], { retry: true });
 });
 
 test("AGENTS editor reads workspace baseline rather than aggregated scope labels", async () => {
@@ -694,8 +699,15 @@ test("provider builder sanitizes fallback and probe definitions and preserves op
     assert(payload.tools.every((t) => Object.keys(t).sort().join() === "function,type"));
     assert.equal(payload.max_tokens, 100); assert.equal(payload.top_p, 0.8);
   }
-  const context = buildRuntimeContext("bridge", "", false, [], TOOL_DEFINITIONS, { "Tool approval": "required" });
-  assert.match(context, /approve each potentially mutating/); assert(!context.includes("Run commands autonomously"));
+  // The approval guidance goes in the turn context, after the conversation (#789).
+  const context = buildRuntimeContext("bridge", "", false, [], TOOL_DEFINITIONS, {});
+  assert.doesNotMatch(context, /approve each potentially mutating|Run commands autonomously/);
+  const request = (value) => buildRequestMessages({ history: [{ role: "user", content: "hi" }], mode: "bridge", guidance: "", guidanceEnabled: false,
+    skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: { "Tool approval": value }, turnState: { now: new Date(0) } }).at(-1).content;
+  const required = request("required");
+  assert.match(required, /WINGMAN TURN CONTEXT[^]*TOOL APPROVAL\nrequired\. [^\n]*approve each potentially mutating[^\n]*Shell execution requires host approval/);
+  assert(!required.includes("Run commands autonomously"));
+  assert.match(request("autonomous (no host confirmation)"), /WINGMAN TURN CONTEXT[^]*TOOL APPROVAL\nautonomous [^\n]*Run commands autonomously/);
 });
 
 test("buildRequestMessages only restructures the static preamble into a cacheable content block when PROMPT_CACHING is on", () => {

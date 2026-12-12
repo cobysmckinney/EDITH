@@ -8,6 +8,7 @@ import { appendTail, LIVE_TAIL_CHARS } from '../step-progress.js';
 import { activityEntry } from './activity-view.js';
 import { artifactOf } from './artifact-view.js';
 import { isFailure } from '../../outcomes.js';
+import { effectLines, effectView } from '../../approval-wording.js';
 import { outcomeBadgeTone } from './outcome-tags.js';
 import { formatDate } from './date-format.js';
 import { boundedText } from './text-format.js';
@@ -122,7 +123,9 @@ function appendText(chat, id, text) {
 
 function addMessage(chat, event, now) {
   const source = event.entry && typeof event.entry === 'object' ? event.entry : {};
-  const entry = { id: source.id, role: String(source.role ?? 'SYSTEM'), text: String(source.text ?? ''), at: now };
+  const entry = { id: source.id, role: String(source.role ?? 'SYSTEM'), text: String(source.text ?? ''), at: now,
+    // A problem "Try again" can repeat (a failed chat turn; src/agent/request.js).
+    ...(source.retry === true && /ERROR/.test(String(source.role)) ? { retry: true } : {}) };
   if (chat.currentTurn && TURN_ROLES.has(entry.role)) return withGroups(chat, [...chat.entries, { ...entry, turnId: chat.currentTurn }]);
   if (/THINKING|TOOL/.test(entry.role)) return addActivity(chat, entry);
   return addOutsideRun(chat, entry);
@@ -517,7 +520,17 @@ const STATUS_VIEW = {
 
 // What the sidebar shows for one chat: a label, a tone for its icon, and
 // whether it waits on the user.
+// A chat whose browser waits on the user (withBrowserWaits) says for what.
+const BROWSER_WAIT_LABEL = {
+  handoff: 'Needs you in its browser',
+  certificate: 'Choose a certificate in its browser',
+  dialog: 'A page in its browser asks you',
+};
+
 export function chatStatusView(summary) {
+  if (BROWSER_WAIT_LABEL[summary?.browserWait] && summary.status !== 'awaiting_approval') {
+    return { status: 'awaiting_approval', tone: 'attention', label: BROWSER_WAIT_LABEL[summary.browserWait] };
+  }
   const status = STATUS_VIEW[summary?.status] ? summary.status : 'idle';
   const view = { status, ...STATUS_VIEW[status] };
   if (status === 'awaiting_approval' && summary.promptKind && summary.promptKind !== 'confirm') view.label = 'Needs your answer';
@@ -561,7 +574,8 @@ export function outcomeView(outcome) {
 }
 
 // The one line a finished turn folds into: "6 steps · 41s · 1 failed".
-export function foldSummary(entries, turn) {
+// showUsage: its tokens and cost too (Settings, General; off for new installs).
+export function foldSummary(entries, turn, { showUsage = true } = {}) {
   const { work } = splitTurn(replyFlow(entries));
   // A subagent's steps are counted in its own row, not the turn's.
   const steps = work.filter((entry) => entry.role === 'STEP' && !entry.parent);
@@ -575,7 +589,7 @@ export function foldSummary(entries, turn) {
   if (duration !== null) parts.push(formatElapsed(duration));
   if (failed) parts.push(`${failed} failed`);
   if (stopped) parts.push(`${stopped} stopped`);
-  if (turn.usage) parts.push(turn.usage);
+  if (turn.usage && showUsage) parts.push(turn.usage);
   // A failed step, or an outcome that failed or did not end properly.
   const attention = failed > 0 || (Boolean(turn.outcome) && isFailure(turn.outcome));
   return { text: parts.join(' · '), steps: steps.length, failed, stopped, attention };
@@ -663,15 +677,20 @@ export function approvalView(prompt) {
   const agent = text(prompt?.agent, 40);
   const details = approvalDetails(text(prompt?.label, 100_000), { agent, risky, targets });
   const careful = risky || Boolean(targets?.reasons.length);
+  // What, Where, Undo and Why (src/approval-wording.js): the same lines the
+  // terminal shows; none when the call could not be described.
+  const effect = effectView(prompt?.effect);
   return {
+    effect, lines: effect ? effectLines(effect, prompt?.reason) : [],
     tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings, elevated, targets,
     agent,
     allowAlways: prompt?.allowAlways === true && !elevated, defaultAction: careful || elevated ? 'deny' : 'approve',
     // What "Always allow" saves, or why it is not offered.
     alwaysScope: prompt?.allowAlways === true && !elevated ? text(prompt?.alwaysScope, 2_000) : '',
     alwaysUnavailable: prompt?.allowAlways === true || elevated ? '' : text(prompt?.alwaysUnavailable, 500),
-    title: risky ? (elevated ? 'Risky action as Administrator: approve?' : 'Risky action: approve?')
-      : text(prompt?.title, 200) || (elevated ? 'Run as Administrator?' : 'Allow this action?'),
+    title: effect ? effect.title
+      : risky ? (elevated ? 'Risky action as Administrator: approve?' : 'Risky action: approve?')
+        : text(prompt?.title, 200) || (elevated ? 'Run as Administrator?' : 'Allow this action?'),
   };
 }
 
@@ -679,27 +698,38 @@ export function approvalView(prompt) {
 // then a problem, then a finished result not looked at yet.
 // What waits on the user: an approval or answer, then a problem. A result
 // not yet read (done) is not waiting: it shows its check in Chats.
+// A chat whose browser waits on the user (a hand-off, a page's dialog, a
+// certificate to choose: withBrowserWaits) waits like an approval.
 const ATTENTION_ORDER = { awaiting_approval: 0, error: 1 };
-const needsAttention = (summary) => Object.hasOwn(ATTENTION_ORDER, summary.status);
+const needsAttention = (summary) => Object.hasOwn(ATTENTION_ORDER, summary.status) || Boolean(summary.browserWait);
+const urgency = (summary) => (summary.browserWait ? 0 : ATTENTION_ORDER[summary.status]);
 // Newest first.
 const byNewest = (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
-const byUrgency = (a, b) => (ATTENTION_ORDER[a.status] - ATTENTION_ORDER[b.status]) || byNewest(a, b);
+const byUrgency = (a, b) => (urgency(a) - urgency(b)) || byNewest(a, b);
+
+// The chats' summaries with what each one's browser waits on the user for
+// (browserWait), from the browser's state (browser-panel-view.js:
+// [{ chat, kind }]). The list itself when no browser waits.
+export function withBrowserWaits(list, waiting) {
+  if (!Array.isArray(waiting) || !waiting.length) return list;
+  const kinds = new Map(waiting.map(item => [item.chat, item.kind]));
+  return list.map(summary => (kinds.has(summary.id) ? { ...summary, browserWait: kinds.get(summary.id) } : summary));
+}
 
 // How many open chats wait on the user (the sidebar's Needs you, and bots'
 // chats that wait), for the "Show sidebar" buttons.
 export const waitingOnUser = (list) => list.filter((summary) => !summary.settled && needsAttention(summary)).length;
 
-// The sidebar's chat bands (board M1): Needs you (waiting on the user, most
-// urgent first), Chats (every other open chat, pinned first, then newest; a
-// working chat shows its spinner and an unread result its check there), then
-// Settled (most recently settled first) until Done replaces Settle (#748).
-const byPinnedThenNewest = (a, b) => (Number(b.pinned === true) - Number(a.pinned === true)) || byNewest(a, b);
+// The sidebar's chat bands (boards M1, M2): Needs you (waiting on the user,
+// most urgent first) and Chats (every other chat, pinned first, then newest;
+// a working chat shows its spinner and an unread result its check there).
+// A Done chat is in neither: it is in History (#748).
+const byPinnedThenNewest = (a, b) => (Number(b.kept === true) - Number(a.kept === true)) || byNewest(a, b);
 export function sidebarSections(list) {
-  const unsettled = list.filter(summary => !summary.settled);
-  const attention = unsettled.filter(needsAttention).sort(byUrgency);
-  const chats = unsettled.filter(summary => !needsAttention(summary)).sort(byPinnedThenNewest);
-  const settled = list.filter(summary => summary.settled).sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0));
-  return { attention, chats, settled };
+  const inChats = list.filter(summary => !summary.settled);
+  const attention = inChats.filter(needsAttention).sort(byUrgency);
+  const chats = inChats.filter(summary => !needsAttention(summary)).sort(byPinnedThenNewest);
+  return { attention, chats };
 }
 
 // A chat that waits for the user's approval or answer, said in one line for
@@ -716,7 +746,8 @@ export function awaitingUserNotice(list, selectedChatId, bots = null) {
   return { chatId: summary.id, text: `Another chat is waiting for ${wants}: ${bot?.name || chatTitle(summary)}` };
 }
 
-// A chat can be settled once it has a conversation and is not working.
+// A chat can be marked Done once it has a conversation and is not working
+// (Done is "settle" in code and stored data).
 export function canSettle(summary) {
   return Boolean(summary?.sessionId) && summary.settled !== true && !['working', 'awaiting_approval'].includes(summary.status);
 }

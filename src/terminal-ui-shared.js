@@ -14,6 +14,7 @@ import { terminalText } from "./ui-helpers.js";
 import { compactLine, describeTool, elapsedLabel } from "./repl-style.js";
 import { toolStepSummary } from "./tool-presentation.js";
 import { isToolFailure } from "./tool-results.js";
+import { effectLines, effectView } from "./approval-wording.js";
 
 // How long a new approval refuses y, a and Enter, so a key already on its way
 // down cannot approve what has not been read. The desktop app waits as long
@@ -83,19 +84,35 @@ export function toolFinishedOutput(tool, result, nested, { activityVisible = fal
 
 // The wording of a tool approval. always: whether "always" is offered;
 // alwaysText: what it saves ("skips this prompt ..."); unavailableText: why
-// it is not offered.
+// it is not offered. With an effect (src/approval-wording.js) the heading is
+// its title, and effect holds the What, Where, Undo and Why lines as the
+// desktop card shows them; without one, the request's own text says it all.
 export function approvalText(tool, { allowAlways = false, alwaysScope, alwaysUnavailable } = {}) {
   const risky = Boolean(tool?.risk?.findings?.length);
   const elevated = tool?.elevated === true;
-  const heading = elevated ? `[ADMIN] Approve ${risky ? "RISKY " : ""}command as Administrator?`
-    : risky ? "Approve RISKY local operation?" : "Approve local operation?";
+  const view = effectView(tool?.effect);
+  const heading = view ? `${elevated ? "[ADMIN] " : ""}${view.title}${elevated ? " as Administrator" : ""}${risky ? " (RISKY)" : ""}`
+    : elevated ? `[ADMIN] Approve ${risky ? "RISKY " : ""}command as Administrator?`
+      : risky ? "Approve RISKY local operation?" : "Approve local operation?";
   const always = Boolean(allowAlways && typeof alwaysScope === "string" && alwaysScope);
   return {
-    risky, elevated, heading, always,
+    risky, elevated, heading, always, effect: effectText(tool?.effect, tool?.reason),
     privileges: elevated ? "Runs as Administrator (elevated, UAC); not a sandbox." : "Runs with your privileges; not a sandbox.",
     alwaysText: always ? `skips this prompt from now on for ${alwaysScope}. Remove it in ${APPROVALS_PATH}.` : "",
     unavailableText: !always && typeof alwaysUnavailable === "string" && alwaysUnavailable ? `Always allow is not offered: ${alwaysUnavailable}` : "",
   };
+}
+
+// An approval's plain lines as text, the labels in one column:
+//   What   Delete "old" and everything in it
+//   Where  C:\Users\alex
+//   Undo   Cannot be undone: deleted files skip the Recycle Bin
+//   Why    "You asked to clear it out." (Wingman's own explanation)
+// "" without an effect.
+export function effectText(effect, reason) {
+  const lines = effectLines(effect, reason);
+  const width = Math.max(0, ...lines.map((line) => line.label.length));
+  return lines.map((line) => `${line.label.padEnd(width)}  ${line.text}${line.note ? ` (${line.note})` : ""}`).join("\n");
 }
 
 // ask_user's answer from what was typed: a number picks that choice, other
@@ -114,6 +131,14 @@ export function optionAnswer(text, options = [], empty = null) {
 export function learnedText(notice = {}, clean = terminalText) {
   const undo = notice.kind === "skill" && notice.status === "applied" && notice.name ? ` (undo: /skills undo ${notice.name})` : "";
   return `${compactLine(clean(notice.text ?? ""), 200)}${undo}`;
+}
+
+// What a failed chat turn adds in the terminal: the desktop's Try again and
+// Troubleshooting are these two commands (src/agent/request.js sets retry).
+export const RETRY_HINT = "/continue tries again. /docs troubleshooting says what to check.";
+export function problemText(text, options) {
+  return options?.retry === true ? `${text}
+${RETRY_HINT}` : text;
 }
 
 // The line that says the next message continues an unfinished task, or null.

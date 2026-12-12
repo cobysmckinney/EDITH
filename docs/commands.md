@@ -36,15 +36,15 @@ Remove an open action (its number in /task, or all) from completion scope, retai
 
 ## `/save`
 
-Save the idle conversation privately in ~/.edith/sessions and keep it: History never removes a kept conversation to stay within its budget.
+Save the idle conversation privately in ~/.edith/sessions and pin it: History never removes a pinned conversation to stay within its budget.
 
 ## `/sessions [delete <id> [<id> ...]]`
 
-List saved conversations and recovery checkpoints, or delete a saved record.
+List saved conversations (pinned ones say so) and recovery checkpoints, or delete a saved record.
 
 ## `/resume <id> [--here]`
 
-Restore idle history without running saved operations. --here explicitly accepts a different workspace; current endpoint/model stay unchanged. Inspect uncertain tool outcomes before continuing. Tool mode is restored for this conversation. Automatic atomic recovery is on by default at tool/turn boundaries. Every conversation is kept until you delete it, within History's budget (the oldest conversations not kept go first; /save keeps one). Set RECOVERY_ENABLED=0 in ~/.edith/config to disable future checkpoints.
+Restore idle history without running saved operations. --here explicitly accepts a different workspace; current endpoint/model stay unchanged. Inspect uncertain tool outcomes before continuing. Tool mode is restored for this conversation. Automatic atomic recovery is on by default at tool/turn boundaries. Every conversation is kept until you delete it, within History's budget (the oldest conversations not pinned go first; /save pins one). Set RECOVERY_ENABLED=0 in ~/.edith/config to disable future checkpoints.
 
 ## `/settings`
 
@@ -84,7 +84,7 @@ Wingman reads the source one document at a time and saves one skill per procedur
 
 ## `/mode [ask|auto|plan]`
 
-ask: every change waits for your approval. auto: changes run without asking. plan: read-only. Wingman investigates and presents a plan; approve it and the chat switches to auto and carries the plan out. In every mode, risky commands and Administrator actions still ask. Works while a task runs. Without a choice the chat follows CONFIRM_TOOLS (ask when set, else auto). Saved with the conversation.
+ask (Asks first): every change waits for your approval. auto (Works on its own): changes run without asking. plan (Plans first): read-only. Wingman investigates and presents a plan; approve it and this chat switches to auto and carries the plan out. In every mode, risky commands and Administrator actions still ask. Works while a task runs. Without a choice the chat follows CONFIRM_TOOLS (ask when set, else auto). Saved with the conversation.
 
 ## `/subagents [list|show <name>|path]`
 
@@ -112,7 +112,7 @@ Attach a file to your next message. Text files are included directly, images are
 
 ## `/schedule [list | pause <id> | resume <id> | run <id> | remove <id>]`
 
-Manage scheduled tasks. Ask Wingman in plain words to schedule one. Tasks run while Wingman is open, or headless with npm start scheduler. Each run is saved as a session, logged in ~/.edith/schedule-runs and announced by notification. A stale lock from a scheduler that exited uncleanly is reclaimed automatically, unless a task process it started is still running; stop that process first. An interrupted task is marked interrupted and never re-run automatically. /schedule lists, pauses, resumes, runs or removes jobs.
+Manage scheduled tasks. Ask Wingman in plain words to schedule one. Tasks run while Wingman is open, or headless with npm start scheduler. Each run is saved as a session, logged in ~/.edith/schedule-runs and announced by notification. A stale lock from a scheduler that exited uncleanly is reclaimed automatically, unless a task process it started is still running; stop that process first. An interrupted task is marked interrupted and never re-run automatically. /schedule lists, pauses, resumes, runs or removes jobs. In the desktop app, /schedule alone opens Upcoming on the Bots page; /schedule list prints the jobs.
 
 ## `/usage`
 

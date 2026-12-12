@@ -1,5 +1,6 @@
 import { recordDiagnostic } from '../diagnostics.js';
 import { formatToolApproval } from '../ui-helpers.js';
+import { effectView, reasonView } from '../approval-wording.js';
 import { describeTool } from '../repl-style.js';
 import { DESKTOP_COMMAND_DETAILS } from '../agent/command-catalog.js';
 import { isToolFailure } from '../tool-results.js';
@@ -153,8 +154,9 @@ export function createDesktopUI(send, onClose = () => {}) {
     },
     // The path behind a file id of a 'turn-files' event, or null.
     recordedFile: (id) => files.pathOf(id),
-    message(role, text) {
-      const entry = { id: ++serial, role: String(role), text: String(text) };
+    // options.retry: a failed chat turn that "Try again" can repeat (/continue).
+    message(role, text, options = {}) {
+      const entry = { id: ++serial, role: String(role), text: String(text), ...(options?.retry === true ? { retry: true } : {}) };
       if (/ERROR/.test(entry.role)) recordDiagnostic('ui_error', { error: entry.text });
       // A copy: append() grows the returned entry, and a stored 'message'
       // event (the replay buffer) must keep the text it was sent with, or a
@@ -205,6 +207,12 @@ export function createDesktopUI(send, onClose = () => {}) {
     openHelp(topic = null, query = '') {
       emit('open-help', { topic: typeof topic === 'string' && /^[a-z0-9-]{1,64}$/.test(topic) ? topic : null,
         query: typeof query === 'string' ? query.slice(0, 100) : '' });
+      return Promise.resolve(false);
+    },
+    // /schedule: the desktop shows the Bots page's Upcoming view, where the
+    // scheduled tasks and bots are listed by their next run.
+    openSchedule() {
+      emit('open-schedule', {});
       return Promise.resolve(false);
     },
     cancelModal() {
@@ -293,8 +301,13 @@ export function createDesktopUI(send, onClose = () => {}) {
         const admin = elevated === true || tool?.elevated === true;
         if (admin) allowAlways = false;
         const hosts = approvalTargets(targets ?? tool?.targets);
+        // What the call will do (built by Wingman's code) and the model's
+        // reason, each as bounded plain data (src/approval-wording.js).
+        const effect = effectView(tool?.effect);
+        const reason = effect ? reasonView(tool?.reason) : '';
         const answer = await request('confirm', { title: admin ? 'Run as Administrator?' : 'Allow this action?', label: formatToolApproval(tool), allowAlways,
           tool: String(tool?.name ?? ''), description: describeApproval(tool), ...(findings.length ? { risk: { findings } } : {}),
+          ...(effect ? { effect } : {}), ...(reason ? { reason } : {}),
           ...(admin ? { elevated: true } : {}), ...(hosts ? { targets: hosts } : {}),
           ...(allowAlways && typeof alwaysScope === 'string' && alwaysScope ? { alwaysScope: alwaysScope.slice(0, 2_000) } : {}),
           ...(!allowAlways && !admin && typeof alwaysUnavailable === 'string' && alwaysUnavailable ? { alwaysUnavailable: alwaysUnavailable.slice(0, 500) } : {}),

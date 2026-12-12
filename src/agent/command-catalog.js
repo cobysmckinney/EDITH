@@ -34,17 +34,18 @@ export const COMMANDS = [
     "Remove an open action (its number in /task, or all) from completion scope,\n" +
     "retaining its historical outcome and unknown-effect retry protection." },
   { name: "/save", description: "Save this conversation", help:
-    `Save the idle conversation privately in ${DATA_DIR_LABEL}/sessions and keep it:\n` +
-    "History never removes a kept conversation to stay within its budget." },
+    `Save the idle conversation privately in ${DATA_DIR_LABEL}/sessions and pin it:\n` +
+    "History never removes a pinned conversation to stay within its budget." },
   { name: "/sessions", description: "Browse saved conversations", helpUsage: "/sessions [delete <id> [<id> ...]]", help:
-    "List saved conversations and recovery checkpoints, or delete a saved record." },
+    "List saved conversations (pinned ones say so) and recovery checkpoints, or\n" +
+    "delete a saved record." },
   { name: "/resume", description: "Continue a saved conversation", usage: "<id> [--here]", help:
     "Restore idle history without running saved operations. --here explicitly accepts\n" +
     "a different workspace; current endpoint/model stay unchanged. Inspect uncertain\n" +
     "tool outcomes before continuing. Tool mode is restored for this conversation.\n" +
     "Automatic atomic recovery is on by default at tool/turn boundaries. Every\n" +
     "conversation is kept until you delete it, within History's budget (the\n" +
-    "oldest conversations not kept go first; /save keeps one).\n" +
+    "oldest conversations not pinned go first; /save pins one).\n" +
     `Set RECOVERY_ENABLED=0 in ${DATA_DIR_LABEL}/config to disable future checkpoints.` },
   { name: "/settings", description: "Configure Wingman", help:
     "Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md." },
@@ -100,16 +101,17 @@ export const COMMANDS = [
     "Skills with passwords or keys, or that tell Wingman to skip approvals, are refused.\n" +
     "Afterwards Wingman follows a learned skill when a task matches it, or start one\n" +
     "with /skills run <name> <task>." },
-  { name: "/mode", description: "Ask, auto or plan: how this chat approves changes", usage: "[ask|auto|plan]", help:
-    "ask: every change waits for your approval. auto: changes run without asking.\n" +
-    "plan: read-only. Wingman investigates and presents a plan; approve it and the chat\n" +
-    "switches to auto and carries the plan out. In every mode, risky commands and\n" +
-    "Administrator actions still ask. Works while a task runs. Without a choice the\n" +
-    "chat follows CONFIRM_TOOLS (ask when set, else auto). Saved with the conversation.",
+  { name: "/mode", description: "Asks first, Works on its own or Plans first: how this chat approves changes", usage: "[ask|auto|plan]", help:
+    "ask (Asks first): every change waits for your approval. auto (Works on its own):\n" +
+    "changes run without asking. plan (Plans first): read-only. Wingman investigates and\n" +
+    "presents a plan; approve it and this chat switches to auto and carries the plan out.\n" +
+    "In every mode, risky commands and Administrator actions still ask. Works while a task\n" +
+    "runs. Without a choice the chat follows CONFIRM_TOOLS (ask when set, else auto).\n" +
+    "Saved with the conversation.",
   picker: [
-    { command: "/mode ask", description: "Approve every change" },
-    { command: "/mode auto", description: "Run changes without asking" },
-    { command: "/mode plan", description: "Read-only: plan first, then run it on approval" },
+    { command: "/mode ask", description: "Asks first: approve every change" },
+    { command: "/mode auto", description: "Works on its own: run changes without asking" },
+    { command: "/mode plan", description: "Plans first: read-only, then run the plan on approval" },
   ] },
   { name: "/subagents", description: "Browse the subagents Wingman can delegate to", helpUsage: "/subagents [list|show <name>|path]", help:
     "Wingman hands self-contained work to subagents with delegate_task. Each works in\n" +
@@ -151,7 +153,8 @@ export const COMMANDS = [
     "A stale lock from a scheduler that exited uncleanly is reclaimed automatically,\n" +
     "unless a task process it started is still running; stop that process first.\n" +
     "An interrupted task is marked interrupted and never re-run automatically.\n" +
-    "/schedule lists, pauses, resumes, runs or removes jobs." },
+    "/schedule lists, pauses, resumes, runs or removes jobs. In the desktop app,\n" +
+    "/schedule alone opens Upcoming on the Bots page; /schedule list prints the jobs." },
   { name: "/usage", description: "Show token usage and cost", help:
     "Token counts (and cost estimates when PRICE_* is set) for the last request,\n" +
     `this conversation, today and recent days. Totals are kept in ${DATA_DIR_LABEL}/usage.json.` },

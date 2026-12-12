@@ -79,9 +79,12 @@ function call(mode, id, name, args) {
 // Turn 1: read the file (round 1), search it (round 2, after the 40k
 // result), answer (round 3). Turn 2: a follow-up answered at once.
 const REQUESTS = ["turn1_round1", "turn1_round2", "turn1_round3", "turn2_round1"];
-async function run(mode) {
-  writeFileSync(CONFIG_PATH, `API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=${mode}\n`);
+// runtime: "claude" or "codex" for a sign-in runtime's requests, laid out by
+// its model profile (the scripted model stands in for the runtime).
+async function run(mode, runtime = "api") {
+  writeFileSync(CONFIG_PATH, `MODEL_RUNTIME=${runtime}\nAPI_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=${mode}\n`);
   process.env.TOOL_MODE = mode;
+  process.env.MODEL_RUNTIME = runtime;
   const replies = [
     call(mode, "call_read", "read_file", { path: BIG_FILE }),
     call(mode, "call_search", "search_files", { pattern: "Line 0400", path: "." }),
@@ -159,7 +162,8 @@ function contextChars(messages) {
     const start = text.indexOf("WINGMAN LOCAL CLIENT CONTEXT");
     if (start < 0) continue;
     const end = text.indexOf("[User message", start);
-    const turn = text.indexOf("WINGMAN TURN CONTEXT", start);
+    // The header itself, not the client context's mention of it.
+    const turn = text.indexOf("WINGMAN TURN CONTEXT (", start);
     const stops = [end, turn].filter((index) => index > start);
     return (stops.length ? Math.min(...stops) : text.length) - start;
   }
@@ -209,17 +213,20 @@ function measure(protocol, sent) {
 try {
   const native = await run("native");
   const bridge = await run("bridge");
-  // A runtime is the bridge request in the runtime's own form; Claude Code
-  // and Codex are given the same input today (src/model-runtimes/common.js).
+  // A runtime's requests are built with its own profile (#789) and measured
+  // in the runtime's own form (src/model-runtimes/common.js).
+  const claude = await run("bridge", "claude");
+  const codex = await run("bridge", "codex");
   const result = { native: measure("native", native), bridge: measure("bridge", bridge),
-    "runtime-claude": measure("runtime", bridge), "runtime-codex": measure("runtime", bridge) };
+    "runtime-claude": measure("runtime", claude), "runtime-codex": measure("runtime", codex) };
   // REQUEST_BUDGET_DUMP=<folder>: also write each request as measured, to
   // see what a snapshot difference is made of.
   const dump = process.argv[4] || "";
   if (dump) {
     mkdirSync(dump, { recursive: true });
-    for (const [protocol, sent] of [["native", native], ["bridge", bridge], ["runtime", bridge]]) {
-      sent.forEach((request, index) => writeFileSync(join(dump, `${surface}-${platform}-${protocol}-${REQUESTS[index]}.txt`), requestText(protocol, request)));
+    for (const [name, sent] of [["native", native], ["bridge", bridge], ["runtime-claude", claude], ["runtime-codex", codex]]) {
+      const protocol = name.startsWith("runtime") ? "runtime" : name;
+      sent.forEach((request, index) => writeFileSync(join(dump, `${surface}-${platform}-${name}-${REQUESTS[index]}.txt`), requestText(protocol, request)));
     }
   }
   process.stdout.write(JSON.stringify(result));

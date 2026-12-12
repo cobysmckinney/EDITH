@@ -1,135 +1,149 @@
-// What the desktop window shows where (src/desktop/renderer/workspace-view.js):
-// the rules useWorkspaceLayout and the chat handlers follow, without React.
+// What the desktop window shows where: the right panel's rules
+// (src/desktop/renderer/panel-view.js, #754) and the main area's
+// (workspace-view.js), which useWorkspaceLayout and the chat handlers
+// follow, without React. There is no tab strip.
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { BROWSER_TAB, EMPTY_TABS, activateTab, artifactTab, chatTab, showBeside, storedTabs } = await import("../src/desktop/renderer/tabs-view.js");
 const { SIDEBAR_WIDTH, SIDE_BY_SIDE_MIN_WIDTH } = await import("../src/desktop/renderer/browser-panel-view.js");
-const view = await import("../src/desktop/renderer/workspace-view.js");
-const { readTabs, sameTabs, sideLayout, visibleTabs, sidebarForPanel, tabsToKeep, tabsWithSelected, artifactsToggle, replaceSide, toggleSideWide,
-  reusableChat, idleChatId, placeToShow } = view;
+const { reusableChat, idleChatId, placeToShow } = await import("../src/desktop/renderer/workspace-view.js");
+const panels = await import("../src/desktop/renderer/panel-view.js");
+const { CLOSED_PANEL, readPanel, storedPanel, samePanel, togglePanel, showPanel, closePanel, toggleWide, backToChat, panelLayout, sidebarForPanel,
+  closeFrontAction, sidebarChatOrder, chatForShortcut, filesArtifact, pickedKey } = panels;
 const { escapeGoesBack } = await import("../src/desktop/renderer/place-keys.js");
+const { withBrowserWaits, chatStatusView, sidebarSections, waitingOnUser } = await import("../src/desktop/renderer/chat-store.js");
+const { browserViewOf } = await import("../src/desktop/renderer/browser-panel-view.js");
 
-const A = "chat-00000000000a", B = "chat-00000000000b";
-const open = (...keys) => keys.reduce((state, key) => activateTab(state, key), EMPTY_TABS);
+const A = "chat-00000000000a", B = "chat-00000000000b", C = "chat-00000000000c", D = "chat-00000000000d";
 // Window widths: room for both panes with the sidebar, only without it, and not at all.
 const ROOMY = SIDE_BY_SIDE_MIN_WIDTH + SIDEBAR_WIDTH + 100, SNUG = SIDE_BY_SIDE_MIN_WIDTH + 100, TIGHT = SIDE_BY_SIDE_MIN_WIDTH - 50;
-const DOC = artifactTab(A, 0, "a1");
+const BROWSER = { open: true, kind: "browser", wide: false };
 
-test("the saved tabs are read back, and anything unreadable gives none", () => {
-  const state = showBeside(open(chatTab(B), chatTab(A)), BROWSER_TAB);
-  const restored = readTabs(JSON.stringify(storedTabs(state)));
-  assert.ok(sameTabs(restored, state));
-  for (const bad of [null, "", "{", "[]", "\"chat\"", "{\"keys\":7}"]) assert.deepEqual(readTabs(bad), EMPTY_TABS, String(bad));
-  assert.equal(sameTabs(state, activateTab(state, chatTab(B))), false, "another tab in front");
-  assert.equal(sameTabs(open(chatTab(A), chatTab(B)), open(chatTab(B), chatTab(A))), false, "the order counts");
+test("the panel is kept across launches, and a layout saved with tabs by an earlier release loads without errors", () => {
+  for (const panel of [CLOSED_PANEL, BROWSER, { open: true, kind: "files", wide: true }]) assert.ok(samePanel(readPanel(storedPanel(panel)), panel));
+  for (const bad of [null, "", "{", "[]", "\"browser\"", "7"]) assert.deepEqual(readPanel(bad), CLOSED_PANEL, String(bad));
+  assert.deepEqual(readPanel(JSON.stringify({ open: true, kind: "nowhere", wide: "yes" })), BROWSER, "unknown values fall back");
+  assert.deepEqual(readPanel(JSON.stringify({ open: false, kind: "files", wide: true })), { open: false, kind: "files", wide: false });
+  // Before 27.1 the window saved tabs ("edith.tabs"): the browser beside the chat, or in front.
+  const tabs = (over) => JSON.stringify({ keys: [`chat:${A}`, "browser"], active: `chat:${A}`, beside: null, lastMain: `chat:${A}`, lastBeside: null, ...over });
+  assert.deepEqual(readPanel(null, tabs({ beside: "browser" })), BROWSER);
+  assert.deepEqual(readPanel(null, tabs({ active: "browser" })), { open: true, kind: "browser", wide: true });
+  assert.deepEqual(readPanel(null, tabs({})), CLOSED_PANEL, "the browser's tab was open but not on screen");
+  assert.deepEqual(readPanel(null, JSON.stringify({ keys: [`chat:${A}`, "page:settings"], active: "page:settings" })), CLOSED_PANEL, "page tabs of 6.x");
+  for (const bad of [null, "", "{", "[]", "{\"keys\":7}", "{\"keys\":[\"browser\"],\"beside\":{}}"]) assert.doesNotThrow(() => readPanel(null, bad), String(bad));
+  assert.deepEqual(readPanel(storedPanel(CLOSED_PANEL), tabs({ beside: "browser" })), CLOSED_PANEL, "the panel's own saved state wins");
 });
 
-test("the browser or a document sits beside the chat when there is room, and otherwise has the whole place", () => {
-  const chatOnly = open(chatTab(A));
-  assert.deepEqual(sideLayout(chatOnly, ROOMY, false), { wantsBeside: false, sideInFront: false, besideShown: false, besideCovers: false, sideKey: null, solo: false });
-  const beside = showBeside(chatOnly, BROWSER_TAB);
-  assert.deepEqual(sideLayout(beside, ROOMY, false), { wantsBeside: true, sideInFront: false, besideShown: true, besideCovers: false, sideKey: BROWSER_TAB, solo: false });
-  assert.equal(sideLayout(beside, SNUG, true).besideShown, true, "without the sidebar it fits");
-  assert.deepEqual(sideLayout(beside, SNUG, false), { wantsBeside: true, sideInFront: false, besideShown: false, besideCovers: true, sideKey: BROWSER_TAB, solo: true });
-  const inFront = activateTab(chatOnly, DOC);
-  assert.deepEqual(sideLayout(inFront, ROOMY, false), { wantsBeside: false, sideInFront: true, besideShown: false, besideCovers: false, sideKey: DOC, solo: true });
-  // What is on screen, as the browser button and the Files button see it.
-  assert.deepEqual(visibleTabs(chatOnly, ROOMY, false), [chatTab(A)]);
-  assert.deepEqual(visibleTabs(beside, ROOMY, false), [chatTab(A), BROWSER_TAB]);
-  assert.deepEqual(visibleTabs(beside, SNUG, false), [BROWSER_TAB], "too narrow: the browser covers the chat");
-  assert.deepEqual(visibleTabs(inFront, TIGHT, true), [DOC]);
+test("the header's buttons and the switch open, change and close the panel", () => {
+  assert.deepEqual(togglePanel(CLOSED_PANEL, "browser"), BROWSER);
+  assert.deepEqual(togglePanel(BROWSER, "browser"), CLOSED_PANEL);
+  assert.deepEqual(togglePanel(BROWSER, "files"), { open: true, kind: "files", wide: false }, "Files on the browser switches");
+  assert.deepEqual(showPanel({ ...BROWSER, wide: true }, "files"), { open: true, kind: "files", wide: true }, "the switch keeps the whole window");
+  assert.deepEqual(showPanel(BROWSER, "nowhere"), BROWSER);
+  assert.deepEqual(closePanel({ ...BROWSER, wide: true }), { open: false, kind: "browser", wide: false }, "it opens beside the chat next time");
+  assert.deepEqual(toggleWide(BROWSER), { ...BROWSER, wide: true });
+  assert.deepEqual(toggleWide(CLOSED_PANEL), CLOSED_PANEL);
 });
 
-test("a place opens over the chat: the browser beside stays, one in front is covered", () => {
-  const beside = showBeside(open(chatTab(A)), BROWSER_TAB);
-  assert.deepEqual(sideLayout(beside, ROOMY, false, "settings"), sideLayout(beside, ROOMY, false), "the browser stays beside the place");
-  assert.deepEqual(visibleTabs(beside, ROOMY, false, "history"), [chatTab(A), BROWSER_TAB]);
-  const inFront = activateTab(open(chatTab(A)), BROWSER_TAB);
-  assert.deepEqual(sideLayout(inFront, ROOMY, false, "settings"), { wantsBeside: false, sideInFront: false, besideShown: false, besideCovers: false, sideKey: null, solo: false });
-  assert.deepEqual(visibleTabs(inFront, ROOMY, false, "settings"), [], "the browser is under the place: its button opens it again");
+test("the panel sits beside the chat when there is room, and otherwise has the whole place", () => {
+  const at = (panel, windowWidth, collapsed = false, place = null) => panelLayout(panel, { windowWidth, collapsed, place });
+  assert.deepEqual(at(CLOSED_PANEL, ROOMY), { shown: false, solo: false, beside: false, wantsBeside: false, inFront: false });
+  assert.deepEqual(at(BROWSER, ROOMY), { shown: true, solo: false, beside: true, wantsBeside: true, inFront: false });
+  assert.equal(at(BROWSER, SNUG, true).beside, true, "without the sidebar it fits");
+  assert.deepEqual(at(BROWSER, SNUG), { shown: true, solo: true, beside: false, wantsBeside: true, inFront: false }, "the sidebar takes the room until it gives way");
+  assert.deepEqual(at({ ...BROWSER, wide: true }, ROOMY), { shown: true, solo: true, beside: false, wantsBeside: false, inFront: true });
+  assert.equal(at(BROWSER, TIGHT, true).solo, true, "a narrow window: the panel has the whole place");
+  // A place: the panel beside stays beside it; one with the whole place is covered.
+  assert.deepEqual(at(BROWSER, ROOMY, false, "settings"), at(BROWSER, ROOMY));
+  assert.equal(at({ ...BROWSER, wide: true }, ROOMY, false, "settings").shown, false);
+  assert.equal(at(BROWSER, TIGHT, true, "history").shown, false);
+});
+
+test("Chat in a panel with the whole place brings the chat back, beside the panel when there is room", () => {
+  assert.deepEqual(backToChat({ ...BROWSER, wide: true }, true), BROWSER);
+  assert.deepEqual(backToChat({ ...BROWSER, wide: true }, false), CLOSED_PANEL, "no room for both: the panel closes");
+  assert.deepEqual(backToChat(BROWSER, false), CLOSED_PANEL);
+  assert.deepEqual(backToChat(CLOSED_PANEL, true), CLOSED_PANEL);
+});
+
+test("the sidebar gives way to a panel beside only when that makes it fit, and comes back after", () => {
+  const base = { wantsBeside: true, collapsed: false, hiddenForPanel: false };
+  assert.equal(sidebarForPanel({ ...base, windowWidth: SNUG }), "hide");
+  assert.equal(sidebarForPanel({ ...base, windowWidth: ROOMY }), null, "room enough with the sidebar");
+  assert.equal(sidebarForPanel({ ...base, windowWidth: TIGHT }), null, "hiding it would not make room");
+  assert.equal(sidebarForPanel({ ...base, collapsed: true, windowWidth: SNUG }), null, "already hidden");
+  const after = { wantsBeside: false, collapsed: true, windowWidth: SNUG };
+  assert.equal(sidebarForPanel({ ...after, hiddenForPanel: true }), "show");
+  assert.equal(sidebarForPanel({ ...after, hiddenForPanel: false }), null, "the user hid it: it stays hidden");
+});
+
+test("Ctrl+W goes back from a place, otherwise closes the panel, otherwise does nothing", () => {
+  assert.equal(closeFrontAction({ place: "settings", panelShown: true }), "back");
+  assert.equal(closeFrontAction({ place: null, panelShown: true }), "close-panel");
+  assert.equal(closeFrontAction({ place: null, panelShown: false }), null, "Done stays a deliberate click");
+});
+
+test("Ctrl+Tab and Ctrl+1..9 walk the sidebar's chats in its order and wrap around", () => {
+  const list = [
+    { id: A, status: "idle", createdAt: 1 },
+    { id: B, status: "awaiting_approval", createdAt: 2 },
+    { id: C, status: "idle", createdAt: 3, pinned: true },
+    { id: D, status: "idle", createdAt: 4, settled: true },
+    { id: "chat-00000000000e", status: "idle", createdAt: 5, botId: "inbox" },
+  ];
+  const order = sidebarChatOrder(list, [{ id: "inbox" }]);
+  assert.deepEqual(order, [B, C, A], "Needs you, then Chats pinned first; settled and bots' chats left out");
+  assert.deepEqual(sidebarChatOrder([{ id: A, status: "idle", createdAt: 1 }, { id: B, status: "idle", createdAt: 2, browserWait: "handoff" }], null), [B, A],
+    "a chat whose browser waits on the user is in Needs you");
+  assert.equal(chatForShortcut(order, B, { step: 1 }), C);
+  assert.equal(chatForShortcut(order, A, { step: 1 }), B, "wraps around");
+  assert.equal(chatForShortcut(order, B, { step: -1 }), A);
+  assert.equal(chatForShortcut(order, D, { step: 1 }), B, "from a chat not in the order: the first");
+  assert.equal(chatForShortcut(order, D, { step: -1 }), A, "or the last");
+  assert.equal(chatForShortcut(order, B, { index: 2 }), A);
+  assert.equal(chatForShortcut(order, B, { index: 5 }), null);
+  assert.equal(chatForShortcut([], null, { step: 1 }), null);
+});
+
+test("the Files panel shows the document last picked in this conversation of the chat, else the newest", () => {
+  const chat = { id: A, conversation: 0, artifacts: [{ id: "a1" }, { id: "a2" }, { id: "a3" }] };
+  assert.equal(filesArtifact(chat, null).id, "a3");
+  assert.equal(filesArtifact(chat, "a1").id, "a1");
+  assert.equal(filesArtifact(chat, "a9").id, "a3", "one no longer in the chat");
+  assert.equal(filesArtifact({ ...chat, artifacts: [] }, "a1"), null);
+  assert.equal(filesArtifact(null, "a1"), null);
+  assert.equal(pickedKey(chat), `${A}:0`);
+  assert.notEqual(pickedKey({ ...chat, conversation: 1 }), pickedKey(chat), "a new conversation numbers its documents from a1 again");
+  assert.equal(pickedKey(null), "");
+});
+
+test("a chat whose browser waits on the user is marked Needs you, saying for what (#809)", () => {
+  // The browser's state lists them, checked: chat ids and known kinds only.
+  const view = browserViewOf({ tabs: [], waiting: [{ chat: B, kind: "handoff" }, { chat: C, kind: "certificate" }, { chat: "../x", kind: "dialog" }, { chat: D, kind: "cookie" }, null] });
+  assert.deepEqual(view.waiting, [{ chat: B, kind: "handoff" }, { chat: C, kind: "certificate" }]);
+  assert.deepEqual(browserViewOf({ tabs: [] }).waiting, []);
+  const list = [{ id: A, status: "idle", createdAt: 1 }, { id: B, status: "working", createdAt: 2 }, { id: C, status: "awaiting_approval", createdAt: 3 }];
+  assert.equal(withBrowserWaits(list, []), list, "the same list when nothing waits");
+  const marked = withBrowserWaits(list, view.waiting);
+  assert.deepEqual(sidebarSections(marked).attention.map((item) => item.id), [C, B]);
+  assert.equal(waitingOnUser(marked), 2);
+  assert.deepEqual(chatStatusView(marked[1]), { status: "awaiting_approval", tone: "attention", label: "Needs you in its browser" });
+  assert.equal(chatStatusView({ ...marked[0], browserWait: "certificate" }).label, "Choose a certificate in its browser");
+  assert.equal(chatStatusView({ ...marked[0], browserWait: "dialog" }).label, "A page in its browser asks you");
+  assert.equal(chatStatusView(marked[2]).label, "Needs approval", "an approval in the chat says so first");
 });
 
 test("a place opens only when it is one this platform has", () => {
-  for (const place of ["settings", "history", "skills", "memory", "help", "bots", "schedule"]) assert.equal(placeToShow(place, { windowsAdmin: false }), place);
+  for (const place of ["settings", "history", "skills", "memory", "help", "bots"]) assert.equal(placeToShow(place, { windowsAdmin: false }), place);
+  // Schedule is the Bots page's Upcoming view (#757): navigate turns it into
+  // Bots before a place is chosen, so it is not a place of its own.
+  assert.equal(placeToShow("schedule", { windowsAdmin: false }), null);
   // The Windows admin places need the pack; before the overview arrives they open (the page checks again).
   assert.equal(placeToShow("scripts", { windowsAdmin: false }), null);
   assert.equal(placeToShow("changes", { windowsAdmin: false }), null);
   assert.equal(placeToShow("changes", { windowsAdmin: true }), "changes");
   assert.equal(placeToShow("scripts", null), "scripts");
   for (const other of ["chat", "browser", "artifact", "usage", "none", "nowhere", "__proto__", undefined]) assert.equal(placeToShow(other, null), null, String(other));
-});
-
-test("the sidebar gives way to a panel beside only when that makes it fit, and comes back after", () => {
-  const base = { wantsBeside: true, sideInFront: false, collapsed: false, hiddenForPanel: false };
-  assert.equal(sidebarForPanel({ ...base, windowWidth: SNUG }), "hide");
-  assert.equal(sidebarForPanel({ ...base, windowWidth: ROOMY }), null, "room enough with the sidebar");
-  assert.equal(sidebarForPanel({ ...base, windowWidth: TIGHT }), null, "hiding it would not make room");
-  assert.equal(sidebarForPanel({ ...base, collapsed: true, windowWidth: SNUG }), null, "already hidden");
-  const after = { wantsBeside: false, sideInFront: false, collapsed: true, windowWidth: SNUG };
-  assert.equal(sidebarForPanel({ ...after, hiddenForPanel: true }), "show");
-  assert.equal(sidebarForPanel({ ...after, hiddenForPanel: false }), null, "the user hid it: it stays hidden");
-  assert.equal(sidebarForPanel({ ...after, sideInFront: true, hiddenForPanel: true }), null, "the panel is still on screen");
-});
-
-test("tabs of closed chats and gone documents close", () => {
-  const chats = {
-    [A]: { id: A, conversation: 1, hydrated: true, artifacts: [{ id: "a1" }] },
-    [B]: { id: B, conversation: 0, hydrated: false, artifacts: [] },
-  };
-  // At launch the list is complete: a restored tab of a chat not in it closes.
-  const atLaunch = tabsToKeep({ open: new Set([A]), seen: null, chats });
-  assert.equal(atLaunch(chatTab(A)), true);
-  assert.equal(atLaunch(chatTab(B)), false);
-  // Later, a chat closes only once it left the list: a new one may have its tab first.
-  const later = tabsToKeep({ open: new Set([A]), seen: new Set([A, B]), chats });
-  assert.equal(later(chatTab(B)), false);
-  assert.equal(tabsToKeep({ open: new Set([A]), seen: new Set([A]), chats })(chatTab(B)), true);
-  // Documents: of the chat's current conversation, and still in its list (once loaded).
-  const keep = tabsToKeep({ open: new Set([A, B]), seen: new Set([A, B]), chats });
-  assert.equal(keep(artifactTab(A, 1, "a1")), true);
-  assert.equal(keep(artifactTab(A, 1, "a2")), false);
-  assert.equal(keep(artifactTab(A, 0, "a1")), false, "an earlier conversation's document");
-  assert.equal(keep(artifactTab(B, 0, "a4")), true, "not loaded yet: kept");
-  assert.equal(keep(artifactTab("chat-00000000000c", 0, "a1")), false);
-  assert.equal(keep(BROWSER_TAB), true);
-});
-
-test("the chat the main process makes active comes to the front unless the browser or a document is in front", () => {
-  const onBrowser = open(chatTab(A), BROWSER_TAB);
-  const behind = tabsWithSelected(onBrowser, B, false);
-  assert.equal(behind.active, BROWSER_TAB, "the browser stays in front");
-  assert.ok(behind.keys.includes(chatTab(B)));
-  assert.equal(tabsWithSelected(onBrowser, B, true).active, chatTab(B), "after closing the chat in front it follows");
-  assert.equal(tabsWithSelected(open(chatTab(A)), B, false).active, chatTab(B));
-  assert.equal(tabsWithSelected(EMPTY_TABS, B, false).active, chatTab(B));
-});
-
-test("the Files button closes the chat's document on screen, or shows the last one shown, or the newest", () => {
-  const artifacts = [{ id: "a1" }, { id: "a2" }, { id: "a3" }];
-  assert.deepEqual(artifactsToggle([chatTab(A), artifactTab(A, 0, "a2")], A, artifacts, "a1"), { close: artifactTab(A, 0, "a2") });
-  assert.deepEqual(artifactsToggle([chatTab(A), artifactTab(B, 0, "a2")], A, artifacts, "a1"), { show: "a1" }, "another chat's document does not count");
-  assert.deepEqual(artifactsToggle([chatTab(A)], A, artifacts, undefined), { show: "a3" });
-  assert.deepEqual(artifactsToggle([chatTab(A)], A, artifacts, "a9"), { show: "a3" }, "the last one shown is gone");
-  assert.equal(artifactsToggle([chatTab(A)], A, [], undefined), null);
-});
-
-test("picking another document replaces the one shown, beside or in front, and the split button moves it", () => {
-  const first = artifactTab(A, 0, "a1"), second = artifactTab(A, 0, "a2");
-  const beside = showBeside(open(chatTab(A)), first);
-  const replaced = replaceSide(beside, first, second);
-  assert.equal(replaced.active, chatTab(A));
-  assert.equal(replaced.beside, second);
-  assert.ok(!replaced.keys.includes(first));
-  const inFront = activateTab(open(chatTab(A)), first);
-  const front = replaceSide(inFront, first, second);
-  assert.equal(front.active, second);
-  assert.ok(!front.keys.includes(first));
-  // Split: in front it goes beside the chat last in front; beside, it comes to the front.
-  const split = toggleSideWide(inFront, first);
-  assert.equal(split.active, chatTab(A));
-  assert.equal(split.beside, first);
-  assert.equal(toggleSideWide(split, first).active, first);
 });
 
 test("a new or resumed conversation takes over the shown chat only when it is empty, idle and nobody's", () => {

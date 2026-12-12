@@ -169,9 +169,9 @@ Sent only when set, and forwarded to Codex and Claude Code where they support it
 
 ### CONFIRM_TOOLS
 
-What a chat without a chosen approval mode does: 0 runs changes without asking (auto), 1 asks before each operation that may change something (ask), including shell, make_directory and custom tools not declared read-only. Only y approves. See [Approvals and modes](approvals.md).
+The mode a chat without a chosen approval mode is in: 1 is Asks first (ask mode: each operation that may change something asks, including shell, make_directory and custom tools not declared read-only), 0 is Works on its own (auto: changes run without asking). New installs are written with 1; a configuration without the key keeps 0. Only y approves. See [Approvals and modes](approvals.md).
 
-*Default: 0 · Values: 1 or 0 · Changed in: Settings, General*
+*Default: 0 · Values: 1 or 0 · Changed in: Settings, General (New chats start in)*
 
 ### CONFIRM_TOOLS_SKIP
 
@@ -303,7 +303,7 @@ What closing the window does while chats have tasks running: ask (the question h
 
 How Wingman learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its chat. See [Skills and subagents](skills-and-subagents.md).
 
-*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, General; the Skills page*
+*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, General*
 
 ### LEARNING_DAILY_LIMIT
 

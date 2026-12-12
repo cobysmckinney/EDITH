@@ -82,23 +82,27 @@ export function useSnapshots(store, dispatch) {
 // document has the whole place) or a run is writing its reply there (the
 // chat's Activity log keeps it; localError). shownRef: { page, solo }, what
 // the window shows (useWorkspaceLayout keeps it current).
+// A problem's toast stays until it is dismissed; a notice (setToast: text
+// size and the like) goes away by itself (toastTimesOut).
+export const toastTimesOut = kind => kind !== 'error';
 export function useProblems(storeRef, dispatch) {
-  const [toast, setToast] = useState('');
+  const [shown, setShown] = useState({ text: '', kind: 'info' });
   const shownRef = useRef({ page: 'none', solo: false });
+  const setToast = useCallback(text => setShown({ text: String(text ?? ''), kind: 'info' }), []);
   const report = useCallback((error, chatId) => {
     const text = error?.message || String(error);
     const { selectedChatId, chats } = storeRef.current;
     const target = chatId && chats[chatId] ? chatId : selectedChatId;
     dispatch({ type: 'error', chatId: target, text, now: Date.now() });
-    if (errorNeedsToast(storeRef.current, target, shownRef.current)) setToast(text);
+    if (errorNeedsToast(storeRef.current, target, shownRef.current)) setShown({ text, kind: 'error' });
   }, []);
-  const dismissToast = useCallback(() => setToast(''), []);
+  const dismissToast = useCallback(() => setShown({ text: '', kind: 'info' }), []);
   useEffect(() => {
-    if (!toast) return undefined;
-    const timer = setTimeout(() => setToast(''), TOAST_MS);
+    if (!shown.text || !toastTimesOut(shown.kind)) return undefined;
+    const timer = setTimeout(dismissToast, TOAST_MS);
     return () => clearTimeout(timer);
-  }, [toast]);
-  return { toast, setToast, dismissToast, report, shownRef };
+  }, [shown]);
+  return { toast: shown.text, toastKind: shown.kind, setToast, dismissToast, report, shownRef };
 }
 
 const WELCOME_SINCE_KEY = 'edith.welcomeSince';
@@ -119,11 +123,16 @@ export function useOverview(refresh) {
   return useLoader(() => api.overview(overviewSince), refresh, overviewSince).data;
 }
 
-// Bots pinned in the sidebar (null until loaded); a row opens the chat with that bot.
+// Bots pinned in the sidebar, and the scheduled tasks listed with them
+// (#757); each null until loaded. A bot's row opens the chat with that bot.
+// reloadBots reads both again.
 export function useBots(refresh) {
   const { data, reload } = useLoader(api.bots.view, refresh);
+  const { data: schedule, reload: reloadSchedule } = useLoader(api.schedule, refresh);
   const bots = useMemo(() => (data ? (Array.isArray(data.bots) ? data.bots : []) : null), [data]);
-  return { bots, reloadBots: reload };
+  const tasks = useMemo(() => (schedule ? (Array.isArray(schedule.jobs) ? schedule.jobs : []) : null), [schedule]);
+  const reloadBots = useCallback(() => Promise.all([reload(), reloadSchedule()]), []);
+  return { bots, tasks, reloadBots };
 }
 
 // The model providers, for the pickers and Settings. load() fetches them; the

@@ -1,8 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { approvalView } from './chat-store.js';
 import { Markdown } from './Markdown.jsx';
 import { SettingsLink } from './ui.jsx';
 import { usePromptFocus } from './focus-policy.js';
+import { MODE_NAMES } from '../../approval-wording.js';
 
 // A question from the agent, shown inline in the chat that asked it: an
 // approval for a tool call, a choice, a line of text (masked for secrets) or
@@ -30,6 +31,19 @@ function TargetHosts({ targets }) {
     </ul>
     {targets.reasons.map((reason, index) => <p key={index} className="target-reason">Always asks: {reason}</p>)}
   </div>;
+}
+
+// What, Where, Undo and Why: written by Wingman's code from the call, except
+// Why, the model's own reason, quoted and labelled as such. Plain text only.
+function EffectLines({ lines, undoable }) {
+  return <dl id="approval-effect" className="approval-effect" aria-label="What will happen">
+    {lines.map(line => <React.Fragment key={line.label}>
+      <dt>{line.label}</dt>
+      <dd className={line.label === 'Undo' ? `undo-${undoable}` : line.note ? 'approval-why' : undefined}>
+        {line.text}{line.note && <small>{line.note}</small>}
+      </dd>
+    </React.Fragment>)}
+  </dl>;
 }
 
 // Username and password for a remote host. The password field is never
@@ -85,19 +99,37 @@ function ApprovalCard({ prompt, onAnswer }) {
   // accepts nothing for a moment after the prompt appears.
   const careful = view.defaultAction === 'deny';
   const armed = usePromptFocus(prompt.id, cardRef, careful ? denyRef : approveRef, !careful);
+  const [always, setAlways] = useState(false);
+  const alwaysRef = useRef(null);
+  const returned = useRef(false);
+  // Back from the "Always allow…" step puts the focus where it was.
+  useEffect(() => {
+    if (always || !returned.current) return;
+    returned.current = false;
+    alwaysRef.current?.focus();
+  }, [always]);
   const affirm = value => { if (armed) onAnswer(value); };
+  if (always) return <AlwaysAllowStep prompt={prompt} view={view} onAnswer={onAnswer} onBack={() => { returned.current = true; setAlways(false); }} />;
+  // With What, Where and Undo the request itself is the evidence: the exact
+  // command stays in view for risky and Administrator actions (on a managed
+  // computer it is the record of what was approved) and goes under Details
+  // for routine ones. Without them the card describes the call as before.
+  const plain = view.lines.length > 0;
+  const evidence = view.details && <pre id="prompt-label" className="prompt-details">{view.details}</pre>;
+  const evidenceLabel = view.details.startsWith('$ ') ? 'Exact command' : 'Exact request';
   return <section id="prompt" ref={cardRef} tabIndex={-1} className={`prompt-card approval${view.risky ? ' approval-risky' : ''}${view.elevated ? ' approval-elevated' : ''}`} data-kind="confirm"
-    role="alertdialog" aria-modal="false" aria-labelledby="prompt-title" aria-describedby="prompt-description" onKeyDown={useEscape(onAnswer)}>
+    role="alertdialog" aria-modal="false" aria-labelledby="prompt-title" aria-describedby={plain ? 'approval-effect' : 'prompt-description'} onKeyDown={useEscape(onAnswer)}>
     <header className="prompt-head">
       <span className="prompt-icon" aria-hidden="true">{careful ? '⚠' : '?'}</span>
       <div>
-        <h2 id="prompt-title">{view.title}</h2>
         {view.elevated && <p className="admin-badge">Runs as Administrator</p>}
+        <h2 id="prompt-title">{view.title}</h2>
         {view.agent && <p className="agent-badge">Requested by the {view.agent} subagent</p>}
-        <p id="prompt-description">{view.description || view.tool || 'Wingman wants to take an action.'}</p>
+        {!plain && <p id="prompt-description">{view.description || view.tool || 'Wingman wants to take an action.'}</p>}
       </div>
-      {view.tool && <code className="prompt-tool">{view.tool}</code>}
+      {!plain && view.tool && <code className="prompt-tool">{view.tool}</code>}
     </header>
+    {plain && <EffectLines lines={view.lines} undoable={view.effect.undoable} />}
     {view.targets && <TargetHosts targets={view.targets} />}
     {view.risky && <ul className="risk-findings" aria-label="Why this needs care">
       {view.findings.map((finding, index) => <li key={index}>
@@ -106,18 +138,50 @@ function ApprovalCard({ prompt, onAnswer }) {
         {finding.reason && <p>{finding.reason}</p>}
       </li>)}
     </ul>}
-    {view.details && <pre id="prompt-label" className="prompt-details">{view.details}</pre>}
-    {view.allowAlways && view.alwaysScope && <p id="always-scope" className="always-scope">
-      <strong>Always allow</strong> skips this prompt from now on for {view.alwaysScope}. You can remove the rule in <SettingsLink tab="permissions" />.</p>}
-    {view.alwaysUnavailable && <p id="always-scope" className="always-scope">Always allow is not offered: {view.alwaysUnavailable}</p>}
+    {!plain && evidence}
+    {plain && evidence && (careful || view.elevated)
+      && <div className="approval-exact"><div className="approval-exact-label">{evidenceLabel}</div>{evidence}</div>}
+    {plain && <details className="approval-more">
+      <summary>Details</summary>
+      {evidence && !(careful || view.elevated) && <><div className="approval-exact-label">{evidenceLabel}</div>{evidence}</>}
+      {view.tool && <p>Tool: <code>{view.tool}</code></p>}
+    </details>}
+    {view.alwaysUnavailable && <p className="always-scope">Always allow is not offered: {view.alwaysUnavailable}</p>}
     <div className="prompt-actions">
-      <button id="cancel" ref={denyRef} type="button" className={careful ? 'primary-button' : 'outline-button'} onClick={() => onAnswer(null)}>Deny</button>
-      {view.allowAlways && <button id="always" type="button" className="outline-button" aria-disabled={!armed} onClick={() => affirm('always')}
-        aria-describedby={view.alwaysScope ? 'always-scope' : undefined}
-        title="Saves a rule you can remove in Settings, Permissions">Always allow</button>}
+      <button id="cancel" ref={denyRef} type="button" className={careful ? 'primary-button' : 'outline-button'} onClick={() => onAnswer(null)}>Don't allow</button>
+      {view.allowAlways && <button id="always" ref={alwaysRef} type="button" className="outline-button" aria-disabled={!armed} aria-haspopup="dialog"
+        onClick={() => { if (armed) setAlways(true); }} title="Shows what it would allow before saving anything">Always allow…</button>}
       <button id="confirm" ref={approveRef} type="button" className={careful ? 'danger-button' : 'primary-button'} aria-disabled={!armed} onClick={() => affirm('approve')}>
-        {view.elevated ? 'Run as Administrator' : view.risky ? 'Approve anyway' : 'Approve'}
+        Allow once
       </button>
+    </div>
+  </section>;
+}
+
+// "Always allow…" in its own step: what the saved rule covers, stated before
+// anything is saved. Back returns to the request; Always allow accepts nothing
+// for a moment after the step appears, and Back has the focus.
+function AlwaysAllowStep({ prompt, view, onAnswer, onBack }) {
+  const cardRef = useRef(null);
+  const backRef = useRef(null);
+  const armed = usePromptFocus(`${prompt.id}:always`, cardRef, backRef, false);
+  const back = event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault(); event.stopPropagation();
+    onBack();
+  };
+  return <section id="prompt" ref={cardRef} tabIndex={-1} className="prompt-card approval always-step" data-kind="confirm"
+    role="alertdialog" aria-modal="false" aria-labelledby="prompt-title" aria-describedby="always-scope" onKeyDown={back}>
+    <header className="prompt-head">
+      <span className="prompt-icon" aria-hidden="true">!</span>
+      <div><h2 id="prompt-title">Always allow this?</h2>
+        <p>{view.effect ? view.effect.what : view.description || view.tool}</p></div>
+    </header>
+    <p id="always-scope" className="always-scope">Wingman will stop asking from now on, in every chat, for {view.alwaysScope || 'this'}.
+      Anything else still asks. You can remove the rule any time in <SettingsLink tab="permissions" />.</p>
+    <div className="prompt-actions">
+      <button id="always-back" ref={backRef} type="button" className="outline-button" onClick={onBack}>Back</button>
+      <button id="always-confirm" type="button" className="primary-button" aria-disabled={!armed} onClick={() => { if (armed) onAnswer('always'); }}>Always allow</button>
     </div>
   </section>;
 }
@@ -188,8 +252,8 @@ function QuestionCard({ prompt, onAnswer }) {
   </section>;
 }
 
-// A plan from plan mode. Approving it switches the chat to auto and runs it;
-// "Keep planning" leaves it in plan mode for your feedback.
+// A plan from plan mode. Approving it switches this chat (only) to auto and runs it;
+// "Change the plan" leaves it in plan mode for your feedback.
 function PlanCard({ prompt, onAnswer }) {
   const cardRef = useRef(null);
   const approveRef = useRef(null);
@@ -198,13 +262,16 @@ function PlanCard({ prompt, onAnswer }) {
     aria-labelledby="prompt-title" onKeyDown={useEscape(onAnswer)}>
     <header className="prompt-head">
       <span className="prompt-icon" aria-hidden="true">?</span>
-      <div><h2 id="prompt-title">Approve this plan?</h2>
-        <p id="prompt-description">Approving switches this chat to Auto and Wingman carries the plan out now.</p></div>
+      <div><h2 id="prompt-title">Wingman's plan</h2>
+        <p>Read-only so far. Nothing has changed.</p></div>
     </header>
     <div className="plan-body"><Markdown text={typeof prompt.planText === 'string' ? prompt.planText : ''} /></div>
+    <p id="prompt-description" className="always-scope">Approving switches <strong>this chat only</strong> to {MODE_NAMES.auto.label}, and Wingman carries the plan out now.
+      Other chats are not affected.</p>
     <div className="prompt-actions">
-      <button id="cancel" type="button" className="outline-button" onClick={() => onAnswer(null)}>Keep planning</button>
-      <button id="confirm" ref={approveRef} type="button" className="primary-button" aria-disabled={!armed} onClick={() => { if (armed) onAnswer('approve'); }}>Approve and run</button>
+      <button id="cancel" type="button" className="outline-button" onClick={() => onAnswer(null)}>Change the plan</button>
+      <button id="confirm" ref={approveRef} type="button" className="primary-button" aria-disabled={!armed} aria-describedby="prompt-description"
+        onClick={() => { if (armed) onAnswer('approve'); }}>Approve for this chat</button>
     </div>
   </section>;
 }
