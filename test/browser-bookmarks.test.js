@@ -294,7 +294,7 @@ test("the user and Wingman save pages to one list", { skip }, async () => {
     assert.deepEqual(browser.user.bookmarks(), []);
 
     // The star: the page the tab shows.
-    assert.deepEqual(browser.user.addBookmark(orders), { id: "b1", url: "https://shop.example/orders", title: "Page at shop.example", note: "", by: "user" });
+    assert.deepEqual(await browser.user.addBookmark(orders), { id: "b1", url: "https://shop.example/orders", title: "Page at shop.example", note: "", by: "user" });
     assert.equal(tabOf(orders).bookmark, "b1", "the tab says its page is saved");
     assert.deepEqual(lists(), [["b1"]], "the panel is given the new list");
 
@@ -317,7 +317,7 @@ test("the user and Wingman save pages to one list", { skip }, async () => {
     // What cannot be saved or removed is refused, and says nothing changed.
     const blank = browser.user.open("");
     await settle();
-    assert.throws(() => browser.user.addBookmark(blank), /cannot be bookmarked/);
+    await assert.rejects(() => browser.user.addBookmark(blank), /cannot be bookmarked/);
     const refusedBlank = await browser.run("bookmark", { tab: blank }, {});
     assert.deepEqual([refusedBlank.not_executed, refusedBlank.error], [true, "This tab has no web page to bookmark."]);
     const missing = await browser.run("remove_bookmark", { bookmark_id: "b9" }, {});
@@ -338,8 +338,8 @@ test("the user and Wingman save pages to one list", { skip }, async () => {
 
     const removed = await browser.run("remove_bookmark", { bookmark_id: "b2" }, {});
     assert.deepEqual([removed.ok, removed.removed.title], [true, "Style guide"]);
-    assert.equal(browser.user.removeBookmark("b1"), true);
-    assert.equal(browser.user.removeBookmark("b1"), false);
+    assert.equal(await browser.user.removeBookmark("b1"), true);
+    assert.equal(await browser.user.removeBookmark("b1"), false);
     assert.equal(tabOf(orders).bookmark, null);
     assert.deepEqual(lists().at(-1), []);
   } finally { browser.dispose(); }

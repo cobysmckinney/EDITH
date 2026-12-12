@@ -27,7 +27,7 @@ import { removeScheduledJob } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
 import { lineDiff } from "./learning/skill-file.js";
 import { recordDiagnostic } from "./diagnostics.js";
-import { replaceStoreFile, withStoreLock } from "./store-file.js";
+import { defineStore, writeWholeFile } from "./core/store.js";
 import { clipLine } from "./plain-text.js";
 
 export const MAX_NOTEBOOK_CHARS = 8_000;
@@ -63,6 +63,36 @@ const notebookPath = (id) => join(BOTS_DIR, `${checkId(id)}.md`);
 const previousNotebookPath = (id) => join(BOTS_DIR, `${checkId(id)}.previous.md`);
 const reportedPath = (id) => join(BOTS_DIR, `${checkId(id)}.reported`);
 const historyDirectory = (id) => join(BOTS_DIR, `${checkId(id)}.history`);
+
+// A bot's files on the store layer (src/core/store.js, #778). A damaged file
+// is set aside as <file>.unreadable-<time> and reported, never read as
+// something else or written over:
+//   the notebook (<id>.md) and its previous version (<id>.previous.md, which
+//   may be empty: the notebook was empty before the last change) are config
+//   stores, so each save keeps a .bak that a damaged file is restored from.
+//   Notebooks never hold control characters (validateNotebook), so a file
+//   with them is damaged; a notebook is never written empty.
+//   The reported-through marker (<id>.reported) and the chat queue
+//   (<id>.chat.json) are records, read as empty once set aside.
+// Nothing lists the bots folder, so the copies never show up as a bot's file.
+const NOTEBOOK_GARBAGE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
+function checkNotebookText(text) {
+  if (NOTEBOOK_GARBAGE.test(text)) throw new Error("The notebook file holds control characters.");
+  return text;
+}
+const notebookStore = (path, allowEmpty = false) => defineStore({ name: "bot-notebook", path, parse: checkNotebookText, format: (text) => text,
+  empty: () => null, allowEmpty });
+const previousNotebookStore = (id) => notebookStore(previousNotebookPath(id), true);
+const reportedStore = (id) => defineStore({ name: "bot-reported", path: reportedPath(id), kind: "record", parse: checkNotebookText,
+  format: (text) => text, empty: () => null });
+
+function parsePendingChat(text) {
+  const stored = JSON.parse(text);
+  if (!Array.isArray(stored?.exchanges)) throw new Error("Not a bot's queued chat.");
+  return stored;
+}
+const pendingChatStore = (id) => defineStore({ name: "bot-chat-queue", path: pendingChatPath(id), kind: "record", parse: parsePendingChat,
+  format: (value) => JSON.stringify(value), empty: () => ({ exchanges: [] }) });
 
 export function listBots() {
   return readJobs().filter(isBotJob);
@@ -144,21 +174,17 @@ export function queueBotRun(id, now = Date.now()) {
 export function deleteBot(id) {
   requireBot(id);
   const removed = removeScheduledJob(id);
-  rmSync(notebookPath(id), { force: true });
-  rmSync(previousNotebookPath(id), { force: true });
-  rmSync(pendingChatPath(id), { force: true });
-  rmSync(reportedPath(id), { force: true });
+  // With the copies the store layer kept of them.
+  notebookStore(notebookPath(id)).remove();
+  previousNotebookStore(id).remove();
+  pendingChatStore(id).remove();
+  reportedStore(id).remove();
   rmSync(historyDirectory(id), { recursive: true, force: true });
   return removed;
 }
 
-function readText(path) {
-  try { return readFileSync(path, "utf8"); }
-  catch (error) { if (error.code === "ENOENT") return ""; throw error; }
-}
-
 export function readNotebook(id) {
-  return readText(notebookPath(id)).trim();
+  return (notebookStore(notebookPath(id)).read() ?? "").trim();
 }
 
 // A number that stands for the notebook exactly as it is stored now: its
@@ -181,11 +207,7 @@ function notebookWrittenAt(id) {
 
 export function notebookInfo(id) {
   const text = readNotebook(id);
-  return { text, updated: notebookWrittenAt(id), hasPrevious: Boolean(readText(previousNotebookPath(id)).trim()) };
-}
-
-function atomicWrite(path, text) {
-  replaceStoreFile(path, text);
+  return { text, updated: notebookWrittenAt(id), hasPrevious: Boolean(readPreviousNotebook(id)) };
 }
 
 function validateNotebook(text) {
@@ -200,18 +222,18 @@ function validateNotebook(text) {
 // The stored previous version: its text ("" when the notebook was empty
 // before the last change), or null when no change has been kept yet.
 function readPreviousNotebook(id) {
-  try { return readFileSync(previousNotebookPath(id), "utf8").trim(); }
-  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  return previousNotebookStore(id).read()?.trim() ?? null;
 }
 
+// An empty notebook is no file, and its copies go with it.
 function storeNotebook(path, text) {
-  if (text) atomicWrite(path, `${text}\n`);
-  else rmSync(path, { force: true });
+  if (text) notebookStore(path).replace(`${text}\n`);
+  else notebookStore(path).remove();
 }
 
 // The previous version is kept also when it is empty (an empty file), so
 // that undoing a bot's first notebook gives back an empty one.
-const keepPreviousNotebook = (id, text) => atomicWrite(previousNotebookPath(id), text ? `${text}\n` : "");
+const keepPreviousNotebook = (id, text) => previousNotebookStore(id).replace(text ? `${text}\n` : "");
 
 // ---------------------------------------------------------------------------
 // Notebook history: ~/.edith/bots/<id>.history/<n>.md holds version n of the
@@ -258,7 +280,7 @@ function readVersion(id, version) {
 
 function writeVersion(id, version, author, text, at) {
   const path = join(historyDirectory(id), `${version}.md`);
-  replaceStoreFile(path, `<!-- edith-notebook ${JSON.stringify({ at, ...author })} -->\n${text}\n`);
+  writeWholeFile(path, `<!-- edith-notebook ${JSON.stringify({ at, ...author })} -->\n${text}\n`);
 }
 
 function pruneVersions(id, numbers) {
@@ -419,7 +441,7 @@ const RUN_REPORT_CHARS = 2_000;
 const RUN_STARTED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 function reportedThrough(id) {
-  const value = readText(reportedPath(id)).trim();
+  const value = (reportedStore(id).read() ?? "").trim();
   return RUN_STARTED.test(value) ? value : null;
 }
 
@@ -453,7 +475,7 @@ export function unreportedRuns(id) {
 export function markRunsReported(id, started) {
   if (typeof started !== "string" || !RUN_STARTED.test(started)) throw new Error("Invalid run.");
   const through = reportedThrough(id);
-  if (!through || started > through) atomicWrite(reportedPath(id), `${started}\n`);
+  if (!through || started > through) reportedStore(id).replace(`${started}\n`);
 }
 
 // A run's report as it is placed in the bot's chat: { note, text }. text is
@@ -491,20 +513,13 @@ const exchangeText = (value) => {
 const validExchange = (entry) => entry && typeof entry === "object" && typeof entry.user === "string" && entry.user &&
   typeof entry.reply === "string" && typeof entry.at === "string" && !Number.isNaN(Date.parse(entry.at));
 
-// The stored queue: a missing file is empty; one that cannot be read or
-// parsed throws, so a change never replaces the queue with an empty one.
+// The stored queue: a missing file is empty, and so is a damaged one once
+// the store layer has set it aside. A file that cannot be read at all throws,
+// so a change never replaces the queue with an empty one.
+const queuedExchanges = (stored) => stored.exchanges.filter(validExchange).slice(-MAX_PENDING_EXCHANGES);
 function readPendingChat(id) {
-  let text;
-  try { text = readFileSync(pendingChatPath(id), "utf8"); }
-  catch (error) {
-    if (error.code === "ENOENT") return [];
-    throw new Error(`Could not read the bot's queued chat (${error.code ?? "read failed"}); it was left unchanged.`, { cause: error });
-  }
-  let stored;
-  try { stored = JSON.parse(text); }
-  catch (error) { throw new Error("The bot's queued chat is not valid JSON; it was left unchanged.", { cause: error }); }
-  if (!Array.isArray(stored?.exchanges)) throw new Error("The bot's queued chat has an unexpected format; it was left unchanged.");
-  return stored.exchanges.filter(validExchange).slice(-MAX_PENDING_EXCHANGES);
+  try { return queuedExchanges(pendingChatStore(id).read()); }
+  catch (error) { throw new Error(`Could not read the bot's queued chat (${error.code ?? "read failed"}); it was left unchanged.`, { cause: error }); }
 }
 
 // The queued exchanges, oldest first: [{ at, user, reply }]. A queue that
@@ -513,19 +528,17 @@ export function pendingChat(id) {
   try { return readPendingChat(id); } catch { return []; }
 }
 
-function writePendingChat(id, exchanges) {
-  if (exchanges.length) atomicWrite(pendingChatPath(id), JSON.stringify({ exchanges }));
-  else rmSync(pendingChatPath(id), { force: true });
-}
-
 // The bot's chat (any window or terminal) and its runs and reviews change the
-// queue, so a change is a read-change-write under its lock.
+// queue, so a change is a read-change-write under its lock. An emptied queue
+// stays as a file with no exchanges (removing it outside the lock could drop
+// one queued meanwhile); 6.4 reads that as empty too.
 function changePendingChat(id, change) {
-  return withStoreLock(pendingChatPath(id), () => {
-    const exchanges = change(readPendingChat(id));
-    writePendingChat(id, exchanges);
-    return exchanges;
+  let exchanges;
+  pendingChatStore(id).update((stored) => {
+    exchanges = change(queuedExchanges(stored));
+    return { ...stored, exchanges };
   });
+  return exchanges;
 }
 
 // Queues one exchange of the bot's chat. Returns the queue.

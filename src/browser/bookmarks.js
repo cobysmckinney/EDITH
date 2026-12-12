@@ -78,19 +78,56 @@ export function createBookmarkStore({ path = BOOKMARKS_PATH, now = Date.now } = 
   const refresh = () => { state = listOf(file.read()); return state; };
   const current = () => state ?? refresh();
 
-  // Changes the list under the file's lock, keeping the file's other fields.
-  // edit(list) returns the new { bookmarks, nextId }, or undefined to leave
-  // the file as it is.
+  // The store change for edit(list), which returns the new { bookmarks,
+  // nextId } or undefined to leave the file as it is. Keeps the file's other
+  // fields. done(result) is called with what was saved, if anything.
+  const changeOf = (edit, done) => (saved) => {
+    const next = edit(listOf(saved));
+    if (!next) return undefined;
+    done(next);
+    return { ...saved, version: 1, nextId: next.nextId, bookmarks: next.bookmarks };
+  };
+
+  // Changes the list under the file's lock.
   function change(edit) {
     let result;
-    file.update((saved) => {
-      const next = edit(listOf(saved));
-      if (!next) return undefined;
-      result = next;
-      return { ...saved, version: 1, nextId: next.nextId, bookmarks: next.bookmarks };
-    });
+    file.update(changeOf(edit, (next) => { result = next; }));
     if (result) state = result;
     return result;
+  }
+
+  // The same for the desktop's main process: waiting for another process's
+  // lock never holds up the window (src/core/store.js updateAsync).
+  async function changeAsync(edit) {
+    let result;
+    await file.updateAsync(changeOf(edit, (next) => { result = next; }));
+    if (result) state = result;
+    return result;
+  }
+
+  // What save and remove change, for either lock.
+  function saveEdit({ url, title, note, by }, key, saved) {
+    return (list) => {
+      const existing = list.bookmarks.find((bookmark) => bookmark.url === key);
+      if (existing) {
+        const changed = { ...existing, title: plainLine(title, MAX_BOOKMARK_TITLE_CHARS) || existing.title,
+          note: note === undefined ? existing.note : plainLine(note, MAX_BOOKMARK_NOTE_CHARS) };
+        saved.value = { bookmark: { ...changed }, updated: true };
+        return { ...list, bookmarks: list.bookmarks.map((bookmark) => (bookmark === existing ? changed : bookmark)) };
+      }
+      if (list.bookmarks.length >= MAX_BOOKMARKS) throw new Error(`There are ${MAX_BOOKMARKS} bookmarks, the most Wingman keeps. Remove one first.`);
+      const bookmark = { id: `b${list.nextId}`, url: key, title: plainLine(title, MAX_BOOKMARK_TITLE_CHARS) || hostOf(key),
+        note: plainLine(note, MAX_BOOKMARK_NOTE_CHARS), by: SAVERS.has(by) ? by : "user", savedAt: new Date(now()).toISOString() };
+      saved.value = { bookmark: { ...bookmark }, updated: false };
+      return { ...list, nextId: list.nextId + 1, bookmarks: [bookmark, ...list.bookmarks] };
+    };
+  }
+
+  function removeEdit(id, found) {
+    return (list) => {
+      found.value = list.bookmarks.find((bookmark) => bookmark.id === id) ?? null;
+      return found.value ? { ...list, bookmarks: list.bookmarks.filter((bookmark) => bookmark !== found.value) } : undefined;
+    };
   }
 
   return {
@@ -109,31 +146,28 @@ export function createBookmarkStore({ path = BOOKMARKS_PATH, now = Date.now } = 
     save({ url, title, note, by = "user" }) {
       const key = bookmarkUrl(url);
       if (!key) return null;
-      let saved;
-      change((list) => {
-        const existing = list.bookmarks.find((bookmark) => bookmark.url === key);
-        if (existing) {
-          const changed = { ...existing, title: plainLine(title, MAX_BOOKMARK_TITLE_CHARS) || existing.title,
-            note: note === undefined ? existing.note : plainLine(note, MAX_BOOKMARK_NOTE_CHARS) };
-          saved = { bookmark: { ...changed }, updated: true };
-          return { ...list, bookmarks: list.bookmarks.map((bookmark) => (bookmark === existing ? changed : bookmark)) };
-        }
-        if (list.bookmarks.length >= MAX_BOOKMARKS) throw new Error(`There are ${MAX_BOOKMARKS} bookmarks, the most Wingman keeps. Remove one first.`);
-        const bookmark = { id: `b${list.nextId}`, url: key, title: plainLine(title, MAX_BOOKMARK_TITLE_CHARS) || hostOf(key),
-          note: plainLine(note, MAX_BOOKMARK_NOTE_CHARS), by: SAVERS.has(by) ? by : "user", savedAt: new Date(now()).toISOString() };
-        saved = { bookmark: { ...bookmark }, updated: false };
-        return { ...list, nextId: list.nextId + 1, bookmarks: [bookmark, ...list.bookmarks] };
-      });
-      return saved;
+      const saved = { value: null };
+      change(saveEdit({ url, title, note, by }, key, saved));
+      return saved.value;
+    },
+    // save() for the desktop's main process: resolves the same.
+    async saveAsync({ url, title, note, by = "user" }) {
+      const key = bookmarkUrl(url);
+      if (!key) return null;
+      const saved = { value: null };
+      await changeAsync(saveEdit({ url, title, note, by }, key, saved));
+      return saved.value;
     },
     // Removes one by id. Returns the bookmark removed, or null when there is none.
     remove(id) {
-      let found = null;
-      change((list) => {
-        found = list.bookmarks.find((bookmark) => bookmark.id === id) ?? null;
-        return found ? { ...list, bookmarks: list.bookmarks.filter((bookmark) => bookmark !== found) } : undefined;
-      });
-      return found ? { ...found } : null;
+      const found = { value: null };
+      change(removeEdit(id, found));
+      return found.value ? { ...found.value } : null;
+    },
+    async removeAsync(id) {
+      const found = { value: null };
+      await changeAsync(removeEdit(id, found));
+      return found.value ? { ...found.value } : null;
     },
   };
 }

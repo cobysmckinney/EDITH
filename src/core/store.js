@@ -116,6 +116,19 @@ function setAside(file, kind, copy = false) {
   return target;
 }
 
+// "<file>.unreadable-20261211T101500123Z" (or "...-2") set aside at that time.
+const KEPT_TIME = /\.unreadable-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z/;
+function keptCopiesOf(file) {
+  const prefix = `${basename(file)}.unreadable-`;
+  let names;
+  try { names = readdirSync(dirname(file)).filter((name) => name.startsWith(prefix)).sort(); } catch { return []; }
+  return names.map((name) => {
+    const parts = KEPT_TIME.exec(name);
+    const at = parts ? `${parts[1]}-${parts[2]}-${parts[3]}T${parts[4]}:${parts[5]}:${parts[6]}.${parts[7]}Z` : null;
+    return { name, at };
+  });
+}
+
 // allowEmpty: an empty file is this store's own empty state (one the user
 // may empty on purpose), given to parse, rather than damage.
 export function defineStore({ name, path, kind = "config", parse = parseJson, format = formatJson, empty = () => ({}),
@@ -246,6 +259,10 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
       withStoreLock(file, () => write(file, value), { waitMs });
       return value;
     },
+    // The damaged copies of a config or record file that were set aside and
+    // are still kept, oldest first: { name, at } with the time it was set
+    // aside (from its name). For a notice that says where a copy went.
+    keptCopies: () => keptCopiesOf(pathOf()),
     // Deletes the file, its .bak and its set-aside copies. True when the file was there.
     remove: () => {
       const file = pathOf();

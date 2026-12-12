@@ -140,14 +140,16 @@ test("the store lock is released after a failure, taken over from a process that
     assert.throws(() => withStoreLock(target, () => { ran = true; }, { waitMs: 100 }), (error) => error.code === "ELOCKED" && /another Wingman process/.test(error.message));
     assert.equal(ran, false);
     assert.ok(fs.existsSync(`${target}.lock`), "a live holder keeps its lock");
-    // The ledger is written anyway: accounting is never dropped for a lock.
+    // Accounting is never dropped for a lock, nor written without it (#778):
+    // the reply waits for the next write.
     writeFileSync(`${LEDGER_PATH}.lock`, JSON.stringify({ pid: holder.pid, started: Date.now(), token: "held" }));
     usage.recordLedger(reply, 0, { path: LEDGER_PATH });
-    assert.equal(usage.usageReport("7d", { path: LEDGER_PATH }).totals.requests, 1);
+    assert.equal(usage.usageReport("7d", { path: LEDGER_PATH }).totals.requests, 0, "not written over the holder's change");
   } finally {
     holder.kill();
     await new Promise((resolve) => holder.once("close", resolve));
   }
+  assert.equal(usage.usageReport("7d", { path: LEDGER_PATH }).totals.requests, 1, "written once the holder is gone");
 });
 
 test("replaceStoreFile writes private files and replaces the old content whole", () => {

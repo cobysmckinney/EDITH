@@ -540,8 +540,14 @@ function changeRules(path, change) {
   return approvalsStore(path).update((current) => ({ ...current, rules: change(storedRules(current)) })).rules;
 }
 
-export function addApprovalRule(rule, path = APPROVALS_PATH) {
-  changeRules(path, (rules) => {
+// The same for the desktop's main process and a chat's agent there: waiting
+// for another process's lock never holds up the window (updateAsync).
+async function changeRulesAsync(path, change) {
+  return (await approvalsStore(path).updateAsync((current) => ({ ...current, rules: change(storedRules(current)) }))).rules;
+}
+
+function addingRule(rule) {
+  return (rules) => {
     const kept = rules.filter((existing) => !replacedBy(existing, rule));
     // The new rule goes first; one allow rule more than are read would push the
     // last one out of effect.
@@ -549,7 +555,16 @@ export function addApprovalRule(rule, path = APPROVALS_PATH) {
       throw new Error(`approvals.json already has ${MAX_ALLOW_RULES} allow rules, the most that are read. Remove ones you no longer need in Settings, Permissions.`);
     }
     return [rule, ...kept];
-  });
+  };
+}
+
+export function addApprovalRule(rule, path = APPROVALS_PATH) {
+  changeRules(path, addingRule(rule));
+  return rule;
+}
+
+export async function addApprovalRuleAsync(rule, path = APPROVALS_PATH) {
+  await changeRulesAsync(path, addingRule(rule));
   return rule;
 }
 
@@ -593,13 +608,21 @@ export function readApprovalRules(path = APPROVALS_PATH) {
 
 // id: the rule's ruleId as listed. A list that is out of date ("Always allow"
 // added a rule at the top since) is refused rather than removing another rule.
-export function removeApprovalRule(index, id, path = APPROVALS_PATH) {
-  return changeRules(path, (rules) => {
+function removingRule(index, id) {
+  return (rules) => {
     if (!Number.isInteger(index) || index < 0 || index >= rules.length || ruleId(rules[index]) !== id) {
       throw new Error("That approval rule changed or no longer exists. Look at the list again.");
     }
     return rules.filter((_, position) => position !== index);
-  });
+  };
+}
+
+export function removeApprovalRule(index, id, path = APPROVALS_PATH) {
+  return changeRules(path, removingRule(index, id));
+}
+
+export function removeApprovalRuleAsync(index, id, path = APPROVALS_PATH) {
+  return changeRulesAsync(path, removingRule(index, id));
 }
 
 // Allow and ask rules are checked in order; a block rule applies wherever it is.
@@ -609,7 +632,15 @@ const ORDERED_DECISIONS = new Set(["allow", "ask"]);
 // rules, past any block rules between them (those stay where they are: their
 // place changes nothing). id: the rule's ruleId as listed.
 export function moveApprovalRule(index, direction, id, path = APPROVALS_PATH) {
-  return changeRules(path, (stored) => {
+  return changeRules(path, movingRule(index, direction, id));
+}
+
+export function moveApprovalRuleAsync(index, direction, id, path = APPROVALS_PATH) {
+  return changeRulesAsync(path, movingRule(index, direction, id));
+}
+
+function movingRule(index, direction, id) {
+  return (stored) => {
     const rules = [...stored];
     if (!Number.isInteger(index) || index < 0 || index >= rules.length || ruleId(rules[index]) !== id) {
       throw new Error("That approval rule changed or no longer exists. Look at the list again.");
@@ -622,5 +653,5 @@ export function moveApprovalRule(index, direction, id, path = APPROVALS_PATH) {
     if (other < 0 || other >= rules.length) throw new Error(`That rule is already the ${step < 0 ? "first" : "last"} allow or ask rule.`);
     [rules[index], rules[other]] = [rules[other], rules[index]];
     return rules;
-  });
+  };
 }

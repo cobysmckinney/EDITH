@@ -2,7 +2,7 @@
 
 ## Scheduled tasks
 
-Ask Wingman to schedule something ("every weekday at 8, summarize my unread email") and it uses `schedule_task` (in the on-demand "bots" tool group) after confirming. Schedules use local time: cron (`0 8 * * 1-5`), intervals (`every 2h`) or once (`at 2026-09-26 09:00`). A repeating schedule, interval or cron, leaves at least 5 minutes between runs. Jobs are stored in `~/.edith/schedule.json` with the workspace they were created in.
+Ask Wingman to schedule something ("every weekday at 8, summarize my unread email") and it uses `schedule_task` (in the on-demand "bots" tool group) after confirming. Schedules use local time: cron (`0 8 * * 1-5`), intervals (`every 2h`) or once (`at 2026-09-26 09:00`). A repeating schedule, interval or cron, leaves at least 5 minutes between runs. Jobs are stored in `~/.edith/schedule.json` with the workspace they were created in. Every save also keeps `schedule.json.bak`: when the file cannot be read (a crash, a full disk, a hand edit), Wingman sets it aside as `schedule.json.unreadable-<time>`, runs your tasks and bots from that last good copy, and says so in a quiet notice on the Schedule and Bots pages.
 
 A task can be changed in place (Edit on the Schedule page, or `update_scheduled_task`) without losing its runs; its row lists its recent runs and marks new ones, and "Make this a bot" turns a task into a bot with the same id and runs. `/schedule` lists, pauses, resumes, runs or removes jobs. Run now on a paused task (on the Schedule page, or `/schedule run`) runs it that once and leaves it paused; only Resume puts it back on its schedule. Removing a task while it runs stops that run: its process is ended, and it leaves no run record or notification.
 

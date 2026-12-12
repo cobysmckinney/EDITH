@@ -16,7 +16,8 @@
 //   behind starts it again when it exits all the same (superviseDaemon).
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { replaceStoreFile, retryWhileBusy, withStoreLock } from "./store-file.js";
+import { retryWhileBusy, withStoreLock } from "./store-file.js";
+import { defineStore } from "./core/store.js";
 import { CONFIG_DIR } from "./constants.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { processAlive, PROCESS_STARTED_AT, heartbeatStopped, touchLock } from "./process-owner.js";
@@ -26,10 +27,6 @@ const SIGN_IN_STATE_PATH = join(CONFIG_DIR, "scheduler-sign-in.json");
 // How often the background scheduler touches its claim (holdDaemon). A claim
 // whose touches stopped is a dead holder's, even if its PID was reused.
 export const DAEMON_BEAT_MS = 30_000;
-
-function writeAtomically(path, text) {
-  replaceStoreFile(path, text);
-}
 
 function readJson(path) {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
@@ -89,13 +86,19 @@ export function holdDaemon(path = DAEMON_LOCK_PATH, beatMs = DAEMON_BEAT_MS) {
   return () => { clearInterval(beat); releaseDaemon(path); };
 }
 
+// Whether the user wants a background scheduler, on the store layer: a
+// record, so a damaged file is set aside and read as unset (off). Written as
+// 6.4 writes it: { enabled, changed }.
+const signInStore = (path) => defineStore({ name: "scheduler-sign-in", path, kind: "record", empty: () => ({}),
+  format: (value) => `${JSON.stringify(value)}\n` });
+
 // Whether the user turned "Run when Wingman is closed" on. Unset: false.
 export function backgroundWanted(path = SIGN_IN_STATE_PATH) {
-  return readJson(path)?.enabled === true;
+  try { return signInStore(path).read()?.enabled === true; } catch { return false; }
 }
 
 export function setBackgroundWanted(enabled, path = SIGN_IN_STATE_PATH) {
-  writeAtomically(path, `${JSON.stringify({ enabled: enabled === true, changed: new Date().toISOString() })}\n`);
+  signInStore(path).replace({ enabled: enabled === true, changed: new Date().toISOString() });
 }
 
 // An error nothing caught (a throw in a timer, a feature's background hook

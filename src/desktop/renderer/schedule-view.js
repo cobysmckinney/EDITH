@@ -86,6 +86,31 @@ function text(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : '';
 }
 
+// --- A damaged schedule.json (#778) --------------------------------------------
+
+const FILE_NOTICE_KEY = 'edith.scheduleFileNotice';
+
+// The quiet banner for a schedule.json that could not be read and was set
+// aside (main's scheduler.fileNotice: { kept, at, folder }), or '' for none.
+// The tasks go on from the last good copy, so nothing needs doing at once.
+export function scheduleFileNoticeText(notice) {
+  const kept = text(notice?.kept);
+  if (!kept) return '';
+  const at = Date.parse(notice.at ?? '');
+  const when = Number.isNaN(at) ? '' : ` on ${formatDate(new Date(at), { dateStyle: 'medium', timeStyle: 'short' })}`;
+  const folder = text(notice.folder);
+  return `The scheduled tasks file could not be read${when}, so Wingman carried on from its last good copy. ` +
+    `The damaged file is kept as ${kept}${folder ? ` in ${folder}` : ''}.`;
+}
+
+// Dismissing the banner hides it until another damaged copy is set aside.
+export function scheduleFileNoticeDismissed(notice, storage = globalThis.localStorage) {
+  return Boolean(notice?.kept) && readStoredText(FILE_NOTICE_KEY, null, storage) === notice.kept;
+}
+export function dismissScheduleFileNotice(notice, storage = globalThis.localStorage) {
+  if (notice?.kept) writeStoredText(FILE_NOTICE_KEY, notice.kept, storage);
+}
+
 // What happens while Wingman is closed, from the "Run when Wingman is closed"
 // status (main's `background`: { supported, enabled, switchedOffElsewhere }).
 function whileClosed(background) {

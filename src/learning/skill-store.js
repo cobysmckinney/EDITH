@@ -3,9 +3,9 @@
 // ~/.edith/skills/.archive/<name>.md (retired by the curator or the user;
 // <name>.<number>.md when that name was archived before).
 // Nothing here deletes a skill's content: undo and archive move files.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { replaceStoreFile } from "../store-file.js";
+import { defineStore, writeWholeFile } from "../core/store.js";
 import { SKILLS_DIR, CONFIG_DIR } from "../constants.js";
 import { parseLearnedSkill, formatLearnedSkill, renderSkillBody, lineDiff } from "./skill-file.js";
 
@@ -24,9 +24,38 @@ export function skillPath(name) { return join(SKILLS_DIR, `${checkName(name)}.md
 const historyDir = (name) => join(HISTORY_DIR, checkName(name));
 const historyPath = (name, version) => join(historyDir(name), `${version}.md`);
 
+// A file written whole (a version kept in history, and the learning loop's
+// own small records, which other modules write through this).
 export function atomicWrite(path, text) {
-  replaceStoreFile(path, text);
+  writeWholeFile(path, text);
 }
+
+// An active skill file on the store layer (src/core/store.js): every save
+// also keeps <name>.md.bak, and a damaged file (empty, or holding control
+// characters: garbage) is set aside as <name>.md.unreadable-<time> with the
+// .bak put back. The skill list reads only *.md and *.txt, here and in 6.4,
+// so neither copy shows up as a skill. History and undo are unchanged: they
+// keep every version under .history/. A skill's text without front matter,
+// or with front matter of its own, is the user's and never damage.
+const SKILL_GARBAGE = /[\x00-\x08\x0b\x0e-\x1f]/;
+function checkSkillText(text) {
+  if (SKILL_GARBAGE.test(text)) throw new Error("The skill file holds control characters.");
+  return text;
+}
+const skillFile = (path) => defineStore({ name: "skill", path, parse: checkSkillText, format: (text) => text, empty: () => null });
+
+// The text of a skill file, through the store layer, or null when there is
+// none (or it was damaged and set aside with no good copy to put back).
+export function readSkillText(path) {
+  return skillFile(path).read();
+}
+
+// Removes an active skill file and the copies the store layer kept of it.
+function removeSkillFile(path) {
+  skillFile(path).remove();
+}
+
+const writeSkill = (path, text) => skillFile(path).replace(text);
 
 // The active file of a personal skill (.md, or .txt for hand-written ones).
 function activeFile(name) {
@@ -41,7 +70,8 @@ function activeFile(name) {
 export function readSkillFile(name) {
   const path = activeFile(name);
   if (!path) return null;
-  const raw = readFileSync(path, "utf8");
+  const raw = readSkillText(path);
+  if (raw === null) return null;
   return { name, path, raw, ...parseLearnedSkill(raw) };
 }
 
@@ -80,15 +110,15 @@ export function saveSkillText({ name: requested, description, body, source = "",
       description, updated: timestamp, version: nextVersion(name), previous: previousVersion,
       learned_from: sessionId || existing.meta?.learned_from || "", ...(source ? { source } : {}) };
     // A hand-written .txt skill becomes Markdown; its original stays in history.
-    if (!existing.path.endsWith(".md")) rmSync(existing.path, { force: true });
-    atomicWrite(skillPath(name), formatLearnedSkill(meta, body));
+    if (!existing.path.endsWith(".md")) removeSkillFile(existing.path);
+    writeSkill(skillPath(name), formatLearnedSkill(meta, body));
     return { action: "updated", name, version: meta.version, previousVersion };
   }
   // A name that was used before (a skill undone back to nothing) continues its
   // numbering, so the earlier skill's history is not taken over.
   meta = { origin: "learned", description, learned_from: sessionId, created: timestamp, updated: timestamp,
     version: nextVersion(name), previous: 0, uses: 0, successes: 0, failures: 0, last_used: "", ...(source ? { source } : {}) };
-  atomicWrite(skillPath(name), formatLearnedSkill(meta, body));
+  writeSkill(skillPath(name), formatLearnedSkill(meta, body));
   return { action: "created", name, version: meta.version, previousVersion: null };
 }
 
@@ -129,11 +159,11 @@ export function undoSkillChange(name, version) {
     const previous = parseLearnedSkill(readFileSync(historyPath(name, previousVersion), "utf8"));
     // Usage statistics are facts about the skill's use, not about its text.
     const text = previous.meta ? formatLearnedSkill({ ...previous.meta, ...statsOf(current.meta) }, previous.body) : previous.body;
-    rmSync(current.path, { force: true });
-    atomicWrite(skillPath(name), text);
+    if (current.path !== skillPath(name)) removeSkillFile(current.path);
+    writeSkill(skillPath(name), text);
     return { action: "restored", name, version: previousVersion };
   }
-  rmSync(current.path, { force: true });
+  removeSkillFile(current.path);
   return { action: "removed", name, version: currentVersion };
 }
 
@@ -151,8 +181,8 @@ export function restoreSkillVersion(name, version) {
     description: old.meta?.description ?? current?.meta?.description ?? "", updated: now(), version: nextVersion(name), previous };
   for (const key of ["uses", "successes", "failures"]) meta[key] ??= 0;
   meta.last_used ??= "";
-  if (current && !current.path.endsWith(".md")) rmSync(current.path, { force: true });
-  atomicWrite(skillPath(name), formatLearnedSkill(meta, old.body));
+  if (current && !current.path.endsWith(".md")) removeSkillFile(current.path);
+  writeSkill(skillPath(name), formatLearnedSkill(meta, old.body));
   return { action: "restored", name, version: meta.version, from: version };
 }
 
@@ -203,6 +233,8 @@ export function archiveSkill(name) {
   mkdirSync(ARCHIVE_DIR, { recursive: true, mode: 0o700 });
   const archivedAs = freeArchiveId(name);
   renameSync(current.path, archivePath(archivedAs));
+  // The copies kept of the active file go with it: the archive holds the skill.
+  removeSkillFile(current.path);
   return { action: "archived", name, archivedAs };
 }
 
@@ -228,9 +260,17 @@ export function restoreArchivedSkill(id) {
   return { action: "unarchived", name };
 }
 
+// Usage counts of built-in and hand-written skills, on the store layer: a
+// damaged file is set aside and its last good copy put back.
+function parseStats(text) {
+  const data = JSON.parse(text);
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Not a skill statistics file.");
+  return data;
+}
+const statsStore = () => defineStore({ name: "skill-stats", path: STATS_PATH, parse: parseStats, format: (value) => JSON.stringify(value), empty: () => ({}) });
+
 function readStats() {
-  try { const data = JSON.parse(readFileSync(STATS_PATH, "utf8")); return data && typeof data === "object" && !Array.isArray(data) ? data : {}; }
-  catch { return {}; }
+  try { return statsStore().read(); } catch { return {}; }
 }
 
 // Counts one use of a skill. Learned and learning-updated skills keep their
@@ -243,19 +283,22 @@ export function recordSkillUse(name, success) {
     const meta = { ...current.meta, uses: current.meta.uses + 1, last_used: timestamp };
     if (success === true) meta.successes++;
     if (success === false) meta.failures++;
-    atomicWrite(current.path, formatLearnedSkill(meta, current.body));
+    writeSkill(current.path, formatLearnedSkill(meta, current.body));
     return meta;
   }
-  const stats = readStats();
-  const entry = stats[name] && typeof stats[name] === "object" ? stats[name] : { uses: 0, successes: 0, failures: 0 };
-  entry.uses = (entry.uses | 0) + 1;
-  if (success === true) entry.successes = (entry.successes | 0) + 1;
-  if (success === false) entry.failures = (entry.failures | 0) + 1;
-  entry.last_used = timestamp;
-  stats[name] = entry;
-  const names = Object.keys(stats);
-  if (names.length > 500) for (const old of names.slice(0, names.length - 500)) delete stats[old];
-  atomicWrite(STATS_PATH, JSON.stringify(stats));
+  let entry;
+  statsStore().update((stored) => {
+    const stats = { ...stored };
+    entry = stats[name] && typeof stats[name] === "object" ? { ...stats[name] } : { uses: 0, successes: 0, failures: 0 };
+    entry.uses = (entry.uses | 0) + 1;
+    if (success === true) entry.successes = (entry.successes | 0) + 1;
+    if (success === false) entry.failures = (entry.failures | 0) + 1;
+    entry.last_used = timestamp;
+    stats[name] = entry;
+    const names = Object.keys(stats);
+    if (names.length > 500) for (const old of names.slice(0, names.length - 500)) delete stats[old];
+    return stats;
+  });
   return entry;
 }
 

@@ -192,6 +192,18 @@ function configLineKey(line) {
 // (a same-directory temporary file, flushed, then renamed) and always ends up
 // owner-only (0600).
 export function saveConfig(config) {
+  configStore.update(configChange(config));
+}
+
+// saveConfig for the desktop's main process (Settings): waiting for another
+// process's lock on the file never holds up the window (updateAsync). The
+// request is checked, and secrets go to the protected store, at once.
+export async function saveConfigAsync(config) {
+  await configStore.updateAsync(configChange(config));
+}
+
+// The file change that saves `config`, after checking it.
+function configChange(config) {
   for (const [key, value] of Object.entries(config)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || /[\r\n\0]/.test(String(value))) {
       throw new Error(`Configuration ${key} must be a single-line KEY=value entry.`);
@@ -201,7 +213,7 @@ export function saveConfig(config) {
   configDamage = null;
 
   // A key the protected store took leaves the file (every line of it).
-  configStore.update((text) => {
+  return (text) => {
     const written = new Set();
     const lines = configLines(text).flatMap((line) => {
       const key = configLineKey(line);
@@ -214,7 +226,7 @@ export function saveConfig(config) {
       if (!written.has(key) && inFile(key)) lines.push(`${key}=${value}`);
     }
     return lines.join("\n") + "\n";
-  });
+  };
 }
 
 // Puts the secrets among the changes into the protected store. Returns

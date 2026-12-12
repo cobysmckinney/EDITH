@@ -21,15 +21,39 @@ const local = (...parts) => new Date(...parts).getTime();
 const job = (id, overrides = {}) => ({ id, name: `Job ${id}`, schedule: 'every 1h', prompt: 'read only', enabled: true,
   next_run_at: new Date(Date.now() - 60_000).toISOString(), last_run_at: null, last_status: null, runs: 0, ...overrides });
 
-test('readJobs: missing file is empty; corrupt file throws and updateJobs leaves it untouched', () => {
-  fs.rmSync(SCHEDULE_PATH, { force: true });
+const setAside = () => fs.readdirSync(CONFIG_DIR).filter(name => name.startsWith('schedule.json.unreadable-'));
+const clearSchedule = () => {
+  for (const name of [...setAside(), 'schedule.json', 'schedule.json.bak']) fs.rmSync(join(CONFIG_DIR, name), { force: true });
+};
+
+test('readJobs: a missing file is empty; a damaged one is set aside and the jobs run from the last good copy', () => {
+  clearSchedule();
   assert.deepEqual(schedule.readJobs(), []);
+  assert.equal(schedule.scheduleFileNotice(), null);
+  schedule.updateJobs(() => [job('kept')]);
   fs.writeFileSync(SCHEDULE_PATH, '{"jobs": [ {"id": "a"');
-  assert.throws(() => schedule.readJobs(), /not valid JSON/);
-  assert.throws(() => schedule.updateJobs(jobs => jobs), /not valid JSON/);
-  assert.equal(fs.readFileSync(SCHEDULE_PATH, 'utf8'), '{"jobs": [ {"id": "a"');
-  assert.match(schedule.listScheduledTasksTool().error, /not valid JSON/);
-  fs.rmSync(SCHEDULE_PATH, { force: true });
+  assert.deepEqual(schedule.readJobs().map(entry => entry.id), ['kept'], 'read from schedule.json.bak');
+  assert.equal(fs.readFileSync(join(CONFIG_DIR, setAside()[0]), 'utf8'), '{"jobs": [ {"id": "a"', 'the damaged file is kept as it was');
+  assert.deepEqual(JSON.parse(fs.readFileSync(SCHEDULE_PATH, 'utf8')).jobs.map(entry => entry.id), ['kept'], 'the good copy is back in place');
+  assert.equal(schedule.scheduleFileNotice().kept, setAside()[0]);
+  assert.match(schedule.scheduleFileNotice().at, /^\d{4}-\d\d-\d\dT/);
+  // Without a good copy the damaged file is still kept, and the list starts empty.
+  fs.rmSync(`${SCHEDULE_PATH}.bak`);
+  fs.writeFileSync(SCHEDULE_PATH, 'garbage');
+  assert.deepEqual(schedule.updateJobs(jobs => [...jobs, job('new')]).map(entry => entry.id), ['new']);
+  assert.equal(setAside().length, 2);
+  assert.equal(schedule.listScheduledTasksTool().error, undefined);
+  clearSchedule();
+});
+
+test('the schedule file keeps top-level fields this release does not know', () => {
+  clearSchedule();
+  fs.writeFileSync(SCHEDULE_PATH, JSON.stringify({ jobs: [job('a')], later: { from: 'a newer release' } }));
+  schedule.updateJobs(jobs => [...jobs, job('b')]);
+  const stored = JSON.parse(fs.readFileSync(SCHEDULE_PATH, 'utf8'));
+  assert.deepEqual(stored.later, { from: 'a newer release' });
+  assert.deepEqual(stored.jobs.map(entry => entry.id), ['a', 'b']);
+  clearSchedule();
 });
 
 test('a schedule write retries a transient rename failure and removes its temp file when renaming keeps failing', () => {
@@ -71,7 +95,7 @@ test('job changes made by several processes at once are all kept, and no lock fi
   })));
   for (const { code, errors } of exits) assert.equal(code, 0, errors);
   assert.equal(schedule.readJobs(path)[0].runs, processes * each);
-  assert.deepEqual(fs.readdirSync(fixture).filter((name) => name.startsWith('shared-schedule.json.')), []);
+  assert.deepEqual(fs.readdirSync(fixture).filter((name) => name.startsWith('shared-schedule.json.') && name !== 'shared-schedule.json.bak'), [], 'no lock or temporary file is left');
 });
 
 test('cron rejects empty list items and empty range ends', () => {

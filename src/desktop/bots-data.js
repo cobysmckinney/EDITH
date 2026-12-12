@@ -66,9 +66,12 @@ function botView(bot) {
 
 // A corrupt or locked schedule file yields an empty list plus an `error`.
 export function botsView() {
-  const scheduler = schedulerView();
-  try { return { scheduler, bots: listBots().map(botView), limits: { notebook: MAX_NOTEBOOK_CHARS, mission: MAX_MISSION_CHARS } }; }
-  catch (error) { return { scheduler, bots: [], error: error.message, limits: { notebook: MAX_NOTEBOOK_CHARS, mission: MAX_MISSION_CHARS } }; }
+  const limits = { notebook: MAX_NOTEBOOK_CHARS, mission: MAX_MISSION_CHARS };
+  // The bots first: reading them sets a damaged schedule file aside, which the scheduler view then reports.
+  let bots;
+  try { bots = { bots: listBots().map(botView) }; }
+  catch (error) { bots = { bots: [], error: error.message }; }
+  return { scheduler: schedulerView(), ...bots, limits };
 }
 
 function checkFields(fields) {

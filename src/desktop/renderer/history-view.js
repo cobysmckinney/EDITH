@@ -73,3 +73,12 @@ export function searchRows(items, query, content = null) {
   return items.filter(item => (item.title || '').toLowerCase().includes(needle) || snippets.has(item.id))
     .map(item => (snippets.get(item.id) ? { ...item, snippet: snippets.get(item.id) } : item));
 }
+
+// The one History row for conversations that could not be read (#778), or
+// '' when there are none. unreadable: main's { count, folder }.
+export function unreadableSessionsText(unreadable) {
+  const count = Number.isSafeInteger(unreadable?.count) && unreadable.count > 0 ? unreadable.count : 0;
+  if (!count) return '';
+  const folder = typeof unreadable.folder === 'string' && unreadable.folder ? unreadable.folder : 'sessions/unreadable';
+  return `${count} ${count === 1 ? 'conversation' : 'conversations'} could not be read (kept in ${folder})`;
+}

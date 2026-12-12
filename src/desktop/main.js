@@ -20,7 +20,7 @@ import { stageAttachmentsFromPaths, stageAttachmentFromBytes, unstageAttachment,
 import { listSessions, groupSessionsByConversation } from '../sessions.js';
 import { installHistoryHandlers } from './history.js';
 import { createLaunchTimings } from './launch-timings.js';
-import { saveConfig, readSavedConfig, readTunables, guidanceSharingEnabled } from '../config.js';
+import { saveConfig, saveConfigAsync, readSavedConfig, readTunables, guidanceSharingEnabled } from '../config.js';
 import { BROWSER_PROFILE_DIR, CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
@@ -530,7 +530,8 @@ function installSettingsHandlers() {
     // chat that was refused starts.
     if (changesNeedIdleChats(changes)) assertIdle({ requireReady: false });
     if (!Object.keys(changes).length) return settingsSnapshot();
-    saveConfig(withSearchKeyOwner(changes, readSavedConfig()));
+    // Another process's lock on the settings file is waited for without holding up the window.
+    await saveConfigAsync(withSearchKeyOwner(changes, readSavedConfig()));
     if (changes.MODEL && chats.configured) await chats.command(settingsChat().id, `/model ${changes.MODEL}`);
     else if (changes.MODEL) process.env.MODEL = changes.MODEL;
     chats.afterSettingsChange();
