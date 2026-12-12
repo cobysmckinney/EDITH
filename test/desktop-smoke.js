@@ -708,6 +708,9 @@ try {
     await until(`!document.querySelector('.browser-failed')`);
     const reopened = await js('window.edith.browser.reopen()');
     await until(`!!document.querySelector('.browser-failed') && document.querySelector('.browser-tab.selected')?.dataset.tabId === ${JSON.stringify(reopened)}`);
+    // The address bar follows the tab one render later (an effect), so it is
+    // waited for rather than read at once.
+    await until(`document.getElementById('browser-address').value === ${JSON.stringify(unreachable)}`);
     assert.equal(await js(`document.getElementById('browser-address').value`), unreachable, 'the closed tab comes back with its address');
     assert.equal(await js('window.edith.browser.reopen()'), null, 'nothing more to reopen');
     await js(`window.edith.browser.close(${JSON.stringify(reopened)})`);
