@@ -681,3 +681,31 @@ test("the working-chat limit is read when a message is sent and after a settings
   assert.equal(manager.list().maxWorking, 3);
   await manager.quitAll({ timeoutMs: 2000 });
 });
+
+test("each chat's tool calls carry its own chat id, and settling or closing a chat ends what it kept open (#808, #810)", async () => {
+  const seen = [];
+  const ended = [];
+  const tool = custom("fixture_chat", (_args, context) => { seen.push(context.chatId); return { ok: true }; });
+  const { manager, events, first } = await managerWith(async (messages) => {
+    if (messages.some((message) => message.role === "tool")) return final("finished");
+    return call("fixture_chat");
+  }, { tools: [tool], onChatEnd: (chatId) => ended.push(chatId) });
+  const second = await newChat(manager);
+  for (const id of [first, second]) {
+    const done = manager.submit(id, "use the tool").done;
+    assert.equal(manager.busy(id), true, "a chat at work is busy");
+    await until(() => statusOf(manager, id) !== "working", "tool call or approval");
+    const prompt = chatEvents(events, id).findLast((event) => event.type === "prompt");
+    if (statusOf(manager, id) === "awaiting_approval") manager.answer(id, prompt.id, "approve");
+    await done;
+    assert.equal(manager.busy(id), false);
+  }
+  assert.deepEqual(seen, [first, second], "each call names the chat that made it");
+  assert.equal(manager.busy("chat-000000000000"), false);
+  manager.settle(first);
+  assert.deepEqual(ended, [first]);
+  manager.settle(first, false);
+  assert.deepEqual(ended, [first], "reopening a chat ends nothing");
+  await manager.close(second);
+  assert.deepEqual(ended, [first, second]);
+});

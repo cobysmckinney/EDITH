@@ -302,8 +302,8 @@ test("the user's tabs belong to the chat in view, and the panel cannot act on an
   try {
     const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
     browser.showChat(a.chat);
-    const mine = browser.user.open("https://news.example/");
-    for (let i = 0; i < 50 && !contentsOf("https://news.example/"); i++) await settle();
+    const mine = browser.user.open("https://news-808.example/");
+    for (let i = 0; i < 50 && !contentsOf("https://news-808.example/"); i++) await settle();
     assert.deepEqual((await browser.run("tabs", {}, a)).tabs.map((tab) => [tab.tab, tab.opened_by]), [[mine, "the user"]]);
     assert.deepEqual((await browser.run("tabs", {}, b)).tabs, []);
     browser.showChat(b.chat);
@@ -311,7 +311,7 @@ test("the user's tabs belong to the chat in view, and the panel cannot act on an
     assert.equal(browser.view().activeTabId, null);
     for (const action of ["activate", "close", "reload", "stop"]) assert.throws(() => browser.user[action](mine), /not open in this chat/, action);
     assert.throws(() => browser.user.navigate(mine, "https://evil.example/"), /not open in this chat/);
-    assert.equal(contentsOf("https://news.example/").isDestroyed(), false);
+    assert.equal(contentsOf("https://news-808.example/").isDestroyed(), false);
     // A tab closed in chat A is not reopened in chat B.
     browser.showChat(a.chat);
     browser.user.close(mine);
@@ -403,13 +403,13 @@ test("settling or closing a chat closes its tabs, loaded or not, with no page le
     for (let i = 0; i < 50 && !contentsOf("https://user.example/"); i++) await settle();
     await later(1_000, () => browser.run("open", { url: "https://agent.example/" }, a));
     browser.showChat(b.chat);
-    await later(2_000, () => browser.run("open", { url: "https://b.example/" }, b));
+    await later(2_000, () => browser.run("open", { url: "https://b-end.example/" }, b));
     assert.equal((await browser.run("tabs", {}, a)).tabs.filter((tab) => tab.unloaded).length, 1, "one of chat A's tabs is unloaded");
     browser.endChat(a.chat);
     assert.deepEqual((await browser.run("tabs", {}, a)).tabs, []);
     assert.equal(contentsOf("https://user.example/")?.isDestroyed() ?? true, true);
     assert.equal(contentsOf("https://agent.example/").isDestroyed(), true);
-    assert.equal(contentsOf("https://b.example/").isDestroyed(), false, "chat B's tab stays");
+    assert.equal(contentsOf("https://b-end.example/").isDestroyed(), false, "chat B's tab stays");
     browser.showChat(a.chat);
     assert.deepEqual(browser.view().tabs, []);
     assert.equal(browser.user.reopen(), null, "a settled chat's tabs are not offered to reopen");
