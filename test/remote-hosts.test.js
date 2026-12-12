@@ -1038,7 +1038,14 @@ test("real WinRM to localhost (only when WinRM is already enabled here)", { skip
   assert.equal(tested.ok, true, JSON.stringify(tested));
 });
 
-test("remote collection wrapper runs the same scripts through Invoke-Command (in-process loopback)", { skip: !windows, timeout: 240_000 }, async () => {
+// On GitHub's Windows runners, Windows PowerShell 5.1's in-process
+// Invoke-Command hangs at random (since 2026-12-12; #875). It still runs here
+// with 5.1 and on CI with PowerShell 7.
+const { powerShellHost } = await import("../src/windows-system.js");
+const loopbackSkip = !windows ? true
+  : process.env.GITHUB_ACTIONS === "true" && !powerShellHost().path.toLowerCase().endsWith("pwsh.exe") ? "hangs at random on CI runners in Windows PowerShell 5.1 (#875)" : false;
+
+test("remote collection wrapper runs the same scripts through Invoke-Command (in-process loopback)", { skip: loopbackSkip, timeout: 240_000 }, async () => {
   // An empty connection splat makes Invoke-Command run the script block in
   // the local process: the remote wrapper (temp folder, result and file
   // return) runs for real without WinRM.
