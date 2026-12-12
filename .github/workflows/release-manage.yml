@@ -1,0 +1,207 @@
+name: Release management
+
+# Changes what the website serves without a new release
+# (docs/github-releases-plan.md, 3.3; scripts/release-state.js):
+#   renew          re-sign the live manifests that expire within 45 days (also daily)
+#   pause          serve the release before the newest one, as it was released
+#   rollback       serve the release before the newest one (or --to), released now
+#   bridge-target  serve a published stable release to copies up to 6.4 at /content/
+#   gh workflow run release-manage.yml -f action=pause -f channel=beta
+#   gh workflow run release-manage.yml -f action=rollback -f channel=stable -f to=<commit>
+#   gh workflow run release-manage.yml -f action=bridge-target -f tag=v27.1.0
+# pause and rollback act on the envelopes copies from 27.1 read (tree
+# releases) or on the bridge (tree content). Stable actions and bridge-target
+# wait for the owner (environment stable-approval). The change is committed
+# to the release-state branch, then pages.yml deploys it.
+#
+# Until the cut-over (P5) every run is a dry run: FORCE_DRY_RUN below. A dry
+# run signs and shows the change, then throws it away.
+on:
+  schedule:
+    - cron: '41 13 * * *'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'What to do'
+        type: choice
+        options:
+          - renew
+          - pause
+          - rollback
+          - bridge-target
+        default: renew
+      channel:
+        description: 'pause and rollback: the channel'
+        type: choice
+        options:
+          - beta
+          - stable
+        default: beta
+      tree:
+        description: 'pause and rollback: releases (27.1 and later) or content (the bridge for 6.4)'
+        type: choice
+        options:
+          - releases
+          - content
+        default: releases
+      to:
+        description: 'rollback: the commit to go back to (default: the release before the newest)'
+        type: string
+        default: ''
+      force:
+        description: 'pause and rollback: go back more than one release'
+        type: boolean
+        default: false
+      tag:
+        description: 'bridge-target: the published stable release (v<version>)'
+        type: string
+        default: ''
+      dry_run:
+        description: 'Sign and show the change; commit nothing'
+        type: boolean
+        default: true
+
+env:
+  # The cut-over (P5) sets this to 'false'. Until then nothing is changed.
+  FORCE_DRY_RUN: 'true'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      dry_run: ${{ steps.plan.outputs.dry_run }}
+      action: ${{ steps.plan.outputs.action }}
+      approval: ${{ steps.plan.outputs.approval }}
+    steps:
+      - id: plan
+        name: Check the request
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          ACTION: ${{ inputs.action || 'renew' }}
+          CHANNEL: ${{ inputs.channel }}
+          TREE: ${{ inputs.tree }}
+          TO: ${{ inputs.to }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$FORCE_DRY_RUN" = true ] || [ "$INPUT_DRY_RUN" = true ]; then echo "dry_run=true"; else echo "dry_run=false"; fi >> "$GITHUB_OUTPUT"
+          case "$ACTION" in renew|pause|rollback|bridge-target) ;; *) echo "::error::Unknown action."; exit 1 ;; esac
+          [ -z "$TO" ] || [[ "$TO" =~ ^[0-9a-f]{7,40}$ ]] || { echo "::error::to must be a commit."; exit 1; }
+          if [ "$ACTION" = bridge-target ]; then
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bridge-target needs the tag of a stable release (v<version>)."; exit 1; }
+          fi
+          # Stable and the bridge wait for the owner; a scheduled renewal does not.
+          if [ "$ACTION" = bridge-target ] || { [ "$ACTION" != renew ] && [ "$CHANNEL" = stable ]; }; then approval=true; else approval=false; fi
+          echo "action=$ACTION" >> "$GITHUB_OUTPUT"
+          echo "approval=$approval" >> "$GITHUB_OUTPUT"
+
+  approve:
+    name: Approve
+    needs: plan
+    if: needs.plan.outputs.approval == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: stable-approval
+    steps:
+      - env:
+          ACTION: ${{ needs.plan.outputs.action }}
+        run: echo "$ACTION approved."
+
+  manage:
+    name: ${{ needs.plan.outputs.action }}
+    needs: [plan, approve]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.approve.result != 'failure' && needs.approve.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    env:
+      ACTION: ${{ needs.plan.outputs.action }}
+      DRY_RUN: ${{ needs.plan.outputs.dry_run }}
+      CHANNEL: ${{ inputs.channel }}
+      TREE: ${{ inputs.tree }}
+      TO: ${{ inputs.to }}
+      FORCE: ${{ inputs.force && '--force' || '' }}
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      # A dry run reads the branch with the workflow's token; a real run
+      # pushes with the deploy key the branch's ruleset lets past.
+      - if: needs.plan.outputs.dry_run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: release-state
+          path: release/state
+          persist-credentials: false
+      - if: needs.plan.outputs.dry_run != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: release-state
+          path: release/state
+          ssh-key: ${{ secrets.RELEASE_STATE_DEPLOY_KEY }}
+      - name: Download the release's format-2 manifest
+        if: needs.plan.outputs.action == 'bridge-target'
+        run: gh release download "$TAG" --repo "$REPO" --pattern stable.json --pattern stable.json.sig --dir "$RUNNER_TEMP/bridge"
+      - name: Sign the change
+        env:
+          EDITH_RELEASE_KEY_PEM: ${{ secrets.EDITH_RELEASE_KEY_PEM }}
+        run: |
+          case "$ACTION" in
+            renew) node scripts/release-state.js renew --state release/state --within 45 ;;
+            pause|rollback) node scripts/release-state.js "$ACTION" --state release/state --channel "$CHANNEL" --tree "$TREE" ${TO:+--to "$TO"} $FORCE ;;
+            bridge-target) node scripts/release-state.js bridge-target --state release/state \
+                             --manifest "$RUNNER_TEMP/bridge/stable.json" --signature "$RUNNER_TEMP/bridge/stable.json.sig" ;;
+          esac
+          git -C release/state status --short
+      - name: Commit and push the change
+        if: needs.plan.outputs.dry_run != 'true'
+        run: |
+          cd release/state
+          if [ -z "$(git status --porcelain)" ]; then echo "Nothing changed."; exit 0; fi
+          git config user.name "wingman-release"
+          git config user.email "wingman-release@users.noreply.github.com"
+          git add -A
+          git commit -m "$ACTION ${CHANNEL} ${TAG}"
+          git push origin HEAD:release-state
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+        id: commit
+      - name: Keep the dry run's result
+        if: needs.plan.outputs.dry_run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-state-dry-run
+          path: |
+            release/state/
+            !release/state/.git/
+          retention-days: 7
+    outputs:
+      changed: ${{ steps.commit.outputs.changed }}
+
+  deploy-site:
+    name: Deploy the website
+    needs: [plan, manage]
+    if: ${{ !cancelled() && needs.manage.result == 'success' && needs.plan.outputs.dry_run != 'true' && needs.manage.outputs.changed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - run: gh workflow run pages.yml --repo "$REPO" --ref master -f dry_run=false

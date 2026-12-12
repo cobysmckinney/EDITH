@@ -1,0 +1,103 @@
+name: Pages
+
+# Builds the website for GitHub Pages and deploys it
+# (docs/github-releases-plan.md, 3.4 and 4): site/public, plus what the
+# release-state branch says the site serves (scripts/release-pages.js):
+#   releases/<channel>.json   the format-3 envelopes copies from 27.1 read
+#   content/                  the format-2 bridge for copies up to 6.4: its
+#                             manifests and their files, each one taken from
+#                             where release-state says it is and checked
+#                             against its signed manifest, and the signed
+#                             desktop runtime at its old address
+# The release and management workflows start it after they change
+# release-state; it also runs daily and when site/ changes on master.
+#
+# Until the cut-over (P5) every run is a dry run: FORCE_DRY_RUN below. A dry
+# run builds and uploads the Pages artifact, and deploys nothing.
+on:
+  push:
+    branches: [master]
+    paths: ['site/**']
+  schedule:
+    - cron: '23 14 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build the site and keep it as an artifact; deploy nothing'
+        type: boolean
+        default: true
+
+env:
+  # The cut-over (P5) sets this to 'false'. Until then nothing is deployed.
+  FORCE_DRY_RUN: 'true'
+
+permissions:
+  contents: read
+
+jobs:
+  assemble:
+    name: Build the site
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      dry_run: ${{ steps.mode.outputs.dry_run }}
+    steps:
+      - id: mode
+        name: Dry run
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          # A push or schedule deploys; a run by hand deploys only when asked.
+          if [ "$FORCE_DRY_RUN" = true ] || [ "$INPUT_DRY_RUN" = true ]; then dry=true; else dry=false; fi
+          # The site follows master (a scheduled run checks master out itself):
+          # a run by hand from another branch only builds.
+          if [ "$dry" = false ] && [ "$EVENT" != schedule ] && [ "$REF" != refs/heads/master ]; then echo "::warning::Not master ($REF): building only."; dry=true; fi
+          echo "dry_run=$dry" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Scheduled runs start on the default branch (next); the site is master's.
+          ref: ${{ github.event_name == 'schedule' && 'master' || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: release-state
+          path: release/state
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      # Downloads are kept by SHA-256, so a daily build does not fetch the
+      # bridge's archives again.
+      - name: Restore the downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: release/cache/pages
+          key: pages-files-${{ hashFiles('release/state/live/**', 'release/state/bridge.json', 'src/desktop/electron-runtime.json') }}
+          restore-keys: pages-files-
+      - name: Assemble the site and the /content/ bridge
+        run: node scripts/release-pages.js --state release/state --out _site --cache release/cache/pages --max-mb 900
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site/
+          retention-days: 7
+
+  deploy:
+    name: Deploy
+    needs: assemble
+    if: needs.assemble.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
