@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { createBookmarkStore, bookmarkMatches, MAX_BOOKMARKS } from "../src/browser/bookmarks.js";
 import { parseBookmarksHtml, decodeEntities, looksLikeBookmarksFile } from "../src/browser/bookmark-import.js";
 import { nextPageZoom, linkAddress, PAGE_ZOOM_FACTORS } from "../src/browser/addresses.js";
-import { visibleTabs, statusOf, didYouMean, bookmarksIn, bookmarkFolders, bookmarksOf, importSummary, downloadDetail, downloadPercent,
+import { groupedTabs, statusOf, didYouMean, bookmarksIn, bookmarkFolders, bookmarksOf, importSummary, downloadDetail, downloadPercent,
   browserViewOf, addressParts, failureKind } from "../src/desktop/renderer/browser-panel-view.js";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-browser-quick-"));
@@ -188,7 +188,7 @@ test("the line under the page: the link first, then Wingman's work, a load, a do
   assert.equal(statusOf(tabOf({ link: { url: "https://fabrikam.example/", agent: false } })).other, true, "a link to another site says so");
   assert.equal(statusOf(tabOf({ link: { url: "https://facilities.example/bookings/new", agent: true } })).kind, "agent-link", "Wingman's own pointer");
   assert.equal(statusOf(tabOf({ agent: true })).kind, "working");
-  assert.equal(statusOf(tabOf({ agent: true, handoff: { reason: "Sign in", waiting: true } })), null, "not while the user has the tab");
+  assert.deepEqual(statusOf(tabOf({ agent: true, handoff: { reason: "Sign in", waiting: true, since: 5 } })), { kind: "waiting", since: 5 }, "Wingman waits for the user");
   assert.deepEqual(statusOf(tabOf({ loading: true })), { kind: "loading", host: "contoso.example" });
   const downloading = { id: "d1", name: "Whitepaper.pdf", state: "progressing", received: 5, total: 10 };
   assert.equal(statusOf(tabOf({}), [downloading]).download, downloading);
@@ -211,13 +211,12 @@ test("the event's view keeps only well-formed links, zoom and load stages", () =
 });
 
 test("the strip shows the tabs it has room for and keeps the shown one; the rest are '+n'", () => {
-  const tabs = Array.from({ length: 9 }, (_, index) => ({ id: `t${index + 1}` }));
-  assert.deepEqual(visibleTabs(tabs.slice(0, 3), "t1", 5), { shown: tabs.slice(0, 3), hidden: 0 });
-  const first = visibleTabs(tabs, "t2", 4);
-  assert.deepEqual([first.shown.map((tab) => tab.id), first.hidden], [["t1", "t2", "t3", "t4"], 5]);
-  const last = visibleTabs(tabs, "t9", 4);
-  assert.deepEqual([last.shown.map((tab) => tab.id), last.hidden], [["t1", "t2", "t3", "t9"], 5], "the shown tab takes the last place");
-  assert.deepEqual(visibleTabs(tabs, "t9", 0).shown.map((tab) => tab.id), ["t9"], "at least the shown tab");
+  const tabs = Array.from({ length: 9 }, (_, index) => ({ id: `t${index + 1}`, byAgent: false }));
+  const ids = ({ wingman, yours, hidden }) => [[...wingman, ...yours].map((tab) => tab.id), hidden];
+  assert.deepEqual(ids(groupedTabs(tabs.slice(0, 3), "t1", 5)), [["t1", "t2", "t3"], 0]);
+  assert.deepEqual(ids(groupedTabs(tabs, "t2", 4)), [["t1", "t2", "t3", "t4"], 5]);
+  assert.deepEqual(ids(groupedTabs(tabs, "t9", 4)), [["t1", "t2", "t3", "t9"], 5], "the shown tab keeps a place");
+  assert.deepEqual(ids(groupedTabs(tabs, "t9", 0)), [["t9"], 8], "at least the shown tab");
 });
 
 test("an error page suggests a site one or two letters off, from this chat's tabs and the bookmarks", () => {
