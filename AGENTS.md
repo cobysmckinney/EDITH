@@ -209,6 +209,12 @@ that protect the folder by name match every name it has had or will have.
   Channel switches: a beta user who switches back to stable runs older code
   on newer data. Writers keep top-level fields they do not know, format
   changes are additive, and a breaking change uses a new file name.
+  The scheduler lock and the background scheduler's claim are held on
+  leases (src/core/lease.js): a named pipe or unix socket that is held for
+  as long as it is connectable, so a killed holder frees it at once. The
+  lock files stay, written as 6.4 reads them, so 6.4 and this release never
+  both hold the lock (test/scheduler-lease.test.js). Use leases nowhere
+  else yet (#825).
 - Updates install side by side under <install>/versions (src/update/versions.js);
   never modify files a running Wingman uses. Chats still working when the window
   closes finish in that process (src/desktop/background.js) and reopen in the

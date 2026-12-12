@@ -599,14 +599,14 @@ test("closing the window starts the background scheduler only when the switch is
   assert.equal(spawned.length, 1);
 });
 
-test("only one background scheduler runs at a time", () => {
+test("only one background scheduler runs at a time", async () => {
   mkdirSync(CONFIG_DIR, { recursive: true });
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid }));
-  assert.equal(daemon.claimDaemon(), false, "a live one holds it");
+  assert.equal(await daemon.claimDaemon(), false, "a live one holds it");
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: 2147483646 }));
-  assert.equal(daemon.claimDaemon(), true, "a dead one's claim is taken over");
+  assert.equal(await daemon.claimDaemon(), true, "a dead one's claim is taken over");
   assert.equal(daemon.runningDaemon().pid, process.pid);
-  daemon.releaseDaemon();
+  await daemon.releaseDaemon();
   assert.equal(existsSync(daemon.DAEMON_LOCK_PATH), false);
   // A claim whose holder stopped beating is a dead one's, even when its PID now belongs to a live program.
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid, beat_ms: daemon.DAEMON_BEAT_MS }));
@@ -614,18 +614,18 @@ test("only one background scheduler runs at a time", () => {
   const old = new Date(Date.now() - 48 * 3_600_000);
   utimesSync(daemon.DAEMON_LOCK_PATH, old, old);
   assert.equal(daemon.runningDaemon(), null);
-  assert.equal(daemon.claimDaemon(), true);
+  assert.equal(await daemon.claimDaemon(), true);
   utimesSync(daemon.DAEMON_LOCK_PATH, old, old);
   assert.equal(daemon.beatDaemon(), true);
   assert.ok(Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs < 60_000);
-  daemon.releaseDaemon();
+  await daemon.releaseDaemon();
 });
 
 // #625: the background scheduler claimed its place and never touched the
 // claim again, so two minutes later every other process took it for dead.
 test("the background scheduler keeps its claim fresh for as long as it holds it", async () => {
   mkdirSync(CONFIG_DIR, { recursive: true });
-  const release = daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20);
+  const release = await daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20);
   assert.equal(typeof release, "function", "the place was free");
   assert.equal(daemon.runningDaemon().pid, process.pid);
   // Its last touch looks ten minutes old: the next beat makes it fresh again.
@@ -634,7 +634,7 @@ test("the background scheduler keeps its claim fresh for as long as it holds it"
   const deadline = Date.now() + 10_000;
   while (Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs > 60_000 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.ok(Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs < 60_000, "the claim was touched again");
-  release();
+  await release();
   assert.equal(existsSync(daemon.DAEMON_LOCK_PATH), false, "giving the place up removes the claim");
   // The beat stopped with it: a claim left there afterwards is not touched.
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.pid, beat_ms: daemon.DAEMON_BEAT_MS }));
@@ -644,7 +644,7 @@ test("the background scheduler keeps its claim fresh for as long as it holds it"
   rmSync(daemon.DAEMON_LOCK_PATH);
   // Another live one holds the place: nothing is claimed and nothing beats.
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid }));
-  assert.equal(daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20), null);
+  assert.equal(await daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20), null);
 });
 
 const MAIN = fileURLToPath(new URL("../src/main.js", import.meta.url));

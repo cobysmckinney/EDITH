@@ -15,12 +15,14 @@
 //   on (keepDaemonRunning), and the hidden process that --detach leaves
 //   behind starts it again when it exits all the same (superviseDaemon).
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { dirname, join, resolve } from "node:path";
 import { retryWhileBusy, withStoreLock } from "./store-file.js";
 import { defineStore } from "./core/store.js";
 import { CONFIG_DIR } from "./constants.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { processAlive, PROCESS_STARTED_AT, heartbeatStopped, touchLock } from "./process-owner.js";
+import { acquireLease } from "./core/lease.js";
 
 export const DAEMON_LOCK_PATH = join(CONFIG_DIR, "scheduler-daemon.lock");
 const SIGN_IN_STATE_PATH = join(CONFIG_DIR, "scheduler-sign-in.json");
@@ -32,7 +34,9 @@ function readJson(path) {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
 }
 
-// The background scheduler that is running, { pid, started }, or null.
+// The background scheduler that is running, { pid, started }, or null. Read
+// from the claim's PID and beat, so it answers at once (src/core/lease.js,
+// open point c).
 export function runningDaemon(path = DAEMON_LOCK_PATH) {
   const lock = readJson(path);
   if (!lock || !Number.isSafeInteger(lock.pid)) return null;
@@ -41,49 +45,82 @@ export function runningDaemon(path = DAEMON_LOCK_PATH) {
   return processAlive(lock.pid, lock.process_started) ? { pid: lock.pid, started: lock.started ?? null } : null;
 }
 
-// Claims the background scheduler's place. Returns false when another live
-// one holds it, or when the claim could not be made. A dead holder's claim
-// is taken over. Two started together (the sign-in entry and the window
-// closing) decide under the store lock, and the claim is created, never
-// replaced (flag "wx"): exactly one of them wins (#769).
-export function claimDaemon(path = DAEMON_LOCK_PATH) {
+// The lease this process holds the claim under, by claim path (#779).
+const claimLeases = new Map();
+const claimLeaseName = (path) => `scheduler-daemon-${createHash("sha256").update(resolve(path)).digest("hex").slice(0, 16)}`;
+
+async function claimLease(path) {
+  if (claimLeases.has(path)) return claimLeases.get(path);
+  const lease = await acquireLease(claimLeaseName(path), { dir: dirname(path), role: "background" });
+  if (!lease) return null;
+  if (claimLeases.has(path)) { await lease.release(); return claimLeases.get(path); }
+  claimLeases.set(path, lease);
+  return lease;
+}
+
+function releaseClaimLease(path) {
+  const lease = claimLeases.get(path);
+  claimLeases.delete(path);
+  return lease ? lease.release().catch(() => {}) : Promise.resolve();
+}
+
+// Claims the background scheduler's place. Resolves false when another live
+// one holds it, or when the claim could not be made. Among this release's
+// daemons a lease decides (src/core/lease.js): only its holder writes the
+// claim, so a claim written under the lease this process now holds (it
+// names the lease) is a gone holder's, taken over at once. A claim without
+// one (6.4 and earlier) keeps the PID and beat rules. The claim is then
+// created under the store lock, never replaced (flag "wx") (#769).
+export async function claimDaemon(path = DAEMON_LOCK_PATH) {
+  let lease = null;
   try {
-    return withStoreLock(path, () => {
-      const other = runningDaemon(path);
-      if (other) return other.pid === process.pid;
-      // No claim, or a dead holder's: it goes, and this one is created.
+    lease = await claimLease(path);
+    if (!lease) return false;
+    const claimed = withStoreLock(path, () => {
+      const claim = readJson(path);
+      if (claim?.pid === process.pid) return true;
+      if (claim?.lease !== lease.tag && runningDaemon(path)) return false;
+      // No claim, or a gone holder's: it goes, and this one is created.
       retryWhileBusy(() => rmSync(path, { force: true }));
-      writeFileSync(path, JSON.stringify({ pid: process.pid, process_started: PROCESS_STARTED_AT, started: new Date().toISOString(), beat_ms: DAEMON_BEAT_MS }),
+      writeFileSync(path, JSON.stringify({ pid: process.pid, process_started: PROCESS_STARTED_AT, started: new Date().toISOString(), beat_ms: DAEMON_BEAT_MS, lease: lease.tag }),
         { mode: 0o600, flag: "wx" });
       return true;
     });
+    if (!claimed) await releaseClaimLease(path);
+    return claimed;
   } catch (error) {
     recordDiagnostic("scheduler_daemon_claim_failed", { phase: "scheduler", error });
+    if (lease) await releaseClaimLease(path);
     return false;
   }
 }
 
 // The holder's beat, every DAEMON_BEAT_MS while it runs.
 export function beatDaemon(path = DAEMON_LOCK_PATH) {
-  return readJson(path)?.pid === process.pid && touchLock(path);
+  if (readJson(path)?.pid !== process.pid) return false;
+  claimLeases.get(path)?.touch();
+  return touchLock(path);
 }
 
+// Removes this process's claim, then gives its lease up; resolves when the
+// lease is free.
 export function releaseDaemon(path = DAEMON_LOCK_PATH) {
   const release = () => { if (readJson(path)?.pid === process.pid) retryWhileBusy(() => rmSync(path, { force: true })); };
   // Under the store lock, so a claim made at the same moment is never the one removed.
   try { withStoreLock(path, release); } catch { try { release(); } catch { /* a dead holder's claim is taken over */ } }
+  return releaseClaimLease(path);
 }
 
 // What the background scheduler does for as long as it runs: claims the
 // place and beats the claim, so the claim never looks like a dead holder's
-// while this process lives. Returns the function that stops the beat and
+// while this process lives. Resolves the function that stops the beat and
 // gives the place up, or null when another live one holds it. The beat does
 // not keep the process alive.
-export function holdDaemon(path = DAEMON_LOCK_PATH, beatMs = DAEMON_BEAT_MS) {
-  if (!claimDaemon(path)) return null;
+export async function holdDaemon(path = DAEMON_LOCK_PATH, beatMs = DAEMON_BEAT_MS) {
+  if (!await claimDaemon(path)) return null;
   const beat = setInterval(() => beatDaemon(path), beatMs);
   beat.unref();
-  return () => { clearInterval(beat); releaseDaemon(path); };
+  return () => { clearInterval(beat); return releaseDaemon(path); };
 }
 
 // Whether the user wants a background scheduler, on the store layer: a
