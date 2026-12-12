@@ -19,7 +19,7 @@
 // (its run_shell calls are one-off processes), or further delegation.
 //
 // Only the child's report (src/subagents/report.js) enters the conversation.
-import { isReadOnlyTool, TOOL_DEFINITIONS } from "../tool-definitions.js";
+import { isReadOnlyTool, readOnlyCheck, TOOL_DEFINITIONS } from "../tool-definitions.js";
 import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
 import { createAgentToolHandlers } from "../agent-tools.js";
 import { buildRequestMessages, toolResultMessage } from "../protocol.js";
@@ -135,7 +135,7 @@ function stopOnUpdate(turn) {
 // when even that is not enough.
 function compactSubagentHistory(turn, build, measuredTools) {
   const fits = (items, share = 1) => measureRequest(build(items), measuredTools).chars <= turn.tunables.maxContextChars * share;
-  const shrunk = fitActiveTurn(turn.history, fits);
+  const shrunk = fitActiveTurn(turn.history, fits, readOnlyCheck(turn.toolset.definitions));
   if (!shrunk) throw Object.assign(new Error("The subagent's material exceeds its context budget (MAX_CONTEXT_CHARS)."), { subagentStop: true });
   turn.history.splice(0, turn.history.length, ...shrunk.items);
 }
@@ -224,7 +224,7 @@ export function installSubagents(ctx) {
     const turnState = { now: new Date(), plan: [], activeSkills: [], currentImages: [], toolGroups: toolset.activeGroups() };
     // The child's whole history is one task: results outside its working set
     // go shortened, as in the conversation's own task (request-builder.js).
-    return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables), mode, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled,
+    return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables, readOnlyCheck(toolset.definitions)), mode, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled,
       skills: [], toolDefinitions: toolset.definitions, categories, promptCaching: tunables.promptCaching, turnState, subagent: true }) };
   }
 

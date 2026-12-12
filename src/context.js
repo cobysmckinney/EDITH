@@ -262,15 +262,78 @@ export function isToolResultMessage(message) {
   return message?.role === "tool" || isHostResultMessage(message);
 }
 
+// Whether a call ({ name, args }) only read something. The caller passes the
+// frame's own check (isReadOnlyTool with its toolset); this module cannot
+// import the tool definitions, which import it. Without one, every result is
+// treated as an action, the wording that never invites a repeat.
+const NOTHING_READ_ONLY = () => false;
+
+const parseArguments = (text) => {
+  if (typeof text !== "string") return text ?? {};
+  try { return JSON.parse(text); } catch { return {}; }
+};
+
+// The call behind each tool result in items, by index: { name, rawArgs }. A
+// native result pairs with its call by id; a bridge result names its
+// operation and echoes its arguments.
+function resultCalls(items) {
+  const calls = new Map();
+  const byIndex = new Map();
+  items.forEach((message, index) => {
+    if (message?.role === "assistant") {
+      for (const call of message.tool_calls ?? []) if (call?.id) calls.set(call.id, call.function);
+    } else if (message?.role === "tool") {
+      const call = calls.get(message.tool_call_id);
+      if (call?.name) byIndex.set(index, { name: call.name, rawArgs: call.arguments });
+    } else if (isHostResultMessage(message)) {
+      const named = /\nRequested operation: ([^\n]+)\nArguments: ([^\n]*)/.exec(message.content);
+      if (named) byIndex.set(index, { name: named[1].trim(), rawArgs: named[2] });
+    }
+  });
+  return byIndex;
+}
+
+// Fields an action's shortened result keeps in its note: how it ended and
+// where its whole output is. Every request is built from the same message
+// objects, often several times while compacting, so each is parsed once.
+const KEPT_ACTION_FIELDS = ["exit_code", "full_output_path"];
+const keptFieldsCache = new WeakMap();
+function keptActionFields(message) {
+  if (!keptFieldsCache.has(message)) keptFieldsCache.set(message, readKeptFields(message));
+  return keptFieldsCache.get(message);
+}
+
+function readKeptFields(message) {
+  const marker = "\nResult: ";
+  const at = message.role === "tool" ? 0 : message.content.indexOf(marker);
+  if (at < 0) return {};
+  let result;
+  try { result = JSON.parse(message.content.slice(message.role === "tool" ? 0 : at + marker.length)); } catch { return {}; }
+  if (!result || typeof result !== "object" || Array.isArray(result)) return {};
+  return Object.fromEntries(KEPT_ACTION_FIELDS.filter((field) => ["number", "string"].includes(typeof result[field]))
+    .map((field) => [field, result[field]]));
+}
+
+// What a shortened earlier result tells the model to do (#785). A read can
+// be read again; an action must not be repeated just to see its output.
+// kept: the action's fields to show beside the note ({} for a read).
+function shortenedResultAdvice(message, call, readOnly) {
+  if (call && readOnly(call.name, parseArguments(call.rawArgs))) return { advice: "Re-read or page it if you need it again.", kept: {} };
+  return { advice: "This was an action; do not repeat it; inspect the current state if you need more.", kept: keptActionFields(message) };
+}
+
+const keptText = (kept) => (Object.keys(kept).length ? ` Kept from it: ${JSON.stringify(kept)}.` : "");
+
 // Keeps the call/result pairing (tool_call_id, bridge prefix) and says that
-// the result was shortened, so the model can repeat the operation if needed.
-function truncatedResult(message) {
+// the result was shortened, and whether reading it again is safe.
+function truncatedResult(message, call, readOnly) {
   const original = message.content.length;
-  const note = `Wingman truncated this earlier result (${original} characters) to fit MAX_CONTEXT_CHARS; repeat the operation if you need it again.`;
+  const { advice, kept } = shortenedResultAdvice(message, call, readOnly);
+  const note = `Wingman truncated this earlier result (${original} characters) to fit MAX_CONTEXT_CHARS. ${advice}`;
   if (message.role === "tool") {
-    return { ...message, content: JSON.stringify({ edith_truncated: true, note, excerpt: message.content.slice(0, SHRINK_EXCERPT_CHARS) }) };
+    return { ...message, content: JSON.stringify({ edith_truncated: true, note, ...kept, excerpt: message.content.slice(0, SHRINK_EXCERPT_CHARS) }) };
   }
-  return { ...message, content: `${message.content.slice(0, SHRINK_EXCERPT_CHARS)}\n[${note}]` };
+  return { ...message, content: `${message.content.slice(0, SHRINK_EXCERPT_CHARS)}\n[${note}${keptText(kept)}]` };
 }
 
 // Shortening aims below the budget so the rounds that follow fit without
@@ -282,17 +345,20 @@ export const SHRINK_TARGET = 0.85;
 // the last assistant message (the latest batch) stay intact. Returns null if
 // the list still does not fit. fits(items, share = 1): whether items fit in
 // `share` of the budget; it is called once up front and once per shortened
-// result, never for messages that were skipped.
-export function shrinkToolResults(items, start, fits) {
+// result, never for messages that were skipped. readOnly(name, args): whether
+// a call only read something, for each shortened result's note.
+export function shrinkToolResults(items, start, fits, readOnly = NOTHING_READ_ONLY) {
   let lastAssistant = items.length - 1;
   while (lastAssistant >= start && items[lastAssistant]?.role !== "assistant") lastAssistant--;
   const result = items.slice();
   let shortened = 0;
   let roomy = fits(result, SHRINK_TARGET);
+  let calls = null;
   for (let index = start; index < lastAssistant && !roomy; index++) {
     const message = result[index];
     if (!isToolResultMessage(message) || typeof message.content !== "string" || message.content.length < SHRINK_MIN_CHARS) continue;
-    result[index] = truncatedResult(message);
+    calls ??= resultCalls(items);
+    result[index] = truncatedResult(message, calls.get(index), readOnly);
     shortened++;
     roomy = fits(result, SHRINK_TARGET);
   }
@@ -305,12 +371,12 @@ export function shrinkToolResults(items, start, fits) {
 // stays. Picks the fewest rounds that leave room (SHRINK_TARGET), or else
 // the fewest that fit at all. Returns null when even the latest round alone
 // does not fit.
-export function foldActiveRounds(turn, fits) {
+export function foldActiveRounds(turn, fits, readOnly = NOTHING_READ_ONLY) {
   const cuts = [];
   for (let index = 2; index < turn.length; index++) if (turn[index]?.role === "assistant") cuts.push(index);
   const attempt = (cut) => {
     const record = { role: "user", content: summarizeHistory(turn.slice(1, cut), { scope: "task" }) };
-    const shrunk = shrinkToolResults([turn[0], record, ...turn.slice(cut)], 2, fits);
+    const shrunk = shrinkToolResults([turn[0], record, ...turn.slice(cut)], 2, fits, readOnly);
     return shrunk && { ...shrunk, folded: cut - 1 };
   };
   // Folding more rounds leaves a smaller request: search for the first cut
@@ -328,8 +394,8 @@ export function foldActiveRounds(turn, fits) {
 
 // Makes one active turn fit: its older results are shortened, then, when
 // that is not enough, its oldest rounds are folded into a record.
-export function fitActiveTurn(turn, fits) {
-  return shrinkToolResults(turn, 1, fits) ?? foldActiveRounds(turn, fits);
+export function fitActiveTurn(turn, fits, readOnly = NOTHING_READ_ONLY) {
+  return shrinkToolResults(turn, 1, fits, readOnly) ?? foldActiveRounds(turn, fits, readOnly);
 }
 
 const ACTIVE_TURN_TOO_LARGE = "The single active turn exceeds MAX_CONTEXT_CHARS. No current task was removed. Use smaller/paged tool results, increase the budget, or start /new with a concise task.";
@@ -374,23 +440,24 @@ export function exceedsStorage(history, limits, share = STORED_TRIGGER) {
 // results shortened; history is never dropped to make room for images.
 // storage ({ maxBytes, maxMessages }, optional): the saved session's limits.
 // A history near them is compacted as well, even when the request fits.
-export function fitRequestHistory(history, buildMessages, tools, budget, keepRecent, storage = null) {
+// readOnly(name, args): see shrinkToolResults.
+export function fitRequestHistory(history, buildMessages, tools, budget, keepRecent, storage = null, readOnly = NOTHING_READ_ONLY) {
   const size = (items) => measureRequest(buildMessages(items), tools).chars;
   const charsBefore = size(history);
   if (storage && exceedsStorage(history, storage)) {
     // Best effort: when the stored target cannot be met (one enormous active
     // turn), the request budget alone decides, as it did before.
     try {
-      const fitted = fitHistory(history, size, charsBefore, (items) => !exceedsStorage(items, storage, STORED_TARGET), budget, keepRecent);
+      const fitted = fitHistory(history, size, charsBefore, (items) => !exceedsStorage(items, storage, STORED_TARGET), budget, keepRecent, readOnly);
       if (fitted) return { ...fitted, forStorage: true };
     } catch { /* decided by the request budget below */ }
   }
-  return fitHistory(history, size, charsBefore, () => true, budget, keepRecent);
+  return fitHistory(history, size, charsBefore, () => true, budget, keepRecent, readOnly);
 }
 
 // charsBefore: size(history), measured once by the caller.
 // extra(items): any condition besides the request budget (the stored target).
-function fitHistory(history, size, charsBefore, extra, budget, keepRecent) {
+function fitHistory(history, size, charsBefore, extra, budget, keepRecent, readOnly) {
   const fits = (items, share = 1) => size(items) <= budget * share && extra(items);
   if (charsBefore <= budget && extra(history)) return null;
   if (size([]) > budget) {
@@ -402,7 +469,7 @@ function fitHistory(history, size, charsBefore, extra, budget, keepRecent) {
   let shortened = 0;
   let folded = 0;
   if (!fits(history.slice(activeStart))) {
-    const fitted = fitActiveTurn(history.slice(activeStart), fits);
+    const fitted = fitActiveTurn(history.slice(activeStart), fits, readOnly);
     if (!fitted) throw new Error(ACTIVE_TURN_TOO_LARGE);
     working = [...history.slice(0, activeStart), ...fitted.items];
     shortened = fitted.shortened;
@@ -426,7 +493,7 @@ function fitHistory(history, size, charsBefore, extra, budget, keepRecent) {
   if (activeStart > 0) {
     const summary = { role: "user", content: summarizeHistory(working.slice(0, activeStart)) };
     const withSummary = (items, share) => fits([summary, ...items], share);
-    const fitted = fitActiveTurn(working.slice(activeStart), withSummary);
+    const fitted = fitActiveTurn(working.slice(activeStart), withSummary, readOnly);
     if (fitted) {
       const replacement = [summary, ...fitted.items];
       return { history: replacement, dropCount: activeStart, shortened: shortened + fitted.shortened, folded: folded + (fitted.folded ?? 0),
@@ -530,8 +597,8 @@ export function modelSummaryMessage(summaryText, dropped) {
 }
 
 // Same contract as fitRequestHistory, plus an optional async summarizer.
-export async function compactHistory(history, buildMessages, tools, budget, keepRecent, summarize, storage = null) {
-  const deterministic = fitRequestHistory(history, buildMessages, tools, budget, keepRecent, storage);
+export async function compactHistory(history, buildMessages, tools, budget, keepRecent, summarize, storage = null, readOnly = NOTHING_READ_ONLY) {
+  const deterministic = fitRequestHistory(history, buildMessages, tools, budget, keepRecent, storage, readOnly);
   if (!deterministic || !deterministic.dropCount || typeof summarize !== "function") return deterministic && { ...deterministic, mode: "deterministic" };
   const dropped = history.slice(0, deterministic.dropCount);
   let text;
@@ -572,19 +639,23 @@ export function workingSetBoundary(items, start, { keepRounds = WORKING_SET_ROUN
 // to `limit` characters, keeping their beginning and end. The history itself
 // is unchanged, and the boundary is fixed for a turn, so every round of the
 // turn sends the same prefix (prompt caches still hit). Returns `items`
-// itself when nothing needed shortening.
-export function shortenEarlierResults(items, boundary, limit) {
+// itself when nothing needed shortening. readOnly(name, args): see
+// shrinkToolResults.
+export function shortenEarlierResults(items, boundary, limit, readOnly = NOTHING_READ_ONLY) {
   if (!limit || boundary <= 0) return items;
   const keep = Math.max(500, limit);
   let changed = false;
+  let calls = null;
   const shortened = items.map((message, index) => {
     if (index >= boundary || typeof message?.content !== "string" || message.content.length <= keep) return message;
     if (!isToolResultMessage(message)) return message;
     changed = true;
+    calls ??= resultCalls(items);
+    const { advice, kept } = shortenedResultAdvice(message, calls.get(index), readOnly);
     const head = Math.floor(keep * 0.7);
     const omitted = message.content.length - keep;
     return { ...message, content: `${message.content.slice(0, head)}\n[Wingman: ${omitted} characters of this earlier result are omitted to save tokens. ` +
-      `Repeat the call if you need them.]\n${message.content.slice(message.content.length - (keep - head))}` };
+      `${advice}${keptText(kept)}]\n${message.content.slice(message.content.length - (keep - head))}` };
   });
   return changed ? shortened : items;
 }
@@ -593,10 +664,10 @@ export function shortenEarlierResults(items, boundary, limit) {
 // taskStart) to OLD_RESULT_CHARS, and the current task's outside its working
 // set to at least WORKING_RESULT_CHARS. OLD_RESULT_CHARS=0 (send earlier
 // results in full) turns both off. A subagent's history is one task
-// (taskStart 0).
-export function leanResults(items, taskStart, { oldResultChars }) {
-  const earlier = shortenEarlierResults(items, taskStart, oldResultChars);
+// (taskStart 0). readOnly(name, args): see shrinkToolResults.
+export function leanResults(items, taskStart, { oldResultChars }, readOnly = NOTHING_READ_ONLY) {
+  const earlier = shortenEarlierResults(items, taskStart, oldResultChars, readOnly);
   return oldResultChars
-    ? shortenEarlierResults(earlier, workingSetBoundary(earlier, taskStart), Math.max(oldResultChars, WORKING_RESULT_CHARS))
+    ? shortenEarlierResults(earlier, workingSetBoundary(earlier, taskStart), Math.max(oldResultChars, WORKING_RESULT_CHARS), readOnly)
     : earlier;
 }

@@ -10,6 +10,7 @@
 import { compactHistory, exceedsStorage, leanResults, measureRequest, summaryPrompt, SUMMARY_MAX_TOKENS } from "../context.js";
 import { describeContextBudget } from "../context-window.js";
 import { buildRequestMessages, mergeConsecutiveUserMessages } from "../protocol.js";
+import { readOnlyCheck } from "../tool-definitions.js";
 import { memorySnapshot, memoryChangesText } from "../memory.js";
 import { featureContextCategories, featureTurnNotes } from "../features/index.js";
 import { LEARN_NOTE_TITLE, learnStandards } from "../learning/from-source.js";
@@ -82,7 +83,7 @@ export function installRequestBuilder(ctx) {
         ? [...items, { role: 'user', content: correction }] : items;
       // Earlier tasks' tool results go shortened, and so do this task's
       // results outside its working set.
-      const lean = leanResults(protectedItems, protectedItems.indexOf(turn.startMessage), tunables);
+      const lean = leanResults(protectedItems, protectedItems.indexOf(turn.startMessage), tunables, readOnlyCheck(turn.toolset.definitions));
       return buildRequestMessages({ history: lean, mode, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled, skills: ctx.userSkills,
         toolDefinitions: turn.toolset.definitions, categories, promptCaching: tunables.promptCaching, turnState });
     };
@@ -94,7 +95,8 @@ export function installRequestBuilder(ctx) {
     const summarize = tunables.compaction === "model" ? (dropped) => summarizeForCompaction(turn, dropped) : null;
     let compaction;
     try {
-      compaction = await compactHistory(history, buildMessages, measuredTools, tunables.maxContextChars, tunables.keepRecentMessages, summarize, turn.storage);
+      compaction = await compactHistory(history, buildMessages, measuredTools, tunables.maxContextChars, tunables.keepRecentMessages, summarize, turn.storage,
+        readOnlyCheck(turn.toolset.definitions));
     } catch (error) {
       throw explainBudget(error, tunables.contextBudget);
     }

@@ -5,6 +5,7 @@
 // panel (ui.sideAnswer) or, in a UI without one, a BTW message.
 import { readTunables } from "../config.js";
 import { fitRequestHistory, measureRequest } from "../context.js";
+import { readOnlyCheck } from "../tool-definitions.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { createResponseView } from "../ui-helpers.js";
 
@@ -39,7 +40,8 @@ export function installSideQuestion(ctx) {
     const tools = mode === "native" ? frame.toolset.requestTools().provider : [];
     const measuredTools = mode === "native" ? tools : null;
     let history = [...ctx.conversation, { role: "user", content: sideQuestionMessage(question, ctx.operation !== null) }];
-    const fitted = fitRequestHistory(history, build, measuredTools, tunables.maxContextChars, tunables.keepRecentMessages);
+    const fitted = fitRequestHistory(history, build, measuredTools, tunables.maxContextChars, tunables.keepRecentMessages, null,
+      readOnlyCheck(frame.toolset.definitions));
     if (fitted) history = fitted.history;
     const messages = build(history);
     return { mode, messages, tools, chars: measureRequest(messages, measuredTools).chars };
