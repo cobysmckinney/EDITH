@@ -68,6 +68,9 @@ export const NUMBER_FIELDS = Object.freeze([
   "round", "rounds", "tool_calls", "attempt", "retries", "count", "chars", "chars_before", "chars_after", "dropped",
   "messages", "result_chars", "max_result_chars", "bytes", "prompt_tokens", "completion_tokens", "cached_tokens",
   "cache_write_tokens", "reasoning_tokens", "total_tokens", "request", "depth", "items", "images", "cost_microusd",
+  // The watchdog's stalls and process health (src/watchdog.js).
+  "cpu_ms", "in_flight", "rss_mb", "heap_used_mb", "open_chats", "working_chats", "shell_hosts", "app_processes", "app_memory_mb",
+  "app_cpu_percent", "delay_p99_ms", "delay_max_ms", "loop_busy_percent", "stalls",
 ]);
 
 // Deliberately store metadata only. Arbitrary error messages can echo passwords,

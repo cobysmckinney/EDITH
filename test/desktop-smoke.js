@@ -419,6 +419,71 @@ try {
     await js("document.getElementById('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
   };
   const selectedChat = () => js("document.querySelector('.chat-item.selected')?.dataset.chatId ?? null");
+  // Waits for something in this (the main) process.
+  async function waitFor(check, tries = 400) {
+    for (let i = 0; i < tries; i++) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 25)); }
+    throw new Error(`Timed out: ${check}`);
+  }
+  const debugPacks = kind => { try { return readdirSync(join(fixture, '.edith/debug')).filter(name => name.endsWith(`incident-${kind}.txt`)); } catch { return []; } };
+
+  // One part of the window fails on its own (#771): the activity drawer
+  // throws while it renders (ErrorBoundary.jsx's test hook). The chat and its
+  // composer keep working, one renderer_error pack holds names only, and
+  // Reload view brings the drawer back.
+  async function checkPanelFault() {
+    const errorsBefore = errors.length;
+    const answers = await js("document.querySelectorAll('#messages .answer').length");
+    await js("window.__wingmanTestFault = 'activity'");
+    await js("document.getElementById('activity-toggle').click()");
+    await until("!!document.querySelector('.view-error[data-area=activity]')");
+    assert.equal(await js("document.querySelectorAll('.view-error').length"), 1, 'only the drawer failed');
+    assert.equal(await js("document.querySelector('.view-error[data-area=activity] p').textContent"), 'This part of Wingman hit an error.');
+    await shot('panel-error');
+    await send('Hello while the drawer failed');
+    await until(`document.querySelectorAll('#messages .answer').length > ${answers} && ${idle}`);
+    await waitFor(() => debugPacks('renderer_error').length === 1);
+    const { readDebugPackFile } = await import('../src/debug.js');
+    const pack = readDebugPackFile(join(fixture, '.edith/debug', debugPacks('renderer_error')[0]));
+    assert.equal(pack.incident.error.failure, 'component_error');
+    assert.ok(pack.incident.error.frames.length > 0, 'frames are reported');
+    for (const frame of pack.incident.error.frames) assert.match(frame, /^at (<[a-z-]+> )?(?:[\w$.<>]+|<anonymous>)(?: \([\w.-]+:\d+:\d+\))?$/);
+    assert.ok(!JSON.stringify(pack).includes('Test fault'), 'never the message');
+    await js("window.__wingmanTestFault = null");
+    await js("document.querySelector('.view-error[data-area=activity] button').click()");
+    await until("!document.querySelector('.view-error') && !document.getElementById('activity').hidden");
+    await js("document.getElementById('activity-toggle').click()");
+    await until("document.getElementById('activity').hidden");
+    // React logs the error it caught; nothing else may have gone wrong meanwhile.
+    assert.deepEqual(errors.splice(errorsBefore).filter(message => !/Test fault|error boundary/i.test(message)), []);
+  }
+
+  // Three renderer crashes in a minute show the crash page, which has no
+  // working bridge; its Quit quits and its Reload brings the app back (#771).
+  async function checkCrashLoop() {
+    const loaded = () => new Promise(resolve => window.webContents.once('did-finish-load', resolve));
+    for (let crash = 1; crash <= 3; crash++) {
+      const reloaded = loaded();
+      window.webContents.forcefullyCrashRenderer();
+      await reloaded;
+      if (crash < 3) await until("!!document.getElementById('input')");
+    }
+    assert.match(window.webContents.getURL(), /\/crashed\.html\?pack=/);
+    assert.match(await js("document.getElementById('pack-path').textContent"), /edith-debug-.+-incident-renderer_gone\.txt$/);
+    assert.equal(await js("window.edith.sessions().then(() => 'answered', error => error.message)"), 'Untrusted desktop request.');
+    await shot('crash-page');
+    const realQuit = app.quit;
+    let quitAsked = false;
+    app.quit = () => { quitAsked = true; };
+    try {
+      await js("document.getElementById('quit').click()");
+      await waitFor(() => quitAsked);
+    } finally { app.quit = realQuit; }
+    const reloaded = loaded();
+    await js("document.getElementById('reload').click()");
+    await reloaded;
+    await until("!!document.getElementById('input') && !!document.querySelector('.chat-item')");
+    assert.match(window.webContents.getURL(), /\/dist\/index\.html$/);
+  }
   const chatItem = id => `document.querySelector('.chat-item[data-chat-id=${JSON.stringify(id)}]')`;
   // The newest reply in the shown chat.
   await js("window.lastTurn = () => [...document.querySelectorAll('#messages .turn')].at(-1) ?? document.createElement('div'); true");
@@ -1779,6 +1844,7 @@ try {
   await shot('activity-packs');
   await js("document.getElementById('activity-toggle').click()");
   await until("document.getElementById('activity').hidden");
+  await checkPanelFault();
   // Settling: the chat moves to the Settled group and Wingman shows the most
   // recent open chat (none is created); reopening it moves it back.
   const settledChat = await selectedChat();
@@ -1840,8 +1906,9 @@ try {
   await shot('narrow-collapsed');
   await js("document.querySelector('.workspace-bar .show-sidebar').click()");
   await until("getComputedStyle(document.querySelector('#sidebar')).display !== 'none'");
+  await checkCrashLoop();
   assert.deepEqual(errors, []);
-  console.log(`Desktop smoke passed${setupMode ? ' (first-run setup)' : ''}: streaming, cancellation, concurrent chats, inline risky approval, isolated IPC, safe Markdown (tables, links, copy), sessions, settings, providers, model picker, commands, the embedded browser, artifacts, responsive layout.`);
+  console.log(`Desktop smoke passed${setupMode ? ' (first-run setup)' : ''}: streaming, cancellation, concurrent chats, inline risky approval, isolated IPC, safe Markdown (tables, links, copy), sessions, settings, providers, model picker, commands, the embedded browser, artifacts, responsive layout, a failing panel, the crash page.`);
   result = 0;
 } catch (error) { console.error(error); }
 finally {

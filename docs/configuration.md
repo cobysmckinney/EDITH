@@ -45,6 +45,7 @@ These are read from the environment only:
 | CONFIRM_TOOLS_SKIP | none | comma-separated tool names |
 | AGENTS_ENABLED | 1 | 1 or 0 |
 | ADMIN_IDLE_MINUTES | 15 | a whole number of at least 1 (above 1440 counts as 1440) |
+| SHELL_IDLE_MINUTES | 20 | a whole number of at least 0 (above 1440 counts as 1440) |
 | MAX_TOOL_ROUNDS | 200 | a whole number of at least 1 (above 2000 counts as 2000) |
 | REQUEST_DEADLINE_MS | 1800000 | a whole number from 60000 to 86400000 |
 | RECOVERY_ENABLED | 1 | 1 or 0 |
@@ -172,6 +173,12 @@ Tools that never ask under CONFIRM_TOOLS=1, for example edit_file,make_directory
 Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before Wingman closes it.
 
 *Default: 15 · Values: a whole number of at least 1 (above 1440 counts as 1440)*
+
+### SHELL_IDLE_MINUTES
+
+Windows: minutes a chat's persistent PowerShell session (run_shell) may sit unused before Wingman ends it to free memory; 0 keeps it until the chat closes. The next command starts a new session and its result says the earlier state is gone.
+
+*Default: 20 · Values: a whole number of at least 0 (above 1440 counts as 1440)*
 
 ## Requests and context
 

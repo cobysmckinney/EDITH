@@ -25,7 +25,7 @@ process.env.USERPROFILE = home;
 process.chdir(workspace);
 
 const { CONFIG_DIR, MAX_TOOL_RESULT_CHARS } = await import("../src/constants.js");
-const { PowerShellSession, createMarkerReader, buildSessionScript, launchLocalHost, SESSION_HOST_SCRIPT } = await import("../src/ps-session.js");
+const { PowerShellSession, createMarkerReader, buildSessionScript, launchLocalHost, livePowerShellHosts, SESSION_HOST_SCRIPT } = await import("../src/ps-session.js");
 const { powerShellPath } = await import("../src/windows-system.js");
 const { POWERSHELL_HOST } = await import("../src/constants.js");
 const { createOutputSpool, OUTPUT_DIR } = await import("../src/output-files.js");
@@ -307,6 +307,30 @@ test("a command that cannot be stopped restarts the session and says state was l
   const next = await session.run({ command: "if ($keep) { 'still' } else { 'fresh' }" });
   assert.equal(next.stdout.trim(), "fresh");
   assert.notEqual(session.pid, pid);
+});
+
+// SHELL_IDLE_MINUTES (#770): an unused host is ended to free memory, and
+// the next command says the earlier state is gone.
+test("a session left idle past its limit ends, and the next command says so", { skip: !windows }, async () => {
+  const session = newSession({ idleTimeoutMs: 1_500 });
+  const hostsBefore = livePowerShellHosts();
+  await session.run({ command: "$keep = 'kept'" });
+  const pid = session.pid;
+  assert.equal(livePowerShellHosts(), hostsBefore + 1);
+  // Used again before the limit: still the same process.
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  assert.equal((await session.run({ command: "$keep" })).stdout.trim(), "kept");
+  assert.equal(session.pid, pid);
+  assert.ok(await waitUntilGone(pid), "the idle session process ends");
+  await session.status(); // after the idle stop, which waits for the exit
+  assert.equal(session.running, false);
+  assert.equal(livePowerShellHosts(), hostsBefore);
+  const next = await session.run({ command: "if ($keep) { 'still' } else { 'fresh' }" });
+  assert.equal(next.stdout.trim(), "fresh");
+  assert.equal(next.session_reset, true);
+  assert.match(next.note, /had not been used for less than a minute, so Wingman ended it/);
+  const after = await session.run({ command: "'again'" });
+  assert.equal(after.session_reset, undefined, "said once");
 });
 
 test("cancellation through AbortSignal stops the command promptly", { skip: !windows }, async () => {

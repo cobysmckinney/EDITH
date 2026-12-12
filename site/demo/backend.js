@@ -406,6 +406,8 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     permissions: value(() => data.permissions),
     // The demo saves no debug packs or event log, so there is none to read or copy.
     diagnostics: value(() => ({ packs: [], logs: { bytes: 0, files: 0 } })),
+    // An error in the demo's window is not saved anywhere.
+    reportRendererError: value(() => false),
     debugPack: refuse,
     // No custom tools in the demo's recorded runs.
     customTools: value(() => ({ tools: [], folder: '~/.edith/tools' })),

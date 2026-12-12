@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { createAgent } from '../agent.js';
-import { collectDebugPack, saveDebugPack, savedDebugPackText, setDebugStateProvider } from '../debug.js';
+import { collectDebugPack, listDebugPacks, saveDebugPack, savedDebugPackText, setDebugStateProvider } from '../debug.js';
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
 import { keepRunningOnUncaughtErrors } from './uncaught-errors.js';
 import { startScheduler, sendRunNotification, spawnJobProcess } from '../scheduler.js';
@@ -68,6 +68,9 @@ import { isElectronExecutable } from '../launcher-executable.js';
 import { notifyExecute } from '../notify.js';
 import { createQuitTeardown } from './quit-teardown.js';
 import { coalesced } from './coalesce.js';
+import { checkRendererError, crashLoop, crashPageAction, createReportGate, rendererIncidentError } from './renderer-errors.js';
+import { startWatchdog } from '../watchdog.js';
+import { livePowerShellHosts } from '../ps-session.js';
 
 // Company root certificates from the Windows store, for HTTPS on work networks
 // (model APIs and updates), as a browser would trust them.
@@ -76,6 +79,8 @@ import { installPowerAwareness } from '../desktop-power.js';
 import { disposeScriptCheck } from '../script-check.js';
 
 const page = new URL('./dist/index.html', import.meta.url).href;
+// What the window shows after three crashes in a minute (./renderer-errors.js).
+const crashPage = new URL('./crashed.html', import.meta.url).href;
 // The app icon (scripts/make-icon.js draws it): Windows takes the .ico, with
 // a size for each scaling; Linux and the macOS dock take the PNG. Without it
 // the window and taskbar show the Electron runtime's own icon.
@@ -301,6 +306,17 @@ function createChats() {
   setDebugStateProvider(() => manager.debugState());
   onIncidentSaved(path => globalActivity(`Debug pack saved automatically: ${path}`, 'error'));
   return manager;
+}
+
+// Numbers for the watchdog's process_health record: chats, PowerShell hosts
+// and the totals of every process of the app (renderers, GPU, utilities).
+function desktopHealthFacts() {
+  const view = chats?.list();
+  const metrics = app.getAppMetrics();
+  return { open_chats: view?.chats.length, working_chats: view?.working, shell_hosts: livePowerShellHosts(),
+    app_processes: metrics.length,
+    app_memory_mb: metrics.reduce((sum, metric) => sum + (metric.memory?.workingSetSize ?? 0), 0) / 1024,
+    app_cpu_percent: metrics.reduce((sum, metric) => sum + (metric.cpu?.percentCPUUsage ?? 0), 0) };
 }
 
 // bytes: what the conversation takes on disk, every record of it together.
@@ -852,6 +868,16 @@ function installDataHandlers() {
   handle('permission-remove', (index, id) => data.removePermissionFromDesktop(index, id));
   handle('permission-move', (index, direction, id) => data.movePermissionFromDesktop(index, direction, id));
   handle('diagnostics', () => data.diagnosticsView());
+  // An error the window caught: names and bundle positions only, checked
+  // again here, saved as a renderer_error incident (./renderer-errors.js).
+  const rendererReports = createReportGate();
+  handle('renderer-error', report => {
+    const checked = checkRendererError(report);
+    if (!checked) throw new Error('Invalid error report.');
+    if (!rendererReports()) return false;
+    reportIncident('renderer_error', { error: rendererIncidentError(checked), phase: 'desktop' });
+    return true;
+  });
   // A listed pack, by name: its plain-text summary or its file's text.
   handle('debug-pack', (name, view) => savedDebugPackText(name, view));
   // Settings, Custom tools: a plain view of ~/.edith/tools.
@@ -992,21 +1018,35 @@ app.whenReady().then(async () => {
       nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  // A crashed renderer leaves a dead window: reload it (bounded, so a crash
-  // loop cannot spin), and 'ready' plus each chat's replay buffer restore
-  // the view in the new page.
+  // A crashed renderer leaves a dead window: reload it, and 'ready' plus each
+  // chat's replay buffer restore the view in the new page. The third crash
+  // in a minute shows the crash page instead, so a crash loop cannot spin;
+  // its Reload starts counting again.
   const recentCrashes = [];
-  window.webContents.on('render-process-gone', (_event, details) => {
-    reportIncident('renderer_gone', { error: details.reason, phase: 'desktop' });
-    if (closing || window.isDestroyed() || details.reason === 'clean-exit') return;
-    const now = Date.now();
-    while (recentCrashes.length && now - recentCrashes[0] > 60_000) recentCrashes.shift();
-    if (recentCrashes.length >= 3) return;
-    recentCrashes.push(now);
+  const reloadPage = () => {
     hideNativePanels();
     window.loadURL(page).catch(error => reportIncident('renderer_reload_failed', { error, phase: 'desktop' }));
+  };
+  window.webContents.on('render-process-gone', (_event, details) => {
+    const saved = reportIncident('renderer_gone', { error: details.reason, phase: 'desktop' });
+    if (closing || window.isDestroyed() || details.reason === 'clean-exit') return;
+    if (!crashLoop(recentCrashes)) { reloadPage(); return; }
+    hideNativePanels();
+    recordDiagnostic('renderer_crash_loop', { phase: 'desktop', count: recentCrashes.length });
+    // The newest pack, also when this crash's was not saved (one a minute).
+    let pack = saved;
+    try { pack ??= listDebugPacks()[0]?.path ?? null; } catch { /* none to name */ }
+    window.loadURL(`${crashPage}${pack ? `?pack=${encodeURIComponent(pack)}` : ''}`)
+      .catch(error => reportIncident('renderer_reload_failed', { error, phase: 'desktop' }));
   });
-  window.webContents.on('will-navigate', event => event.preventDefault());
+  // Nothing navigates the window, apart from the crash page's two links.
+  window.webContents.on('will-navigate', (event, url) => {
+    event.preventDefault();
+    const action = crashPageAction(url, window.webContents.getURL(), crashPage);
+    if (action) recordDiagnostic('renderer_crash_page', { outcome: action });
+    if (action === 'reload') { recentCrashes.length = 0; reloadPage(); }
+    else if (action === 'quit') quitGracefully();
+  });
   // Only the microphone, for dictation; every other permission is refused.
   const permissions = microphonePermissions({ contents: () => window?.webContents, page, allowed: () => Boolean(dictation?.installed()) });
   window.webContents.session.setPermissionRequestHandler(permissions.request);
@@ -1047,6 +1087,12 @@ app.whenReady().then(async () => {
       ? 'Screen locked: Wingman keeps working on non-screen steps; desktop actions wait until you unlock.'
       : 'Screen unlocked.') });
   onQuit(() => power.dispose());
+  // Stalls and process health of this process (../watchdog.js). A computer
+  // waking from sleep makes every timer late: that is not a stall.
+  const sleeps = [];
+  for (const name of ['suspend', 'resume']) powerMonitor.on(name, () => { sleeps.push(Date.now()); if (sleeps.length > 4) sleeps.shift(); });
+  const watchdog = startWatchdog({ phase: 'desktop', slept: (from, to) => sleeps.some(at => at >= from && at <= to), facts: desktopHealthFacts });
+  onQuit(() => watchdog.stop());
   // The shared PowerShell parse worker (check_script, run_shell syntax checks).
   app.on('will-quit', () => disposeScriptCheck());
   installChatHandlers();

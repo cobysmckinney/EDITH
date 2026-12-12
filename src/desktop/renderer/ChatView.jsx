@@ -9,6 +9,7 @@ import { Message } from './Message.jsx';
 import { Turn, Spinner } from './Turn.jsx';
 import { Markdown } from './Markdown.jsx';
 import { SidePanel, SIDE_CLOSE_MS } from './SidePanel.jsx';
+import { ErrorBoundary } from './ErrorBoundary.jsx';
 import { BRAND } from './brand.js';
 import { chatStatusView, chatTitle, canSettle, pendingRestore } from './chat-store.js';
 import { mayTakeFocus } from './focus-policy.js';
@@ -353,11 +354,13 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
   const phaseText = chat.phase === 'Ready' ? '' : chat.phase;
 
   return <section className="chat" aria-labelledby="chat-title">
+    <ErrorBoundary area="chat-header">
     <ChatHeader title={title} summary={summary} bot={bot} busy={busy} usage={chat.sessionUsage} providers={providers} conversation={conversationText}
       activityOpen={activityOpen} browserOpen={browserOpen} artifacts={chat.artifacts.length} artifactOpen={artifactOpen} onToggleArtifacts={() => actions.toggleArtifacts?.(chat.id)}
       onUseModel={actions.useModel}
       onManageModels={() => actions.navigate('settings', 'models')} onKeep={value => actions.keep(chat.id, value)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={report} />
+    </ErrorBoundary>
     {bot && <BotBar bot={bot} onRun={() => actions.runBot(bot.id)} onManage={() => actions.manageBot(bot.id)} onClose={() => actions.closeChat(chat.id)} />}
     <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Conversation">
       <div className="conversation-inner">
@@ -373,11 +376,14 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
           ? <BotWelcome bot={bot} onStart={text => setDraft({ text, nonce: Date.now() })} />
           : <Welcome overview={overview} onStart={text => setDraft({ text, nonce: Date.now() })}
             onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} onOpenRun={actions.openRun} />)}
+        {/* A reply that cannot be shown leaves the composer and the prompt working (#771). */}
+        <ErrorBoundary area="conversation">
         <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
           onLearnedAction={onLearnedAction} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} author={bot?.name} />
+        </ErrorBoundary>
         <QueuedFollowUp followUp={chat.followUp} reader={bot?.name} />
-        {chat.prompt && <PromptCard prompt={chat.prompt} onAnswer={value => actions.answer(chat.id, chat.prompt.id, value)}
-          onCredential={value => actions.answerCredential(chat.id, chat.prompt.id, value)} />}
+        {chat.prompt && <ErrorBoundary area="prompt"><PromptCard prompt={chat.prompt} onAnswer={value => actions.answer(chat.id, chat.prompt.id, value)}
+          onCredential={value => actions.answerCredential(chat.id, chat.prompt.id, value)} /></ErrorBoundary>}
       </div>
     </div>
     <footer className="chat-footer">

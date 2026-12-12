@@ -67,6 +67,7 @@ export const DEFAULT_MAX_WORKING = 4;
 export const HARD_MAX_WORKING = 16;
 export const DEFAULT_ADMIN_IDLE_MINUTES = 15;
 export const MAX_ADMIN_IDLE_MINUTES = 24 * 60;
+export const DEFAULT_SHELL_IDLE_MINUTES = 20;
 export const DEFAULT_REQUEST_DEADLINE_MS = 30 * 60 * 1000;
 const MIN_REQUEST_DEADLINE_MS = 60 * 1000;
 const MAX_REQUEST_DEADLINE_MS = 24 * 60 * 60 * 1000;
@@ -267,6 +268,10 @@ export const SETTINGS = Object.freeze([
     label: "Administrator session idle time", description: "Minutes without commands before a chat's elevated PowerShell session closes (Windows).",
     group: "Tools and approvals",
     docs: "Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before Wingman closes it." },
+  { key: "SHELL_IDLE_MINUTES", type: "integer", min: 0, max: MAX_ADMIN_IDLE_MINUTES, clamp: true, default: DEFAULT_SHELL_IDLE_MINUTES, scope: "app",
+    label: "Shell session idle time", description: "Minutes without commands before a chat's PowerShell session closes (Windows; 0: never).", safeForDiagnostics: true,
+    group: "Tools and approvals",
+    docs: "Windows: minutes a chat's persistent PowerShell session (run_shell) may sit unused before Wingman ends it to free memory; 0 keeps it until the chat closes. The next command starts a new session and its result says the earlier state is gone." },
   { key: "GRAPH_CLIENT_ID", type: "text", default: null, scope: "app", env: "GRAPH_CLIENT_ID",
     label: "Microsoft 365 application", description: "An application registered in your own tenant, instead of the public Graph client.",
     group: "Microsoft 365", docsDefault: "Microsoft Graph Command Line Tools", docsValues: "an application (client) ID",

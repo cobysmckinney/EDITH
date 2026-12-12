@@ -33,6 +33,8 @@ import { recordDiagnostic } from "./diagnostics.js";
 import { shellLabel, MAX_SHELL_TIMEOUT_MS, MAX_INTERNAL_TIMEOUT_MS } from "./constants.js";
 import { shellEnvironment } from "./shell-environment.js";
 import { workspaceDirectory } from "./workspace.js";
+import { readSavedConfig } from "./config.js";
+import { DEFAULT_SHELL_IDLE_MINUTES, readSetting } from "./settings-registry.js";
 import {
   POWERSHELL_EXECUTABLE, POWERSHELL_PREAMBLE, STOPPED_EARLY_MESSAGE, createShellCapture, fullOutputHeader, normalizeShellTimeout,
   liveShellOutput, resolveShellCwd, runShellTool, validateShellCommand,
@@ -512,6 +514,25 @@ function backgroundOutputNote(chars) {
   return `A program that an earlier command left running in the background (for example with Start-Process -NoNewWindow) still writes to this session's output: ${chars.toLocaleString("en-US")} characters arrived between the previous command and this one and were not kept. Anything it wrote while this command ran is mixed into this command's stdout or stderr. To keep such output apart, start the program with -RedirectStandardOutput and -RedirectStandardError files.`;
 }
 
+// For the first result after Wingman ended an idle session (SHELL_IDLE_MINUTES).
+function idleEndedNote(idleMs) {
+  const minutes = Math.round(idleMs / 60_000);
+  const idle = minutes ? `${minutes} minute${minutes === 1 ? "" : "s"}` : "less than a minute";
+  return `The PowerShell session had not been used for ${idle}, so Wingman ended it to free memory, and this command ran in a new session started in the workspace: variables, functions, imported modules, PSSessions and the location from earlier commands are gone.`;
+}
+
+// Session host processes running now, of every kind (chat, elevated,
+// remote), for the watchdog's process_health record.
+const liveHosts = new Set();
+export function livePowerShellHosts() { return liveHosts.size; }
+
+// Minutes a chat's session may sit unused before Wingman ends it; 0 never.
+function shellIdleTimeoutMs() {
+  let minutes = DEFAULT_SHELL_IDLE_MINUTES;
+  try { minutes = readSetting("SHELL_IDLE_MINUTES", readSavedConfig()); } catch { /* default */ }
+  return minutes * 60_000;
+}
+
 const SESSION_LOST_NOTE = "Session state (variables, functions, imported modules, PSSessions, location) was lost; the next run_shell call starts a new session in the workspace.";
 
 // Never leave the model without a shell: run this call one-off.
@@ -527,7 +548,7 @@ async function runOneOffAfterStartFailure(err, args, signal, onOutput) {
 // use. run_shell runs in it on Windows, and remote work caches its
 // PSSessions there (src/remote.js).
 export function chatPowerShellSession(state) {
-  state.session ??= new PowerShellSession({ cwd: workspaceDirectory() });
+  state.session ??= new PowerShellSession({ cwd: workspaceDirectory(), idleTimeoutMs: shellIdleTimeoutMs });
   return state.session;
 }
 
@@ -546,6 +567,12 @@ export class PowerShellSession {
   // A session process ended without Wingman ending it (killed from outside, a
   // crash) and no result has said so yet.
   #lostUnreported = false;
+  // Wingman ended the session after idleTimeoutMs unused, and no result has said so yet.
+  #idleEndedUnreported = false;
+  #idleTimer = null;
+  #idleEndedAfterMs = 0;
+  // Counts calls, so an idle stop that waited in the queue behind one is dropped.
+  #uses = 0;
 
   // options (all optional):
   //   cwd, spawn, stopGraceMs, startupTimeoutMs
@@ -554,6 +581,8 @@ export class PowerShellSession {
   //   onStartFailure(err, args, signal, onOutput)  the result when no host could start
   //                       (default: run this call in a one-off process)
   //   label, lostNote, replacedNote, diagnosticName   wording of results and diagnostics
+  //   idleTimeoutMs       ms (or a function returning them) a running session may
+  //                       sit unused before it is ended; 0 or unset: never
   constructor(options = {}) {
     this.#options = {
       cwd: process.cwd(),
@@ -592,7 +621,14 @@ export class PowerShellSession {
   // receives the command's output as it arrives (display only) and
   // maxTimeoutMs raises the 300 s limit on args.timeout_ms for Wingman's own
   // long runs (internal callers only; tool arguments never set it).
-  run(args = {}, context = {}) { return this.#enqueue(() => this.#run(args, context.signal, context.onOutput, context.maxTimeoutMs)); }
+  run(args = {}, context = {}) {
+    return this.#enqueue(async () => {
+      this.#uses++;
+      clearTimeout(this.#idleTimer);
+      try { return await this.#run(args, context.signal, context.onOutput, context.maxTimeoutMs); }
+      finally { this.#armIdleStop(); }
+    });
+  }
 
   status() { return this.#enqueue(() => this.#status()); }
 
@@ -602,7 +638,32 @@ export class PowerShellSession {
   // Ends the session now, interrupting a running command.
   async dispose() {
     this.#disposed = true;
+    clearTimeout(this.#idleTimer);
     await this.#shutdown("dispose");
+  }
+
+  #idleTimeoutMs() {
+    const value = typeof this.#options.idleTimeoutMs === "function" ? this.#options.idleTimeoutMs() : this.#options.idleTimeoutMs;
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  }
+
+  // After each call: end the session if no call comes within the idle time.
+  // The next call starts a new one and its result says so.
+  #armIdleStop() {
+    clearTimeout(this.#idleTimer);
+    this.#idleTimer = null;
+    const idleMs = this.#idleTimeoutMs();
+    if (!idleMs || this.#disposed || !this.#host?.alive) return;
+    const uses = this.#uses;
+    this.#idleTimer = setTimeout(() => {
+      this.#enqueue(async () => {
+        if (uses !== this.#uses || this.#disposed || !this.#host?.alive) return;
+        await this.#shutdown("idle");
+        this.#idleEndedUnreported = true;
+        this.#idleEndedAfterMs = idleMs;
+      }).catch(() => {});
+    }, idleMs);
+    this.#idleTimer.unref?.();
   }
 
   #enqueue(task) {
@@ -630,6 +691,7 @@ export class PowerShellSession {
       };
       host.exited = new Promise((resolve) => {
         launched.exited.then(() => {
+          liveHosts.delete(host);
           if (!host.alive) return;
           host.alive = false;
           // Still the session's host, so not ended by reset, dispose or a
@@ -676,6 +738,7 @@ export class PowerShellSession {
       host.stdout.takeIdleChars();
       host.stderr.takeIdleChars();
       recordDiagnostic(`${diagnostic}_started`, { duration_ms: Date.now() - host.startedAt });
+      if (host.alive) liveHosts.add(host);
       return host;
     } catch (err) {
       if (launched) await launched.kill().catch(() => {});
@@ -706,6 +769,7 @@ export class PowerShellSession {
     this.#cwd = this.#options.cwd;
     // The caller asked for a fresh session: nothing left to report.
     this.#lostUnreported = false;
+    this.#idleEndedUnreported = false;
     if (!host) return { ended: false };
     if (host.alive) {
       // Closing the pipe makes the host stop the running command's
@@ -769,6 +833,9 @@ export class PowerShellSession {
       // This command runs in a session that replaced one which ended on its own.
       const replaced = this.#lostUnreported;
       this.#lostUnreported = false;
+      // ...or in one that replaced a session Wingman ended for being idle.
+      const idleEnded = this.#idleEndedUnreported ? this.#idleEndedAfterMs : 0;
+      this.#idleEndedUnreported = false;
       // Output that arrived since the previous command ended: a background
       // program of an earlier command is writing to the session's streams.
       const idleChars = host.stdout.takeIdleChars() + host.stderr.takeIdleChars();
@@ -822,6 +889,9 @@ export class PowerShellSession {
         if (replaced) {
           result.session_reset = true;
           notes.push(this.#options.replacedNote);
+        } else if (idleEnded) {
+          result.session_reset = true;
+          notes.push(idleEndedNote(idleEnded));
         }
         if (lost) {
           // Said here, so the next result need not repeat it.

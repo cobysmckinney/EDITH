@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Shown by src/desktop/main.js after the window crashed three times in a
+       minute. It runs no renderer bundle and main answers it to nothing but
+       its two links (crashPageAction in src/desktop/renderer-errors.js). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Wingman</title>
+  <style>
+    :root { color-scheme: dark; --ground: #000; --ink: #fafafa; --muted: #a1a1aa; --line: #323238; --raised: #18181b;
+      font: 14px/1.55 'Segoe UI Variable Text', 'Segoe UI', 'SF Pro Text', Inter, system-ui, sans-serif; }
+    @media (prefers-color-scheme: light) { :root { color-scheme: light; --ground: #fff; --ink: #18181b; --muted: #52525b; --line: #d4d4d8; --raised: #f4f4f5; } }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--ground); color: var(--ink); }
+    main { max-width: 520px; padding: 32px; }
+    h1 { margin: 0 0 12px; font-size: 22px; font-weight: 600; letter-spacing: -.02em; }
+    p { margin: 0 0 12px; color: var(--muted); }
+    code { display: block; margin-top: 4px; padding: 8px 10px; border-radius: 8px; background: var(--raised); color: var(--ink);
+      font: 12px/1.45 'Cascadia Code', Consolas, 'SF Mono', ui-monospace, monospace; word-break: break-all; }
+    .actions { display: flex; gap: 10px; margin-top: 20px; }
+    a { display: inline-block; padding: 7px 14px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); text-decoration: none; font-weight: 600; }
+    a.primary { background: var(--ink); border-color: var(--ink); color: var(--ground); }
+    a:focus-visible { outline: 2px solid #b39bff; outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Wingman's window stopped working</h1>
+    <p>The window crashed three times in a minute, so Wingman stopped reloading it. Chats that were working go on working, and your chats are saved.</p>
+    <p id="pack" hidden>Wingman saved a debug pack about it:<code id="pack-path"></code></p>
+    <div class="actions">
+      <a class="primary" id="reload" href="crashed.html?action=reload">Reload</a>
+      <a id="quit" href="crashed.html?action=quit">Quit (your chats are saved)</a>
+    </div>
+  </main>
+  <script src="crashed.js"></script>
+</body>
+</html>

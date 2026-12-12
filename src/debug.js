@@ -7,7 +7,8 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { diagnosticEvents, failureKind, errorFingerprint, recordDiagnostic, RUN_ID, NAME_FIELDS, NUMBER_FIELDS, ERROR_FIELDS } from "./diagnostics.js";
-import { readRecentEvents, eventLogSummary, eventLogWriting } from "./event-log.js";
+import { readRecentEvents, eventLogSummary, eventLogWriting, eventLogHealth } from "./event-log.js";
+import { stallSummary } from "./watchdog-state.js";
 import { CONFIG_DIR, DEBUG_DIR, POWERSHELL_HOST } from "./constants.js";
 import { powerShell7, windowsPowerShell } from "./windows-system.js";
 import { shellEnvironment } from "./shell-environment.js";
@@ -182,6 +183,10 @@ export function buildDebugPack({ incident = null } = {}) {
       cpus: cpus().length, total_memory_mb: Math.round(totalmem() / 1e6), free_memory_mb: Math.round(freemem() / 1e6),
       terminal: { input_tty: Boolean(process.stdin.isTTY), output_tty: Boolean(process.stdout.isTTY), columns: process.stdout.columns, rows: process.stdout.rows } },
     process: { uptime_s: Math.round(process.uptime()), rss_mb: Math.round(memory.rss / 1e6), heap_used_mb: Math.round(memory.heapUsed / 1e6) },
+    // Counts of this process: event-log writes that failed, and stalls the
+    // watchdog measured (src/watchdog.js).
+    event_log: eventLogHealth(),
+    stalls: stallSummary(),
     config_readable: configReadable, settings: safeConfig(configText, process.env),
     interface: process.versions.electron ? "desktop" : "terminal",
     edith_dir: edithDirectorySummary(configDir),
@@ -379,6 +384,21 @@ function powerShellLine(powershell) {
   return `${state}${edition ? ` (${edition})` : ""}${installed}`;
 }
 
+// "2 write failures since start; failing now, retried later". Packs from
+// before 27.1 have neither this line nor the stalls line.
+function eventLogLine(health) {
+  const failures = Number(health.write_failures) || 0, dropped = Number(health.dropped_lines) || 0;
+  return `${failures} write failure${failures === 1 ? "" : "s"} since start` +
+    `${dropped ? `, ${dropped} lines dropped while failing` : ""}${health.failing ? "; failing now, retried later" : ""}`;
+}
+
+function stallsLine(stalls) {
+  if (stalls.watched === false) return "not measured in this process";
+  const count = Number(stalls.last_24h) || 0;
+  const longest = Number(stalls.longest_ms) || 0;
+  return `${count} in the last 24 h${count ? ` (longest ${(longest / 1000).toFixed(1)} s)` : ""}, ${Number(stalls.since_start) || 0} since start (this process)`;
+}
+
 function eventLine(event) {
   const fields = EVENT_FIELDS.filter((key) => known(event[key])).map((key) => `${key}=${plain(event[key], 40)}`).join(" ").slice(0, 1000);
   return `  ${clock(event.at)}  ${plain(event.event, 40) || "?"}${fields ? `  ${fields}` : ""}`;
@@ -399,6 +419,8 @@ export function describeDebugPack(pack, { events = DEFAULT_READ_EVENTS } = {}) {
     `Process:   running ${Number(running.uptime_s) || 0} s, ${Number(running.rss_mb) || 0} MB in use (${Number(running.heap_used_mb) || 0} MB JavaScript heap)`,
     `Settings:  ${pack.config_readable === false ? "the config file could not be read; " : ""}${settingsLine(pack.settings)}`,
     `Stored:    ${storedLine(pack.data_dir ?? pack.wingman_dir ?? pack.edith_dir)}`,
+    ...(known(pack.event_log) ? [`Event log: ${eventLogLine(record(pack.event_log))}`] : []),
+    ...(known(pack.stalls) ? [`Stalls:    ${stallsLine(record(pack.stalls))}`] : []),
   ];
   // Packs from 6.4 and earlier describe the Cua driver too.
   if (pack.cua && typeof pack.cua === "object") {

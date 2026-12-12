@@ -11,7 +11,18 @@ const CHANGE_ID = /^CHG-\d{8}-\d{3,}$/;
 const MAX_SIDE_QUESTION_CHARS = 4000;
 const MAX_DICTATION_SAMPLES = 16000 * 300;
 const validScriptName = name => typeof name === 'string' && SCRIPT_NAME.test(name);
-const invoke = (channel, ...args) => ipcRenderer.invoke(`edith:${channel}`, ...args);
+// A refused call reaches the page with main's own sentence only: Electron
+// wraps it as "Error invoking remote method 'edith:<channel>': <Name>Error: ...".
+const ownErrorText = text => String(text).replace(/^Error invoking remote method '[^']*': (?:[A-Za-z]*Error: )?/, '');
+const invoke = (channel, ...args) => ipcRenderer.invoke(`edith:${channel}`, ...args)
+  .catch(error => { throw new Error(ownErrorText(error?.message ?? error)); });
+// An error the window caught (src/desktop/renderer/error-report.js): where,
+// the error's type, and frame names only; main checks every frame again.
+const RENDERER_ERROR_KINDS = ['component', 'script', 'rejection'];
+const validFrames = list => Array.isArray(list) && list.length <= 25 && list.every(frame => typeof frame === 'string' && frame.length <= 200);
+const validErrorReport = report => Boolean(report) && typeof report === 'object' && RENDERER_ERROR_KINDS.includes(report.kind)
+  && typeof report.area === 'string' && /^[a-z][a-z-]{0,29}$/.test(report.area)
+  && typeof report.name === 'string' && report.name.length <= 40 && validFrames(report.frames) && validFrames(report.components);
 // A sign-in request from Settings, Connections: a cloud, optionally a tenant,
 // a method and whether to ask only for permissions already granted.
 const validSignIn = options => Boolean(options) && typeof options === 'object' && !Array.isArray(options)
@@ -345,6 +356,9 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     remove: name => (typeof name === 'string' ? invoke('subagent-delete', name) : Promise.reject(new Error('Invalid subagent.'))),
   }),
   diagnostics: () => invoke('diagnostics'),
+  reportRendererError: report => (validErrorReport(report)
+    ? invoke('renderer-error', { kind: report.kind, area: report.area, name: report.name, frames: [...report.frames], components: [...report.components] })
+    : Promise.reject(new Error('Invalid error report.'))),
   // A pack from diagnostics() by name: 'contents' (summary) or 'file' (its text).
   debugPack: (name, view) => (typeof name === 'string' && name.length <= 240 && (view === 'contents' || view === 'file')
     ? invoke('debug-pack', name, view) : Promise.reject(new Error('Invalid debug pack.'))),
