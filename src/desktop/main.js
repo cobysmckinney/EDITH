@@ -9,6 +9,7 @@ import { collectDebugPack, saveDebugPack, savedDebugPackText, setDebugStateProvi
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
 import { keepRunningOnUncaughtErrors } from './uncaught-errors.js';
 import { startScheduler, sendRunNotification, spawnJobProcess } from '../scheduler.js';
+import { providerReachable } from '../provider-reachable.js';
 import * as data from './data.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
 import * as learning from './learning-data.js';
@@ -1002,7 +1003,8 @@ app.whenReady().then(async () => {
   chats = createChats();
   // A run this app starts may use its browser (src/browser/run-channel.js).
   const runJob = (job, options) => spawnJobProcess(job, { ...options, serve: browserRunServer(browserHost) });
-  const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', runJob, onEvent: ({ type, job, result, removed }) => {
+  // A run that needs the model waits for the network after sleep (#777).
+  const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', runJob, networkReady: providerReachable, onEvent: ({ type, job, result, removed }) => {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
     sendEvent({ type: 'schedule-changed' });
     if (type === 'finished') sendSessions();
@@ -1014,6 +1016,10 @@ app.whenReady().then(async () => {
     }
   } });
   onQuit(() => scheduler.stop());
+  // Waking from sleep: a run waiting for the network counts its wait from now.
+  const schedulerResumed = () => scheduler.resumed();
+  powerMonitor.on('resume', schedulerResumed);
+  onQuit(() => powerMonitor.removeListener('resume', schedulerResumed));
   // With "Run when Wingman is closed" on, the background scheduler takes over
   // when this window goes; an entry left pointing elsewhere is fixed now.
   const handOverScheduler = () => { try { signInStart.startNow(); } catch (error) { recordDiagnostic('background_scheduler_start_failed', { phase: 'desktop', error }); } };

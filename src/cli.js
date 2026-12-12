@@ -44,8 +44,8 @@ async function main() {
   const stdin = terminalInput();
   const ui = tui.tuiSupported({ stdin }) ? tui.createTuiUI({ stdin }) : (await import("./repl.js")).createReplUI({ stdin });
   const agent = createAgent(ui);
-  const { startScheduler, sendRunNotification } = await import("./scheduler.js");
-  const scheduler = startScheduler({ notify: sendRunNotification, role: "terminal", onEvent: ({ type, job, result }) => ui.activity(type === "started"
+  const [{ startScheduler, sendRunNotification }, { providerReachable }] = await Promise.all([import("./scheduler.js"), import("./provider-reachable.js")]);
+  const scheduler = startScheduler({ notify: sendRunNotification, role: "terminal", networkReady: providerReachable, onEvent: ({ type, job, result }) => ui.activity(type === "started"
     ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}${result.sessionId ? ` (session ${result.sessionId})` : ""}`) });
   // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
   const stopBackground = (await import("./features/index.js")).startFeatureBackground();
@@ -138,8 +138,8 @@ async function runSchedulerDaemon(options = []) {
     log(`Another Wingman background scheduler (pid ${daemon.runningDaemon()?.pid}) is already running; exiting.`);
     return;
   }
-  const { startScheduler, schedulerStatus, sendRunNotification } = await import("./scheduler.js");
-  const scheduler = startScheduler({ keepAlive: true, notify: sendRunNotification, role: "background", onEvent: ({ type, job, result }) =>
+  const [{ startScheduler, schedulerStatus, sendRunNotification }, { providerReachable }] = await Promise.all([import("./scheduler.js"), import("./provider-reachable.js")]);
+  const scheduler = startScheduler({ keepAlive: true, notify: sendRunNotification, role: "background", networkReady: providerReachable, onEvent: ({ type, job, result }) =>
     log(type === "started" ? `started ${job.id} ${job.name}` : `finished ${job.id} ${job.name}: ${result.outcome}${result.runRecord ? ` (${result.runRecord})` : ""}`) });
   await scheduler.tick();
   const status = schedulerStatus();

@@ -12,6 +12,8 @@ Jobs run while Wingman is open (terminal or desktop). To run them while it is cl
 
 `npm start scheduler` runs the same scheduler by hand (for a systemd user service, say); only one background scheduler runs at a time. A lock file prevents a second active runner. After a crash, a stale lock from a scheduler that exited uncleanly is reclaimed automatically unless a task process it started is still running; stop that process first, and check its uncertain effects. A claimed slot is not replayed on restart, and external writes have no exactly-once guarantee. A missed job may run at startup. An interrupted task is marked interrupted and never re-run automatically.
 
+An unattended run may take as long as a request's time budget (`REQUEST_DEADLINE_MS`, 30 minutes unless changed), plus 5 minutes in which a step still running is stopped, plus 2 minutes to save its conversation and write its report: 37 minutes by default, and never less than 35. A run that reaches that limit stops itself a minute before, saves what it did, and reports "Timed out". On Windows the background scheduler is started again if it is killed or fails (at most 5 times an hour; each restart is in the event log as `scheduler_daemon_restart`), and an error inside it is logged without stopping it. After the computer wakes from sleep, a run that needs the model waits until the provider can be reached (a TCP connection to its address, nothing sent), for up to 15 minutes, before it starts; the slot is kept while it waits, so it runs once.
+
 ### What a run can do
 
 Each run is a separate process in the job's workspace, with no one watching: approvals are denied, questions cannot be asked, and the computer and clipboard tools are unavailable unless the job allows them. Runs started by the open desktop app can use Wingman's browser, in tabs of their own; others cannot.
@@ -42,7 +44,7 @@ What a bot does unattended comes back to its chat. Every run still announces its
 
 A report is part of the conversation: it is still there after a restart, and when you reply to one the bot has it as its own earlier message. A chat you only read keeps the newest 20 reports nobody replied to (older ones stay under Recent runs), so it does not grow until it can no longer be saved; a report you replied to is kept. A report is placed only once the conversation holding it has been saved; when that fails it stays owed and is placed later. A chat that missed many runs gets the newest five and says how many it left out (a chat that was never given a report gets the newest one). `~/.edith/bots/<id>.reported` records the newest run the chat was given.
 
-A run that could not report (it was stopped at the 35-minute limit, its process crashed or could not start, or the scheduler stopped while it ran) is recorded by the scheduler instead, with a line saying what happened: it reaches the chat and sends its notification like any other run.
+A run that could not report (it was stopped at its time limit, its process crashed or could not start, or the scheduler stopped while it ran) is recorded by the scheduler instead, with a line saying what happened: it reaches the chat and sends its notification like any other run.
 
 ### Learning from the chat
 
