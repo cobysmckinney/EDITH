@@ -31,8 +31,9 @@ export const BOT_PLACES = [
 export const SCHEDULE_PLACE = 'schedule';
 
 // The links under the Bots band: the Bots page, and its Upcoming view (what
-// /schedule opens). request: what the link asks navigate() for.
-export const BOT_LINKS = [...BOT_PLACES.map(place => ({ ...place, request: place.id })), { id: 'upcoming', label: 'Upcoming', request: SCHEDULE_PLACE }];
+// /schedule opens). request: what the link asks navigate() for; view: the
+// Bots page's view it shows, so the link is marked while that view shows.
+export const BOT_LINKS = [{ id: 'bots', label: 'All bots', request: 'bots', view: 'all' }, { id: 'upcoming', label: 'Upcoming', request: SCHEDULE_PLACE, view: 'upcoming' }];
 
 // Every place the window can show in its main area.
 export const PLACE_IDS = Object.freeze([...PLACES, ...FOOT_PLACES, ...BOT_PLACES].map(place => place.id));

@@ -216,7 +216,7 @@ export function App() {
     <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>
     {/* Each part of the window fails on its own (#771): the rest, and the composer, keep working. */}
     <ErrorBoundary area="sidebar">
-    <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots} tasks={sidebarTasks} featurePacks={overview?.featurePacks}
+    <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots} tasks={sidebarTasks} botsView={requests.botsView} featurePacks={overview?.featurePacks}
       collapsed={collapsed} onToggle={layout.toggleSidebar} onNewChat={handlers.newChat} onSelect={select} onSearch={requests.searchHistory}
       onRename={handlers.rename} onClose={handlers.closeChat} onSettle={handlers.settle} onClearSettled={handlers.clearSettled} onNavigate={navigate}
       onOpenBot={handlers.openBot} onRunBot={handlers.runBot} onManageBot={handlers.manageBot} onRunTask={handlers.runTask} onNewBot={handlers.newBot} settingsDot={settingsDot(store.updateStatus)} />

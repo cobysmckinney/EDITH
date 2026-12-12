@@ -81,7 +81,8 @@ test("the sidebar lists Skills, Memory and History as rows, Help and Settings at
   // Schedule is the Bots page's Upcoming view (#757): not a place of its own,
   // but the request its link (and older callers) make.
   assert.equal(isPlace(SCHEDULE_PLACE), false);
-  assert.deepEqual(BOT_LINKS.map(link => [link.id, link.label, link.request]), [["bots", "All bots", "bots"], ["upcoming", "Upcoming", SCHEDULE_PLACE]]);
+  assert.deepEqual(BOT_LINKS.map(link => [link.id, link.label, link.request, link.view]), [["bots", "All bots", "bots", "all"], ["upcoming", "Upcoming", SCHEDULE_PLACE, "upcoming"]]);
+  assert.deepEqual(BOT_PLACES.map(place => place.id), ["bots"]);
   assert.equal(USAGE_SETTINGS_TAB, "usage");
   assert.equal(placeOffered("scripts", { windowsAdmin: false }), false);
   assert.equal(placeOffered("scripts", undefined), true);

@@ -20,7 +20,7 @@ function placeContent({ page, refresh, featurePacks, sessions, openSessionIds, r
   const windowsAdmin = featurePacks?.windowsAdmin === true;
   switch (page) {
     case 'memory': return <MemoryPage refresh={refresh} focus={requests.memoryFocus} onError={onError} onChanged={NOTHING} onOpenSession={handlers.openSession} />;
-    case 'bots': return <BotsPage refresh={refresh} focus={requests.botFocus} onChanged={onBotsChanged} onError={onError} onChat={handlers.openBot} onTeach={handlers.teachBot}
+    case 'bots': return <BotsPage refresh={refresh} focus={requests.botFocus} view={requests.botsView} onView={requests.setBotsView} onChanged={onBotsChanged} onError={onError} onChat={handlers.openBot} onTeach={handlers.teachBot}
       onOpenSession={handlers.openSession} />;
     case 'skills': return <SkillsPage refresh={refresh} onError={onError} onCompose={requests.compose} />;
     case 'scripts': return windowsAdmin ? <ScriptsPage refresh={refresh} onError={onError} onCompose={requests.compose} /> : null;

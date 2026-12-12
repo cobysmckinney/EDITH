@@ -153,7 +153,7 @@ const TaskItem = memo(function TaskItem({ job, onRun, onManage }) {
 // each is doing, or when it runs next. Below the list, labelled links to the
 // Bots page and to its Upcoming view. tasks: the scheduled tasks, null while
 // they load.
-function BotsGroup({ bots, tasks, list, selectedChatId, page, onOpenBot, onRunBot, onManageBot, onRunTask, onNewBot, onNavigate }) {
+function BotsGroup({ bots, tasks, botsView, list, selectedChatId, page, onOpenBot, onRunBot, onManageBot, onRunTask, onNewBot, onNavigate }) {
   const actions = <button type="button" className="icon-button" aria-label="New bot" title="New bot" onClick={onNewBot}><Icon name="plus" size={14} /></button>;
   // A bot's chat that waits on the user is in no chat band: say so here.
   const waiting = botChatsWaiting(bots, list);
@@ -168,7 +168,7 @@ function BotsGroup({ bots, tasks, list, selectedChatId, page, onOpenBot, onRunBo
       })}{jobs.map(job => <TaskItem key={job.id} job={job} onRun={onRunTask} onManage={onManageBot} />)}</ul>
       : bots && <button type="button" id="bots-list" className="side-empty" onClick={onNewBot}>Make a bot for a job Wingman should keep doing</button>}
     <p className="side-links">
-      {BOT_LINKS.map(({ id, label, request }) => <button key={id} type="button" id={`nav-${id}`} className="side-link" aria-current={page === id ? 'page' : undefined}
+      {BOT_LINKS.map(({ id, label, request, view }) => <button key={id} type="button" id={`nav-${id}`} className="side-link" aria-current={page === 'bots' && botsView === view ? 'page' : undefined}
         onClick={() => onNavigate(request)}>{label}</button>)}
     </p>
   </SidebarGroup>;
@@ -201,7 +201,7 @@ function SearchButton({ onSearch }) {
 // Scripts and Changes with the Windows admin pack); Help and Settings at the
 // foot. Places open in the main area and are never tabs. settingsDot: an
 // update waits for an administrator (updates-view.js settingsDot).
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, tasks = null, featurePacks, collapsed, onToggle, onSearch, settingsDot = false,
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, tasks = null, botsView = 'all', featurePacks, collapsed, onToggle, onSearch, settingsDot = false,
   onNewChat, onSelect, onRename, onClose, onSettle, onClearSettled, onNavigate, onOpenBot, onRunBot, onManageBot, onRunTask, onNewBot }) {
   const now = useMinuteClock();
   // A bot's chat opens from the bot's row, not from the chat bands.
@@ -227,7 +227,7 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots,
           actions={<button type="button" className="text-button small-button settled-clear" title="Close settled chats; their conversations stay in History" onClick={onClearSettled}>Clear</button>}>
           <ChatList id="settled-list" items={settled} {...listProps} /></SidebarGroup>}
       </nav>
-      <BotsGroup bots={bots} tasks={tasks} list={list} selectedChatId={selectedChatId} page={page}
+      <BotsGroup bots={bots} tasks={tasks} botsView={botsView} list={list} selectedChatId={selectedChatId} page={page}
         onOpenBot={onOpenBot} onRunBot={onRunBot} onManageBot={onManageBot} onRunTask={onRunTask} onNewBot={onNewBot} onNavigate={onNavigate} />
     </div>
     <nav id="places" className="places" aria-label="Places">

@@ -318,7 +318,7 @@ writeFileSync(join(fixture, '.edith/learning/suggestions.json'), JSON.stringify(
   memory: { name: 'prefers-tea', description: 'Prefers green tea', type: 'preference', content: 'Green tea, no sugar.' } }]));
 // Saved as 6.4 saves them: allow_computer stays in the file and is ignored (#828).
 writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
-  id: 'fixture1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
+  id: 'f1f1f1f1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
   allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: '2099-01-01T08:00:00.000Z',
   last_run_at: null, last_status: null, runs: 0 }, {
   id: 'b0b0b0b0', kind: 'bot', name: 'Supplier portal bot', schedule: null, prompt: 'Check the supplier portal for new orders.', workspace: fixture,
@@ -1962,10 +1962,10 @@ try {
   const botsPage = 'main[aria-label=Bots]';
   const rowNames = `[...document.querySelectorAll('${botsPage} .rows > .row .row-title > span:first-child')].map(node => node.textContent).join('|')`;
   assert.equal(await js("[...document.querySelectorAll('#bots-list > li')].map(row => row.dataset.botId ?? `task:${row.dataset.taskId}`).join('|')"),
-    'b0b0b0b0|b1b1b1b1|task:fixture1');
-  await js("document.querySelector('.task-item[data-task-id=fixture1] .chat-open').click()");
-  await until(`document.querySelector('.place')?.dataset.place === 'bots' && document.querySelector('${botsPage} .row[data-task-id=fixture1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
-  assert.match(await js(`document.querySelector('${botsPage} .row[data-task-id=fixture1] .row-sub').textContent`), /^Scheduled task · learns from each run: off · Weekdays at/);
+    'b0b0b0b0|b1b1b1b1|task:f1f1f1f1');
+  await js("document.querySelector('.task-item[data-task-id=f1f1f1f1] .chat-open').click()");
+  await until(`document.querySelector('.place')?.dataset.place === 'bots' && document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
+  assert.match(await js(`document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-sub').textContent`), /^Scheduled task · learns from each run: off · Weekdays at/);
   await until(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .row-sub')?.textContent.startsWith('Bot · learns from each run · On demand · 3 runs')`);
   assert.equal(await js(rowNames), 'Supplier portal bot|Price watch bot|Morning inbox summary', 'every bot and task once, the bots first');
   // One footnote about running while Wingman is closed, for both.
@@ -1980,7 +1980,7 @@ try {
   await shot('bots-upcoming');
   // Picking one shows its row in the list.
   await js(`document.querySelector('${botsPage} .upcoming-list button').click()`);
-  await until(`document.getElementById('bots-view-all')?.getAttribute('aria-pressed') === 'true' && document.querySelector('${botsPage} .row[data-task-id=fixture1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
+  await until(`document.getElementById('bots-view-all')?.getAttribute('aria-pressed') === 'true' && document.querySelector('${botsPage} .row[data-task-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
   // The list can be searched, like every list page: bots and tasks alike.
   await fill(`${botsPage} .search-field input`, 'no bot or task is called this');
   await until(`document.querySelectorAll('${botsPage} .rows > .row').length === 0 && document.querySelector('${botsPage} .empty')?.textContent.startsWith('Nothing matches')`);
@@ -2008,17 +2008,17 @@ try {
   // Editing the task: Learns from each run is off; turning it on and saving
   // makes it a bot with the same id (the task's "Make this a bot"), listed
   // with the bots, here and in the sidebar.
-  const taskButton = label => `[...document.querySelectorAll('${botsPage} .row[data-task-id=fixture1] button')].find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
+  const taskButton = label => `[...document.querySelectorAll('${botsPage} .row[data-task-id=f1f1f1f1] button')].find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
   await until(`!!${taskButton('Edit')}`);
   await js(`${taskButton('Edit')}.click()`);
   await until(`document.querySelector('${botsPage} .editor input')?.value === 'Morning inbox summary' && document.getElementById('bot-learns')?.checked === false`);
   await js("document.getElementById('bot-learns').click()");
   await until(`document.querySelector('${botsPage} .editor button[type=submit]')?.textContent === 'Save as a bot'`);
   await js(`document.querySelector('${botsPage} .editor button[type=submit]').click()`);
-  await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=fixture1] .row-sub')?.textContent.startsWith('Bot · learns from each run · Weekdays at')`);
+  await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-sub')?.textContent.startsWith('Bot · learns from each run · Weekdays at')`);
   assert.equal(await js(`document.querySelectorAll('${botsPage} .rows > .row').length`), 3, 'still listed once');
-  await until("!!document.querySelector('#bots-list .bot-item[data-bot-id=fixture1]') && !document.querySelector('#bots-list [data-task-id]')");
-  assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.id === 'fixture1').kind, 'bot');
+  await until("!!document.querySelector('#bots-list .bot-item[data-bot-id=f1f1f1f1]') && !document.querySelector('#bots-list [data-task-id]')");
+  assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.id === 'f1f1f1f1').kind, 'bot');
   // A bot's row opens the chat with that bot: its bar and intro, and no row
   // among the other chats. Closing it goes back to the chat shown before.
   assert.ok(await js("[...document.querySelectorAll('main[aria-label=Bots] .row-actions button')].some(button => button.textContent.trim() === 'Chat')"));

@@ -186,20 +186,19 @@ const VIEWS = [['all', 'All'], ['upcoming', 'Upcoming']];
 
 // The Bots page: bots and scheduled tasks in one list (#757), each kept by
 // its own store and changed through its own actions. focus: { target (an
-// id, or 'new' for the editor), view ('upcoming' for /schedule), nonce }.
-export const BotsPage = memo(function BotsPage({ refresh, focus, onChanged, onError, onChat, onTeach, onOpenSession }) {
+// id, or 'new' for the editor), nonce }. view: 'all' or 'upcoming' (what
+// /schedule opens), which onView changes.
+export const BotsPage = memo(function BotsPage({ refresh, focus, view = 'all', onView, onChanged, onError, onChat, onTeach, onOpenSession }) {
   const bots = useLoader(api.bots.view, refresh);
   const tasks = useLoader(api.schedule, refresh);
   const [editing, setEditing] = useState(null); // null | 'new' | { type, id, item }
   const [query, setQuery] = useState('');
-  const [view, setView] = useState(() => (focus?.view === 'upcoming' ? 'upcoming' : 'all'));
   const [rowFocus, setRowFocus] = useState(null); // { target, nonce }: the row to open
   // An entry picked here or in the sidebar is shown even if a search would hide it.
+  const setView = next => onView?.(next);
   const show = (target, nonce = Date.now()) => { setView('all'); setQuery(''); setRowFocus({ target, nonce }); };
   useEffect(() => {
-    if (!focus) return;
-    if (focus.view === 'upcoming') setView('upcoming');
-    if (focus.target === 'new') { setView('all'); setEditing('new'); } else if (focus.target) show(focus.target, focus.nonce);
+    if (focus?.target === 'new') setEditing('new'); else if (focus?.target) show(focus.target, focus.nonce);
   }, [focus?.nonce]);
   const data = bots.data ?? tasks.data;
   const loadError = scheduleLoadError(bots.data) || scheduleLoadError(tasks.data);
