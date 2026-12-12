@@ -18,6 +18,7 @@ import { workspaceAgentsPath } from "../paths.js";
 import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode, sameEndpoint, keyNeededMessage } from "../providers.js";
 import { CLIPBOARD_TOOL_NAMES, clipboardAvailable } from "../clipboard.js";
 import { bindFeatureHandlers } from "../features/index.js";
+import { MARK_DONE_NAME, markDoneOffered } from "./mark-done.js";
 
 export const OTHER_WORK_ACTIVE_MESSAGE = "Another chat is working. Wait for it or stop it before changing the model, provider or tool mode.";
 
@@ -40,6 +41,8 @@ export function installSettings(ctx) {
     // where Electron's clipboard does (the desktop app).
     const excluded = new Set(dependencies.excludeTools ?? []);
     if (!clipboardAvailable()) for (const name of CLIPBOARD_TOOL_NAMES) excluded.add(name);
+    // mark_done only where the host has a Done list for it: a desktop chat.
+    if (!markDoneOffered(dependencies, ctx.isHeadless())) excluded.add(MARK_DONE_NAME);
     // delegate_task lists this agent's subagents, built in and personal; it
     // is left out when Settings switches delegation (or every subagent) off.
     const delegate = delegateTaskDefinition(ctx.subagentProfiles);
@@ -50,9 +53,11 @@ export function installSettings(ctx) {
     ].filter((definition) => !excluded.has(definition.function.name));
     ctx.combinedToolRegistry = { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => ctx.isHeadless(),
       taskId: () => ctx.activeTaskEvidence?.taskId ?? null, prompt: (show, options) => ctx.promptSerially(show, options),
-      holdDeadline: () => ctx.operation?.deadline?.hold() ?? (() => {}) }), ...agentToolHandlers,
+      // A call waiting on the user outside a prompt (a browser hand-off)
+      // drops a Done signal given before it, as a prompt does.
+      holdDeadline: () => { ctx.dropDoneSignal(); return ctx.operation?.deadline?.hold() ?? (() => {}); } }), ...agentToolHandlers,
       load_tools: (args) => ctx.loadToolsHandler(args), propose_plan: (args, context) => ctx.proposePlan(args, context),
-      ask_user: (args, context) => ctx.askUser(args, context) };
+      ask_user: (args, context) => ctx.askUser(args, context), mark_done: () => ctx.markDone() };
     for (const tool of ctx.userTools) {
       if (!tool.error) {
         ctx.combinedToolRegistry[tool.name] = tool.execute;

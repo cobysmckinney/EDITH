@@ -13,6 +13,7 @@
 //   quota-pause.js      pause a task on a usage limit; continue it at the reset
 //   modes.js            approval modes (ask, auto, plan) and propose_plan
 //   ask-user.js         ask_user: a question to the user within the task
+//   mark-done.js        mark_done: the model's sign that the chat's work is finished
 //   continuation.js     a plain message continues an unfinished task
 //   command-handlers.js the longer slash-command handlers
 //   request.js          one request's lifecycle (deadline, errors, checkpoint)
@@ -41,6 +42,7 @@ import { installSubagents } from "./agent/subagents.js";
 import { installQuotaPause } from "./agent/quota-pause.js";
 import { installModes } from "./agent/modes.js";
 import { installAskUser } from "./agent/ask-user.js";
+import { installMarkDone } from "./agent/mark-done.js";
 import { installContinuation } from "./agent/continuation.js";
 import { installCommandHandlers } from "./agent/command-handlers.js";
 import { installRequests } from "./agent/request.js";
@@ -72,6 +74,7 @@ export const AGENT_MODULES = Object.freeze([
   ["quota-pause", installQuotaPause],
   ["modes", installModes],
   ["ask-user", installAskUser],
+  ["mark-done", installMarkDone],
   ["continuation", installContinuation],
   ["command-handlers", installCommandHandlers],
   ["request", installRequests],
@@ -112,6 +115,8 @@ function connectDiagnostics(ctx) {
 //   otherWorkActive()       true while another agent in this process is working;
 //                           global model/provider/tool-mode changes are refused
 //   onSettingsChanged()     called after this agent changed global settings
+//   chatDone.offered()      true while the desktop chat may be marked Done by the
+//                           model: mark_done is offered (src/agent/mark-done.js)
 //   requestExit()           /exit calls this instead of quitting the agent: the
 //                           host decides whether Wingman closes (the desktop may
 //                           ask first) and quits its agents once it does

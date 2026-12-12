@@ -10,6 +10,7 @@ import { AGENT_TOOL_DEFINITIONS } from "./agent-tools.js";
 import { FEATURE_TOOL_DEFINITIONS, FEATURE_READ_ONLY_TOOLS, withFeatureParameters } from "./features/index.js";
 import { LOAD_TOOLS_DEFINITION, LOAD_TOOLS_NAME } from "./toolsets.js";
 import { ASK_USER_DEFINITION, ASK_USER_NAME } from "./agent/ask-user.js";
+import { MARK_DONE_DEFINITION, MARK_DONE_NAME } from "./agent/mark-done.js";
 import { sourceSkillApprovalText } from "./learning/from-source.js";
 import { overwriteApprovalDetail, deleteApprovalDetail } from "./file-change-preview.js";
 
@@ -35,6 +36,7 @@ export const READ_ONLY_TOOLS = new Set([
   "view_image",
   LOAD_TOOLS_NAME,
   ASK_USER_NAME,
+  MARK_DONE_NAME,
   ...FEATURE_READ_ONLY_TOOLS,
 ]);
 
@@ -429,6 +431,9 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
   ...AGENT_TOOL_DEFINITIONS,
   // A question to the user mid-task (src/agent/ask-user.js).
   ASK_USER_DEFINITION,
+  // The model's sign that the chat's work is finished (src/agent/mark-done.js):
+  // offered only to desktop chats.
+  MARK_DONE_DEFINITION,
   // Adds on-demand tool groups (src/toolsets.js) to the conversation.
   LOAD_TOOLS_DEFINITION,
   // The desktop app's clipboard (src/clipboard.js): left out where there is none.
