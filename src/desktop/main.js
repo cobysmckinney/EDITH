@@ -939,7 +939,6 @@ function installDataHandlers() {
   handle('skills', () => data.skillsView());
   // Learning loop: suggestions, history, undo/restore, mode. See learning-data.js.
   handle('learning', () => learning.learningView());
-  handle('learning-mode', mode => learning.setLearningMode(mode));
   handle('learning-history', name => learning.historyView(name));
   handle('learning-undo', (name, version = null) => learning.undoFromDesktop(name, version));
   handle('learning-restore', (name, version) => learning.restoreVersionFromDesktop(name, version));

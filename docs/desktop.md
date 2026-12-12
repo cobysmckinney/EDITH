@@ -19,7 +19,7 @@ Chats, Wingman's browser and documents (the Files panel) are tabs in the strip a
 
 Saved conversations are listed in History, kept ones first, then by period, each with its folder, model and length; scheduled runs are marked with a clock. Search matches titles at once and, a moment later, words inside conversations, with a snippet of where they appear. A row can be renamed (renaming a chat names its conversation too), kept (the pin) or deleted. A resumed conversation is listed once, however many recovery records continue it; deleting it removes them all. Only the chat on screen starts at launch; the others open their conversation when you first show or use them.
 
-An empty conversation greets you with the date and a short brief: the next scheduled task, what Wingman remembers and the workflows ready, plus starters that fill the composer.
+An empty conversation greets you with the date and a short brief: the next scheduled task, what Wingman remembers and how many skills of your own you have (or a link to browse them), plus starters that fill the composer.
 
 Help (at the foot of the sidebar, or `/help` and `/docs`) shows the commands, the keyboard shortcuts and this manual by topic; type to narrow the topics and headings.
 
