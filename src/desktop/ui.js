@@ -179,10 +179,12 @@ export function createDesktopUI(send, onClose = () => {}) {
     focusInput() { emit('focus'); },
     restoreInput(text) { emit('restore-input', { text }); },
     // A follow-up sent while a task runs: 'queued' until the model reads it
-    // ('applied'), or 'cancelled' when the task stops first.
-    followUp({ status, text } = {}) {
+    // ('applied'), or 'cancelled' when the task stops first. next: a note
+    // the user handed back with a browser tab while the chat was idle, sent
+    // with their next message (src/desktop/chats.js handBackNote).
+    followUp({ status, text, next = false } = {}) {
       if (!FOLLOW_UP_STATES.has(status)) return;
-      emit('follow-up', { status, text: String(text ?? '') });
+      emit('follow-up', { status, text: String(text ?? ''), ...(next === true ? { next: true } : {}) });
     },
     // The answer to a side question (/btw), shown beside the conversation:
     // { id, type: 'start' (question) | 'delta' (text) | 'done' | 'error' (text) }.

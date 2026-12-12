@@ -94,9 +94,6 @@ const HANDOFF_DEFAULT_REASON = "Take over this tab, then hand it back.";
 export const MAX_HAND_BACK_NOTE_CHARS = 500;
 // What a chat's timeline in the Library keeps (its newest entries), in memory only.
 const MAX_TIMELINE = 60;
-// Notes handed back while Wingman was not working in the tab, kept for its
-// next browser result in that chat.
-const MAX_PENDING_NOTES = 5;
 // Sites may copy to the clipboard and go fullscreen; nothing else (camera,
 // microphone, location, notifications, ...) without a way to ask the user.
 const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
@@ -129,9 +126,13 @@ function validBounds(bounds) {
 // bookmarks (the pages saved for later: src/browser/bookmarks.js),
 // chatWorking(chatId) whether a chat has a task running or waits on the user
 // (its tabs are then never unloaded), maxChatTabs and maxLoadedTabs (#810),
-// visits (Wingman's own list of visited pages: src/browser/visits.js, #848).
+// visits (Wingman's own list of visited pages: src/browser/visits.js, #848),
+// onHandBackNote({ chat, tab, note }) when the user hands a chat's tab back
+// with a note and no operation of Wingman's waits there for it: the note is
+// then the user's message in that chat (src/desktop/chats.js handBackNote).
 export function createBrowserManager({ profilePath, send = () => {}, screenshots = createScreenshotStore(), onHandoff = () => {}, handoffLimitMs = HANDOFF_LIMIT_MS,
-  bookmarks = createBookmarkStore(), chatWorking = () => false, maxChatTabs = MAX_CHAT_TABS, maxLoadedTabs = MAX_LOADED_TABS, visits = createVisitStore() } = {}) {
+  bookmarks = createBookmarkStore(), chatWorking = () => false, maxChatTabs = MAX_CHAT_TABS, maxLoadedTabs = MAX_LOADED_TABS, visits = createVisitStore(),
+  onHandBackNote = () => {} } = {}) {
   const tabs = new Map();
   const downloads = [];
   // The downloads still in progress, by id: what Cancel stops.
@@ -384,6 +385,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return [...found].map(([scope, kind]) => ({ chat: scope.slice(5), kind }));
   }
 
+  // The chats with a tab the user has taken over (#848), each once: the chat
+  // shows "Paused" while it works. A run's tabs cannot be taken over.
+  function pausedChats() {
+    const found = new Set();
+    for (const tab of tabs.values()) if (tab.takenOver && !tab.run && tab.scope.startsWith("chat:") && present(tab)) found.add(tab.scope.slice(5));
+    return [...found];
+  }
+
   // What the Browser panel shows: the tabs of the chat in view.
   function view() {
     const scope = viewScope();
@@ -396,6 +405,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       downloads: downloads.filter((entry) => entry.scope === scope).map(({ id, name, state, received, total, host, byAgent }) => ({ id, name, state, received, total, host, byAgent })),
       // Every chat whose browser waits on the user, the one in view included.
       waiting: waitingChats(),
+      // Every chat with a tab the user has taken over, the one in view included.
+      paused: pausedChats(),
     };
   }
 
@@ -1081,9 +1092,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       return true;
     },
     // The user hands a tab they took over back, with an optional note for
-    // Wingman. The note goes to the operation waiting there, or else with
-    // Wingman's next browser result in this chat; never to diagnostics.
-    // False when the tab was not taken over.
+    // Wingman. The note goes to the operation waiting there, or else into
+    // the tab's own chat as the user's message (onHandBackNote); never to
+    // diagnostics. False when the tab was not taken over.
     handBack(id, note = "") {
       const text = handBackNote(note);
       const tab = userTab(id, { wake: false });
@@ -1305,25 +1316,24 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   // --- Take over and hand back (#848) ----------------------------------------
 
-  // Notes handed back with no operation waiting, per scope: [{ tab, note }],
-  // oldest first, each given with one later browser result of that scope.
-  const pendingNotes = new Map();
-
   // Ends a take-over: every operation waiting there learns how (outcome
-  // "handed_back", "closed", "window_closed"), and a note nobody waited for
-  // is kept for Wingman's next result in the tab's chat.
+  // "handed_back", "closed", "window_closed"). A note nobody waited for goes
+  // into the tab's own chat as the user's message, and nowhere else.
   function endTakeOver(tab, outcome, note = "") {
     const takeOver = tab.takenOver;
     if (!takeOver) return;
     tab.takenOver = null;
     recordDiagnostic("browser_take_over", { kind: outcome, count: takeOver.waiters.size });
     if (takeOver.waiters.size) for (const waiter of takeOver.waiters) waiter(outcome, note);
-    else if (note && outcome === "handed_back" && !tab.run) {
-      const notes = pendingNotes.get(tab.scope) ?? [];
-      notes.push({ tab: tab.id, note });
-      pendingNotes.set(tab.scope, notes.slice(-MAX_PENDING_NOTES));
-    }
+    else if (note && outcome === "handed_back" && !tab.run && tab.scope.startsWith("chat:")) postNote(tab, note);
     if (!disposed) publish();
+  }
+
+  // The chat's own listener must not break the hand-back; a note it could
+  // not take is not kept anywhere else (and never logged).
+  function postNote(tab, note) {
+    try { onHandBackNote({ chat: tab.scope.slice(5), tab: tab.id, note }); }
+    catch { recordDiagnostic("browser_take_over", { kind: "note_not_posted" }); }
   }
 
   // A note as Wingman is given it: one plain paragraph, at most MAX_HAND_BACK_NOTE_CHARS.
@@ -1366,15 +1376,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     }
   }
 
-  // What the user handed back, for Wingman's result: the note of the
-  // operation that waited (paused), and else a note left in this scope.
-  function withHandBack(result, paused, scope) {
-    if (paused) return { ...result, taken_over: { by: "the user", handed_back: true, ...paused } };
-    const notes = pendingNotes.get(scope);
-    if (!notes?.length) return result;
-    const { tab, note } = notes.shift();
-    if (!notes.length) pendingNotes.delete(scope);
-    return { ...result, taken_over: { by: "the user", tab, handed_back: true, note } };
+  // What the user handed back, for Wingman's result: how long the operation
+  // waited (paused) and the note it was handed back with.
+  function withHandBack(result, paused) {
+    return paused ? { ...result, taken_over: { by: "the user", handed_back: true, ...paused } } : result;
   }
 
   // One operation at a time per tab, in the order asked. acts: the operation
@@ -1387,7 +1392,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (paused?.refused) return paused.refused;
       tab.agentRunning++;
       if (acts) tab.acting++;
-      try { return withHandBack(withRefusedRequests(tab, await work()), paused, null); }
+      try { return withHandBack(withRefusedRequests(tab, await work()), paused); }
       catch (error) {
         // Failed after the user handed the tab back: the note still reaches Wingman (run).
         if (paused && error && typeof error === "object") error.handedBack = paused;
@@ -1470,12 +1475,6 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // assigned by the host, never taken from the call's arguments; with
   // neither, the caller has the tabs of no chat. unattended: nobody is
   // watching the caller.
-  async function runForAgent(operation, args, context = {}) {
-    const result = await agentOperation(operation, args, context);
-    // A note the user handed back while Wingman was not working in the tab.
-    return withHandBack(result, null, scopeKey(context));
-  }
-
   async function agentOperation(operation, args, { signal, run = null, chat = null, unattended = false } = {}) {
     if (disposed) return notExecuted("Wingman's browser is closed.");
     const scope = scopeKey({ run, chat });
@@ -1516,7 +1515,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (operation === "close_tab" || operation === "show") {
       const paused = await whileTakenOver(tab, signal);
       if (paused?.refused) return paused.refused;
-      if (paused) return withHandBack(await agentOperation(operation, args, { signal, run, chat, unattended }), paused, null);
+      if (paused) return withHandBack(await agentOperation(operation, args, { signal, run, chat, unattended }), paused);
     }
     if (operation === "close_tab") {
       // A tab the user opened may hold their unsaved work.
@@ -1608,10 +1607,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   // The browser host (src/browser/host.js): arguments arrive validated.
   async function run(operation, args, context = {}) {
-    try { return await runForAgent(operation, args, context); }
+    try { return await agentOperation(operation, args, context); }
     catch (error) {
       if (context.signal?.aborted) throw error;
-      return withHandBack(failure(operation, error), error?.handedBack ?? null, scopeKey(context));
+      return withHandBack(failure(operation, error), error?.handedBack ?? null);
     }
   }
 
