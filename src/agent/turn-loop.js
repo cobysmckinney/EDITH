@@ -222,13 +222,27 @@ export function installTurnLoop(ctx) {
   function requestReply(turn, messages, providerTools, view, thinking) {
     const { current, signal, sink } = turn;
     let receivedText = false;
+    // What the status line says while the reply is heard from.
+    let phase = "Waiting for response";
+    let warned = false;
     const accept = (state) => {
       if (!isCurrent(current) || signal.aborted) return false;
       if (!receivedText) {
         sink.setState(state, true);
+        phase = state;
         receivedText = true;
       }
       return true;
+    };
+    // A provider that sends nothing: the live status line says so, and says
+    // what it said before once the provider is heard from again (#777).
+    const silent = (silence) => {
+      if (!isCurrent(current) || signal.aborted) return;
+      if (!silence) { sink.setState(phase, true); return; }
+      const text = `No response from ${silence.provider} for ${silence.seconds} s`;
+      sink.setState(text, true);
+      if (!warned) sink.activity(text, "warning");
+      warned = true;
     };
     return callApi(messages, (delta) => {
       if (accept("Streaming")) view.write(delta);
@@ -241,6 +255,7 @@ export function installTurnLoop(ctx) {
       ...(turn.lastRoundOptions ?? {}),
       mode: turn.mode,
       tools: providerTools,
+      onSilence: silent,
       onReasoning: (delta) => {
         if (accept("Thinking")) thinking.write(delta);
       },

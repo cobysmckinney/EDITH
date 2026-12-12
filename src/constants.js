@@ -46,7 +46,15 @@ export const DOCS_DIR = join(PACKAGE_ROOT, "docs");
 
 export const MAX_GUIDANCE_CHARS = 64_000;
 export const MAX_SKILLS_CHARS = 40_000;
+// How long a model reply may take to start (REQUEST_TIMEOUT_MS's default):
+// a reasoning model may think for minutes before its first output.
 export const CHAT_TIMEOUT_MS = 300_000;
+// Once a reply has started, a pause longer than this ends it: the provider
+// has stalled (an overloaded gateway, a half-open VPN) (#777).
+export const STREAM_GAP_TIMEOUT_MS = 90_000;
+// After this long with nothing from the provider, the chat's live status
+// line says so, and again every time this much more passes.
+export const SILENCE_NOTICE_MS = 30_000;
 export const DEFAULT_SHELL_TIMEOUT_MS = 60_000;
 export const MAX_SHELL_TIMEOUT_MS = 300_000;
 // Wingman's own long runs (a change's apply or rollback script, a WinRM

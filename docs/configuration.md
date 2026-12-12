@@ -230,7 +230,7 @@ When older turns must be removed, model asks the model to summarize them (goals,
 
 ### REQUEST_TIMEOUT_MS
 
-How long one model call may take, in milliseconds. A shell command's timeout is set per call instead.
+How long one model call may wait for the first part of its reply, in milliseconds. Once the reply is coming in, a pause of more than 90 seconds (or this, if shorter) ends it. A shell command's timeout is set per call instead.
 
 *Default: 300000 · Values: a whole number from 1000 to 900000*
 

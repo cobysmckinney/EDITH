@@ -157,7 +157,7 @@ export const SETTINGS = Object.freeze([
   { key: "REQUEST_TIMEOUT_MS", type: "integer", min: MIN_REQUEST_TIMEOUT_MS, max: MAX_REQUEST_TIMEOUT_MS, default: CHAT_TIMEOUT_MS, scope: "request",
     label: "Model reply timeout", description: "Milliseconds a model reply may take.", safeForDiagnostics: true,
     group: "Requests and context",
-    docs: "How long one model call may take, in milliseconds. A shell command's timeout is set per call instead." },
+    docs: "How long one model call may wait for the first part of its reply, in milliseconds. Once the reply is coming in, a pause of more than 90 seconds (or this, if shorter) ends it. A shell command's timeout is set per call instead." },
   { key: "REQUEST_RETRIES", type: "integer", min: 0, max: MAX_REQUEST_RETRIES, default: DEFAULT_REQUEST_RETRIES, scope: "request",
     label: "Retries", description: "Retries of a model request after a transient failure.", safeForDiagnostics: true,
     group: "Requests and context",

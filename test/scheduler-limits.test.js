@@ -2,7 +2,7 @@
 // - its owner's timeout follows REQUEST_DEADLINE_MS, and a run that reaches
 //   its limit stops itself first, saving its conversation and its record (#769);
 // - a run that needs the model waits for the network after sleep, without
-//   using its slot (#777).
+//   using its slot, and a silent provider shows on the live status line (#777).
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
@@ -25,6 +25,9 @@ const schedule = await import("../src/schedule.js");
 const scheduler = await import("../src/scheduler.js");
 const reachable = await import("../src/provider-reachable.js");
 const { listSessions } = await import("../src/sessions.js");
+const { createAgent } = await import("../src/agent.js");
+const { finishReply } = await import("../src/api.js");
+const { createHeadlessUI } = await import("../src/headless-ui.js");
 const { diagnosticEvents } = await import("../src/diagnostics.js");
 
 after(() => {
@@ -249,4 +252,27 @@ test("the check opens a TCP connection and sends nothing", async () => {
   assert.equal(await reachable.canConnect({ host: "127.0.0.1", port }, { timeoutMs: 2_000 }), false, "nothing listens there now");
   assert.equal(received, 0);
   assert.equal(await reachable.providerReachable({ address: { host: "no-such-host.invalid", port: 443 } }), false);
+});
+
+// --- A silent provider on the live status line (#777) -----------------------------
+
+test("a provider that sends nothing shows on the chat's status line, which goes back once it answers", async () => {
+  const states = [];
+  const activity = [];
+  const ui = createHeadlessUI({ onActivity: (text, level) => activity.push([text, level]) });
+  ui.setState = (state) => { states.push(state); };
+  const agent = createAgent(ui, { processHooks: false, loadCustomTools: async () => [],
+    executeLlmCall: async (_messages, _onText, _signal, options) => {
+      options.onSilence({ provider: "Fixture gateway", seconds: 30 });
+      options.onSilence({ provider: "Fixture gateway", seconds: 60 });
+      options.onSilence(null);
+      return finishReply({ role: "assistant", content: "Here it is." }, "stop");
+    } });
+  await agent.start();
+  await agent.submit("Hello");
+  await agent.quit();
+  const from = states.indexOf("No response from Fixture gateway for 30 s");
+  assert.ok(from >= 0, `status line: ${states.join(" | ")}`);
+  assert.deepEqual(states.slice(from, from + 3), ["No response from Fixture gateway for 30 s", "No response from Fixture gateway for 60 s", "Waiting for response"]);
+  assert.deepEqual(activity.filter(([text]) => text.startsWith("No response")), [["No response from Fixture gateway for 30 s", "warning"]], "logged once");
 });
