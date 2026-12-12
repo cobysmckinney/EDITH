@@ -242,7 +242,7 @@ const workflowSection = (skill) => `### Skill: ${skill.name}\n${skill.content}`;
 // Selected workflows in order, each with whether its full text fits the
 // request's workflow budget (MAX_WORKFLOW_CHARS, #785). The computer-use
 // skill is outside the budget until Cua is removed (#828).
-export function budgetWorkflows(workflows) {
+function budgetWorkflows(workflows) {
   let used = 0;
   return workflows.map((skill) => {
     const chars = workflowSection(skill).length;
