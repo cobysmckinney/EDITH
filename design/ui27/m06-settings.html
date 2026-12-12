@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M6 · Settings · Wingman 27 mockups</title>
+<link rel="stylesheet" href="../../src/desktop/style.css">
+<link rel="stylesheet" href="ui27.css">
+<script src="icons.js"></script>
+<script src="kit.js"></script>
+</head>
+<body>
+<script>
+const { board, windowFrame, page, icon } = K;
+
+const PLAIN = ['General', 'Asking and safety', 'AI model', 'Accounts', 'Updates'];
+const ADVANCED = ['Providers and model details', 'Subagents', 'Web search', 'Rules', 'Tools and folders', 'Usage', 'Learning details'];
+const rail = current => `<nav class="settings-tabs"><div role="tablist" aria-orientation="vertical">
+  ${PLAIN.map(name => `<button role="tab" aria-selected="${name === current}">${name}</button>`).join('')}
+  <div class="u-rail-sep">Advanced</div>
+  ${ADVANCED.map(name => `<button role="tab" aria-selected="${name === current}">${name}</button>`).join('')}</div></nav>`;
+const row = (title, text, control) => `<div class="setting-row"><span class="toggle-copy"><strong>${title}</strong>${text ? `<small>${text}</small>` : ''}</span><span class="setting-control">${control}</span></div>`;
+const toggle = on => `<label class="setting-toggle switch-only"><input type="checkbox"${on ? ' checked' : ''}><span class="toggle-track"></span></label>`;
+const group = (title, text, body) => `<section class="settings-group"><div class="settings-group-head"><div><h3>${title}</h3>${text ? `<p>${text}</p>` : ''}</div></div><div class="settings-card">${body}</div></section>`;
+const settingsPage = (current, panel) => windowFrame({
+  sidebar: { selected: '', place: 'settings' },
+  main: page(`<div class="settings-page" style="padding:0"><div class="page-header"><div><h1>Settings</h1></div></div>
+    <div class="settings-layout">${rail(current)}<div class="settings-panel"><h2 class="settings-panel-title">${current}</h2>${panel}</div></div></div>`),
+});
+const locked = '<span class="u-lock">' + icon('lock', 13) + ' Set by your organization</span>';
+
+board({
+  id: 'M6',
+  title: 'Settings: five plain sections, then Advanced',
+  issues: [756, 747],
+  lead: 'Everyday choices first, in plain words. Everything a non-developer never needs sits under one Advanced divider: providers, subagents, the rule editor, folders, usage. No setting is lost; old links to Settings tabs still land in the right place. A row the organization controls shows a lock.',
+  scenes: [
+    {
+      title: 'General',
+      lead: 'Appearance (theme and text size, #747), chats, closing, starting with Windows.',
+      height: 900, narrowHeight: 1250,
+      html: () => settingsPage('General',
+        group('Appearance', '', row('Theme', '', '<span class="u-steps"><button aria-pressed="true">System</button><button>Light</button><button>Dark</button></span>')
+          + row('Text size', 'Also Ctrl+= and Ctrl+-.', '<span class="u-steps"><button>Small</button><button aria-pressed="true">Default</button><button>Large</button><button>Larger</button></span>'))
+        + group('Chats', '', row('Mark idle chats Done', 'After this many days without a message. Never while working, waiting for you, or pinned.', '<select style="width:auto"><option>After 7 days</option></select>')
+          + row('Show usage and cost', 'Tokens and cost under each reply and in the chat\'s menu.', toggle(false))
+          + row('Follow this folder\'s instruction file', 'Was "Use AGENTS.md". When a chat works in a folder with one, Wingman follows it.', toggle(true)))
+        + group('Window', '', row('When you close the window', 'Wingman keeps running in the notification area while a chat works or a bot is scheduled.', '<select style="width:auto"><option>Keep working in the background</option></select>')
+          + row('Start with Windows', '', toggle(false)))),
+    },
+    {
+      title: 'Asking and safety, with a locked row',
+      lead: 'One name for the mode, the same three words as the message box. Here the organization has set the minimum.',
+      height: 820, narrowHeight: 1150,
+      html: () => settingsPage('Asking and safety',
+        group('New chats start in', 'Each chat can change it from the message box.', `<div class="u-locked"><div class="u-radio-cards">
+            <div class="u-radio-card selected"><span class="u-radio"></span><span><strong>Asks first</strong><small>Wingman asks before it changes anything.</small></span></div>
+            <div class="u-radio-card" style="opacity:.55"><span class="u-radio"></span><span><strong>Works on its own</strong><small>Not available: your organization requires "Asks first" or "Plans first".</small></span></div>
+            <div class="u-radio-card"><span class="u-radio"></span><span><strong>Plans first</strong><small>Wingman only reads, then shows a plan for you to approve.</small></span></div></div><p style="margin-top:10px">${locked}</p></div>`)
+        + group('Apps on your screen', '', row('Let Wingman bring apps to the front', 'It may take the keyboard and mouse focus while it works in an app. For all chats.', toggle(false)))
+        + group('Things you always allowed', 'Shown as sentences in a later release (B2 #22); until then, the rule editor is in Advanced, Rules.', row('3 saved rules', '', '<button class="outline-button small-button">Open Rules</button>'))),
+    },
+    {
+      title: 'AI model, set up by the organization',
+      lead: 'A managed machine shows the connection read-only. The provider form is under Advanced.',
+      height: 640, narrowHeight: 900,
+      html: () => settingsPage('AI model',
+        group('Connection', '', row('ai.example.gov', 'Connected · checked 2 minutes ago', locked))
+        + group('Model', '', row('Model for new chats', 'Only one model is offered, so the message box shows no picker.', '<select style="width:auto" disabled><option>qwen3-235b</option></select>'))),
+    },
+    {
+      title: 'Advanced: providers and model details',
+      lead: 'Today\'s Models form, unchanged, for the people who need it.',
+      height: 700, narrowHeight: 1000,
+      html: () => settingsPage('Providers and model details',
+        group('Providers', 'Endpoints, keys, tool mode, context window and prices.', `<div class="provider-row"><div class="row-main"><div class="row-title"><span>Open WebUI</span><span class="tag tag-sage">In use</span></div><div class="row-sub">https://chat.example.org/api · 6 models · native tools</div></div><div class="provider-actions"><button class="outline-button small-button">Edit</button></div></div>
+          <div class="provider-row"><div class="row-main"><div class="row-title"><span>Claude Code runtime</span></div><div class="row-sub">Not downloaded</div></div><div class="provider-actions"><button class="outline-button small-button">Download…</button></div></div>`)
+        + group('Context window', '', row('qwen3-235b', 'The server does not report it; Wingman assumes 32,000 tokens.', '<input class="short-input" value="32000">'))),
+    },
+  ],
+  questions: [
+    { q: 'Approve the grouping: General, Asking and safety, AI model, Accounts, Updates; then Advanced.', rec: 'approve. One Advanced group is easier to explain ("you never need anything under Advanced") and for policy to hide.' },
+    { q: 'Renames: "Use AGENTS.md" → "Follow this folder\'s instruction file"; "Session recovery" → "Save progress so interrupted work can continue"; "Tenant" → "Organization (tenant)".', rec: 'yes.' },
+  ],
+});
+</script>
+</body>
+</html>

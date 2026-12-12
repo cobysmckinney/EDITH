@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M11 · Live work and type · Wingman 27 mockups</title>
+<link rel="stylesheet" href="../../src/desktop/style.css">
+<link rel="stylesheet" href="ui27.css">
+<style>
+/* The two proposed type scales (#747): five sizes, nothing under 12 px. */
+.u-t14 { --t-small: 12px; --t-ui: 13px; --t-body: 14px; --t-title: 16px; --t-page: 20px; }
+.u-t15 { --t-small: 12px; --t-ui: 13.5px; --t-body: 15px; --t-title: 17px; --t-page: 22px; }
+.u-t14, .u-t15 { font-size: var(--t-body); }
+:is(.u-t14, .u-t15) .message-content, :is(.u-t14, .u-t15) .turn .answer { font-size: var(--t-body); }
+:is(.u-t14, .u-t15) .work, :is(.u-t14, .u-t15) .work-summary, :is(.u-t14, .u-t15) .message-author, :is(.u-t14, .u-t15) .chat-title { font-size: var(--t-ui); }
+:is(.u-t14, .u-t15) .step-target, :is(.u-t14, .u-t15) .live-time, :is(.u-t14, .u-t15) .chat-sub, :is(.u-t14, .u-t15) .step-duration { font-size: var(--t-small); }
+:is(.u-t14, .u-t15) h3.u-sample-title { font-size: var(--t-title); font-weight: 600; margin-bottom: 10px; }
+.u-sample-rows { list-style: none; margin: 14px 0 0; padding: 0; width: 280px; max-width: 100%; }
+</style>
+<script src="icons.js"></script>
+<script src="kit.js"></script>
+</head>
+<body>
+<script>
+const { board, user, reply, liveWork, chatRow, icon } = K;
+
+const live = () => reply({ live: { steps: [
+  { action: 'Searched the web', target: 'CRM vendor pricing per seat' },
+  { action: 'Opened', target: 'fabrikam.example/pricing', duration: '3 s' },
+  { action: 'Read', target: 'Fabrikam CRM pricing' },
+  { action: 'Opened', target: 'contoso.example/pricing', state: 'running' },
+], status: 'Reading Contoso Relate pricing', time: '0:41' } });
+const folded = () => reply({ fold: '8 steps, 41 seconds', html: '<p><strong>Contoso Relate</strong> is the best fit: hosting in Frankfurt, monthly billing and the lowest price per seat. <a>Their pricing page</a> has the details.</p>' });
+const sample = scale => `<div class="u-${scale}"><h3 class="u-sample-title">Compare the three CRM vendors</h3>${user('Compare the three CRM vendors on our shortlist.')}<div style="height:18px"></div>${folded()}
+  <ul class="u-sample-rows side-list">${chatRow({ id: 'a', title: 'Book the training room', sub: 'Working in its browser', status: 'working' }, '')}${chatRow({ id: 'b', title: 'Rename the invoices', sub: 'Finished · 2 h ago', status: 'done' }, '')}</ul></div>`;
+
+board({
+  id: 'M11',
+  title: 'Live work, the fold line, and the type scale',
+  issues: [747, 749],
+  lead: 'Live work stays inline, with less noise: one thinking indicator, no sub-second durations, no "Updating plan" row, file names instead of clipped paths. When the reply finishes it folds into one line. Text gets five sizes with a 12 px floor; the base size, 14 or 15 px, is chosen here.',
+  scenes: [
+    {
+      title: 'While it works, and when it is done',
+      cols: 2,
+      tiles: [
+        { label: 'Working: steps, then one live status line', html: () => live() },
+        { label: 'Done: one line, "8 steps, 41 seconds"; tokens only if "Show usage and cost" is on', html: () => folded() },
+      ],
+    },
+    {
+      title: 'Base text: 14 px or 15 px',
+      lead: 'The same reply and sidebar rows at each scale (B2 Q7). The narrow 480 px layout uses the same sizes.',
+      cols: 2,
+      tiles: [
+        { label: '14 px base · 12 / 13 / 14 / 16 / 20', html: () => sample('t14') },
+        { label: '15 px base · 12 / 13.5 / 15 / 17 / 22', html: () => sample('t15') },
+      ],
+    },
+    {
+      title: 'The scale and the contrast it relies on',
+      cols: 2,
+      tiles: [
+        { label: 'Five sizes (15 px base) replace 20 sizes today, down to 9.5 px', html: `<div class="u-scale u-t15">${[['12 px', 'Small: times, counts, sub-lines', 12], ['13.5 px', 'Interface: buttons, menus, steps', 13.5], ['15 px', 'Body: replies and messages', 15], ['17 px', 'Titles: the chat title, cards', 17], ['22 px', 'Page headings in Settings and places', 22]].map(([size, use, px]) => `<div class="u-scale-row"><code>${size}</code><span style="font-size:${px}px">${use}</span></div>`).join('')}</div>` },
+        { label: 'Contrast of the grey and colour tokens (WCAG, computed from style.css)', html: `<table class="u-contrast"><tr><th>Pair</th><th>Dark</th><th>Light</th></tr>
+          <tr><td>faint on page</td><td>5.75</td><td>5.28</td></tr><tr><td>faint on raised</td><td>4.85</td><td>4.80</td></tr><tr><td>muted on page</td><td>8.19</td><td>7.73</td></tr>
+          <tr><td>working (violet) on page</td><td>9.05</td><td>5.67</td></tr><tr><td>success (green, links) on page</td><td>11.28</td><td style="color:var(--danger);font-weight:600">4.38</td></tr>
+          <tr><td>attention on its tint</td><td>10.90</td><td>4.72</td></tr><tr><td>danger on its tint</td><td>7.76</td><td>4.78</td></tr></table>
+          <p class="page-note" style="margin-top:10px">Every grey passes 4.5:1. The failure is size: grey at 11 to 11.5 px. The green used for links is under 4.5:1 on white, which is one more reason to underline links in the ink colour (question 13).</p>` },
+      ],
+    },
+    {
+      title: 'Accent colour (B2 Q13)',
+      lead: 'Today working text is violet and links are green. Proposed: monochrome, with colour kept for meaning only (amber needs you, red danger, green done).',
+      cols: 2,
+      tiles: [
+        { label: 'Today: violet working, green links', html: () => live() + folded() },
+        { label: 'Proposed: ink working, ink links underlined', html: () => `<div class="u-mono">${live()}${folded()}</div>` },
+      ],
+    },
+  ],
+  questions: [
+    { q: 'B2 Q7: base text size 14 px or 15 px?', rec: '15 px, with a 12 px floor; Text size in Settings covers people who want more or less.' },
+    { q: 'B2 Q13: keep the violet working text and green links, or monochrome plus the three meaning colours?', rec: 'monochrome, links underlined in the ink colour; it also fixes the green link contrast on white (4.38:1).' },
+  ],
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M2 · Chat lifecycle · Wingman 27 mockups</title>
+<link rel="stylesheet" href="../../src/desktop/style.css">
+<link rel="stylesheet" href="ui27.css">
+<script src="icons.js"></script>
+<script src="kit.js"></script>
+</head>
+<body>
+<script>
+const { board, windowFrame, chat, header, composer, user, reply, page, icon, chatMenu, DATA } = K;
+
+const trip = { id: 'trip', title: 'Trip report for March', sub: 'Pinned · Tuesday', status: 'idle', pinned: true };
+const tripChat = (headerExtra = {}, extra = {}) => chat({
+  header: { title: 'Trip report for March', ...headerExtra },
+  messages: user('Turn my notes from the March site visit into a two-page trip report.') + reply({ fold: '6 steps, 21 seconds', html: '<p>The report is ready: <strong>Trip report March.docx</strong>, two pages, with the open actions in a table at the end.</p>' }),
+  ...extra,
+});
+
+const welcome = `<section class="chat">${header({ title: 'New chat', done: false })}
+  <div class="u-conv" style="justify-content:flex-start"><div class="welcome"><p class="welcome-date">Friday, December 11</p><h1>Good afternoon</h1>
+  <p class="welcome-lead">Ask for research, admin work or something on your screen. Wingman shows its steps as it works.</p></div></div>
+  ${composer({})}<div class="u-toast">"Rename the invoices" is Done and in History.<button>Undo</button></div></section>`;
+
+const historyRows = [
+  ['Rename the invoices', 'Done · just now', false],
+  ['Draft the onboarding checklist', 'Done · Monday', true],
+  ['Q3 travel expenses', 'Done · 3 Dec', false, 'armed'],
+  ['Find a venue for the offsite', 'Done automatically after 7 idle days · 28 Nov', false],
+  ['Fix the shared printer queue', 'Done · 21 Nov', false],
+];
+const historyPage = `<div class="page-header"><div><h1>History</h1><p>Chats you marked Done. Send a message in one to bring it back to Chats. Pinned chats are never removed to make room.</p></div></div>
+  <div class="page-toolbar"><label class="search-field">${icon('search', 15)}<input type="search" placeholder="Search History" aria-label="Search History"></label></div>
+  <ul class="session-list">${historyRows.map(([title, when, pinned, state]) => `<li class="session-row"${state ? ' style="background:var(--hover)"' : ''}>
+    <button type="button" class="session-open"><span class="session-text"><span class="session-heading"><span class="session-title">${title}</span>${pinned ? `<span class="u-pinmark">${icon('pin', 13)}</span>` : ''}</span><span class="session-details">${when}</span></span></button>
+    ${state ? `<button class="text-button small-button">Open</button><button class="text-button small-button">${icon('pin', 14)} Pin</button><button class="icon-button session-delete armed">Delete? Yes</button>` : ''}</li>`).join('')}</ul>`;
+
+board({
+  id: 'M2',
+  title: 'Chat lifecycle in three words: Done, Pin, Delete',
+  issues: [748],
+  lead: 'A chat stays in Chats until it is Done. Done moves it to History; a message brings it back. Pin keeps it at the top and in History for good. Delete is only in History and the chat\'s menu, and asks first. Today\'s nine words (tab, close tab, close chat, settle, reopen, clear settled, keep, History, delete) become these three.',
+  scenes: [
+    {
+      title: 'States in the sidebar, and the chat\'s menu',
+      lead: 'Needs you (amber, its own group), working (spinner), finished and not yet read (check), idle (dot), pinned (pin, at the top).',
+      html: () => windowFrame({
+        sidebar: { selected: 'trip', chats: [trip, ...DATA.chats.filter(chat => chat.id !== 'trip')] },
+        main: tripChat({ menu: chatMenu({ pinned: true }), callouts: { done: 1, more: 2 } }),
+      }),
+      notes: [
+        'Done is the one visible lifecycle button. While the chat works it is hidden: there is nothing to finish yet.',
+        'The "⋯" menu: Copy conversation, Pin or Unpin (with what it does), Rename, Activity and diagnostics, Usage, Delete. No close, no settle, no keep.',
+      ],
+    },
+    {
+      title: 'Done moves the chat to History',
+      lead: 'After Done the window shows a new chat. A toast says where the chat went, with Undo.',
+      html: () => windowFrame({ sidebar: { selected: '', chats: DATA.chats.filter(chat => chat.id !== 'invoices') }, main: welcome }),
+      notes: ['No Settled group and no Clear button: History is where Done chats are. Done also closes the chat\'s browser tabs (board M12).'],
+    },
+    {
+      title: 'History: open, pin or delete',
+      lead: 'Hovering a row shows its actions. Delete asks on the row itself ("Delete? Yes"), as it does today.',
+      html: () => windowFrame({ sidebar: { selected: '', place: 'history' }, main: page(historyPage) }),
+      notes: ['A chat made Done automatically says so in its row, so nobody wonders where it went.'],
+    },
+    {
+      title: 'A Done chat, opened from History',
+      lead: 'It reads as it was. Sending a message brings it back to Chats.',
+      html: () => windowFrame({
+        sidebar: { selected: '', place: 'history' },
+        main: tripChat({ title: 'Find a venue for the offsite', done: false, pill: { label: 'Done', tone: 'settled' } }, {
+          banner: '<div class="u-banner"><span>This chat is Done and in History. Send a message to bring it back to Chats.</span></div>',
+          composer: { placeholder: 'Message Wingman to continue this chat…' },
+        }),
+      }),
+    },
+    {
+      title: 'Automatic Done, adjustable',
+      lead: 'If the owner agrees (question 7b): in Settings, General.',
+      tiles: [
+        { label: 'Settings, General, Chats', html: `<div class="settings-card"><div class="setting-row"><span class="toggle-copy"><strong>Mark idle chats Done</strong><small>After this many days without a message. Never while a chat is working, waiting for you, or pinned.</small></span><span class="setting-control"><select style="width:auto"><option>After 7 days</option></select></span></div></div>` },
+        { label: 'The chat menu\'s Delete…, confirmed', html: `<div style="position:relative;height:190px"><div class="modal-backdrop" style="position:absolute"><dialog open class="workspace-prompt"><h2>Delete "Q3 travel expenses"?</h2><p>The conversation is removed from History for good. Files Wingman saved in your folders stay where they are.</p><div class="modal-actions"><button class="outline-button">Cancel</button><button class="danger-button">Delete</button></div></dialog></div></div>` },
+      ],
+    },
+  ],
+  questions: [
+    { q: 'Owner question 7d: are "Done" and "Pin" the right words (replacing Settle and Keep)?', rec: 'yes.' },
+    { q: 'Owner question 7b (B2 Q4): should chats idle for 7 days become Done by themselves?', rec: 'yes, adjustable in Settings, General, and never while working, waiting or pinned; the History row says it happened automatically.' },
+    { q: '#748 asked whether a "closed but not Done" state still needs to exist once the tab strip is gone.', rec: 'no. With one list there are only two places: Chats and History. "Close chat" goes away.' },
+  ],
+});
+</script>
+</body>
+</html>
