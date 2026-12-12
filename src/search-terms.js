@@ -2,7 +2,7 @@
 // whole words, lower case, common words dropped, a plural "s" removed.
 const STOP_WORDS = new Set(("the and for are but not you your with this that from have has had was were will would can could " +
   "should what when where which who how all any into out our its it's they them then than there their about just also " +
-  "please edith host result to of in on at is it be as an or by do if me my we us so up am i'm").split(" "));
+  "please edith wingman host result to of in on at is it be as an or by do if me my we us so up am i'm").split(" "));
 
 export function tokenize(text) {
   const words = String(text ?? "").normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}_]+/u);

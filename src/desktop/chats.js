@@ -55,8 +55,6 @@ async function waitUntil(condition, ms, interval = 25) {
 //   maxWorking                     number, or a function read at each submit
 //                                  and after a settings change
 //   agentDependencies              merged into every agent's dependencies
-//   resetComputer / shutdownComputer   the process-wide Cua session
-//   setForeground(allowed)         allows or forbids foreground Cua control
 //   onExitRequest()                /exit in any chat: close the app, or ask first;
 //                                  the chat stays as it is until quitAll or drain
 //   onSessionsChanged()            saved sessions may have changed
@@ -74,6 +72,8 @@ async function waitUntil(condition, ms, interval = 25) {
 //                                  reports(id) -> { runs, earlier }: run reports the bot's chat is owed
 //                                  post(run) -> { note, text }: a report as it is placed in the chat
 //                                  reported(id, started): the chat was given that run's report
+//   onChatEnd(chatId)              a chat was settled (Done) or closed: what it
+//                                  kept open for itself (its browser tabs) closes
 //   loadSession(id)                reads a saved session (src/sessions.js loadSession)
 //   conversations                  saved conversations, grouped as History groups them
 //                                  ({ id, ids }): history() those History lists
@@ -85,9 +85,10 @@ async function waitUntil(condition, ms, interval = 25) {
 export function createChatManager(options) {
   const {
     createAgent, send, createUI = createDesktopUI, store = null, agentDependencies = {},
-    resetComputer = async () => {}, shutdownComputer = async () => {}, setForeground: applyForeground = () => false, onExitRequest = () => {},
+    onExitRequest = () => {},
     onSessionsChanged = () => {}, onStatus = () => {}, onRun = () => {}, replayLimits = REPLAY_LIMITS, now = Date.now, defaultSelection = () => null,
     background = null, backgroundPollMs = 1500, bots = null, loadSession = loadSavedSession, conversations = { history: () => [] },
+    onChatEnd = () => {},
   } = options;
   const chats = new Map();
   let activeChatId = null, configured = false, quitting = false, restored = false, lastStatusKey = "";
@@ -105,6 +106,8 @@ export function createChatManager(options) {
   // Content-free: an action name and counts of open and working chats.
   const recordChat = (action) => recordDiagnostic("desktop_chat", { action, count: chats.size, items: workingCount() });
   const othersWorking = (chat) => [...chats.values()].some((other) => other !== chat && isWorking(other));
+  // A chat ended: its listeners must not break the settle or close.
+  const endChat = (chat) => { try { onChatEnd(chat.id); } catch { /* best effort */ } };
 
   function get(chatId) {
     if (typeof chatId !== "string" || !CHAT_ID_PATTERN.test(chatId)) throw new Error("Invalid chat.");
@@ -231,22 +234,6 @@ export function createChatManager(options) {
     observe(chat, event);
   }
 
-  // /new or /resume in one chat must not pull the Cua session out from under
-  // another chat's running task: the reset is skipped while others work.
-  function computerSessionFor(chat) {
-    return {
-      reset() {
-        if (othersWorking(chat)) {
-          chat.ui.activity("Computer session kept: another chat is using it.");
-          return Promise.resolve();
-        }
-        return resetComputer();
-      },
-      // Shut down once, when the app quits (quitAll), never per chat.
-      shutdown: () => Promise.resolve(),
-    };
-  }
-
   function syncSettings(source) {
     for (const chat of chats.values()) if (chat !== source && chat.agent?.ready) chat.agent.syncSettings?.();
   }
@@ -285,7 +272,10 @@ export function createChatManager(options) {
     const requestExit = () => { if (!chat.closing && !quitting) onExitRequest(); };
     chat.ui = createUI((event) => forward(chat, event), requestExit);
     chat.agent = createAgent(chat.ui, {
-      ...agentDependencies, processHooks: false, computerSession: computerSessionFor(chat), requestExit,
+      ...agentDependencies, processHooks: false, requestExit,
+      // The chat's own id: what the agent keeps per chat (its browser tabs)
+      // follows the chat, through /new and /resume.
+      chatId: id,
       otherWorkActive: () => othersWorking(chat), onSettingsChanged: () => syncSettings(chat),
     });
     if (botId && !botChat(botId)) bindBot(chat, botId);
@@ -572,6 +562,8 @@ export function createChatManager(options) {
     chat.settled = settled;
     chat.settledAt = settled ? now() : null;
     chat.unseen = false;
+    // Done: the tabs it opened close, and are not opened again if it is reopened.
+    if (settled) endChat(chat);
     if (settled && activeChatId === chat.id) showChat(chats.get(nextActiveChat(chat) ?? chat.id));
     recordChat(settled ? "settle" : "unsettle");
     persistList();
@@ -693,12 +685,6 @@ export function createChatManager(options) {
     return applied;
   }
 
-  // Foreground Cua control for the whole app (every chat's meta follows).
-  function setForeground(allowed) {
-    if (typeof allowed !== "boolean") throw new Error("Invalid foreground setting.");
-    return applyForeground(allowed);
-  }
-
   // Ends the chat's elevated (Administrator) session, if it has one.
   async function closeAdmin(chatId) {
     const chat = get(chatId);
@@ -753,6 +739,7 @@ export function createChatManager(options) {
       await bounded(chat.agent.quit(), timeoutMs);
       discardStagedAttachments(chat.staged);
       chats.delete(chat.id);
+      endChat(chat);
       recordChat("close");
       if (activeChatId === chat.id) {
         // A chat opened while this one was closing.
@@ -928,6 +915,14 @@ export function createChatManager(options) {
     return orphaned.length;
   }
 
+  // Whether a chat has a task running, is waiting for the user or is still
+  // finishing in another process: what it has open is in use (its browser
+  // tabs are not unloaded). False for a chat that is not open.
+  function busy(chatId) {
+    const chat = typeof chatId === "string" ? chats.get(chatId) : null;
+    return Boolean(chat && (chat.background || chat.starting || isWorking(chat) || chat.ui.prompting));
+  }
+
   function anyWorking() {
     return [...chats.values()].some((chat) => isWorking(chat) || chat.ui.prompting);
   }
@@ -981,16 +976,14 @@ export function createChatManager(options) {
     }
   }
 
-  // Quits every chat within the time limit, then shuts the Cua session down.
+  // Quits every chat within the time limit.
   async function quitAll({ timeoutMs = 15_000 } = {}) {
     keepIdleConversations();
     persistList();
     quitting = true;
-    const deadline = Date.now() + timeoutMs;
     // Files attached to a message never sent: staging lives only in this process.
     for (const chat of chats.values()) discardStagedAttachments(chat.staged);
     await bounded(Promise.all([...chats.values()].map((chat) => chat.agent.quit())), timeoutMs);
-    await bounded(shutdownComputer(), Math.max(0, deadline - Date.now()));
   }
 
   function debugState() {
@@ -1002,7 +995,7 @@ export function createChatManager(options) {
   });
   const handoffs = createBackgroundHandoff({
     chats, background, pollMs: backgroundPollMs, now, loadSession, isWorking, hasTask, titleOf, reportRun, recordChat,
-    persistList, emitStatus, keepIdleConversations, shutdownComputer, ensureStarted, run, restoreConversation,
+    persistList, emitStatus, keepIdleConversations, ensureStarted, run, restoreConversation,
     isConfigured: () => configured, activeChatId: () => activeChatId, markQuitting: () => { quitting = true; },
   });
 
@@ -1010,7 +1003,7 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
-    list, start, create, snapshot, whenStarted, activate, rename, keep, submit, settle, clearSettled, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory, setForeground,
+    list, busy, start, create, snapshot, whenStarted, activate, rename, keep, submit, settle, clearSettled, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory,
     openSession, resumeInto, deleteConversation, chatWithSession, openBot, closeBot, forgetMissingBots,
     botRunFinished: reports.botRunFinished, deliverBotReports: reports.deliverBotReports, anyWorking, anyTaskRunning, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState,
     drain: handoffs.drain, runningTasks,

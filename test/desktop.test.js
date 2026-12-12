@@ -4,7 +4,6 @@ import { createDesktopUI, APPEND_FLUSH_MS, riskFindings } from '../src/desktop/u
 import { diagnosticEvents } from '../src/diagnostics.js';
 import { createTelemetry } from '../src/telemetry.js';
 import { createResponseView } from '../src/ui-helpers.js';
-import { computerDefinition, computerExecute } from '../src/computer.js';
 import { createProgressReporter, defaultManifestPath, downloadElectronArchive, hashFileSync, readRuntimeManifest, removeStaleStaging, resolveElectronExecutable,
   machineRuntimeDirectory, describeLaunchFailure, checkDesktopRuntime, unpackElectronArchive } from '../src/desktop/launch.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges } from '../src/desktop/settings.js';
@@ -435,15 +434,9 @@ test('a plain nonzero-exit shell failure shows its stderr, not a generic message
     'a different failure must not collapse into the same fingerprint as an unrelated one just because the exit code matches');
 });
 
-test('computer contract exposes Cua operations and rejects retired Windows actions', async () => {
-  assert.equal(computerDefinition.function.parameters.properties.operation.type, 'string');
-  assert.equal(computerDefinition.function.parameters.properties.action, undefined);
-  assert.match((await computerExecute({ action: 'tabs' })).error, /unsupported|unknown|invalid/i);
-});
-
-test('tool diagnostics record the computer operation name', () => {
+test('tool diagnostics record the browser operation name', () => {
   const telemetry = createTelemetry();
-  const click = { name: 'computer', args: { operation: 'click', arguments: { window: 'w_fixture0001', x: 1, y: 1 } } };
+  const click = { name: 'browser', args: { operation: 'click', ref: 'e1' } };
   telemetry.toolStarted(click);
   assert.equal(diagnosticEvents().at(-1).action, 'click');
   telemetry.toolFinished(click, { ok: true }, 5);
@@ -456,7 +449,7 @@ test('tool diagnostics record only a known operation of that tool; any other tex
   const telemetry = createTelemetry();
   const secret = 'https://bank.example/acct/123456';
   for (const tool of [
-    { name: 'computer', args: { operation: secret, arguments: {} } },
+    { name: 'browser', args: { operation: secret } },
     { name: 'browser', args: { operation: '/home/user/private/report.pdf' } },
     { name: 'my_custom_tool', args: { operation: secret } },
     { name: 'browser', args: { operation: 'list_windows' } },

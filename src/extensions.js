@@ -8,13 +8,16 @@ import { ensureExtensionDirs, normalizeGuidance } from "./config.js";
 import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
 import { parseLearnedSkill } from "./learning/skill-file.js";
+import { DATA_DIR_LABEL } from "./data-dir.js";
 
 // Skills that ship with Wingman. Always active; no install step.
 export { readBuiltInSkills };
 
-const BUILT_IN_SKILL_NAMES = new Set(
-  readBuiltInSkills().map((skill) => skill.name.toLowerCase()),
-);
+// computer-use was built in until 27.1, when desktop control was removed: a
+// copy the old computer-use installer left in ~/.edith/skills stays unused.
+const BUILT_IN_SKILL_NAMES = new Set([
+  ...readBuiltInSkills().map((skill) => skill.name.toLowerCase()), "computer-use",
+]);
 
 // ES module imports are cached by URL, so editing a file in ~/.edith/tools used
 // to have no effect until Wingman restarted. Each module is imported with its
@@ -83,8 +86,8 @@ export function readUserSkillFiles() {
       if (!file.isFile()) continue;
       if (!/\.(md|txt)$/i.test(file.name)) continue;
       const fullPath = join(SKILLS_DIR, file.name);
-      // The old computer-use installer copied SKILL.md here. The skill is
-      // built in now, so a leftover copy is skipped instead of injected twice.
+      // A file named like a built-in skill (or the retired computer-use one)
+      // is skipped instead of injected twice.
       const name = file.name.replace(/\.(md|txt)$/i, "");
       if (BUILT_IN_SKILL_NAMES.has(name.toLowerCase())) continue;
       seen.add(fullPath);
@@ -120,7 +123,7 @@ export function skillLoadFailuresView(failures = []) {
 
 export function buildSkillsPromptContext(skills) {
   if (!skills || !skills.length) return "";
-  let combined = "\n\nSKILLS & WORKFLOWS (built in, plus ~/.edith/skills)\n";
+  let combined = `\n\nSKILLS & WORKFLOWS (built in, plus ${DATA_DIR_LABEL}/skills)\n`;
   combined += "Use a workflow only when its task matches the user's request or the user names it. " +
     "Skills describe procedures, not new tools or proof of execution. Their time/action limits " +
     "are instructions to follow, not host-enforced timers. The user's current authorization " +

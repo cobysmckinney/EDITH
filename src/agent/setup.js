@@ -7,7 +7,7 @@ import { fetchAvailableModels } from "../api.js";
 import { sameEndpoint } from "../providers.js";
 import { checkProvider } from "../provider-check.js";
 import { explainRequestFailure } from "../request-failure.js";
-import { PROVIDER_PRESETS, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForUrl } from "../provider-presets.js";
+import { PROVIDER_PRESETS, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForUrl, hasResource, presetAddress } from "../provider-presets.js";
 
 const DEFAULT_API_URL = "https://api.openai.com/v1";
 const SERVICE_NAMES = PROVIDER_PRESETS.map((preset) => preset.id).join(", ");
@@ -23,8 +23,19 @@ async function askApiUrl(ui, defaultUrl) {
   for (;;) {
     const answer = (await ui.ask(`API base URL (without /chat/completions), or a service: ${SERVICE_NAMES} [default: ${defaultUrl}]`, false,
       { title: "Wingman Setup (1/3)", initial: defaultUrl })).trim() || defaultUrl;
-    try { return normalizeConfigValue("API_URL", findPreset(answer.toLowerCase())?.apiUrl ?? answer); }
+    const preset = findPreset(answer.toLowerCase());
+    try { return normalizeConfigValue("API_URL", hasResource(preset) ? await askResourceAddress(ui, preset) : preset?.apiUrl ?? answer); }
     catch (error) { ui.message("SETUP", error.message); }
+  }
+}
+
+// An Azure service's address holds the resource's name.
+async function askResourceAddress(ui, preset) {
+  for (;;) {
+    const name = (await ui.ask(`${preset.name} resource name (the name in ${preset.apiUrl})`, false, { title: "Wingman Setup (1/3)" })).trim();
+    const address = presetAddress(preset, name);
+    if (address) return address;
+    ui.message("SETUP", "A resource name is 2 to 64 letters, digits and hyphens, starting and ending with a letter or digit.");
   }
 }
 

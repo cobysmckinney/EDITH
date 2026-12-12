@@ -54,6 +54,7 @@
 import { workspaceDirectory } from "./workspace.js";
 import { win32, posix } from "node:path";
 import { homedir } from "node:os";
+import { dataFolderNamePattern } from "./data-dir.js";
 import { ipCommandProblem } from "./command-verbs.js";
 
 export const RISK_CATEGORIES = Object.freeze({
@@ -1241,7 +1242,7 @@ const TEXT_RULES = [
   { category: "remote_code", label: "Calls native Windows APIs (P/Invoke)",
     test: (flat) => flat.includes("add-type") && flat.includes("dllimport"), reason: "compiles code that calls native Windows functions directly" },
   { category: "desktop_takeover", label: TAKEOVER_LABEL,
-    test: (flat) => flat.includes("add-type") && flat.includes("dllimport"), reason: "native API calls can send input or switch windows outside Cua's background route" },
+    test: (flat) => flat.includes("add-type") && flat.includes("dllimport"), reason: "native API calls can send input to or switch the user's windows" },
   { category: "desktop_takeover", label: TAKEOVER_LABEL,
     pattern: /sendkeys|\.sendwait\s*\(|appactivate|keybd_event|mouse_event|\bsendinput\b|setcursorpos|setforegroundwindow|bringwindowtotop|switchtothiswindow|showwindow(async)?\b|setwindowpos|setactivewindow|\buser32(\.dll)?\b|cursor\]::position\s*=|\.cursor\]?::position\s*=|attachthreadinput|lockworkstation|\bpostmessage\b|\bsendmessage\b/,
     reason: "sends synthetic keyboard/mouse input or switches the active window" },
@@ -1250,7 +1251,7 @@ const TEXT_RULES = [
     reason: "opens an app, document or URL in your session, which can take focus" },
   { category: "desktop_takeover", label: SCREEN_LABEL,
     pattern: /copyfromscreen|graphics\]::fromhwnd|\bprintwindow\b|\bbitblt\b|\bgetdc\s*\(|windows\.graphics\.capture|windows\.media\.ocr|savescreenshot|\bscreen\]::primaryscreen[\s\S]*(bitmap|graphics)/,
-    reason: "takes a screenshot or reads the screen outside the computer tool" },
+    reason: "takes a screenshot or reads the screen, which Wingman does not do" },
   { category: "destructive", label: "Deletes files recursively",
     pattern: /io\.directory\]::delete\s*\([^)]*,\s*\$?true|filesystem\]::deletedirectory\s*\(|deletedirectory\s*\(/, reason: "deletes a folder tree through .NET" },
   { category: "destructive", label: "Clears event logs",
@@ -1273,9 +1274,11 @@ const TEXT_RULES = [
     pattern: /getnetworkcredential\s*\(\s*\)\s*\.password|get-credential[\s\S]*(export-clixml|out-file|set-content|convertfrom-securestring)|ptrtostringauto[\s\S]*securestringtobstr|securestringtobstr/,
     reason: "exports a credential in readable form" },
   // Every Wingman folder but the ones the model is told to use: tools are
-  // imported and skills read into the prompt on the next round.
+  // imported and skills read into the prompt on the next round. The data
+  // folder is known by every name it has had or will have (.edith, .wingman)
+  // and by its own (src/data-dir.js), so a move never leaves it unguarded.
   { category: "credentials", label: "Accesses Wingman's private config or secrets",
-    pattern: /\.edith\b(?![\\/]+(outputs|downloads|attachments|artifacts|scratch)(?![\w.-])(?![^\s'"]*\.\.))/,
+    pattern: new RegExp(String.raw`(?:${dataFolderNamePattern(undefined, { lowerCase: true })})\b(?![\\/]+(outputs|downloads|attachments|artifacts|scratch)(?![\w.-])(?![^\s'"]*\.\.))`),
     reason: "Wingman's folder holds API keys and saved sign-ins, the approvals file that controls what runs without asking, and the tools and skills it loads" },
 ];
 

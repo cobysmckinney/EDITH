@@ -49,6 +49,7 @@ import {
   MAX_REQUEST_RETRIES, CHAT_TIMEOUT_MS, TOOL_NAME_PATTERN, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
 } from "./constants.js";
 import { RUNTIME_KINDS } from "./model-runtimes/common.js";
+import { DATA_DIR_LABEL } from "./data-dir.js";
 
 // OpenAI documents stream_options; other gateways may reject it, so
 // STREAM_USAGE is only on by default there.
@@ -66,6 +67,7 @@ export const DEFAULT_MAX_WORKING = 4;
 export const HARD_MAX_WORKING = 16;
 export const DEFAULT_ADMIN_IDLE_MINUTES = 15;
 export const MAX_ADMIN_IDLE_MINUTES = 24 * 60;
+export const DEFAULT_SHELL_IDLE_MINUTES = 20;
 export const DEFAULT_REQUEST_DEADLINE_MS = 30 * 60 * 1000;
 const MIN_REQUEST_DEADLINE_MS = 60 * 1000;
 const MAX_REQUEST_DEADLINE_MS = 24 * 60 * 60 * 1000;
@@ -114,7 +116,7 @@ export const SETTINGS = Object.freeze([
   { key: "CONFIRM_TOOLS", type: "boolean", default: false, field: "confirmTools", scope: "request",
     label: "Ask before changes", description: "1: chats without a mode of their own ask before every change (ask mode); 0: they run changes (auto).", help: true, safeForDiagnostics: true,
     group: "Tools and approvals", changedIn: "Settings, General",
-    docs: "What a chat without a chosen approval mode does: 0 runs changes without asking (auto), 1 asks before each operation that may change something (ask), including shell, computer, make_directory and custom tools not declared read-only. Only y approves. See [Approvals and modes](approvals.md)." },
+    docs: "What a chat without a chosen approval mode does: 0 runs changes without asking (auto), 1 asks before each operation that may change something (ask), including shell, make_directory and custom tools not declared read-only. Only y approves. See [Approvals and modes](approvals.md)." },
   { key: "CONFIRM_TOOLS_SKIP", type: "tools", default: null, scope: "request",
     label: "Tools that never ask", description: "Comma-separated tool names exempted from CONFIRM_TOOLS, e.g. edit_file,make_directory.",
     group: "Tools and approvals",
@@ -266,6 +268,10 @@ export const SETTINGS = Object.freeze([
     label: "Administrator session idle time", description: "Minutes without commands before a chat's elevated PowerShell session closes (Windows).",
     group: "Tools and approvals",
     docs: "Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before Wingman closes it." },
+  { key: "SHELL_IDLE_MINUTES", type: "integer", min: 0, max: MAX_ADMIN_IDLE_MINUTES, clamp: true, default: DEFAULT_SHELL_IDLE_MINUTES, scope: "app",
+    label: "Shell session idle time", description: "Minutes without commands before a chat's PowerShell session closes (Windows; 0: never).", safeForDiagnostics: true,
+    group: "Tools and approvals",
+    docs: "Windows: minutes a chat's persistent PowerShell session (run_shell) may sit unused before Wingman ends it to free memory; 0 keeps it until the chat closes. The next command starts a new session and its result says the earlier state is gone." },
   { key: "GRAPH_CLIENT_ID", type: "text", default: null, scope: "app", env: "GRAPH_CLIENT_ID",
     label: "Microsoft 365 application", description: "An application registered in your own tenant, instead of the public Graph client.",
     group: "Microsoft 365", docsDefault: "Microsoft Graph Command Line Tools", docsValues: "an application (client) ID",
@@ -431,8 +437,8 @@ export function unknownSettingKeys(config = {}) {
 
 export function unknownKeyWarning({ key, suggestion }) {
   return suggestion
-    ? `${key} in ~/.edith/config is not a Wingman setting; did you mean ${suggestion}? It is ignored.`
-    : `${key} in ~/.edith/config is not a Wingman setting; it is ignored.`;
+    ? `${key} in ${DATA_DIR_LABEL}/config is not a Wingman setting; did you mean ${suggestion}? It is ignored.`
+    : `${key} in ${DATA_DIR_LABEL}/config is not a Wingman setting; it is ignored.`;
 }
 
 // Every setting's value ({ KEY: value }) and every problem in the config:

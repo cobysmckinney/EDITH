@@ -12,6 +12,7 @@ import { CONFIG_PATH, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES } from "../constan
 import { CLIENT_NOTE_PREFIX } from "../context.js";
 import { looksLikeDetachedToolRefusal, stripStoredReasoning } from "../protocol.js";
 import { createResponseView, createThinkingView } from "../ui-helpers.js";
+import { isHostRequestStart } from "../host-requests.js";
 import { createTaskEvidence, taskOutcome, isVerifiable, openActions, describeActions } from "../task-evidence.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
 import { featureRequiredGroups, restoreFeatureSessionFields } from "../features/index.js";
@@ -197,7 +198,7 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
 
   // One read-only follow-up round when every unresolved action was submitted
   // and at least one of them can actually be verified by a host check (a file
-  // write with a revision, or a Cua action with expect). Shell commands,
+  // write with a revision). Shell commands,
   // memory_save, notify and custom tools have no verification path.
   function needsVerificationFollowUp(turn, round) {
     if (turn.verificationFollowUp || turn.observedSinceMutation || turn.finalRound || round >= ctx.maxToolRounds - 1) return false;
@@ -254,7 +255,9 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
     if (looksLikeDetachedToolRefusal(reply.text)) {
       ui.message("SYSTEM", "This gateway appears to be hiding Wingman's API-level tool declarations from the model. Switch to /tools bridge.");
     }
-    if (/^(?:edith|tool):/i.test(reply.text.trimStart())) {
+    // "wingman:" counts only as a whole request (isHostRequestStart): a reply
+    // may open with "Wingman:" as prose.
+    if (/^(?:edith|tool):/i.test(reply.text.trimStart()) || isHostRequestStart(reply.text.trimStart().split(/\r?\n/, 1)[0])) {
       ui.message("SYSTEM", "The endpoint printed a Wingman host request instead of returning a native tool call. Nothing executed in native mode. Use /tools bridge.");
     }
   }

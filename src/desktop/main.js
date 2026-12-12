@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { createAgent } from '../agent.js';
-import { collectDebugPack, saveDebugPack, savedDebugPackText, setDebugStateProvider } from '../debug.js';
+import { collectDebugPack, listDebugPacks, saveDebugPack, savedDebugPackText, setDebugStateProvider } from '../debug.js';
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
 import { keepRunningOnUncaughtErrors } from './uncaught-errors.js';
 import { startScheduler, sendRunNotification, spawnJobProcess } from '../scheduler.js';
@@ -24,14 +24,16 @@ import { BROWSER_PROFILE_DIR, CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '
 import { recordDiagnostic } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
-import { installRoot, registerThisRelease } from '../update/versions.js';
+import { installRoot, registerThisRelease, releaseCommitOf } from '../update/versions.js';
+import { attachLaunch, markLaunchHealthy, HEALTHY_AFTER_MS } from '../update/boot-guard.js';
 import { createBackgroundRegistry } from './background.js';
 import { machineRuntimeDirectory, prepareElectronRuntime, pruneElectronRuntimes, relaunchCommand } from './launch.js';
 import { loadModelSdk } from '../api.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges, changesNeedIdleChats } from './settings.js';
 import { withSearchKeyOwner } from '../search-key.js';
 import { validateTaskCorrection, combineFollowUps, validateSideQuestion } from './task-update.js';
-import { setCuaExcludedPids, resetCuaSession, shutdownCua, setCuaForegroundAllowed } from '../computer/cua.js';
+import { useClipboard } from '../clipboard.js';
+import { pruneRetiredCuaFolders } from '../image-store.js';
 import { readProviders } from '../providers.js';
 import { routingView } from '../load-balancer.js';
 import { createChatManager, createChatListStore } from './chats.js';
@@ -66,6 +68,9 @@ import { isElectronExecutable } from '../launcher-executable.js';
 import { notifyExecute } from '../notify.js';
 import { createQuitTeardown } from './quit-teardown.js';
 import { coalesced } from './coalesce.js';
+import { checkRendererError, crashLoop, crashPageAction, createReportGate, rendererIncidentError } from './renderer-errors.js';
+import { startWatchdog } from '../watchdog.js';
+import { livePowerShellHosts } from '../ps-session.js';
 
 // Company root certificates from the Windows store, for HTTPS on work networks
 // (model APIs and updates), as a browser would trust them.
@@ -74,6 +79,8 @@ import { installPowerAwareness } from '../desktop-power.js';
 import { disposeScriptCheck } from '../script-check.js';
 
 const page = new URL('./dist/index.html', import.meta.url).href;
+// What the window shows after three crashes in a minute (./renderer-errors.js).
+const crashPage = new URL('./crashed.html', import.meta.url).href;
 // The app icon (scripts/make-icon.js draws it): Windows takes the .ico, with
 // a size for each scaling; Linux and the macOS dock take the PNG. Without it
 // the window and taskbar show the Electron runtime's own icon.
@@ -82,6 +89,8 @@ const appIcon = fileURLToPath(new URL(`./icons/edith.${process.platform === 'win
 // here, then Wingman exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
 let window, chats, updates, browser, artifacts, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
+// The release this process runs, as the boot guard's launch record names it.
+const LAUNCHED_RELEASE = { install: installRoot(PACKAGE_ROOT), commit: releaseCommitOf(PACKAGE_ROOT) };
 // Teardown on quit, held back while the open window may still cancel it (#499).
 const onQuit = createQuitTeardown({ app, decided: () => !window || window.isDestroyed() || closing || stopEverything });
 function handle(name, handler) {
@@ -161,7 +170,11 @@ const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 // The release this process runs stays installed until it exits, also after
 // its launcher has exited and while chats finish in the background (#381).
-else registerThisRelease(PACKAGE_ROOT);
+// Its launch record (src/update/boot-guard.js) now names this process.
+else {
+  registerThisRelease(PACKAGE_ROOT);
+  attachLaunch('desktop', LAUNCHED_RELEASE);
+}
 app.on('second-instance', () => {
   if (!window || window.isDestroyed()) return;
   if (window.isMinimized()) window.restore();
@@ -231,6 +244,19 @@ function showChat(chatId) {
 const markLaunch = createLaunchTimings();
 markLaunch('main_started');
 
+// The boot guard (src/update/boot-guard.js) falls back to the previous
+// release after starts that never became healthy: healthy is the renderer
+// mounted and this process up HEALTHY_AFTER_MS after that, or a clean quit
+// after it mounted.
+let rendererMounted = false;
+const markHealthy = () => { try { markLaunchHealthy('desktop', LAUNCHED_RELEASE); } catch { /* the record is best effort */ } };
+function rendererDidMount() {
+  if (rendererMounted) return;
+  rendererMounted = true;
+  setTimeout(markHealthy, HEALTHY_AFTER_MS).unref?.();
+}
+app.on('will-quit', () => { if (rendererMounted) markHealthy(); });
+
 // One OS notification: a chat's title and how its task ended, nothing more.
 const shownNotifications = new Set();
 function raiseNotification({ title, body, chatId }) {
@@ -261,12 +287,15 @@ function createChats() {
     store: createChatListStore(OPEN_CHATS_PATH),
     background: createBackgroundRegistry(),
     maxWorking: configuredMaxWorking,
-    resetComputer: resetCuaSession, shutdownComputer: shutdownCua, setForeground: setCuaForegroundAllowed,
     onExitRequest: () => { if (!closing && window && !window.isDestroyed()) window.close(); },
     onSessionsChanged: () => sendSessions(),
     // Save and Delete find their conversations here (History's grouping).
     conversations: { history: () => sessionList() },
-    onStatus: view => attention.status(view),
+    // The Browser panel shows the tabs of the chat in view (#808): which chat
+    // that is comes from here, never from the renderer's browser calls.
+    onStatus: view => { attention.status(view); browser?.showChat(view.activeChatId); },
+    // A chat settled (Done) or closed: its browser tabs close (#810).
+    onChatEnd: chatId => browser?.endChat(chatId),
     onRun: event => attention.run(event),
     // A report placed in a bot's chat no longer waits: the bots view changed.
     bots: { ...bots.botChatDirectory, reported(id, started) { bots.botChatDirectory.reported(id, started); sendEvent({ type: 'schedule-changed' }); } },
@@ -281,6 +310,17 @@ function createChats() {
   setDebugStateProvider(() => manager.debugState());
   onIncidentSaved(path => globalActivity(`Debug pack saved automatically: ${path}`, 'error'));
   return manager;
+}
+
+// Numbers for the watchdog's process_health record: chats, PowerShell hosts
+// and the totals of every process of the app (renderers, GPU, utilities).
+function desktopHealthFacts() {
+  const view = chats?.list();
+  const metrics = app.getAppMetrics();
+  return { open_chats: view?.chats.length, working_chats: view?.working, shell_hosts: livePowerShellHosts(),
+    app_processes: metrics.length,
+    app_memory_mb: metrics.reduce((sum, metric) => sum + (metric.memory?.workingSetSize ?? 0), 0) / 1024,
+    app_cpu_percent: metrics.reduce((sum, metric) => sum + (metric.cpu?.percentCPUUsage ?? 0), 0) };
 }
 
 // bytes: what the conversation takes on disk, every record of it together.
@@ -302,6 +342,7 @@ const checkSessionId = id => {
 function installChatHandlers() {
   handle('ready', () => {
     markLaunch('renderer_ready');
+    rendererDidMount();
     const activeChatId = chats.start({
       onReady: () => { markLaunch('active_chat_ready'); sendSessions(); },
       onSetupRequired: error => {
@@ -352,7 +393,6 @@ function installChatHandlers() {
     if (typeof visible !== 'boolean') throw new Error('Invalid reasoning setting.');
     return chats.get(chatId).ui.setReasoningVisible(visible);
   });
-  handle('foreground:set', allowed => chats.setForeground(allowed));
   // The folder a chat works in. The path comes from a folder dialog shown
   // here, never from the renderer. Resolves the folder now in use (null: the
   // default workspace); a cancelled dialog changes nothing.
@@ -535,6 +575,9 @@ function installUpdateHandlers() {
   handle('update-check', () => updates.checkNow());
   handle('update-channel', channel => updates.setChannel(channel));
   handle('update-restart', () => updates.restart());
+  // The active release did not start (src/update/boot-guard.js): start it again, or close the notice.
+  handle('update-retry', () => updates.retryRelease());
+  handle('update-dismiss-fallback', () => updates.dismissFallbackNotice());
   handle('update-install', () => updates.install());
   // The feature tour: which release's tour was seen; marking records the installed one.
   const tour = createTourStore(join(CONFIG_DIR, 'desktop-tour.json'), updates.view().current.version);
@@ -640,8 +683,11 @@ function installDictationHandlers() {
 function installBrowserHandlers() {
   browser = createBrowserManager({ profilePath: BROWSER_PROFILE_DIR, send: sendEvent,
     // Wingman handed a tab to the user and waits: get their attention.
-    onHandoff: () => { if (window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true); } });
+    onHandoff: () => { if (window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true); },
+    // A chat at work keeps its tabs loaded (#810).
+    chatWorking: chatId => chats.busy(chatId) });
   browser.attachWindow(window);
+  browser.showChat(chats.list().activeChatId);
   setBrowserHost({ run: browser.run, describe: browser.describe, endRun: browser.endRun });
   onQuit(() => { setBrowserHost(null); browser.dispose(); });
   const tab = id => {
@@ -829,6 +875,16 @@ function installDataHandlers() {
   handle('permission-remove', (index, id) => data.removePermissionFromDesktop(index, id));
   handle('permission-move', (index, direction, id) => data.movePermissionFromDesktop(index, direction, id));
   handle('diagnostics', () => data.diagnosticsView());
+  // An error the window caught: names and bundle positions only, checked
+  // again here, saved as a renderer_error incident (./renderer-errors.js).
+  const rendererReports = createReportGate();
+  handle('renderer-error', report => {
+    const checked = checkRendererError(report);
+    if (!checked) throw new Error('Invalid error report.');
+    if (!rendererReports()) return false;
+    reportIncident('renderer_error', { error: rendererIncidentError(checked), phase: 'desktop' });
+    return true;
+  });
   // A listed pack, by name: its plain-text summary or its file's text.
   handle('debug-pack', (name, view) => savedDebugPackText(name, view));
   // Settings, Custom tools: a plain view of ~/.edith/tools.
@@ -955,8 +1011,8 @@ function hideNativePanels() {
 
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
-  // Before the window exists: no other Wingman process may list or operate it (the renderer's pid is added once the page loaded).
-  setCuaExcludedPids([]);
+  // The clipboard tools use Electron's clipboard, which only this process has.
+  useClipboard(clipboard);
   Menu.setApplicationMenu(null);
   app.dock?.setIcon(appIcon);
   // The size and place it had when it last closed, if still on a display.
@@ -969,22 +1025,35 @@ app.whenReady().then(async () => {
       nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  // A crashed renderer leaves a dead window: reload it (bounded, so a crash
-  // loop cannot spin), and 'ready' plus each chat's replay buffer restore
-  // the view in the new page.
+  // A crashed renderer leaves a dead window: reload it, and 'ready' plus each
+  // chat's replay buffer restore the view in the new page. The third crash
+  // in a minute shows the crash page instead, so a crash loop cannot spin;
+  // its Reload starts counting again.
   const recentCrashes = [];
-  window.webContents.on('render-process-gone', (_event, details) => {
-    reportIncident('renderer_gone', { error: details.reason, phase: 'desktop' });
-    if (closing || window.isDestroyed() || details.reason === 'clean-exit') return;
-    const now = Date.now();
-    while (recentCrashes.length && now - recentCrashes[0] > 60_000) recentCrashes.shift();
-    if (recentCrashes.length >= 3) return;
-    recentCrashes.push(now);
+  const reloadPage = () => {
     hideNativePanels();
-    window.loadURL(page).then(() => setCuaExcludedPids([window.webContents.getOSProcessId()]))
+    window.loadURL(page).catch(error => reportIncident('renderer_reload_failed', { error, phase: 'desktop' }));
+  };
+  window.webContents.on('render-process-gone', (_event, details) => {
+    const saved = reportIncident('renderer_gone', { error: details.reason, phase: 'desktop' });
+    if (closing || window.isDestroyed() || details.reason === 'clean-exit') return;
+    if (!crashLoop(recentCrashes)) { reloadPage(); return; }
+    hideNativePanels();
+    recordDiagnostic('renderer_crash_loop', { phase: 'desktop', count: recentCrashes.length });
+    // The newest pack, also when this crash's was not saved (one a minute).
+    let pack = saved;
+    try { pack ??= listDebugPacks()[0]?.path ?? null; } catch { /* none to name */ }
+    window.loadURL(`${crashPage}${pack ? `?pack=${encodeURIComponent(pack)}` : ''}`)
       .catch(error => reportIncident('renderer_reload_failed', { error, phase: 'desktop' }));
   });
-  window.webContents.on('will-navigate', event => event.preventDefault());
+  // Nothing navigates the window, apart from the crash page's two links.
+  window.webContents.on('will-navigate', (event, url) => {
+    event.preventDefault();
+    const action = crashPageAction(url, window.webContents.getURL(), crashPage);
+    if (action) recordDiagnostic('renderer_crash_page', { outcome: action });
+    if (action === 'reload') { recentCrashes.length = 0; reloadPage(); }
+    else if (action === 'quit') quitGracefully();
+  });
   // Only the microphone, for dictation; every other permission is refused.
   const permissions = microphonePermissions({ contents: () => window?.webContents, page, allowed: () => Boolean(dictation?.installed()) });
   window.webContents.session.setPermissionRequestHandler(permissions.request);
@@ -1025,6 +1094,12 @@ app.whenReady().then(async () => {
       ? 'Screen locked: Wingman keeps working on non-screen steps; desktop actions wait until you unlock.'
       : 'Screen unlocked.') });
   onQuit(() => power.dispose());
+  // Stalls and process health of this process (../watchdog.js). A computer
+  // waking from sleep makes every timer late: that is not a stall.
+  const sleeps = [];
+  for (const name of ['suspend', 'resume']) powerMonitor.on(name, () => { sleeps.push(Date.now()); if (sleeps.length > 4) sleeps.shift(); });
+  const watchdog = startWatchdog({ phase: 'desktop', slept: (from, to) => sleeps.some(at => at >= from && at <= to), facts: desktopHealthFacts });
+  onQuit(() => watchdog.stop());
   // The shared PowerShell parse worker (check_script, run_shell syntax checks).
   app.on('will-quit', () => disposeScriptCheck());
   installChatHandlers();
@@ -1098,7 +1173,6 @@ app.whenReady().then(async () => {
   app.on('window-all-closed', () => { if (!inBackground) app.quit(); });
   window.once('ready-to-show', () => { if (maximized) window.maximize(); window.show(); markLaunch('window_shown'); });
   await loaded;
-  setCuaExcludedPids([window.webContents.getOSProcessId()]);
   // Shortcuts and taskbar identity: file reads that need not hold up the page.
   installAppIdentity();
   // The model SDK loads now that the window is up, ahead of the first
@@ -1107,6 +1181,8 @@ app.whenReady().then(async () => {
   updates.start();
   // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
   onQuit(startFeatureBackground());
+  // Screenshot folders 6.4's computer tool may have left in the temporary folder.
+  setTimeout(() => { try { pruneRetiredCuaFolders(); } catch { /* the next start tries again */ } }, 5_000).unref?.();
 
 }).catch(error => {
   dialog.showErrorBox('Wingman could not start', error.message);

@@ -29,6 +29,8 @@ os.homedir = () => home;
 // The workspace is the working folder: the fixture home, not this checkout.
 process.chdir(home);
 syncBuiltinESMExports();
+// A data folder chosen for this computer would replace the fixture's.
+delete process.env.WINGMAN_HOME;
 app.setPath('userData', join(fixture, 'electron'));
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -115,7 +117,9 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 // --- Configuration, memories, schedule and bots --------------------------------
-const edith = join(home, '.edith');
+// Imported once home is the fixture: the resolver reads it when loaded.
+const { dataDir } = await import('../../src/data-dir.js');
+const edith = dataDir({ home });
 mkdirSync(join(edith, 'memory'), { recursive: true });
 writeFileSync(join(edith, 'config'), `API_URL=${base}/v1\nAPI_KEY=demo\nMODEL=${MODEL}\nTOOL_MODE=native\nRECOVERY_ENABLED=0\nLEARNING=off\n` +
   `SEARCH_PROVIDER=searxng\nSEARCH_URL=${base}/\nPRICE_INPUT_PER_MTOK=0.2\nPRICE_OUTPUT_PER_MTOK=0.6\n`);
@@ -133,8 +137,8 @@ writeFileSync(join(edith, 'schedule.json'), JSON.stringify({ jobs: [
   job('a1a1a1a1', 'Morning inbox briefing', '0 8 * * 1-5', 'Summarize unread email and flag anything from finance.'),
   job('a2a2a2a2', 'Weekly status report', '0 16 * * 5', 'Draft my weekly status report from this week\'s chats.', { runs: 3 }),
   job('a3a3a3a3', 'Watch competitor pricing', 'every 1d', 'Check the three competitor pricing pages and tell me what changed.', { runs: 21, next_run_at: hoursFromNow(5), last_run_at: hoursFromNow(-19) }),
-  job('b1b1b1b1', 'Supplier portal bot', null, 'Check the supplier portal for new orders and log them.', { kind: 'bot', allow_computer: true, next_run_at: null, runs: 9, last_run_at: hoursFromNow(-3) }),
-  job('b2b2b2b2', 'Timesheet bot', null, 'Fill in this week\'s timesheet from my calendar.', { kind: 'bot', allow_computer: true, next_run_at: null, runs: 4, last_run_at: hoursFromNow(-75) }),
+  job('b1b1b1b1', 'Supplier portal bot', null, 'Check the supplier portal for new orders and log them.', { kind: 'bot', next_run_at: null, runs: 9, last_run_at: hoursFromNow(-3) }),
+  job('b2b2b2b2', 'Timesheet bot', null, 'Fill in this week\'s timesheet from my calendar.', { kind: 'bot', next_run_at: null, runs: 4, last_run_at: hoursFromNow(-75) }),
 ] }));
 mkdirSync(join(edith, 'bots'), { recursive: true });
 writeFileSync(join(edith, 'bots', 'b1b1b1b1.md'), '## Where things are\n- Orders tab, sorted newest first\n- "Export" is under the ⋯ menu, top right\n\n## What worked\n- Filter by status "New" before exporting\n');

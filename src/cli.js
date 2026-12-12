@@ -11,7 +11,7 @@ import { releaseTerminalInput, terminalInput } from "./console-input.js";
 // Company root certificates from the Windows store, for HTTPS on work networks.
 trustSystemCertificates();
 
-// How long the terminal waits for a clean shutdown (Cua, runtimes) before
+// How long the terminal waits for a clean shutdown (runtimes) before
 // exiting anyway, so a stuck backend cannot hang the terminal.
 const QUIT_DEADLINE_MS = 5_000;
 
@@ -98,6 +98,12 @@ export function start() {
   });
 }
 
+// Stalls and process health of the long-running modes (src/watchdog.js).
+async function startProcessWatchdog(phase) {
+  const [{ startWatchdog }, { livePowerShellHosts }] = await Promise.all([import("./watchdog.js"), import("./ps-session.js")]);
+  startWatchdog({ phase, facts: () => ({ shell_hosts: livePowerShellHosts() }) });
+}
+
 // How often a background scheduler started by "Run when Wingman is closed"
 // checks that the switch is still on.
 const SIGN_IN_CHECK_MS = 30_000;
@@ -129,6 +135,7 @@ async function runSchedulerDaemon(options = []) {
     log(`Another Wingman background scheduler (pid ${daemon.runningDaemon()?.pid}) is already running; exiting.`);
     return;
   }
+  await startProcessWatchdog("scheduler");
   const { startScheduler, schedulerStatus, sendRunNotification } = await import("./scheduler.js");
   const scheduler = startScheduler({ keepAlive: true, notify: sendRunNotification, role: "background", onEvent: ({ type, job, result }) =>
     log(type === "started" ? `started ${job.id} ${job.name}` : `finished ${job.id} ${job.name}: ${result.outcome}${result.runRecord ? ` (${result.runRecord})` : ""}`) });
@@ -156,6 +163,7 @@ function failed(error) {
 
 function runJob(argv) {
   installCrashReporting();
+  startProcessWatchdog("run-job").catch((error) => recordDiagnostic("watchdog_start_failed", { phase: "run-job", error }));
   return import("./scheduler.js").then(({ runJobCli }) => runJobCli(argv[3])).then((result) => {
     // Finished or Verified: the run went as planned.
     process.exitCode = isSuccess(result.outcome) ? 0 : 1;
@@ -173,26 +181,35 @@ function runJob(argv) {
 const printHelp = () => import("./cli-usage.js").then(({ USAGE }) => console.log(USAGE)).catch(failed);
 const printVersion = () => import("./cli-usage.js").then(({ versionText }) => console.log(versionText())).catch(failed);
 
+// A mode whose modules are loaded first. A module that cannot load rejects
+// here, outside the mode's own error handling, so the boot guard
+// (src/update/boot-guard.js, through src/main.js) can start the release
+// before this one; without one, the launcher reports it. The mode's own
+// imports of those modules are then answered from the module cache.
+const loading = (specifiers, mode) => (argv) => Promise.all(specifiers.map((specifier) => import(specifier))).then(() => mode(argv));
+const TERMINAL_MODULES = ["./tui/index.js", "./agent.js", "./repl.js", "./scheduler.js", "./features/index.js"];
+
 // What each first argument starts. They run in whichever release the
 // launcher (src/main.js) started, so in an updated install `check`, `debug`
 // and `--version` speak for the active release, not the install folder's copy.
 const MODES = {
   // node src/main.js scheduler [--detach] [--sign-in]
-  scheduler: (argv) => runSchedulerDaemon(argv.slice(3)).catch((error) => { console.error(`Wingman scheduler: ${error.message}`); process.exitCode = 1; }),
-  "run-job": runJob,
-  desktop: () => import("./desktop/launch.js").then(({ launchDesktop }) => launchDesktop()).catch(failed),
+  scheduler: (argv) => loading(argv.includes("--detach") ? [] : ["./scheduler-daemon.js", "./scheduler.js", "./features/index.js"],
+    () => runSchedulerDaemon(argv.slice(3)).catch((error) => { console.error(`Wingman scheduler: ${error.message}`); process.exitCode = 1; }))(argv),
+  "run-job": loading(["./scheduler.js"], runJob),
+  desktop: loading(["./desktop/launch.js"], () => import("./desktop/launch.js").then(({ launchDesktop }) => launchDesktop()).catch(failed)),
   // node src/main.js check [--runtime-dir <folder>] [--every-percent]
-  check: (argv) => import("./desktop/launch.js").then(({ runRuntimeCheck }) => runRuntimeCheck(argv.slice(3))).catch(failed),
+  check: loading(["./desktop/launch.js"], (argv) => import("./desktop/launch.js").then(({ runRuntimeCheck }) => runRuntimeCheck(argv.slice(3))).catch(failed)),
   // node src/main.js debug [--list|--latest|--read [file]|--run|--print]
-  debug: (argv) => import("./debug.js").then(({ runDebugCli, reportDebugFailure }) => runDebugCli(argv.slice(3)).catch(reportDebugFailure)).catch(failed),
+  debug: loading(["./debug.js"], (argv) => import("./debug.js").then(({ runDebugCli, reportDebugFailure }) => runDebugCli(argv.slice(3)).catch(reportDebugFailure)).catch(failed)),
   // node src/main.js export <folder> [--with-keys] / import <folder> [--replace]
-  export: (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("export", argv.slice(3))).catch(failed),
-  import: (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("import", argv.slice(3))).catch(failed),
+  export: loading(["./data-transfer.js"], (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("export", argv.slice(3))).catch(failed)),
+  import: loading(["./data-transfer.js"], (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("import", argv.slice(3))).catch(failed)),
   // node src/main.js uninstall [--data] [--yes] (installed copies only)
-  uninstall: (argv) => import("./update/uninstall.js").then(({ runUninstallCli }) => runUninstallCli(argv.slice(3))).catch(failed),
+  uninstall: loading(["./update/uninstall.js"], (argv) => import("./update/uninstall.js").then(({ runUninstallCli }) => runUninstallCli(argv.slice(3))).catch(failed)),
   // node src/main.js update [--channel stable|beta] [--runtime-dir <folder>] [--keep <commit>]
   // (installed copies; the desktop runs it as an administrator under Program Files)
-  update: (argv) => import("./update/update-cli.js").then(({ runUpdateCli }) => runUpdateCli(argv.slice(3))).catch(failed),
+  update: loading(["./update/update-cli.js"], (argv) => import("./update/update-cli.js").then(({ runUpdateCli }) => runUpdateCli(argv.slice(3))).catch(failed)),
   version: printVersion, "--version": printVersion, "-v": printVersion,
   help: printHelp, "--help": printHelp, "-h": printHelp,
 };
@@ -209,15 +226,19 @@ function unknownMode(mode) {
 // The mode named by argv[2] (process.argv of src/main.js, the launcher).
 // No argument opens the terminal interface. Started as Electron rather than
 // Node (the Windows shortcuts, src/desktop/electron-launcher.js), the mode
-// runs from Electron's main process.
-export function runCli(argv = process.argv) {
-  if (insideElectronMain()) return import("./desktop/electron-launcher.js").then(({ runInElectronMain }) => runInElectronMain(argv));
+// runs from Electron's main process. hooks: from the boot guard
+// (src/update/boot-guard.js); onStartFailure(error) for a desktop that fails
+// to start in Electron's main process.
+export function runCli(argv = process.argv, hooks = {}) {
+  if (insideElectronMain()) {
+    return import("./desktop/electron-launcher.js").then(({ runInElectronMain }) => runInElectronMain(argv, { onStartFailure: hooks.onStartFailure ?? null }));
+  }
   // Read once, when the desktop runtime started as Node. Programs Wingman
   // starts must not inherit it: another Electron app (an editor, a chat app)
   // would start as Node too. Code that starts Wingman again as Node sets it
   // itself (src/launcher-executable.js).
   delete process.env.ELECTRON_RUN_AS_NODE;
   const mode = argv[2];
-  if (mode === undefined) return start();
+  if (mode === undefined) return loading(TERMINAL_MODULES, start)(argv);
   return Object.hasOwn(MODES, mode) ? MODES[mode](argv) : unknownMode(mode);
 }

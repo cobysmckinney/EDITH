@@ -18,7 +18,7 @@ import { renameWithRetry } from "../store-file.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
 import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
 import { currentRelease, isExpired, isNewer, parseChannelManifest, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
-import { channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
+import { CHANNELS, channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 
 // The release tree on the Wingman website (channels/, source/, objects/, modules/,
 // electron/). EDITH_UPDATE_URL overrides it (https:// or http://).
@@ -179,23 +179,40 @@ export async function installModules(directory, node, run = spawn) {
 
 // --- Checking ---------------------------------------------------------------
 
-async function downloadSigned(url, { download, maxBytes, publicKeys, signal }) {
-  const bytes = await download(url, { maxBytes, signal });
-  const signature = await download(`${url}.sig`, { maxBytes: MAX_SIGNATURE_CHARS, signal });
-  if (!verifyRelease(bytes, signature.toString("utf8"), publicKeys)) {
-    throw new Error("The release on the update server is not signed by the Wingman release key, so it was not used. Ask whoever publishes Wingman to republish it.");
+// How long to wait before reading a manifest and its signature again when
+// they did not match: a publish replaces the two files one after the other.
+export const SIGNATURE_RETRY_MS = 3_000;
+
+const pause = (ms, signal) => new Promise((done, fail) => {
+  if (signal?.aborted) { fail(signal.reason); return; }
+  const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); done(); }, ms);
+  const stop = () => { clearTimeout(timer); fail(signal.reason); };
+  signal?.addEventListener("abort", stop, { once: true });
+});
+
+// The file at url when its signature (url.sig) verifies. A pair that does
+// not match is read once more, after retryMs, before it is refused.
+async function downloadSigned(url, { download, maxBytes, publicKeys, signal, retryMs = SIGNATURE_RETRY_MS }) {
+  for (let attempt = 1; ; attempt++) {
+    const bytes = await download(url, { maxBytes, signal });
+    const signature = await download(`${url}.sig`, { maxBytes: MAX_SIGNATURE_CHARS, signal });
+    if (verifyRelease(bytes, signature.toString("utf8"), publicKeys)) return bytes;
+    if (attempt >= 2) {
+      throw new Error("The release on the update server is not signed by the Wingman release key, so it was not used. Ask whoever publishes Wingman to republish it.");
+    }
+    await pause(retryMs, signal);
   }
-  return bytes;
 }
 
 // One channel's newest release, or null if the server has no manifest for
 // the channel. Throws when it has expired (error.expired), is malformed or is
 // not signed. Only channel manifests are read: they expire, so a server cannot
 // keep serving an old release forever.
-export async function channelManifest(channel, { baseUrl = updateBaseUrl(), download = downloadBuffer, publicKeys, signal, now = Date.now() } = {}) {
+export async function channelManifest(channel, { baseUrl = updateBaseUrl(), download = downloadBuffer, publicKeys, signal, now = Date.now(), signatureRetryMs } = {}) {
   let bytes;
   try {
-    bytes = await downloadSigned(`${baseUrl}channels/${channel}.json`, { download, maxBytes: MAX_CHANNEL_MANIFEST_BYTES, publicKeys, signal });
+    bytes = await downloadSigned(`${baseUrl}channels/${channel}.json`, { download, maxBytes: MAX_CHANNEL_MANIFEST_BYTES, publicKeys, signal,
+      ...(signatureRetryMs === undefined ? {} : { retryMs: signatureRetryMs }) });
   } catch (error) {
     if (error.notFound) return null;
     throw error;
@@ -530,13 +547,27 @@ function withoutOvertakenBeta(root, active) {
   return betaTime && stableTime > betaTime ? { ...active, beta: null } : active;
 }
 
+// previous for each channel whose release changes from `before` to `after`:
+// the release it ran until now. A channel that keeps its release keeps its
+// previous one.
+function withPrevious(before, after) {
+  const previous = { ...before.previous };
+  for (const channel of CHANNELS) {
+    const was = channelCommit(before, channel), now = channelCommit(after, channel);
+    if (was && was !== now) previous[channel] = was;
+  }
+  return { ...after, previous };
+}
+
 // Makes a staged release the channel's release. A stable release that a
-// beta user receives (it was newer than beta) also becomes stable's.
+// beta user receives (it was newer than beta) also becomes stable's. The
+// release each changed channel ran until now is kept as its previous one.
 export function activateVersion(root, channel, manifest, { resultPath = LAST_UPDATE_PATH } = {}) {
-  const active = readActive(root);
+  const before = readActive(root);
+  const active = { ...before };
   active[channel] = manifest.commit;
   if (manifest.channel === "stable") active.stable = manifest.commit;
-  const written = writeActive(root, withoutOvertakenBeta(root, active));
+  const written = writeActive(root, withPrevious(before, withoutOvertakenBeta(root, active)));
   try {
     mkdirSync(dirname(resultPath), { recursive: true });
     writeFileSync(resultPath, JSON.stringify({ ok: true, to: manifest.commit, version: manifest.version, channel, at: new Date().toISOString() }, null, 2));
@@ -548,12 +579,14 @@ export function selectChannel(root, channel) {
   return writeActive(root, withoutOvertakenBeta(root, { ...readActive(root), channel }));
 }
 
-// Removes releases no channel uses and no live process runs, and node_modules
-// sets no remaining release links to. keep: more commits to keep. Returns the
-// folders of the releases that remain. Call it while holding lockStaging.
+// Removes releases no channel uses or used last, and no live process runs,
+// and node_modules sets no remaining release links to. keep: more commits to
+// keep. Returns the folders of the releases that remain. Call it while
+// holding lockStaging.
 export function pruneVersions(root, { keep = [], isAlive } = {}) {
   const active = readActive(root);
-  const kept = new Set([active.stable, active.beta, ...runningCommits(root, isAlive ? { isAlive } : {}), ...keep].filter(Boolean));
+  const kept = new Set([active.stable, active.beta, active.previous.stable, active.previous.beta,
+    ...runningCommits(root, isAlive ? { isAlive } : {}), ...keep].filter(Boolean));
   let names = [];
   try { names = readdirSync(versionsDir(root)); } catch { return []; }
   for (const name of names) {

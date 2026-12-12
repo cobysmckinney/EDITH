@@ -18,9 +18,11 @@ import { readTunables } from "./config.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { reportIncident } from "./incidents.js";
 import { taskReceiptReport } from "./task-evidence.js";
+import { CLIPBOARD_TOOL_NAMES } from "./clipboard.js";
 import { processAlive, PROCESS_STARTED_AT, heartbeatStopped, beatStoppedTwice, touchLock } from "./process-owner.js";
 import { BROWSER_CHANNEL_ENV } from "./browser/run-channel.js";
 import { HOST_RESULT_PREFIX, startsWithMarker } from "./context.js";
+import { DATA_DIR_LABEL } from "./data-dir.js";
 
 const LOCK_PATH = join(CONFIG_DIR, "scheduler.lock");
 const MAIN_PATH = fileURLToPath(new URL("./main.js", import.meta.url));
@@ -188,7 +190,7 @@ function releaseSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER) {
 function blockedReason(lock) {
   let orphan = null;
   try { orphan = liveOrphanChild(runningJobs()); }
-  catch { return "The scheduled tasks file is unreadable, so the previous scheduler's work cannot be checked. Fix ~/.edith/schedule.json."; }
+  catch { return `The scheduled tasks file is unreadable, so the previous scheduler's work cannot be checked. Fix ${DATA_DIR_LABEL}/schedule.json.`; }
   if (orphan) return `Interrupted task ${orphan.id} still has a running process (pid ${orphan.child_pid}). Stop it; Wingman then clears the lock automatically.`;
   return `The previous scheduler (pid ${lock.pid}) exited without releasing its lock. Wingman reclaims it on its next check and marks any task it was running as interrupted, without re-running it.`;
 }
@@ -201,7 +203,7 @@ export function schedulerStatus(path = LOCK_PATH) {
   try { lock = readLock(path); }
   catch (error) {
     if (error.code === "ENOENT") return { running: false, blocked: false };
-    return { running: false, blocked: true, reason: "The scheduler lock file is unreadable. Check that no Wingman scheduler is running, then delete ~/.edith/scheduler.lock." };
+    return { running: false, blocked: true, reason: `The scheduler lock file is unreadable. Check that no Wingman scheduler is running, then delete ${DATA_DIR_LABEL}/scheduler.lock.` };
   }
   if (lockOwnerAlive(lock, path)) {
     return { running: true, blocked: false, pid: lock.pid, self: lock.pid === process.pid, since: lock.started,
@@ -593,6 +595,16 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
 // Inside the child process: run one job with a headless agent.
 // ---------------------------------------------------------------------------
 
+// A task or bot saved by 6.4 or earlier may have been allowed to control
+// desktop apps (allow_computer). Wingman no longer can; its run is told so,
+// so that a step needing a desktop app is reported plainly, not worked around.
+function desktopControlNote(job) {
+  return job.allow_computer === true
+    ? "Note: this task was set up when Wingman could control desktop apps. It no longer can (websites still work in its browser). " +
+      "If a step needs a desktop app, do not try another way: say plainly in your report that Wingman no longer controls desktop apps, and which steps that leaves undone.\n\n"
+    : "";
+}
+
 async function runPrompt(job) {
   if (isBotJob(job)) return (await import("./bots.js")).botRunPrompt(job);
   return `SCHEDULED TASK "${job.name}" (id ${job.id}), started by Wingman's scheduler at ${new Date().toLocaleString()}.\n` +
@@ -716,7 +728,8 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
   const { createHeadlessUI } = await import("./headless-ui.js");
   const started = new Date().toISOString();
   const ui = createHeadlessUI();
-  const agent = createAgent(ui, { headless: true, scheduledJob: job.id, excludeTools: job.allow_computer ? [] : ["computer", "read_clipboard", "write_clipboard"] });
+  // Nobody is at the computer during a run: it never gets the clipboard.
+  const agent = createAgent(ui, { headless: true, scheduledJob: job.id, excludeTools: CLIPBOARD_TOOL_NAMES });
   let sessionId = null;
   let evidence = 'unavailable';
   let coverage = null;
@@ -731,7 +744,7 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
   try {
     await agent.start();
     startedAgent = true;
-    await agent.submit(await runPrompt(job));
+    await agent.submit(desktopControlNote(job) + await runPrompt(job));
     const snapshot = agent.sessionSnapshot();
     const task = snapshot.taskEvidence;
     if (task) evidence = taskReceiptReport(task);

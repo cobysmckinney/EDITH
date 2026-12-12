@@ -53,7 +53,10 @@ export async function startDesktop(argv, { runtime, execPath = process.execPath,
 }
 
 // Runs src/main.js's mode in Electron's main process (see above).
-export async function runInElectronMain(argv, { app, showFailure, ...options } = {}) {
+// onStartFailure(error): the boot guard's (src/update/boot-guard.js); when a
+// desktop that fails to start has a release to fall back to, it resolves
+// true and the app starts again, in a fresh process that runs that release.
+export async function runInElectronMain(argv, { app, showFailure, onStartFailure = null, ...options } = {}) {
   const electron = app ?? (await import('electron')).app;
   try {
     if (argv[2] === 'desktop') {
@@ -63,6 +66,11 @@ export async function runInElectronMain(argv, { app, showFailure, ...options } =
     }
     electron.exit(0);
   } catch (error) {
+    if (argv[2] === 'desktop' && onStartFailure) {
+      let restart = false;
+      try { restart = await onStartFailure(error); } catch { /* show the failure instead */ }
+      if (restart) { electron.relaunch(); electron.exit(0); return; }
+    }
     try { (showFailure ?? (await import('./launch.js')).showDetachedFailure)(error); } catch { /* nothing to show it in */ }
     electron.exit(1);
   }

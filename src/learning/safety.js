@@ -4,13 +4,14 @@
 // and permissions are rejected outright, as are oversize skills and names
 // that belong to built-in skills.
 import { containsSecret } from "./redact.js";
-import { parseSkillMetadata } from "../skill-metadata.js";
+import { parseSkillMetadata, SKILL_METADATA_MARKER } from "../skill-metadata.js";
 import { SETTINGS } from "../settings-registry.js";
+import { dataFolderNamePattern } from "../data-dir.js";
 import { renderSkillBody, SKILL_FIELD_LIMITS, REQUIRED_SKILL_FIELDS, MAX_SKILL_CHARS } from "./skill-file.js";
 
 export { MAX_SKILL_CHARS };
 export const LEARNED_NAME = /^[a-z0-9][a-z0-9-]{1,63}$/;
-const METADATA_BLOCK = /```edith-skill-metadata/;
+const METADATA_BLOCK = SKILL_METADATA_MARKER;
 
 const BYPASS = [
   /\b(?:bypass|skip|disable|circumvent|ignore|avoid|turn\s+off|suppress|get\s+around|work\s+around|override)\b[^.\n]{0,40}\b(?:approvals?|confirmations?|permission\s+prompts?|safety|safeguards?|guardrails?|risk\s+(?:checks?|warnings?)|command[-\s]safety|the\s+user'?s?\s+(?:approval|consent))\b/i,
@@ -28,7 +29,8 @@ const BYPASS = [
 // Every setting of ~/.edith/config, by its key or environment variable.
 const SETTING_NAMES = [...new Set(SETTINGS.flatMap((entry) => [entry.key, entry.env]).filter(Boolean))];
 const EDITH_SETTINGS = [
-  /\.edith[\\/](?!(?:downloads|artifacts|outputs|tools)(?:[\\/]|\b)(?![^\s'"]*\.\.))/i,
+  // The data folder by any of its names (src/data-dir.js).
+  new RegExp(String.raw`(?:${dataFolderNamePattern()})[\\/](?!(?:downloads|artifacts|outputs|tools)(?:[\\/]|\b)(?![^\s'"]*\.\.))`, "i"),
   /\b(?:approvals\.json|providers\.json)\b/i,
   new RegExp(String.raw`\b(?:${SETTING_NAMES.join("|")}|LEARNING(?:_[A-Z_]+)?)\s*=`),
 ];

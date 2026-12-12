@@ -1,18 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Field, ConfirmButton, Toggle, SettingsGroup, MODE_LABEL, providerOff, offUntilLabel } from './ui.jsx';
-import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForUrl } from '../../provider-presets.js';
+import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForUrl, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
 
 const api = window.edith;
 const FIRST_PRESET = PROVIDER_PRESETS[0];
-const BLANK = { kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '' };
+const BLANK = { kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, resource: '', apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '' };
 const SHOWN_MODELS = 200;
 
 // The form's values for a saved provider, or a new one.
 function initialValues(provider) {
   if (!provider) return BLANK;
   const model = provider.models[0] ?? '';
-  return { ...BLANK, ...provider, service: (provider.kind ?? 'api') === 'api' ? presetForUrl(provider.apiUrl) : OTHER_PRESET,
+  const service = (provider.kind ?? 'api') === 'api' ? presetForUrl(provider.apiUrl) : OTHER_PRESET;
+  return { ...BLANK, ...provider, service, resource: resourceOf(findPreset(service), provider.apiUrl),
     apiKey: '', model, contextTokens: windowOf(provider, model) };
 }
 
@@ -47,20 +48,27 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
   const [check, setCheck] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // The person chose the tool mode: saving keeps it, with no check first.
+  const [modeChosen, setModeChosen] = useState(false);
   const checks = useRef(0);
   const preset = values.kind === 'api' ? findPreset(values.service) : null;
   const change = (key, value) => setValues(previous => ({ ...previous, [key]: value }));
   // Address, key or service changed: what an earlier check found no longer applies.
   const changeConnection = (key, value) => { change(key, value); setCheck(null); setModels(null); };
+  // An Azure resource's name is part of its address.
+  const changeResource = resource => {
+    setValues(previous => ({ ...previous, resource, apiUrl: presetAddress(findPreset(previous.service), resource) }));
+    setCheck(null); setModels(null);
+  };
   const chooseService = service => {
     const next = findPreset(service);
-    setValues(previous => ({ ...previous, service, apiUrl: next ? next.apiUrl : previous.service === OTHER_PRESET ? previous.apiUrl : '',
+    setValues(previous => ({ ...previous, service, apiUrl: next ? presetAddress(next, previous.resource) : previous.service === OTHER_PRESET ? previous.apiUrl : '',
       toolMode: next ? next.toolMode : DEFAULT_TOOL_MODE, model: '', contextTokens: '' }));
-    setCheck(null); setModels(null);
+    setCheck(null); setModels(null); setModeChosen(false);
   };
   const chooseKind = kind => {
     setValues(previous => ({ ...previous, kind, model: '', apiKey: '', contextTokens: '', toolMode: kind === 'api' ? (findPreset(previous.service)?.toolMode ?? DEFAULT_TOOL_MODE) : 'bridge' }));
-    setCheck(null); setModels(null);
+    setCheck(null); setModels(null); setModeChosen(false);
   };
   // A keyless local server is sent a placeholder; a saved key is kept by
   // leaving it blank, while the address is still the one it was saved for.
@@ -72,18 +80,21 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
     return fields;
   };
   // Lists the models (and, with a model, tries a native tool call). The
-  // newest check wins; an older one's answer is dropped.
+  // newest check wins; an older one's answer is dropped. Returns the result,
+  // or null when it failed or a newer check replaced it.
   const runCheck = async (model = values.model.trim()) => {
     const number = ++checks.current;
     setCheck({ running: model && values.kind === 'api' ? `Checking the connection and tool calls with ${model}…` : 'Checking the connection…' });
     try {
       const result = await api.checkProvider(connectionFields(model));
-      if (number !== checks.current) return;
-      setCheck(result);
+      if (number !== checks.current) return null;
+      setCheck({ ...result, model });
       if (result.models.length) setModels(result.models);
-      if (result.toolMode) change('toolMode', result.toolMode);
+      if (result.toolMode) { change('toolMode', result.toolMode); setModeChosen(false); }
+      return result;
     } catch (problem) {
       if (number === checks.current) setCheck({ error: problem.message });
+      return null;
     }
   };
   const pickModel = model => {
@@ -95,7 +106,13 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
     event.preventDefault();
     setError(''); setSaving(true);
     try {
-      const fields = { kind: values.kind, name: values.name || preset?.name || '', apiUrl: values.apiUrl, apiKey: keyToSend(), toolMode: values.toolMode, model: values.model.trim() };
+      // A local server being added: native mode when the check finds native
+      // tool calls get through; otherwise it keeps the text bridge.
+      let toolMode = values.toolMode;
+      if (values.kind === 'api' && needsToolCheck({ preset, provider, model: values.model, check, modeChosen })) {
+        toolMode = (await runCheck(values.model.trim()))?.toolMode ?? toolMode;
+      }
+      const fields = { kind: values.kind, name: values.name || preset?.name || '', apiUrl: values.apiUrl, apiKey: keyToSend(), toolMode, model: values.model.trim() };
       if (values.kind === 'api') fields.contextTokens = values.contextTokens.trim();
       if (provider) fields.id = provider.id;
       if (!fields.model) delete fields.model;
@@ -129,7 +146,11 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
       {!preset && <div className="wide"><Field label="API endpoint" hint="OpenAI-compatible base URL, without /chat/completions. Most end in /v1.">
         <input type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder="https://example.com/v1" required />
       </Field></div>}
-      <div className="wide"><Field label="API key" hint={preset?.keyless ? 'Not needed for this local server; leave it blank.' : 'Kept in your .edith folder, readable only by you. For a local server that needs none, enter any placeholder.'}>
+      {hasResource(preset) && <div className="wide"><Field label="Resource name" hint={values.apiUrl ? `Endpoint: ${values.apiUrl}` : `The name in your endpoint address, ${preset.apiUrl.replace('{resource}', 'name')}.`}>
+        <input value={values.resource} onChange={event => changeResource(event.target.value)} placeholder="my-resource" autoComplete="off" spellCheck={false}
+          pattern="[A-Za-z0-9][A-Za-z0-9\-]{0,62}[A-Za-z0-9]" title="2 to 64 letters, digits and hyphens, starting and ending with a letter or digit." required />
+      </Field></div>}
+      <div className="wide"><Field label="API key" hint={preset?.keyless ? 'Not needed for this local server; leave it blank.' : 'Kept in your Wingman data folder, readable only by you. For a local server that needs none, enter any placeholder.'}>
         <input type="password" value={values.apiKey} onChange={event => changeConnection('apiKey', event.target.value)} autoComplete="off"
           placeholder={provider?.keyConfigured ? 'Saved. Leave blank to keep it.' : preset?.keyless ? 'Not needed' : 'Paste the API key'} required={!provider?.keyConfigured && !preset?.keyless} />
       </Field></div>
@@ -148,7 +169,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
       </div>
       {values.kind === 'api' && <>
       <Field label="Tool mode" hint={nativeNote || 'Text bridge works through any gateway; native function calling is faster where it gets through.'}>
-        <select value={values.toolMode} onChange={event => change('toolMode', event.target.value)}>
+        <select value={values.toolMode} onChange={event => { change('toolMode', event.target.value); setModeChosen(true); }}>
           <option value="native">Native function calling</option><option value="bridge">Text bridge</option>
         </select>
       </Field>

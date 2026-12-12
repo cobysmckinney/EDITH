@@ -4,7 +4,7 @@ For people who change Wingman itself. [AGENTS.md](../AGENTS.md) is the rulebook:
 
 ## Working from a checkout
 
-Node.js 22.13 or newer. Run `npm ci` once, then:
+Node.js 24 or newer. Run `npm ci` once, then:
 
 | Command | What it does |
 | --- | --- |
@@ -14,6 +14,7 @@ Node.js 22.13 or newer. Run `npm ci` once, then:
 | `npm run debug` | Save a debug pack (`node src/main.js debug`). |
 | `npm test` | The test suite. |
 | `npm run test:desktop` | The desktop smoke test: the real Electron window with an isolated home and a local fake provider (`test/desktop-smoke.js`). `-- --setup` starts without configuration and goes through first-run setup. |
+| `npm run budget:update` | Record the request budget snapshot again (`test/fixtures/request-budget.json`) after a change that makes requests larger or smaller on purpose. |
 | `npm run build` | Rebuild the renderer (`build:desktop`) and the website's demo (`build:site`). |
 | `npm run docs:build` | Rebuild the generated parts of `docs/`. |
 | `npm run site:record` | Record the demo's runs again (Windows). |
@@ -24,7 +25,9 @@ Node.js 22.13 or newer. Run `npm ci` once, then:
 
 ## Tests
 
-`npm test` runs Node's built-in test runner over `test/*.test.js`, including offline computer-use contract, translation and validation cases. Tests use temporary fixture homes and workspaces and mocked provider, UI and process adapters, never live credentials or providers. Windows-only cases run only on Windows; passing on Linux does not establish Windows or PowerShell behavior. On Windows, Wingman's PowerShell children are PowerShell 7 when it is installed and Windows PowerShell 5.1 otherwise (`powerShellHost`, `src/windows-system.js`); the installer tests run `install.ps1` and `install-edith.ps1` under every PowerShell the computer has (`test/powershells.js`), and `test/site.test.js` checks on any platform that those scripts stay ASCII and use nothing only one of Windows PowerShell 5.1 and PowerShell 7 has. `test/remote-hosts.test.js` and `test/changes.test.js` must be run whole, not filtered.
+`npm test` runs Node's built-in test runner over `test/*.test.js`, including offline contract, translation and validation cases. Tests use temporary fixture homes and workspaces and mocked provider, UI and process adapters, never live credentials or providers. Windows-only cases run only on Windows; passing on Linux does not establish Windows or PowerShell behavior. On Windows, Wingman's PowerShell children are PowerShell 7 when it is installed and Windows PowerShell 5.1 otherwise (`powerShellHost`, `src/windows-system.js`); the installer tests run `install.ps1` and `install-edith.ps1` under every PowerShell the computer has (`test/powershells.js`), and `test/site.test.js` checks on any platform that those scripts stay ASCII and use nothing only one of Windows PowerShell 5.1 and PowerShell 7 has. `test/remote-hosts.test.js` and `test/changes.test.js` must be run whole, not filtered.
+
+`test/request-budget.test.js` builds real requests of a scripted scenario (terminal and desktop; native, bridge, and the Claude Code and Codex runtimes) and compares their sizes, per section and per tool, and how much each shares with the one before, with `test/fixtures/request-budget.json`. Any difference fails the test, so a change to prompt text, tool schemas or request layout shows up as a snapshot diff: when it is intended, run `npm run budget:update` and commit the snapshot with the change. Run the test with `REQUEST_BUDGET_DUMP=<folder>` to see the requests it measured. The snapshot's budgets and prefix targets are edited by hand.
 
 CI (`.github/workflows/ci.yml`) runs on pull requests in two jobs: on Linux, the suite and then a check that the committed builds of the renderer (`src/desktop/dist`) and of the demo (`site/public/demo`) match the source; then, once Linux passes, on Windows, the suite (whose PowerShell children are PowerShell 7, which the runner has), the files that start PowerShell again with PowerShell 7 hidden from the resolver (`ProgramW6432` pointed at an empty folder), so the Windows PowerShell 5.1 fallback is covered, and then the desktop smoke test. The suite checks that too, without Vite: each build records its inputs (`src/desktop/dist-inputs.json`, `site/demo-inputs.json`) and `test/build-inputs.test.js` fails when the source, the bundled packages or the output no longer match. The desktop build keeps fixed file names, so a rebuild edits the same files and two renderer branches do not conflict over renamed ones. Changes that only touch Markdown skip CI.
 
@@ -60,7 +63,16 @@ Move `package.json` and `package-lock.json` together: `npm version --no-git-tag-
 npm run release:ftp [-- --channel stable|beta] [-- --platform win32-x64] [-- --upload ftp://agent.ascii.computer:2121/content/]
 ```
 
-builds `release/ftp/edith/` from the last commit (see [Code signing](#code-signing) for `--sign` and `--no-sign`). `--platform win32-x64[,linux-x64,...]` chooses the prebuilt dependency sets the manifest carries (default: this computer's); another platform's is installed with `npm ci --os --cpu`, which works because every native dependency is a prebuilt package for each platform. The release server passes `win32-x64`. `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD` set) sends, over FTPS only (`curl --ssl-reqd`), only the files the published manifests do not already list, manifests last. It refuses to sign with a key the app does not trust. Publish at least every 180 days: installed copies refuse an expired manifest.
+builds `release/ftp/edith/` from the last commit (see [Code signing](#code-signing) for `--sign` and `--no-sign`). `--platform win32-x64[,linux-x64,...]` chooses the prebuilt dependency sets the manifest carries (default: this computer's); another platform's is installed with `npm ci --os --cpu`, which works because every native dependency is a prebuilt package for each platform. The release server passes `win32-x64`. `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD` set) sends, over FTPS only (`curl --ssl-reqd`), only the files the published manifests do not already list, then the manifest: it and its signature are uploaded under temporary names and renamed into place, the `.json` last (`scripts/release-upload.js`). It refuses to sign with a key the app does not trust. A release's `releasedAt` is when its manifest is signed, so any release published later is newer to installed copies (`isNewer`, `src/update/release.js`).
+
+Installed copies refuse a manifest after its expiry, 180 days after it was signed. The release server's nightly renews any manifest within 45 days of it:
+
+```
+node scripts/release-ftp.js --renew stable[,beta] [--within <days>] [--upload <url>]
+node scripts/release-ftp.js --pause|--rollback <channel> [--to <commit>] [--force] [--upload <url>]
+```
+
+`--renew` re-signs a live manifest with a new expiry and nothing else changed. `--pause` and `--rollback` sign a kept manifest of the release before the newest one again, with its own `releasedAt` or with now (see [Taking a release back](../site/README.md#taking-a-release-back)). Every manifest the script signs or reads live is kept in `WINGMAN_RELEASE_MANIFESTS` (default `release/manifests`; `scripts/release-manifests.js`). Without `--upload` these only write the manifest into `release/ftp/edith/channels/`.
 
 The release tree (`/content/`) is content-addressed and shared by both channels:
 
@@ -78,7 +90,7 @@ modules/<fp>-<os>-<arch>-<sha>.zip   prebuilt node_modules for a lockfile
 electron/<archive>           the pinned desktop runtime (not uploaded by the script)
 ```
 
-A channel manifest holds the version, commit, release notes (every commit since the channel's previous release), each file's path, size and SHA-256, the source archive and the dependencies archive (each with its size and SHA-256), and an expiry 180 days out. Installs and updates download the source archive, check it, unpack it (tar.exe on Windows, unzip elsewhere) and check the unpacked tree against the file list: exactly the listed files, each with its size and SHA-256. Promoting a beta to stable rebuilds the same archive, so it uploads one manifest.
+A channel manifest holds the version, commit, release notes (every commit since the channel's previous release), each file's path, size and SHA-256, the source archive and the dependencies archive (each with its size and SHA-256), its release date (`releasedAt`, when it was signed) and an expiry 180 days out. Installs and updates download the source archive, check it, unpack it (tar.exe on Windows, unzip elsewhere) and check the unpacked tree against the file list: exactly the listed files, each with its size and SHA-256. Every entry of the source archive carries one constant time, so the same files always give the same archive, whatever the commit or the release date: a stable built from the tree of a tested nightly ships the same archive, once both ship the same PowerShell scripts (stable signs them; beta built on the release server does not, yet).
 
 Transition: copies up to 6.1 ignore `source` and download each file from `objects/` (copying unchanged ones from releases on disk). So every release still publishes `objects/` and keeps the file list in the manifest, and the updater still reads a release without `source` file by file (a stable manifest published before the archive, for example). The website's `install.mjs` does not: it runs the release's own `src/update/install-release.js` from its source archive, so it refuses a release without `source` or without that file (see [site/README.md](../site/README.md#the-installers) for when to deploy it). Stop publishing `objects/` once installed copies have moved past 6.1; the file list stays, because it is what the unpacked archive is checked against.
 
@@ -131,7 +143,7 @@ npm run release:vendored
 
 writes `release/vendored/EDITH-<version>-vendored-<commit>.zip` from the last commit and prints its SHA-256. The zip holds the tracked source and the Electron archive once (as `vendor/electron/<archive>`); it leaves out .git and node_modules. The archive is downloaded into `release/cache/electron` and verified against `src/desktop/electron-runtime.json`; a verified cached copy is reused. Uncommitted changes to tracked files stop the build, so the zip always matches a commit.
 
-On the destination (for example after copying the zip through OneDrive), compare `Get-FileHash` with the printed SHA-256, expand the zip, then run `scripts/install-edith.cmd` from an administrator prompt, with the folder under Program Files (or `scripts/install-edith.cmd -PerUser` anywhere, without an administrator; or `npm ci` and `npm start desktop`). The first desktop launch verifies the bundled Electron archive against `src/desktop/electron-runtime.json`; no Electron download happens. Node.js 22.13+ and npm registry access are still needed there. `npm ci --omit=dev` is enough to run the shipped UI; it skips the renderer build tools.
+On the destination (for example after copying the zip through OneDrive), compare `Get-FileHash` with the printed SHA-256, expand the zip, then run `scripts/install-edith.cmd` from an administrator prompt, with the folder under Program Files (or `scripts/install-edith.cmd -PerUser` anywhere, without an administrator; or `npm ci` and `npm start desktop`). The first desktop launch verifies the bundled Electron archive against `src/desktop/electron-runtime.json`; no Electron download happens. Node.js 24+ and npm registry access are still needed there. `npm ci --omit=dev` is enough to run the shipped UI; it skips the renderer build tools.
 
 The workflow in `.github/workflows/releases.yml` (named "Release"; run it by hand or push a `vendored-v*` tag) builds the same zip as a workflow artifact. It does not publish anything: real releases are the "Publish" workflow.
 
@@ -139,7 +151,6 @@ The workflow in `.github/workflows/releases.yml` (named "Release"; run it by han
 
 Open work is tracked in GitHub issues. These were considered and dropped; reopen one only with a concrete case:
 
-- Composite Cua methods (safe form fill, a native file-picker recipe, multi-step method checkpoints): they need an atomic "fill if empty" or "exact value" primitive Cua does not provide, and Wingman never runs a composite Cua change. Tasks run one checked operation at a time.
 - Packaging the app (installers, code signing, notarization): Wingman runs from source; releases are the signed `content/` tree.
 - More than 100 receipts per task, OCR, and charts or media in documents: outside the bounded-extraction goal; limits are reported honestly.
 - Automatic takeover of a stale scheduler lock while a task it started still runs: failing closed is the right default.

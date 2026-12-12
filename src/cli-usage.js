@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { PACKAGE_ROOT } from "./constants.js";
 import { currentRelease } from "./update/release.js";
 import { installRoot, readActive } from "./update/versions.js";
+import { DATA_DIR_LABEL } from "./data-dir.js";
 
 // One line per mode. On Windows edith.cmd runs src\main.js with the desktop
 // runtime as Node (scripts/install-edith.ps1); the shortcuts take the same modes.
@@ -19,7 +20,7 @@ export const USAGE = [
   "  debug --read [file]    show what a debug pack holds (debug --help lists every option)",
   "  export <folder>        copy your data (no API keys unless --with-keys) to move it to another computer",
   "  import <folder>        bring an export into this computer's Wingman (--replace for existing data)",
-  "  uninstall [--data]     remove this installed copy; --data also deletes ~/.edith",
+  `  uninstall [--data]     remove this installed copy; --data also deletes ${DATA_DIR_LABEL}`,
   "  update [--channel X]   bring this installed copy up to date now (stable or beta)",
   "  --version              the version, commit, channel and kind of copy",
   "  --help                 this text",

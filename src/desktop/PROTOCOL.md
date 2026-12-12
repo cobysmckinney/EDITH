@@ -46,7 +46,6 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. Asked again while that chat is still opening, it resolves (or rejects) with the first call. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
 | `submit(chatId, text, attachmentIds = [])` | `undefined` | Starts a turn or slash command in that chat; resolves once accepted (not when finished; watch events). Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working: `N chats are already working, the most allowed at once...`. |
 | `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
-| `setForeground(allowed)` (on `edith.chats`) | boolean | Foreground Cua control for the whole app (boolean only, validated in the preload and main). Every chat's `meta.foreground` follows. Allowed while chats work. |
 | `setReasoning(chatId, visible)` | `visible` | "Show reasoning in replies": a boolean (validated in the preload and main). The main process owns the flag, which `/thinking` also toggles; the chat's `reasoning-visible` event reports it. |
 | `setMode(chatId, mode)` | `mode` | The chat's approval mode: `'ask'`, `'auto'` or `'plan'` (validated in the preload and main). Allowed while the chat works. The current mode is `meta.approvalMode`. |
 | `pickDirectory(chatId)` | path or `null` | Shows a folder dialog in the main process and makes the chosen folder the chat's working folder: its relative paths, `run_shell`, approvals' workspace, the model's `Workspace` and AGENTS.md guidance use it (`src/workspace.js`). The renderer never supplies a path. Resolves the folder now in use; a cancelled dialog changes nothing. Rejects while the chat works or awaits an answer. The folder is `meta.directory`, is saved with the open-chat list and the conversation, and survives `/new`. Changing it ends the chat's shell (and Administrator) session. |
@@ -136,7 +135,7 @@ with a line saying the notebook changed, with its version.
 `schedule()` jobs (`JobView`) also carry `recentRuns` (as a bot's, without
 `notebookVersion`) and `newResults`: runs not looked at yet.
 `scheduleAction(id, action, payload)` takes `edit` (payload `{ name,
-schedule, prompt, allowComputer }`, checked as on creation; a health check
+schedule, prompt }`, checked as on creation; a health check
 takes `{ name, schedule }`; the id, run count and runs stay, and an
 unchanged schedule keeps the next run), `seen` (the row was expanded: its
 runs are no longer new) and `make-bot` (the task becomes a bot with the same
@@ -169,8 +168,17 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `openFolder(name)`, `overview()`, `memories()`,
 `saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
 `scheduleAction(id, action, payload)`, `autostart.status()`, `autostart.set(enabled)`, `skills()`, `permissions()`, `addPermission(rule)`,
-`removePermission(index, id)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `learning.*` (see Learning loop) and
-the script library methods below. `debugPack` takes a pack's `name` from
+`removePermission(index, id)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `reportRendererError(report)`, `learning.*` (see Learning loop) and
+the script library methods below. `reportRendererError` takes `{ kind, area,
+name, frames, components }`: `kind` `component` (an error boundary caught
+it), `script` (a window error) or `rejection` (an unhandled rejection),
+`area` the part of the window, `name` the error's type, and `frames` and
+`components` up to 25 function and component names with their bundle
+positions (`Name (index.js:12:345)`), never a message, props or page text.
+Main checks each frame again, saves a `renderer_error` incident (at most ten
+reports a minute) and resolves `true`, or `false` when over that limit.
+Every method's rejection carries main's own sentence: the preload removes
+Electron's "Error invoking remote method ..." prefix. `debugPack` takes a pack's `name` from
 `diagnostics().packs` (never a path) and `view` `contents` (the plain-text
 summary `node src/main.js debug --read` prints) or `file` (the pack file's
 text, for Copy); both are plain text, never HTML. `customTools()` returns
@@ -182,7 +190,9 @@ load); `openFolder('tools')` opens that folder. The renderer never writes it.
 categories: [{ label, files }], notMoved }`, or `null` when cancelled.
 `dataImportPreview()` shows a folder dialog and returns `{ folder, createdAt,
 edith, keysIncluded, categories: [{ label, conflict }], command, terminal,
-notMoved }`: import itself refuses while Wingman runs, so the page shows
+notMoved, dataFolder }` (`edith`: the release that wrote the export;
+`dataFolder`: Wingman's data folder as people read it, such as `~/.edith`,
+also in `diagnostics()`): import itself refuses while Wingman runs, so the page shows
 `command` to run in `terminal` ("PowerShell" on Windows, where the command
 runs the desktop runtime as Node; "a terminal" elsewhere) after closing Wingman. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
 own provider and model, and only that chat must be idle; without one it changes
@@ -263,7 +273,7 @@ and cannot call any of this.
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `state()` | `BrowserView` | Same payload as the `browser-state` event. |
-| `open(address = '')` | tab id | A new tab, shown. Empty: a blank tab. `address` is a web address or text to search for (at most 4,096 characters). At most 12 tabs. |
+| `open(address = '')` | tab id | A new tab, shown. Empty: a blank tab. `address` is a web address or text to search for (at most 4,096 characters). It belongs to the chat in view. The user's tabs have no per-chat limit (Wingman's 8 per chat do not count them). |
 | `navigate(tabId, address)` | the URL opened | Only `http`, `https` and `about:blank` are ever loaded; anything else becomes a search. |
 | `back(tabId)` / `forward(tabId)` / `reload(tabId)` / `stop(tabId)` / `close(tabId)` / `activate(tabId)` | `true` | `activate` makes the tab the shown one. `reload` of a tab whose page did not load (`failed`) tries that address again. |
 | `reopen()` | tab id or `null` | Opens the tab closed last again (the last 10 closed are remembered while Wingman runs). `null` when none is left. |
@@ -300,8 +310,17 @@ Bookmark = { id, url, title, note,   // note: one line on why it was saved, or '
              by }                    // who saved it: 'user' (the panel) or 'agent' (the browser tool)
 ```
 
-Tabs a scheduled or bot run opened (`src/browser/run-channel.js`) are listed
-here like any other, opened without raising the panel and closed when the run
+The view and every method cover only the tabs of the chat in view: main
+decides which chat that is from the chat list (`chats:activate`, a chat
+settled or closed), and sends `browser-state` again when it changes. No
+browser call carries a chat; a tab id of another chat is refused (`That tab
+is not open in this chat.`). Each chat has its own `activeTabId`, and
+`reopen()` reopens only the chat in view's closed tabs. A tab of an idle chat
+out of view may be unloaded (#810); it loads again when its chat is viewed.
+A chat's tabs close when it is settled or closed.
+
+Tabs a scheduled or bot run opened (`src/browser/run-channel.js`) are never
+listed here: they open without raising the panel and close when the run
 ends. The chats' browser tool does not see them, and the run sees only them.
 
 Tab ids match `/^t[1-9][0-9]{0,5}$/`, download ids `/^d[1-9][0-9]{0,8}$/`,
@@ -454,7 +473,8 @@ changes.
 UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'installing' | 'error', available, needsAdmin, blocker, progress, error, checkedAt,
                channel, channels, current: { version, commit, releasedAt, checkout },
                latest: { version, commit, releasedAt, channel, notes } | null,
-               ready: { version, commit, releasedAt } | null, server, last }
+               ready: { version, commit, releasedAt } | null,
+               fallback: { from: { version, commit }, notice } | null, server, last }
 ```
 
 | Method | Notes |
@@ -464,6 +484,8 @@ UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'installing' | 'erro
 | `setChannel(channel)` | `'stable'` or `'beta'`; anything else is rejected in the preload. Rejects while a check or download runs, or with `blocker`. A channel whose release is already on disk is `ready` at once. |
 | `install()` | Only while `available` and `needsAdmin` are set; rejects otherwise. Runs the install folder's `src/main.js update` as an administrator (Windows asks first; `phase: 'installing'`) and resolves when it ends: then `ready`, or `error` (also when nobody approved). |
 | `restart()` | Rejects unless `ready` is set. Otherwise closes this window as a user would (see Closing the window) and starts the new release. |
+| `retry()` | Rejects unless `fallback` is set. Otherwise forgets that the active release did not start, closes this window as `restart()` does and starts that release again. |
+| `dismissFallback()` | Closes the fallback notice (`fallback.notice` becomes false); Settings, Updates still offers `retry()`. |
 
 `blocker` is a sentence when this copy cannot update itself (a git checkout,
 for example): show it instead of the controls. `needsAdmin` is
@@ -473,6 +495,11 @@ downloads by itself, so offer `install()`; `setChannel` there also runs as an
 administrator. `ready` is the release the
 launcher will start next when it differs from the one running. `error` is a
 sentence for the user; `last` is the result of the previous update attempt.
+`fallback` is set while this release runs because the active one (`from`)
+did not start (src/update/boot-guard.js); `ready` is then never that
+release. `notice` is true in the first window that learns of it: show
+"Wingman <from> did not start, so you are on <current>" once, with Try again
+(`retry()`).
 
 ### Feature tour (`window.edith.tour`)
 
@@ -619,10 +646,10 @@ batched per chat). Events without `chatId` are global.
 | type | payload |
 | --- | --- |
 | `initialize` | `{ commands: [{ command, description, usage, desktop? }] }` the slash commands, everyday ones first, each subcommand after its command. `desktop: false` marks one the app has a control for (or `/exit`): leave it out of the command menu, but still treat it as a command (while a task runs it is refused, not sent as a follow-up). |
-| `meta` | `{ meta: { guidanceEnabled, toolMode, approvalMode, skillCount? }, model }`. `approvalMode`: `ask`, `auto` or `plan`. `foreground`: whether the computer tool may take focus (process-wide). `directory`: the folder the chat works in (a full path), or `null` for the default workspace; show it as plain text. |
+| `meta` | `{ meta: { guidanceEnabled, toolMode, approvalMode, skillCount? }, model }`. `approvalMode`: `ask`, `auto` or `plan`. `directory`: the folder the chat works in (a full path), or `null` for the default workspace; show it as plain text. |
 | `state` | `{ phase, busy }` live status line |
 | `run-start` / `finished` | `finished: { outcome }` e.g. `Finished`, `Stopped`, `Needs attention`, `Verified`, `Partial`, `Paused` (out of quota; the task continues by itself after the reset, see the following SYSTEM message) |
-| `message` | `{ entry: { id, role, text } }` (`YOU`, `EDITH`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, `RUN REPORT`, ...); render as text/safe Markdown, never raw HTML. After a `reset` from `/resume`, the saved conversation arrives as `HISTORY` (the user's messages) and `Wingman` (replies, without their host requests) entries outside any run, with host results and notes as `TOOL HISTORY` (diagnostics), then one `SESSION` entry: `Conversation resumed. Nothing from it was run again.`, followed by a line each only when the saved model, workspace or tool mode differs. Show `SESSION` as a quiet divider. |
+| `message` | `{ entry: { id, role, text } }` (`YOU`, `EDITH`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, `RUN REPORT`, ...); `EDITH` is Wingman's reply, and `WINGMAN`, which a later release sends instead, means the same (src/ui-roles.js). Render as text/safe Markdown, never raw HTML. After a `reset` from `/resume`, the saved conversation arrives as `HISTORY` (the user's messages) and `EDITH` (replies, without their host requests) entries outside any run, with host results and notes as `TOOL HISTORY` (diagnostics), then one `SESSION` entry: `Conversation resumed. Nothing from it was run again.`, followed by a line each only when the saved model, workspace or tool mode differs. Show `SESSION` as a quiet divider. |
 | `follow-up` | `{ status, text }` a follow-up sent while the task runs (`updateTask`). `queued`: show `text` as waiting; a newer `queued` replaces it. `applied`: Wingman read it; remove the waiting copy (the same text follows as a `YOU` message). `cancelled`: the task stopped first; remove it and put `text` back in the message box if that is empty. A `finished` with one still waiting does the same, except for outcome `Paused` (the task continues by itself and still reads it). Replayed with the chat; a replayed `cancelled` must not refill the message box. |
 | `side` | `{ id, phase, question?, text? }` the answer to a side question (`sideQuestion`). `start` (`question`) opens the answer panel, `delta` (`text`, batched like `append`) adds to it, `done` ends it, `error` (`text`) ends it with a message. `id` is unique within the chat; ignore events whose `id` is not the question shown. Render as safe Markdown in a panel over the message box, never in the conversation. Not replayed (see Replay). |
 | `append` | `{ id, text }` streamed text for a message entry |
@@ -663,10 +690,8 @@ apply buffered events with `seq > snapshot.seq` (the renderer's chat store does 
 - Working chats: `MAX_WORKING_CHATS` in `~/.edith/config` (default 4, 1-16;
   Settings, General). Submitting past it is refused with a message that says
   so and names Settings, General.
-- Computer and clipboard tool calls from different chats run one at a time
-  (`src/agent/computer-lease.js`); Cua authorization prompts appear in the chat
-  whose call is running.
-- `/new` or `/resume` resets the Cua session only when no other chat is working.
+- The clipboard tools use Electron's clipboard in this process
+  (`src/clipboard.js`); each call reads or writes at once.
 - `/exit` in any chat closes the window as its close button does (see Closing
   the window): the chat is not ended before that is decided, so it goes on
   working when the question is answered Cancel. `forceQuit()` stops every chat
@@ -698,8 +723,8 @@ below (no background record is written). `updates.restart()`, Ctrl+C or the
 launcher's quit, and `forceQuit()` never ask: a restart keeps tasks working,
 the others stop them. Otherwise closing the window does not stop work.
 
-- No chat has a task running: every chat quits (bounded, 15 s), Cua shuts
-  down and the process exits. A chat that only shows a prompt outside a task
+- No chat has a task running: every chat quits (bounded, 15 s) and the
+  process exits. A chat that only shows a prompt outside a task
   (a `/settings` or `/model` picker, the AGENTS.md editor, first-run setup)
   has no task: its prompt is dismissed and it reopens as an ordinary chat.
 - A chat has a task running: the process keeps running without a window

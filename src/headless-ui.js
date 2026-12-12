@@ -1,6 +1,7 @@
 // The agent's UI contract with nobody watching, for scheduled runs. It keeps
 // the transcript, answers nothing interactively, and denies anything that
 // would need a person: approvals, setup questions, pickers.
+import { isReplyRole } from "./ui-roles.js";
 
 export function createHeadlessUI({ onActivity = () => {} } = {}) {
   const transcript = [];
@@ -17,7 +18,7 @@ export function createHeadlessUI({ onActivity = () => {} } = {}) {
     get prompting() { return false; },
     // The last reply from Wingman in the most recent run.
     get finalReply() {
-      const last = [...transcript].reverse().find((entry) => entry.role === "EDITH" && entry.text.trim());
+      const last = [...transcript].reverse().find((entry) => isReplyRole(entry.role) && entry.text.trim());
       return last?.text.trim() ?? "";
     },
     get errors() { return transcript.filter((entry) => /ERROR/.test(entry.role)).map((entry) => entry.text); },

@@ -5,7 +5,6 @@ import { existsSync } from "node:fs";
 import { allTopics, findTopic, MAX_HELP_QUERY_CHARS } from "../help-topics.js";
 import { DOCS_DIR, SKILLS_DIR, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
 import { findProfile, profileLine } from "../subagents/profiles.js";
-import { cuaForegroundAllowed, setCuaForegroundAllowed } from "../computer/cua.js";
 import { readTunables } from "../config.js";
 import { readBuiltInSkills } from "../extensions.js";
 import { createTaskEvidence, openActions, uncheckedActions, describeAction } from "../task-evidence.js";
@@ -15,6 +14,7 @@ import { LEARNED_NAME } from "../learning/safety.js";
 import { createCustomToolFile } from "../custom-tool-template.js";
 import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
 import { runFeatureAction } from "../features/index.js";
+import { DATA_DIR_LABEL } from "../data-dir.js";
 
 const MAX_TASK_TEXT_CHARS = 50000;
 // A task id as Wingman makes them (randomUUID).
@@ -113,17 +113,6 @@ export function installCommands(ctx) {
     const notes = { ask: "Every change waits for your approval.", auto: "Changes run without asking; risky commands and Administrator actions still ask.",
       plan: "Read-only: Wingman investigates and presents a plan. Approving it switches to auto and runs it." };
     return display("Mode", `Approval mode: ${ctx.currentMode()}. ${notes[ctx.currentMode()]}`);
-  }
-
-  // Foreground Cua control (process-wide; src/computer/cua.js). A user
-  // command only: nothing the model sends reaches it. Allowed while working.
-  function foregroundCommand(argument) {
-    const value = argument.trim().toLowerCase();
-    if (value === "on" || value === "off") setCuaForegroundAllowed(value === "on");
-    else if (value) return display("Foreground", "Usage: /foreground [on|off]");
-    return display("Foreground", cuaForegroundAllowed()
-      ? "Foreground control is on: Wingman may bring apps to the front, launch apps and use foreground input. /foreground off stops it."
-      : "Foreground control is off: Wingman works in the background and asks you to open or focus apps. /foreground on allows it.");
   }
 
   // The subagents delegate_task can use, as of the last extension reload.
@@ -254,7 +243,7 @@ export function installCommands(ctx) {
     try {
       const result = undoSkillChange(name);
       return display("Skills", result.action === "removed"
-        ? `Removed the learned skill ${name}. Its text is kept in ~/.edith/skills/.history/${name}.`
+        ? `Removed the learned skill ${name}. Its text is kept in ${DATA_DIR_LABEL}/skills/.history/${name}.`
         : `Restored ${name} to version ${result.version}.`);
     } catch (err) { return display("Skills", err.message); }
   }
@@ -269,7 +258,7 @@ export function installCommands(ctx) {
     // Files in ~/.edith/skills that did not load, with the reason.
     const skipped = ctx.skillWarnings ? `\n\nSkipped files:\n${ctx.skillWarnings}` : "";
     if (!ctx.userSkills.length) {
-      return display("Skills", `No skills available.\n\nAdd .md or .txt files to ~/.edith/skills/ to define domain skills and workflows.${skipped}`);
+      return display("Skills", `No skills available.\n\nAdd .md or .txt files to ${DATA_DIR_LABEL}/skills/ to define domain skills and workflows.${skipped}`);
     }
     if (argument && arg !== "list") {
       const name = arg.replace(/^show\s+/, "");
@@ -352,7 +341,7 @@ export function installCommands(ctx) {
         "  /learn the SOPs in C:\\Company\\SOPs\n" +
         "  /learn https://docs.example.com/returns-policy\n" +
         "  /learn how I just filed that expense report\n" +
-        "Wingman reads the source and saves one skill per procedure in ~/.edith/skills.");
+        `Wingman reads the source and saves one skill per procedure in ${DATA_DIR_LABEL}/skills.`);
     }
     if (source.length > MAX_TASK_TEXT_CHARS) return display("Learn", "The /learn request exceeds the 50000-character limit; nothing was sent.");
     if (ctx.refuseWhenBusy(raw, true)) return;
@@ -388,7 +377,6 @@ export function installCommands(ctx) {
     "/author-skill": startAuthorSkill,
     "/learn": startLearn,
     "/mode": modeCommand,
-    "/foreground": foregroundCommand,
     "/subagents": subagentsCommand,
     "/agents": agentsCommandReportingErrors,
     "/tools": toolsCommand,

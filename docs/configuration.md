@@ -16,7 +16,6 @@ These are read from the environment only:
 | `EDITH_CODEX_PATH`, `EDITH_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when Wingman cannot find it. A path, not a shell command. |
 | `EDITH_NODE` | macOS, Linux and Git Bash: the node executable the shortcut scripts use, when node is not on PATH. (Windows runs on the desktop runtime's own Node.js; the desktop sets this for itself.) |
 | `EDITH_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
-| `EDITH_CUA_FOREGROUND` | `1` turns foreground control of the computer tool on at startup. |
 | `EDITH_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
 | `EDITH_UPDATE_URL` | Another update server (https:// or http://). |
 | `EDITH_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
@@ -46,6 +45,7 @@ These are read from the environment only:
 | CONFIRM_TOOLS_SKIP | none | comma-separated tool names |
 | AGENTS_ENABLED | 1 | 1 or 0 |
 | ADMIN_IDLE_MINUTES | 15 | a whole number of at least 1 (above 1440 counts as 1440) |
+| SHELL_IDLE_MINUTES | 20 | a whole number of at least 0 (above 1440 counts as 1440) |
 | MAX_TOOL_ROUNDS | 200 | a whole number of at least 1 (above 2000 counts as 2000) |
 | REQUEST_DEADLINE_MS | 1800000 | a whole number from 60000 to 86400000 |
 | RECOVERY_ENABLED | 1 | 1 or 0 |
@@ -152,7 +152,7 @@ Sent only when set, and forwarded to Codex and Claude Code where they support it
 
 ### CONFIRM_TOOLS
 
-What a chat without a chosen approval mode does: 0 runs changes without asking (auto), 1 asks before each operation that may change something (ask), including shell, computer, make_directory and custom tools not declared read-only. Only y approves. See [Approvals and modes](approvals.md).
+What a chat without a chosen approval mode does: 0 runs changes without asking (auto), 1 asks before each operation that may change something (ask), including shell, make_directory and custom tools not declared read-only. Only y approves. See [Approvals and modes](approvals.md).
 
 *Default: 0 · Values: 1 or 0 · Changed in: Settings, General*
 
@@ -173,6 +173,12 @@ Tools that never ask under CONFIRM_TOOLS=1, for example edit_file,make_directory
 Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before Wingman closes it.
 
 *Default: 15 · Values: a whole number of at least 1 (above 1440 counts as 1440)*
+
+### SHELL_IDLE_MINUTES
+
+Windows: minutes a chat's persistent PowerShell session (run_shell) may sit unused before Wingman ends it to free memory; 0 keeps it until the chat closes. The next command starts a new session and its result says the earlier state is gone.
+
+*Default: 20 · Values: a whole number of at least 0 (above 1440 counts as 1440)*
 
 ## Requests and context
 

@@ -1,9 +1,11 @@
 import { join, dirname, resolve as _resolve } from "node:path";
-import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { powerShellHost } from "./windows-system.js";
+import { DATA_DIR } from "./data-dir.js";
 
-export const CONFIG_DIR = join(homedir(), ".edith");
+// Wingman's data folder, as src/data-dir.js resolves it. Every message that
+// names the folder or a file in it writes it as DATA_DIR_LABEL from there.
+export const CONFIG_DIR = DATA_DIR;
 export const CONFIG_PATH = join(CONFIG_DIR, "config");
 export const SESSION_DIR = join(CONFIG_DIR, "sessions");
 export const AGENTS_FILENAME = "AGENTS.md";
@@ -46,6 +48,9 @@ export const DOCS_DIR = join(PACKAGE_ROOT, "docs");
 
 export const MAX_GUIDANCE_CHARS = 64_000;
 export const MAX_SKILLS_CHARS = 40_000;
+// Full workflow text sent in one request's turn context (#785): one workflow
+// at a time, so keyword-selected workflows cannot add 10k+ to every round.
+export const MAX_WORKFLOW_CHARS = 6_000;
 export const CHAT_TIMEOUT_MS = 300_000;
 export const DEFAULT_SHELL_TIMEOUT_MS = 60_000;
 export const MAX_SHELL_TIMEOUT_MS = 300_000;

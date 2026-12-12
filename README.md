@@ -1,12 +1,12 @@
 # Wingman
 
-Wingman is a general-purpose personal and workflow agent that works on your own computer. Ask it in plain words and it does the work: browser tasks in its own built-in browser, research, inbox and admin work in Microsoft 365, files and documents, shell commands, and the apps on your desktop. It learns reusable skills from your work and your documents, runs tasks and bots on a schedule, and picks up where it left off across sessions.
+Wingman is a general-purpose personal and workflow agent that works on your own computer. Ask it in plain words and it does the work: browser tasks in its own built-in browser, research, inbox and admin work in Microsoft 365, files and documents, and shell commands. It learns reusable skills from your work and your documents, runs tasks and bots on a schedule, and picks up where it left off across sessions.
 
 Wingman works with any OpenAI-compatible model API, or with your Codex or Claude Code sign-in. It runs from source; the desktop app is an Electron window. On Windows it runs on the Node.js inside that signed Electron runtime; on macOS and Linux on Node.js. Wingman was called EDITH before: an existing install updates in place and keeps its data in `~/.edith`.
 
 ## Install
 
-Windows needs nothing else: the installer downloads Wingman's signed desktop runtime, which contains Node.js. Wingman uses PowerShell 7 when it is installed and Windows PowerShell 5.1 otherwise; where policy blocks 5.1, install PowerShell 7 first (`winget install Microsoft.PowerShell`; see [Installing](docs/installing.md#powershell-7)). macOS and Linux need Node.js 22.13 or newer (https://nodejs.org). The installers never install Node.js for you.
+Windows needs nothing else: the installer downloads Wingman's signed desktop runtime, which contains Node.js. Wingman uses PowerShell 7 when it is installed and Windows PowerShell 5.1 otherwise; where policy blocks 5.1, install PowerShell 7 first (`winget install Microsoft.PowerShell`; see [Installing](docs/installing.md#powershell-7)). macOS and Linux need Node.js 24 or newer (https://nodejs.org). The installers never install Node.js for you.
 
 Windows (PowerShell; Wingman goes in Program Files, so Windows asks for an administrator once):
 

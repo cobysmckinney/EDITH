@@ -38,18 +38,16 @@ const definitions = [
       name: { type: "string", description: "Short name, e.g. \"Inbox triage\"." },
       mission: { type: "string", description: "The complete, self-contained task: what to do, where, what to skip, and what to report. Nobody watches a run." },
       schedule: { type: "string", description: SCHEDULE_HELP },
-      allow_computer: { type: "boolean", description: "Allow graphical computer and clipboard use during runs (signed-in apps and sites). Default false." },
     }, ["name", "mission"]),
   definition("bot_list", "List the user's bots: id, name, schedule, status, runs and notebook size."),
   definition("bot_get", "Read one bot in full: its mission, notebook and recent runs with their reports.", ID, ["id"]),
   definition("bot_update",
-    "Change a bot's name, mission, schedule, computer access, or pause/resume it. Use bot_notebook for what it has learned.",
+    "Change a bot's name, mission or schedule, or pause/resume it. Use bot_notebook for what it has learned.",
     {
       ...ID,
       name: { type: "string" },
       mission: { type: "string", description: "Replaces the whole mission." },
       schedule: { type: "string", description: SCHEDULE_HELP },
-      allow_computer: { type: "boolean" },
       enabled: { type: "boolean", description: "false pauses the bot; true resumes it." },
     }, ["id"]),
   definition("bot_run", "Run a bot now, unattended, in the background. Its report arrives as a notification and in the chat with that bot.", ID, ["id"]),
@@ -86,7 +84,7 @@ const UNATTENDED_REFUSED = [...MANAGING_TOOLS, "schedule_task", "update_schedule
 function botSummary(bot) {
   const notebook = readNotebook(bot.id);
   return {
-    id: bot.id, name: bot.name, schedule: bot.schedule ?? "manual", enabled: bot.enabled, allow_computer: Boolean(bot.allow_computer),
+    id: bot.id, name: bot.name, schedule: bot.schedule ?? "manual", enabled: bot.enabled,
     next_run_at: bot.next_run_at, last_run_at: bot.last_run_at, last_status: bot.last_status, runs: bot.runs ?? 0,
     notebook_chars: notebook.length,
   };
@@ -107,7 +105,7 @@ function requireBot(id) {
 
 const handlers = {
   bot_create: guarded((args) => {
-    const bot = createBot({ name: args.name, mission: args.mission, schedule: args.schedule, allowComputer: args.allow_computer === true });
+    const bot = createBot({ name: args.name, mission: args.mission, schedule: args.schedule });
     return { action: "bot_created", ...botSummary(bot),
       note: "Runs while Wingman is open, or while it is closed when Settings has \"Run when Wingman is closed\" on. Offer to teach it now in this chat, or run it with bot_run." };
   }),
@@ -122,8 +120,7 @@ const handlers = {
   }),
   bot_update: guarded((args) => {
     requireBot(args.id);
-    const bot = updateBot(args.id, { name: args.name, mission: args.mission, schedule: args.schedule,
-      allowComputer: args.allow_computer, enabled: args.enabled });
+    const bot = updateBot(args.id, { name: args.name, mission: args.mission, schedule: args.schedule, enabled: args.enabled });
     return { action: "bot_updated", ...botSummary(bot) };
   }),
   bot_run: guarded((args) => {

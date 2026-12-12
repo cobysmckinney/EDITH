@@ -1,0 +1,1 @@
+Adding a provider now offers Azure OpenAI, Azure OpenAI (Government) and Anthropic: for Azure, enter the resource's name and Wingman builds the address. Ollama and LM Studio now start with native tool calls when a check finds they work.

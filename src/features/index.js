@@ -46,7 +46,7 @@
 //                notebook), so they never leave a task with an unverified action.
 //   readOnly:   names of its tools that never change anything (may run in parallel)
 //   handlers:    { toolName: (args, context) => result } where context has
-//                { signal, state, featureStates, agentId, ui, headless, prompt, holdDeadline, subagent };
+//                { signal, state, featureStates, agentId, ui, headless, prompt, holdDeadline, subagent, chatId };
 //                state is this chat's feature state, featureStates every
 //                feature's state, ui the chat's UI (for secure prompts),
 //                headless() is true in scheduled runs, subagent is true when
@@ -57,7 +57,10 @@
 //                prompt queue with the request's deadline held (never call a
 //                ui prompt method directly); holdDeadline() holds the
 //                deadline while a call waits on the user outside a ui
-//                prompt (a browser hand-off) and returns its release
+//                prompt (a browser hand-off) and returns its release;
+//                chatId is the desktop chat the call is for (assigned by
+//                the host; null outside the desktop), for state kept per
+//                chat such as the browser's tabs
 //   preflight:   { toolName: async (args, { signal }) => null | { findings, details? }
 //                  | { blocked: true, message, errors } }, optional. Runs before
 //                the approval decision, like the run_shell parse preflight:
@@ -153,8 +156,8 @@
 //   webRoute:    { tool, label, group }, optional. Declares the feature's tool
 //                as where websites that need a sign-in or interaction go in
 //                this process (Wingman's browser in the desktop app). The
-//                always-sent prompt, web_fetch and the built-in skills then
-//                name it instead of the computer tool (src/web-routing.js).
+//                always-sent prompt and web_fetch then name it; without
+//                one they say such pages cannot be read (src/web-routing.js).
 // Handler and hook contexts carry taskId: the active task's id, or null.
 //   resultImage: { toolName: (args, result) => path | null }, optional. A PNG or
 //                JPEG file the call produced for the model to look at (a page

@@ -46,19 +46,13 @@ Results include stdout, stderr and the process exit code, which is the shell's r
 
 Windows only. `status` reports whether the chat's persistent PowerShell session is running, its location, PowerShell version, loaded modules, open PSSessions and age. `reset` ends it; the next `run_shell` call starts a clean session in the workspace.
 
-## Computer
+## Clipboard
 
-### computer(operation, arguments)
-
-Uses the pinned Cua SDK for graphical and browser actions on the desktop. Call `status`, then `list_windows`, then `get_window_state` with an exact window handle. The read-only `capability_profile`, `find_window_control`, `prepare_window_fill` and `read_window_table` need complete exact window observations; table paging needs a stable snapshot ID. Fill preparation never authorizes a write or guarantees the field stays empty. Act with `click`, `type_text`, `set_value`, `press_key` or `scroll`, then inspect the same target. Successful input means it was delivered, not that it took effect. Wingman's own window is never listed and cannot be operated, from any Wingman process: the desktop app records which processes own its window (`~/.edith/own-windows`), and scheduled runs, bots and the terminal leave those windows out too.
-
-Browser actions need exact Cua target and tab IDs, and browser binding may refuse for consent or lack of support: `browser_prepare`, `get_browser_state` (with a window handle it also lists that window's tabs), `browser_navigate`, `browser_click`, `browser_type`, `browser_scroll` (at a ref or viewport point, by CSS-pixel deltas), `browser_upload` (absolute paths of existing regular files, set on an `<input type=file>` ref without the file picker; checked before dispatch) and the read-only `browser_wait_for` (exactly one of `text`, `url_contains` or `settled: true`, at most 10 s plus one in-flight check; a timeout means "not observed", not absent). The pinned binding has no exact key-press, select-option, back/forward/reload, tab open/close or download operation, so Wingman offers none. For web work in the desktop app, Wingman's own [browser](#browser) is used instead.
-
-PNG and JPEG images up to 5 MB are sent for one model request, within the context budget. Background input is the default. Foreground delivery, `bring_to_front` and `launch_app` take focus, so they need foreground control, which only you can turn on, at any time and without a restart: the Foreground switch under the desktop message box, or `/foreground on` (`EDITH_CUA_FOREGROUND=1` turns it on at startup). It applies to every chat; `/foreground off` turns it back off. Unsupported background input is not retried in the foreground, and there is no automatic foreground fallback or atomic fill-if-empty. Browser profile attachment may ask for a separate trusted host authorization. Personal skills using the retired `action=observe`/`uia_action` syntax must be updated to the `operation`/`arguments` form. Saved sessions stay readable; old actions are never replayed.
+Wingman does not control desktop apps: it does not click, type or take screenshots in other programs. Websites go to its own [browser](#browser).
 
 ### read_clipboard, write_clipboard(text)
 
-Read or replace text on the clipboard through Cua. `write_clipboard` is limited to 4,000 characters; use `edit_file` for larger content.
+Read or replace text on the clipboard, in the desktop app only (Electron's clipboard). A read returns at most 25,000 characters and says how long the text was; `write_clipboard` is limited to 4,000 characters; use `edit_file` for larger content. The terminal and scheduled runs do not have these tools.
 
 ## Browser
 
@@ -75,6 +69,8 @@ An action returns once the page has stopped changing: no change to its elements 
 `show` brings a tab to your Browser panel, which Wingman uses to hand you a sign-in, a CAPTCHA or a verification code: `reason` (at most 200 characters) is shown in a banner over the tab, and `wait: true` holds the call until you press "Done, continue" or "I can't do this" (`handed_back` true or false, with where the page is now and `navigated`), or for 10 minutes (`timed_out`). Meanwhile Wingman does nothing in that tab. An unattended run cannot hand a tab to anyone: `show` is refused there with `not_executed`, and the run reports which site needs you instead.
 
 Every result says where the page is now; when an action closes its own tab (a sign-in window closes itself when it is done) the result says so, with the tabs still open. Looking (`snapshot`, `read`, `screenshot`, `scroll`, `hover`, `wait_for`, `tabs`, `downloads`, `bookmarks`, `show`) never asks; in ask mode each change asks, described by the control and page it acts on rather than a bare ref. Input is delivered to the page itself, so it does not take your keyboard or mouse and works while the panel is closed.
+
+Each chat has a browser of its own: `tabs`, `status`, `downloads` and every tab operation cover only the tabs that chat opened (and those the user opened while viewing it), a page's new tab or popup belongs to its opener's chat, and another chat's tab id is refused as "no such tab" before anything is done. Subagents use their chat's tabs. Wingman may have at most 8 tabs of its own open in a chat (`status` gives `tabs`, `opened_by_wingman` and `max_tabs`); tabs the user opens do not count. `open` at the limit is refused with `not_executed` and the chat's own tabs, so one can be closed or reused, and a new tab a page opens because of Wingman's action is refused too. When the panel is showing another chat, Wingman's `open` and `show` do not take it over: the tab is shown when you view that chat. A tab of an idle chat may be unloaded to save memory (`tabs` marks it `unloaded`, with its address and title); it loads again when used. The sign-ins (cookies and site data in one profile) and the bookmarks are shared by every chat, so a site's account state is too: signing out of a site in one chat signs the others out of it.
 
 A scheduled or bot run started by the open desktop app uses the desktop's browser over the run's own channel: it sees and acts only on the tabs it opened, which close when the run ends, and they open without raising the panel. A run started without the desktop app gets `not_executed` saying so.
 

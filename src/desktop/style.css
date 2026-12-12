@@ -528,9 +528,6 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .composer-row { display: flex; align-items: flex-end; gap: 6px; }
 .composer-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 0 36px; }
 .mode-switch { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid transparent; border-radius: 13px; background: var(--panel); }
-.foreground-switch .mode-option.selected { background: none; color: var(--muted); font-weight: 500; }
-.foreground-switch.on { border-color: var(--attention); }
-.foreground-switch.on .mode-option.selected { color: var(--attention); font-weight: 600; }
 .mode-option { min-height: 22px; padding: 1px 10px; border-radius: 11px; color: var(--muted); font-size: 12px; }
 .mode-option:hover { color: var(--ink); background: var(--hover); }
 .mode-option.selected { color: var(--ink); background: var(--hover); font-weight: 600; }
@@ -667,6 +664,10 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .section-title { margin: 26px 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .load-error { padding: 12px 14px; border-radius: var(--radius); background: var(--danger-tint); color: var(--danger); }
 .load-error + .load-error, .load-error + .rows { margin-top: 12px; }
+/* A part of the window that hit an error (ErrorBoundary.jsx); an overlay's shows as a card. */
+.view-error { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin: 12px; padding: 12px 14px; border-radius: var(--radius); background: var(--danger-tint); color: var(--danger); font-size: 13px; }
+.view-error p { margin: 0; }
+.view-error-overlay { position: fixed; z-index: 40; right: 16px; bottom: 16px; margin: 0; box-shadow: 0 12px 30px var(--shadow); }
 .page-warning { margin-top: 18px; padding: 10px 14px; border-radius: var(--radius); background: var(--attention-tint); color: var(--attention); font-size: 13px; overflow-wrap: anywhere; }
 .row-error { margin-top: 4px; color: var(--danger); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
@@ -905,6 +906,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .settings-card > .tour-row { margin-top: 0; }
 .update-ready-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 12px 8px 16px; border-bottom: 1px solid var(--line); background: var(--success-tint); color: var(--ink); font-size: 13px; }
 .update-ready-bar > span { flex: 1 1 240px; }
+.update-ready-bar.is-fallback { background: var(--attention-tint); }
 .background-banner { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; padding: 12px 14px; border-radius: var(--radius); background: var(--success-tint); color: var(--ink); font-size: 13px; }
 .provider-row { display: flex; align-items: center; gap: 14px; }
 .provider-row .row-title { flex-wrap: wrap; }

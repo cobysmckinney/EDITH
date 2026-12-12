@@ -203,7 +203,7 @@ function RuleForm({ tools, onAdded, onCancel }) {
       </select>
       <input className="wide" value={rule.path} onChange={event => change('path', event.target.value)} placeholder="Path, e.g. ~/Work/** (optional)" aria-label="Path pattern" />
       <input className="wide" value={rule.command} onChange={event => change('command', event.target.value)} placeholder="Command pattern, e.g. ^git status$ (optional)" aria-label="Command pattern" />
-      <input className="wide" value={rule.operation} onChange={event => change('operation', event.target.value)} placeholder="Computer or browser operation, e.g. click (optional)" aria-label="Computer or browser operation" />
+      <input className="wide" value={rule.operation} onChange={event => change('operation', event.target.value)} placeholder="Browser operation, e.g. click (optional)" aria-label="Browser operation" />
     </div>
     {unknown && <p id="permission-tool-warning" className="form-warning" role="status">
       No tool is named {name} right now. The rule can be saved, but it matches nothing until a tool with that name exists.</p>}
@@ -275,7 +275,7 @@ function Storage({ onError }) {
   const open = name => api.openFolder(name).catch(onError);
   const logSize = data ? `${(data.logs.bytes / 1_048_576).toFixed(1)} MB in ${data.logs.files} ${data.logs.files === 1 ? 'file' : 'files'}` : '';
   return <SettingsGroup id="settings-storage" title="Storage"
-    description="Everything Wingman keeps lives in your .edith folder. The event log and debug packs hold metadata only: no conversation text, arguments or keys.">
+    description={`Everything Wingman keeps lives in ${data?.dataFolder ?? 'your Wingman data folder'}. The event log and debug packs hold metadata only: no conversation text, arguments or keys.`}>
     <div className="folder-list">
       {FOLDERS.map(([name, label]) => <button key={name} type="button" className="outline-button small-button" onClick={() => open(name)}><Icon name="folder" size={14} /> {label}</button>)}
     </div>

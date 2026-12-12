@@ -1,8 +1,15 @@
 // Optional, versioned metadata at the start of a Markdown skill. No evaluator
 // executes helper paths; these are reviewable references to separately tested JS.
 const MAX_SKILL_FILE_CHARS = 32_000;
-const HEADER = /^```edith-skill-metadata\r?\n([\s\S]*?)\r?\n```\r?\n/;
-const MARKER = /```edith-skill-metadata/;
+// The block is fenced as edith-skill-metadata; a later release writes
+// wingman-skill-metadata, and both are read alike. Every check that looks for
+// the block (src/learning/safety.js, src/learning/skill-file.js) uses these,
+// so none of them can miss a block the parser reads.
+const HEADER = /^```(?:edith|wingman)-skill-metadata\r?\n([\s\S]*?)\r?\n```\r?\n/;
+export const SKILL_METADATA_MARKER = /```(?:edith|wingman)-skill-metadata/;
+// The block at the start of a skill body, for removing it.
+export const LEADING_SKILL_METADATA = /^\s*```(?:edith|wingman)-skill-metadata\r?\n[\s\S]*?\r?\n```/;
+const MARKER = SKILL_METADATA_MARKER;
 const PRIVATE = /(?:[\w.+-]+@[\w.-]+\.[a-z]{2,}|https?:\/\/|(?:[A-Za-z]:\\|\/(?:home|Users|tmp|var|etc)\/)|\b(?:sk-[\w-]{20,}|AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{30,})\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)/i;
 const keys = (obj, required, optional = []) => {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj) ||

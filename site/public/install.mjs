@@ -222,17 +222,25 @@ export async function download(url, maxBytes, { fetchImpl = fetch, curl = curlDo
   return Buffer.concat(chunks);
 }
 
-// A channel's release, its signature checked. cached keeps the manifest and
+// How long to wait before reading a manifest and its signature again when
+// they did not match: a publish replaces the two files one after the other.
+const SIGNATURE_RETRY_MS = 3_000;
+
+// A channel's release, its signature checked; a pair that does not match is
+// read once more before it is refused. cached keeps the manifest and
 // signature bytes for the release's installer, which checks them again.
 async function signedManifest(base, channel, options, cached) {
   const url = `${base}channels/${channel}.json`;
-  const bytes = await download(url, MAX_MANIFEST_BYTES, options);
-  const signature = await download(`${url}.sig`, MAX_SIGNATURE_CHARS, options);
-  if (!verifySignature(bytes, signature.toString("utf8"), options.publicKeys)) {
-    throw new Error(`The ${channel} release on ${new URL(base).host} is not signed by the Wingman release key, so nothing was installed.`);
+  for (let attempt = 1; ; attempt++) {
+    const bytes = await download(url, MAX_MANIFEST_BYTES, options);
+    const signature = await download(`${url}.sig`, MAX_SIGNATURE_CHARS, options);
+    if (verifySignature(bytes, signature.toString("utf8"), options.publicKeys)) {
+      cached.set(url, bytes).set(`${url}.sig`, signature);
+      return checkManifest(bytes, channel, options.now?.() ?? Date.now());
+    }
+    if (attempt >= 2) throw new Error(`The ${channel} release on ${new URL(base).host} is not signed by the Wingman release key, so nothing was installed.`);
+    await new Promise((done) => setTimeout(done, options.signatureRetryMs ?? SIGNATURE_RETRY_MS));
   }
-  cached.set(url, bytes).set(`${url}.sig`, signature);
-  return checkManifest(bytes, channel, options.now?.() ?? Date.now());
 }
 
 // The release to run: stable's newest, or for beta whichever of beta and

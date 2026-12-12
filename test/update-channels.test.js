@@ -120,7 +120,7 @@ test("choosing beta never starts a beta release that stable has overtaken", (t) 
   stagedRelease(root, { commit: "aaaaaaaaaaaa", version: "5.0.0", releasedAt: "2026-03-01T00:00:00Z" });
   writeFileSync(join(root, "versions", "active.json"), JSON.stringify({ channel: "stable", stable: "cccccccccccc", beta: "aaaaaaaaaaaa" }));
   selectChannel(root, "beta");
-  assert.deepEqual(readActive(root), { channel: "beta", stable: "cccccccccccc", beta: null });
+  assert.deepEqual(readActive(root), { channel: "beta", stable: "cccccccccccc", beta: null, previous: { stable: null, beta: null } });
   assert.equal(started(), versionPath(root, "cccccccccccc"));
 
   // A beta newer than stable is kept through channel switches and older stable releases.
@@ -133,7 +133,8 @@ test("choosing beta never starts a beta release that stable has overtaken", (t) 
   // A stable release that beta users receive becomes both channels' release.
   const promoted = stagedRelease(root, { commit: "eeeeeeeeeeee", version: "5.3.0", releasedAt: "2026-11-25T00:00:00Z" });
   activate("beta", promoted, "stable");
-  assert.deepEqual(readActive(root), { channel: "beta", stable: "eeeeeeeeeeee", beta: "eeeeeeeeeeee" });
+  assert.deepEqual(readActive(root), { channel: "beta", stable: "eeeeeeeeeeee", beta: "eeeeeeeeeeee",
+    previous: { stable: "cccccccccccc", beta: "dddddddddddd" } }, "each channel remembers the release it ran before");
 
   // Without both release dates nothing is dropped.
   mkdirSync(join(versionPath(root, "ffffffffffff"), "src"), { recursive: true });

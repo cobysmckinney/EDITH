@@ -1,0 +1,1 @@
+On macOS and Linux, Wingman now needs Node.js 24 or newer, because Node.js 22 stops getting security fixes on 30 April 2027. The installers stop and say so when an older Node.js is found; install the LTS release from https://nodejs.org first. Windows is not affected: Wingman runs on the Node.js inside its desktop runtime.

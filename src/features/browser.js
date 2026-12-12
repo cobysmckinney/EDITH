@@ -1,8 +1,7 @@
 // Feature module: Wingman's own browser. The desktop app embeds a browser the
 // user can open in the Browser panel, sign in to sites in, and watch; the
 // `browser` tool lets Wingman work in the same tabs directly (page outline with
-// refs, clicks, typing, reading) instead of steering the user's own browser
-// through the computer tool.
+// refs, clicks, typing, reading); Wingman never steers the user's own browser.
 //
 // The browser itself lives in the desktop app (src/desktop/browser-view.js)
 // and registers as the browser host (src/browser/host.js). The terminal and
@@ -30,6 +29,7 @@ const definition = {
     description:
       "Work in Wingman's own browser, built into the desktop app. It keeps the user's sign-ins, and the user can open the Browser panel " +
       "to watch a tab or take over (sign in, pass a CAPTCHA). Use it for websites instead of the user's browser. " +
+      "Each chat has its own tabs; the sign-ins and bookmarks are shared by every chat, so signing out of a site here signs the other chats out too. " +
       "Flow: open a url (returns a tab id); snapshot the tab (an outline in which each control has a ref such as [e12]); act on a ref with " +
       "click, type, select or press; read the result (url, navigated, now, dialog, downloads) and snapshot again only when you need new refs. " +
       "An action's result comes once the page has stopped changing for a moment. Frames from other sites (sign-in, payment, embedded apps) are " +
@@ -119,14 +119,16 @@ export async function browserTool(args = {}, context = {}) {
   // request's time budget (src/agent/request.js).
   const handoff = call.operation === "show" && call.args.wait === true;
   const release = handoff ? context.holdDeadline?.() : null;
-  try { return await host.run(call.operation, call.args, { signal: context.signal, unattended: context.headless?.() === true }); }
+  // The chat asking is the one the host created this agent for (chatId),
+  // never anything in the call: each chat has its own tabs.
+  try { return await host.run(call.operation, call.args, { signal: context.signal, chat: context.chatId ?? null, unattended: context.headless?.() === true }); }
   finally { release?.(); }
 }
 
 // What an approval prompt shows: the control and page behind the ids.
-async function approvalDetail(args = {}) {
+async function approvalDetail(args = {}, context = {}) {
   const { operation, args: checked } = validateBrowserCall(args);
-  const text = await browserHost()?.describe?.(operation, checked);
+  const text = await browserHost()?.describe?.(operation, checked, { chat: context?.chatId ?? null });
   return { approval_text: String(text || operation) };
 }
 definition.approvalDetail = approvalDetail;
@@ -167,9 +169,9 @@ export default {
       catch (error) { return { blocked: true, message: `${error.message} Nothing was done.`, errors: [], diagnostic: "browser_call_invalid" }; }
     },
   },
-  // Websites that need a sign-in or interaction go here, not to the user's
-  // browser through the computer tool; a message about website work has the
-  // tools loaded from its first request.
+  // Websites that need a sign-in or interaction go here, never to the user's
+  // own browser; a message about website work has the tools loaded from its
+  // first request.
   webRoute: { tool: BROWSER_TOOL_NAME, label: "the browser tool (Wingman's own browser)", group: "browser" },
   requiredGroups: (_state, turn) => (mentionsWebWork(turn?.userText) ? ["browser"] : []),
   // A screenshot is shown to the model with its next request.
@@ -178,7 +180,7 @@ export default {
     id: "browser",
     title: "Wingman's browser",
     summary: "Wingman's own browser inside the desktop app, with the user's sign-ins; the user can watch and take over in the Browser panel. " +
-      "Load it for any website task beyond reading a public page: signed-in sites, web apps, forms, multi-step browsing. Prefer it over the computer tool for web pages.",
+      "Load it for any website task beyond reading a public page: signed-in sites, web apps, forms, multi-step browsing.",
   },
   guidance:
     "Browser: work on websites with the browser tool (Wingman's own browser), not the user's browser. Snapshot before acting and act on its refs; " +

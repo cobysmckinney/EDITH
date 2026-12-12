@@ -1,6 +1,4 @@
 import { readFileSync } from "node:fs";
-import { COMPUTER_SKILL_NAME, COMPUTER_SKILL_TEXT, COMPUTER_SKILL_SUMMARY } from "./computer-skill.js";
-import { hasOwnBrowser } from "./web-routing.js";
 import { firstProseParagraph } from "./plain-text.js";
 
 const workflows = [
@@ -12,23 +10,15 @@ const workflows = [
   ["troubleshooting", "Find the root cause of an app, browser, system or code problem with a reproduction and ranked hypotheses, then make the smallest verified fix.", "Investigate this error, preserve evidence, and propose the smallest fix."],
 ];
 
-const skills = [{
-  name: COMPUTER_SKILL_NAME, content: COMPUTER_SKILL_TEXT,
-  description: "Operate desktop apps and logged-in browser pages through Cua: observe, act on one exact target, verify. Use when no faster web, file or shell route fits.",
-  example: "Inspect the current application and describe its visible state.",
-}, ...workflows.map(([name, description, example]) => ({
+const skills = workflows.map(([name, description, example]) => ({
   name, description, example,
   // A Windows checkout or a release built from one (git archive with
   // core.autocrlf) has CRLF here; the skill budget counts characters.
   content: readFileSync(new URL(`./skills/${name}.md`, import.meta.url), "utf8").replace(/\r\n?/g, "\n"),
-}))].map((skill) => ({ ...skill, builtIn: true, filename: "<built-in>", path: "<built-in>" }));
+})).map((skill) => ({ ...skill, builtIn: true, filename: "<built-in>", path: "<built-in>" }));
 
-// Where Wingman has its own browser, websites are not this skill's work.
-const COMPUTER_DESCRIPTION_WITH_OWN_BROWSER = "Operate desktop apps through Cua: observe, act on one exact target, verify. Websites go to the browser tool; use this for a page only when it must be the user's own browser. Use when no faster web, file or shell route fits.";
-
-export function readBuiltInSkills({ ownBrowser = hasOwnBrowser() } = {}) {
-  return skills.map((skill) => (skill.name === COMPUTER_SKILL_NAME && ownBrowser
-    ? { ...skill, description: COMPUTER_DESCRIPTION_WITH_OWN_BROWSER } : { ...skill }));
+export function readBuiltInSkills() {
+  return skills.map((skill) => ({ ...skill }));
 }
 
 const triggers = {
@@ -37,12 +27,9 @@ const triggers = {
   "inbox-triage": /\b(?:inbox|mailbox|e-?mail|unread (?:messages|threads)|draft repl(?:y|ies)|message threads?)\b/i,
   "data-entry": /\b(?:enter|import|transfer|copy|upload|fill)\b[\s\S]{0,100}\b(?:rows?|records?|csv|spreadsheet|forms?|fields?)\b|\bdata entry\b/i,
   "weekly-review": /\bweekly (?:review|reset|planning)\b|\bplan (?:out )?(?:my|next|the) week\b|\breview (?:my|last|this|the past) week\b/i,
-  "troubleshooting": /\b(?:troubleshoot|diagnos\w*|debug|fix|repair)\b|\bnot working\b/i,
+  // A symptom counts, not the word alone: "my laptop is slow", not "a slow-paced trip".
+  "troubleshooting": /\b(?:troubleshoot|diagnos\w*|debug|fix|repair|crash(?:es|ed|ing)?|freez(?:es|ing)|frozen)\b|\bnot working\b|\b(?:is|are|was|runs?|running|gets?|getting|got|seems?|feels?|so|too|very|really)(?: [\w'’]+){0,3} slow(?:er)?\b(?!-)|\bslow(?:s|ed|ing)? (?:down|to (?:start|load|open|boot|respond))\b|\b(?:won['’]?t|will not) (?:start|open|load|boot|connect|work|launch|print|sync|install|turn on|run|respond|update|save|charge)\b/i,
 };
-const GRAPHICAL_TASK = /\b(?:computer|screen|desktop|windows?|browser|web pages?|website|gui|click|app(?:lication)?|outlook|gmail)\b/i;
-// The same cues without the web ones. With Wingman's own browser a website task
-// loads the browser tools (that feature's requiredGroups) instead of this skill.
-const DESKTOP_TASK = /\b(?:computer|screen|desktop|windows?|gui|click|app(?:lication)?|outlook)\b/i;
 const SOURCE_REQUEST = /\b(?:sources?|citations?|documentation|references?)\b/i;
 const CONTINUATION = /^(?:(?:please|now)\s+)*(?:continue\b|keep going\b|next\s+(?:batch|ticket|thread|message|row|record|item)s?\b|do the next\b|same (?:workflow|task|process)\b|proceed with (?:those|the next)\b)/i;
 
@@ -63,9 +50,7 @@ export function skillSummary(skill) {
 // Keep every workflow discoverable, but include full instructions only when
 // the task selects it. This also prevents personal skills from crowding out a
 // relevant workflow merely because their filenames sort first.
-// ownBrowser: this run has Wingman's own browser, so web cues do not select the
-// computer-use skill.
-export function skillsForTask(skills, request, { activeNames = [], computerUsed = false, ownBrowser = false } = {}) {
+export function skillsForTask(skills, request, { activeNames = [] } = {}) {
   request = String(request || "");
   const problemTask = triggers.troubleshooting.test(request);
   const selectedNames = new Set(activeNames);
@@ -74,10 +59,6 @@ export function skillsForTask(skills, request, { activeNames = [], computerUsed 
     const triggered = skill.builtIn && triggers[skill.name]?.test(request) &&
       !(problemTask && ["browser-research", "inbox-triage"].includes(skill.name) &&
         !(skill.name === "browser-research" && SOURCE_REQUEST.test(request)));
-    if (skill.name === COMPUTER_SKILL_NAME) {
-      const selected = named || computerUsed || (ownBrowser ? DESKTOP_TASK : GRAPHICAL_TASK).test(request);
-      return selected ? { ...skill, selected: true } : { ...skill, selected: false, content: COMPUTER_SKILL_SUMMARY };
-    }
     if (selectedNames.has(skill.name) || named || triggered) return { ...skill, selected: true };
     return { ...skill, selected: false,
       content: `${skillSummary(skill)}\nLoad with use_skill({"name":"${skill.name}"}) when the task matches.` };
@@ -87,15 +68,15 @@ export function skillsForTask(skills, request, { activeNames = [], computerUsed 
 // Carry an active workflow only across an unmistakable continuation. A new
 // task with its own workflow cues replaces the earlier selection immediately.
 // activeNames are workflows the model loaded with use_skill for this task.
-export function skillsForConversation(skills, userRequests, { computerUsed = false, activeNames = [], ownBrowser = false } = {}) {
+export function skillsForConversation(skills, userRequests, { activeNames = [] } = {}) {
   const current = userRequests.at(-1) || "";
-  const selected = skillsForTask(skills, current, { computerUsed, activeNames, ownBrowser });
-  if (selected.some(skill => skill.name !== COMPUTER_SKILL_NAME && skill.selected) || !CONTINUATION.test(current)) return selected;
+  const selected = skillsForTask(skills, current, { activeNames });
+  if (selected.some(skill => skill.selected) || !CONTINUATION.test(current)) return selected;
   for (let index = userRequests.length - 2; index >= 0; index--) {
     const previous = userRequests[index];
     const prior = skillsForTask(skills, previous);
-    const names = prior.filter(skill => skill.name !== COMPUTER_SKILL_NAME && skill.selected).map(skill => skill.name);
-    if (names.length) return skillsForTask(skills, current, { activeNames: [...names, ...activeNames], computerUsed, ownBrowser });
+    const names = prior.filter(skill => skill.selected).map(skill => skill.name);
+    if (names.length) return skillsForTask(skills, current, { activeNames: [...names, ...activeNames] });
     if (!CONTINUATION.test(previous)) break;
   }
   return selected;
@@ -105,6 +86,5 @@ export function skillsForConversation(skills, userRequests, { computerUsed = fal
 // summary, whether or not it is selected, so selection never changes it.
 export function skillIndex(skills) {
   return skills.map((skill) => ({ ...skill, selected: false,
-    content: skill.name === COMPUTER_SKILL_NAME ? COMPUTER_SKILL_SUMMARY
-      : `${skillSummary(skill)}\nLoad with use_skill({"name":"${skill.name}"}) when the task matches.` }));
+    content: `${skillSummary(skill)}\nLoad with use_skill({"name":"${skill.name}"}) when the task matches.` }));
 }

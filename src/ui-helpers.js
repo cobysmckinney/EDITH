@@ -121,7 +121,7 @@ function formatFieldApproval(primaryFields) {
   };
 }
 
-// Fallback for computer/clipboard/notify/future custom tools: pick a
+// Fallback for clipboard/notify/future custom tools: pick a
 // headline field by priority, then list the rest as key: value lines instead
 // of a raw JSON dump.
 export function formatGenericApproval(tool, color) {
@@ -205,7 +205,7 @@ export function createThinkingView(ui) {
 function mayStartHostRequest(partial) {
   const start = partial.trimStart().toLowerCase();
   if (!start || start.startsWith("`")) return true;
-  return ["edith:", "tool:"].some((prefix) => prefix.startsWith(start) || start.startsWith(prefix));
+  return ["wingman:", "edith:", "tool:"].some((prefix) => prefix.startsWith(start) || start.startsWith(prefix));
 }
 
 // Streams a reply line by line. In bridge mode a reply may open with a short

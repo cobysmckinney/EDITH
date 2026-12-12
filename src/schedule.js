@@ -233,7 +233,7 @@ export function checkJobPrompt(value, { field = "prompt", max = MAX_PROMPT_CHARS
 // validated by that feature, are passed and stored under the kind's own name
 // (fields[kind]), and `prompt` describes them.
 function createJob(fields, now = Date.now()) {
-  const { name, schedule, prompt, allowComputer = false, workspace = workspaceDirectory(), kind } = fields;
+  const { name, schedule, prompt, workspace = workspaceDirectory(), kind } = fields;
   const title = checkJobName(name);
   const instruction = checkJobPrompt(prompt);
   if (kind !== undefined && (typeof kind !== "string" || !JOB_KIND.test(kind) || JOB_FIELDS.has(kind))) throw new Error(`Unknown job kind ${kind}.`);
@@ -245,7 +245,8 @@ function createJob(fields, now = Date.now()) {
   return {
     id: randomUUID().slice(0, 8), name: title, ...(kind ? { kind } : {}), ...(options ? { [kind]: options } : {}),
     schedule: parsed ? parsed.spec : null, prompt: instruction, workspace,
-    allow_computer: allowComputer === true, enabled: true, created_at: new Date(now).toISOString(),
+    // Desktop control is gone (27.1); the field stays false so 6.4 reads the job as it wrote them.
+    allow_computer: false, enabled: true, created_at: new Date(now).toISOString(),
     next_run_at: next ? new Date(next).toISOString() : null, last_run_at: null, last_status: null, runs: 0,
   };
 }
@@ -293,7 +294,7 @@ function oneOffRan(job) {
 }
 
 // Changes a scheduled task in place: its id, run count and run history stay.
-// changes: { name?, schedule?, prompt?, allowComputer? }, checked as on
+// changes: { name?, schedule?, prompt? }, checked as on
 // creation. A direct job kind takes only name and schedule (what it runs
 // is its options). Only a real schedule change moves the next run, so renaming a
 // task does not push it out and a queued Run now survives; the same schedule
@@ -307,7 +308,6 @@ export function updateJob(id, changes = {}, path = SCHEDULE_PATH, now = Date.now
     const next = { ...job };
     if (changes.name !== undefined) next.name = checkJobName(changes.name);
     if (changes.prompt !== undefined && !isDirectKind(job.kind)) next.prompt = checkJobPrompt(changes.prompt);
-    if (changes.allowComputer !== undefined && !isDirectKind(job.kind)) next.allow_computer = changes.allowComputer === true;
     if (changes.schedule !== undefined) {
       const parsed = parseSchedule(changes.schedule);
       if (!sameSchedule(parsed.spec, job.schedule)) {
@@ -393,12 +393,12 @@ export function queueJobRun(id, path = SCHEDULE_PATH, now = Date.now()) {
 export function describeJob(job) {
   const next = job.enabled && job.next_run_at ? new Date(job.next_run_at).toLocaleString() : job.enabled ? "not scheduled" : "paused";
   const last = job.last_run_at ? `${new Date(job.last_run_at).toLocaleString()} (${job.last_status})` : "never";
-  return `${job.id}  ${job.name}${isBotJob(job) ? " (bot)" : ""}\n  ${job.schedule ?? "on demand"} · next: ${next} · last: ${last}${job.allow_computer ? " · computer allowed" : ""}\n  ${job.workspace}`;
+  return `${job.id}  ${job.name}${isBotJob(job) ? " (bot)" : ""}\n  ${job.schedule ?? "on demand"} · next: ${next} · last: ${last}\n  ${job.workspace}`;
 }
 
 export function scheduleTaskTool(args = {}) {
   try {
-    const job = addJob({ name: args.name, schedule: args.schedule, prompt: args.prompt, allowComputer: args.allow_computer });
+    const job = addJob({ name: args.name, schedule: args.schedule, prompt: args.prompt });
     return { action: "task_scheduled", id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at,
       note: "Runs while Wingman is open, or while it is closed when Settings, General has \"Run scheduled tasks and bots when Wingman is closed\" on. Results are saved as sessions and announced with a notification." };
   } catch (error) { return { error: error.message }; }
@@ -409,7 +409,7 @@ export function updateScheduledTaskTool(args = {}) {
     const job = findJob(args.id);
     if (!job) return { error: `No scheduled task with id ${args.id}. Use list_scheduled_tasks.` };
     if (isBotJob(job)) return { error: `${args.id} is a bot; change it with bot_update.` };
-    const updated = updateJob(args.id, { name: args.name, schedule: args.schedule, prompt: args.prompt, allowComputer: args.allow_computer });
+    const updated = updateJob(args.id, { name: args.name, schedule: args.schedule, prompt: args.prompt });
     return { action: "task_updated", id: updated.id, name: updated.name, schedule: updated.schedule, next_run_at: updated.enabled ? updated.next_run_at : null, enabled: updated.enabled };
   } catch (error) { return { error: error.message }; }
 }
@@ -434,8 +434,8 @@ export function listScheduledTasksTool() {
   let stored;
   try { stored = readJobs(); } catch (error) { return { error: error.message }; }
   const jobs = stored.filter((job) => !isBotJob(job)).map((job) => {
-    const { id, name, schedule, prompt, enabled, next_run_at, last_run_at, last_status, workspace, allow_computer, kind } = job;
-    return { id, name, ...(kind ? { kind } : {}), schedule, prompt: String(prompt ?? "").slice(0, 300), enabled, next_run_at, last_run_at, last_status, workspace, allow_computer,
+    const { id, name, schedule, prompt, enabled, next_run_at, last_run_at, last_status, workspace, kind } = job;
+    return { id, name, ...(kind ? { kind } : {}), schedule, prompt: String(prompt ?? "").slice(0, 300), enabled, next_run_at, last_run_at, last_status, workspace,
       ...listedFieldsOf(job) };
   });
   return { count: jobs.length, jobs };
@@ -467,7 +467,6 @@ export const SCHEDULE_TOOL_DEFINITIONS = [
           name: { type: "string", description: "Short name shown in notifications and lists." },
           schedule: { type: "string", description: "Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), \"every 30m\"/\"every 2h\"/\"every 1d\", or \"at 2026-09-26 09:00\" for once." },
           prompt: { type: "string", description: "Complete instruction for the scheduled run." },
-          allow_computer: { type: "boolean", description: "Allow graphical computer and clipboard use during the run. Default false; only when the task needs a logged-in app or site." },
         },
         required: ["name", "schedule", "prompt"],
         additionalProperties: false,
@@ -486,7 +485,6 @@ export const SCHEDULE_TOOL_DEFINITIONS = [
           name: { type: "string" },
           schedule: { type: "string", description: "As in schedule_task." },
           prompt: { type: "string", description: "Replaces the whole instruction." },
-          allow_computer: { type: "boolean" },
         },
         required: ["id"],
         additionalProperties: false,

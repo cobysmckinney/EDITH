@@ -79,9 +79,9 @@ function requireBot(id) {
   return bot;
 }
 
-export function createBot({ name, mission, schedule, allowComputer = false, workspace = workspaceDirectory() }) {
+export function createBot({ name, mission, schedule, workspace = workspaceDirectory() }) {
   if (listBots().length >= MAX_BOTS) throw new Error(`At most ${MAX_BOTS} bots.`);
-  return addJob({ kind: "bot", name, schedule, prompt: mission, allowComputer, workspace });
+  return addJob({ kind: "bot", name, schedule, prompt: mission, workspace });
 }
 
 // A scheduled task becomes a bot ("Make this a bot"): the same job, so its
@@ -92,7 +92,7 @@ export function botFromScheduledTask(id) {
   return convertJobToBot(id, { maxBots: MAX_BOTS });
 }
 
-// changes: { name?, mission?, schedule?, allowComputer?, enabled? }. A
+// changes: { name?, mission?, schedule?, enabled? }. A
 // schedule of null/"" makes the bot on-demand.
 export function updateBot(id, changes = {}, now = Date.now()) {
   requireBot(id);
@@ -102,7 +102,6 @@ export function updateBot(id, changes = {}, now = Date.now()) {
     const next = { ...job };
     if (changes.name !== undefined) next.name = checkJobName(changes.name, "name must not be empty.");
     if (changes.mission !== undefined) next.prompt = checkJobPrompt(changes.mission, { field: "mission", max: MAX_MISSION_CHARS });
-    if (changes.allowComputer !== undefined) next.allow_computer = changes.allowComputer === true;
     if (changes.enabled !== undefined) next.enabled = changes.enabled === true;
     if (changes.schedule !== undefined) {
       const spec = isOnDemand(changes.schedule) ? null : parseSchedule(changes.schedule).spec;
@@ -228,7 +227,8 @@ export const NOTEBOOK_VERSIONS_KEPT = 30;
 // change, Restore of an earlier version (with its number), or "earlier".
 const NOTEBOOK_AUTHORS = Object.freeze(["run", "chat", "review", "user", "undo", "restore", "earlier"]);
 const VERSION_FILE = /^([1-9][0-9]{0,8})\.md$/;
-const VERSION_HEADER = /^<!-- edith-notebook (\{.*\}) -->\n/;
+// Written as edith-notebook; a later release writes wingman-notebook, read alike.
+const VERSION_HEADER = /^<!-- (?:edith|wingman)-notebook (\{.*\}) -->\n/;
 
 function checkAuthor(author) {
   const by = NOTEBOOK_AUTHORS.includes(author?.by) ? author.by : "chat";
@@ -632,7 +632,6 @@ function botStateLine(bot) {
   else if (bot.enabled && bot.next_run_at) parts.push(`next run ${localTime(bot.next_run_at)}`);
   parts.push(bot.last_run_at ? `last run ${localTime(bot.last_run_at)}${bot.last_status && bot.last_status !== "running" ? ` (${bot.last_status})` : ""}` : "never run");
   parts.push(`${bot.runs ?? 0} unattended ${bot.runs === 1 ? "run" : "runs"} so far`);
-  parts.push(bot.allow_computer ? "computer use allowed in unattended runs" : "no computer use in unattended runs");
   return parts.join(" · ");
 }
 

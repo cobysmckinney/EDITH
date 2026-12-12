@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { BRAND } from './brand.js';
+import { isReplyRole } from '../../ui-roles.js';
 import { LogoMark } from './Logo.jsx';
 import { CopyButton } from './ui.jsx';
 
@@ -20,7 +21,7 @@ export function Author({ label, error = false, children }) {
 
 // RUN REPORT: a bot's unattended run reporting back in the chat with it.
 // BTW: a side question that could not be shown in the side panel.
-const ROLE_LABELS = { EDITH: BRAND, ERROR: 'Problem', SYSTEM: 'Notice', SETUP: 'Setup', STATUS: 'Status', CANCELLED: 'Stopped', 'RUN REPORT': 'Run report',
+const ROLE_LABELS = { EDITH: BRAND, WINGMAN: BRAND, ERROR: 'Problem', SYSTEM: 'Notice', SETUP: 'Setup', STATUS: 'Status', CANCELLED: 'Stopped', 'RUN REPORT': 'Run report',
   TASK: 'Task', SESSIONS: 'Saved conversations', BTW: 'Side question' };
 
 // Where a resumed conversation picks up: a quiet line across the column,
@@ -62,9 +63,9 @@ export const Message = memo(function Message({ entry, onLearnedAction, author })
   }
   // A reply outside a run is one from a resumed conversation: it reads like
   // a reply, not like a notice.
-  const reply = entry.role === 'EDITH';
+  const reply = isReplyRole(entry.role);
   return <article className={`message ${reply ? 'message-reply' : 'message-notice'}${error ? ' message-error' : ''}`} role={error ? 'alert' : undefined}>
-    <Author error={error} label={(entry.role === 'EDITH' && author) || ROLE_LABELS[entry.role] || entry.role} />
+    <Author error={error} label={(reply && author) || ROLE_LABELS[entry.role] || entry.role} />
     <Markdown text={entry.text} />
     {(reply || entry.role === 'RUN REPORT') && <MessageActions text={entry.text} />}
   </article>;

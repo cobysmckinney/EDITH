@@ -43,6 +43,10 @@ export { SCRIPTS_DIR };
 const SCRIPTS_ARCHIVE_DIR = join(SCRIPTS_DIR, ".archive");
 export const SCRIPT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 export const SCRIPT_ORIGINS = ["user", "edith", "learned"];
+// A later release writes the origin "wingman": the same as "edith", which is
+// what this one keeps, so a script it saved still restores and lists here.
+const ORIGIN_ALIASES = Object.freeze({ wingman: "edith" });
+export const scriptOrigin = (origin) => (typeof origin === "string" && Object.hasOwn(ORIGIN_ALIASES, origin) ? ORIGIN_ALIASES[origin] : origin);
 const RESERVED_NAMES = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 const TAG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const MAX_TAGS = 20;
@@ -397,7 +401,7 @@ export async function restoreScriptVersion(args = {}, options = {}) {
   if (record?.sha256 && record.sha256 !== sha256(text)) {
     throw new Error(`Version ${version} of ${meta.name} was changed outside Wingman after it was saved, so it was not restored.`);
   }
-  const result = await saveScript({ name, text, description: meta.description, overwrite: true, origin: record?.origin ?? meta.origin ?? "edith" },
+  const result = await saveScript({ name, text, description: meta.description, overwrite: true, origin: scriptOrigin(record?.origin ?? meta.origin ?? "edith") },
     { ...options, versionDetails: { restored_from: version } });
   return result.error ? result : { ...result, restored_from: version };
 }
@@ -415,7 +419,7 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
   const description = validateDescription(args.description);
   const givenTags = normalizeTags(args.tags);
   // A file from disk is the user's own script unless the caller says otherwise.
-  const origin = args.origin ?? (file ? "user" : "edith");
+  const origin = scriptOrigin(args.origin) ?? (file ? "user" : "edith");
   if (!SCRIPT_ORIGINS.includes(origin)) throw new Error(`origin must be one of ${SCRIPT_ORIGINS.join(", ")}.`);
   const existing = readMetaOrNull(name);
   // A new version without tags keeps the script's tags.
@@ -460,7 +464,7 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
     help: { present: Boolean(helped.parsed.help), generated: helped.generated || Boolean(existing?.help?.generated && sameText) },
     version, sha256: hash,
     created: existing?.created ?? at, updated: at,
-    origin: existing?.origin ?? origin,
+    origin: scriptOrigin(existing?.origin) ?? origin,
     ...(sessionId || existing?.source_session ? { source_session: existing?.source_session ?? sessionId } : {}),
     runs: existing?.runs ?? 0, failures: existing?.failures ?? 0, last_run: existing?.last_run ?? null,
     versions: [...(existing?.versions ?? []), ...(sameText ? [] : [{
@@ -487,7 +491,7 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
 function scriptSummary(meta) {
   return {
     name: meta.name, description: meta.description, tags: meta.tags ?? [], version: meta.version, updated: meta.updated,
-    origin: meta.origin, runs: meta.runs ?? 0, failures: meta.failures ?? 0, last_run: meta.last_run ?? null,
+    origin: scriptOrigin(meta.origin), runs: meta.runs ?? 0, failures: meta.failures ?? 0, last_run: meta.last_run ?? null,
     parameters: (meta.parameters ?? []).map((parameter) => `${parameter.mandatory ? "" : "["}-${parameter.name}${parameter.type ? ` <${parameter.type}>` : ""}${parameter.mandatory ? "" : "]"}`),
     admin: Boolean(meta.requires?.admin?.required),
     risks: [...new Set((meta.risks ?? []).map((risk) => risk.label))],
@@ -541,7 +545,7 @@ export function showScript({ name, version, diff = false } = {}) {
   if (text === null) throw new Error(`Version ${shown} of ${name} is not stored.`);
   const result = {
     name: meta.name, description: meta.description, tags: meta.tags ?? [], version: shown, current_version: meta.version,
-    origin: meta.origin, created: meta.created, updated: meta.updated, path: files.script,
+    origin: scriptOrigin(meta.origin), created: meta.created, updated: meta.updated, path: files.script,
     parameters: meta.parameters ?? [], requires: meta.requires ?? {}, risks: meta.risks ?? [], compatibility: meta.compatibility ?? [],
     help: meta.help ?? {}, runs: meta.runs ?? 0, failures: meta.failures ?? 0, last_run: meta.last_run ?? null,
     versions: (meta.versions ?? []).slice(-50),

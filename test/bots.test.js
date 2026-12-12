@@ -216,7 +216,7 @@ test("tool handlers create, list, update, run and delete bots", () => {
   assert.equal(created.schedule, "0 9 * * 1-5");
   assert.equal(handlers.bot_list().count, 1);
   assert.match(handlers.bot_create({ name: "Bad", mission: "x", schedule: "whenever" }).error, /cron|every/i);
-  assert.equal(handlers.bot_update({ id: created.id, schedule: "manual", allow_computer: true }).schedule, "manual");
+  assert.equal(handlers.bot_update({ id: created.id, schedule: "manual" }).schedule, "manual");
   assert.equal(handlers.bot_run({ id: created.id }).action, "bot_queued");
   assert.match(handlers.bot_get({ id: "nope" }).error, /Invalid bot id/);
   const job = schedule.addJob({ name: "Plain", schedule: "every 1h", prompt: "x" });
@@ -269,7 +269,7 @@ test("a bot run reads its notebook and saves what it learned", async () => {
 
 test("desktop bot data validates input and reports bots with their notebook and runs", () => {
   assert.throws(() => botsData.createBotFromDesktop({ name: "x" }, workspace), /Invalid bot/);
-  const view = botsData.createBotFromDesktop({ name: "Desk", mission: "Tidy downloads.", schedule: null, allowComputer: false }, workspace);
+  const view = botsData.createBotFromDesktop({ name: "Desk", mission: "Tidy downloads.", schedule: null }, workspace);
   const [bot] = view.bots;
   assert.equal(view.created, bot.id);
   assert.equal(bot.schedule, null);
@@ -278,10 +278,9 @@ test("desktop bot data validates input and reports bots with their notebook and 
   assert.match(bot.teachPrompt, /^Carry out your mission now with me watching\./);
   assert.equal(view.limits.notebook, bots.MAX_NOTEBOOK_CHARS);
   botsData.botActionFromDesktop(bot.id, "notebook", "- Downloads is C:\\Users\\me\\Downloads");
-  const edited = botsData.botActionFromDesktop(bot.id, "edit", { name: "Desk tidy", mission: "Tidy.", schedule: "every 1d", allowComputer: true }).bots[0];
+  const edited = botsData.botActionFromDesktop(bot.id, "edit", { name: "Desk tidy", mission: "Tidy.", schedule: "every 1d" }).bots[0];
   assert.equal(edited.name, "Desk tidy");
   assert.equal(edited.schedule, "every 1d");
-  assert.equal(edited.allowComputer, true);
   assert.match(edited.notebook, /Downloads/);
   assert.equal(botsData.botActionFromDesktop(bot.id, "pause").bots[0].enabled, false);
   assert.throws(() => botsData.botActionFromDesktop(bot.id, "explode"), /Unknown bot action/);

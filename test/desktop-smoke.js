@@ -281,6 +281,8 @@ const fixture = mkdtempSync(join(os.tmpdir(), 'edith-desktop-smoke-'));
 const originalHome = os.homedir;
 os.homedir = () => fixture;
 syncBuiltinESMExports();
+// A data folder chosen for this computer would replace the fixture's.
+delete process.env.WINGMAN_HOME;
 app.setPath('userData', join(fixture, 'electron'));
 const server = createServer((request, response) => {
   let body = '';
@@ -306,6 +308,7 @@ memoryFixture('office-city-2', ['description: Office is in Austin', 'type: fact'
 mkdirSync(join(fixture, '.edith/learning'), { recursive: true });
 writeFileSync(join(fixture, '.edith/learning/suggestions.json'), JSON.stringify([{ id: 's-0123456789ab', createdAt: '2026-09-20T09:00:00.000Z', kind: 'memory', sessionId: '', reason: '',
   memory: { name: 'prefers-tea', description: 'Prefers green tea', type: 'preference', content: 'Green tea, no sugar.' } }]));
+// Saved as 6.4 saves them: allow_computer stays in the file and is ignored (#828).
 writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
   id: 'fixture1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
   allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: '2099-01-01T08:00:00.000Z',
@@ -416,6 +419,71 @@ try {
     await js("document.getElementById('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
   };
   const selectedChat = () => js("document.querySelector('.chat-item.selected')?.dataset.chatId ?? null");
+  // Waits for something in this (the main) process.
+  async function waitFor(check, tries = 400) {
+    for (let i = 0; i < tries; i++) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 25)); }
+    throw new Error(`Timed out: ${check}`);
+  }
+  const debugPacks = kind => { try { return readdirSync(join(fixture, '.edith/debug')).filter(name => name.endsWith(`incident-${kind}.txt`)); } catch { return []; } };
+
+  // One part of the window fails on its own (#771): the activity drawer
+  // throws while it renders (ErrorBoundary.jsx's test hook). The chat and its
+  // composer keep working, one renderer_error pack holds names only, and
+  // Reload view brings the drawer back.
+  async function checkPanelFault() {
+    const errorsBefore = errors.length;
+    const answers = await js("document.querySelectorAll('#messages .answer').length");
+    await js("window.__wingmanTestFault = 'activity'");
+    await js("document.getElementById('activity-toggle').click()");
+    await until("!!document.querySelector('.view-error[data-area=activity]')");
+    assert.equal(await js("document.querySelectorAll('.view-error').length"), 1, 'only the drawer failed');
+    assert.equal(await js("document.querySelector('.view-error[data-area=activity] p').textContent"), 'This part of Wingman hit an error.');
+    await shot('panel-error');
+    await send('Hello while the drawer failed');
+    await until(`document.querySelectorAll('#messages .answer').length > ${answers} && ${idle}`);
+    await waitFor(() => debugPacks('renderer_error').length === 1);
+    const { readDebugPackFile } = await import('../src/debug.js');
+    const pack = readDebugPackFile(join(fixture, '.edith/debug', debugPacks('renderer_error')[0]));
+    assert.equal(pack.incident.error.failure, 'component_error');
+    assert.ok(pack.incident.error.frames.length > 0, 'frames are reported');
+    for (const frame of pack.incident.error.frames) assert.match(frame, /^at (<[a-z-]+> )?(?:[\w$.<>]+|<anonymous>)(?: \([\w.-]+:\d+:\d+\))?$/);
+    assert.ok(!JSON.stringify(pack).includes('Test fault'), 'never the message');
+    await js("window.__wingmanTestFault = null");
+    await js("document.querySelector('.view-error[data-area=activity] button').click()");
+    await until("!document.querySelector('.view-error') && !document.getElementById('activity').hidden");
+    await js("document.getElementById('activity-toggle').click()");
+    await until("document.getElementById('activity').hidden");
+    // React logs the error it caught; nothing else may have gone wrong meanwhile.
+    assert.deepEqual(errors.splice(errorsBefore).filter(message => !/Test fault|error boundary/i.test(message)), []);
+  }
+
+  // Three renderer crashes in a minute show the crash page, which has no
+  // working bridge; its Quit quits and its Reload brings the app back (#771).
+  async function checkCrashLoop() {
+    const loaded = () => new Promise(resolve => window.webContents.once('did-finish-load', resolve));
+    for (let crash = 1; crash <= 3; crash++) {
+      const reloaded = loaded();
+      window.webContents.forcefullyCrashRenderer();
+      await reloaded;
+      if (crash < 3) await until("!!document.getElementById('input')");
+    }
+    assert.match(window.webContents.getURL(), /\/crashed\.html\?pack=/);
+    assert.match(await js("document.getElementById('pack-path').textContent"), /edith-debug-.+-incident-renderer_gone\.txt$/);
+    assert.equal(await js("window.edith.sessions().then(() => 'answered', error => error.message)"), 'Untrusted desktop request.');
+    await shot('crash-page');
+    const realQuit = app.quit;
+    let quitAsked = false;
+    app.quit = () => { quitAsked = true; };
+    try {
+      await js("document.getElementById('quit').click()");
+      await waitFor(() => quitAsked);
+    } finally { app.quit = realQuit; }
+    const reloaded = loaded();
+    await js("document.getElementById('reload').click()");
+    await reloaded;
+    await until("!!document.getElementById('input') && !!document.querySelector('.chat-item')");
+    assert.match(window.webContents.getURL(), /\/dist\/index\.html$/);
+  }
   const chatItem = id => `document.querySelector('.chat-item[data-chat-id=${JSON.stringify(id)}]')`;
   // The newest reply in the shown chat.
   await js("window.lastTurn = () => [...document.querySelectorAll('#messages .turn')].at(-1) ?? document.createElement('div'); true");
@@ -706,6 +774,9 @@ try {
     await until(`!document.querySelector('.browser-failed')`);
     const reopened = await js('window.edith.browser.reopen()');
     await until(`!!document.querySelector('.browser-failed') && document.querySelector('.browser-tab.selected')?.dataset.tabId === ${JSON.stringify(reopened)}`);
+    // The address bar follows the tab one render later (an effect), so it is
+    // waited for rather than read at once.
+    await until(`document.getElementById('browser-address').value === ${JSON.stringify(unreachable)}`);
     assert.equal(await js(`document.getElementById('browser-address').value`), unreachable, 'the closed tab comes back with its address');
     assert.equal(await js('window.edith.browser.reopen()'), null, 'nothing more to reopen');
     await js(`window.edith.browser.close(${JSON.stringify(reopened)})`);
@@ -805,7 +876,7 @@ try {
     // told to Wingman, and the user's own click on a file field gets Wingman's
     // file window. Wingman works here in a tab the user opened.
     const { browserHost } = await import('../src/browser/host.js');
-    const edith = (operation, args = {}) => browserHost().run(operation, args, {});
+    const edith = (operation, args = {}) => browserHost().run(operation, args, { chat: browserChat });
     const pause = () => new Promise(resolve => setTimeout(resolve, 25));
     const usersTab = await js(`window.edith.browser.open(${JSON.stringify(`${site}/site/windows`)})`);
     await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke windows'");
@@ -860,7 +931,7 @@ try {
     const formFields = [{ ref: refIn(profile.page.content, 'textbox "Full name"'), text: 'Grace Hopper' }, { ref: refIn(profile.page.content, 'textbox "Password"'), text: 'hunter22' },
       { ref: refIn(profile.page.content, 'combobox "Country"'), options: ['Canada'] }, { ref: refIn(profile.page.content, 'checkbox "Subscribe"'), checked: true }];
     const fillCall = { tab: profile.tab, fields: formFields, submit_ref: refIn(profile.page.content, 'button "Save"') };
-    const fillPrompt = await browserHost().describe('fill', fillCall);
+    const fillPrompt = await browserHost().describe('fill', fillCall, { chat: browserChat });
     assert.match(fillPrompt, /^Fill in 4 fields:\n1\. Set .*"Full name".* to "Grace Hopper"\n2\. Set .*"Password".* to 8 characters, not shown \(a password\)\n3\. Choose "Canada" in .*\n4\. Check .*"Subscribe".*\nThen click .*"Save"\nPage: Smoke profile/);
     assert.equal(fillPrompt.includes('hunter22'), false, 'the approval never shows a password');
     const filled = await edith('fill', fillCall);
@@ -1397,6 +1468,22 @@ try {
   await shot('per-chat-model');
   assert.equal(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
 
+  // Each chat has its own browser (#808): a tab the user opens belongs to the
+  // chat in view, the panel's tabs follow the chat shown, and the panel
+  // cannot act on another chat's tab by its id.
+  const browserTabs = 'window.edith.browser.state().then(view => view.tabs.map(tab => tab.id).join())';
+  const blankTab = await js("window.edith.browser.open('')");
+  await until(`${browserTabs}.then(ids => ids === ${JSON.stringify(blankTab)})`);
+  await js(`${chatItem(firstChat)}.querySelector('.chat-open').click()`);
+  await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(firstChat)}`);
+  await until(`${browserTabs}.then(ids => ids === '')`);
+  assert.match(await js(`window.edith.browser.close(${JSON.stringify(blankTab)}).then(() => 'closed', error => error.message)`), /not open in this chat/);
+  await js(`${chatItem(secondChat)}.querySelector('.chat-open').click()`);
+  await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(secondChat)}`);
+  await until(`${browserTabs}.then(ids => ids === ${JSON.stringify(blankTab)})`);
+  await js(`window.edith.browser.close(${JSON.stringify(blankTab)})`);
+  await until(`${browserTabs}.then(ids => ids === '')`);
+
   // A risky approval waits inline in the second chat while the first works.
   await send('Run the risky command');
   await until("!!document.querySelector('#prompt.approval-risky')");
@@ -1773,6 +1860,7 @@ try {
   await shot('activity-packs');
   await js("document.getElementById('activity-toggle').click()");
   await until("document.getElementById('activity').hidden");
+  await checkPanelFault();
   // Settling: the chat moves to the Settled group and Wingman shows the most
   // recent open chat (none is created); reopening it moves it back.
   const settledChat = await selectedChat();
@@ -1834,8 +1922,9 @@ try {
   await shot('narrow-collapsed');
   await js("document.querySelector('.workspace-bar .show-sidebar').click()");
   await until("getComputedStyle(document.querySelector('#sidebar')).display !== 'none'");
+  await checkCrashLoop();
   assert.deepEqual(errors, []);
-  console.log(`Desktop smoke passed${setupMode ? ' (first-run setup)' : ''}: streaming, cancellation, concurrent chats, inline risky approval, isolated IPC, safe Markdown (tables, links, copy), sessions, settings, providers, model picker, commands, the embedded browser, artifacts, responsive layout.`);
+  console.log(`Desktop smoke passed${setupMode ? ' (first-run setup)' : ''}: streaming, cancellation, concurrent chats, inline risky approval, isolated IPC, safe Markdown (tables, links, copy), sessions, settings, providers, model picker, commands, the embedded browser, artifacts, responsive layout, a failing panel, the crash page.`);
   result = 0;
 } catch (error) { console.error(error); }
 finally {

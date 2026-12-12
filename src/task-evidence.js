@@ -1,41 +1,29 @@
 import { canonicalPath, resolveAbsPath } from './paths.js';
 import { createHash } from 'node:crypto';
 import { isAbsolute, normalize } from 'node:path';
-import { CUA_OBSERVING_OPERATIONS } from './computer/operations.js';
-import { canonicalJson, toolOperationKey } from './tool-results.js';
-
-// Canonical digest, not an expected value: session evidence and diagnostics must
-// never serialize the predicate's raw text. Session metadata is still private.
-function predicateHash(expect) {
-  return createHash('sha256').update(canonicalJson(expect)).digest('hex');
-}
+import { toolOperationKey } from './tool-results.js';
 
 const FILE_OBSERVATIONS = new Set(['read_file', 'file_info']);
 const FILE_MUTATIONS = new Set(['edit_file', 'delete_path', 'move_path', 'make_directory']);
-const NON_TARGET_OBSERVATIONS = new Set(['status', 'wait', 'get_screen_size', 'list_apps', 'list_windows']);
+// Actions of the computer tool (removed in 27.1) and their screen observations
+// (kind computer_state or computer_verified) are only ever restored from a
+// task saved by 6.4 or earlier: nothing records new ones.
 // Read-only calls that keep Wingman's own notes and look at nothing.
 export const BOOKKEEPING_TOOLS = new Set(['update_plan', 'task_notes', 'use_skill', 'load_tools']);
 // file_info on a path that is not there: a definite answer about the target.
 const confirmsAbsence = result => result.exists === false && /ENOENT/.test(String(result.error));
-function computerTarget(args = {}) {
-  const inner = args.arguments ?? {};
-  if (inner.target_id && inner.tab_id) return `browser:${inner.target_id}:${inner.tab_id}`;
-  if (inner.window) return `window:${inner.window}`;
-  if (args.operation?.startsWith('clipboard_')) return 'clipboard';
-  return null;
-}
 function actionTarget(name, args) {
-  return name === 'computer' ? computerTarget(args) : FILE_MUTATIONS.has(name) ? fileTarget(args.path ?? args.file_path) : null;
+  return FILE_MUTATIONS.has(name) ? fileTarget(args.path ?? args.file_path) : null;
 }
 // Untargeted actions (run_shell, custom tools, memory_save, ...) are matched
 // by their exact operation. Only a digest is kept: sessions never store arguments.
 const operationHash = (name, args) => createHash('sha256').update(toolOperationKey({ name, args })).digest('hex');
 
 // Whether a host check can ever verify this action: a file write with a
-// returned revision, or a Cua action bound to an expected predicate.
+// returned revision. A computer action from a 6.4 task cannot be checked
+// any more.
 export function isVerifiable(action) {
-  return action?.name === 'computer' ? Boolean(action.expectedPredicateHash)
-    : FILE_MUTATIONS.has(action?.name) && Boolean(action.expectedRevision);
+  return FILE_MUTATIONS.has(action?.name) && Boolean(action.expectedRevision);
 }
 const revision = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : null;
 const safeFileUri = uri => typeof uri === 'string' && uri.length <= 4096 && isAbsolute(uri) &&
@@ -88,10 +76,9 @@ const countOf = value => Number.isSafeInteger(value) && value >= 0;
 //   unchecked   it ran successfully and nothing can verify it (a shell
 //               command, memory_save, notify, a custom tool, a delete or
 //               move): done, but not independently checked;
-// (verified actions are resolved). A change on screen (computer) stays open
-// until verified: verify_state can always check one. Only open actions keep
-// a task from finishing; unchecked ones never make it Verified.
-export const isUnchecked = action => action.state === 'submitted' && action.name !== 'computer' && !isVerifiable(action);
+// (verified actions are resolved). Only open actions keep a task from
+// finishing; unchecked ones never make it Verified.
+export const isUnchecked = action => action.state === 'submitted' && !isVerifiable(action);
 
 // A failed or refused action that a later call of the same tool on the same
 // target then carried out (a shell script fixed and run again, an edit
@@ -453,9 +440,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
       const target = actionTarget(name, args);
       const action = { id: `${taskId}:${++serial}`, name, target,
         state: 'outcome_unknown', expectedRevision: null, observedAt: stamp(),
-        ...(target === null ? { operationHash: operationHash(name, args) } : {}),
-        ...(name === 'computer' && args.expect !== undefined ? {
-          operation: args.operation, expectedPredicateHash: predicateHash(args.expect) } : {}) };
+        ...(target === null ? { operationHash: operationHash(name, args) } : {}) };
       actions.push(action);
       inFlight.add(action.id);
       return action;
@@ -464,26 +449,6 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
     // verify the task's change, and the other way round.
     observe(name, args = {}, result = {}, observedAt = stamp()) {
       {
-        if (name === 'computer' && CUA_OBSERVING_OPERATIONS.has(args.operation) &&
-            !NON_TARGET_OBSERVATIONS.has(args.operation) && result.ok === true && result.complete !== false) {
-          const target = computerTarget(args);
-          if (target) {
-            const action = [...actions].reverse().find(item => item.name === 'computer' && item.target === target);
-            if (args.operation === 'verify_state' && result.verified === true && action?.state === 'submitted' &&
-                action.expectedPredicateHash && action.expectedPredicateHash === predicateHash(args.arguments.expect) &&
-                observedAt >= action.observedAt) {
-              const observation = { target, revision: null, observedAt, kind: 'computer_verified', actionId: action.id,
-                predicateHash: action.expectedPredicateHash };
-              action.state = 'verified';
-              action.verification = { predicate: 'cua_verify_state', observation };
-              observations.push(observation);
-            } else {
-              observations.push({ target, revision: null, observedAt, kind: 'computer_state', actionId: action?.id ?? null });
-            }
-            trimObservations();
-            noteInspection(item => item.name === 'computer' && item.target === target, observedAt);
-          }
-        }
         if (FILE_OBSERVATIONS.has(name) && result.complete !== false && (!result.error || confirmsAbsence(result))) {
           const target = fileTarget(args.filename ?? args.path ?? args.file_path);
           if (target) noteInspection(item => FILE_MUTATIONS.has(item.name) && item.target === target, observedAt);
@@ -519,7 +484,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
         for (const record of familyRecords()) record.observe(name, args, result, observedAt);
         return null;
       }
-      const target = name === 'computer' ? computerTarget(args) : FILE_MUTATIONS.has(name) ? fileTarget(args.path ?? args.file_path ?? result.path) : null;
+      const target = FILE_MUTATIONS.has(name) ? fileTarget(args.path ?? args.file_path ?? result.path) : null;
       const state = result.not_executed || result.denied ? 'not_executed'
         : result.outcome_unknown || result.cancelled || result.timeout || result.timed_out ? 'outcome_unknown'
         : result.error || result.ok === false || (typeof result.exit_code === 'number' && result.exit_code !== 0) ? 'failed' : 'submitted';
@@ -542,10 +507,6 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
             version: 1, sourceActionId: action.id, kind: 'saved_record', uri: result.artifact.uri,
             revision: result.artifact.revision, observedAt, privacy: 'private' } : null;
         if (candidate && validArtifact(candidate, action)) action.artifact = candidate;
-      }
-      if (!existing && name === 'computer' && args.expect !== undefined) {
-        action.operation = args.operation;
-        action.expectedPredicateHash = predicateHash(args.expect);
       }
       if (!existing) actions.push(action);
       return action;

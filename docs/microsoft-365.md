@@ -2,7 +2,7 @@
 
 Wingman can work in your Microsoft 365 account through Microsoft Graph, reading and writing mail, calendar, contacts, To Do tasks and OneDrive files. The tools are the on-demand group "graph" (`graph_status`, `graph_sign_in`, `graph_sign_out`, `graph_request`) on every platform. Sign in under Settings, Connections in the desktop app, or ask in any chat ("sign in to Microsoft 365"); then ask for the work, for example "what needs a reply in my inbox? Draft the replies."
 
-Microsoft 365 is the one built-in service integration. Wingman has no MCP client: other services go through custom tools, Wingman's browser and the computer tool.
+Microsoft 365 is the one built-in service integration. Wingman has no MCP client: other services go through custom tools and Wingman's browser.
 
 ## Signing in
 

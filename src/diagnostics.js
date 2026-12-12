@@ -11,7 +11,14 @@ export const RUN_ID = randomUUID().slice(0, 8);
 // identifier is kept as it is, never the provider's text.
 const REQUEST_FAILURE_KIND = /^[a-z][a-z_]{2,39}$/;
 
+// A malformed or protocol-violating model request (BridgeProtocolError,
+// src/protocol.js), told by its class, so no wording of the message can
+// change how it is recorded. Named rather than imported: diagnostics stays
+// free of the protocol module.
+const isBridgeProtocolError = (error) => error instanceof Error && error.constructor?.name === "BridgeProtocolError";
+
 export function failureKind(error) {
+  if (isBridgeProtocolError(error)) return "protocol_error";
   if (typeof error?.failureKind === "string" && REQUEST_FAILURE_KIND.test(error.failureKind)) return error.failureKind;
   const text = String(error?.message ?? error ?? "");
   for (const [code, pattern] of [
@@ -32,7 +39,7 @@ export function failureKind(error) {
     ["uia_failure", /UI Automation failed for this window/i],
     ["stale_target", /unknown or expired window handle/i],
     ["control_missing", /no visible control|not found/i],
-    ["protocol_error", /malformed edith host request|bridge batches|host requests must/i],
+    ["protocol_error", /malformed (?:edith|wingman) host request|unknown host tool|too many host requests/i],
     ["context_budget", /MAX_CONTEXT_CHARS/i],
     ["tool_round_limit", /tool rounds/i],
     ["no_progress", /identical .* operations/i],
@@ -51,7 +58,7 @@ export function errorFingerprint(error) {
 // Short identifiers only: names of tools, operations, models, phases.
 export const NAME_FIELDS = Object.freeze(["tool", "action", "source", "phase", "mode", "kind", "outcome", "job", "provider", "decision", "origin"]);
 const NAME_PATTERN = /^[a-zA-Z0-9_.:/-]{1,80}$/;
-// A source is one word ("cua", "rule", "policy"). A custom tool's result can
+// A source is one word ("rule", "policy"). A custom tool's result can
 // name anything as its source, so an address or a path is never recorded.
 const FIELD_PATTERNS = { source: /^[a-zA-Z0-9_-]{1,40}$/ };
 // Set by sanitizeDiagnostic from the error, never passed in.
@@ -59,8 +66,11 @@ export const ERROR_FIELDS = Object.freeze(["failure", "error_code", "error_finge
 export const NUMBER_FIELDS = Object.freeze([
   "ok", "attempted", "port", "duration_ms", "status", "exit_code", "tab_count", "selection_required", "script_line",
   "round", "rounds", "tool_calls", "attempt", "retries", "count", "chars", "chars_before", "chars_after", "dropped",
-  "messages", "result_chars", "bytes", "prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens",
-  "total_tokens", "request", "depth", "items", "images", "cost_microusd",
+  "messages", "result_chars", "max_result_chars", "bytes", "prompt_tokens", "completion_tokens", "cached_tokens",
+  "cache_write_tokens", "reasoning_tokens", "total_tokens", "request", "depth", "items", "images", "cost_microusd",
+  // The watchdog's stalls and process health (src/watchdog.js).
+  "cpu_ms", "in_flight", "rss_mb", "heap_used_mb", "open_chats", "working_chats", "shell_hosts", "app_processes", "app_memory_mb",
+  "app_cpu_percent", "delay_p99_ms", "delay_max_ms", "loop_busy_percent", "stalls",
 ]);
 
 // Deliberately store metadata only. Arbitrary error messages can echo passwords,

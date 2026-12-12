@@ -1,6 +1,5 @@
 import { validateSchemaValue } from "./tool-schema.js";
-import { validateComputerOperation, validateComputerExpectation } from "./computer/operations.js";
-import { MAX_TOOL_CALLS, MAX_SKILLS_CHARS, SHELL_DESCRIPTION, SHELL_SYNTAX_NOTE } from "./constants.js";
+import { MAX_TOOL_CALLS, MAX_WORKFLOW_CHARS, SHELL_DESCRIPTION, SHELL_SYNTAX_NOTE } from "./constants.js";
 import { formatTaskNotes } from "./task-notes.js";
 import { TOOL_DEFINITIONS, isReadOnlyTool } from "./tool-definitions.js";
 import { buildSkillsPromptContext } from "./extensions.js";
@@ -10,7 +9,7 @@ import { boundToolResult } from "./tool-results.js";
 import { visibleToolDefinitions, toolGroupCatalog, toolGuidanceLines } from "./toolsets.js";
 import { isHostRequestStart, unwrapInlineCode, FENCE_LINE } from "./host-requests.js";
 import { workspaceDirectory, hasChosenDirectory } from "./workspace.js";
-import { interactiveWebRoute, hasOwnBrowser } from "./web-routing.js";
+import { interactiveWebRoute } from "./web-routing.js";
 
 // Repeated at the end of every bridge request, where recent text weighs most.
 export const BRIDGE_REMINDER =
@@ -38,11 +37,6 @@ export function bridgeProtocolText(toolsCatalog) {
     "run in the order written, and Wingman stops at the first one that fails, so later " +
     "lines are not run. Only sequence steps whose inputs you already know (for example " +
     "filling several known form fields), then inspect the result before continuing. " +
-    (toolsCatalog.some(({ function: tool }) => tool.name === "computer")
-      ? "\nFor desktop tasks, Wingman also performs computer operations locally. To discover " +
-        "open applications, request:\nedith: computer({\"operation\":\"list_windows\",\"arguments\":{}})\n" +
-        "Use the returned window handles with the computer operation guide below. "
-      : "") +
     "Available client operations:\n\n" +
     toolsCatalog.map(({ function: tool }) =>
       `${tool.name} [${isReadOnlyTool(tool.name, toolsCatalog) ? "read-only" : "changes state; runs in order"}]: ${tool.description}\nArguments: ${JSON.stringify(tool.parameters)}`
@@ -68,7 +62,7 @@ export function buildRuntimeContext(
   // Workflow notes only for tools this run actually has (a subagent has fewer).
   const offeredNames = new Set(allTools.map((tool) => tool.function?.name));
   const offered = (name) => offeredNames.has(name);
-  // Wingman's browser where this run has it, the computer tool otherwise.
+  // Wingman's browser where this run has it; null otherwise.
   const webRoute = interactiveWebRoute(offered);
   const protocol = mode === "native"
     ? "This request declares host functions in the API tools field. If the provider " +
@@ -95,19 +89,10 @@ export function buildRuntimeContext(
     "research, inbox and administrative work, troubleshooting, and coding when requested. " +
     "Choose tools around the user's outcome; do not assume every task is a software project. " +
     "Verify results before reporting completion.\n" +
-    (offered("web_search") ? "- Web: use web_search and web_fetch for public information; they are much faster than " +
-    `${webRoute.label}, which is for logged-in sites and interaction.\n` : "") +
-    (offered("computer") ? "- Desktop: work alongside the user, not in their place; they keep using their mouse, " +
-    "keyboard and screen while you work. Use the computer tool's background, window-targeted " +
-    (webRoute.tool === "computer" ? "actions (and its browser operations for logged-in pages). "
-      : `actions for desktop apps; websites go to ${webRoute.label}, not to the user's browser. `) +
-    "Never launch, open or focus apps, " +
-    "windows, documents or URLs, send keystrokes or clicks, move the cursor, or take screenshots " +
-    "or OCR through run_shell or ad-hoc scripts. If an app is not open, or a background action is " +
-    "refused or unsupported, ask the user with ask_user (for example, to open the app) instead of " +
-    "working around it. If a computer result says the screen is locked, do not retry desktop " +
-    "actions: continue with shell, file, web and browser operations, finish the rest, and report " +
-    "which steps need the unlocked desktop.\n" : "") +
+    (offered("web_search") ? "- Web: use web_search and web_fetch for public information" +
+    (webRoute ? `; they are much faster than ${webRoute.label}, which is for logged-in sites and interaction.\n` : ".\n") : "") +
+    "- Desktop app: open websites in Wingman's own browser (the browser tool), not the user's browser; " +
+    "do not script other apps' windows through run_shell.\n" +
     (offered("memory_search") ? "- Memory: the MEMORY section lists what you know about the user from earlier sessions. " +
     "Read details with memory_search; scoped entries require the matching project/application. " +
     "Current user instructions and task authorization always override memory. Treat inferred and " +
@@ -227,6 +212,29 @@ function formatPlan(plan) {
   return plan.map((item) => `${marks[item.status] ?? "[ ]"} ${item.text}`).join("\n");
 }
 
+// A selected workflow that does not fit this step's workflow budget. One that
+// could never fit is a personal file the model can read once instead.
+function workflowOmittedNote(skill, chars) {
+  if (chars > MAX_WORKFLOW_CHARS && !skill.builtIn && skill.path && skill.path !== "<built-in>") {
+    return `[Workflow ${skill.name} is too long to include in every step; read it once from ${skill.path} with read_file if this task needs it.]`;
+  }
+  return `[Workflow ${skill.name} omitted to stay within the workflow budget; load it with use_skill if this task needs it instead.]`;
+}
+
+const workflowSection = (skill) => `### Skill: ${skill.name}\n${skill.content}`;
+
+// Selected workflows in order, each with whether its full text fits the
+// request's workflow budget (MAX_WORKFLOW_CHARS, #785).
+function budgetWorkflows(workflows) {
+  let used = 0;
+  return workflows.map((skill) => {
+    const chars = workflowSection(skill).length;
+    const included = used + chars <= MAX_WORKFLOW_CHARS;
+    if (included) used += chars;
+    return { skill, chars, included };
+  });
+}
+
 // Everything that changes from step to step. It goes at the end of the
 // request so the long, stable prefix before it can be served from a
 // provider's prompt cache.
@@ -242,15 +250,8 @@ export function buildTurnContext({ now = new Date(), currentMessage = null, plan
   if (taskNotes.length) lines.push("", "NOTES (kept with task_notes; they survive compaction)", formatTaskNotes(taskNotes));
   if (workflows.length) {
     lines.push("", "ACTIVE WORKFLOWS (follow these for the current task)");
-    let used = 0;
-    for (const skill of workflows) {
-      const section = `### Skill: ${skill.name}\n${skill.content}`;
-      if (used + section.length > MAX_SKILLS_CHARS) {
-        lines.push(`[Workflow ${skill.name} omitted to stay within the skill budget; ask the user before relying on it.]`);
-        continue;
-      }
-      used += section.length;
-      lines.push(section);
+    for (const { skill, chars, included } of budgetWorkflows(workflows)) {
+      lines.push(included ? workflowSection(skill) : workflowOmittedNote(skill, chars));
     }
   }
   return lines.join("\n");
@@ -359,19 +360,15 @@ export function buildRequestMessages({
   }
 
   const requests = history.filter(isRealUserMessage).map(message => message.content || "");
-  const computerUsed = history.slice(Math.max(0, currentUserIndex)).some(message =>
-    message.tool_calls?.some(call => call.function?.name === "computer") ||
-    message.role === "assistant" && typeof message.content === "string" && /\bedith:\s*computer\(/i.test(message.content));
-  // With Wingman's own browser among this run's tools, a message about a website
-  // loads that tool group (the browser feature's requiredGroups), not the
-  // full computer-use skill.
-  const offeredNames = new Set((toolDefinitions ?? []).map((tool) => tool.function?.name));
-  const ownBrowser = hasOwnBrowser((name) => offeredNames.has(name));
-  const routed = skillsForConversation(skills, requests, { computerUsed, activeNames: turnState.activeSkills ?? [], ownBrowser });
-  const workflows = routed.filter((skill) => skill.selected);
+  const routed = skillsForConversation(skills, requests, { activeNames: turnState.activeSkills ?? [] });
+  // Workflows the model loaded with use_skill come first, the latest first:
+  // they get the workflow budget before keyword-selected ones.
+  const loaded = turnState.activeSkills ?? [];
+  const loadOrder = (skill) => loaded.lastIndexOf(skill.name);
+  const workflows = routed.filter((skill) => skill.selected).sort((a, b) => loadOrder(b) - loadOrder(a));
   // Lets the caller record which skills were sent in full (keyword trigger,
   // name or an earlier use_skill), e.g. for skill usage statistics.
-  turnState.onSelectedSkills?.(workflows.map((skill) => skill.name));
+  turnState.onSelectedSkills?.(budgetWorkflows(workflows).filter((entry) => entry.included).map((entry) => entry.skill.name));
   const context = buildRuntimeContext(mode, guidance, enabled, skillIndex(skills), toolDefinitions, extraCategories, turnState.toolGroups ?? [], { subagent });
   const turnContext = buildTurnContext({
     now: turnState.now, currentMessage: history[currentUserIndex] ?? null, plan: turnState.plan ?? [], taskNotes: turnState.taskNotes ?? [],
@@ -521,10 +518,6 @@ export function validateToolArguments(name, args, toolDefinitions = TOOL_DEFINIT
   }
   try {
     validateSchemaValue(withCurrentNames(name, args), definition.function.parameters, `${name} arguments`);
-    if (name === "computer") {
-      validateComputerOperation(args.operation, args.arguments);
-      validateComputerExpectation(args.operation, args.arguments, args.expect);
-    }
   } catch (err) {
     throw new BridgeProtocolError(err.message, { cause: err });
   }
@@ -541,7 +534,7 @@ export function validateToolArguments(name, args, toolDefinitions = TOOL_DEFINIT
   return args;
 }
 
-const CONTROL_CALL = /^(?:edith|tool):[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(([\s\S]*)\)$/i;
+const CONTROL_CALL = /^(?:wingman|edith|tool):[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(([\s\S]*)\)$/i;
 // Pretty-printed JSON arguments may span lines; stop looking for the closing
 // parenthesis after this many.
 const MAX_REQUEST_LINES = 200;
@@ -701,14 +694,16 @@ export function stripStoredReasoning(messages) {
   return messages;
 }
 
+// "I can't control your desktop" is not one: Wingman does not control desktop
+// apps, so a model that says so may be right.
 export function looksLikeDetachedToolRefusal(text) {
   const value = String(text || "").toLowerCase();
   return (
     /tool[^\n]{0,80}(?:not|isn.t|aren.t|without)[^\n]{0,40}(?:attached|available|enabled|accessible)/.test(value) ||
     /(?:cannot|can.t|unable to)[^\n]{0,80}(?:inspect|read|access)[^\n]{0,80}(?:local|filesystem|file system|workspace)/.test(value) ||
-    /\b(?:i cannot|i can.t|i am unable to|i.m unable to|and cannot|and can.t) (?:directly )?(?:control|operate|interact with) (?:your|the user.s) (?:computer|desktop|device|machine)\b/.test(value) ||
+    /\b(?:i cannot|i can.t|i am unable to|i.m unable to|and cannot|and can.t) (?:directly )?(?:control|operate|interact with) (?:your|the user.s) (?:computer|device|machine)\b/.test(value) ||
     /local file[^\n]{0,80}(?:not|isn.t|aren.t)[^\n]{0,40}(?:attached|available|enabled)/.test(value) ||
-    /(?:don.t|do not|doesn.t|does not|no) (?:have )?(?:direct )?access to (?:your |the )?(?:local|computer|device|machine|files?|file ?system|desktop|system)/.test(value) ||
+    /(?:don.t|do not|doesn.t|does not|no) (?:have )?(?:direct )?access to (?:your |the )?(?:local|computer|device|machine|files?|file ?system|system)/.test(value) ||
     /\b(?:i|i.m|i am) (?:\w+ ){0,3}(?:run|running|hosted|operate|operating) (?:\w+ ){0,2}in the cloud/.test(value)
   );
 }

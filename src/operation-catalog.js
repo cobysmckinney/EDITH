@@ -1,6 +1,5 @@
 // The validator behind each operation-based tool (the browser tool in
-// src/browser/operations.js, the computer tool in src/computer/operations.js).
-// A module gives its table of operations, its argument kinds and its
+// src/browser/operations.js). A module gives its table of operations, its argument kinds and its
 // cross-field rules; every call is checked against them before anything is
 // dispatched. Messages start with the operation's name so a refusal says
 // which call it was about.
@@ -16,7 +15,7 @@ export const operation = (fields, required = [], tags = {}) => ({ fields, requir
 // A JSON object as parsed from a tool call, not an instance of some class.
 export const isPlainRecord = (value) => isRecord(value) && Object.getPrototypeOf(value) === Object.prototype;
 
-// Argument kinds both tools take, and the same scroll bounds.
+// Argument kinds an operation table can take, and the scroll bounds.
 export const COMMON_KINDS = Object.freeze({
   uint: (value) => Number.isSafeInteger(value) && value >= 0,
   boolean: (value) => typeof value === "boolean",

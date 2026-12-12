@@ -34,7 +34,7 @@ const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { formatToolApproval } = await import("../src/ui-helpers.js");
 const { describeTool } = await import("../src/repl-style.js");
-const { canEditSkill, diffLines, suggestionChanges, editErrorText } = await import("../src/desktop/renderer/learning-view.js");
+const { canEditSkill, diffLines, suggestionChanges } = await import("../src/desktop/renderer/learning-view.js");
 
 mkdirSync(CONFIG_DIR, { recursive: true });
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\nLEARNING=off\n";
@@ -435,8 +435,4 @@ test("diff lines are classified for display and stay plain text", () => {
   assert.deepEqual(suggestionChanges({ diff: "  a\n- b\n+ c\n+ d", preview: "x" }), { text: "  a\n- b\n+ c\n+ d", isDiff: true, added: 2, removed: 1 });
   assert.deepEqual(suggestionChanges({ diff: "", preview: "# New\n" }), { text: "# New\n", isDiff: false, added: 0, removed: 0 });
   assert.deepEqual(suggestionChanges({ preview: "a fact" }), { text: "a fact", isDiff: false, added: 0, removed: 0 });
-  // A refusal from the main process is shown without the IPC wrapper.
-  assert.equal(editErrorText(new Error("Error invoking remote method 'edith:learning-edit': SkillEditError: Not saved: it is empty.")), "Not saved: it is empty.");
-  assert.equal(editErrorText(new Error("Error invoking remote method 'edith:learning-suggestion': Error: That suggestion is no longer pending.")), "That suggestion is no longer pending.");
-  assert.equal(editErrorText("plain"), "plain");
 });

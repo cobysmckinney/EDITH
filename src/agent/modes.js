@@ -13,7 +13,6 @@
 import { isReadOnlyTool } from "../tool-definitions.js";
 import { normalizePlan } from "../agent-tools.js";
 import { readTunables } from "../config.js";
-import { cuaForegroundAllowed, onCuaForegroundChange } from "../computer/cua.js";
 
 export const APPROVAL_MODES = ["ask", "auto", "plan"];
 export const PROPOSE_PLAN_NAME = "propose_plan";
@@ -76,10 +75,8 @@ export function installModes(ctx) {
   function publishMeta(extra = {}) {
     const tunables = ctx.operation?.tunables ?? readTunables().tunables;
     ui.setMeta?.({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, model: ctx.currentModel(), approvalMode: currentMode(tunables),
-      foreground: cuaForegroundAllowed(), directory: ctx.workspace.directory, ...extra });
+      directory: ctx.workspace.directory, ...extra });
   }
-  // Foreground control is process-wide; every chat shows the change.
-  const stopForegroundUpdates = onCuaForegroundChange(() => { if (!ctx.closed && !ui.closed) publishMeta(); });
 
   // Returns an error message, or "" when the mode was set.
   function setApprovalMode(mode) {
@@ -134,6 +131,6 @@ export function installModes(ctx) {
     return withPlan.get(definitions);
   }
 
-  return { stopForegroundUpdates, currentMode, confirmTools, setApprovalMode, admitInMode, proposePlan, modeDefinitions, publishMeta,
+  return { currentMode, confirmTools, setApprovalMode, admitInMode, proposePlan, modeDefinitions, publishMeta,
     modeNote: (tunables) => MODE_NOTES[currentMode(tunables)] };
 }

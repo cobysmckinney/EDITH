@@ -109,7 +109,12 @@ test("update takes a channel, a runtime folder and releases to keep, and says wh
   assert.throws(() => parseUpdateArguments(["--channel", "nightly"]), /stable or beta/);
   assert.throws(() => parseUpdateArguments(["--keep", "../x"]), /release commit/);
   assert.throws(() => parseUpdateArguments(["--runtime-dir"]), /needs a value/);
-  assert.throws(() => parseUpdateArguments(["--force"]), /Unknown option/);
+  assert.throws(() => parseUpdateArguments(["force"]), /Unknown option/);
+  // An option a newer release added is skipped with its value, with a warning.
+  const warnings = [];
+  assert.deepEqual(parseUpdateArguments(["--future-flag", "1", "--channel", "beta", "--quiet", "--keep", "abcdef1234"], { warn: (line) => warnings.push(line) }),
+    { channel: "beta", runtimeDirectory: null, keep: ["abcdef1234"] });
+  assert.deepEqual(warnings, ["Wingman: ignoring --future-flag, which this release does not know.", "Wingman: ignoring --quiet, which this release does not know."]);
   const calls = [], lines = [];
   const install = async (options) => { calls.push(options); return { status: "updated", version: "6.3.0", from: "6.2.0", channel: "stable" }; };
   assert.equal(await runUpdate(["--runtime-dir", "/pf/Wingman/electron", "--keep", "abcdef1234"], { root: "/pf/Wingman", write: (line) => lines.push(line), install, platform: "linux" }), 0);

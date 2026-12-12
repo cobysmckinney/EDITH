@@ -77,7 +77,7 @@ test("the installer installs a release from its source archive, checked against 
   assert.ok(existsSync(join(target, "node_modules")), "dependencies installed");
   assert.deepEqual(JSON.parse(readFileSync(join(target, "release.json"), "utf8")),
     { version: "9.9.9", commit: "abcdef1234567", releasedAt: "2026-11-20T10:00:00.000Z", channel: "stable" });
-  assert.deepEqual(JSON.parse(readFileSync(join(target, "versions", "active.json"), "utf8")), { channel: "stable", stable: null, beta: null });
+  assert.deepEqual(JSON.parse(readFileSync(join(target, "versions", "active.json"), "utf8")), { channel: "stable", stable: null, beta: null, previous: { stable: null, beta: null } });
   assert.deepEqual(site.requests.filter((path) => !path.startsWith("channels/")).map((path) => path.split("/")[0]), ["source"], "one download");
   assert.deepEqual(site.requests.filter((path) => path.startsWith("channels/")), ["channels/stable.json", "channels/stable.json.sig"],
     "the release's installer checks the manifest the bootstrap downloaded");
@@ -312,6 +312,28 @@ test("a beta install uses the other channel when one channel's release informati
   await assert.rejects(installed({ ...expiredStable, ...beta }, "stable"), /stable release information expired/, "a stable install has no other channel");
   const forged = { ...beta, "channels/beta.json.sig": stable["channels/stable.json.sig"] };
   await assert.rejects(installed({ ...stable, ...forged }), /not signed by the Wingman release key/, "only expiry and absence are tolerated");
+});
+
+test("the installer reads a manifest whose signature does not match once more before refusing it", async () => {
+  const fresh = release(FILES, { commit: "2222222" });
+  const old = release(FILES, { commit: "1111111" });
+  // Mid-publish: the new manifest is up, its signature still the old one's.
+  const serve = (signatures) => {
+    const reads = [];
+    const fetchImpl = async (url) => {
+      reads.push(url.split("/").pop());
+      if (!url.endsWith(".sig")) return new Response(fresh["channels/stable.json"]);
+      return new Response(signatures[Math.min(reads.filter((name) => name.endsWith(".sig")).length - 1, signatures.length - 1)]);
+    };
+    return { reads, options: { fetchImpl, curl: () => null, publicKeys: [keys.publicKey], signatureRetryMs: 1 } };
+  };
+  const once = serve([old["channels/stable.json.sig"], fresh["channels/stable.json.sig"]]);
+  assert.equal((await latestRelease("https://updates.invalid/", "stable", once.options)).commit, "2222222");
+  assert.equal(once.reads.length, 4);
+  const twice = serve([old["channels/stable.json.sig"]]);
+  await assert.rejects(latestRelease("https://updates.invalid/", "stable", twice.options),
+    /^Error: The stable release on updates\.invalid is not signed by the Wingman release key, so nothing was installed\.$/);
+  assert.equal(twice.reads.length, 4, "one retry only");
 });
 
 test("the installer reads from a signed manifest only what it needs to run the release's installer", () => {
@@ -558,11 +580,28 @@ test("install.ps1 installs under Program Files as an administrator, running only
 // or installed, and the launcher it writes is what is checked.
 const unixOnly = { skip: !["linux", "darwin"].includes(process.platform) && "install.sh runs on macOS and Linux" };
 
-test("install.sh writes absolute paths into the edith command when given relative folders", unixOnly, (t) => {
+// #816: Node.js 24 is the minimum. Node.js is never installed for you: the
+// script names the version needed and where to get it, and downloads nothing.
+test("install.sh stops on Node.js 22 and says which version is needed", unixOnly, (t) => {
   const directory = folder(t);
   const stubs = join(directory, "stubs");
   mkdirSync(stubs);
   writeFileSync(join(stubs, "node"), "#!/usr/bin/env bash\nif [[ ${1:-} == -p ]]; then echo 22.13.0; fi\nexit 0\n", { mode: 0o755 });
+  writeFileSync(join(stubs, "curl"), `#!/usr/bin/env bash\necho called > "${join(directory, "curl-called")}"\nexit 1\n`, { mode: 0o755 });
+  const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
+    env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, EDITH_INSTALL_DIR: join(directory, "edith"), EDITH_BIN_DIR: join(directory, "bin") } });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout + result.stderr, /Wingman needs Node\.js 24 or newer \(found 22\.13\.0\)\./);
+  assert.match(result.stdout + result.stderr, /https:\/\/nodejs\.org|brew install node/);
+  assert.equal(existsSync(join(directory, "curl-called")), false, "nothing is downloaded");
+  assert.equal(existsSync(join(directory, "bin", "edith")), false);
+});
+
+test("install.sh writes absolute paths into the edith command when given relative folders", unixOnly, (t) => {
+  const directory = folder(t);
+  const stubs = join(directory, "stubs");
+  mkdirSync(stubs);
+  writeFileSync(join(stubs, "node"), "#!/usr/bin/env bash\nif [[ ${1:-} == -p ]]; then echo 24.11.0; fi\nexit 0\n", { mode: 0o755 });
   writeFileSync(join(stubs, "curl"), "#!/usr/bin/env bash\nwhile (( $# )); do if [[ $1 == -o ]]; then : > \"$2\"; fi; shift; done\n", { mode: 0o755 });
   const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
     env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, EDITH_INSTALL_DIR: "./edith", EDITH_BIN_DIR: "bin" } });

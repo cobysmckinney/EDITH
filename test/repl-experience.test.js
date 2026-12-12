@@ -146,7 +146,7 @@ test("completion offers commands and leaves task prose alone", () => {
 
 test("built-in workflows are shipped, relevant workflows expand, and oversized skills stay whole", () => {
   const skills = readBuiltInSkills();
-  assert.equal(skills.length, 7);
+  assert.equal(skills.length, 6);
   assert.ok(skills.every((skill) => skill.content.length > 500));
   const selected = skillsForTask(skills, "Triage the support tickets");
   assert.match(selected.find((skill) => skill.name === "ticket-triage").content, /read-back result/);
@@ -175,19 +175,6 @@ test("skill routing selects task intent, carries continuations, and drops old to
   assert.deepEqual(conversation(["Triage the support ticket queue", "Now do the next batch"]), ["ticket-triage"]);
   assert.deepEqual(conversation(["Research the policy", "Now enter rows from this CSV into the CRM"]), ["data-entry"]);
   assert.deepEqual(conversation(["Triage the support ticket queue", "Summarize this log", "Continue"]), []);
-});
-
-test("computer guidance stays compact until a graphical request or computer call", () => {
-  const skills = readBuiltInSkills();
-  const quiet = skillsForTask(skills, "Hi");
-  const computer = quiet.find(skill => skill.name === "computer-use");
-  assert.equal(computer.selected, false);
-  assert.ok(computer.content.length < 300);
-  const prompt = buildSkillsPromptContext(quiet);
-  assert.ok(prompt.length < 3000);
-  assert.ok(prompt.length < MAX_SKILLS_CHARS);
-  assert.equal(skillsForTask(skills, "Inspect the browser page").find(skill => skill.name === "computer-use").selected, true);
-  assert.equal(skillsForTask(skills, "Continue", { computerUsed: true }).find(skill => skill.name === "computer-use").selected, true);
 });
 
 test("personal skills stay discoverable and expand only when selected", () => {

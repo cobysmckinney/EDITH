@@ -7,7 +7,8 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { diagnosticEvents, failureKind, errorFingerprint, recordDiagnostic, RUN_ID, NAME_FIELDS, NUMBER_FIELDS, ERROR_FIELDS } from "./diagnostics.js";
-import { readRecentEvents, eventLogSummary, eventLogWriting } from "./event-log.js";
+import { readRecentEvents, eventLogSummary, eventLogWriting, eventLogHealth } from "./event-log.js";
+import { stallSummary } from "./watchdog-state.js";
 import { CONFIG_DIR, DEBUG_DIR, POWERSHELL_HOST } from "./constants.js";
 import { powerShell7, windowsPowerShell } from "./windows-system.js";
 import { shellEnvironment } from "./shell-environment.js";
@@ -20,6 +21,13 @@ const MAX_PACK_BYTES = 8_000_000;
 const MAX_SAVED_PACKS = 40;
 export const PACK_BEGIN = "-----BEGIN EDITH DEBUG PACK-----";
 export const PACK_END = "-----END EDITH DEBUG PACK-----";
+// The block markers, file names and schema a later release writes. Packs are
+// read, listed and pruned under either name, so a pack saved by another copy
+// of Wingman, older or newer, still opens and still counts against the bound.
+const PACK_MARKERS = [[PACK_BEGIN, PACK_END], ["-----BEGIN WINGMAN DEBUG PACK-----", "-----END WINGMAN DEBUG PACK-----"]];
+const PACK_FILE = /^(?:edith|wingman)-debug-.*\.txt$/;
+const PACK_FILE_PARTS = /^(?:edith|wingman)-debug-(.+?)-(manual|incident-([a-z0-9_]+))\.txt$/;
+const PACK_SCHEMA = /^(?:edith|wingman)-debug-v\d+$/;
 
 // The settings a debug pack may show (safeForDiagnostics in
 // src/settings-registry.js), only when their value has the expected shape:
@@ -175,9 +183,12 @@ export function buildDebugPack({ incident = null } = {}) {
       cpus: cpus().length, total_memory_mb: Math.round(totalmem() / 1e6), free_memory_mb: Math.round(freemem() / 1e6),
       terminal: { input_tty: Boolean(process.stdin.isTTY), output_tty: Boolean(process.stdout.isTTY), columns: process.stdout.columns, rows: process.stdout.rows } },
     process: { uptime_s: Math.round(process.uptime()), rss_mb: Math.round(memory.rss / 1e6), heap_used_mb: Math.round(memory.heapUsed / 1e6) },
+    // Counts of this process: event-log writes that failed, and stalls the
+    // watchdog measured (src/watchdog.js).
+    event_log: eventLogHealth(),
+    stalls: stallSummary(),
     config_readable: configReadable, settings: safeConfig(configText, process.env),
     interface: process.versions.electron ? "desktop" : "terminal",
-    cua: { version: manifest.dependencies?.["@trycua/cua-driver"] || "unknown" },
     edith_dir: edithDirectorySummary(configDir),
     agent: agentState(),
     sources: sourceHashes(),
@@ -212,12 +223,6 @@ export async function powerShellFacts({ host = POWERSHELL_HOST, env = process.en
 export async function collectDebugPack(options = {}) {
   const pack = buildDebugPack(options);
   pack.powershell = process.platform === "win32" ? await powerShellFacts() : { supported_platform: false };
-  // Reports the driver as it is; collecting a pack never starts Cua or waits
-  // behind queued computer actions.
-  if (options.probeCua !== false) {
-    const { getCuaState } = await import("./computer/cua.js");
-    pack.cua.state = getCuaState();
-  }
   return pack;
 }
 
@@ -238,20 +243,29 @@ export function formatDebugPack(pack) {
   return lines.join("\n");
 }
 
+// Where the encoded pack is in a pack file: [start, end] of its text, or null.
+function packBlock(text) {
+  for (const [begin, finish] of PACK_MARKERS) {
+    const start = text.indexOf(begin), end = text.indexOf(finish);
+    if (start >= 0 && end > start) return [start + begin.length, end];
+  }
+  return null;
+}
+
 export function parseDebugPackFile(text) {
-  const start = text.indexOf(PACK_BEGIN), end = text.indexOf(PACK_END);
-  if (start < 0 || end < start) throw new Error("No Wingman debug pack block found.");
-  return decodeDebugPack(text.slice(start + PACK_BEGIN.length, end));
+  const block = packBlock(text);
+  if (!block) throw new Error("No Wingman debug pack block found.");
+  return decodeDebugPack(text.slice(...block));
 }
 
 export function listDebugPacks() {
   let names;
-  try { names = readdirSync(DEBUG_DIR).filter((name) => /^edith-debug-.*\.txt$/.test(name)); } catch { return []; }
+  try { names = readdirSync(DEBUG_DIR).filter((name) => PACK_FILE.test(name)); } catch { return []; }
   return names.map((name) => {
     const path = join(DEBUG_DIR, name);
     let stats;
     try { stats = statSync(path); } catch { return null; }
-    const match = /^edith-debug-(.+?)-(manual|incident-([a-z0-9_]+))\.txt$/.exec(name);
+    const match = PACK_FILE_PARTS.exec(name);
     return { name, path, size: stats.size, modified: stats.mtime.toISOString(), trigger: match?.[2]?.startsWith("incident") ? "incident" : "manual", kind: match?.[3] ?? null };
   }).filter(Boolean).sort((a, b) => b.modified.localeCompare(a.modified) || b.name.localeCompare(a.name));
 }
@@ -370,6 +384,21 @@ function powerShellLine(powershell) {
   return `${state}${edition ? ` (${edition})` : ""}${installed}`;
 }
 
+// "2 write failures since start; failing now, retried later". Packs from
+// before 27.1 have neither this line nor the stalls line.
+function eventLogLine(health) {
+  const failures = Number(health.write_failures) || 0, dropped = Number(health.dropped_lines) || 0;
+  return `${failures} write failure${failures === 1 ? "" : "s"} since start` +
+    `${dropped ? `, ${dropped} lines dropped while failing` : ""}${health.failing ? "; failing now, retried later" : ""}`;
+}
+
+function stallsLine(stalls) {
+  if (stalls.watched === false) return "not measured in this process";
+  const count = Number(stalls.last_24h) || 0;
+  const longest = Number(stalls.longest_ms) || 0;
+  return `${count} in the last 24 h${count ? ` (longest ${(longest / 1000).toFixed(1)} s)` : ""}, ${Number(stalls.since_start) || 0} since start (this process)`;
+}
+
 function eventLine(event) {
   const fields = EVENT_FIELDS.filter((key) => known(event[key])).map((key) => `${key}=${plain(event[key], 40)}`).join(" ").slice(0, 1000);
   return `  ${clock(event.at)}  ${plain(event.event, 40) || "?"}${fields ? `  ${fields}` : ""}`;
@@ -377,7 +406,7 @@ function eventLine(event) {
 
 // events: how many of the newest events to list (0 to 400).
 export function describeDebugPack(pack, { events = DEFAULT_READ_EVENTS } = {}) {
-  if (!pack || typeof pack !== "object" || !/^edith-debug-v\d+$/.test(pack.schema ?? "")) throw new Error("This is not a Wingman debug pack.");
+  if (!pack || typeof pack !== "object" || !PACK_SCHEMA.test(pack.schema ?? "")) throw new Error("This is not a Wingman debug pack.");
   const system = record(pack.system), running = record(pack.process), cua = record(pack.cua), powershell = record(pack.powershell);
   const lines = [
     `Wingman debug pack (${plain(pack.schema, 30)})`,
@@ -389,9 +418,14 @@ export function describeDebugPack(pack, { events = DEFAULT_READ_EVENTS } = {}) {
       `${Number(system.total_memory_mb) || 0} MB memory (${Number(system.free_memory_mb) || 0} MB free)`,
     `Process:   running ${Number(running.uptime_s) || 0} s, ${Number(running.rss_mb) || 0} MB in use (${Number(running.heap_used_mb) || 0} MB JavaScript heap)`,
     `Settings:  ${pack.config_readable === false ? "the config file could not be read; " : ""}${settingsLine(pack.settings)}`,
-    `Stored:    ${storedLine(pack.edith_dir)}`,
-    `Cua:       driver ${plain(cua.version, 40) || "unknown"}${known(record(cua.state).driver) ? `, ${plain(record(cua.state).driver, 40).replaceAll("_", " ")}` : ""}`,
+    `Stored:    ${storedLine(pack.data_dir ?? pack.wingman_dir ?? pack.edith_dir)}`,
+    ...(known(pack.event_log) ? [`Event log: ${eventLogLine(record(pack.event_log))}`] : []),
+    ...(known(pack.stalls) ? [`Stalls:    ${stallsLine(record(pack.stalls))}`] : []),
   ];
+  // Packs from 6.4 and earlier describe the Cua driver too.
+  if (pack.cua && typeof pack.cua === "object") {
+    lines.push(`Cua:       driver ${plain(cua.version, 40) || "unknown"}${known(record(cua.state).driver) ? `, ${plain(record(cua.state).driver, 40).replaceAll("_", " ")}` : ""}`);
+  }
   if (powershell.supported_platform) lines.push(`PowerShell: ${powerShellLine(powershell)}`);
   lines.push(...agentLines(pack.agent));
   const all = [...list(pack.recent_log), ...list(pack.events)].filter((event) => event && typeof event === "object");
@@ -415,7 +449,7 @@ export function readDebugPackFile(path) {
 // A saved pack's text, chosen by its name in listDebugPacks (never a path):
 // "contents" is the plain-text summary above, "file" the pack file itself
 // (what the user pastes into a report). Both are plain text.
-const SAVED_PACK_NAME = /^edith-debug-[A-Za-z0-9._-]{1,200}\.txt$/;
+const SAVED_PACK_NAME = /^(?:edith|wingman)-debug-[A-Za-z0-9._-]{1,200}\.txt$/;
 export function savedDebugPackText(name, view = "contents") {
   if (typeof name !== "string" || !SAVED_PACK_NAME.test(name)) throw userError("Unknown debug pack.");
   if (view !== "contents" && view !== "file") throw userError("Choose the pack's contents or its file.");
@@ -424,7 +458,7 @@ export function savedDebugPackText(name, view = "contents") {
   if (view === "contents") return describeDebugPack(readDebugPackFile(pack.path));
   if (pack.size > MAX_PACK_FILE_BYTES) throw userError("That file is too large to be a debug pack.");
   const text = readFileSync(pack.path, "utf8");
-  if (!text.includes(PACK_BEGIN)) throw userError("That file does not hold a readable Wingman debug pack.");
+  if (!packBlock(text)) throw userError("That file does not hold a readable Wingman debug pack.");
   return text;
 }
 

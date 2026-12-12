@@ -6,6 +6,15 @@ variables, window.edith, the `edith` command, the AppUserModelID
 EDITH.Desktop, the "EDITH" message role, the signed manifest's name and
 the release file names. Everything people read says Wingman.
 
+Stored formats and exchanged names: a reader that accepts a new name lands
+before anything writes it, and every release must run on data the next
+release wrote. Until 27.1.0 ships, whatever new code writes must stay
+readable by 6.4 or be kept where 6.4 does not look (#826).
+The data folder comes only from src/data-dir.js (CONFIG_DIR in
+src/constants.js): code never builds `~/.edith` itself, and text that names
+the folder uses DATA_DIR_LABEL (test/wingman-names.test.js checks). Checks
+that protect the folder by name match every name it has had or will have.
+
 ## Code
 - Prefer small functions with one responsibility.
 - Use descriptive names.
@@ -19,18 +28,21 @@ the release file names. Everything people read says Wingman.
 - Do not claim something was tested unless it was actually tested.
 
 ## Project
-- Node.js 22+
+- Node.js 24+ (on Windows, the Node inside the pinned desktop runtime)
 - ES modules
 - Use the official `openai` SDK for model requests and discovery. Keep credentials
   in the Node/Electron main process. Preserve cancellation and validation of
   complete tool replies; do not add a second HTTP/SSE client or retry budget.
-- The pinned Cua SDK is the sole graphical and clipboard backend on supported
-  platforms. It may use CDP for browser actions. Keep targets exact, validate
-  operations before dispatch, and report uncertain outcomes honestly.
+- Wingman does not control desktop apps: no graphical driver, no clicks or
+  keystrokes in other programs' windows, and no screenshots of the screen. Web
+  work goes to its own browser. The clipboard tools use Electron's clipboard
+  in the desktop app's main process (src/clipboard.js); a process without it
+  (the terminal, a scheduled run) leaves them out of its toolset. Validate
+  operations before dispatch and report uncertain outcomes honestly.
 - Wingman's own browser is embedded in the desktop app (src/desktop/browser-view.js,
   driven by src/desktop/browser-driver.js; the `browser` tool is the feature
   module src/features/browser.js, validated by src/browser/operations.js). Web
-  work goes there, not to the user's browser through Cua. The user watches and
+  work goes there, never to the user's own browser. The user watches and
   takes over in the Browser panel. Keep its pages locked down: sandboxed, no
   preload or IPC bridge, web URLs only, its own profile in ~/.edith/browser.
   Never read cookies or stored site data, never return a password field's
@@ -187,8 +199,8 @@ the release file names. Everything people read says Wingman.
   src/agent/host-posts.js; src/bots.js records which runs it was given), and
   History leaves out a bot's conversation and its runs' sessions while the bot
   exists. Runs still send their notification.
-- Built-in tools live in src/ (computer tool + Cua service in src/computer/);
-  user extensions live in ~/.edith/skills and ~/.edith/tools
+- Built-in tools live in src/; user extensions live in ~/.edith/skills and
+  ~/.edith/tools
 - `/learn <source>` (src/learning/from-source.js) has Wingman read a folder of
   SOPs, a document, a page or a described workflow and save skills from it. It
   is an ordinary turn of the one engine, not an importer: the chat shows what

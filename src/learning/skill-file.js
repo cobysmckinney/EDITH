@@ -24,6 +24,7 @@
 // Version numbers are never reused, so after an undo the version below is not
 // always the one before; files written before the field existed leave it empty.
 import { oneLine, firstProseParagraph } from "../plain-text.js";
+import { LEADING_SKILL_METADATA } from "../skill-metadata.js";
 
 const ORIGINS = ["learned", "personal"];
 
@@ -113,7 +114,7 @@ export function changedLines(diff, context = 2) {
 // The one-line description of a skill written as Markdown: its first
 // paragraph that is not a heading, which is where renderSkillBody puts it.
 export function bodyDescription(body) {
-  const text = String(body ?? "").replace(/^\s*```edith-skill-metadata\r?\n[\s\S]*?\r?\n```/, "");
+  const text = String(body ?? "").replace(LEADING_SKILL_METADATA, "");
   return firstProseParagraph(text, SKILL_FIELD_LIMITS.description);
 }
 

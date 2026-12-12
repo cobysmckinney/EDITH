@@ -172,7 +172,7 @@ test("the Bots page labels who wrote a version and counts its changes", () => {
 
 // --- #228: changing a task in place, its runs, and making it a bot -----------------
 
-test("a task's name, timing, instructions and computer switch change in place, keeping its id, runs and next run", () => {
+test("a task's name, timing and instructions change in place, keeping its id, runs and next run", () => {
   const now = Date.parse("2026-11-27T10:00:00.000Z");
   const task = schedule.addJob({ name: "Briefing", schedule: "every 1d", prompt: "Summarize my inbox." });
   schedule.updateJobs((jobs) => jobs.map((job) => ({ ...job, runs: 4, next_run_at: "2026-11-28T08:00:00.000Z" })));
@@ -181,11 +181,11 @@ test("a task's name, timing, instructions and computer switch change in place, k
   let updated = schedule.updateJob(task.id, { name: "Morning briefing", schedule: "every 1d" }, undefined, now);
   assert.deepEqual([updated.id, updated.name, updated.runs, updated.next_run_at], [task.id, "Morning briefing", 4, "2026-11-28T08:00:00.000Z"]);
   // A new schedule moves it.
-  updated = schedule.updateJob(task.id, { schedule: "30 7 * * *", prompt: "Summarize my inbox and calendar.", allowComputer: true }, undefined, now);
+  updated = schedule.updateJob(task.id, { schedule: "30 7 * * *", prompt: "Summarize my inbox and calendar." }, undefined, now);
   assert.equal(updated.schedule, "30 7 * * *");
   assert.notEqual(updated.next_run_at, "2026-11-28T08:00:00.000Z");
   assert.equal(updated.prompt, "Summarize my inbox and calendar.");
-  assert.equal(updated.allow_computer, true);
+  assert.equal(updated.allow_computer, false, "the field 6.4 reads stays as it was saved");
   // The same messages as on creation.
   assert.throws(() => schedule.updateJob(task.id, { schedule: "every 1m" }), /at least 5 minutes/);
   assert.throws(() => schedule.updateJob(task.id, { schedule: "at 2020-01-01 09:00" }), /never runs in the future/);
@@ -194,7 +194,7 @@ test("a task's name, timing, instructions and computer switch change in place, k
   schedule.queueJobRun(task.id, undefined, now);
   assert.equal(schedule.updateJob(task.id, { schedule: "every 2h" }, undefined, now + 1000).next_run_at, new Date(now).toISOString());
   // From the desktop, with the payload checked.
-  const viewAfter = data.jobActionFromDesktop(task.id, "edit", { name: "Briefing", schedule: "every 2h", prompt: "Summarize.", allowComputer: false });
+  const viewAfter = data.jobActionFromDesktop(task.id, "edit", { name: "Briefing", schedule: "every 2h", prompt: "Summarize." });
   const job = viewAfter.jobs.find((entry) => entry.id === task.id);
   assert.deepEqual([job.name, job.prompt, job.runs], ["Briefing", "Summarize.", 4]);
   assert.equal(job.recentRuns.length, 1);

@@ -3,13 +3,13 @@
 // and the store for screenshots kept for one model request.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { abortableSleep } from "../src/abortable-sleep.js";
 import { readLimited, networkReason } from "../src/http-body.js";
 import { isAdminConsentError } from "../src/graph/oauth.js";
-import { createImageStore, pruneStaleImageFolders, MAX_IMAGES } from "../src/image-store.js";
+import { createImageStore, pruneStaleImageFolders, pruneRetiredCuaFolders, MAX_IMAGES } from "../src/image-store.js";
 
 test("an abortable sleep rejects with the signal's reason, or ends early when asked to", async () => {
   await abortableSleep(1);
@@ -78,4 +78,15 @@ test("folders of a kind whose process is gone are removed; other kinds stay", ()
   for (const name of ["edith-cua-screens-4343-AbC123", "edith-browser-pages-4343-AbC123", "edith-cua-screens-4343-toolong1", "edith-cua-AbC123"]) mkdirSync(join(directory, name));
   pruneStaleImageFolders("cua-screens", directory, { pid: 1, alive: () => false });
   assert.deepEqual(readdirSync(directory).sort(), ["edith-browser-pages-4343-AbC123", "edith-cua-AbC123", "edith-cua-screens-4343-toolong1"]);
+});
+
+// The computer tool is gone (27.1, #828); what 6.x left behind still goes (#768).
+test("screenshot folders of the retired Cua driver are removed; fresh, running and other folders stay", () => {
+  const directory = mkdtempSync(join(tmpdir(), "edith-images-"));
+  const names = ["edith-cua-screens-4343-AbC123", "edith-cua-screens-4444-AbC123", "edith-cua-OldOne", "edith-cua-NewOne", "edith-browser-pages-4343-AbC123"];
+  for (const name of names) mkdirSync(join(directory, name));
+  const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
+  utimesSync(join(directory, "edith-cua-OldOne"), twoDaysAgo, twoDaysAgo);
+  pruneRetiredCuaFolders(directory, { pid: 1, alive: (owner) => owner === 4444 });
+  assert.deepEqual(readdirSync(directory).sort(), ["edith-browser-pages-4343-AbC123", "edith-cua-NewOne", "edith-cua-screens-4444-AbC123"]);
 });

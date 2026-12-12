@@ -430,10 +430,11 @@ test("subagents never get delegation, conversation tools or Wingman's own config
   for (const excluded of ["delegate_task", "update_plan", "use_skill", "memory_save", "save_skill", "schedule_task", "run_shell_elevated", "shell_session", "host_credential_set"]) {
     assert.ok(!names.includes(excluded), excluded);
   }
-  for (const kept of ["run_shell", "edit_file", "computer", "web_fetch", "submit_report", "load_tools"]) assert.ok(names.includes(kept), kept);
+  for (const kept of ["run_shell", "edit_file", "web_fetch", "submit_report", "load_tools"]) assert.ok(names.includes(kept), kept);
   const verifier = BUILT_IN_SUBAGENTS.find((profile) => profile.name === "verifier");
   const verifierNames = subagentDefinitions(verifier, TOOL_DEFINITIONS).definitions.map((definition) => definition.function.name);
-  assert.ok(verifierNames.includes("computer") && verifierNames.includes("read_file"));
+  assert.ok(verifierNames.includes("web_fetch") && verifierNames.includes("read_file"));
+  for (const list of [names, verifierNames]) assert.ok(!list.includes("computer"));
   assert.ok(!verifierNames.includes("edit_file") && !verifierNames.includes("run_shell"));
 });
 

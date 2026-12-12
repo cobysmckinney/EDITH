@@ -19,7 +19,6 @@ const { CONFIG_PATH, CONFIG_DIR, SESSION_DIR, SCHEDULE_RUNS_DIR } = await import
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { createChatManager, normalizeMaxWorking, CHAT_ID_PATTERN } = await import("../src/desktop/chats.js");
-const { withComputerLease, authorizeComputerRequest } = await import("../src/agent/computer-lease.js");
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 const config = (extra = "") => writeFileSync(CONFIG_PATH, baseConfig + extra);
@@ -61,10 +60,10 @@ async function until(condition, label = "condition", timeoutMs = 10_000) {
 // A manager whose model replies through `reply(messages, signal)`; every
 // event the renderer would receive is kept in `events`.
 // `more` is passed to the manager as it is (now, onExitRequest, ...).
-async function managerWith(reply, { tools = [], maxWorking = 4, store = null, resetComputer = async () => {}, bots = null, ...more } = {}) {
+async function managerWith(reply, { tools = [], maxWorking = 4, store = null, bots = null, ...more } = {}) {
   const events = [];
   const manager = createChatManager({
-    createAgent, send: (event) => events.push(event), store, maxWorking, resetComputer, bots, ...more,
+    createAgent, send: (event) => events.push(event), store, maxWorking, bots, ...more,
     agentDependencies: { executeLlmCall: (messages, _onText, signal) => reply(messages, signal), loadCustomTools: async () => tools },
   });
   const first = manager.start();
@@ -210,25 +209,6 @@ test("the working-chat limit is enforced and global settings wait for every chat
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
-test("the Cua session is reset only when no other chat is working", async () => {
-  const gate = deferred();
-  let resets = 0;
-  const { manager, first } = await managerWith(async (messages, signal) => {
-    if (userSaid(messages, "hold the computer")) await abortable(gate.promise, signal);
-    return final("ok");
-  }, { resetComputer: async () => { resets++; } });
-  const second = await newChat(manager);
-  const run = manager.submit(first, "hold the computer").done;
-  await until(() => manager.get(first).agent.busy, "first busy");
-  await manager.command(second, "/new");
-  assert.equal(resets, 0, "the reset is skipped while the first chat works");
-  gate.resolve();
-  await run;
-  await manager.command(second, "/new");
-  assert.equal(resets, 1);
-  await manager.quitAll({ timeoutMs: 2000 });
-});
-
 test("closing a working chat stops only it, and the open-chat list is restored on restart", async () => {
   let saved = null;
   const store = { load: () => saved && structuredClone(saved), save: (data) => { saved = structuredClone(data); } };
@@ -288,19 +268,6 @@ test("chat input is validated and the replay buffer is ordered and bounded", asy
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
-test("the Foreground switch reaches the host's setter", async () => {
-  const calls = [];
-  const manager = createChatManager({ createAgent, send: () => {}, setForeground: (allowed) => { calls.push(allowed); return allowed; },
-    agentDependencies: { executeLlmCall: async () => final("ok"), loadCustomTools: async () => [] } });
-  const first = manager.start();
-  await until(() => manager.configured && manager.get(first).agent.ready, "first chat start");
-  assert.equal(manager.setForeground(true), true);
-  assert.equal(manager.setForeground(false), false);
-  assert.deepEqual(calls, [true, false]);
-  assert.throws(() => manager.setForeground("on"), /Invalid foreground/);
-  await manager.quitAll({ timeoutMs: 2000 });
-});
-
 test("closing the shown chat shows the next one at once", async () => {
   const { manager, first } = await managerWith(async () => final("hello"));
   const second = await newChat(manager);
@@ -309,41 +276,6 @@ test("closing the shown chat shows the next one at once", async () => {
   assert.equal(manager.list().activeChatId, first, "the successor is chosen before the close finishes");
   assert.equal((await closing).activeChatId, first);
   await manager.quitAll({ timeoutMs: 2000 });
-});
-
-test("computer calls from different chats never overlap, and Cua authorization reaches the chat holding the lease", async () => {
-  const asked = [];
-  const agentCtx = (name) => ({ name, closed: false, ui: { confirmTool: () => {} },
-    confirmSerially: async (tool) => { asked.push([name, tool.args.summary]); return true; } });
-  const a = agentCtx("a"), b = agentCtx("b");
-  const order = [];
-  const release = deferred();
-  const first = withComputerLease(a, undefined, async () => {
-    order.push("a start");
-    assert.equal(await authorizeComputerRequest("click in a", undefined), true);
-    await release.promise;
-    order.push("a end");
-  });
-  const second = withComputerLease(b, undefined, async () => {
-    order.push("b start");
-    await authorizeComputerRequest("click in b", undefined);
-    order.push("b end");
-  });
-  await until(() => order.length === 1, "first call");
-  release.resolve();
-  await Promise.all([first, second]);
-  assert.deepEqual(order, ["a start", "a end", "b start", "b end"]);
-  assert.deepEqual(asked, [["a", "click in a"], ["b", "click in b"]]);
-  // A waiting call can be cancelled without running.
-  const hold = deferred();
-  const holding = withComputerLease(a, undefined, () => hold.promise);
-  const controller = new AbortController();
-  let ran = false;
-  const waiting = withComputerLease(b, controller.signal, async () => { ran = true; });
-  controller.abort(new DOMException("Cancelled.", "AbortError"));
-  await assert.rejects(waiting, /Cancelled/);
-  hold.resolve(); await holding;
-  assert.equal(ran, false);
 });
 
 test("settling a chat saves it, shows the most recent open chat without creating one, persists, and a new message reopens it", async () => {
@@ -616,7 +548,7 @@ test("/exit asks the app to close and leaves the chat working when the close is 
   const { createDesktopUI } = await import("../src/desktop/ui.js");
   let closes = 0;
   const ui = createDesktopUI(() => {}, () => { closes++; });
-  const agent = createAgent(ui, { processHooks: false, computerSession: { reset: async () => {}, shutdown: async () => {} } });
+  const agent = createAgent(ui, { processHooks: false });
   await agent.submit("/exit");
   assert.deepEqual([ui.closed, closes], [true, 1]);
 });
@@ -680,4 +612,32 @@ test("the working-chat limit is read when a message is sent and after a settings
   manager.afterSettingsChange();
   assert.equal(manager.list().maxWorking, 3);
   await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("each chat's tool calls carry its own chat id, and settling or closing a chat ends what it kept open (#808, #810)", async () => {
+  const seen = [];
+  const ended = [];
+  const tool = custom("fixture_chat", (_args, context) => { seen.push(context.chatId); return { ok: true }; });
+  const { manager, events, first } = await managerWith(async (messages) => {
+    if (messages.some((message) => message.role === "tool")) return final("finished");
+    return call("fixture_chat");
+  }, { tools: [tool], onChatEnd: (chatId) => ended.push(chatId) });
+  const second = await newChat(manager);
+  for (const id of [first, second]) {
+    const done = manager.submit(id, "use the tool").done;
+    assert.equal(manager.busy(id), true, "a chat at work is busy");
+    await until(() => statusOf(manager, id) !== "working", "tool call or approval");
+    const prompt = chatEvents(events, id).findLast((event) => event.type === "prompt");
+    if (statusOf(manager, id) === "awaiting_approval") manager.answer(id, prompt.id, "approve");
+    await done;
+    assert.equal(manager.busy(id), false);
+  }
+  assert.deepEqual(seen, [first, second], "each call names the chat that made it");
+  assert.equal(manager.busy("chat-000000000000"), false);
+  manager.settle(first);
+  assert.deepEqual(ended, [first]);
+  manager.settle(first, false);
+  assert.deepEqual(ended, [first], "reopening a chat ends nothing");
+  await manager.close(second);
+  assert.deepEqual(ended, [first, second]);
 });

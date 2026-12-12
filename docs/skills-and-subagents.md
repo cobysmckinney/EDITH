@@ -2,13 +2,13 @@
 
 ## Skills
 
-A skill (workflow) is Markdown instructions Wingman follows for a kind of task. Seven ship with Wingman: computer-use, ticket-triage, browser-research, inbox-triage, data-entry, weekly-review and troubleshooting. Personal skills are files in `~/.edith/skills`. Browse them on the Skills page or with `/skills`, and start one with `/skills run <name> <task>`:
+A skill (workflow) is Markdown instructions Wingman follows for a kind of task. Six ship with Wingman: ticket-triage, browser-research, inbox-triage, data-entry, weekly-review and troubleshooting. Personal skills are files in `~/.edith/skills`. Browse them on the Skills page or with `/skills`, and start one with `/skills run <name> <task>`:
 
 ```
 /skills run ticket-triage Review the unassigned queue; propose changes only.
 ```
 
-Matching task words select the relevant built-in instructions; naming a workflow selects it too, and the model can load any workflow from the skill index with `use_skill`. Other workflows appear as short catalog entries to save context; personal skills too, until their names match the task or `/skills run` selects them. Selected skills get the prompt budget first. Built-in names are reserved: choose a different name for a personal variant. A file in `~/.edith/skills` that cannot be loaded (longer than 32,000 characters, or with a malformed `edith-skill-metadata` block) is left out; Activity names it with the reason once, and `/skills` lists it under Skipped files. Skills are instructions for the model, not app integrations or enforced timers; give them your application, rubric and permitted changes.
+Matching task words select the relevant built-in instructions; naming a workflow selects it too, and the model can load any workflow from the skill index with `use_skill`. Other workflows appear as short catalog entries to save context; personal skills too, until their names match the task or `/skills run` selects them. Selected skills get the prompt budget first. Each request carries at most 6,000 characters of selected workflow text: one workflow at a time, those loaded with `use_skill` first; one that does not fit is named instead, and a personal skill longer than that is read from its file when the task needs it. Built-in names are reserved: choose a different name for a personal variant. A file in `~/.edith/skills` that cannot be loaded (longer than 32,000 characters, or with a malformed `edith-skill-metadata` block) is left out; Activity names it with the reason once, and `/skills` lists it under Skipped files. Skills are instructions for the model, not app integrations or enforced timers; give them your application, rubric and permitted changes.
 
 ## Learning skills from your work
 
