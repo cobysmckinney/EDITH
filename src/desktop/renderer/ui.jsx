@@ -280,9 +280,10 @@ export function RenameField({ title, onDone, className, label }) {
 // contents; sub: the lines under it; meta: the note on the right (left out
 // when undefined); children: the body, shown while open; footer: shown under
 // it, open or closed. onOpen: called as the row opens. focused: a nonce;
-// each new one opens the row and brings it into view. Other props (data-*)
-// go to the row.
-export function ExpandableRow({ title, sub, meta, children, footer, onOpen, focused, ...rest }) {
+// each new one opens the row and brings it into view. icon: shown before the
+// title, such as what kind of thing the row is. Other props (data-*) go to
+// the row.
+export function ExpandableRow({ title, sub, meta, icon, children, footer, onOpen, focused, ...rest }) {
   const [open, setOpen] = useState(false);
   const row = useRef(null);
   useEffect(() => { if (focused) { setOpen(true); row.current?.scrollIntoView?.({ block: 'nearest' }); } }, [focused]);
@@ -290,6 +291,7 @@ export function ExpandableRow({ title, sub, meta, children, footer, onOpen, focu
   const body = open && children;
   return <div className="row" ref={row} {...rest}>
     <button type="button" className="row-head" aria-expanded={open} onClick={toggle}>
+      {icon}
       <div className="row-main"><div className="row-title">{title}</div>{sub}</div>
       {meta !== undefined && <div className="row-meta">{meta}</div>}
     </button>

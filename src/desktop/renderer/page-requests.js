@@ -1,10 +1,11 @@
-// What a page is asked to show when it opens: Settings on a tab, the Bots,
-// Memory and Help pages on one item, History with its search taking the
+// What a page is asked to show when it opens: Settings on a tab, the Bots
+// page on one bot or task or on its Upcoming view, the Memory and Help pages
+// on one item, History with its search taking the
 // keyboard, and for the chat a message to compose, a file to attach or a
 // search match to reveal. Each request is { ..., nonce } and lasts one visit.
 import { useCallback, useEffect, useState } from 'react';
 import { useStableCallback } from './ui.jsx';
-import { USAGE_SETTINGS_TAB } from './nav-view.js';
+import { USAGE_SETTINGS_TAB, SCHEDULE_PLACE } from './nav-view.js';
 
 const api = window.edith;
 
@@ -18,7 +19,7 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   const [composeRequest, setComposeRequest] = useState(null);
   const [revealRequest, setRevealRequest] = useState(null); // { chatId, query, nonce }: a chat opened from History's search, shown at its match
   const [attachRequest, setAttachRequest] = useState(null);
-  const [botFocus, setBotFocus] = useState(null); // { target: bot id | 'new', nonce }
+  const [botFocus, setBotFocus] = useState(null); // { target?: bot or task id | 'new', view?: 'upcoming', nonce }
   const [memoryFocus, setMemoryFocus] = useState(null); // { name, nonce }: the Memory page, on one memory
   const [helpRequest, setHelpRequest] = useState(null); // { topic, query, nonce }: the Help page, on a topic or search
   const [historySearch, setHistorySearch] = useState(0); // changes when History's search should take the keyboard
@@ -26,8 +27,10 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   // navigate(place) opens a place in the main area (useWorkspaceLayout).
   // navigate('settings', tab) opens a Settings tab; without one, the last
   // tab shown. Until setup is done Settings opens on Models (providers).
-  // Usage, a page before Wingman 27, is Settings, Usage.
+  // Usage, a page before Wingman 27, is Settings, Usage; Schedule is the
+  // Bots page's Upcoming view.
   const navigate = useCallback(async (requested, requestedTab) => {
+    if (requested === SCHEDULE_PLACE) { showBots(null, 'upcoming'); return; }
     const [target, tab] = requested === 'usage' ? ['settings', USAGE_SETTINGS_TAB] : [requested, requestedTab];
     openPage(target);
     closeSidebarIfNarrow();
@@ -53,8 +56,9 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   const consumeReveal = useCallback(nonce => setRevealRequest(current => (current?.nonce === nonce ? null : current)), []);
   const requestAttach = useCallback(chatId => setAttachRequest({ chatId, nonce: Date.now() }), []);
 
-  // The Bots page, on one bot (or the new-bot form).
-  const showBots = useCallback(target => { setBotFocus({ target, nonce: Date.now() }); navigate('bots'); }, []);
+  // The Bots page, on one bot or task (or the new-bot form), or on a view
+  // of it ('upcoming').
+  const showBots = useCallback((target, view = null) => { setBotFocus({ target, view, nonce: Date.now() }); navigate('bots'); }, []);
   const showMemory = useCallback(name => { setMemoryFocus({ name, nonce: Date.now() }); navigate('memory'); }, []);
   // The Help page, on a topic (an id from its list) or searching for words.
   const showHelp = useCallback((topic = null, query = '') => { setHelpRequest({ topic, query, nonce: Date.now() }); navigate('help'); }, []);
@@ -65,8 +69,10 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   useEffect(() => { if (page !== 'bots') setBotFocus(null); }, [page]);
   useEffect(() => { if (page !== 'help') setHelpRequest(null); }, [page]);
   useEffect(() => { if (page !== 'memory') setMemoryFocus(null); }, [page]);
-  // /help and /docs in the shown chat open Help instead of filling the conversation.
+  // /help and /docs in the shown chat open Help instead of filling the
+  // conversation; /schedule opens the Bots page's Upcoming view.
   useEffect(() => api.chats.onEvent(event => {
+    if (event?.type === 'open-schedule' && event.chatId === storeRef.current.selectedChatId) { showBots(null, 'upcoming'); return; }
     if (event?.type !== 'open-help' || event.chatId !== storeRef.current.selectedChatId) return;
     showHelp(typeof event.topic === 'string' ? event.topic : null, typeof event.query === 'string' ? event.query.slice(0, 100) : '');
   }), []);

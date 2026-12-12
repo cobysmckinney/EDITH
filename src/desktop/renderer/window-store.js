@@ -119,11 +119,16 @@ export function useOverview(refresh) {
   return useLoader(() => api.overview(overviewSince), refresh, overviewSince).data;
 }
 
-// Bots pinned in the sidebar (null until loaded); a row opens the chat with that bot.
+// Bots pinned in the sidebar, and the scheduled tasks listed with them
+// (#757); each null until loaded. A bot's row opens the chat with that bot.
+// reloadBots reads both again.
 export function useBots(refresh) {
   const { data, reload } = useLoader(api.bots.view, refresh);
+  const { data: schedule, reload: reloadSchedule } = useLoader(api.schedule, refresh);
   const bots = useMemo(() => (data ? (Array.isArray(data.bots) ? data.bots : []) : null), [data]);
-  return { bots, reloadBots: reload };
+  const tasks = useMemo(() => (schedule ? (Array.isArray(schedule.jobs) ? schedule.jobs : []) : null), [schedule]);
+  const reloadBots = useCallback(() => Promise.all([reload(), reloadSchedule()]), []);
+  return { bots, tasks, reloadBots };
 }
 
 // The model providers, for the pickers and Settings. load() fetches them; the

@@ -21,11 +21,18 @@ export const FOOT_PLACES = [
 ];
 
 // Places reached from the Bots band of the sidebar, not from a row of their
-// own: the Bots page and Schedule (one list with the bots once #757 lands).
+// own: the Bots page, which lists the scheduled tasks with the bots (#757).
 export const BOT_PLACES = [
   { id: 'bots', label: 'All bots' },
-  { id: 'schedule', label: 'Schedule' },
 ];
+
+// The Schedule page became the Bots page's Upcoming view: a request for it
+// (the Upcoming link, an older caller, a notification) opens that view.
+export const SCHEDULE_PLACE = 'schedule';
+
+// The links under the Bots band: the Bots page, and its Upcoming view (what
+// /schedule opens). request: what the link asks navigate() for.
+export const BOT_LINKS = [...BOT_PLACES.map(place => ({ ...place, request: place.id })), { id: 'upcoming', label: 'Upcoming', request: SCHEDULE_PLACE }];
 
 // Every place the window can show in its main area.
 export const PLACE_IDS = Object.freeze([...PLACES, ...FOOT_PLACES, ...BOT_PLACES].map(place => place.id));

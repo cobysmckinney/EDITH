@@ -1,10 +1,12 @@
 import React, { useEffect, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
-import { PageHeader, Field, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
+import { PageHeader, Field, Empty, ConfirmButton, ExpandableRow, SearchField, Toggle, useLoader, whenLabel } from './ui.jsx';
 import { RunItem, WhenFields, SchedulerLine, NotebookDiff, ScheduleFileNotice } from './ScheduleParts.jsx';
-import { scheduleLoadError, DEFAULT_WHEN, scheduleFrom, whenFromSchedule, describeSchedule } from './schedule-view.js';
-import { botStatus, botScheduleText, filterBots, waitingReportsText, notebookAuthorText, diffCountText } from './bots-view.js';
+import { TaskRow } from './TaskRow.jsx';
+import { scheduleLoadError, DEFAULT_WHEN, scheduleFrom, whenFromSchedule, describeSchedule, isHealthJob, canBecomeBot } from './schedule-view.js';
+import { botStatus, botScheduleText, waitingReportsText, notebookAuthorText, diffCountText, botListEntries, entryKindText, filterEntries,
+  upcomingDays, botsPageNotice } from './bots-view.js';
 
 const api = window.edith;
 
@@ -35,35 +37,55 @@ function NotebookHistory({ bot, onAction, onClose }) {
   </div>;
 }
 
-function BotEditor({ bot, limits, onSave, onCancel }) {
+// The one editor for bots and scheduled tasks (board M9). entry: the bot or
+// task to change ({ type, id, item }), or null for a new one. "Learns from
+// each run" is what makes it a bot: on for a new one, and for a task off,
+// where turning it on makes the task a bot when it is saved (the task's
+// "Make this a bot"). A bot stays a bot. A health check, which runs without
+// a model, offers only its name and timing. onSave({ learns, name,
+// instructions, schedule }) resolves once saved.
+function ItemEditor({ entry, limits, onSave, onCancel }) {
+  const item = entry?.item ?? null;
+  const health = entry?.type === 'task' && isHealthJob(item);
+  const canLearn = !entry || (entry.type === 'task' && canBecomeBot(item));
   const [form, setForm] = useState(() => ({
-    name: bot?.name ?? '', mission: bot?.mission ?? '',
-    ...(bot ? whenFromSchedule(bot.schedule) : { ...DEFAULT_WHEN, kind: 'manual' }),
+    name: item?.name ?? '',
+    instructions: (entry?.type === 'bot' ? item?.mission : item?.prompt) ?? '',
+    learns: entry ? entry.type === 'bot' : true,
+    ...(item ? whenFromSchedule(item.schedule) : { ...DEFAULT_WHEN, kind: 'manual' }),
   }));
   const [error, setError] = useState('');
   const change = (key, value) => setForm(previous => ({ ...previous, [key]: value }));
+  // A scheduled task needs a schedule: "Only when I run it" is a bot's.
+  const setLearns = learns => setForm(previous => ({ ...previous, learns, ...(!learns && previous.kind === 'manual' ? { kind: DEFAULT_WHEN.kind } : {}) }));
   const schedule = scheduleFrom(form);
   const submit = event => {
     event.preventDefault();
-    onSave({ name: form.name, mission: form.mission, schedule }).catch(problem => setError(problem.message));
+    onSave({ learns: form.learns, name: form.name, instructions: form.instructions, schedule }).catch(problem => setError(problem.message));
   };
+  const becomesBot = entry?.type === 'task' && form.learns;
   return <form className="editor" onSubmit={submit}>
-    <h2>{bot ? `Edit ${bot.name}` : 'New bot'}</h2>
+    <h2>{entry ? `Edit ${item.name}` : 'New bot'}</h2>
     <div className="editor-grid">
       <Field label="Name" hint="Shown in notifications, the sidebar and run history.">
         <input value={form.name} onChange={event => change('name', event.target.value)} maxLength={80} required autoFocus placeholder="Inbox triage" />
       </Field>
-      <WhenFields form={form} change={change} allowManual />
-      <div className="wide"><Field label="Mission" hint="What the bot does each run, where, what to skip, and what to report. Runs happen with nobody watching.">
-        <textarea rows={5} value={form.mission} onChange={event => change('mission', event.target.value)} maxLength={limits?.mission ?? 8000} required
+      <WhenFields form={form} change={change} allowManual={form.learns} />
+      {!health && <div className="wide"><Field label={form.learns ? 'Mission' : 'Instructions'}
+        hint="What it does each run, where, what to skip, and what to report. Runs happen with nobody watching.">
+        <textarea rows={5} value={form.instructions} onChange={event => change('instructions', event.target.value)} maxLength={limits?.mission ?? 8000} required
           placeholder="Go through my unread email. Archive newsletters and receipts, flag anything from clients, and list what needs a reply today with who it's from." />
-      </Field></div>
+      </Field></div>}
+      {canLearn && <div className="wide editor-toggle"><Toggle id="bot-learns" label="Learns from each run" checked={form.learns} onChange={setLearns}
+        description={becomesBot
+          ? 'Saving makes it a bot: it keeps its runs, gets a notebook and a chat of its own, and cannot be made a scheduled task again.'
+          : 'Off: it runs the same instructions each time. On: it keeps a notebook and gets better at the job, and you can chat with it (a bot).'} /></div>}
     </div>
-    <p className="page-note">{schedule ? `${describeSchedule(schedule)}, in this workspace.` : 'Runs only when you start it, from here or from a chat.'}</p>
+    <p className="page-note">{schedule ? `${describeSchedule(schedule)}${entry ? '.' : ', in this workspace.'}` : 'Runs only when you start it, from here or from a chat.'}</p>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="editor-actions">
       <button type="button" className="outline-button" onClick={onCancel}>Cancel</button>
-      <button type="submit" className="primary-button">{bot ? 'Save bot' : 'Create bot'}</button>
+      <button type="submit" className="primary-button">{entry ? (becomesBot ? 'Save as a bot' : 'Save') : form.learns ? 'Create bot' : 'Schedule task'}</button>
     </div>
   </form>;
 }
@@ -107,12 +129,13 @@ function Notebook({ bot, limits, onAction }) {
 
 function BotRow({ bot, limits, focused, onAction, onNotebookAction, onEdit, onChat, onTeach, onOpenSession }) {
   const status = botStatus(bot);
-  // focused: opened from the sidebar, so the row expands and comes into view.
+  // focused: opened from the sidebar or Upcoming, so the row expands and comes into view.
   return <ExpandableRow focused={focused} data-bot-id={bot.id}
+    icon={<span className="bot-icon row-kind-icon" aria-hidden="true"><Icon name="bot" size={16} /></span>}
     title={<><span>{bot.name}</span>{status && <span className={status.className}>{status.label}</span>}
       {waitingReportsText(bot) && <span className="tag tag-sage" title="Open the chat with this bot to read it">{waitingReportsText(bot)}</span>}</>}
     sub={<>
-      <div className="row-sub">{botScheduleText(bot, describeSchedule)} · {bot.runs === 1 ? '1 run' : `${bot.runs} runs`}{bot.notebook ? ' · has notebook' : ''}</div>
+      <div className="row-sub">{entryKindText({ type: 'bot', item: bot })} · {botScheduleText(bot, describeSchedule)} · {bot.runs === 1 ? '1 run' : `${bot.runs} runs`}{bot.notebook ? ' · has notebook' : ''}</div>
       {status?.error && <div className="row-error">{status.error}</div>}
     </>}
     meta={bot.enabled && bot.nextRunAt ? `Next ${whenLabel(bot.nextRunAt)}` : bot.lastRunAt ? `Last ${whenLabel(bot.lastRunAt)}` : 'Not run yet'}>
@@ -144,37 +167,94 @@ function BotRow({ bot, limits, focused, onAction, onNotebookAction, onEdit, onCh
   </ExpandableRow>;
 }
 
+// What /schedule opens (board M9): the bots and tasks that will run, by day,
+// soonest first. Picking one shows its row in the list.
+function Upcoming({ entries, onShow }) {
+  const days = upcomingDays(entries);
+  if (!days.length) return <Empty title="Nothing coming up">Bots and scheduled tasks that run on a schedule are listed here by their next run. Paused ones wait until you resume them.</Empty>;
+  return <div className="upcoming">{days.map(({ day, entries: due }) => <section key={day} className="upcoming-group" aria-label={day}>
+    <h3 className="upcoming-day">{day}</h3>
+    <ul className="upcoming-list">{due.map(entry => <li key={entry.id}>
+      <button type="button" data-entry-id={entry.id} onClick={() => onShow(entry.id)} title={`Show ${entry.name}`}>
+        <time dateTime={entry.at}>{entry.time}</time><span>{entry.name}</span><small>{entry.kind}</small>
+      </button>
+    </li>)}</ul>
+  </section>)}</div>;
+}
+
+const VIEWS = [['all', 'All'], ['upcoming', 'Upcoming']];
+
+// The Bots page: bots and scheduled tasks in one list (#757), each kept by
+// its own store and changed through its own actions. focus: { target (an
+// id, or 'new' for the editor), view ('upcoming' for /schedule), nonce }.
 export const BotsPage = memo(function BotsPage({ refresh, focus, onChanged, onError, onChat, onTeach, onOpenSession }) {
-  const { data, error, setData } = useLoader(api.bots.view, refresh);
-  const [editing, setEditing] = useState(null); // null | 'new' | bot
+  const bots = useLoader(api.bots.view, refresh);
+  const tasks = useLoader(api.schedule, refresh);
+  const [editing, setEditing] = useState(null); // null | 'new' | { type, id, item }
   const [query, setQuery] = useState('');
-  // "New bot" in the sidebar opens the editor; a bot opened from it is shown even if a search would hide it.
-  useEffect(() => { if (focus?.target === 'new') setEditing('new'); else if (focus?.target) setQuery(''); }, [focus?.nonce]);
-  const loadError = scheduleLoadError(data);
-  const bots = Array.isArray(data?.bots) ? data.bots : [];
-  const shown = filterBots(bots, query, describeSchedule);
-  const save = fields => (editing === 'new' ? api.bots.create(fields) : api.bots.action(editing.id, 'edit', fields))
-    .then(next => { setData(next); setEditing(null); onChanged?.(); });
-  const act = (id, action, payload) => api.bots.action(id, action, payload).then(next => { setData(next); onChanged?.(); }, problem => { onError(problem); throw problem; });
+  const [view, setView] = useState(() => (focus?.view === 'upcoming' ? 'upcoming' : 'all'));
+  const [rowFocus, setRowFocus] = useState(null); // { target, nonce }: the row to open
+  // An entry picked here or in the sidebar is shown even if a search would hide it.
+  const show = (target, nonce = Date.now()) => { setView('all'); setQuery(''); setRowFocus({ target, nonce }); };
+  useEffect(() => {
+    if (!focus) return;
+    if (focus.view === 'upcoming') setView('upcoming');
+    if (focus.target === 'new') { setView('all'); setEditing('new'); } else if (focus.target) show(focus.target, focus.nonce);
+  }, [focus?.nonce]);
+  const data = bots.data ?? tasks.data;
+  const loadError = scheduleLoadError(bots.data) || scheduleLoadError(tasks.data);
+  const error = bots.error || tasks.error;
+  const entries = botListEntries(bots.data?.bots, tasks.data?.jobs);
+  const shown = filterEntries(entries, query, describeSchedule);
+  const changed = () => onChanged?.();
+  const save = async ({ learns, name, instructions, schedule }) => {
+    if (editing === 'new') {
+      if (learns) bots.setData(await api.bots.create({ name, mission: instructions, schedule }));
+      else tasks.setData(await api.createScheduledTask({ name, schedule, prompt: instructions }));
+    } else if (editing.type === 'bot') {
+      bots.setData(await api.bots.action(editing.id, 'edit', { name, mission: instructions, schedule }));
+    } else {
+      const health = isHealthJob(editing.item);
+      tasks.setData(await api.scheduleAction(editing.id, 'edit', health ? { name, schedule } : { name, schedule, prompt: instructions }));
+      // "Learns from each run" turned on: the task becomes a bot with the same id and runs.
+      if (learns && !health) {
+        tasks.setData(await api.scheduleAction(editing.id, 'make-bot'));
+        await bots.reload();
+        show(editing.id);
+      }
+    }
+    setEditing(null);
+    changed();
+  };
+  const act = (id, action, payload) => api.bots.action(id, action, payload).then(next => { bots.setData(next); changed(); }, problem => { onError(problem); throw problem; });
   const quietAct = (id, action, payload) => act(id, action, payload).catch(() => {});
+  const taskAct = (id, action) => api.scheduleAction(id, action).then(next => { tasks.setData(next); changed(); }).catch(onError);
+  const focusedOn = id => (rowFocus?.target === id ? rowFocus.nonce : 0);
   return <main className="page" aria-label="Bots">
-    <PageHeader title="Bots" description="Give Wingman a job to keep doing. Each bot learns the task in its notebook, gets better every run, and waits for the next one. Chat with a bot to ask what it found or tell it what to change.">
-      <button className="primary-button" onClick={() => setEditing('new')}><Icon name="plus" size={16} /> New bot</button>
+    <PageHeader title="Bots" description="Jobs Wingman does on a schedule or when you ask. A bot learns from each run and reports back in its own chat; a scheduled task runs the same instructions each time.">
+      <button className="primary-button" onClick={() => { setView('all'); setEditing('new'); }}><Icon name="plus" size={16} /> New bot</button>
     </PageHeader>
-    {editing && <BotEditor key={editing === 'new' ? 'new' : editing.id} bot={editing === 'new' ? null : editing} limits={data?.limits} onSave={save} onCancel={() => setEditing(null)} />}
+    {editing && <ItemEditor key={editing === 'new' ? 'new' : editing.id} entry={editing === 'new' ? null : editing} limits={bots.data?.limits} onSave={save} onCancel={() => setEditing(null)} />}
     {error && <p className="load-error">{error}</p>}
     {loadError && <p className="load-error" role="alert">{loadError}</p>}
     {data && <ScheduleFileNotice notice={data.scheduler?.fileNotice} />}
-    {bots.length > 0 && <div className="page-toolbar">
-      <SearchField value={query} onChange={setQuery} placeholder="Search bots" label="Search bots" />
+    {data && <div className="page-toolbar">
+      <div className="segmented" role="group" aria-label="Show">
+        {VIEWS.map(([id, label]) => <button key={id} type="button" id={`bots-view-${id}`} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
+      </div>
+      {view === 'all' && entries.length > 0 && <SearchField value={query} onChange={setQuery} placeholder="Search bots and tasks" label="Search bots and scheduled tasks" />}
     </div>}
-    {data && (bots.length
-      ? (shown.length
-        ? <div className="rows">{shown.map(bot => <BotRow key={bot.id} bot={bot} limits={data.limits} onAction={quietAct} onNotebookAction={act}
-            focused={focus?.target === bot.id ? focus.nonce : 0} onEdit={setEditing} onChat={onChat} onTeach={onTeach} onOpenSession={onOpenSession} />)}</div>
-        : <Empty title="Nothing matches">Try other words.</Empty>)
-      : !loadError && <Empty title="No bots yet">Create one here, or ask in a chat: "make a bot that checks my inbox every weekday at 8 and tells me what needs a reply."</Empty>)}
-    {data && <SchedulerLine scheduler={data.scheduler} background={data.background} count={bots.length}
-      rename={text => text.replace(/Scheduled tasks/g, 'Bots and scheduled tasks')} />}
+    {data && (!entries.length
+      ? !loadError && <Empty title="No bots yet">Create one here, or ask in a chat: "make a bot that checks my inbox every weekday at 8 and tells me what needs a reply."</Empty>
+      : view === 'upcoming'
+        ? <Upcoming entries={entries} onShow={show} />
+        : shown.length
+          ? <div className="rows">{shown.map(({ type, id, item }) => (type === 'bot'
+            ? <BotRow key={id} bot={item} limits={bots.data?.limits} onAction={quietAct} onNotebookAction={act} focused={focusedOn(id)}
+              onEdit={bot => setEditing({ type: 'bot', id: bot.id, item: bot })} onChat={onChat} onTeach={onTeach} onOpenSession={onOpenSession} />
+            : <TaskRow key={id} job={item} focused={focusedOn(id)} onAction={taskAct} onOpenSession={onOpenSession}
+              onEdit={job => setEditing({ type: 'task', id: job.id, item: job })} />))}</div>
+          : <Empty title="Nothing matches">Try other words.</Empty>)}
+    {data && <SchedulerLine scheduler={data.scheduler} background={data.background} count={entries.length} rename={botsPageNotice} />}
   </main>;
 });

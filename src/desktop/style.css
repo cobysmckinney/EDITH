@@ -722,6 +722,17 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .row-meta { flex-shrink: 0; text-align: right; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .row-body { padding: 4px 18px 20px; }
 .row-head[aria-expanded=true] .row-preview { display: none; }
+/* What a row on the Bots page is: a bot or a scheduled task (#757). */
+.row-kind-icon { color: var(--muted); }
+/* The Bots page's Upcoming view (board M9): by day, soonest first. */
+.upcoming-day { margin: 16px 0 6px; color: var(--faint); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.upcoming-group:first-child .upcoming-day { margin-top: 0; }
+.upcoming-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.upcoming-list button { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 14px; align-items: center; width: 100%; padding: 10px 14px; border-radius: var(--radius); background: var(--panel); text-align: left; }
+.upcoming-list button:hover { background: var(--hover); }
+.upcoming-list time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.upcoming-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upcoming-list small { color: var(--faint); font-size: 12px; }
 .row-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); line-height: 1.65; }
 .row-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 12px 0; font-size: 13px; }
 .row-facts dt { color: var(--faint); }
@@ -778,6 +789,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .editor h2 { margin-bottom: 14px; font-size: 16px; font-weight: 600; }
 .editor-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .editor-grid .wide { grid-column: 1 / -1; }
+.editor-toggle { padding-top: 4px; }
 .editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .form-error { margin-top: 12px; color: var(--danger); font-size: 13px; }
 .form-ok { color: var(--success); font-size: 13px; }

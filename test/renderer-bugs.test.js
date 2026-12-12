@@ -729,7 +729,7 @@ test("a streamed frame re-renders only what shows it (#528)", async () => {
 
   // What App re-renders on every frame is memoized, with props that keep their identity.
   const memoized = [["ChatView.jsx", "ChatView"], ["ActivityDrawer.jsx", "ActivityDrawer"], ["ActivityDrawer.jsx", "LogLine"], ["BrowserPanel.jsx", "BrowserPanel"],
-    ["ArtifactPanel.jsx", "ArtifactPanel"], ["MemoryPage.jsx", "MemoryPage"], ["BotsPage.jsx", "BotsPage"], ["SchedulePage.jsx", "SchedulePage"], ["SkillsPage.jsx", "SkillsPage"],
+    ["ArtifactPanel.jsx", "ArtifactPanel"], ["MemoryPage.jsx", "MemoryPage"], ["BotsPage.jsx", "BotsPage"], ["SkillsPage.jsx", "SkillsPage"],
     ["ScriptsPage.jsx", "ScriptsPage"], ["ChangesPage.jsx", "ChangesPage"], ["UsageSettings.jsx", "UsageSettings"], ["HistoryPage.jsx", "HistoryPage"], ["HelpPage.jsx", "HelpPage"],
     ["SettingsPanel.jsx", "SettingsPanel"]];
   for (const [file, name] of memoized) assert.match(await rendererSource(file), new RegExp(`const ${name} = memo\\(function ${name}\\(`), name);

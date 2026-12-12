@@ -12,8 +12,8 @@ import { filterByWords, searchWords, offeredFilter } from "../src/desktop/render
 import { filterChanges, statusesOf } from "../src/desktop/renderer/changes-view.js";
 import { toneTagClass, outcomeTagClass, outcomeBadgeTone, RUNNING_TAG, PAUSED_TAG } from "../src/desktop/renderer/outcome-tags.js";
 import { filterSkills } from "../src/desktop/renderer/learning-view.js";
-import { filterJobs, healthTagClass } from "../src/desktop/renderer/schedule-view.js";
-import { filterBots, botStatus } from "../src/desktop/renderer/bots-view.js";
+import { healthTagClass, describeSchedule } from "../src/desktop/renderer/schedule-view.js";
+import { botStatus, botListEntries, filterEntries } from "../src/desktop/renderer/bots-view.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -111,7 +111,7 @@ test("a filter whose value is no longer offered applies as All, and the pages us
   }
 });
 
-test("Skills, Schedule and Bots search their own words", () => {
+test("Skills and Bots search their own words", () => {
   const skills = [
     { name: "browser-research", description: "Research on the web", content: "1. Search\n2. Cite sources" },
     { name: "inbox-triage", description: "", example: "sort my unread mail", content: "1. Open the inbox" },
@@ -123,13 +123,18 @@ test("Skills, Schedule and Bots search their own words", () => {
     { id: "1", name: "Morning brief", prompt: "Summarize my unread email", schedule: "0 8 * * 1-5" },
     { id: "2", name: "Disk check", kind: "health", health: { checks: ["disk_space"], notify: "always" }, schedule: "every 1h", prompt: "" },
   ];
-  assert.deepEqual(filterJobs(jobs, "unread").map((job) => job.id), ["1"]);
-  assert.deepEqual(filterJobs(jobs, "weekdays").map((job) => job.id), ["1"], "the schedule as shown, in words");
-  assert.deepEqual(filterJobs(jobs, "disk_space").map((job) => job.id), ["2"], "a health check by its checks");
   const bots = [{ id: "a", name: "Supplier portal bot", mission: "Check new orders", schedule: null }, { id: "b", name: "Price watch", mission: "Report the price", schedule: "every 1h" }];
-  assert.deepEqual(filterBots(bots, "orders").map((bot) => bot.id), ["a"]);
-  assert.deepEqual(filterBots(bots, "on demand").map((bot) => bot.id), ["a"]);
-  assert.deepEqual(filterBots(bots, "hourly", () => "Every hour, hourly").map((bot) => bot.id), ["b"]);
+  // The Bots page searches bots and scheduled tasks as one list (#757).
+  const entries = botListEntries(bots, jobs);
+  const found = (query, describe = describeSchedule) => filterEntries(entries, query, describe).map((entry) => entry.id);
+  assert.deepEqual(found("unread"), ["1"]);
+  assert.deepEqual(found("weekdays"), ["1"], "the schedule as shown, in words");
+  assert.deepEqual(found("disk_space"), ["2"], "a health check by its checks");
+  assert.deepEqual(found("orders"), ["a"]);
+  assert.deepEqual(found("on demand"), ["a"]);
+  assert.deepEqual(found("hourly", (spec) => (spec === "every 1h" ? "Every hour, hourly" : spec)), ["b", "2"]);
+  assert.deepEqual(found("scheduled task"), ["1"], "what each is: a health check is not a scheduled task by name");
+  assert.deepEqual(found("learns from each run"), ["a", "b", "1"]);
 });
 
 test("every page tags an outcome from one map", () => {
@@ -176,7 +181,7 @@ test("list rows, search boxes and delete confirmations each have one implementat
   assert.ok(uses.ExpandableRow >= 8, `ExpandableRow: ${uses.ExpandableRow}`);
   assert.ok(uses.SearchField >= 9, `SearchField: ${uses.SearchField}`);
   assert.match(readFileSync(join(folder, "HistoryPage.jsx"), "utf8"), /<ConfirmButton className="session-delete/);
-  for (const page of ["SkillsPage.jsx", "SchedulePage.jsx", "BotsPage.jsx"]) {
+  for (const page of ["SkillsPage.jsx", "BotsPage.jsx"]) {
     assert.match(readFileSync(join(folder, page), "utf8"), /<SearchField /, page);
   }
 });

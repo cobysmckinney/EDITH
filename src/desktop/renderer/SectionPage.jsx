@@ -2,7 +2,6 @@ import React, { useEffect, useRef } from 'react';
 import { Icon } from './Icons.jsx';
 import { SettingsPanel } from './SettingsPanel.jsx';
 import { MemoryPage } from './MemoryPage.jsx';
-import { SchedulePage } from './SchedulePage.jsx';
 import { BotsPage } from './BotsPage.jsx';
 import { SkillsPage } from './SkillsPage.jsx';
 import { ScriptsPage } from './ScriptsPage.jsx';
@@ -14,7 +13,7 @@ import { escapeGoesBack } from './place-keys.js';
 // A handler that does nothing, with one identity (a memoized page keeps its props).
 const NOTHING = () => {};
 
-// The place's page: Memory, Bots, Schedule, Skills, Scripts and Changes
+// The place's page: Memory, Bots (with the scheduled tasks), Skills, Scripts and Changes
 // (Windows admin pack), History, Help or Settings; null for the chat.
 function placeContent({ page, refresh, featurePacks, sessions, openSessionIds, requests, handlers, onError, onBotsChanged,
   providers, onProvidersChanged, updateStatus, onUpdateStatus, onStartTour }) {
@@ -23,7 +22,6 @@ function placeContent({ page, refresh, featurePacks, sessions, openSessionIds, r
     case 'memory': return <MemoryPage refresh={refresh} focus={requests.memoryFocus} onError={onError} onChanged={NOTHING} onOpenSession={handlers.openSession} />;
     case 'bots': return <BotsPage refresh={refresh} focus={requests.botFocus} onChanged={onBotsChanged} onError={onError} onChat={handlers.openBot} onTeach={handlers.teachBot}
       onOpenSession={handlers.openSession} />;
-    case 'schedule': return <SchedulePage refresh={refresh} onError={onError} onChanged={onBotsChanged} onOpenSession={handlers.openSession} onOpenBot={handlers.openBot} />;
     case 'skills': return <SkillsPage refresh={refresh} onError={onError} onCompose={requests.compose} />;
     case 'scripts': return windowsAdmin ? <ScriptsPage refresh={refresh} onError={onError} onCompose={requests.compose} /> : null;
     case 'changes': return windowsAdmin ? <ChangesPage refresh={refresh} onError={onError} onCompose={requests.compose} /> : null;
