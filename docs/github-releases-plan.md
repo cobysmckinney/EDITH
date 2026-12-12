@@ -479,6 +479,13 @@ Pages' source is GitHub Actions (Settings → Pages → Build and deployment →
 Source: GitHub Actions), so nothing is committed to a `gh-pages` branch.
 Section 3.4 is the workflow. The site follows `master`, as it does today.
 
+**At the cut-over (owner, 2026-12-12):** `master` still holds 6.4, without
+this workflow or the scripts that build the site, until 27.1 ships. So
+`pages.yml` runs from `next` (its own scripts) and checks out only
+`site/public` from `master`; the release workflows start it with `--ref next`,
+and the `github-pages` environment allows `next` and `master`. The site's
+pages still follow `master`.
+
 ### 4.2 Custom domain and HTTPS
 
 - Verify the domain for the account first, so no other account can claim it:

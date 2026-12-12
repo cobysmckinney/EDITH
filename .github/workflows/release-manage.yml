@@ -14,8 +14,8 @@ name: Release management
 # wait for the owner (environment stable-approval). The change is committed
 # to the release-state branch, then pages.yml deploys it.
 #
-# Until the cut-over (P5) every run is a dry run: FORCE_DRY_RUN below. A dry
-# run signs and shows the change, then throws it away.
+# Live since the cut-over (P5): FORCE_DRY_RUN below is 'false'. Set it to 'true' to make every run a dry run again (plan 6.4, rollback).
+# A dry run signs and shows the change, then throws it away.
 on:
   schedule:
     - cron: '41 13 * * *'
@@ -62,8 +62,8 @@ on:
         default: true
 
 env:
-  # The cut-over (P5) sets this to 'false'. Until then nothing is changed.
-  FORCE_DRY_RUN: 'true'
+  # 'false' since the cut-over (P5). Set it to 'true' to make every run a dry run again (plan 6.4, rollback).
+  FORCE_DRY_RUN: 'false'
 
 permissions:
   contents: read
@@ -204,4 +204,5 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
-      - run: gh workflow run pages.yml --repo "$REPO" --ref master -f dry_run=false
+      # pages.yml runs from next and takes the site's pages from master.
+      - run: gh workflow run pages.yml --repo "$REPO" --ref next -f dry_run=false

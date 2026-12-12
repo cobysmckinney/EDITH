@@ -12,8 +12,14 @@ name: Pages
 # The release and management workflows start it after they change
 # release-state; it also runs daily and when site/ changes on master.
 #
-# Until the cut-over (P5) every run is a dry run: FORCE_DRY_RUN below. A dry
-# run builds and uploads the Pages artifact, and deploys nothing.
+# It runs from next, which has the scripts that build the site, and takes the
+# site's own pages (site/public: the pages and install scripts) from master,
+# so the site follows the stable release (owner's choice at the cut-over,
+# 2026-12-12: master holds 6.4 without these scripts until 27.1 ships). The
+# github-pages environment allows deploying from next and master.
+#
+# Live since the cut-over (P5): FORCE_DRY_RUN below is 'false'. Set it to 'true' to make every run a dry run again (plan 6.4, rollback).
+# A dry run builds and uploads the Pages artifact, and deploys nothing.
 on:
   push:
     branches: [master]
@@ -28,8 +34,8 @@ on:
         default: true
 
 env:
-  # The cut-over (P5) sets this to 'false'. Until then nothing is deployed.
-  FORCE_DRY_RUN: 'true'
+  # 'false' since the cut-over (P5). Set it to 'true' to make every run a dry run again (plan 6.4, rollback).
+  FORCE_DRY_RUN: 'false'
 
 permissions:
   contents: read
@@ -51,14 +57,20 @@ jobs:
         run: |
           # A push or schedule deploys; a run by hand deploys only when asked.
           if [ "$FORCE_DRY_RUN" = true ] || [ "$INPUT_DRY_RUN" = true ]; then dry=true; else dry=false; fi
-          # The site follows master (a scheduled run checks master out itself):
-          # a run by hand from another branch only builds.
-          if [ "$dry" = false ] && [ "$EVENT" != schedule ] && [ "$REF" != refs/heads/master ]; then echo "::warning::Not master ($REF): building only."; dry=true; fi
+          # Deploys run from next (or master once it has this workflow): a run
+          # by hand from another branch only builds.
+          if [ "$dry" = false ] && [ "$EVENT" != schedule ] && [ "$REF" != refs/heads/next ] && [ "$REF" != refs/heads/master ]; then echo "::warning::Not next or master ($REF): building only."; dry=true; fi
           echo "dry_run=$dry" >> "$GITHUB_OUTPUT"
+      # The scripts that build the site: this run's own commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Scheduled runs start on the default branch (next); the site is master's.
-          ref: ${{ github.event_name == 'schedule' && 'master' || github.sha }}
+          persist-credentials: false
+      # The site's pages and install scripts: master's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          path: release/site
+          sparse-checkout: site/public
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,7 +89,7 @@ jobs:
           key: pages-files-${{ hashFiles('release/state/live/**', 'release/state/bridge.json', 'src/desktop/electron-runtime.json') }}
           restore-keys: pages-files-
       - name: Assemble the site and the /content/ bridge
-        run: node scripts/release-pages.js --state release/state --out _site --cache release/cache/pages --max-mb 900
+        run: node scripts/release-pages.js --state release/state --site release/site/site/public --out _site --cache release/cache/pages --max-mb 900
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site/

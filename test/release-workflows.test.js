@@ -93,10 +93,10 @@ test("the workflows' token is read-only, and each job asks only for what it need
   }
 });
 
-test("until the cut-over every run is a dry run, forced by one line each workflow's first job reads", () => {
+test("since the cut-over runs are live, and one line each workflow's first job reads makes every run a dry run again", () => {
   for (const [name, text] of Object.entries(workflows)) {
-    assert.equal((text.match(/FORCE_DRY_RUN: 'true'/g) ?? []).length, 1, `${name}: one line forces it`);
-    assert.match(text, /\nenv:\n(?: {2}#.*\n)* {2}FORCE_DRY_RUN: 'true'\n/, `${name}: at the workflow's top level`);
+    assert.equal((text.match(/FORCE_DRY_RUN: '(?:true|false)'/g) ?? []).length, 1, `${name}: one line decides it`);
+    assert.match(text, /\nenv:\n(?: {2}#.*\n)* {2}FORCE_DRY_RUN: 'false'\n/, `${name}: at the workflow's top level, live since P5`);
     assert.equal((text.match(/\$FORCE_DRY_RUN/g) ?? []).length, 1, `${name}: read once, where dry_run is decided`);
     assert.match(text, /if \[ "\$FORCE_DRY_RUN" = true \] \|\| \[ "\$INPUT_DRY_RUN" = true \]; then/);
     assert.match(text, /dry_run:\n\s+description: .*\n\s+type: boolean\n\s+default: true/, `${name}: a run by hand is a dry run by default`);
@@ -238,7 +238,7 @@ test("release.yml: nightly beta from next, stable from master by hand, and the s
   const steps = ["release-github.js publish", "release-github.js check", "release-state.js publish", "git push origin HEAD:release-state"].map((needle) => all.publish.indexOf(needle));
   assert.deepEqual([...steps].sort((a, b) => a - b), steps);
   assert.ok(!steps.includes(-1));
-  assert.match(all["deploy-site"], /gh workflow run pages\.yml --repo "\$REPO" --ref master -f dry_run=false/);
+  assert.match(all["deploy-site"], /gh workflow run pages\.yml --repo "\$REPO" --ref next -f dry_run=false/);
 });
 
 test("release-manage.yml and pages.yml run the plan's commands", () => {
@@ -248,7 +248,10 @@ test("release-manage.yml and pages.yml run the plan's commands", () => {
   assert.match(manage, /pause\|rollback\) node scripts\/release-state\.js "\$ACTION" --state release\/state --channel "\$CHANNEL" --tree "\$TREE"/);
   assert.match(manage, /gh release download "\$TAG" --repo "\$REPO" --pattern stable\.json --pattern stable\.json\.sig/);
   const pages = workflows["pages.yml"];
-  assert.match(pages, /node scripts\/release-pages\.js --state release\/state --out _site --cache release\/cache\/pages --max-mb 900/);
+  assert.match(pages, /node scripts\/release-pages\.js --state release\/state --site release\/site\/site\/public --out _site --cache release\/cache\/pages --max-mb 900/);
+  // The scripts are this run's own (next); the site's pages are master's.
+  assert.match(pages, /ref: master\n\s+path: release\/site\n\s+sparse-checkout: site\/public\n/);
+  assert.match(pages, /\[ "\$REF" != refs\/heads\/next \] && \[ "\$REF" != refs\/heads\/master \]/);
   assert.match(pages, /uses: actions\/upload-pages-artifact@[0-9a-f]{40} # v[\d.]+\n\s+with:\n\s+path: _site\//);
   assert.match(pages, /uses: actions\/deploy-pages@[0-9a-f]{40}/);
 });
