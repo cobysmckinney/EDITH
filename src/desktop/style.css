@@ -1055,10 +1055,24 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-tab:hover:not(.selected) { background: var(--hover); color: var(--muted); }
 .browser-tab-open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 2px 0 10px; font-size: 12px; text-align: left; }
 .browser-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A tab whose page was unloaded to save memory: its title in italics. */
+.browser-tab.unloaded .browser-tab-title { font-style: italic; }
+/* "+n": the tabs the strip has no room for, in a native list. */
+.browser-more-tabs { flex: none; height: 26px; min-width: 32px; padding: 0 8px; border-radius: 13px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.browser-more-tabs:hover { background: var(--hover); color: var(--ink); }
 .browser-tab-close { width: 24px; height: 24px; margin-right: 3px; font-size: 15px; color: var(--faint); }
 .browser-head-actions { flex: none; display: flex; align-items: center; gap: 2px; padding-bottom: 2px; }
 .browser-agent-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--working); }
-.browser-toolbar { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px; background: var(--ground); }
+.browser-toolbar { flex: none; position: relative; display: flex; align-items: center; gap: 4px; padding: 6px 8px; background: var(--ground); }
+/* The loading line: a hairline along the toolbar's foot, in stages. It is
+   inside the toolbar, so it never moves the page. */
+.browser-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; pointer-events: none; }
+.browser-progress > span { display: block; height: 100%; background: var(--working); transition: width .3s ease; }
+.browser-downloading { color: var(--working); }
+/* The page's zoom, while not 100 %: press to reset. */
+.browser-zoom-chip { position: absolute; right: 6px; height: 22px; padding: 0 8px; border-radius: 11px; background: var(--raised); color: var(--muted); font-size: 11px; font-weight: 600; }
+.browser-zoom-chip:hover { color: var(--ink); }
+.browser-address.zoomed input { padding-right: 62px; }
 .browser-address { flex: 1; min-width: 0; position: relative; display: flex; align-items: center; }
 .browser-address input { min-height: 32px; padding: 5px 12px; border-radius: 16px; border-color: var(--line); background: var(--panel); font-size: 13px; }
 .browser-security { position: absolute; left: 11px; display: inline-flex; color: var(--faint); pointer-events: none; }
@@ -1081,7 +1095,31 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-bookmark-detail { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browser-bookmark-remove { width: 24px; height: 24px; margin-right: 4px; font-size: 15px; color: var(--faint); }
 .browser-empty-bookmarks { flex: 0 1 auto; min-height: 0; width: min(100%, 440px); margin-top: 10px; display: flex; flex-direction: column; gap: 6px; overflow: auto; text-align: left; }
-.browser-agent-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 14px; background: var(--working-tint); color: var(--working); font-size: 12px; }
+/* The line under the page: the link under the pointer (the user's or
+   Wingman's), what Wingman is doing, loading, downloads, zoom. Always there
+   while a tab is shown, so the page never jumps. */
+.browser-status { flex: none; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px 0 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.browser-status.working, .browser-status.agent-link { color: var(--working); }
+.browser-status-lead { flex: none; color: var(--faint); }
+.browser-status-lead.agent { color: var(--working); font-weight: 600; }
+.browser-status-host { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600; }
+.browser-status-path { flex: 0 1 auto; min-width: 0; margin-left: -8px; overflow: hidden; text-overflow: ellipsis; color: var(--faint); }
+.browser-status-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.browser-status .text-button { flex: none; margin-left: auto; }
+/* The star's editor: a strip under the toolbar that pushes the page down. */
+.browser-bookmark-editor { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; padding: 10px 14px; background: var(--panel); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.browser-editor-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.browser-editor-head svg { color: var(--attention); fill: currentColor; }
+.browser-editor-head span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; font-size: 12px; color: var(--faint); }
+.browser-editor-field { min-width: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.browser-editor-field.wide { grid-column: 1 / -1; }
+.browser-editor-field input { min-height: 30px; padding: 4px 10px; font-size: 13px; }
+.browser-editor-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
+.browser-editor-remove { margin-right: auto; }
+.browser-bookmark-chips { flex: none; display: flex; flex-wrap: wrap; gap: 4px; }
+.browser-bookmark-edit { width: 24px; height: 24px; color: var(--faint); }
+.browser-bookmarks-foot { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding-top: 4px; border-top: 1px solid var(--line); }
+.browser-bookmarks-foot .browser-bookmarks-note { padding: 0; }
 .browser-waiting-bar { flex: none; display: flex; align-items: center; gap: 12px; padding: 7px 14px; border-top: 1px solid var(--attention); border-bottom: 1px solid var(--attention); background: var(--attention-tint); color: var(--ink); font-size: 13px; }
 .browser-waiting-bar span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 /* The window's toast while the side pane has the whole place (the main pane is not displayed). */
@@ -1113,12 +1151,24 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-failed h2 { font-size: 18px; font-weight: 600; color: var(--ink); }
 .browser-failed p { color: var(--muted); }
 .browser-failed .browser-failed-address { max-width: 100%; font-size: 12px; color: var(--faint); overflow-wrap: anywhere; }
+.browser-failed .browser-failed-host { max-width: 100%; font-size: 20px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.browser-failed.danger > svg { color: var(--danger); }
+.browser-failed-suggestion { padding: 0 2px; text-decoration: underline; }
+.browser-failed-actions { display: flex; gap: 8px; }
 .browser-stage-note { padding: 16px; color: var(--faint); font-size: 12px; text-align: center; }
 .browser-empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; background: var(--ground); color: var(--faint); text-align: center; }
 .browser-empty h2 { font-family: var(--display); font-size: 24px; font-weight: 600; letter-spacing: -.025em; color: var(--ink); }
 .browser-empty p { max-width: 34em; color: var(--muted); }
-.browser-downloads { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
-.browser-download-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* This chat's downloads, in the drawer under the toolbar. */
+.browser-download-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.browser-download { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--radius); color: var(--faint); }
+.browser-download:hover { background: var(--hover); }
+.browser-download-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.browser-download-name { font-size: 13px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-download.cancelled .browser-download-name, .browser-download.interrupted .browser-download-name { color: var(--faint); }
+.browser-download-detail { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-download-meter { display: block; height: 4px; border-radius: 2px; background: var(--raised); overflow: hidden; }
+.browser-download-meter > span { display: block; height: 100%; background: var(--working); transition: width .3s ease; }
 /* Artifacts: a document Wingman made. A card in the reply that made it, and
    the side pane that shows it (the page is a native view over the stage). */
 .artifact-cards { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-left: 33px; }

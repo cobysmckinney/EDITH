@@ -48,8 +48,13 @@ const validBookmark = id => typeof id === 'string' && /^b[1-9][0-9]{0,8}$/.test(
 const BOUNDS_KEYS = ['x', 'y', 'width', 'height'];
 const validBounds = bounds => bounds === null || (bounds && typeof bounds === 'object'
   && BOUNDS_KEYS.every(key => Number.isSafeInteger(bounds[key]) && bounds[key] >= 0 && bounds[key] <= 20000));
+const validDownload = id => typeof id === 'string' && /^d[1-9][0-9]{0,8}$/.test(id);
+const BOOKMARK_FIELDS = { title: 200, note: 300, folder: 60 };
+const validBookmarkFields = fields => Boolean(fields) && typeof fields === 'object' && !Array.isArray(fields)
+  && Object.entries(fields).every(([key, value]) => Object.hasOwn(BOOKMARK_FIELDS, key) && typeof value === 'string' && value.length <= BOOKMARK_FIELDS[key]);
 const browser = Object.freeze({
-  // { tabs: [{ id, title, url, loading, canGoBack, canGoForward, agent, crashed, bookmark, dialog, failed, certificate, handoff }], activeTabId, downloads }
+  // { tabs: [{ id, title, url, loading, canGoBack, canGoForward, agent, crashed, bookmark, dialog, failed, certificate, handoff,
+  //   byAgent, unloaded, link, zoom, loadStage }], activeTabId, downloads }
   state: () => invoke('browser:state'),
   // A new tab; an empty address opens a blank one. Resolves the tab id.
   open: (address = '') => (validAddress(address) ? invoke('browser:open', address) : Promise.reject(new Error('Invalid address.'))),
@@ -61,6 +66,14 @@ const browser = Object.freeze({
   stop: tabId => callTab('browser:stop', tabId),
   close: tabId => callTab('browser:close', tabId),
   activate: tabId => callTab('browser:activate', tabId),
+  // Reloads without the browser's cache (Shift with Reload).
+  reloadFresh: tabId => callTab('browser:reload-fresh', tabId),
+  // Zooms the page ('in', 'out' or 'reset'); the level is kept per site. Resolves the percent.
+  zoom: (tabId, direction) => (['in', 'out', 'reset'].includes(direction) ? callTab('browser:zoom', tabId, direction) : Promise.reject(new Error('Invalid page zoom.'))),
+  // The tab's Back or Forward history as a native menu. Resolves how many pages it lists.
+  historyMenu: (tabId, direction) => (direction === 'back' || direction === 'forward' ? callTab('browser:history-menu', tabId, direction) : Promise.reject(new Error('Invalid history direction.'))),
+  // Every tab of the chat in view as a native menu (the "+n" past the strip's room).
+  tabMenu: () => invoke('browser:tab-menu'),
   // Opens the tab closed last again. Resolves its tab id, or null.
   reopen: () => invoke('browser:reopen'),
   // Finds text in a tab's page: a new search (next false), or the next match
@@ -88,10 +101,17 @@ const browser = Object.freeze({
   handoff: (tabId, done) => (typeof done === 'boolean' ? callTab('browser:handoff', tabId, done) : Promise.reject(new Error('Invalid hand-off answer.'))),
   // Signs out of every site: clears the browser's cookies, site data and cache.
   clearData: () => invoke('browser:clear-data'),
-  showDownload: id => (typeof id === 'string' && /^d[1-9][0-9]{0,8}$/.test(id) ? invoke('browser:show-download', id) : Promise.reject(new Error('Invalid download.'))),
+  showDownload: id => (validDownload(id) ? invoke('browser:show-download', id) : Promise.reject(new Error('Invalid download.'))),
+  // Stops a download still in progress. Resolves false when it had already ended.
+  cancelDownload: id => (validDownload(id) ? invoke('browser:cancel-download', id) : Promise.reject(new Error('Invalid download.'))),
   // Bookmarks: pages saved for later, by the user or by Wingman, newest first:
-  // [{ id, url, title, note, by: 'user'|'agent' }].
+  // [{ id, url, title, note, folder, by: 'user'|'agent' }].
   bookmarks: () => invoke('browser:bookmarks'),
+  // The star's editor: { title?, note?, folder? } as plain text. Resolves the bookmark.
+  updateBookmark: (id, fields) => (validBookmark(id) && validBookmarkFields(fields) ? invoke('browser:bookmark-update', id, fields) : Promise.reject(new Error('Invalid bookmark change.'))),
+  // Imports an exported bookmarks file the user chooses in Wingman's file
+  // window. Resolves { added, existing, unusable, over_limit }, or null.
+  importBookmarks: () => invoke('browser:bookmark-import'),
   // Saves the page a tab shows. Resolves the bookmark.
   addBookmark: tabId => callTab('browser:bookmark-add', tabId),
   // Resolves false when that bookmark is no longer saved.

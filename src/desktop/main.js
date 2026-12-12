@@ -710,6 +710,18 @@ function installBrowserHandlers() {
   handle('browser:open', (text = '') => browser.user.open(address(text)));
   handle('browser:navigate', (id, text) => browser.user.navigate(tab(id), address(text)));
   for (const action of ['back', 'forward', 'reload', 'stop', 'close', 'activate']) handle(`browser:${action}`, id => browser.user[action](tab(id)));
+  handle('browser:reload-fresh', id => browser.user.reloadFresh(tab(id)));
+  // Page zoom, per site: a step in or out, or back to 100 %.
+  handle('browser:zoom', (id, direction) => {
+    if (!['in', 'out', 'reset'].includes(direction)) throw new Error('Invalid page zoom.');
+    return browser.user.zoom(tab(id), direction);
+  });
+  // Native menus: a tab's Back or Forward history, and all of the chat's tabs.
+  handle('browser:history-menu', (id, direction) => {
+    if (direction !== 'back' && direction !== 'forward') throw new Error('Invalid history direction.');
+    return browser.user.historyMenu(tab(id), direction);
+  });
+  handle('browser:tab-menu', () => browser.user.tabMenu());
   handle('browser:bounds', value => browser.user.setBounds(panelBounds(value, 'browser')));
   // Find in page: a new search, or the next (forward) or previous match.
   handle('browser:find', (id, text, forward = true, next = false) => {
@@ -735,20 +747,34 @@ function installBrowserHandlers() {
     return browser.user.handoff(tab(id), done);
   });
   handle('browser:clear-data', () => browser.user.clearData());
-  handle('browser:show-download', id => {
+  const download = id => {
     if (typeof id !== 'string' || !/^d[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid download.');
-    return browser.user.showDownload(id);
-  });
+    return id;
+  };
+  handle('browser:show-download', id => browser.user.showDownload(download(id)));
+  handle('browser:cancel-download', id => browser.user.cancelDownload(download(id)));
   // Bookmarks: pages saved for later, by the user here or by Wingman. One is
   // named by its id; the address to open comes from the saved list.
   const bookmark = id => {
     if (typeof id !== 'string' || !/^b[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid bookmark.');
     return id;
   };
+  const BOOKMARK_FIELDS = { title: 200, note: 300, folder: 60 };
+  const bookmarkFields = fields => {
+    const valid = fields && typeof fields === 'object' && !Array.isArray(fields)
+      && Object.entries(fields).every(([key, value]) => Object.hasOwn(BOOKMARK_FIELDS, key) && typeof value === 'string' && value.length <= BOOKMARK_FIELDS[key]);
+    if (!valid) throw new Error('Invalid bookmark change.');
+    return { title: fields.title, note: fields.note, folder: fields.folder };
+  };
   handle('browser:bookmarks', () => browser.user.bookmarks());
   handle('browser:bookmark-add', id => browser.user.addBookmark(tab(id)));
   handle('browser:bookmark-remove', id => browser.user.removeBookmark(bookmark(id)));
   handle('browser:bookmark-open', id => browser.user.openBookmark(bookmark(id)));
+  // The star's editor: a new title, note or folder (plain text, each optional).
+  handle('browser:bookmark-update', (id, fields) => browser.user.updateBookmark(bookmark(id), bookmarkFields(fields)));
+  // Import from an exported bookmarks file the user chooses in main's file
+  // window: no path comes from the renderer.
+  handle('browser:bookmark-import', () => browser.user.importBookmarks());
 }
 
 // Memory, schedule, skills, permissions, folders and diagnostics: shared

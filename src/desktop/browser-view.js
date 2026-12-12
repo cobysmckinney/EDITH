@@ -27,7 +27,7 @@
 // holder window: a view outside any window (or in a minimized one) stops
 // rendering and answering input, a view in a hidden window does not.
 import { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, session, shell } from "electron";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { createPageDriver, PageRefusal } from "./browser-driver.js";
 import { isWebUrl, isTabId, browserOperationEffect, MAX_WAIT_MS } from "../browser/operations.js";
@@ -36,7 +36,8 @@ import { refuseBluetoothChoice, refuseDevicePermissions } from "../browser/devic
 import { hardenedPagePreferences } from "./page-hardening.js";
 import { createScreenshotStore } from "../browser/screenshots.js";
 import { claimProfile, refreshProfileClaim, releaseProfile, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../browser/profile-owner.js";
-import { browserUserAgent, addressToUrl, safeFileName, uniquePath, downloadPathTaken, trimDownloads } from "../browser/addresses.js";
+import { browserUserAgent, addressToUrl, safeFileName, uniquePath, downloadPathTaken, trimDownloads, nextPageZoom, linkAddress } from "../browser/addresses.js";
+import { parseBookmarksHtml, looksLikeBookmarksFile, MAX_IMPORT_BYTES } from "../browser/bookmark-import.js";
 import { certificateChoices, certificateSite, certificateWaitNote, checkCertificateAnswer, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { shortcutFor } from "./shortcuts.js";
@@ -54,6 +55,10 @@ export const MAX_CHAT_TABS = 8;
 // out of view are unloaded, least recently used first (#810).
 export const MAX_LOADED_TABS = 24;
 const MAX_DOWNLOADS = 20;
+// Pages a Back or Forward history menu lists, nearest first.
+const MAX_HISTORY_ITEMS = 15;
+// The longest label a native menu row has (a page's title or address).
+const MAX_MENU_LABEL = 70;
 // Closed tabs the user can open again (Ctrl+Shift+T), newest last.
 const MAX_CLOSED_TABS = 10;
 // The longest text find in page looks for.
@@ -69,6 +74,15 @@ const AGENT_GESTURE_MS = 5_000;
 // The longest the first load of a window a page opened waits to be connected.
 const FIRST_LOAD_HOLD_MS = 3_000;
 const hostOf = (url) => { try { return new URL(url).host; } catch { return ""; } };
+const safeCall = (work) => { try { return work(); } catch { return ""; } };
+// Whether the one page before a tab's is the blank page it was opened with.
+const backIsBlankStart = (history) => safeCall(() => history.getActiveIndex()) === 1 && safeCall(() => history.getEntryAtIndex(0)?.url) === BLANK;
+// A page's title or address as one row of a native menu: short, and with
+// "&" doubled (a single one would underline the next letter on Windows).
+const menuLabel = (text) => {
+  const line = String(text ?? "").replace(/\s+/g, " ").trim();
+  return (line.length > MAX_MENU_LABEL ? `${line.slice(0, MAX_MENU_LABEL - 1)}…` : line).replace(/&/g, "&&");
+};
 const BLANK = "about:blank";
 // The longest show with wait holds a tab for the user (#234).
 const HANDOFF_LIMIT_MS = 10 * 60 * 1000;
@@ -109,6 +123,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   bookmarks = createBookmarkStore(), chatWorking = () => false, maxChatTabs = MAX_CHAT_TABS, maxLoadedTabs = MAX_LOADED_TABS } = {}) {
   const tabs = new Map();
   const downloads = [];
+  // The downloads still in progress, by id: what Cancel stops.
+  const downloadItems = new Map();
   // Addresses of the tabs closed lately, for reopen: { url, scope }.
   const closedTabs = [];
   // Each scope's active tab: the one its panel shows (#809 builds on it).
@@ -160,11 +176,15 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     item.setSavePath(path);
     const from = [...tabs.values()].find((tab) => tab.view.webContents === contents);
     const entry = { id: `d${nextDownload++}`, name: basename(path), path, state: "progressing", received: 0, total: item.getTotalBytes(),
-      tab: from?.id ?? null, scope: from?.scope ?? "" };
+      tab: from?.id ?? null, scope: from?.scope ?? "",
+      // Where it came from (the site, for the panel's list), and whether
+      // Wingman's action started it.
+      host: hostOf(linkAddress(safeCall(() => item.getURL()))), byAgent: Boolean(from && (from.run || agentCaused(from))) };
     downloads.unshift(entry);
     trimDownloads(downloads, MAX_DOWNLOADS);
+    downloadItems.set(entry.id, item);
     item.on("updated", () => { entry.received = item.getReceivedBytes(); entry.total = item.getTotalBytes(); publishSoon(); });
-    item.once("done", (_done, state) => { entry.state = state; entry.received = item.getReceivedBytes(); publish(); });
+    item.once("done", (_done, state) => { downloadItems.delete(entry.id); entry.state = state; entry.received = item.getReceivedBytes(); publish(); });
     publish();
   }
 
@@ -202,7 +222,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // the panel has its address and title.
     if (tab.unloaded) {
       return { id: tab.id, title: tab.unloaded.title, url: tab.unloaded.url, loading: true, canGoBack: false, canGoForward: false, agent: false, crashed: false,
-        bookmark: bookmarks.find(tab.unloaded.url)?.id ?? null, dialog: null, failed: null, certificate: null, handoff: null };
+        bookmark: bookmarks.find(tab.unloaded.url)?.id ?? null, dialog: null, failed: null, certificate: null, handoff: null,
+        byAgent: tab.owner === "agent", unloaded: true, link: null, zoom: 100, loadStage: null };
     }
     const contents = tab.view.webContents;
     const history = contents.navigationHistory;
@@ -210,7 +231,19 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       // A tab opened for an address is loading from the start, not a blank
       // page waiting for one (the panel puts the keyboard in a blank tab's address bar).
       id: tab.id, title: String(contents.getTitle() || "").slice(0, 200), url: contents.getURL(), loading: tab.opening || contents.isLoadingMainFrame(),
-      canGoBack: history.canGoBack(), canGoForward: history.canGoForward(),
+      // Not back to the blank page every tab starts on: there is nothing there.
+      canGoBack: history.canGoBack() && !backIsBlankStart(history), canGoForward: history.canGoForward(),
+      // Who opened it (Wingman's count toward its limit), and whether its
+      // page was unloaded to save memory (it loads again when shown).
+      byAgent: tab.owner === "agent", unloaded: false,
+      // The link under the pointer, the user's or Wingman's: { url, agent },
+      // or null. Wingman's pointer stays where it last acted: its link is
+      // shown as long as Wingman is shown working here.
+      link: tab.link && (!tab.link.agent || Date.now() - tab.agentAt < AGENT_ACTIVE_MS) ? { ...tab.link } : null,
+      // The page's zoom in percent (per site; 100 is none).
+      zoom: Math.round((Number(safeCall(() => contents.getZoomFactor())) || 1) * 100),
+      // How far a load has come: "start", "response", "dom", or null when none runs.
+      loadStage: tab.loadStage ?? null,
       // Wingman acted in this tab moments ago.
       agent: Date.now() - tab.agentAt < AGENT_ACTIVE_MS,
       crashed: tab.crashed === true,
@@ -308,8 +341,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return {
       tabs: tabsIn(scope).map(tabView),
       activeTabId: activeIn(scope),
-      // The chat's own downloads, as its tabs.
-      downloads: downloads.filter((entry) => entry.scope === scope).slice(0, 5).map(({ id, name, state, received, total }) => ({ id, name, state, received, total })),
+      // The chat's own downloads, as its tabs, newest first.
+      downloads: downloads.filter((entry) => entry.scope === scope).map(({ id, name, state, received, total, host, byAgent }) => ({ id, name, state, received, total, host, byAgent })),
     };
   }
 
@@ -325,10 +358,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   // --- Bookmarks (src/browser/bookmarks.js) ---------------------------------
 
-  // A bookmark as the panel lists it. by: who saved it, "user" or "agent".
-  const bookmarkView = ({ id, url, title, note, by }) => ({ id, url, title, note, by });
+  // A bookmark as the panel lists it. by: who saved it, "user" or "agent";
+  // folder: "" for none.
+  const bookmarkView = ({ id, url, title, note, folder, by }) => ({ id, url, title, note, folder, by });
   // A bookmark as Wingman is told of it.
-  const agentBookmark = ({ id, url, title, note, by, savedAt }) => ({ id, title, url, ...(note ? { note } : {}),
+  const agentBookmark = ({ id, url, title, note, folder, by, savedAt }) => ({ id, title, url, ...(note ? { note } : {}), ...(folder ? { folder } : {}),
     saved_by: by === "agent" ? "Wingman" : "the user", saved: savedAt.slice(0, 10) });
 
   // The list changed: the panel gets it, and each tab whether its page is saved.
@@ -468,8 +502,27 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (!details.isMainFrame || details.isSameDocument) return;
       if (details.url !== BLANK) tab.opening = false;
       dropCertificateRequests(tab);
+      tab.link = null;
       if (tab.loadError) { tab.loadError = null; place(tab); publishSoon(); }
     });
+    // The link under the pointer or keyboard focus, for the line under the
+    // page. Wingman's own pointer moves fire it too, while its action runs.
+    tab.link = null;
+    contents.on("update-target-url", (_event, url) => {
+      const address = linkAddress(url);
+      const next = address ? { url: address, agent: tab.agentRunning > 0 } : null;
+      if (next?.url === tab.link?.url && next?.agent === tab.link?.agent) return;
+      tab.link = next;
+      publishSoon();
+    });
+    // How far the page's load has come, for the loading line in stages.
+    tab.loadStage = null;
+    const stage = (name) => () => { tab.loadStage = name; publishSoon(); };
+    contents.on("did-start-loading", stage("start"));
+    contents.on("dom-ready", () => { if (tab.loadStage) { tab.loadStage = "dom"; publishSoon(); } });
+    contents.on("did-stop-loading", stage(null));
+    // Ctrl and the mouse wheel in the page zoom it, as in other browsers.
+    contents.on("zoom-changed", (_event, direction) => { if (direction === "in" || direction === "out") zoomTab(tab, direction); });
     // The page could not be loaded (no such site, no connection, a bad
     // certificate): the panel says so instead of showing an empty page.
     contents.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
@@ -482,8 +535,12 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.on("found-in-page", (_event, result) => foundInPage(tab, result));
     // The user's right-click in the page they are looking at.
     contents.on("context-menu", (_event, params) => showPageMenu(tab, params));
-    contents.on("did-navigate", (_event, _url, status) => { tab.loads++; tab.lastStatus = status; tab.crashed = false; publishSoon(); });
-    for (const name of ["did-navigate-in-page", "page-title-updated", "did-start-loading", "did-stop-loading"]) contents.on(name, publishSoon);
+    contents.on("did-navigate", (_event, _url, status) => {
+      tab.loads++; tab.lastStatus = status; tab.crashed = false;
+      if (tab.loadStage) tab.loadStage = "response";
+      publishSoon();
+    });
+    for (const name of ["did-navigate-in-page", "page-title-updated"]) contents.on(name, publishSoon);
     contents.on("render-process-gone", (_event, details) => {
       if (details.reason === "clean-exit") return;
       tab.crashed = true;
@@ -590,7 +647,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (input.type !== "keyDown" || input.isAutoRepeat || tab.agentRunning) return false;
     const command = input.control || input.meta;
     const key = String(input.key).toLowerCase();
-    if ((command && key === "r") || key === "f5") { tab.view.webContents.reload(); return true; }
+    // Shift reloads without the cache, as in other browsers.
+    if ((command && key === "r") || key === "f5") { reloadTab(tab, { fresh: input.shift }); return true; }
+    // Ctrl+= / Ctrl+- / Ctrl+0 zoom the page, not Wingman's text.
+    const zoom = !command || input.alt ? null : key === "=" || key === "+" ? "in" : key === "-" || key === "_" ? "out" : key === "0" ? "reset" : null;
+    if (zoom) { zoomTab(tab, zoom); return true; }
     if (input.alt && key === "arrowleft") { tab.view.webContents.navigationHistory.goBack(); return true; }
     if (input.alt && key === "arrowright") { tab.view.webContents.navigationHistory.goForward(); return true; }
     if (command && key === "l") {
@@ -603,7 +664,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // New tab, the tab closed last, find in page, the next or previous tab:
     // the panel (in the app's own page) carries them out.
     const browserAction = !command ? null : input.shift && key === "t" ? "reopen" : !input.shift && key === "t" ? "new-tab"
-      : !input.shift && key === "f" ? "find" : key === "pagedown" ? "next-tab" : key === "pageup" ? "previous-tab" : null;
+      : !input.shift && key === "f" ? "find" : !input.shift && key === "d" ? "bookmark" : key === "pagedown" ? "next-tab" : key === "pageup" ? "previous-tab" : null;
     if (browserAction) {
       if (mainUsable()) mainWindow.webContents.focus();
       send({ type: "browser-shortcut", action: browserAction });
@@ -713,6 +774,69 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (closedTabs.length > MAX_CLOSED_TABS) closedTabs.shift();
   }
 
+  // --- Zoom, reload and the native lists (the user's) ------------------------
+
+  // Zooms a tab's page a step (direction "in", "out" or "reset"). Chromium
+  // keeps the level for the page's site, so every tab of that site follows
+  // while Wingman runs. Returns the new level in percent.
+  function zoomTab(tab, direction) {
+    if (tab.unloaded || tab.view.webContents.isDestroyed()) return 100;
+    const contents = tab.view.webContents;
+    const factor = nextPageZoom(Number(safeCall(() => contents.getZoomFactor())) || 1, direction);
+    contents.setZoomFactor(factor);
+    publishSoon();
+    return Math.round(factor * 100);
+  }
+
+  // Reloads the page (fresh: without the browser's cache), or tries again
+  // the address that failed to load.
+  function reloadTab(tab, { fresh = false } = {}) {
+    const contents = tab.view.webContents;
+    if (tab.loadError?.url) contents.loadURL(tab.loadError.url).catch(() => {});
+    else if (fresh) contents.reloadIgnoringCache();
+    else contents.reload();
+  }
+
+  // The native menu of a tab's pages before (back) or after (forward) the
+  // one shown, nearest first; choosing one goes there. A menu is drawn by
+  // the system, over the page, so nothing of the app's covers it.
+  function historyMenu(tab, direction) {
+    const contents = tab.view.webContents;
+    const history = contents.navigationHistory;
+    const entries = history.getAllEntries();
+    const active = history.getActiveIndex();
+    const step = direction === "back" ? -1 : 1;
+    const template = [];
+    for (let index = active + step; index >= 0 && index < entries.length && template.length < MAX_HISTORY_ITEMS; index += step) {
+      const { url, title } = entries[index];
+      if (!isWebUrl(url) || url === BLANK) continue;
+      template.push({ label: menuLabel(title || url), click: () => {
+        // Only the page the row named: the history may have changed meanwhile.
+        if (!contents.isDestroyed() && history.getAllEntries()[index]?.url === url) history.goToIndex(index);
+      } });
+    }
+    if (template.length && mainUsable()) Menu.buildFromTemplate(template).popup({ window: mainWindow });
+    return template.length;
+  }
+
+  // The native list of every tab of the chat in view, for the tabs the strip
+  // has no room for ("+3"); choosing one shows it. The shown tab is checked.
+  function tabMenu() {
+    const scope = viewScope();
+    const active = activeIn(scope);
+    const template = tabsIn(scope).map((tab) => {
+      const { title, url } = tabView(tab);
+      const name = title || (url && url !== BLANK ? hostOf(url) : "") || "New tab";
+      const host = hostOf(url);
+      const label = `${name}${host && host !== name ? ` — ${host}` : ""}${tab.owner === "agent" ? " · Wingman" : ""}${tab.unloaded ? " (reloads when opened)" : ""}`;
+      return { label: menuLabel(label), type: "checkbox", checked: tab.id === active, click: () => {
+        if (tabs.get(tab.id) === tab && present(tab) && tab.scope === viewScope()) activate(tab.id);
+      } };
+    });
+    if (template.length && mainUsable()) Menu.buildFromTemplate(template).popup({ window: mainWindow });
+    return template.length;
+  }
+
   // --- Find in page and the page's menu (the user's) ------------------------
 
   // Chromium's answer to a find: how many matches, and which one is shown.
@@ -773,12 +897,22 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     back: (id) => { const history = userTab(id).view.webContents.navigationHistory; if (history.canGoBack()) history.goBack(); return true; },
     forward: (id) => { const history = userTab(id).view.webContents.navigationHistory; if (history.canGoForward()) history.goForward(); return true; },
     // Reloads the page, or tries again the address that failed to load.
-    reload: (id) => {
-      const tab = userTab(id);
-      if (tab.loadError?.url) tab.view.webContents.loadURL(tab.loadError.url).catch(() => {});
-      else tab.view.webContents.reload();
-      return true;
+    reload: (id) => { reloadTab(userTab(id)); return true; },
+    // Reloads it without the browser's cache (Shift with Reload).
+    reloadFresh: (id) => { reloadTab(userTab(id), { fresh: true }); return true; },
+    // Zooms the page a step: "in", "out" or "reset". Resolves the level in percent.
+    zoom(id, direction) {
+      if (!["in", "out", "reset"].includes(direction)) throw new Error("Invalid page zoom.");
+      return zoomTab(userTab(id), direction);
     },
+    // The tab's history before (back) or after (forward) its page, as a
+    // native menu. Resolves how many pages it lists (0: no menu opened).
+    historyMenu(id, direction) {
+      if (direction !== "back" && direction !== "forward") throw new Error("Invalid history direction.");
+      return historyMenu(userTab(id), direction);
+    },
+    // Every tab of the chat in view, as a native menu.
+    tabMenu: () => tabMenu(),
     // Finds text in the page: a new search, or the next (or previous) match.
     // Chromium reports the matches with a browser-find event.
     find(id, text, { forward = true, next = false } = {}) {
@@ -846,6 +980,16 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       shell.showItemInFolder(entry.path);
       return true;
     },
+    // Stops a download of this chat's that is still in progress. False when
+    // it has ended meanwhile.
+    cancelDownload(id) {
+      const entry = downloads.find((item) => item.id === id && item.scope === viewScope());
+      if (!entry) throw new Error("That download is not available.");
+      const item = downloadItems.get(id);
+      if (entry.state !== "progressing" || !item) return false;
+      item.cancel();
+      return true;
+    },
     // The pages saved for later, newest first.
     bookmarks: () => bookmarks.list().map(bookmarkView),
     // Saves the page a tab shows. Resolves the bookmark.
@@ -854,6 +998,31 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       const saved = saveBookmark({ url: contents.getURL(), title: contents.getTitle() }, "user");
       if (!saved) throw new Error("This page cannot be bookmarked.");
       return bookmarkView(saved.bookmark);
+    },
+    // The user's edit of a bookmark (the star's editor): { title, note,
+    // folder }, each optional. Resolves the bookmark.
+    updateBookmark(id, fields) {
+      const updated = bookmarks.update(id, fields);
+      if (!updated) throw new Error("That bookmark is no longer saved.");
+      bookmarksChanged("updated", "user");
+      return bookmarkView(updated);
+    },
+    // Imports an exported bookmarks file (HTML, as every browser exports
+    // them) that the user chooses here, in Wingman's own file window. Only
+    // that file is read, and only its addresses, titles and folders are kept.
+    // Resolves { added, existing, unusable, over_limit }, or null when the
+    // user chose no file.
+    async importBookmarks() {
+      const options = { title: "Import bookmarks", properties: ["openFile"], filters: [{ name: "Exported bookmarks (HTML)", extensions: ["html", "htm"] }] };
+      const chosen = await (mainUsable() ? dialog.showOpenDialog(mainWindow, options) : dialog.showOpenDialog(options));
+      const path = !chosen.canceled && chosen.filePaths[0];
+      if (!path) return null;
+      if (statSync(path).size > MAX_IMPORT_BYTES) throw new Error(`That file is larger than ${MAX_IMPORT_BYTES / 1024 / 1024} MB, so it is not an exported bookmarks file.`);
+      const text = readFileSync(path, "utf8");
+      if (!looksLikeBookmarksFile(text)) throw new Error("That file is not an exported bookmarks file. Export your bookmarks as HTML from the other browser, then import that file.");
+      const counts = bookmarks.importMany(parseBookmarksHtml(text), { by: "user" });
+      if (counts.added) bookmarksChanged("imported", "user");
+      return counts;
     },
     // False when that bookmark is no longer saved.
     removeBookmark: (id) => Boolean(removeBookmark(id, "user")),
