@@ -1,25 +1,22 @@
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, statSync, chmodSync, symlinkSync, linkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, statSync, chmodSync, symlinkSync, linkSync } from "node:fs";
 import { join, basename } from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { basicDocx, paragraph } from './fixtures/docx-package.js';
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-agent-runtime-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
+// HOME and the workspace are set before src/ is imported; after the tests
+// the harness runs the teardowns below, restores the environment and
+// removes the folder with retries (a child can still hold it on Windows).
+const harness = fixtureHome("agent-runtime", { workspace: true });
+const { root: fixture, home, workspace } = harness;
 // Creating symlinks on Windows needs Developer Mode or elevation.
 const symlinkSkip = (() => {
   try { symlinkSync(join(fixture, 'symlink-probe-target'), join(fixture, 'symlink-probe')); return false; }
   catch (error) { return `symlinks are unavailable here (${error.code})`; }
 })();
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 const { CONFIG_PATH, CONFIG_DIR, AGENTS_FILENAME, SKILLS_DIR } = await import("../src/constants.js");
 const AGENTS_PATH = join(process.cwd(), AGENTS_FILENAME);
@@ -41,12 +38,6 @@ mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
 beforeEach(() => { config(); process.env.TOOL_MODE = "native"; });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 function mockUi() {
   const events = [];
   const ui = { events, viewMode: "splash" };
@@ -69,7 +60,7 @@ function callWith(name, args, id = `id-${name}`) {
   return finishReply({ role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
 }
 async function agentWith(api, tools = [], ui = mockUi(), extraDeps = {}) {
-  const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => tools, ...extraDeps });
+  const agent = harness.quitAfter(createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => tools, ...extraDeps }));
   await agent.start();
   return { agent, ui };
 }
@@ -1907,7 +1898,9 @@ for (const mode of ['native', 'bridge']) {
       return final();
     });
     await agent.submit('Read PDF');
-    assert.equal(round, 3);
+    // Without a handle the run stops after round 2: the last tool result says
+    // why (under load, the PDF time limit can pass before the worker answers).
+    assert.equal(round, 3, `the run stopped after round ${round}; the model last saw: ${outputs.at(-1)?.slice(-600)}`);
     assert(outputs.some(text => text.includes('first PDF private') && text.includes('page')));
     assert(outputs.some(text => text.includes('second PDF private') && text.includes('page')));
     assert.equal(agent.sessionSnapshot().taskEvidence.actions.length, 0);
@@ -2563,7 +2556,7 @@ test("a tool's live output reaches the UI as step progress, never the model or d
 test("a custom tool's load error is one Activity warning per change, not one per refresh", async () => {
   let tools = [{ name: "broken.mjs", filename: "broken.mjs", path: "broken.mjs", error: "Unexpected token '}'" }];
   const ui = mockUi();
-  const agent = createAgent(ui, { executeLlmCall: async () => final(), loadCustomTools: async () => tools });
+  const agent = harness.quitAfter(createAgent(ui, { executeLlmCall: async () => final(), loadCustomTools: async () => tools }));
   await agent.start();
   const warnings = () => ui.events.filter(([name, text, level]) => name === "activity" && level === "warning" && /^Custom tool /.test(text)).map(([, text]) => text);
   assert.deepEqual(warnings(), ["Custom tool broken.mjs did not load: Unexpected token '}'"]);
@@ -2583,7 +2576,7 @@ test("a skill file that does not load is one Activity warning per change, listed
   const path = join(SKILLS_DIR, "long-sop.md");
   writeFileSync(path, `# Long SOP\n\n${"PRIVATE-SOP-LINE do the thing.\n".repeat(1_200)}`);
   const ui = mockUi();
-  const agent = createAgent(ui, { executeLlmCall: async () => final(), loadCustomTools: async () => [] });
+  const agent = harness.quitAfter(createAgent(ui, { executeLlmCall: async () => final(), loadCustomTools: async () => [] }));
   try {
     await agent.start();
     const warnings = () => ui.events.filter(([name, text, level]) => name === "activity" && level === "warning" && /^Skill /.test(text)).map(([, text]) => text);

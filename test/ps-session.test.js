@@ -2,27 +2,21 @@
 // shell-session feature) and full command output saved to files. Real
 // powershell.exe cases run on Windows only; the protocol and spool cases run
 // everywhere.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
 // Long path form, as PowerShell reports locations.
-const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-ps-session-")));
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home);
-mkdirSync(workspace);
-const oldCwd = process.cwd();
-const oldHome = process.env.HOME;
-const oldProfile = process.env.USERPROFILE;
-process.env.HOME = home;
-process.env.USERPROFILE = home;
-process.chdir(workspace);
+// HOME and the workspace are set before src/ is imported; after the tests
+// the harness runs the teardowns below, restores the environment and
+// removes the folder with retries (a child can still hold it on Windows).
+const harness = fixtureHome("ps-session", { workspace: true });
+const { root: fixture, home, workspace } = harness;
 
 const { CONFIG_DIR, MAX_TOOL_RESULT_CHARS } = await import("../src/constants.js");
 const { PowerShellSession, createMarkerReader, buildSessionScript, launchLocalHost, SESSION_HOST_SCRIPT } = await import("../src/ps-session.js");
@@ -51,12 +45,8 @@ async function waitUntilGone(pid, ms = 10_000) {
   return !isAlive(pid);
 }
 
-after(async () => {
+harness.teardown(async () => {
   await Promise.allSettled(sessions.map((session) => session.dispose()));
-  process.chdir(oldCwd);
-  if (oldHome === undefined) delete process.env.HOME; else process.env.HOME = oldHome;
-  if (oldProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = oldProfile;
-  rmSync(fixture, { recursive: true, force: true });
 });
 
 // ---- portable cases ------------------------------------------------------

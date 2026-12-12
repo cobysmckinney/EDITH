@@ -2,22 +2,19 @@
 // targets are touched: HKCU:\Software\Wingman-Test-<random> keys, temp files
 // and (when creatable without admin) a root-folder scheduled task. HOME is a
 // temp directory so change records land under <temp>/.edith/changes.
-import test, { after, before } from "node:test";
+import test, { before } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-changes-"));
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-const originalEnv = { ...process.env };
-const originalCwd = process.cwd();
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
+// HOME and the workspace are set before src/ is imported; after the tests
+// the harness runs the teardowns below, restores the environment and
+// removes the folder with retries (a child can still hold it on Windows).
+const harness = fixtureHome("changes", { workspace: true });
+const { root: fixture, home, workspace } = harness;
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../src/constants.js");
@@ -29,6 +26,7 @@ const { formatToolApproval } = await import("../src/ui-helpers.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 // The PowerShell Wingman itself starts (PowerShell 7 when installed).
 const { powerShellPath } = await import("../src/windows-system.js");
+const { disposeScriptCheck } = await import("../src/script-check.js");
 
 const windows = process.platform === "win32";
 const skipWindows = windows ? false : "safe changes are Windows-only";
@@ -50,15 +48,11 @@ before(() => {
   writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
 });
 
-after(() => {
+harness.teardown(() => {
   if (windows) {
     for (const key of testKeys) run(`Remove-Item -LiteralPath '${key}' -Recurse -Force -ErrorAction SilentlyContinue`);
     for (const task of testTasks) run(`Unregister-ScheduledTask -TaskPath '\\' -TaskName '${task}' -Confirm:$false -ErrorAction SilentlyContinue`);
   }
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
 });
 
 // ---------------------------------------------------------------------------
@@ -935,7 +929,10 @@ function installProbeModule() {
     "Export-ModuleMember -Function Set-EdithProbe", ""].join("\r\n"));
   const previous = process.env.PSModulePath;
   process.env.PSModulePath = `${root};${previous ?? ""}`;
-  return () => { process.env.PSModulePath = previous; };
+  // The shared parse worker keeps the commands it found with the old module
+  // path: each change of the path starts a new one.
+  disposeScriptCheck();
+  return () => { process.env.PSModulePath = previous; disposeScriptCheck(); };
 }
 
 test("an elevated preview is a dry run for module functions too, and elevated scripts keep their preferences to themselves", { skip: skipWindows, timeout: 240_000 }, async () => {
