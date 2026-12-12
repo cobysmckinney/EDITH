@@ -86,8 +86,9 @@ export function parseArguments(argv) {
 }
 
 async function settingEnvironmentNames() {
-  const { SETTINGS } = await import("../src/settings-registry.js");
-  return SETTINGS.map((entry) => entry.env).filter(Boolean);
+  // A setting may be read under more than one name (src/env-names.js).
+  const { SETTINGS, settingEnvNames } = await import("../src/settings-registry.js");
+  return SETTINGS.flatMap((entry) => settingEnvNames(entry));
 }
 
 function wingmanVersion() {
