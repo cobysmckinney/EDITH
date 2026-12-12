@@ -1,0 +1,5 @@
+Hotel Alfama Lisboa
+Invoice 77120
+Guest: 3 nights, 2026-11-10 to 2026-11-13
+Total paid: 372.00 EUR
+Paid by card on 2026-11-13
