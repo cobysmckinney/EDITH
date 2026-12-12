@@ -378,20 +378,36 @@ export function setJobEnabled(id, enabled, path = SCHEDULE_PATH, now = Date.now(
 // Run now: queues one run, which the scheduler starts on its next check. The
 // scheduler only starts enabled jobs, so a paused job is enabled for this one
 // run and marked to pause again as it starts (markStarted in scheduler.js);
-// it does not go back on its schedule.
+// it does not go back on its schedule. run_now_at names the slot the user
+// asked for: the user is watching, so that run does not wait for the network
+// (#777) and fails at once with the usual error instead. It counts only for
+// that slot, so a copy an earlier release kept on the job means nothing.
 export function queueJobRun(id, path = SCHEDULE_PATH, now = Date.now()) {
   let queued = null;
   updateJobs((jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
-    queued = { ...job, enabled: true, next_run_at: new Date(now).toISOString(), ...(job.enabled ? {} : { pause_after_run: true }) };
+    const slot = new Date(now).toISOString();
+    queued = { ...job, enabled: true, next_run_at: slot, run_now_at: slot, ...(job.enabled ? {} : { pause_after_run: true }) };
     return queued;
   }), path);
   if (!queued) throw new Error(`No scheduled task with id ${id}.`);
   return queued;
 }
 
+// Whether the job's due slot is one the user queued with Run now.
+export function isRunNow(job) {
+  return Boolean(job?.next_run_at) && job.run_now_at === job.next_run_at;
+}
+
+// Whether the job's due slot is waiting for the network (the scheduler marks
+// it, markWaitingForNetwork in scheduler.js), for the Bots and Schedule pages.
+export function isWaitingForNetwork(job) {
+  return Boolean(job?.next_run_at) && job.waiting_for_network === job.next_run_at && job.last_status !== "running";
+}
+
 export function describeJob(job) {
-  const next = job.enabled && job.next_run_at ? new Date(job.next_run_at).toLocaleString() : job.enabled ? "not scheduled" : "paused";
+  const next = job.enabled && isWaitingForNetwork(job) ? "waiting for the network"
+    : job.enabled && job.next_run_at ? new Date(job.next_run_at).toLocaleString() : job.enabled ? "not scheduled" : "paused";
   const last = job.last_run_at ? `${new Date(job.last_run_at).toLocaleString()} (${job.last_status})` : "never";
   return `${job.id}  ${job.name}${isBotJob(job) ? " (bot)" : ""}\n  ${job.schedule ?? "on demand"} · next: ${next} · last: ${last}\n  ${job.workspace}`;
 }

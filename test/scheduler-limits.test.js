@@ -216,6 +216,48 @@ test("a scheduler without a network check never waits", async () => {
   assert.deepEqual(runs, [job.id]);
 });
 
+test("Run now does not wait for the network: the user is watching, so it starts at once and fails on its own", async () => {
+  const job = schedule.addJob({ name: "Check now", schedule: "every 6h", prompt: "Look." });
+  const queued = schedule.queueJobRun(job.id);
+  assert.ok(schedule.isRunNow(queued));
+  const { network, runs, loop, tick } = fakeScheduler();
+  try {
+    await tick(0);
+    assert.deepEqual(runs, [job.id], "it ran while the provider could not be reached");
+    assert.equal(network.checks, 0, "the network was not even checked");
+  } finally { loop.stop(); }
+  const after = schedule.findJob(job.id);
+  assert.equal(after.run_now_at, undefined, "the mark ends with the run");
+  assert.equal(schedule.isRunNow(after), false, "the next scheduled slot waits as usual");
+});
+
+test("a scheduled run that waits says so on the Bots and Schedule pages until it starts, and Run now ends the wait", async () => {
+  const { botStatus } = await import("../src/desktop/renderer/bots-view.js");
+  const { NETWORK_WAIT_LABEL } = await import("../src/desktop/renderer/schedule-view.js");
+  const job = dueJob();
+  const { network, runs, loop, tick } = fakeScheduler();
+  try {
+    await tick(0);
+    const waiting = schedule.findJob(job.id);
+    assert.equal(schedule.isWaitingForNetwork(waiting), true);
+    assert.equal(waiting.next_run_at, job.next_run_at, "the slot is still unused");
+    assert.match(schedule.describeJob(waiting), /next: waiting for the network/);
+    assert.equal(botStatus({ enabled: true, waitingForNetwork: true, lastStatus: "Finished" }).label, NETWORK_WAIT_LABEL);
+    assert.equal(NETWORK_WAIT_LABEL, "Waiting for the network");
+    // A mark left for another slot (rescheduled, or kept by an earlier release) means nothing.
+    assert.equal(schedule.isWaitingForNetwork({ ...waiting, next_run_at: new Date(Date.now() + MINUTE).toISOString() }), false);
+
+    // The user presses Run now while it waits: it runs at once, still offline.
+    schedule.queueJobRun(job.id);
+    await tick();
+    assert.deepEqual(runs, [job.id]);
+    assert.equal(network.checks, 1, "only the waiting slot was checked");
+  } finally { loop.stop(); }
+  const ran = schedule.findJob(job.id);
+  assert.equal(schedule.isWaitingForNetwork(ran), false);
+  assert.equal(ran.waiting_for_network, undefined, "the mark ends with the run");
+});
+
 test("a check that fails counts as reachable, so the run reports its own error", async () => {
   const job = dueJob();
   const runs = [];

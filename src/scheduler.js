@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
-import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, isBotJob } from "./schedule.js";
+import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, isBotJob, isRunNow } from "./schedule.js";
 import { writeRunRecord, runRecordSince, removeRunRecords } from "./run-records.js";
 import { isSuccess, isCompleted } from "./outcomes.js";
 import { readTunables } from "./config.js";
@@ -373,8 +373,9 @@ function markStarted(job, now) {
     if (!entry.enabled || entry.next_run_at !== job.next_run_at || Date.parse(entry.next_run_at) > now) return entry;
     // A new run starts clean: an earlier run's error note no longer applies.
     // pause_after_run: a paused bot queued with Run now (queueBotRun) runs
-    // this once and stays paused.
-    const { last_error: _earlierError, pause_after_run: pauseAfterRun, ...rest } = entry;
+    // this once and stays paused. The slot's Run now and network-wait marks
+    // end with it.
+    const { last_error: _earlierError, pause_after_run: pauseAfterRun, run_now_at: _runNow, waiting_for_network: _waited, ...rest } = entry;
     // Next run counts from now, so a job missed while Wingman was closed runs
     // once on catch-up rather than once per missed slot.
     let next;
@@ -387,6 +388,18 @@ function markStarted(job, now) {
   }));
   if (unreadable) recordDiagnostic("scheduled_job_schedule_unreadable", { job: job.id, phase: "scheduler" });
   return claimed;
+}
+
+// Marks the job's due slot as waiting for the network (isWaitingForNetwork,
+// src/schedule.js). The mark names the slot, so it ends when the run starts
+// (markStarted) or the slot changes. Best effort: the wait goes on without it.
+function markWaitingForNetwork(job) {
+  try {
+    updateJobs((jobs) => jobs.map((entry) => entry.id === job.id && entry.next_run_at === job.next_run_at
+      ? { ...entry, waiting_for_network: job.next_run_at } : entry));
+  } catch (error) {
+    recordDiagnostic("scheduled_job_mark_failed", { job: job.id, phase: "scheduler", error });
+  }
 }
 
 // kept: bounded fields a direct job's kind keeps on the job (keptFields).
@@ -598,10 +611,13 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
   }
 
   // Whether a due job may start now as far as the network goes. A direct job
-  // needs no model. Otherwise it waits while the provider cannot be reached,
-  // up to networkWaitMs; then it runs and reports the failure itself.
+  // needs no model, and a Run now has the user watching: it starts at once
+  // and fails with the usual network error. Otherwise it waits while the
+  // provider cannot be reached, up to networkWaitMs; then it runs and reports
+  // the failure itself. The wait is marked on the job (markWaitingForNetwork),
+  // so the Bots and Schedule pages say so whichever process runs the scheduler.
   async function networkAllows(job) {
-    if (!networkReady || isDirectJob(job)) return true;
+    if (!networkReady || isDirectJob(job) || isRunNow(job)) return true;
     networkCheck ??= Promise.resolve().then(() => networkReady()).then((ready) => ready !== false, () => true);
     const ready = await networkCheck;
     const key = `${job.id} ${job.next_run_at}`;
@@ -615,6 +631,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     }
     if (since === undefined) {
       waitingForNetwork.set(key, now());
+      markWaitingForNetwork(job);
       recordDiagnostic("scheduled_job_waiting_for_network", { job: job.id, phase: "scheduler" });
     }
     return false;

@@ -7,6 +7,7 @@ import {
   notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReported, runReportPost,
   MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS, isBotId,
 } from '../bots.js';
+import { isWaitingForNetwork } from '../schedule.js';
 import { listSessions } from '../sessions.js';
 import { schedulerView, shortText } from './data.js';
 
@@ -53,7 +54,7 @@ function botView(bot) {
   const notebook = notebookInfo(bot.id);
   return {
     id: bot.id, name: bot.name, mission: bot.prompt, schedule: bot.schedule ?? null, workspace: bot.workspace,
-    enabled: bot.enabled, nextRunAt: bot.next_run_at, lastRunAt: bot.last_run_at,
+    enabled: bot.enabled, nextRunAt: bot.next_run_at, lastRunAt: bot.last_run_at, waitingForNetwork: isWaitingForNetwork(bot),
     lastStatus: bot.last_status, lastError: typeof bot.last_error === 'string' ? bot.last_error : null,
     lastSession: bot.last_session ?? null, runs: bot.runs ?? 0, createdAt: bot.created_at ?? null,
     notebook: notebook.text, notebookUpdated: notebook.updated, notebookHasPrevious: notebook.hasPrevious,

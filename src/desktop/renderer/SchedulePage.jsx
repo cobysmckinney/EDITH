@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { PageHeader, Field, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
 import { scheduleLoadError, jobErrorText, isHealthJob, healthSummaryText, healthTagClass, healthChangeLines, healthOptionsText, newResultsText, canBecomeBot,
-  describeSchedule, scheduleFrom, DEFAULT_WHEN, whenFromSchedule, filterJobs } from './schedule-view.js';
+  describeSchedule, scheduleFrom, DEFAULT_WHEN, whenFromSchedule, filterJobs, NETWORK_WAIT_LABEL } from './schedule-view.js';
 import { RunItem, WhenFields, SchedulerLine } from './ScheduleParts.jsx';
 import { runTone } from './bots-view.js';
 import { outcomeTagClass, RUNNING_TAG, PAUSED_TAG } from './outcome-tags.js';
@@ -49,6 +49,7 @@ function TaskEditor({ job = null, onSave, onCancel }) {
 function statusTag(job) {
   if (!job.enabled) return <span className={PAUSED_TAG}>Paused</span>;
   if (job.lastStatus === 'running') return <span className={RUNNING_TAG}>Running</span>;
+  if (job.waitingForNetwork) return <span className={RUNNING_TAG}>{NETWORK_WAIT_LABEL}</span>;
   if (job.lastStatus && runTone(job.lastStatus) !== 'good') return <span className={outcomeTagClass(job.lastStatus)}>{job.lastStatus}</span>;
   return null;
 }
