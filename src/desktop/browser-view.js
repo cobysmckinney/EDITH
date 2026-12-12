@@ -9,8 +9,8 @@
 // sees only the tabs it opened. Who asks is decided here and in the main
 // process (the chat an agent was created for, the run a channel serves,
 // the chat the window shows), never by a tool argument or the renderer.
-// The panel shows the tabs of the chat in view. A chat has at most
-// MAX_CHAT_TABS tabs; past MAX_LOADED_TABS pages loaded in all, the least
+// The panel shows the tabs of the chat in view. Wingman opens at most
+// MAX_CHAT_TABS tabs in a chat (the user's own tabs do not count); past MAX_LOADED_TABS pages loaded in all, the least
 // recently used tab of an idle chat out of view is unloaded (it keeps its
 // address and title, and loads again when used or its chat is viewed), and
 // a chat's tabs close when it is settled (Done) or closed (#810).
@@ -46,7 +46,8 @@ import { writeOutputFile } from "../output-files.js";
 import { notExecuted, outcomeUnknown } from "../tool-results.js";
 
 const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
-// Tabs one chat (or one run) may have open, loaded or not (#810).
+// Tabs Wingman may have open in one chat (or one run), loaded or not
+// (#810). Tabs the user opens are not counted and never refused by it.
 export const MAX_CHAT_TABS = 8;
 // Pages loaded at once in every chat together. Past it, idle chats' tabs
 // out of view are unloaded, least recently used first (#810).
@@ -434,8 +435,6 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.setBackgroundThrottling(false);
     if (windowless) contents.setAudioMuted(true);
     contents.setWindowOpenHandler(({ url }) => {
-      const refused = !isWebUrl(url) ? "not_web" : tabsIn(tab.scope).length >= maxChatTabs ? "tab_limit" : !makeRoom() ? "loaded_limit" : null;
-      if (refused) { refusePageRequest(tab, refused); return { action: "deny" }; }
       // The new tab belongs to whoever made the page open it: Wingman when its
       // action here did, the user when their own click did. The opener's
       // owner says nothing about that (Wingman also works in the user's tabs).
@@ -445,6 +444,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       // is the opener's chat's or run's tab, never another's.
       const run = tab.run ?? null;
       const owner = run || agentCaused(tab) ? "agent" : "user";
+      // Only what Wingman opens counts toward its limit in the chat.
+      const refused = !isWebUrl(url) ? "not_web" : owner === "agent" && agentOpened(tab.scope) >= maxChatTabs ? "tab_limit" : !makeRoom() ? "loaded_limit" : null;
+      if (refused) { refusePageRequest(tab, refused); return { action: "deny" }; }
       // A link or popup the page opens becomes a tab, still tied to its opener
       // (sign-in popups report back to the page that opened them). Electron
       // hands a page's new window only the opener's security preferences:
@@ -494,14 +496,16 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // A tab of its own for a chat, a run or (scope "") a caller that is
   // neither. opening: the tab is for an address, loaded once it is ready.
   function createTab({ activate = true, owner = "user", scope = "", run = null, opening = false } = {}) {
-    if (tabsIn(scope).length >= maxChatTabs) throw new PageRefusal(atTabLimit(scope));
+    if (owner === "agent" && agentOpened(scope) >= maxChatTabs) throw new PageRefusal(atTabLimit(scope));
     if (!makeRoom()) throw new PageRefusal(LOADED_LIMIT);
     const tab = adopt(newTabView(), { activate, owner, scope, run, opening });
     tab.view.webContents.loadURL(BLANK).catch(() => {});
     return tab;
   }
   const newTabView = () => new WebContentsView({ webPreferences: { session: profile(), ...TAB_PREFERENCES } });
-  const atTabLimit = (scope) => `${scope.startsWith("run:") ? "This run" : "This chat"} has ${maxChatTabs} tabs open, the most allowed. Close one first.`;
+  // The tabs of a chat or run that Wingman opened: what its limit counts.
+  const agentOpened = (scope) => tabsIn(scope).filter((tab) => tab.owner === "agent").length;
+  const atTabLimit = (scope) => `Wingman has ${maxChatTabs} tabs open in ${scope.startsWith("run:") ? "this run" : "this chat"}, the most allowed. Close one first.`;
   const LOADED_LIMIT = `Wingman's browser has ${maxLoadedTabs} pages loaded, the most at once, and every one is in use by a chat that is working or waiting for the user. ` +
     "Close a tab first.";
 
@@ -1039,7 +1043,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   async function runForAgent(operation, args, { signal, run = null, chat = null, unattended = false } = {}) {
     if (disposed) return notExecuted("Wingman's browser is closed.");
     const scope = scopeKey({ run, chat });
-    if (operation === "status") return { ok: true, available: true, tabs: agentTabs(scope).length, max_tabs: maxChatTabs, panel_open: panelBounds !== null };
+    // tabs: all the chat's tabs; opened_by_wingman: those max_tabs limits.
+    if (operation === "status") return { ok: true, available: true, tabs: agentTabs(scope).length, opened_by_wingman: agentOpened(scope), max_tabs: maxChatTabs, panel_open: panelBounds !== null };
     if (operation === "tabs") return { ok: true, tabs: agentTabs(scope).map(describeTab) };
     if (operation === "downloads") {
       return { ok: true, downloads: downloads.filter((entry) => entry.scope === scope).map(({ name, path, state, received, total, tab }) => ({ name, path, state, bytes: received, ...(total ? { total_bytes: total } : {}), ...(tab ? { tab } : {}) })) };
@@ -1049,7 +1054,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (operation === "open") {
       const known = new Set(tabs.keys());
       // At the chat's limit: its own tabs, so one can be closed or reused.
-      if (agentTabs(scope).length >= maxChatTabs) return notExecuted(`${atTabLimit(scope)} Close one Wingman opened (close_tab) or navigate one of these, then try again. Nothing was opened.`, { tabs: agentTabs(scope).map(describeTab) });
+      if (agentOpened(scope) >= maxChatTabs) return notExecuted(`${atTabLimit(scope)} Close one Wingman opened (close_tab) or navigate one of these, then try again. Nothing was opened.`, { tabs: agentTabs(scope).map(describeTab) });
       // A run's tab opens out of the way: nobody asked to watch it.
       const tab = createTab({ owner: "agent", scope, run, activate: !run, opening: true });
       markAgent(tab);

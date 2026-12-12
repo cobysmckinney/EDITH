@@ -331,7 +331,7 @@ test("a chat at its tab limit gets a refusal that lists its own tabs (#810)", { 
     const before = created.length;
     const refused = await browser.run("open", { url: "https://three.example/" }, a);
     assert.equal(refused.not_executed, true);
-    assert.match(refused.error, /This chat has 2 tabs open, the most allowed\..*close_tab.*Nothing was opened/);
+    assert.match(refused.error, /Wingman has 2 tabs open in this chat, the most allowed\..*close_tab.*Nothing was opened/);
     assert.deepEqual(refused.tabs.map((tab) => tab.tab), [first, second]);
     assert.equal(created.length, before, "no page was made");
     assert.equal((await browser.run("status", {}, a)).max_tabs, 2);
@@ -341,7 +341,30 @@ test("a chat at its tab limit gets a refusal that lists its own tabs (#810)", { 
     const answer = contentsOf("https://one.example/").openHandler({ url: "https://popup.example/" });
     assert.equal(answer.action, "deny");
     const next = await browser.run("press", { tab: first, key: "Tab" }, a);
-    assert.match(next.page_requests_refused.join(" "), /this chat already has 2 tabs open/);
+    assert.match(next.page_requests_refused.join(" "), /Wingman already has 2 tabs open in this chat/);
+  } finally { browser.dispose(); }
+});
+
+test("the user's own tabs are never refused by the chat's limit and do not count toward Wingman's (#810)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-810-user-cap") });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" };
+    browser.showChat(a.chat);
+    // The user opens 9 tabs by hand: every one opens.
+    const users = Array.from({ length: 9 }, (_, index) => browser.user.open(`https://user-${index}.example/`));
+    assert.equal(new Set(users).size, 9);
+    let status = await browser.run("status", {}, a);
+    assert.deepEqual([status.tabs, status.opened_by_wingman, status.max_tabs], [9, 0, 8]);
+    // Wingman still opens its own 8 beside them; its 9th is refused, with every tab of the chat listed.
+    for (let index = 0; index < 8; index++) assert.equal((await browser.run("open", { url: `https://agent-${index}.example/` }, a)).ok, true, `Wingman's tab ${index + 1}`);
+    const refused = await browser.run("open", { url: "https://agent-8.example/" }, a);
+    assert.equal(refused.not_executed, true);
+    assert.match(refused.error, /Wingman has 8 tabs open in this chat/);
+    assert.equal(refused.tabs.length, 17);
+    // The user can still open a tab of their own.
+    assert.ok(browser.user.open("https://user-9.example/"));
+    status = await browser.run("status", {}, a);
+    assert.deepEqual([status.tabs, status.opened_by_wingman], [18, 8]);
   } finally { browser.dispose(); }
 });
 

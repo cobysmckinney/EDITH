@@ -70,7 +70,7 @@ const emptyFolder = (name) => { const path = join(fixture, name); mkdirSync(path
 test("what a page asked for and did not get is told once each, in words", () => {
   assert.deepEqual(pageRequestNotes([]), []);
   const [limit] = pageRequestNotes(new Set(["tab_limit"]), { maxTabs: 8 });
-  assert.match(limit, /this chat already has 8 tabs open, the most one chat may have, so none was opened/);
+  assert.match(limit, /Wingman already has 8 tabs open in this chat, the most allowed, so none was opened/);
   assert.match(pageRequestNotes(["loaded_limit"], { maxLoaded: 24 })[0], /already has 24 pages loaded, the most at once/);
   assert.match(limit, /close_tab/);
   const [address] = pageRequestNotes(["not_web", "not_web"]);
