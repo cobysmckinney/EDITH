@@ -17,9 +17,10 @@ import { hardenRendererProcesses } from "../src/desktop/page-hardening.js";
 import { createBrowserManager } from "../src/desktop/browser-view.js";
 import { BROWSER_PROFILE_DIR } from "../src/constants.js";
 import { serveRunBrowser } from "../src/browser/run-channel.js";
+import { readEnv } from "../src/env-names.js";
 
 const WORKER = fileURLToPath(new URL("./worker.js", import.meta.url));
-const root = process.env.WINGMAN_EVAL_ROOT;
+const root = readEnv(process.env, "EVAL_ROOT");
 
 function startRun() {
   const browser = createBrowserManager({ profilePath: BROWSER_PROFILE_DIR });
