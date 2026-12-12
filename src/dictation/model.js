@@ -1,13 +1,15 @@
 // The speech model dictation runs on: NVIDIA's Parakeet Unified English
 // 0.6B, exported to int8 ONNX by sherpa-onnx. Its files are pinned by size
-// and SHA-256 in parakeet-model.json and downloaded from Wingman's release
-// tree (models/<id>/) only when the user asks, into ~/.edith/models/<id>.
+// and SHA-256 in parakeet-model.json and downloaded only when the user asks,
+// into ~/.edith/models/<id>: from the model's GitHub Release
+// (model-<id>), else from Wingman's release tree (models/<id>/).
 // A file is kept only after it matched; .complete marks a verified set, so
 // status checks never hash the ~650 MB of model files.
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
 import { downloadRelease, hashFile, updateBaseUrl } from "../update/updater.js";
+import { updateSources } from "../update/release-envelope.js";
 
 export const MODELS_DIR = join(CONFIG_DIR, "models");
 const COMPLETE_MARKER = ".complete";
@@ -36,9 +38,18 @@ export function validateModelManifest(manifest) {
 
 export const modelSize = manifest => manifest.files.reduce((total, entry) => total + entry.size, 0);
 export const modelDirectory = (manifest, root = MODELS_DIR) => join(root, manifest.id);
-// Where the model's files are served: beside the releases (WINGMAN_UPDATE_URL
-// moves both).
-export const modelBaseUrl = (manifest, env = process.env) => `${updateBaseUrl(env)}models/${manifest.id}/`;
+// The GitHub Release that holds the model's files, one asset per file under
+// its own name (created by .github/workflows/release-assets.yml).
+export const modelReleaseTag = manifest => `model-${manifest.id}`;
+// Where the model's files are served, in the order they are tried: the
+// model's release, then the release tree (WINGMAN_UPDATE_URL moves both;
+// src/update/release-envelope.js, updateSources).
+export function modelBaseUrls(manifest, env = process.env) {
+  const sources = updateSources(updateBaseUrl(env));
+  return [`${sources.assets}${modelReleaseTag(manifest)}/`, `${sources.content}models/${manifest.id}/`];
+}
+// The release tree's copy (the fallback).
+export const modelBaseUrl = (manifest, env = process.env) => modelBaseUrls(manifest, env).at(-1);
 
 const fileSize = path => { try { return statSync(path).size; } catch { return -1; } };
 
@@ -69,8 +80,11 @@ async function alreadyVerified(entry, path) {
 // Downloads and verifies every file, then writes the marker. onProgress gets
 // { received, total } over the whole model. Throws (leaving no unverified
 // file) on a mismatch, a failed transfer or a cancel through signal.
-export async function downloadModel(manifest, { directory = modelDirectory(manifest), baseUrl = modelBaseUrl(manifest),
+// baseUrls: where to download from, in order; a place that does not have a
+// file is not asked again (baseUrl: a single one).
+export async function downloadModel(manifest, { directory = modelDirectory(manifest), baseUrl, baseUrls = baseUrl ? [baseUrl] : modelBaseUrls(manifest),
   downloads, onProgress = () => {}, signal } = {}) {
+  const places = [...baseUrls];
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   rmSync(join(directory, COMPLETE_MARKER), { force: true });
   const total = modelSize(manifest);
@@ -78,18 +92,31 @@ export async function downloadModel(manifest, { directory = modelDirectory(manif
   for (const entry of manifest.files) {
     signal?.throwIfAborted();
     const path = join(directory, entry.file);
-    if (!await alreadyVerified(entry, path)) {
-      await downloadRelease(entry, path, {
-        baseUrl, retrieve: downloads.retrieve, downloadFile: downloads.downloadFile ?? null, signal,
-        onProgress: ({ received }) => onProgress({ received: done + Math.min(received, entry.size), total }),
-        mismatch: `The downloaded ${entry.file} did not match the size and SHA-256 Wingman expects, so it was deleted. Try again.`,
-      });
-    }
+    if (!await alreadyVerified(entry, path)) await downloadModelFile(entry, path, places, {
+      downloads, signal, onProgress: received => onProgress({ received: done + Math.min(received, entry.size), total }) });
     done += entry.size;
     onProgress({ received: done, total });
   }
   writeFileSync(join(directory, COMPLETE_MARKER), `${JSON.stringify({ id: manifest.id,
     files: Object.fromEntries(manifest.files.map(entry => [entry.file, entry.sha256])) })}\n`);
+}
+
+// One file from the first place that has it. A place that answers "not
+// found" is dropped from places for the files that follow; every other
+// failure, a mismatch included, stops the download.
+async function downloadModelFile(entry, path, places, { downloads, signal, onProgress }) {
+  for (;;) {
+    try {
+      return await downloadRelease(entry, path, {
+        baseUrl: places[0], retrieve: downloads.retrieve, downloadFile: downloads.downloadFile ?? null, signal,
+        onProgress: ({ received }) => onProgress(received),
+        mismatch: `The downloaded ${entry.file} did not match the size and SHA-256 Wingman expects, so it was deleted. Try again.`,
+      });
+    } catch (error) {
+      if (!error.notFound || places.length < 2) throw error;
+      places.shift();
+    }
+  }
 }
 
 export function removeModel(manifest, directory = modelDirectory(manifest)) {

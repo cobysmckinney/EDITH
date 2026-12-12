@@ -41,7 +41,9 @@ async function server(t, files) {
   const requests = [];
   const listener = http.createServer((request, response) => {
     const path = decodeURIComponent(request.url).replace(/^\/content\//, "");
-    requests.push(path);
+    // These releases are format 2 only: the format-3 envelope every reader
+    // asks for first (releases/<channel>.json) is missing, and not recorded.
+    if (!path.startsWith("releases/")) requests.push(path);
     if (served[path]) return response.end(served[path]);
     response.writeHead(404); response.end();
   });

@@ -35,7 +35,9 @@ async function server(t, files) {
   const requests = [];
   const listener = http.createServer((request, response) => {
     const path = decodeURIComponent(request.url).replace(/^\/content\//, "");
-    requests.push(path);
+    // These releases are format 2 only: the format-3 envelope every reader
+    // asks for first (releases/<channel>.json) is missing, and not recorded.
+    if (!path.startsWith("releases/")) requests.push(path);
     if (files[path]) return response.end(files[path]);
     response.writeHead(404); response.end();
   });
@@ -321,6 +323,7 @@ test("the installer reads a manifest whose signature does not match once more be
   const serve = (signatures) => {
     const reads = [];
     const fetchImpl = async (url) => {
+      if (url.includes("/releases/")) return new Response("missing", { status: 404 });
       reads.push(url.split("/").pop());
       if (!url.endsWith(".sig")) return new Response(fresh["channels/stable.json"]);
       return new Response(signatures[Math.min(reads.filter((name) => name.endsWith(".sig")).length - 1, signatures.length - 1)]);
