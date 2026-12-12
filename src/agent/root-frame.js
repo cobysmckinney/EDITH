@@ -180,7 +180,7 @@ export function installRootFrame(ctx) {
     // ends the turn like any final reply, so the signal costs no extra round.
     onCalls(turn, tools, round, reply) {
       if (!endsTurnWithDone(tools, reply, turn.mode)) return null;
-      turn.history[turn.history.length - 1] = withoutDoneCalls(turn.history.at(-1));
+      turn.history[turn.history.length - 1] = withoutDoneCalls(turn.history.at(-1), turn.mode);
       ctx.signalDone();
       const next = rootPolicy.onFinal(turn, reply, round);
       return next?.continue ? { continue: true } : { done: true, value: next?.value };

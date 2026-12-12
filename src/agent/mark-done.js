@@ -20,7 +20,10 @@
 // A reply whose only calls are mark_done and that has text of its own ends
 // the turn in that round (the root frame's onCalls): the call is taken off
 // the stored reply, so the signal costs no extra model round and the history
-// reads as an ordinary final reply.
+// reads as an ordinary final reply. In bridge mode that holds only when each
+// request is a whole "edith: mark_done({})" line; otherwise the call runs
+// as a tool and the model writes its reply after it.
+import { isHostRequestStart, unwrapInlineCode } from "../host-requests.js";
 
 export const MARK_DONE_NAME = "mark_done";
 
@@ -44,18 +47,34 @@ export function markDoneOffered(dependencies = {}, headless = false) {
   try { return dependencies.chatDone?.offered?.() === true; } catch { return false; }
 }
 
+// A bridge line that is a whole mark_done request, with no arguments.
+const BRIDGE_DONE_LINE = /^(?:wingman|edith|tool):\s*mark_done\s*\(\s*(?:\{\s*\})?\s*\)$/i;
+const isDoneLine = (line) => BRIDGE_DONE_LINE.test(unwrapInlineCode(line.trim()));
+
+// A bridge reply's text without its mark_done lines (and a code fence left
+// empty by them): the reply as the user read it.
+export function withoutDoneText(text) {
+  return String(text ?? "").split(/\r?\n/).filter((line) => !isDoneLine(line)).join("\n")
+    .replace(/\n?```[A-Za-z0-9_+-]*\s*\n```\s*$/, "").trimEnd();
+}
+
 // The calls of a reply that are all mark_done, with text of their own: the
-// round can end the turn at once. Only in native mode, where the call is a
-// field apart from the text (a bridge reply carries it inside the text).
+// round can end the turn at once. Native calls are a field apart from the
+// text; a bridge reply carries them in it, as whole lines.
 export function endsTurnWithDone(tools, reply, mode) {
-  return mode === "native" && tools.length > 0 && tools.every((tool) => tool.name === MARK_DONE_NAME) &&
-    typeof reply?.text === "string" && reply.text.trim().length > 0;
+  if (!tools.length || !tools.every((tool) => tool.name === MARK_DONE_NAME) || typeof reply?.text !== "string") return false;
+  if (mode === "native") return reply.text.trim().length > 0;
+  if (mode !== "bridge") return false;
+  const requests = reply.text.split(/\r?\n/).filter(isHostRequestStart);
+  return requests.length > 0 && requests.every(isDoneLine) && withoutDoneText(reply.text).trim().length > 0;
 }
 
 // The stored assistant message without its mark_done calls: what an
 // ordinary final reply looks like.
-export function withoutDoneCalls(message) {
-  if (!message || !Array.isArray(message.tool_calls)) return message;
+export function withoutDoneCalls(message, mode = "native") {
+  if (!message) return message;
+  if (mode === "bridge") return typeof message.content === "string" ? { ...message, content: withoutDoneText(message.content) } : message;
+  if (!Array.isArray(message.tool_calls)) return message;
   const calls = message.tool_calls.filter((call) => call?.function?.name !== MARK_DONE_NAME);
   const { tool_calls: _dropped, ...rest } = message;
   return calls.length ? { ...rest, tool_calls: calls } : rest;

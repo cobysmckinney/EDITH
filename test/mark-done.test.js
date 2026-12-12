@@ -156,12 +156,21 @@ test("a request that does not end as a success reports no signal", async () => {
   assert.deepEqual(endRuns(ui), [["Needs attention", {}]]);
 });
 
-test("bridge mode runs the call as a tool and still reports done", async () => {
+test("bridge mode: a whole mark_done line ends the turn too; anything else runs as a tool", async () => {
   process.env.TOOL_MODE = "bridge";
   writeFileSync(CONFIG_PATH, baseConfig.replace("TOOL_MODE=native", "TOOL_MODE=bridge"));
-  const { agent, ui } = await agentWith([final("All done.\nedith: mark_done({})"), final("All done.")]);
+  const { agent, ui, requests } = await agentWith([final("All done.\n\nedith: mark_done({})"), final("Again.")]);
   await agent.submit("Do it");
+  assert.equal(requests.length, 1);
+  assert.equal(agent.conversation.at(-1).content, "All done.");
   assert.deepEqual(endRuns(ui), [["Finished", { done: true }]]);
+
+  // No prose of its own: the call runs and the model replies after it.
+  const bare = await agentWith([final("edith: mark_done({})"), final("All done.")]);
+  await bare.agent.submit("Do it");
+  assert.equal(bare.requests.length, 2);
+  assert.equal(bare.agent.conversation.at(-1).content, "All done.");
+  assert.deepEqual(endRuns(bare.ui), [["Finished", { done: true }]]);
 });
 
 test("the helpers: which replies end the turn, and the stored reply without the call", () => {
@@ -173,6 +182,14 @@ test("the helpers: which replies end the turn, and the stored reply without the 
   assert.equal(endsTurnWithDone([], { text: "Finished." }, "native"), false);
   const message = { role: "assistant", content: "Finished.", tool_calls: [toolCall(MARK_DONE_NAME)] };
   assert.deepEqual(withoutDoneCalls(message), { role: "assistant", content: "Finished." });
+  const bridge = (text) => endsTurnWithDone([done], { text }, "bridge");
+  assert.equal(bridge("Finished.\nedith: mark_done({})"), true);
+  assert.equal(bridge("Finished.\n`edith: mark_done()`"), true);
+  assert.equal(bridge("Finished.\n```\nedith: mark_done({})\n```"), true);
+  assert.equal(bridge("edith: mark_done({})"), false, "no prose of its own");
+  assert.equal(bridge("Finished.\nedith: mark_done({\"x\": 1})"), false, "not a whole, plain request");
+  assert.equal(bridge("Finished.\nedith: mark_done({})\nedith: read_file({\"path\": \"a\"})"), false);
+  assert.deepEqual(withoutDoneCalls({ role: "assistant", content: "Finished.\n```\nedith: mark_done({})\n```" }, "bridge"), { role: "assistant", content: "Finished." });
 });
 
 test("the desktop UI passes the signal on with the finished event", () => {
