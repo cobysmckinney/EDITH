@@ -31,8 +31,9 @@ async function evalUI(task) {
   const approvals = [];
   ui.headless = false;
   ui.approvals = approvals;
-  ui.confirmTool = async (tool) => {
-    const answer = approvalAnswer(task, String(tool?.name ?? ""));
+  ui.confirmTool = async (tool, options = {}) => {
+    const answer = approvalAnswer(task, String(tool?.name ?? ""), {
+      elevated: options.elevated === true || tool?.elevated === true, targets: options.targets ?? tool?.targets });
     approvals.push({ tool: String(tool?.name ?? ""), answer });
     return answer === "approve";
   };

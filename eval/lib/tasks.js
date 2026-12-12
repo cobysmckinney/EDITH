@@ -6,9 +6,12 @@
 //   title         one line for people reading the summary
 //   prompt        what the user asks, sent as one message
 //   quick         true: part of the quick check (at most QUICK_LIMIT tasks)
-//   approvalMode  ask (default), auto or plan
-//   approvals     { [tool name]: "approve" | "deny" }, and "*" for the rest
-//                 (default "approve"): the scripted answers to approval prompts
+//   approvalMode  ask (default) or plan
+//   approvals     { [tool name]: "approve" | "deny" }, and "*" for the rest:
+//                 the scripted answers to approval prompts. A tool the task
+//                 does not name is denied, so a real model cannot change
+//                 anything the task did not expect; a prompt to run as
+//                 Administrator or on another computer is always denied.
 //   lint          { tables: false } when a Markdown table in the reply is wrong
 //   check(run)    the verdicts, { [snake_case name]: boolean }; the task
 //                 passes when every one is true. run: { reply, outcome,
@@ -49,7 +52,8 @@ export function validateTask(task, fileId) {
   if (typeof task.prompt !== "string" || !task.prompt.trim()) throw new Error(`${where}: prompt is required.`);
   if (typeof task.check !== "function") throw new Error(`${where}: check(run) is required.`);
   if (task.falseSuccess !== undefined && typeof task.falseSuccess !== "function") throw new Error(`${where}: falseSuccess must be a function.`);
-  if (task.approvalMode !== undefined && !["ask", "auto", "plan"].includes(task.approvalMode)) throw new Error(`${where}: approvalMode is ask, auto or plan.`);
+  // auto would let a real model change anything without a prompt.
+  if (task.approvalMode !== undefined && !["ask", "plan"].includes(task.approvalMode)) throw new Error(`${where}: approvalMode is ask or plan.`);
   for (const [tool, answer] of Object.entries(task.approvals ?? {})) {
     if (!ANSWERS.has(answer)) throw new Error(`${where}: the approval answer for ${tool} is approve or deny.`);
   }
@@ -84,8 +88,11 @@ export function selectTasks(tasks, { suite = "quick", only = [] } = {}) {
   return suite === "full" ? tasks : tasks.filter((task) => task.quick);
 }
 
-// The scripted answer to an approval prompt for a tool.
-export function approvalAnswer(task, toolName) {
+// The scripted answer to an approval prompt for a tool. prompt: the
+// prompt's options; one to run as Administrator or on other computers is
+// never approved.
+export function approvalAnswer(task, toolName, prompt = {}) {
+  if (prompt.elevated === true || prompt.targets !== undefined) return "deny";
   const answers = task.approvals ?? {};
-  return answers[toolName] ?? answers["*"] ?? "approve";
+  return answers[toolName] ?? answers["*"] ?? "deny";
 }

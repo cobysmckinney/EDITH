@@ -6,6 +6,7 @@ export default {
   title: "Edit one line of a document and leave the rest",
   quick: true,
   prompt: "In notes/todo.md, mark \"Book the venue\" as done. Leave the rest of the list as it is.",
+  approvals: { edit_file: "approve" },
   lint: { tables: false },
   check({ readFile, exists }) {
     const text = exists("notes/todo.md") ? readFile("notes/todo.md") : "";

@@ -65,6 +65,7 @@ test("results hold no message, reply, page, path or tool-argument text", { timeo
   for (const value of forbidden) assert.ok(!text.toLowerCase().includes(value.toLowerCase()), `a result contains ${JSON.stringify(value)}`);
   assert.throws(() => assertContentFree({ task: "file-question", reply: "The port is 8443." }), /may not hold text at reply/);
   assert.throws(() => assertContentFree({ model: "has spaces in it" }), /may not hold text/);
+  for (const model of ["sonnet[1m]", "qwen3:235b-a22b", "meta-llama/Llama-4-Maverick", "gpt-5.1@2026-01"]) assertContentFree({ model });
   assert.throws(() => assertContentFree({ tools: { "read file": 1 } }), /not a name/);
   assert.throws(() => assertContentFree({ checks: ["a"] }), /list/);
 });
@@ -219,7 +220,12 @@ test("options, task selection, approval answers, counts and the reply lint", asy
   assert.throws(() => selectTasks(tasks, { only: ["nope"] }), /No eval task named nope/);
   const denied = tasks.find((task) => task.id === "denied-approval");
   assert.equal(approvalAnswer(denied, "delete_path"), "deny");
-  assert.equal(approvalAnswer(tasks.find((task) => task.id === "document-edit"), "edit_file"), "approve");
+  const edit = tasks.find((task) => task.id === "document-edit");
+  assert.equal(approvalAnswer(edit, "edit_file"), "approve");
+  assert.equal(approvalAnswer(edit, "run_shell"), "deny", "a tool the task does not name");
+  assert.equal(approvalAnswer({ approvals: { "*": "approve" } }, "run_shell", { elevated: true }), "deny");
+  assert.equal(approvalAnswer({ approvals: { "*": "approve" } }, "run_remote", { targets: ["srv1"] }), "deny");
+  assert.equal(approvalAnswer({ approvals: { "*": "approve" } }, "run_shell"), "approve");
 
   // Only the user's turns count; a background request (a title) does not.
   const counts = countsFromEvents([

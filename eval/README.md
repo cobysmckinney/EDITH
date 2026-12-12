@@ -38,7 +38,8 @@ workspace starts as a copy of `eval/fixtures/<task>/`. The worker refuses to
 start Wingman when its home, data folder or working folder is outside that
 fixture. It drives `createAgent` (`src/agent.js`, the one engine) with an
 unattended UI that answers approval prompts from the task's script
-(`approvals`), sends the task's prompt as one message, then runs the task's
+(`approvals`; a tool the task does not name is denied, and so is anything
+to run as Administrator or on another computer), sends the task's prompt as one message, then runs the task's
 checks on the reply and the workspace.
 
 The provider comes from your saved providers, read where Wingman keeps them.

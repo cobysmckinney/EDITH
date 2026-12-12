@@ -16,7 +16,7 @@ const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 // Every string a result may hold matches one of these. Anything else (a
 // sentence, a path, a URL) is refused.
 const STRING_FIELDS = Object.freeze({
-  task: ID, provider: /^[a-z0-9][a-z0-9-]{0,39}$/, kind: /^(api|claude|codex|scripted)$/, model: /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/,
+  task: ID, provider: /^[a-z0-9][a-z0-9-]{0,39}$/, kind: /^(api|claude|codex|scripted)$/, model: /^[A-Za-z0-9][A-Za-z0-9._:/@+[\]-]{0,199}$/,
   tool_mode: /^(bridge|native)$/, outcome: /^[A-Za-z ]{1,40}$/, error_kind: NAME, started_at: /^\d{4}-\d\d-\d\dT[\d:.]+Z$/,
   suite: /^(quick|full|custom)$/, wingman: /^\d+\.\d+\.\d+(-[a-z0-9.]+)?$/, approval_mode: /^(ask|auto|plan)$/,
 });
