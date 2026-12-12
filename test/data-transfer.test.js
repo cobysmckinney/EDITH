@@ -37,7 +37,7 @@ function machineA() {
   write(join(edith, "browser-visits.json"), JSON.stringify({ version: 1, visits: [
     { url: "https://user:visit-password-marker@example.org/page#part", title: "Example page", at: RECENT, by: "user", chat: "chat-1" },
     { url: "https://old.example/", title: "Too old", at: "2020-01-01T00:00:00.000Z", by: "agent" }] }));
-  write(join(edith, "desktop-preferences.json"), JSON.stringify({ autoDoneDays: 3, showUsage: false, laterField: "kept" }));
+  write(join(edith, "desktop-preferences.json"), JSON.stringify({ autoDoneDays: 3, showUsage: false, modelDone: false, laterField: "kept" }));
   write(join(edith, "connections.json"), "connections-marker");
   write(join(edith, "credentials", "host.bin"), "credential-marker");
   write(join(edith, "scheduler.lock"), '{"pid":1}');
@@ -304,7 +304,7 @@ test("the desktop preferences hold no secrets, so they go into an export as they
   const home = machineA();
   const { folder } = exportData(join(base, "export-preferences"), { home, version: "27.1.0" });
   const exported = JSON.parse(readFileSync(join(folder, DATA_FOLDER, "desktop-preferences.json"), "utf8"));
-  assert.deepEqual(exported, { autoDoneDays: 3, showUsage: false, laterField: "kept" });
+  assert.deepEqual(exported, { autoDoneDays: 3, showUsage: false, modelDone: false, laterField: "kept" });
 });
 
 test("the browser history goes into an export as the list keeps it, never the browser profile", () => {
@@ -323,7 +323,7 @@ test("an export from this release round-trips its preferences and history throug
   assert.ok(imported.some((category) => category.id === "preferences") && imported.some((category) => category.id === "browser-history"));
   assert.ok(!redo.some((line) => /not imported/.test(line)));
   const edith = join(home, ".edith");
-  assert.deepEqual(JSON.parse(readFileSync(join(edith, "desktop-preferences.json"), "utf8")), { autoDoneDays: 3, showUsage: false, laterField: "kept" });
+  assert.deepEqual(JSON.parse(readFileSync(join(edith, "desktop-preferences.json"), "utf8")), { autoDoneDays: 3, showUsage: false, modelDone: false, laterField: "kept" });
   // Written through the preferences store: its copy is kept beside it.
   assert.ok(existsSync(join(edith, "desktop-preferences.json.bak")));
   const visits = createVisitStore({ path: join(edith, "browser-visits.json") });

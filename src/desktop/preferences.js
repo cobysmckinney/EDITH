@@ -28,7 +28,7 @@ export const DEFAULT_AUTO_DONE_DAYS = 7;
 // Every preference the file holds. None is a secret, so the file goes into
 // the data export as it is (src/data-transfer.js); test/data-transfer.test.js
 // fails when a name here looks like one.
-export const PREFERENCE_KEYS = Object.freeze(["autoDoneDays", "showUsage"]);
+export const PREFERENCE_KEYS = Object.freeze(["autoDoneDays", "showUsage", "modelDone"]);
 
 function parsePreferences(text) {
   const value = JSON.parse(text);
