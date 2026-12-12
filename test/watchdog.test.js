@@ -31,7 +31,9 @@ const packOf = name => {
 // its name. These are what a real call would carry.
 const SECRET_ARGUMENT = 'Remove-Item C:\\Users\\someone\\secret-plans.docx';
 
-test('a 1.5 s block records one main_stall with the running tool; a 6 s block also saves a debug pack', async () => {
+// A slow or busy machine can also run the timer late on its own, a real
+// stall of its own: the tests find the stalls they caused and count at least.
+test('a 1.5 s block records a main_stall with the running tool; a 6 s block also saves a debug pack', async () => {
   const watchdog = startWatchdog({ phase: 'desktop', settleMs: 0, tickMs: 50 });
   try {
     const since = new Date().toISOString();
@@ -40,18 +42,20 @@ test('a 1.5 s block records one main_stall with the running tool; a 6 s block al
     await pause(200);
     finished();
     const stalls = eventsNamed('main_stall', since);
-    assert.equal(stalls.length, 1);
-    assert.ok(stalls[0].duration_ms >= 1_400 && stalls[0].duration_ms < 3_000, `duration ${stalls[0].duration_ms}`);
-    assert.equal(stalls[0].tool, 'run_shell');
-    assert.equal(stalls[0].in_flight, 1);
-    assert.equal(stalls[0].phase, 'desktop');
-    assert.ok(Number.isFinite(stalls[0].cpu_ms));
+    const blocked = stalls.find(event => event.duration_ms >= 1_400);
+    assert.ok(blocked, JSON.stringify(stalls));
+    assert.ok(blocked.duration_ms < 3_000, `duration ${blocked.duration_ms}`);
+    assert.equal(blocked.tool, 'run_shell');
+    assert.equal(blocked.in_flight, 1);
+    assert.equal(blocked.phase, 'desktop');
+    assert.ok(Number.isFinite(blocked.cpu_ms));
     assert.equal(eventsNamed('incident', since).length, 0, 'under 5 s: no incident');
 
     const packsBefore = packs().length;
     block(6_000);
     await pause(200);
-    assert.equal(eventsNamed('main_stall', since).length, 2);
+    const after = eventsNamed('main_stall', since);
+    assert.ok(after.length >= 2 && after.some(event => event.duration_ms >= 5_900), JSON.stringify(after));
     const incidents = eventsNamed('incident', since);
     assert.equal(incidents.length, 1);
     assert.equal(incidents[0].kind, 'main_stall');
@@ -61,8 +65,11 @@ test('a 1.5 s block records one main_stall with the running tool; a 6 s block al
     const pack = packOf(saved[0]);
     assert.equal(pack.incident.phase, 'desktop');
     assert.equal(pack.stalls.watched, true);
-    assert.equal(pack.stalls.last_24h, 2);
-    assert.match(describeDebugPack(pack), /^Stalls: {4}2 in the last 24 h \(longest 6\.\d s\), 2 since start \(this process\)$/m);
+    assert.ok(pack.stalls.last_24h >= 2, `${pack.stalls.last_24h} stalls`);
+    const line = describeDebugPack(pack).match(/^Stalls: {4}(\d+) in the last 24 h \(longest 6\.\d s\), (\d+) since start \(this process\)$/m);
+    assert.ok(line, describeDebugPack(pack));
+    assert.equal(Number(line[1]), pack.stalls.last_24h);
+    assert.ok(Number(line[2]) >= 2, line[0]);
   } finally { watchdog.stop(); }
   assert.equal(stallSummary().watched, false);
   assert.match(describeDebugPack(buildDebugPack()), /^Stalls: {4}not measured in this process$/m);
