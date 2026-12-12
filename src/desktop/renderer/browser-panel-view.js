@@ -17,8 +17,33 @@ export const BOOKMARK_FILTER_FROM = 8;
 export function bookmarksOf(list) {
   if (!Array.isArray(list)) return [];
   return list.filter(item => item && typeof item.id === 'string' && BOOKMARK_ID.test(item.id) && typeof item.url === 'string' && hostOf(item.url)).map(item => ({
-    id: item.id, url: item.url, title: String(item.title ?? '').trim() || hostOf(item.url), note: String(item.note ?? ''), byAgent: item.by === 'agent',
+    id: item.id, url: item.url, title: String(item.title ?? '').trim() || hostOf(item.url), note: String(item.note ?? ''),
+    folder: String(item.folder ?? '').trim(), byAgent: item.by === 'agent',
   }));
+}
+
+// The folders the bookmarks are in, by name (one level; '' is none).
+export function bookmarkFolders(bookmarks) {
+  return [...new Set(bookmarks.map(bookmark => bookmark.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+}
+
+// What the bookmarks list shows for a choice of its chips: 'all', 'agent'
+// (saved by Wingman) or a folder's name.
+export function bookmarksIn(bookmarks, chip) {
+  if (!chip || chip === 'all') return bookmarks;
+  if (chip === 'agent') return bookmarks.filter(bookmark => bookmark.byAgent);
+  return bookmarks.filter(bookmark => bookmark.folder === chip);
+}
+
+// The sentence after an import: what was added and what was not.
+export function importSummary(counts) {
+  if (!counts) return '';
+  const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+  const parts = [counts.added ? `Imported ${plural(counts.added, 'bookmark')}.` : 'No bookmarks were added.'];
+  if (counts.existing) parts.push(`${plural(counts.existing, 'page')} ${counts.existing === 1 ? 'was' : 'were'} already saved.`);
+  if (counts.unusable) parts.push(`${plural(counts.unusable, 'link')} ${counts.unusable === 1 ? 'is not a web address' : 'are not web addresses'} and ${counts.unusable === 1 ? 'was' : 'were'} left out.`);
+  if (counts.over_limit) parts.push(`${plural(counts.over_limit, 'link')} did not fit: Wingman keeps at most 500 bookmarks.`);
+  return parts.join(' ');
 }
 
 // The line under a bookmark's title: where it leads, then why it was saved.
@@ -46,12 +71,117 @@ export function browserViewOf(view) {
     canGoBack: tab.canGoBack === true, canGoForward: tab.canGoForward === true, agent: tab.agent === true, crashed: tab.crashed === true,
     bookmark: typeof tab.bookmark === 'string' && BOOKMARK_ID.test(tab.bookmark) ? tab.bookmark : null,
     dialog: dialogOf(tab.dialog), failed: failedOf(tab.failed), certificate: certificateOf(tab.certificate), handoff: handoffOf(tab.handoff),
+    byAgent: tab.byAgent === true, unloaded: tab.unloaded === true, link: linkOf(tab.link),
+    zoom: Number.isFinite(tab.zoom) && tab.zoom > 0 ? Math.round(tab.zoom) : 100,
+    loadStage: LOAD_STAGES.includes(tab.loadStage) ? tab.loadStage : null,
   }));
   const downloads = (Array.isArray(view.downloads) ? view.downloads : []).filter(item => item && typeof item.id === 'string').map(item => ({
     id: item.id, name: String(item.name ?? ''), state: String(item.state ?? ''), received: Number(item.received) || 0, total: Number(item.total) || 0,
+    host: String(item.host ?? ''), byAgent: item.byAgent === true,
   }));
   const activeTabId = tabs.some(tab => tab.id === view.activeTabId) ? view.activeTabId : tabs[0]?.id ?? null;
   return { tabs, activeTabId, downloads };
+}
+
+const LOAD_STAGES = ['start', 'response', 'dom'];
+// How far the loading line under the toolbar reaches at each stage, in
+// percent: honest stages, not a measured progress.
+export const LOAD_STAGE_WIDTH = Object.freeze({ start: 15, response: 45, dom: 80 });
+
+// The link under the pointer: { url, agent }, or null. Web addresses only.
+function linkOf(link) {
+  if (!link || typeof link.url !== 'string' || !/^https?:\/\//.test(link.url) || !hostOf(link.url)) return null;
+  return { url: link.url.slice(0, 2048), agent: link.agent === true };
+}
+
+// An address in two parts for the line under the page: the host (which
+// says where it leads, never cut) and the rest (cut when long).
+export function addressParts(url) {
+  try {
+    const parsed = new URL(url);
+    const rest = `${parsed.pathname === '/' ? '' : parsed.pathname}${parsed.search}${parsed.hash}`;
+    return { host: parsed.host, rest };
+  } catch { return { host: '', rest: String(url ?? '') }; }
+}
+
+// What the line under the page says, most pressing first: the link under
+// the user's pointer, where Wingman's pointer is, that Wingman is working
+// here, a load, a download of this chat's, the page's zoom. null: nothing.
+// Returns { kind, ... }: link { url, host, rest, other } (other: the link
+// leaves the shown page's site), agent-link { url, host, rest }, working,
+// loading { host }, download { download }, zoom { percent }.
+export function statusOf(tab, downloads = []) {
+  if (!tab) return null;
+  const site = hostOf(tab.url);
+  if (tab.link) {
+    const parts = addressParts(tab.link.url);
+    if (tab.link.agent) return { kind: 'agent-link', url: tab.link.url, ...parts };
+    return { kind: 'link', url: tab.link.url, ...parts, other: Boolean(site) && parts.host !== site };
+  }
+  if (tab.agent && !tab.handoff?.waiting) return { kind: 'working' };
+  if (tab.loading && !tab.failed) return { kind: 'loading', host: hostOf(tab.url) };
+  const active = downloads.find(download => download.state === 'progressing');
+  if (active) return { kind: 'download', download: active };
+  if (tab.zoom !== 100) return { kind: 'zoom', percent: tab.zoom, host: site };
+  return null;
+}
+
+// The tabs the strip shows in `room` places, in their order, and how many
+// it has no room for. The shown tab is always among them: it takes the last
+// place when it would not otherwise fit. room: at least 1.
+export function visibleTabs(tabs, activeTabId, room) {
+  const places = Math.max(1, Math.floor(room) || 1);
+  if (tabs.length <= places) return { shown: tabs, hidden: 0 };
+  let shown = tabs.slice(0, places);
+  const active = tabs.find(tab => tab.id === activeTabId);
+  if (active && !shown.includes(active)) shown = [...shown.slice(0, places - 1), active];
+  return { shown, hidden: tabs.length - shown.length };
+}
+// The narrowest a tab gets before the strip lists the rest under "+n", and
+// the room the "+n" and new-tab buttons take.
+export const MIN_TAB_WIDTH = 96;
+export const TAB_STRIP_BUTTONS_WIDTH = 76;
+
+// For a site that could not be found: an address the user probably meant,
+// from this chat's tabs and the bookmarks (a host one or two letters off),
+// or ''. candidates: addresses.
+export function didYouMean(failedUrl, candidates) {
+  const failed = hostOf(failedUrl).replace(/^www\./, '');
+  if (!failed) return '';
+  let best = '', bestDistance = 3;
+  for (const url of candidates) {
+    const host = hostOf(url).replace(/^www\./, '');
+    if (!host || host === failed || Math.abs(host.length - failed.length) > 2) continue;
+    const distance = editDistance(host, failed);
+    if (distance < bestDistance) { best = new URL(url).origin; bestDistance = distance; }
+  }
+  return best;
+}
+
+// Letters to change, add, remove or swap to turn one word into the other
+// (Damerau-Levenshtein, the restricted form).
+function editDistance(a, b) {
+  const rows = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) rows[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) rows[i][j] = Math.min(rows[i][j], rows[i - 2][j - 2] + 1);
+    }
+  }
+  return rows[a.length][b.length];
+}
+
+// The kind of a load failure, for its icon and whether "Did you mean" helps:
+// 'not-found', 'offline', 'insecure', 'blocked' or 'other'.
+export function failureKind(failed) {
+  const code = String(failed?.error ?? '');
+  if (/NAME_NOT_RESOLVED|NAME_RESOLUTION_FAILED/.test(code)) return 'not-found';
+  if (/INTERNET_DISCONNECTED|NETWORK_CHANGED|ADDRESS_UNREACHABLE|NETWORK_ACCESS_DENIED/.test(code)) return 'offline';
+  if (/CERT_|SSL_/.test(code)) return 'insecure';
+  if (/BLOCKED/.test(code)) return 'blocked';
+  return 'other';
 }
 
 // A page that could not be loaded: { error, url }, or null.
@@ -198,4 +328,28 @@ export function downloadLabel(download) {
     return `Downloading ${download.name}${percent}`;
   }
   return `${download.name}: download ${download.state === 'cancelled' ? 'cancelled' : 'failed'}`;
+}
+
+// A size in words: "48 KB", "2.4 MB".
+export function byteSize(bytes) {
+  if (!(bytes > 0)) return '0 KB';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+}
+
+// The line under a download's name in the list: how far it is, or how it
+// ended, and the site it came from.
+export function downloadDetail(download) {
+  const state = download.state === 'progressing'
+    ? (download.total > 0 ? `${byteSize(download.received)} of ${byteSize(download.total)}` : byteSize(download.received))
+    : download.state === 'completed' ? `${byteSize(download.received || download.total)} · in Downloads`
+      : download.state === 'cancelled' ? 'Cancelled' : 'Failed';
+  return [state, download.host, download.byAgent ? 'Wingman downloaded it' : ''].filter(Boolean).join(' · ');
+}
+
+// How much of a download is done, 0 to 100; null when its size is unknown.
+export function downloadPercent(download) {
+  if (!(download.total > 0)) return null;
+  return Math.min(100, Math.floor((download.received / download.total) * 100));
 }
