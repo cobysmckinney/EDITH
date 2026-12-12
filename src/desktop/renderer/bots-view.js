@@ -3,7 +3,8 @@ import { outcomeTone } from '../../outcomes.js';
 import { outcomeTagClass, toneTagClass, RUNNING_TAG, PAUSED_TAG } from './outcome-tags.js';
 import { filterByWords } from './search-view.js';
 import { diffCounts } from './learning-view.js';
-import { NETWORK_WAIT_LABEL } from './schedule-view.js';
+import { NETWORK_WAIT_LABEL, isHealthJob, healthOptionsText, newResultsText } from './schedule-view.js';
+import { formatDate } from './date-format.js';
 
 // The tone of a run outcome: good, warn, bad or stopped (src/outcomes.js).
 export const runTone = outcome => outcomeTone(outcome);
@@ -29,9 +30,102 @@ export function botScheduleText(bot, describe = spec => spec) {
   return bot?.schedule ? describe(bot.schedule) : 'On demand';
 }
 
-// The bots the Bots page's search keeps: by name, mission and when they run.
-export function filterBots(bots, query, describe = spec => spec) {
-  return filterByWords(bots, query, bot => [bot?.name, bot?.mission, botScheduleText(bot, describe)]);
+// --- Bots and scheduled tasks in one list (#757, board M9) --------------------
+// A bot and a scheduled task stay two things in schedule.json, each with its
+// own tools and its own view from main (api.bots.view, api.schedule). The
+// Bots page and the sidebar list them together: a scheduled task is a bot
+// that does not learn from its runs.
+
+// The entries of the one list: { type: 'bot' | 'task', id, item }, the bots
+// first, then the tasks, each in its store's order. An id listed twice (a
+// task made a bot between the two reads) appears once, as the bot.
+export function botListEntries(bots, jobs) {
+  const seen = new Set();
+  const entries = [];
+  for (const [type, list] of [['bot', bots], ['task', jobs]]) {
+    for (const item of Array.isArray(list) ? list : []) {
+      if (!item || typeof item !== 'object' || typeof item.id !== 'string' || seen.has(item.id)) continue;
+      seen.add(item.id);
+      entries.push({ type, id: item.id, item });
+    }
+  }
+  return entries;
+}
+
+// What an entry is, in a word or two: Bot, Scheduled task or Health check.
+export function entryKindLabel(entry) {
+  if (entry?.type === 'bot') return 'Bot';
+  return isHealthJob(entry?.item) ? 'Health check' : 'Scheduled task';
+}
+
+// The start of an entry's row line: what it is and whether it learns.
+export function entryKindText(entry) {
+  if (entry?.type === 'bot') return 'Bot · learns from each run';
+  return isHealthJob(entry?.item) ? 'Health check' : 'Scheduled task · learns from each run: off';
+}
+
+// The entries the Bots page's search keeps: by name, what each does, when
+// it runs and what it is.
+export function filterEntries(entries, query, describe = spec => spec) {
+  return filterByWords(entries, query, ({ type, item }) => [item?.name,
+    type === 'bot' ? item?.mission : isHealthJob(item) ? healthOptionsText(item) : item?.prompt,
+    type === 'bot' ? botScheduleText(item, describe) : item?.schedule ? describe(item.schedule) : '',
+    entryKindText({ type, item })]);
+}
+
+const DAY_MS = 86_400_000;
+const startOfDay = time => { const day = new Date(time); day.setHours(0, 0, 0, 0); return day.getTime(); };
+
+// The heading of a day in Upcoming: Today, Tomorrow, the weekday within the
+// week, else the date (with the year when it is not this year's).
+export function upcomingDayLabel(time, now = Date.now()) {
+  const today = startOfDay(now);
+  const days = Math.round((startOfDay(time) - today) / DAY_MS);
+  if (days <= 0) return 'Today';
+  if (days === 1) return 'Tomorrow';
+  if (days < 7) return formatDate(new Date(time), { weekday: 'long' });
+  const sameYear = new Date(time).getFullYear() === new Date(now).getFullYear();
+  return formatDate(new Date(time), sameYear ? { day: 'numeric', month: 'long' } : { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+// The Upcoming view: every bot and task that is on and has a next run,
+// soonest first, by day: [{ day, entries: [{ id, type, name, at, time, kind }] }].
+// A run that is due already (queued, or missed and about to run) is Today's.
+export function upcomingDays(entries, now = Date.now()) {
+  const due = (Array.isArray(entries) ? entries : [])
+    .map(entry => ({ entry, at: Date.parse(entry?.item?.nextRunAt ?? '') }))
+    .filter(({ entry, at }) => entry?.item?.enabled && Number.isFinite(at))
+    .sort((a, b) => a.at - b.at);
+  const days = [];
+  for (const { entry, at } of due) {
+    const day = upcomingDayLabel(at, now);
+    if (days.at(-1)?.day !== day) days.push({ day, entries: [] });
+    days.at(-1).entries.push({ id: entry.id, type: entry.type, name: entry.item.name, at: entry.item.nextRunAt,
+      time: formatDate(new Date(at), { hour: 'numeric', minute: '2-digit' }), kind: entryKindLabel(entry) });
+  }
+  return days;
+}
+
+// The scheduler line and the background offer (schedule-view.js) as the
+// Bots page shows them, under bots and tasks alike: "Scheduled tasks run
+// while Wingman is open" names both. The Settings group's name ("Settings,
+// General, Scheduled tasks") stays as it is.
+export function botsPageNotice(text) {
+  return String(text ?? '').replace(/Scheduled tasks(?!\))/g, 'Bots and scheduled tasks')
+    .replace(/\b(runs?|Run) scheduled tasks(?! and bots)/g, '$1 bots and scheduled tasks');
+}
+
+// A scheduled task's row in the sidebar's Bots band: { tone, sub }, toned
+// like a bot's (botSidebarView). New results stand where a bot's waiting
+// report would.
+export function taskSidebarView(job, when = iso => iso) {
+  const status = botStatus(job);
+  const fresh = newResultsText(job);
+  if (fresh && (!status || status.label === 'Paused')) return { tone: 'unread', sub: fresh };
+  if (status) return { tone: SIDEBAR_TONE[status.label] ?? (status.className.includes('rose') ? 'error' : 'warn'), sub: status.label };
+  if (job?.enabled && job.nextRunAt) return { tone: 'idle', sub: `Next ${when(job.nextRunAt)}` };
+  if (job?.lastRunAt) return { tone: 'idle', sub: `Last ran ${when(job.lastRunAt)}` };
+  return { tone: 'idle', sub: 'Not run yet' };
 }
 
 // --- A bot's chat ------------------------------------------------------------

@@ -207,6 +207,12 @@ export function createDesktopUI(send, onClose = () => {}) {
         query: typeof query === 'string' ? query.slice(0, 100) : '' });
       return Promise.resolve(false);
     },
+    // /schedule: the desktop shows the Bots page's Upcoming view, where the
+    // scheduled tasks and bots are listed by their next run.
+    openSchedule() {
+      emit('open-schedule', {});
+      return Promise.resolve(false);
+    },
     cancelModal() {
       if (!pending) return;
       const current = pending; pending = null;

@@ -148,9 +148,12 @@ export function installCommandHandlers(ctx) {
     return isBotJob(findJob(id)) ? deleteBot(id) : removeScheduledJob(id);
   }
 
+  // A bare /schedule in the desktop opens the Bots page's Upcoming view
+  // (ui.openSchedule); /schedule list prints the jobs with their ids.
   function scheduleCommand(argument) {
     const [action = "list", id] = argument.split(/\s+/).filter(Boolean);
     try {
+      if (!argument.trim() && ui.openSchedule) return ui.openSchedule();
       if (action === "list") return display("Schedule", scheduleListText());
       if (!id) throw new Error("Usage: /schedule [list | pause <id> | resume <id> | run <id> | remove <id>]");
       if (action === "remove") return display("Schedule", `Removed ${removeScheduled(id).name}.`);

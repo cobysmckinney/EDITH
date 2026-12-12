@@ -112,7 +112,7 @@ Attach a file to your next message. Text files are included directly, images are
 
 ## `/schedule [list | pause <id> | resume <id> | run <id> | remove <id>]`
 
-Manage scheduled tasks. Ask Wingman in plain words to schedule one. Tasks run while Wingman is open, or headless with npm start scheduler. Each run is saved as a session, logged in ~/.edith/schedule-runs and announced by notification. A stale lock from a scheduler that exited uncleanly is reclaimed automatically, unless a task process it started is still running; stop that process first. An interrupted task is marked interrupted and never re-run automatically. /schedule lists, pauses, resumes, runs or removes jobs.
+Manage scheduled tasks. Ask Wingman in plain words to schedule one. Tasks run while Wingman is open, or headless with npm start scheduler. Each run is saved as a session, logged in ~/.edith/schedule-runs and announced by notification. A stale lock from a scheduler that exited uncleanly is reclaimed automatically, unless a task process it started is still running; stop that process first. An interrupted task is marked interrupted and never re-run automatically. /schedule lists, pauses, resumes, runs or removes jobs. In the desktop app, /schedule alone opens Upcoming on the Bots page; /schedule list prints the jobs.
 
 ## `/usage`
 
