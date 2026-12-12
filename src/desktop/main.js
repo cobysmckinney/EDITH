@@ -649,7 +649,7 @@ function installArtifactHandlers() {
   // HTML page: the user's browser would run it with network access (#398).
   handle('artifacts:open', async (chatId, id) => {
     const found = required(chatId, id);
-    if (!opensInOwnApp(found.kind)) throw new Error('This page is shown only in the Artifacts panel. Use Show in its folder or Save a copy instead.');
+    if (!opensInOwnApp(found.kind)) throw new Error('This page is shown only in the Files panel. Use Show in its folder or Save a copy instead.');
     const problem = await shell.openPath(found.path);
     if (problem) throw new Error(problem);
     return true;

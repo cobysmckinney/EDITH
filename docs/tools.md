@@ -90,7 +90,7 @@ Exact accounting of CSV rows by ID (up to 100 rows, 20 per page); source and met
 
 ### create_artifact(type, title, path, overwrite, html, page, slides, theme)
 
-Creates a document as a file and shows it in the desktop app's Artifacts panel (tool group `artifacts`, loaded on demand, or with a turn that asks for a PDF, a page or slides).
+Creates a document as a file and shows it in the desktop app's Files panel (tool group `artifacts`, loaded on demand, or with a turn that asks for a PDF, a page or slides).
 
 - `html`: `html` is one complete, self-contained page (inline CSS and JavaScript, images as `data:` URIs).
 - `pdf`: `html` written for print, printed by Chromium. `page` sets the size (Letter, A4, Legal, Tabloid, A3, A5), `landscape` and `margin_mm`; CSS `@page` rules win. The desktop app prints it; the terminal and scheduled runs start the desktop runtime without a window for the print.
@@ -102,7 +102,7 @@ Word and Excel files are `write_document`'s; a workbook it saves is shown as an 
 
 ### show_artifact(path, title)
 
-Shows an existing `.html`, `.pdf`, `.pptx` or `.xlsx` file (up to 64 MB) in the Artifacts panel, or brings an earlier artifact back into view. Read-only: it changes nothing on disk. For a presentation the result also carries an outline of what the slides say (text, tables, chart data, notes; at most 20,000 characters), read with the same reader as the preview.
+Shows an existing `.html`, `.pdf`, `.pptx` or `.xlsx` file (up to 64 MB) in the Files panel, or brings an earlier artifact back into view. Read-only: it changes nothing on disk. For a presentation the result also carries an outline of what the slides say (text, tables, chart data, notes; at most 20,000 characters), read with the same reader as the preview.
 
 ## Notifications
 
