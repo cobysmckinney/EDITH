@@ -112,8 +112,23 @@ const configStore = defineStore({
   allowEmpty: true,
 });
 
+// What was done about the last config file that could not be read, until
+// Wingman saves the config again: readTunables warns about it, so a typo in a
+// hand edit is still pointed out although the request goes ahead.
+let configDamage = null;
+
 export function readSavedConfig() {
-  return parseConfig(configStore.read(), CONFIG_PATH);
+  const { value, incident, problem } = configStore.check();
+  if (incident) configDamage = { incident, problem };
+  return parseConfig(value, CONFIG_PATH);
+}
+
+function configDamageWarning() {
+  if (!configDamage) return null;
+  const { incident, problem } = configDamage;
+  const using = incident.outcome === "set_aside" ? "the defaults" : "its last good copy";
+  const kept = incident.kept ? ` Your file is kept as ${incident.kept} beside it: correct it there and copy it back.` : "";
+  return `${CONFIG_PATH} could not be read (${problem ?? "damaged"}), so Wingman uses ${using}.${kept}`;
 }
 
 function configLines(text) {
@@ -140,6 +155,7 @@ export function saveConfig(config) {
       throw new Error(`Configuration ${key} must be a single-line KEY=value entry.`);
     }
   }
+  configDamage = null;
   configStore.update((text) => {
     const written = new Set();
     const lines = configLines(text).map((line) => {
@@ -214,6 +230,8 @@ export { isOpenAiEndpoint };
 // key), whichever part of Wingman reads that key.
 export function readTunables(config = readSavedConfig()) {
   const { values, warnings } = readSettings(config, process.env);
+  const damage = configDamageWarning();
+  if (damage) warnings.unshift(damage);
   const tunables = {
     maxContextChars: values.MAX_CONTEXT_CHARS,
     keepRecentMessages: values.KEEP_RECENT_MESSAGES,

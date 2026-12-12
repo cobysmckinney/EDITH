@@ -80,6 +80,18 @@ test("a damaged config-class file is set aside and its last good copy put back",
   assert.equal(existsSync(file), false);
 });
 
+test("the copy follows a file written by something else, even one with an older time", async () => {
+  const { utimesSync } = await import("node:fs");
+  const file = join(fixture, "policy", "imported.json");
+  const store = defineStore({ name: "imported", path: file });
+  store.replace({ from: "this computer" });
+  // An import copies a file in and keeps its own (older) time.
+  writeFileSync(file, JSON.stringify({ from: "the export", more: true }));
+  utimesSync(file, new Date(2020, 0, 1), new Date(2020, 0, 1));
+  store.read();
+  assert.deepEqual(JSON.parse(readFileSync(`${file}.bak`, "utf8")), { from: "the export", more: true });
+});
+
 test("only the newest damaged copies are kept, and remove() takes them all", () => {
   const file = join(fixture, "policy", "pruned.json");
   const store = defineStore({ name: "pruned", path: file });

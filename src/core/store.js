@@ -28,7 +28,7 @@
 // back to stable runs older code on newer data): the file keeps its name and
 // format, and the copies' names (.bak, .unreadable-<time>, .lock) are ones
 // no store lists or reads. Writers keep top-level fields they do not know.
-import { readdirSync, renameSync, rmSync, statSync, mkdirSync, existsSync, readFileSync } from "node:fs";
+import { copyFileSync, readdirSync, renameSync, rmSync, statSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { recordDiagnostic } from "../diagnostics.js";
 import { readJsonOr, replaceStoreFile, retryWhileBusy, withStoreLock, withStoreLockAsync } from "../store-file.js";
@@ -99,8 +99,10 @@ function pruneSetAside(file) {
   }
 }
 
-// Moves a damaged file out of the way; returns where it went.
-function setAside(file, kind) {
+// Moves a damaged file out of the way, or copies it when another file is
+// about to replace it (so a failed replace leaves it where it was); returns
+// where the damaged file is kept.
+function setAside(file, kind, copy = false) {
   let target;
   if (kind === "session") {
     const folder = join(dirname(file), "unreadable");
@@ -109,7 +111,7 @@ function setAside(file, kind) {
   } else {
     target = unusedName(`${file}.unreadable-${timeStamp()}`);
   }
-  retryWhileBusy(() => renameSync(file, target));
+  retryWhileBusy(() => (copy ? copyFileSync(file, target) : renameSync(file, target)));
   if (kind !== "session") pruneSetAside(file);
   return target;
 }
@@ -126,13 +128,13 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
   const backups = kind === "config";
   const backupOf = (file) => `${file}.bak`;
 
-  // { ok, value } for a file's text. An empty file is damaged (no store
-  // writes one, and it is what a crash or a full disk leaves) unless the
-  // store says otherwise.
+  // { ok, value } for a file's text, or { ok: false, problem } with the
+  // parser's message. An empty file is damaged (no store writes one, and it
+  // is what a crash or a full disk leaves) unless the store says otherwise.
   function attempt(text) {
     const body = text.startsWith(BOM) ? text.slice(1) : text;
-    if (!body && !allowEmpty) return { ok: false };
-    try { return { ok: true, value: parse(body) }; } catch { return { ok: false }; }
+    if (!body && !allowEmpty) return { ok: false, problem: "The file is empty." };
+    try { return { ok: true, value: parse(body) }; } catch (error) { return { ok: false, problem: String(error?.message ?? error) }; }
   }
 
   function readBackup(file) {
@@ -144,37 +146,39 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     return parsed.ok ? { text, value: parsed.value } : null;
   }
 
-  // The .bak follows the file: refreshed when the file is newer (written by
-  // an older release, or by hand). Best effort; the file itself is what counts.
+  // The .bak follows the file: refreshed when the file is newer or another
+  // size (written by an older release, by hand, or copied in by an import,
+  // which keeps the original's time). Best effort; the file is what counts.
   function keepBackup(file, text) {
     try {
       const copy = statSync(backupOf(file), { throwIfNoEntry: false });
-      if (copy && copy.mtimeMs >= statSync(file).mtimeMs) return;
+      const current = statSync(file);
+      if (copy && copy.mtimeMs >= current.mtimeMs && copy.size === current.size) return;
       replaceStoreFile(backupOf(file), text, modes);
     } catch { /* tried again on the next read */ }
   }
 
   // Sets the damaged file aside and puts the .bak in its place. Runs under
-  // the lock. { value, stuck }: stuck when the file could not be moved, so
-  // nothing may be written over it.
+  // the lock. { value, stuck, incident, problem }: stuck when the damaged
+  // file is still in place, so nothing may be written over it.
   function repair(file) {
     const text = readText(file);
     if (text === null) return { value: empty() };
     const again = attempt(text);
     if (again.ok) return { value: again.value };
+    const { problem } = again;
     const backup = readBackup(file);
     let kept;
-    try { kept = setAside(file, kind); }
-    catch {
-      const incident = report(name, "unrepaired");
-      return { value: backup ? backup.value : empty(), stuck: true, incident };
-    }
-    if (backup) {
-      try { replaceStoreFile(file, backup.text, modes); }
-      catch { /* read from the .bak again next time */ }
+    try {
+      kept = setAside(file, kind, Boolean(backup));
+      if (backup) replaceStoreFile(file, backup.text, modes);
+    } catch {
+      // Kept where it was (and perhaps copied aside): the next read tries again.
+      const incident = report(name, "unrepaired", kept && basename(kept));
+      return { value: backup ? backup.value : empty(), stuck: true, incident, problem };
     }
     const incident = report(name, backup ? "restored" : "set_aside", basename(kept));
-    return { value: backup ? backup.value : empty(), incident };
+    return { value: backup ? backup.value : empty(), incident, problem };
   }
 
   // { value, stuck }. locked: this process holds the file's lock already.
@@ -220,9 +224,14 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     name, kind,
     path: () => pathOf(),
     read: () => load(pathOf(), false).value,
-    // read(), and what was done about a damaged file: { value, incident },
-    // incident as storeIncidents() lists it, or null when the file was fine.
-    check: () => { const { value, incident = null } = load(pathOf(), false); return { value, incident }; },
+    // read(), and what was done about a damaged file: { value, incident,
+    // problem }. incident is as storeIncidents() lists it, or null when the
+    // file was fine; problem is the parser's message, for the caller alone
+    // (it may quote the file): never put it in diagnostics.
+    check: () => {
+      const { value, incident = null, problem = null } = load(pathOf(), false);
+      return { value, incident, problem: incident ? problem : null };
+    },
     // Returns what was saved, or undefined when change saved nothing.
     update: (change, { waitMs } = {}) => {
       const file = pathOf();

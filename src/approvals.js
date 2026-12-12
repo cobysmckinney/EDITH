@@ -94,6 +94,21 @@ function parseApprovals(text) {
 const approvalsStore = (path) => defineStore({ name: "approvals", path, parse: parseApprovals, empty: () => ({ rules: [] }) });
 const storedRules = (data) => (Array.isArray(data.rules) ? data.rules : []);
 
+// The file as read, with a warning when it could not be read: it was set
+// aside, and its last good copy (or no rules) used instead.
+function readStoredApprovals(path) {
+  const { value, incident, problem } = approvalsStore(path).check();
+  if (!incident) return { data: value, warnings: [] };
+  const using = incident.outcome === "set_aside" ? "no rules are read from it" : "its last good copy is used";
+  const kept = incident.kept ? ` The file is kept as ${incident.kept}.` : "";
+  return { data: value, warnings: [`approvals.json could not be read (${problem ?? "damaged"}); ${using}.${kept}`] };
+}
+
+const fileStamp = (path) => {
+  const stats = statSync(path, { throwIfNoEntry: false });
+  return stats ? `${stats.mtimeMs}:${stats.size}:${stats.ino}` : null;
+};
+
 const toSlashes = (path) => path.replace(/\\/g, "/");
 
 // The literal directory prefix of an absolute rule is canonicalized like the
@@ -191,14 +206,17 @@ export function parseRules(value) {
 // into place) even when two writes share a modification time.
 export function loadApprovalRules(path = APPROVALS_PATH) {
   let stamp;
-  try {
-    const stats = statSync(path);
-    stamp = `${stats.mtimeMs}:${stats.size}:${stats.ino}`;
-  } catch { return { rules: [], warnings: [] }; }
+  try { stamp = fileStamp(path); } catch { stamp = null; }
+  if (!stamp) return { rules: [], warnings: [] };
   if (cache.path === path && cache.stamp === stamp) return cache;
   let parsed;
-  try { parsed = parseRules(approvalsStore(path).read()); }
-  catch (error) { parsed = { rules: [], warnings: [`approvals.json could not be read: ${error.message}`] }; }
+  try {
+    const stored = readStoredApprovals(path);
+    const rules = parseRules(stored.data);
+    parsed = { rules: rules.rules, warnings: [...stored.warnings, ...rules.warnings] };
+  } catch (error) { parsed = { rules: [], warnings: [`approvals.json could not be read: ${error.message}`] }; }
+  // A file restored just now has a new stamp; the warning stays with it.
+  try { stamp = fileStamp(path) ?? stamp; } catch { /* the stamp read first */ }
   cache = { path, stamp, ...parsed };
   return cache;
 }
@@ -564,9 +582,9 @@ export function ruleId(rule) {
 // rule's id and, for an exact command rule, the command itself.
 export function readApprovalRules(path = APPROVALS_PATH) {
   try {
-    const data = approvalsStore(path).read();
+    const { data, warnings } = readStoredApprovals(path);
     const rules = storedRules(data);
-    return { rules, warnings: parseRules(data).warnings,
+    return { rules, warnings: [...warnings, ...parseRules(data).warnings],
       details: rules.map((rule) => ({ id: ruleId(rule), exactCommand: exactCommandText(rule?.command) })) };
   } catch (error) {
     return { rules: [], details: [], warnings: error.code === "ENOENT" ? [] : [`approvals.json could not be read: ${error.message}`] };
