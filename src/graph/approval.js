@@ -237,10 +237,80 @@ async function describeBatchRequest(request, index, lookup) {
 
 const isBatch = (segments) => segments.length === 1 && segments[0].toLowerCase() === "$batch";
 
+// ---- the approval's plain words (src/approval-effect.js) -----------------
+
+// The part of the account a path is in, for the Where line.
+const AREAS = [
+  [/^(?:messages|mailfolders|sendmail|inferenceclassification|messagerules|mailboxsettings)$/, "Your Outlook mail"],
+  [/^(?:events|calendar|calendars|calendarview|calendargroups|calendarpermissions)$/, "Your Outlook calendar"],
+  [/^(?:drive|drives)$/, "Your OneDrive"], [/^(?:contacts|contactfolders)$/, "Your Outlook contacts"], [/^todo$/, "Your To Do lists"],
+];
+function areaOf(names) {
+  if (names[0] !== "me") return "Microsoft 365, outside your own account";
+  return AREAS.find(([pattern]) => pattern.test(names[1] ?? ""))?.[1] ?? "Your Microsoft 365 account";
+}
+
+// How many people a body sends to: every entry of every recipient list in it
+// (To, Cc, Bcc, attendees), however deep. Reply-To receives nothing.
+function recipientCount(value) {
+  if (Array.isArray(value)) return value.reduce((total, inner) => total + recipientCount(inner), 0);
+  if (!isObject(value)) return 0;
+  return Object.entries(value).reduce((total, [key, inner]) => {
+    const name = key.toLowerCase();
+    if (name === "replyto") return total;
+    if (RECIPIENT_FIELDS.has(name)) return total + (Array.isArray(inner) ? inner.length : 0);
+    return total + recipientCount(inner);
+  }, 0);
+}
+
+const SENT = { undo: "Cannot be undone: it is sent", undoable: "no" };
+const MAIL_ACTIONS = {
+  sendmail: "Send an email as you", send: "Send a draft as you", reply: "Send a reply as you",
+  replyall: "Send a reply to everyone as you", forward: "Forward a message as you",
+};
+const MEETING_ANSWERS = { accept: "Accept a meeting invitation", decline: "Decline a meeting invitation", tentativelyaccept: "Tentatively accept a meeting invitation" };
+const SHARING = { invite: "Share a file with other people", createlink: "Create a sharing link", grant: "Give other people access" };
+
+// What a graph_request that asks will do, from the request alone: the method,
+// the action names in its path and the number of recipients in its body,
+// never a subject or message text. null for a read.
+export function graphEffect(args = {}) {
+  const { effect } = classifyGraphRequest(args);
+  if (effect === "read") return null;
+  const method = normalizeMethod(args.method);
+  const { segments } = parseGraphPath(args.path, { version: args.version });
+  if (isBatch(segments)) {
+    const count = batchRequests(args.body).length;
+    return { kind: "change_account", what: `Make ${count} Microsoft 365 request${count === 1 ? "" : "s"} at once`, where: "Your Microsoft 365 account",
+      count, undo: "Not known: check each request below", undoable: "unknown" };
+  }
+  const names = segments.map(segmentName);
+  const where = areaOf(names);
+  const action = names.findLast((name) => MAIL_ACTIONS[name] || MEETING_ANSWERS[name] || SHARING[name] || name === "cancel" || name === "permanentdelete");
+  if (MAIL_ACTIONS[action]) {
+    const count = recipientCount(args.body);
+    return { kind: "send_mail", what: `${MAIL_ACTIONS[action]}${count ? ` to ${count} ${count === 1 ? "person" : "people"}` : ""}`, where,
+      ...(count ? { count } : {}), ...SENT };
+  }
+  if (MEETING_ANSWERS[action]) return { kind: "answer_meeting", what: MEETING_ANSWERS[action], where, undo: "Cannot be undone: the organizer is told", undoable: "no" };
+  if (action === "cancel") return { kind: "change_account", what: "Cancel a meeting and tell its attendees", where, ...SENT };
+  if (SHARING[action]) return { kind: "share", what: SHARING[action], where, undo: "Partly: access can be removed, but people may already have been told", undoable: "unknown" };
+  if (action === "permanentdelete") return { kind: "delete_item", what: "Delete an item permanently", where, undo: "Cannot be undone", undoable: "no" };
+  if (method === "DELETE") return { kind: "delete_item", what: "Delete an item", where, undo: "Often recoverable from Deleted Items or the recycle bin", undoable: "unknown" };
+  return { kind: "change_account", what: method === "POST" ? "Add an item" : "Change an item", where, undo: "Not known: check the request below", undoable: "unknown" };
+}
+
 // { approval_text } for a graph_request call. `lookup(args, signal)` reads
 // one item from Graph and resolves a tool result; it is only used for
 // requests that always ask.
 export async function graphApprovalDetail(args = {}, { lookup } = {}) {
+  const detail = await graphApprovalText(args, { lookup });
+  let effect = null;
+  try { effect = graphEffect(args); } catch { /* the text alone */ }
+  return effect ? { ...detail, effect } : detail;
+}
+
+async function graphApprovalText(args, { lookup }) {
   const method = normalizeMethod(args.method);
   const { segments, version } = parseGraphPath(args.path, { version: args.version });
   const { effect, reasons } = classifyGraphRequest(args);

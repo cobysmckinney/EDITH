@@ -100,16 +100,17 @@ export const COMMANDS = [
     "Skills with passwords or keys, or that tell Wingman to skip approvals, are refused.\n" +
     "Afterwards Wingman follows a learned skill when a task matches it, or start one\n" +
     "with /skills run <name> <task>." },
-  { name: "/mode", description: "Ask, auto or plan: how this chat approves changes", usage: "[ask|auto|plan]", help:
-    "ask: every change waits for your approval. auto: changes run without asking.\n" +
-    "plan: read-only. Wingman investigates and presents a plan; approve it and the chat\n" +
-    "switches to auto and carries the plan out. In every mode, risky commands and\n" +
-    "Administrator actions still ask. Works while a task runs. Without a choice the\n" +
-    "chat follows CONFIRM_TOOLS (ask when set, else auto). Saved with the conversation.",
+  { name: "/mode", description: "Asks first, Works on its own or Plans first: how this chat approves changes", usage: "[ask|auto|plan]", help:
+    "ask (Asks first): every change waits for your approval. auto (Works on its own):\n" +
+    "changes run without asking. plan (Plans first): read-only. Wingman investigates and\n" +
+    "presents a plan; approve it and this chat switches to auto and carries the plan out.\n" +
+    "In every mode, risky commands and Administrator actions still ask. Works while a task\n" +
+    "runs. Without a choice the chat follows CONFIRM_TOOLS (ask when set, else auto).\n" +
+    "Saved with the conversation.",
   picker: [
-    { command: "/mode ask", description: "Approve every change" },
-    { command: "/mode auto", description: "Run changes without asking" },
-    { command: "/mode plan", description: "Read-only: plan first, then run it on approval" },
+    { command: "/mode ask", description: "Asks first: approve every change" },
+    { command: "/mode auto", description: "Works on its own: run changes without asking" },
+    { command: "/mode plan", description: "Plans first: read-only, then run the plan on approval" },
   ] },
   { name: "/subagents", description: "Browse the subagents Wingman can delegate to", helpUsage: "/subagents [list|show <name>|path]", help:
     "Wingman hands self-contained work to subagents with delegate_task. Each works in\n" +

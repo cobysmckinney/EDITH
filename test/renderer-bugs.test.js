@@ -599,9 +599,9 @@ test("a problem is shown while the browser or an artifact has the whole pane (#6
   // Solo hides the main pane, where the toast is drawn...
   assert.match(css, /\.browser-solo \.main-pane \{ display: none; \}/);
   assert.match(await rendererSource("workspace-layout.js"), /shownRef\.current = \{ page, solo \};/);
-  assert.match(await rendererSource("window-store.js"), /if \(errorNeedsToast\(storeRef\.current, target, shownRef\.current\)\) setToast\(text\);/);
+  assert.match(await rendererSource("window-store.js"), /if \(errorNeedsToast\(storeRef\.current, target, shownRef\.current\)\) setShown\(\{ text, kind: 'error' \}\);/);
   assert.match(app, /const browserSolo = solo;/);
-  assert.match(app, /\{toast && !browserSolo && <div className="toast" role="alert">/);
+  assert.match(app, /\{toast && !browserSolo && <div className="toast" role=\{toastKind === 'error' \? 'alert' : 'status'\}>/);
   // ...so the pane that has the place shows it, in its flow above the page
   // (the page is a native view over the app's own content).
   const element = (name) => app.slice(app.indexOf(`<${name} `), app.indexOf("/>}", app.indexOf(`<${name} `)));

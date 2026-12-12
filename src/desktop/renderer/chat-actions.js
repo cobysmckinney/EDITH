@@ -145,6 +145,7 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
   // The shown chat's controls (ChatView), through ChatActionsContext.
   const chatActions = useMemo(() => ({
     submit: (chatId, text, attachmentIds) => api.chats.submit(chatId, text, attachmentIds),
+    showHelp: topic => pages.showHelp(topic),
     updateTask: async (chatId, text) => {
       const state = await api.chats.taskState(chatId);
       if (!state.taskId || !(await api.chats.updateTask(chatId, state.taskId, text))) {

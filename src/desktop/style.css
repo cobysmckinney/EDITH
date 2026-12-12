@@ -308,6 +308,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .message-notice .message-content { padding-left: 33px; color: var(--muted); font-size: 13px; }
 .message-reply .message-content { padding-left: 33px; font-size: 14.5px; }
 .message-error .message-content { color: var(--danger); }
+/* A problem's next steps: Try again, Troubleshooting (#752). */
+.problem-actions { margin-top: 8px; padding-left: 33px; }
 /* Copy on a message or reply: shown while it is hovered or has focus. */
 .message-actions { display: flex; gap: 4px; margin-top: 4px; opacity: 0; transition: opacity .12s; }
 .message:hover > .message-actions, .turn:hover > .message-actions, .message-actions:focus-within { opacity: 1; }
@@ -433,6 +435,23 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .prompt-icon { display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 28px; border-radius: 50%; background: var(--attention-tint); color: var(--attention); font-weight: 700; }
 .prompt-tool { flex-shrink: 0; padding: 2px 7px; border-radius: 5px; background: var(--raised); color: var(--muted); font: 12px var(--mono); }
 .prompt-details { margin: 12px 0 0; max-height: 34vh; overflow: auto; padding: 10px 12px; border-radius: var(--radius); background: var(--well); white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.55 var(--mono); color: var(--ink); }
+/* What, Where, Undo and Why (board M3): Wingman's own words about the call. */
+.approval-effect { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 14px 0 0; font-size: 14px; }
+.approval-effect dt { color: var(--faint); font-size: 13px; padding-top: 1px; }
+.approval-effect dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.approval-effect dd small { display: block; color: var(--faint); font-size: 12px; }
+.approval-effect .approval-why { color: var(--muted); font-style: italic; }
+.approval-effect .approval-why small { font-style: normal; }
+.approval-effect .undo-no { color: var(--danger); font-weight: 600; }
+.approval-effect .undo-yes { color: var(--success); }
+/* The exact command: in view for risky and Administrator actions, under Details otherwise. */
+.approval-exact { margin-top: 14px; }
+.approval-exact-label { color: var(--faint); font-size: 12px; font-weight: 600; }
+.approval-exact .prompt-details, .approval-more .prompt-details { margin-top: 4px; }
+.approval-more { margin-top: 12px; color: var(--muted); font-size: 13px; }
+.approval-more summary { cursor: pointer; }
+.approval-more[open] summary { margin-bottom: 8px; }
+.approval-more p { margin-top: 8px; }
 /* What Always allow saves, stated before the click. */
 .always-scope { margin-top: 12px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .always-scope strong { color: var(--ink); font-weight: 600; }
@@ -1056,7 +1075,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .page { padding: 52px 16px 40px; }
   .welcome h1 { font-size: 42px; }
   .drawer { width: 100%; }
-  .turn .answer, .artifact-cards, .message-notice .message-content, .message-reply .message-content { padding-left: 0; }
+  .turn .answer, .artifact-cards, .message-notice .message-content, .message-reply .message-content, .problem-actions { padding-left: 0; }
   .work { margin-left: 0; }
   .step-summary { display: none; }
   .editor-grid, .rule-form { grid-template-columns: 1fr; }

@@ -148,6 +148,9 @@ export function installTurnLoop(ctx) {
         if (handled?.done) return handled.value;
         if (handled?.continue) continue;
         turn.ranTools = true;
+        // The prose that came with these calls: an approval quotes it as the
+        // model's own reason, apart from what the call will do (tool-dispatch.js).
+        turn.roundText = typeof reply.text === "string" ? reply.text : "";
         if (thinking.started) {
           sink.activity("Reasoning trace received (/thinking shows reasoning)", "detail");
         }

@@ -109,7 +109,7 @@ export function App() {
   const [tour, setTour] = useState(null);
   const showBrowserRef = useRef(null);
   const browser = useBrowserPanel(requested => showBrowserRef.current(requested));
-  const { toast, setToast, dismissToast, report, shownRef } = useProblems(storeRef, dispatch);
+  const { toast, toastKind, setToast, dismissToast, report, shownRef } = useProblems(storeRef, dispatch);
   const refresh = store.scheduleVersion + store.runsFinished;
   const overview = useOverview(refresh);
   const { bots: sidebarBots, tasks: sidebarTasks, reloadBots } = useBots(refresh);
@@ -230,7 +230,7 @@ export function App() {
       <div className="workspace-body">
         <div className="main-pane">
           {/* Solo hides this pane: the side pane shows the toast then (ToastBar). */}
-          {toast && !browserSolo && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={dismissToast} aria-label="Dismiss">×</button></div>}
+          {toast && !browserSolo && <div className="toast" role={toastKind === 'error' ? 'alert' : 'status'}><span>{toast}</span><button type="button" className="icon-button" onClick={dismissToast} aria-label="Dismiss">×</button></div>}
           <UpdateBar view={store.updateStatus} onStatus={receiveUpdateStatus} onError={report} />
           <FallbackBar view={store.updateStatus} onError={report} />
           <UncleanExitBar notice={unclean.notice} onDetails={unclean.details} onDismiss={unclean.dismiss} />

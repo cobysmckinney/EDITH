@@ -202,6 +202,12 @@ export async function saveConfigAsync(config) {
   await configStore.updateAsync(configChange(config));
 }
 
+// Whether the config file is there at all (an empty one counts: its owner
+// emptied it, and it is not a new install).
+function configFileExists() {
+  try { lstatSync(CONFIG_PATH); return true; } catch { return false; }
+}
+
 // The file change that saves `config`, after checking it.
 function configChange(config) {
   for (const [key, value] of Object.entries(config)) {
@@ -211,9 +217,14 @@ function configChange(config) {
   }
   const inFile = keptInFile(config, readConfigFile());
   configDamage = null;
+  const fresh = !configFileExists();
 
   // A key the protected store took leaves the file (every line of it).
   return (text) => {
+    // A configuration Wingman creates starts new chats in Asks first (#751).
+    // One that exists keeps its mode: without the key it stays Works on its
+    // own, the default every earlier release used (6.4 reads both the same).
+    if (fresh && !text.trim() && !Object.hasOwn(config, "CONFIRM_TOOLS")) config = { CONFIRM_TOOLS: "1", ...config };
     const written = new Set();
     const lines = configLines(text).flatMap((line) => {
       const key = configLineKey(line);
