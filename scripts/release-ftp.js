@@ -10,6 +10,9 @@
 //
 // Usage: node scripts/release-ftp.js [--channel stable|beta] [--platform win32-x64[,linux-x64...]]
 //                                   [--upload ftp://agent.ascii.computer:2121/content/] [--sign | --no-sign]
+//        node scripts/release-ftp.js --renew stable[,beta] [--within <days>] [--upload <url>]
+//        node scripts/release-ftp.js --pause|--rollback <channel> [--to <commit>] [--force] [--upload <url>]
+//        node scripts/release-ftp.js --check-rename --upload <url>
 //   --platform  the <os>-<arch> builds of node_modules to include (default: this
 //               computer's). Another platform's is installed with npm ci --os/--cpu:
 //               every native dependency is a prebuilt optional package, so a Linux
@@ -23,8 +26,24 @@
 //                         uploads require TLS, explicit FTPS)
 //   EDITH_UPDATE_URL      where the published release is read back from (notes,
 //                         files already on the server); default the public server
-// Uploads send only files the server does not have yet, and the manifests last,
-// so a client never sees a manifest whose files are missing.
+//   WINGMAN_RELEASE_MANIFESTS  where every manifest signed or read live is kept
+//                         (default release/manifests; scripts/release-manifests.js)
+// Uploads send only files the server does not have yet, and the manifest last,
+// so a client never sees a manifest whose files are missing. The manifest and
+// its signature go live together by renaming (goLive, scripts/release-upload.js).
+// releasedAt is when the manifest is signed, so a release published later is
+// newer to every installed copy (isNewer, src/update/release.js).
+//   --renew      re-signs each live manifest named with a new expiry and
+//                nothing else changed; --within <days> only those expiring
+//                within that many days
+//   --pause      re-signs the release before the channel's newest one with
+//                its own releasedAt (nobody new takes the newest one)
+//   --rollback   re-signs the release before the channel's newest one with
+//                releasedAt now (every copy on the newest one moves back);
+//                --to <commit> names a kept release instead, and going back
+//                more than one release needs --force
+//   Without --upload these write the manifest to release/ftp/edith/channels/
+//   and change nothing on the server.
 // A dependencies archive a published manifest lists for the same lockfile
 // and platform is reused, not built again (publishedModules).
 import { spawnSync } from "node:child_process";
@@ -34,21 +53,24 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertCommittedTree, committedElectronManifest, git, releaseStamp, sha256File } from "./bundle.js";
-import { signRelease, verifyRelease } from "../src/update/signing.js";
+import { verifyRelease } from "../src/update/signing.js";
 import { CHANNEL_FORMAT, MAX_NOTES_CHARS, parseChannelManifest } from "../src/update/release.js";
 import { lockFingerprint, updateBaseUrl } from "../src/update/updater.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
 import { needsSignature, signingIdentity, signingIdentityWarning, signingSetup, signScripts } from "./code-signing.js";
+import { assertFilesPublished, expiresFrom, keepManifest, liveManifest, readHistory, renewChannels, signManifest, withdrawRelease } from "./release-manifests.js";
+import { checkRename, goLive, uploadCredentials, uploadFile } from "./release-upload.js";
 import { zipFiles } from "./zip.js";
+
+export { uploadArgs, uploadCredentials, uploadFile } from "./release-upload.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const outputDirectory = join(root, "release", "ftp", "edith");
 const modulesCache = join(root, "release", "cache", "modules");
 const signedScriptsCache = join(root, "release", "cache", "signed");
 const keyPath = process.env.EDITH_RELEASE_KEY || join(homedir(), ".edith-release", "edith-release-key.pem");
-// A manifest older than this is refused by clients; publishing renews it.
-const MANIFEST_LIFETIME_MS = 180 * 24 * 60 * 60 * 1000;
+const historyDirectory = process.env.WINGMAN_RELEASE_MANIFESTS || join(root, "release", "manifests");
 
 function argument(name) {
   const index = process.argv.indexOf(name);
@@ -261,21 +283,30 @@ export function modulesFileName({ fingerprint, platform }, sha256) {
   return `${fingerprint}-${platform}-${sha256.slice(0, 16)}.zip`;
 }
 
-function writeSigned(path, value, privateKey) {
-  const bytes = Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
-  const signature = signRelease(bytes, privateKey);
-  // A key the app does not trust would publish a release nobody can install.
-  if (!verifyRelease(bytes, signature)) throw new Error(`The key at ${keyPath} does not match the public key in src/update/release-key.js.`);
+// The channel's manifest signed (a key the app does not trust would publish
+// a release nobody can install) and written to release/ftp/edith/channels/.
+function writeSigned(channel, value, privateKey) {
+  let signed;
+  try { signed = signManifest(value, channel, privateKey); }
+  catch (error) { throw new Error(`${error.message} (key: ${keyPath})`, { cause: error }); }
+  const path = manifestPath(channel);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, bytes);
-  writeFileSync(`${path}.sig`, `${signature}\n`);
-  return bytes;
+  writeFileSync(path, signed.bytes);
+  writeFileSync(`${path}.sig`, `${signed.signature}\n`);
+  return signed;
 }
 
-// The release's files as one archive, "source/<sha256>.zip". Its timestamp is
-// the commit's, so rebuilding a commit (promoting a beta) gives the same name.
-export function sourceArchive(files, releasedAt) {
-  const bytes = zipFiles(files, { modified: releasedAt });
+const manifestPath = (channel) => join(outputDirectory, "channels", `${channel}.json`);
+
+// Every entry's timestamp in the source archive: one constant, so the same
+// files always give the same bytes and the same name. A stable promoted from
+// a tested nightly (another commit, the same tree) ships that archive as it
+// is, and only its manifest is new.
+export const SOURCE_ARCHIVE_TIME = "2000-01-01T00:00:00Z";
+
+// The release's files as one archive, "source/<sha256>.zip".
+export function sourceArchive(files) {
+  const bytes = zipFiles(files, { modified: SOURCE_ARCHIVE_TIME });
   const hash = sha256(bytes);
   return { file: `source/${hash}.zip`, size: bytes.length, sha256: hash, bytes };
 }
@@ -369,66 +400,30 @@ async function buildRelease(channel, platforms, signing, { head } = {}) {
   });
   mkdirSync(join(outputDirectory, "modules"), { recursive: true });
   for (const [file, path] of Object.entries(local)) copyFileSync(path, join(outputDirectory, file));
-  const releasedAt = stamp.releasedAt;
-  const source = sourceArchive(files, releasedAt);
+  const source = sourceArchive(files);
   mkdirSync(join(outputDirectory, "source"), { recursive: true });
   writeFileSync(join(outputDirectory, source.file), source.bytes);
+  // Released when signed, not when committed (#725): a release published
+  // later is newer to every installed copy, whatever its commit's date.
+  const now = Date.now();
   const manifest = {
     // name "EDITH": what every installed copy checks for (Wingman was called EDITH before 5.5).
-    format: CHANNEL_FORMAT, name: "EDITH", channel, ...stamp,
-    expires: new Date(Math.max(Date.now(), Date.parse(releasedAt)) + MANIFEST_LIFETIME_MS).toISOString(),
+    format: CHANNEL_FORMAT, name: "EDITH", channel, version: stamp.version, commit: stamp.commit,
+    releasedAt: new Date(now).toISOString(), expires: expiresFrom(now),
     notes: releaseNotes(previous[channel]?.commit),
     files: files.map((file) => [file.path, sha256(file.content), file.content.length]),
     source: { file: source.file, size: source.size, sha256: source.sha256 },
     modules: { fingerprint, builds },
   };
-  const bytes = writeSigned(join(outputDirectory, "channels", `${channel}.json`), manifest, privateKey);
-  parseChannelManifest(bytes, channel);
+  const signed = writeSigned(channel, manifest, privateKey);
   // Already on the server: anything a published channel manifest lists.
   const published = new Set(Object.values(previous).filter(Boolean).flatMap((item) => [
     ...item.files.map((file) => `objects/${file.sha256}`), ...(item.source ? [item.source.file] : []), ...Object.values(item.modules?.builds ?? {}).map((build) => build.file)]));
   const uploads = [...new Set([source.file, ...files.map((file) => `objects/${sha256(file.content)}`), ...Object.values(builds).map((build) => build.file)])].filter((path) => !published.has(path));
-  const manifests = [`channels/${channel}.json.sig`, `channels/${channel}.json`];
-  return { manifest, uploads: [...uploads, ...manifests] };
+  return { manifest, signed, uploads };
 }
 
-// A value inside double quotes in a curl config file: backslash and quote
-// are its escape characters.
-const curlQuoted = (value) => value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
-
-// curl arguments for one upload. --ssl-reqd: the login and the files go over
-// TLS (explicit FTPS) or not at all; the account and password come on stdin.
-// --tls-max 1.2: over TLS 1.3 the server answers 426 to most uploads above
-// about 16 KB (seen 2026-11-30, every attempt for some files); TLS 1.2 works.
-export function uploadArgs(localPath, remoteUrl) {
-  return ["--fail", "--silent", "--show-error", "--ssl-reqd", "--tls-max", "1.2", "--ftp-create-dirs", "-K", "-", "-T", localPath, remoteUrl];
-}
-
-// The server drops about one data transfer in a hundred (curl error 18,
-// reply 426); sending the same file again replaces it whole.
-const UPLOAD_ATTEMPTS = 3;
-
-export function uploadFile(localPath, remoteUrl, credentials) {
-  let failure = "";
-  for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt += 1) {
-    const result = spawnSync("curl", uploadArgs(localPath, remoteUrl),
-      { input: credentials, encoding: "utf8", stdio: ["pipe", "inherit", "pipe"] });
-    if (!result.error && result.status === 0) return;
-    failure = (result.error?.message || result.stderr || "").trim();
-    if (attempt < UPLOAD_ATTEMPTS) console.log(`  attempt ${attempt} failed (${failure}); retrying...`);
-  }
-  throw new Error(failure);
-}
-
-// The upload account as a curl config line, for curl's stdin.
-export function uploadCredentials(env = process.env) {
-  const user = env.EDITH_FTP_USER, password = env.EDITH_FTP_PASSWORD;
-  if (!user || !password) throw new Error("Set EDITH_FTP_USER and EDITH_FTP_PASSWORD for the upload account.");
-  return `user = "${curlQuoted(user)}:${curlQuoted(password)}"\n`;
-}
-
-function upload(url, files) {
-  const credentials = uploadCredentials();
+function upload(url, files, credentials) {
   const base = url.endsWith("/") ? url : `${url}/`;
   for (const [index, file] of files.entries()) {
     console.log(`Uploading ${file} (${index + 1}/${files.length})...`);
@@ -437,22 +432,105 @@ function upload(url, files) {
   }
 }
 
-async function main() {
+// Throws unless the server now serves exactly these signed bytes.
+async function assertLive(channel, signed, { base = updateBaseUrl(), download = downloadBuffer } = {}) {
+  const live = await liveManifest(channel, { base, download });
+  if (!live?.bytes.equals(signed.bytes)) {
+    throw new Error(`${base}channels/${channel}.json is not the manifest just uploaded. Check the server, then run this again.`);
+  }
+}
+
+// Makes the channel's manifest in release/ftp/edith/channels/ live (goLive)
+// and checks the server serves it.
+async function publishManifest(url, channel, signed, credentials) {
+  console.log(`Making channels/${channel}.json live...`);
+  goLive(url, channel, { json: manifestPath(channel), sig: `${manifestPath(channel)}.sig` }, credentials);
+  await assertLive(channel, signed);
+}
+
+const parseChannels = (value) => {
+  const channels = [...new Set(String(value).split(",").map((item) => item.trim()).filter(Boolean))];
+  if (!channels.length || channels.some((channel) => !CHANNELS.includes(channel))) throw new Error("Name the channels: stable, beta or stable,beta.");
+  return channels;
+};
+
+// The hooks renewChannels and withdrawRelease run with (scripts/release-manifests.js).
+function manifestHooks(target) {
+  const credentials = target === null ? null : uploadCredentials();
+  const privateKey = readPrivateKey();
+  const base = updateBaseUrl();
+  rmSync(join(outputDirectory, "channels"), { recursive: true, force: true });
+  return {
+    live: (channel) => liveManifest(channel, { base, download: downloadBuffer }),
+    history: (channel) => readHistory(historyDirectory, channel),
+    sign: (channel, value) => writeSigned(channel, value, privateKey),
+    publish: async (channel, signed) => {
+      if (target === null) { console.log(`Not uploaded (no --upload): ${manifestPath(channel)}`); return; }
+      await publishManifest(target, channel, signed, credentials);
+    },
+    // What is live is kept either way; what was signed here only once it is.
+    keep: (channel, signed, action) => { if (action === "live" || target !== null) keepManifest(historyDirectory, channel, signed, action); },
+    filesPublished: (raw) => assertFilesPublished(raw, { base }),
+  };
+}
+
+async function renewMain(value) {
+  const within = argument("--within");
+  if (within !== null && !/^\d{1,3}$/.test(within)) throw new Error("--within takes a number of days.");
+  await renewChannels(parseChannels(value), { within: within === null ? null : Number(within), ...manifestHooks(argument("--upload")) });
+}
+
+async function withdrawMain(action, channel) {
+  if (!CHANNELS.includes(channel)) throw new Error(`--${action} takes a channel: stable or beta.`);
+  await withdrawRelease(action, channel, { to: argument("--to"), force: process.argv.includes("--force"), ...manifestHooks(argument("--upload")) });
+}
+
+function checkRenameMain() {
+  const target = argument("--upload");
+  if (!target) throw new Error("--check-rename needs --upload <url>.");
+  const work = mkdtempSync(join(tmpdir(), "wingman-release-check-"));
+  try {
+    writeFileSync(join(work, "probe"), "wingman-release check\n");
+    checkRename(target, join(work, "probe"), uploadCredentials());
+  } finally { rmSync(work, { recursive: true, force: true }); }
+}
+
+async function releaseMain() {
   const channel = argument("--channel") ?? "stable";
   if (!CHANNELS.includes(channel)) throw new Error("--channel must be stable or beta.");
   const platforms = parsePlatforms(argument("--platform") ?? undefined);
-  const { manifest, uploads } = await buildRelease(channel, platforms, signingMode());
+  const target = argument("--upload");
+  const credentials = target === null ? null : uploadCredentials();
+  const { manifest, signed, uploads } = await buildRelease(channel, platforms, signingMode());
   const size = manifest.files.reduce((sum, [, , bytes]) => sum + bytes, 0);
   console.log(`Release ${manifest.version} (${manifest.commit}) on ${channel}: ${manifest.files.length} files, ${(size / 1_000_000).toFixed(1)} MB (${manifest.source.file}, ${(manifest.source.size / 1_000_000).toFixed(1)} MB), signed.`);
-  console.log(`New on the server: ${uploads.length} files (manifests last). Files in ${outputDirectory}.`);
-  const target = argument("--upload");
+  console.log(`New on the server: ${uploads.length} files, then the manifest. Files in ${outputDirectory}.`);
   if (target !== null) {
-    upload(target, uploads);
+    upload(target, uploads, credentials);
+    // The manifest going out is kept too: pause and rollback go back to it.
+    const outgoing = await liveManifest(channel, { base: updateBaseUrl(), download: downloadBuffer }).catch((error) => {
+      console.log(`Warning: the live ${channel} manifest was not kept: ${error.message}`);
+      return null;
+    });
+    if (outgoing) keepManifest(historyDirectory, channel, outgoing, "live");
+    await publishManifest(target, channel, signed, credentials);
+    keepManifest(historyDirectory, channel, signed, "publish");
     console.log(`Uploaded. Installed copies on ${channel} download it within a few hours, or at once from Settings, Updates.`);
   } else {
-    console.log("Copy these to /content/ on the release server (https://agent.ascii.computer/content/), manifests last:");
-    for (const file of uploads) console.log(`  ${file}`);
+    console.log("Copy these to /content/ on the release server (https://agent.ascii.computer/content/), then make the manifest live:");
+    for (const file of [...uploads, `channels/${channel}.json.sig`, `channels/${channel}.json`]) console.log(`  ${file}`);
   }
+}
+
+async function main() {
+  const renew = argument("--renew"), pause = argument("--pause"), rollback = argument("--rollback");
+  const modes = [renew, pause, rollback].filter((value) => value !== null).length + (process.argv.includes("--check-rename") ? 1 : 0);
+  if (modes > 1) throw new Error("Pass one of --renew, --pause, --rollback and --check-rename.");
+  if (renew !== null) return renewMain(renew);
+  if (pause !== null) return withdrawMain("pause", pause);
+  if (rollback !== null) return withdrawMain("rollback", rollback);
+  if (process.argv.includes("--check-rename")) return checkRenameMain();
+  return releaseMain();
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

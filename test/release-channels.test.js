@@ -4,8 +4,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { ensureElectronArchive } from '../scripts/bundle.js';
-import { assertRuntimePublished, isZipFile, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, sourceArchive, uploadArgs, zipDirectory } from '../scripts/release-ftp.js';
-import { zipFiles } from '../scripts/zip.js';
+import { assertRuntimePublished, isZipFile, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, SOURCE_ARCHIVE_TIME, sourceArchive, uploadArgs, zipDirectory } from '../scripts/release-ftp.js';
+import { dosDateTime, zipFiles } from '../scripts/zip.js';
 import { checkReleaseTree, extractZip } from '../src/update/updater.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -209,15 +209,21 @@ test('dependencies are built for the platforms asked for', () => {
 });
 
 // What the release script publishes as source/<sha256>.zip unpacks, with the
-// installs' own tool, to exactly the files the manifest lists.
-test('the source archive holds every release file, byte for byte, and the same files give the same archive', async t => {
+// installs' own tool, to exactly the files the manifest lists. Its entries
+// carry one constant time, not the commit's or the release's (#725), so the
+// same tree always gives the same archive: a stable promoted from a nightly
+// (another commit, the same tree) ships exactly the bytes that were tested.
+test('the source archive holds every release file, byte for byte, and the same tree gives the same archive', async t => {
   const files = releaseFiles();
-  const releasedAt = '2026-11-30T12:00:00-08:00';
-  const archive = sourceArchive(files, releasedAt);
+  const archive = sourceArchive(files);
   assert.equal(archive.file, `source/${archive.sha256}.zip`);
   assert.equal(archive.size, archive.bytes.length);
   assert.ok(archive.size < files.reduce((sum, file) => sum + file.content.length, 0), 'compressed');
-  assert.deepEqual(sourceArchive(files, releasedAt).bytes, archive.bytes, 'rebuilding the commit names the same archive');
+  assert.ok(sourceArchive(releaseFiles()).bytes.equals(archive.bytes), 'building the same tree again gives byte-identical bytes');
+  const { time, date } = dosDateTime(SOURCE_ARCHIVE_TIME);
+  assert.deepEqual([archive.bytes.readUInt16LE(10), archive.bytes.readUInt16LE(12)], [time, date], 'the first entry carries the constant time');
+  const script = readFileSync(new URL('../scripts/release-ftp.js', import.meta.url), 'utf8');
+  assert.equal(script.includes('sourceArchive(files, '), false, 'nothing passes a release time to the archive');
   const directory = mkdtempSync(join(tmpdir(), 'edith-source-archive-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   writeFileSync(join(directory, 'source.zip'), archive.bytes);
