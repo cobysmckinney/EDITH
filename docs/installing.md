@@ -88,6 +88,8 @@ Under Program Files only administrators can change Wingman's folder, so there no
 
 On Windows downloads use curl.exe from System32 (Windows' TLS and certificate store, so networks that inspect HTTPS with a company certificate work); without it, Electron's network stack. Wingman also trusts the Windows certificate store for its own HTTPS (model APIs). Chats, settings and memory live in `~/.edith` and are untouched by updates. A git checkout is updated with git, not here. `WINGMAN_UPDATE_URL` overrides the server (https:// or http://); HTTPS is never redirected to plain HTTP.
 
+Where updates come from: Wingman reads the channel's signed release information from https://agent.ascii.computer/releases/ and downloads the release's files and the dictation model from Wingman's GitHub Releases (`github.com`, which hands the download to `release-assets.githubusercontent.com`). Until a release is published there, it reads the older release tree at https://agent.ascii.computer/content/ instead. Every file is checked against the signed manifest's size and SHA-256, whichever host sent it. A network that filters the web needs to allow `agent.ascii.computer`, `github.com` and `release-assets.githubusercontent.com` (and `objects.githubusercontent.com`, which GitHub used before).
+
 Installed copies accept only releases signed with Wingman's release key, and refuse an expired manifest, so a server cannot hide newer releases by serving an old one. Releases are signed even though HTTPS already authenticates the server: the signature also covers anything that could change the files on the server, and a plain HTTP server has no transport security at all.
 
 ### Install layout
