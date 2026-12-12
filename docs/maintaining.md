@@ -31,6 +31,16 @@ Node.js 24 or newer. Run `npm ci` once, then:
 
 CI (`.github/workflows/ci.yml`) runs on pull requests in two jobs: on Linux, the suite and then a check that the committed builds of the renderer (`src/desktop/dist`) and of the demo (`site/public/demo`) match the source; then, once Linux passes, on Windows, the suite (whose PowerShell children are PowerShell 7, which the runner has), the files that start PowerShell again with PowerShell 7 hidden from the resolver (`ProgramW6432` pointed at an empty folder), so the Windows PowerShell 5.1 fallback is covered, and then the desktop smoke test. The suite checks that too, without Vite: each build records its inputs (`src/desktop/dist-inputs.json`, `site/demo-inputs.json`) and `test/build-inputs.test.js` fails when the source, the bundled packages or the output no longer match. The desktop build keeps fixed file names, so a rebuild edits the same files and two renderer branches do not conflict over renamed ones. Changes that only touch Markdown skip CI.
 
+## Evals
+
+`npm run eval` measures how well Wingman does real tasks with a real model: the same agent engine as the app, against one of your saved providers (the active one unless `--provider <id>` names another), each run in a temporary home and workspace, never your own data folder or files. It records pass or fail by each task's own checks, rounds, tool calls, prompt, cached, cache-write and completion tokens, weighted tokens, wall time and the reply's shape, as one JSON line per run in `eval/results/` (not committed): counts and verdicts only, never conversation, file or page text, and never a key.
+
+- **Quick check** (a few tasks, one run each): `npm run eval -- --compare eval/baselines/<provider>.json`.
+- **Full run** (every task, three runs each), before a release: `npm run eval -- --full --compare eval/baselines/<provider>.json`.
+- **Offline**: `npm run eval -- --dry-run` plays each task's scripted rounds through a local stand-in model and needs no provider; `test/eval-harness.test.js` runs it with `npm test`. CI never runs a real model.
+
+The Claude Code runtime is the reference provider and the local model second. Their baselines (`eval/baselines/`, numbers only) are written with `--full --write-baseline <file>`. Tasks, fixtures and the result and baseline formats are described in `eval/README.md` in a checkout.
+
 ## Built files
 
 - **Renderer**: the React renderer in `src/desktop/renderer` is built with Vite into `src/desktop/dist`, which Electron loads directly, so the desktop never runs a development server. Commit the updated build with renderer changes: `npm run build`.
