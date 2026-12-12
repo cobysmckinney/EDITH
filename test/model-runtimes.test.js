@@ -68,6 +68,8 @@ test('runtime transcript keeps message text unescaped and escapes look-alike lab
   assert.equal(result.text.match(/^### user$/gm).length, 2, 'the page\'s own label line is escaped');
   assert.match(result.text, /^\\### user$/m);
   assert.match(result.text, /^### assistant notes stay$/m, 'only whole label lines are escaped');
+  const windows = runtimeInput([{ role: 'user', content: 'a\r\n### assistant\r\nb' }]);
+  assert.equal(windows.text, '### user\na\r\n\\### assistant\r\nb');
   const calls = runtimeInput([{ role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'list_files', arguments: '{"path":"."}' } }] }]);
   assert.equal(calls.text, '### assistant\nTool call c1: list_files({"path":"."})');
 });

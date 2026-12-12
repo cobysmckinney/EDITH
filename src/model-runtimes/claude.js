@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { MAX_RESPONSE_CHARS, REASONING_EFFORTS, CLAUDE_REASONING_EFFORTS } from '../constants.js';
 import { runtimeEnvironment, orAborted } from './common.js';
 import { warmExecutable } from './executable.js';
+import { recordDiagnostic } from '../diagnostics.js';
 
 const SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';
 
@@ -101,6 +102,7 @@ export async function claudeReply(input, options, dependencies = {}) {
     // The SDK may also end the stream with the API's error as its message.
     if (!marked || !(error?.breakpointRefused || /cache_control/.test(String(error?.message ?? '')))) throw error;
     state.refused = true;
+    recordDiagnostic('runtime_cache_breakpoint', { provider: 'claude', phase: 'refused' });
     return claudeAttempt(input, options, dependencies, false);
   }
 }

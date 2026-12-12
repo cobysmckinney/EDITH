@@ -38,7 +38,7 @@ function partsText(parts, images) {
 // (#790). A line inside a message that reads like a label is escaped, so a
 // page or a file cannot start a message of its own.
 const LABELS = { user: 'user', assistant: 'assistant', tool: 'tool result' };
-const LABEL_LINE = /^(?=### (?:user|assistant|tool result)[ \t]*$)/gim;
+const LABEL_LINE = /^(?=### (?:user|assistant|tool result)[ \t\r]*$)/gim;
 const label = role => `### ${LABELS[role] ?? 'user'}\n`;
 
 // A message's own text: what it says, its recorded tool calls (arguments as
