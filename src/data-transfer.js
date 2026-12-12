@@ -313,13 +313,17 @@ function undoImport(target, backup, copied, movedAside) {
 // was replaced. Returns { imported, backup, redo }.
 export function importData(folder, { home = homedir(), replace = false, now = new Date() } = {}) {
   const preview = previewImport(folder, { home });
-  // Store files are checked before anything here is moved or written.
+  // Store files are checked before anything here is moved or written. Like
+  // every copy, an import never follows a link out of the export.
   const values = new Map(), unusable = [];
   for (const category of preview.categories) {
     const known = CATEGORIES.find((entry) => entry.id === category.id);
     if (!known.portable) continue;
-    try { values.set(category.id, known.portable(readFileSync(join(preview.folder, preview.contentFolder, category.path), "utf8"), now.getTime())); }
-    catch { unusable.push(category); }
+    const from = join(preview.folder, preview.contentFolder, category.path);
+    try {
+      if (!lstatSync(from).isFile()) throw new Error("Not a file.");
+      values.set(category.id, known.portable(readFileSync(from, "utf8"), now.getTime()));
+    } catch { unusable.push(category); }
   }
   const categories = preview.categories.filter((category) => !unusable.includes(category));
   if (!categories.length) throw new Error(`${preview.folder} holds nothing to import.`);

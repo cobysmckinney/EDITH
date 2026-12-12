@@ -390,3 +390,17 @@ test("--replace moves this computer's preferences aside and restores the export'
   assert.deepEqual(JSON.parse(readFileSync(join(backup, "desktop-preferences.json"), "utf8")), { autoDoneDays: 14, showUsage: true });
   assert.equal(JSON.parse(readFileSync(join(home, ".edith", "desktop-preferences.json"), "utf8")).autoDoneDays, 3);
 });
+
+test("an import never follows a link in place of the history file", (t) => {
+  const { folder } = exportData(join(base, "export-history-link"), { home: machineA(), version: "27.1.0" });
+  const elsewhere = join(base, "elsewhere-visits.json");
+  writeFileSync(elsewhere, JSON.stringify({ version: 1, visits: [{ url: "https://linked.example/", title: "Linked", at: RECENT }] }));
+  const historyFile = join(folder, DATA_FOLDER, "browser-visits.json");
+  rmSync(historyFile);
+  try { fs.symlinkSync(elsewhere, historyFile, "file"); } catch { t.skip("this account cannot make links"); return; }
+  const home = fresh("history-link");
+  const { imported, redo } = importData(folder, { home });
+  assert.ok(!imported.some((category) => category.id === "browser-history"));
+  assert.ok(redo.includes("Browser history: not imported (the file in the export could not be read)."));
+  assert.equal(existsSync(join(home, ".edith", "browser-visits.json")), false);
+});
