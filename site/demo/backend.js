@@ -101,7 +101,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   let activeChatId = null;
   let serial = 0;
   let model = data.providers?.model ?? recording.model;
-  const preferences = { autoDoneDays: 7, showUsage: true };
+  const preferences = { autoDoneDays: 7, showUsage: true, modelDone: true };
 
   const deliver = event => { for (const listener of [...listeners]) { try { listener(event); } catch { /* a view's error stays there */ } } };
   const summary = chat => ({
@@ -333,6 +333,8 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       create: guarded((options = {}) => summary(createChat(options))),
       close: guarded(close),
       rename: guarded((chatId, title) => { const chat = find(chatId); chat.customTitle = String(title).slice(0, 80); chat.title = chat.customTitle; emitStatus(); return summary(chat); }),
+      // Whether the chat view is showing (Done by Wingman): nothing to do here.
+      inView: guarded(() => true),
       // Done: the chat leaves Chats and a new chat is shown, as in the app.
       settle: guarded((chatId, settled = true) => {
         const chat = find(chatId);

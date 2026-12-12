@@ -45,7 +45,8 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     catch (error) { report(error); }
   }, []);
   const rename = useCallback((chatId, title) => { api.chats.rename(chatId, title).catch(report); }, []);
-  // "<title>" is Done and in History, with Undo (board M2): { chatId, title } or null.
+  // "<title>" is Done and in History, with Undo (board M2): { chatId, title,
+  // byWingman } or null. byWingman: Wingman marked it Done (#748).
   const [doneNotice, setDoneNotice] = useState(null);
   useEffect(() => {
     if (!doneNotice) return undefined;
@@ -71,6 +72,8 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
   const doneNoticeRef = useRef(null);
   doneNoticeRef.current = doneNotice;
   const dismissDone = useCallback(() => setDoneNotice(null), []);
+  // Wingman marked a chat Done after the user had seen it and left it.
+  const showDoneByWingman = useCallback(({ chatId, title }) => setDoneNotice({ chatId, title, byWingman: true }), []);
   // Pin from the sidebar's menu: first in Chats and never removed from History.
   const pin = useCallback((chatId, kept) => { api.chats.keep(chatId, kept).then(refreshSessions).catch(error => report(error, chatId)); }, []);
   // Delete in the chat's menu, once its dialog has been confirmed.
@@ -235,7 +238,7 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
   }), []);
 
   return {
-    chatActions, newChat, rename, settle, pin, closeChat, restoreUnsent, doneNotice, undoDone, dismissDone,
+    chatActions, newChat, rename, settle, pin, closeChat, restoreUnsent, doneNotice, undoDone, dismissDone, showDoneByWingman,
     savedDraft: chatId => drafts.current.get(chatId), savedScroll: chatId => scrolls.current.get(chatId),
     refreshSessions, resume, openSession, resumeFromHistory, deleteSession, renameSession, keepSession, searchSessions,
     workspacePrompt, cancelWorkspacePrompt, switchModel, setReasoningVisible,

@@ -59,6 +59,7 @@ export function createStore() {
     sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
     globalActivity: [], drawerOpen: false, activitySerial: 0,
     showChatRequest: 0,   // counts 'show-chat' events: the window shows the chat page
+    doneByWingman: null,  // { chatId, title, serial }: Wingman marked that chat Done (offer Undo)
   };
 }
 
@@ -426,6 +427,9 @@ export function receiveEvent(store, event, now = Date.now()) {
     case 'activity': return addGlobalActivity(store, event, now);
     // A notification about this chat was clicked.
     case 'show-chat': return store.chats[event.id] ? { ...store, selectedChatId: event.id, showChatRequest: store.showChatRequest + 1 } : store;
+    // Wingman marked a chat Done once it had been seen and left (#748).
+    case 'done-by-wingman': return typeof event.id === 'string'
+      ? { ...store, doneByWingman: { chatId: event.id, title: String(event.title ?? ''), serial: (store.doneByWingman?.serial ?? 0) + 1 } } : store;
     default: return store;
   }
 }
