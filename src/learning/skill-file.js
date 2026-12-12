@@ -16,6 +16,8 @@
 //   failures: 0
 //   last_used:
 //   source: C:\SOPs\onboarding.docx     (only on skills learned with /learn)
+//   title: Onboarding checklist           (optional, for people: the Skills page)
+//   summary: One plain line for people.   (optional, for people: the Skills page)
 //   ---
 //   # Title
 //   ...
@@ -35,10 +37,14 @@ export const SKILL_FIELD_LIMITS = Object.freeze({ name: 64, description: 240, wh
 export const REQUIRED_SKILL_FIELDS = Object.freeze(["name", "description", "steps"]);
 // The whole Markdown body.
 export const MAX_SKILL_CHARS = 12_000;
-const FIELDS = ["origin", "description", "learned_from", "created", "updated", "version", "previous", "uses", "successes", "failures", "last_used", "source"];
+const FIELDS = ["origin", "description", "learned_from", "created", "updated", "version", "previous", "uses", "successes", "failures", "last_used", "source", "title", "summary"];
 // Written only when set, so skills learned from Wingman's own work keep their format.
-const OPTIONAL_FIELDS = ["source"];
+// title and summary are the user's (#753): Wingman never writes them, but
+// keeps them when it rewrites the file. 6.4 reads such a file and ignores them.
+const OPTIONAL_FIELDS = ["source", "title", "summary"];
 export const MAX_SOURCE_CHARS = 240;
+// A skill's title and summary for people (the Skills page), in characters.
+export const SKILL_DISPLAY_LIMITS = Object.freeze({ title: 80, summary: 240 });
 const COUNTERS = ["version", "uses", "successes", "failures"];
 const BLOCK = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
 
@@ -66,10 +72,27 @@ export function parseLearnedSkill(text) {
   meta.previous = Number.isSafeInteger(previous) && previous >= 0 ? previous : null;
   // The document, page or description a /learn skill was written from.
   if (fields.source) meta.source = oneLine(fields.source, MAX_SOURCE_CHARS);
+  for (const key of ["title", "summary"]) if (fields[key]) meta[key] = oneLine(fields[key], SKILL_DISPLAY_LIMITS[key]);
   return { meta, body: source.slice(match[0].length) };
 }
 
-const ONE_LINE_LIMITS = { description: SKILL_FIELD_LIMITS.description, source: MAX_SOURCE_CHARS };
+// The optional title and summary a skill file gives for people (#753), from
+// the front matter block at its start: a learned skill's, or a block of a
+// hand-written skill's own with title: and summary: lines. { title,
+// summary }, '' for what it does not give. Only the Skills page shows them;
+// what the model reads is unchanged.
+export function skillDisplayFields(text) {
+  const match = BLOCK.exec(String(text ?? ""));
+  const shown = { title: "", summary: "" };
+  if (!match) return shown;
+  for (const line of match[1].split(/\r?\n/)) {
+    const field = /^(title|summary):\s?(.*)$/.exec(line);
+    if (field) shown[field[1]] = oneLine(field[2], SKILL_DISPLAY_LIMITS[field[1]]);
+  }
+  return shown;
+}
+
+const ONE_LINE_LIMITS = { description: SKILL_FIELD_LIMITS.description, source: MAX_SOURCE_CHARS, ...SKILL_DISPLAY_LIMITS };
 
 export function formatLearnedSkill(meta, body) {
   const lines = FIELDS.filter((key) => !OPTIONAL_FIELDS.includes(key) || meta[key])

@@ -3,6 +3,7 @@ import { Icon } from './Icons.jsx';
 import { whenLabel } from './ui.jsx';
 import { BRAND } from './brand.js';
 import { outcomeTagClass } from './outcome-tags.js';
+import { skillsBriefText } from './learning-view.js';
 
 // What ran since the user last left Wingman: each opens that bot's chat or
 // that task's run.
@@ -58,7 +59,7 @@ export function Welcome({ overview, onStart, onNavigate, onAttach, onOpenRun }) 
         title={overview.memories ? `Remembers ${overview.memories} ${overview.memories === 1 ? 'thing' : 'things'} about you` : 'Nothing remembered yet'}
         detail={overview.memories ? 'Review memory' : `Tell ${BRAND} what to keep`} />
       <BriefRow icon="layers" onClick={() => onNavigate('skills')}
-        title={`${overview.skills} ${overview.skills === 1 ? 'workflow' : 'workflows'} ready`} detail="Browse skills" />
+        title={skillsBriefText(overview.personalSkills).title} detail={skillsBriefText(overview.personalSkills).detail} />
     </div>}
     <div className="starters">
       {STARTERS.map(item => <button key={item.label} type="button" className="starter" onClick={() => onStart(item.text)}>{item.label}</button>)}

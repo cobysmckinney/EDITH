@@ -1319,7 +1319,9 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .skill-diff .diff-removed { color: var(--danger); background: var(--danger-tint); }
 .skill-editor textarea { width: 100%; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; }
 .skill-editor .page-note { margin-top: 6px; }
-.learning-mode { margin-bottom: 12px; }
+.learning-mode { margin: 0 0 14px; }
+/* A skill's id beside its title (#753): what /skills run and the model use. */
+.skill-id { overflow: hidden; color: var(--faint); font-size: 12px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 .archived-skills { margin: 8px 0 16px; color: var(--muted); font-size: 13px; }
 .archived-skills summary { cursor: pointer; margin-bottom: 8px; }
 

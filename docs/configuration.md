@@ -303,7 +303,7 @@ What closing the window does while chats have tasks running: ask (the question h
 
 How Wingman learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its chat. See [Skills and subagents](skills-and-subagents.md).
 
-*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, General; the Skills page*
+*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, General*
 
 ### LEARNING_DAILY_LIMIT
 
