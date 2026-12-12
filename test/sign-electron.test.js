@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { officialArchiveUrl, officialSource, portableExecutables, signedFolder, signedRuntimeManifest } from '../scripts/sign-electron.js';
+import { NEW_APPROVAL_FLAG, checkSigningAllowed, officialArchiveUrl, officialSource, portableExecutables, signedFolder, signedRuntimeManifest } from '../scripts/sign-electron.js';
 import { defaultManifestPath, readRuntimeManifest } from '../src/desktop/launch.js';
 
 const OFFICIAL = { version: '44.4.5', platform: 'win32', arch: 'x64', archive: 'electron-v44.4.5-win32-x64.zip',
@@ -50,4 +50,13 @@ test('programs and libraries are found in every folder', (t) => {
     writeFileSync(join(directory, name), 'x');
   }
   assert.deepEqual(portableExecutables(directory), ['electron.exe', 'ffmpeg.DLL', 'resources/native/addon.node']);
+});
+
+// #827: the approved runtime is not signed again without a new approval.
+test('a manifest that names a signed build is signed again only with --new-approval', () => {
+  const signed = signedRuntimeManifest(OFFICIAL, { size: 123, sha256: SIGNED_SHA, signedFiles: ['electron.exe'], baseUrl: 'https://agent.ascii.computer/content/' });
+  assert.throws(() => checkSigningAllowed(signed, ['node', 'sign-electron.js']), /already names the approved signed runtime.*--new-approval/s);
+  assert.throws(() => checkSigningAllowed(readRuntimeManifest(defaultManifestPath), ['node', 'sign-electron.js', '--upload', 'ftp://x/']), /whitelisting/);
+  assert.doesNotThrow(() => checkSigningAllowed(signed, ['node', 'sign-electron.js', NEW_APPROVAL_FLAG]));
+  assert.doesNotThrow(() => checkSigningAllowed(OFFICIAL, ['node', 'sign-electron.js']));
 });

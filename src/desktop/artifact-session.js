@@ -7,6 +7,7 @@
 // and no bridge to Wingman.
 import { session } from "electron";
 import { randomBytes } from "node:crypto";
+import { hardenedPagePreferences } from "./page-hardening.js";
 
 const ARTIFACT_SCHEME = "edith-artifact";
 // Chromium's own PDF viewer, which shows a PDF artifact.
@@ -28,10 +29,11 @@ export const HTML_ARTIFACT_CSP = "default-src 'none'; script-src 'unsafe-inline'
 const isArtifactUrl = (url) => typeof url === "string" && url.startsWith(`${ARTIFACT_SCHEME}://`);
 const isWebLink = (url) => typeof url === "string" && /^https?:\/\//i.test(url) && url.length <= 2048;
 
-// Web preferences of every page in the session.
+// Web preferences of every page in the session. Web features Wingman does
+// not use are off whatever extra says (src/desktop/page-hardening.js).
 export function artifactWebPreferences(artifactSession, extra = {}) {
   return { session: artifactSession, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, disableDialogs: true,
-    navigateOnDragDrop: false, ...extra };
+    navigateOnDragDrop: false, ...extra, ...hardenedPagePreferences() };
 }
 
 // Keeps a page where it is: no popups, no leaving for another address.
