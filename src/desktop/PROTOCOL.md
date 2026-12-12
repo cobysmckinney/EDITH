@@ -454,7 +454,8 @@ changes.
 UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'installing' | 'error', available, needsAdmin, blocker, progress, error, checkedAt,
                channel, channels, current: { version, commit, releasedAt, checkout },
                latest: { version, commit, releasedAt, channel, notes } | null,
-               ready: { version, commit, releasedAt } | null, server, last }
+               ready: { version, commit, releasedAt } | null,
+               fallback: { from: { version, commit }, notice } | null, server, last }
 ```
 
 | Method | Notes |
@@ -464,6 +465,8 @@ UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'installing' | 'erro
 | `setChannel(channel)` | `'stable'` or `'beta'`; anything else is rejected in the preload. Rejects while a check or download runs, or with `blocker`. A channel whose release is already on disk is `ready` at once. |
 | `install()` | Only while `available` and `needsAdmin` are set; rejects otherwise. Runs the install folder's `src/main.js update` as an administrator (Windows asks first; `phase: 'installing'`) and resolves when it ends: then `ready`, or `error` (also when nobody approved). |
 | `restart()` | Rejects unless `ready` is set. Otherwise closes this window as a user would (see Closing the window) and starts the new release. |
+| `retry()` | Rejects unless `fallback` is set. Otherwise forgets that the active release did not start, closes this window as `restart()` does and starts that release again. |
+| `dismissFallback()` | Closes the fallback notice (`fallback.notice` becomes false); Settings, Updates still offers `retry()`. |
 
 `blocker` is a sentence when this copy cannot update itself (a git checkout,
 for example): show it instead of the controls. `needsAdmin` is
@@ -473,6 +476,11 @@ downloads by itself, so offer `install()`; `setChannel` there also runs as an
 administrator. `ready` is the release the
 launcher will start next when it differs from the one running. `error` is a
 sentence for the user; `last` is the result of the previous update attempt.
+`fallback` is set while this release runs because the active one (`from`)
+did not start (src/update/boot-guard.js); `ready` is then never that
+release. `notice` is true in the first window that learns of it: show
+"Wingman <from> did not start, so you are on <current>" once, with Try again
+(`retry()`).
 
 ### Feature tour (`window.edith.tour`)
 

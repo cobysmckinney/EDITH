@@ -10,10 +10,11 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  attachLaunch, beginLaunch, EVERY_RELEASE_UPDATE_OPTIONS, fallbackTarget, launchRecordPath, launchRelease,
+  attachLaunch, beginLaunch, clearFallback, EVERY_RELEASE_UPDATE_OPTIONS, fallbackInEffect, fallbackTarget, launchRecordPath, launchRelease,
   launchRole, markLaunchHealthy, readFallback, readLaunchRecord, startsNeverHealthy, updateArgumentsEveryReleaseKnows, UNHEALTHY_STARTS,
 } from "../src/update/boot-guard.js";
 import { readActive, versionPath, writeActive } from "../src/update/versions.js";
+import { createUpdateController } from "../src/desktop/updates.js";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const HANDED_OVER = Symbol.for("wingman.bootGuard.handedOver");
@@ -222,6 +223,35 @@ test("an update that fails runs the previous release's update once, with the opt
   const uninstall = await launchBad(root, dataDir, ["node", "main.js", "uninstall", "--yes"], async () => "uninstalled");
   assert.deepEqual([uninstall.started, uninstall.result, uninstall.ran], [true, "uninstalled", []], "nor an uninstall");
   process.exitCode = undefined;
+});
+
+test("the desktop running in place of the active release says so once and offers to try it again", async (t) => {
+  const root = install(t), dataDir = folder(t);
+  await launchBad(root, dataDir, ["node", "main.js"], async () => { throw new Error("broken"); });
+  const restarts = [];
+  const controller = (options = {}) => createUpdateController({ packageRoot: versionPath(root, PREV), root, bootRecords: dataDir, env: { EDITH_NODE: "node" },
+    restart: () => restarts.push(true), check: async () => ({ latest: null, available: false }), ...options });
+  const first = controller();
+  assert.deepEqual(first.view().fallback, { from: { version: "27.2.0", commit: BAD }, notice: true });
+  assert.equal(first.view().ready, null, "restarting into the release that did not start is not offered");
+  assert.equal(readFallback({ dataDir }).noticeShown, true);
+  assert.equal(first.dismissFallbackNotice().fallback.notice, false);
+  // The next window still knows, but shows no notice.
+  assert.deepEqual(controller().view().fallback, { from: { version: "27.2.0", commit: BAD }, notice: false });
+  // Try again forgets the decision and the failed starts, and restarts.
+  beginLaunch("desktop", { install: root, commit: BAD, dataDir, pid: DEAD, parentPid: 1, isAlive: () => false });
+  const view = controller().retryRelease();
+  assert.deepEqual([restarts.length, view.fallback, readFallback({ dataDir }), readLaunchRecord("desktop", { dataDir })], [1, null, null, null]);
+  assert.throws(() => controller().retryRelease(), /No release is waiting/);
+  const again = await launchBad(root, dataDir, ["node", "main.js"], async () => "started");
+  assert.deepEqual([again.started, again.result, again.ran], [true, "started", []], "the new release starts again");
+
+  // Once a newer release is the active one, the old decision no longer applies.
+  await launchBad(root, dataDir, ["node", "main.js"], async () => { throw new Error("broken"); });
+  assert.ok(fallbackInEffect(versionPath(root, PREV), { dataDir }));
+  writeActive(root, { ...readActive(root), stable: NEWER });
+  assert.equal(fallbackInEffect(versionPath(root, PREV), { dataDir }), null);
+  assert.ok(clearFallback({ dataDir }));
 });
 
 // Wingman 6.4's launcher (src/main.js at 6.4.0), which installed copies keep.

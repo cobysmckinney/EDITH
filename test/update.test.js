@@ -761,3 +761,24 @@ test("a manifest whose signature does not match is read once more before it is r
   await assert.rejects(waiting, /cancelled/);
 });
 
+// #733: the boot guard never rewrites active.json, so after a fallback the
+// release that did not start is still the channel's release, and no updater
+// (this one or 6.4's) stages it again; a newer release is.
+test("a release the boot guard fell back from is not staged again until a newer one is published", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "edith-update-fellback-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  installedCopy(root);
+  const bad = channelRelease({ "src/main.js": "// 27.2" }, { commit: "bbbbbbbbbbbb", releasedAt: "2026-12-10T00:00:00Z" });
+  const staged = versionPath(root, "bbbbbbbbbbbb");
+  mkdirSync(join(staged, "src"), { recursive: true });
+  writeFileSync(join(staged, "src", "main.js"), "// 27.2");
+  writeFileSync(join(staged, "release.json"), JSON.stringify({ version: "5.2.0", commit: "bbbbbbbbbbbb", releasedAt: "2026-12-10T00:00:00Z" }));
+  writeFileSync(join(staged, ".complete"), "");
+  writeActive(root, { channel: "stable", stable: "bbbbbbbbbbbb", beta: null });
+  const server = await releaseServer(t, published(bad));
+  const options = { baseUrl: server.baseUrl, publicKeys: [keys.publicKey] };
+  assert.equal((await checkChannel(root, "stable", options)).available, false, "the same release again is not an update");
+  Object.assign(server.files, published(channelRelease({ "src/main.js": "// 27.3" }, { commit: "cccccccccccc", releasedAt: "2026-12-20T00:00:00Z" })));
+  const newer = await checkChannel(root, "stable", options);
+  assert.deepEqual([newer.available, newer.latest.commit], [true, "cccccccccccc"]);
+});
