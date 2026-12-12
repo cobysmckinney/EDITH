@@ -44,6 +44,7 @@ import { shortcutFor } from "./shortcuts.js";
 import { fillApprovalText, typedText } from "../browser/fill-form.js";
 import { pageMenuTemplate } from "../browser/page-menu.js";
 import { createBookmarkStore, bookmarkMatches, MAX_LISTED_BOOKMARKS } from "../browser/bookmarks.js";
+import { activityOf, targetName } from "../browser/activity.js";
 import { writeOutputFile } from "../output-files.js";
 import { notExecuted, outcomeUnknown } from "../tool-results.js";
 
@@ -224,11 +225,17 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (tab.unloaded) {
       return { id: tab.id, title: tab.unloaded.title, url: tab.unloaded.url, loading: true, canGoBack: false, canGoForward: false, agent: false, crashed: false,
         bookmark: bookmarks.find(tab.unloaded.url)?.id ?? null, dialog: null, failed: null, certificate: null, handoff: null,
-        byAgent: tab.owner === "agent", unloaded: true, link: null, zoom: 100, loadStage: null };
+        byAgent: tab.owner === "agent", unloaded: true, link: null, zoom: 100, loadStage: null, activity: null, ...tabRecord(tab) };
     }
     const contents = tab.view.webContents;
     const history = contents.navigationHistory;
+    const agent = Date.now() - tab.agentAt < AGENT_ACTIVE_MS;
     return {
+      ...tabRecord(tab),
+      // What Wingman is doing here, for the line under the page: the
+      // operation and its control's name (activityOf), shown while Wingman is
+      // shown working here.
+      activity: agent && tab.activity ? { ...tab.activity } : null,
       // A tab opened for an address is loading from the start, not a blank
       // page waiting for one (the panel puts the keyboard in a blank tab's address bar).
       id: tab.id, title: String(contents.getTitle() || "").slice(0, 200), url: contents.getURL(), loading: tab.opening || contents.isLoadingMainFrame(),
@@ -246,7 +253,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       // How far a load has come: "start", "response", "dom", or null when none runs.
       loadStage: tab.loadStage ?? null,
       // Wingman acted in this tab moments ago.
-      agent: Date.now() - tab.agentAt < AGENT_ACTIVE_MS,
+      agent,
       crashed: tab.crashed === true,
       // The id of this page's bookmark, or null when it is not saved.
       bookmark: bookmarks.find(contents.getURL())?.id ?? null,
@@ -258,8 +265,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       certificate: certificateView(tab),
       // Wingman handed this tab to the user: { reason, waiting } (waiting: it
       // holds its work until they hand it back), or null.
-      handoff: tab.handoff ? { reason: tab.handoff.reason, waiting: tab.handoff.waiting } : null,
+      handoff: tab.handoff ? { reason: tab.handoff.reason, waiting: tab.handoff.waiting, ...(tab.handoff.since ? { since: tab.handoff.since } : {}) } : null,
     };
+  }
+
+  // A tab's own record, for its tooltip: when it was opened, and the last
+  // operation Wingman ran there and when ({ operation, at }), or null.
+  function tabRecord(tab) {
+    return { openedAt: tab.openedAt, lastAction: tab.lastAction ? { ...tab.lastAction } : null };
   }
 
   // --- Client certificates (src/browser/client-certificates.js) -------------
@@ -342,6 +355,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return {
       tabs: tabsIn(scope).map(tabView),
       activeTabId: activeIn(scope),
+      // The tabs Wingman may open in a chat: its tabs on the strip count toward it.
+      maxAgentTabs: maxChatTabs,
       // The chat's own downloads, as its tabs, newest first.
       downloads: downloads.filter((entry) => entry.scope === scope).map(({ id, name, state, received, total, host, byAgent }) => ({ id, name, state, received, total, host, byAgent })),
     };
@@ -439,7 +454,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       loads: 0, certificateRequests: [],
       // When the user or Wingman last used it, for unloading (#810); and
       // { url, title } while it is unloaded.
-      usedAt: Date.now(), unloaded: null };
+      usedAt: Date.now(), unloaded: null,
+      // For the panel: when it opened, what Wingman is doing there (activityOf)
+      // and the last operation it ran there ({ operation, at }).
+      openedAt: Date.now(), activity: null, lastAction: null };
     connect(tab, viewInstance, { fromPage });
     tabs.set(tab.id, tab);
     // A run's tab never becomes the panel's: nobody asked to watch it.
@@ -1096,7 +1114,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
         return true;
       }
       function answer(value) { if (end(value)) resolve(value); }
-      tab.handoff = { reason: reason ?? HANDOFF_DEFAULT_REASON, waiting: true, answer };
+      // since: when it began waiting, for the line under the page.
+      tab.handoff = { reason: reason ?? HANDOFF_DEFAULT_REASON, waiting: true, answer, since: Date.now() };
       signal?.addEventListener("abort", onAbort, { once: true });
       publish();
       try { onHandoff(); } catch { /* attention only */ }
@@ -1113,6 +1132,25 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (outcome === "timed_out") return { ...result, timed_out: true, note: `The user did not hand the tab back within ${Math.round(handoffLimitMs / 60_000)} minutes. Ask in the chat before trying again.` };
     if (outcome === "declined") return { ...result, note: "The user says they cannot do this. Ask them in the chat how to continue." };
     return result;
+  }
+
+  // Wingman starts an operation in a tab: the line under the page says what,
+  // and names the control it acts on once the page has said which (the same
+  // description an approval shows). Never the text typed or a field's value.
+  function startActivity(tab, operation, args) {
+    const activity = activityOf(operation, args);
+    if (!activity) return;
+    tab.activity = activity;
+    if (typeof args.ref !== "string") return;
+    tab.ready.then(() => (tab.unloaded || tab.view.webContents.isDestroyed() ? null : tab.driver.describeRef(args.ref))).then((described) => {
+      const name = targetName(described);
+      if (name && tab.activity === activity && !disposed) { activity.target = name; publishSoon(); }
+    }, () => { /* the page moved on: the line names no control */ });
+  }
+
+  // The operation ended: the tab's record keeps it, for its tooltip.
+  function endActivity(tab, operation) {
+    if (activityOf(operation)) tab.lastAction = { operation, at: Date.now() };
   }
 
   function markAgent(tab) {
@@ -1232,6 +1270,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (agentOpened(scope) >= maxChatTabs) return notExecuted(`${atTabLimit(scope)} Close one Wingman opened (close_tab) or navigate one of these, then try again. Nothing was opened.`, { tabs: agentTabs(scope).map(describeTab) });
       // A run's tab opens out of the way: nobody asked to watch it.
       const tab = createTab({ owner: "agent", scope, run, activate: !run, opening: true });
+      startActivity(tab, operation, args);
       markAgent(tab);
       // The user sees what Wingman opened (unless they closed the panel),
       // when it is the chat they are looking at.
@@ -1243,6 +1282,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
         if (tabs.has(tab.id) && !tab.view.webContents.isDestroyed()) closeTab(tab.id);
         throw error;
       }
+      endActivity(tab, operation);
       return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}), ...downloadsSince(knownDownloads, tab, known), ...certificateWait(tab, unattended) };
     }
     const tab = agentTab(args.tab, scope, { wake: operation !== "close_tab" });
@@ -1264,13 +1304,16 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (tab.crashed) {
       if (operation !== "reload" && operation !== "navigate") return notExecuted("This tab's page crashed. Reload it (operation reload) or navigate somewhere, then continue.");
     }
+    startActivity(tab, operation, args);
     markAgent(tab);
     const known = new Set(tabs.keys());
     const { tab: _tab, ...rest } = args;
     const waitsForDownload = operation === "wait_for" && rest.download === true;
     const work = waitsForDownload ? () => waitForDownload(tab, rest, signal)
       : tabOperations[operation] ? () => tabOperations[operation](tab, rest, signal) : () => tab.driver.run(operation, rest, signal);
-    const result = await inTab(tab, signal, work, { acts: browserOperationEffect(operation) === "mutating" });
+    let result;
+    try { result = await inTab(tab, signal, work, { acts: browserOperationEffect(operation) === "mutating" }); }
+    finally { endActivity(tab, operation); }
     markAgent(tab);
     const opened = agentTabs(scope).filter((other) => !known.has(other.id)).map(describeTab);
     return {
