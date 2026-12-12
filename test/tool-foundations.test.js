@@ -433,7 +433,6 @@ test("cloud-access refusals are recognized without flagging ordinary replies", (
     "I do not have direct access to your computer.",
     "I'm Gemini Enterprise and can't control your computer",
     "I cannot control your computer.",
-    "I can’t directly interact with your desktop.",
     "As an AI, I'm running in the cloud and can't see your files.",
     "I can't access your local filesystem.",
   ]) assert.ok(looksLikeDetachedToolRefusal(text), text);
@@ -443,6 +442,8 @@ test("cloud-access refusals are recognized without flagging ordinary replies", (
     "The service account has access to the shared drive.",
     "The remote app cannot control your computer.",
     "I cannot help you steal credentials from your computer.",
+    // Wingman does not control desktop apps, so this may be true.
+    "I can’t directly interact with your desktop.",
   ]) assert.ok(!looksLikeDetachedToolRefusal(text), text);
 });
 

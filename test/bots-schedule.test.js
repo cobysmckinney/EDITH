@@ -102,7 +102,7 @@ async function tickOnce(runJob, options = {}) {
 const finishedRun = async () => ({ outcome: "Finished", sessionId: "s1", runRecord: "recorded by the run" });
 
 test("Run now on a paused scheduled task runs it once and leaves it paused", async () => {
-  const task = schedule.addJob({ name: "Morning mail", schedule: "0 9 * * *", prompt: "Summarize my mail.", allowComputer: true });
+  const task = schedule.addJob({ name: "Morning mail", schedule: "0 9 * * *", prompt: "Summarize my mail." });
   schedule.setJobEnabled(task.id, false);
   data.jobActionFromDesktop(task.id, "run");
   const queued = schedule.findJob(task.id);
@@ -160,7 +160,7 @@ async function spentOneOff(name) {
 test("a one-off task that already ran is back on once it is given a new time, from the Schedule page and from chat", async () => {
   const later = atSpec(Date.now() + 7 * 86_400_000);
   const task = await spentOneOff("Reminder");
-  data.jobActionFromDesktop(task.id, "edit", { name: "Reminder", schedule: later, prompt: "Remind me.", allowComputer: false });
+  data.jobActionFromDesktop(task.id, "edit", { name: "Reminder", schedule: later, prompt: "Remind me." });
   let moved = schedule.findJob(task.id);
   assert.deepEqual([moved.enabled, moved.next_run_at], [true, slotOf(later)], "it waits for the new time");
   // Resume, clicked as well, leaves it there; so does pausing and resuming.

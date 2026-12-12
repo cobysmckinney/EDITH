@@ -203,7 +203,7 @@ function RuleForm({ tools, onAdded, onCancel }) {
       </select>
       <input className="wide" value={rule.path} onChange={event => change('path', event.target.value)} placeholder="Path, e.g. ~/Work/** (optional)" aria-label="Path pattern" />
       <input className="wide" value={rule.command} onChange={event => change('command', event.target.value)} placeholder="Command pattern, e.g. ^git status$ (optional)" aria-label="Command pattern" />
-      <input className="wide" value={rule.operation} onChange={event => change('operation', event.target.value)} placeholder="Computer or browser operation, e.g. click (optional)" aria-label="Computer or browser operation" />
+      <input className="wide" value={rule.operation} onChange={event => change('operation', event.target.value)} placeholder="Browser operation, e.g. click (optional)" aria-label="Browser operation" />
     </div>
     {unknown && <p id="permission-tool-warning" className="form-warning" role="status">
       No tool is named {name} right now. The rule can be saved, but it matches nothing until a tool with that name exists.</p>}

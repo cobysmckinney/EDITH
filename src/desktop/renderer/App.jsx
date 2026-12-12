@@ -582,7 +582,6 @@ export function App() {
     stop: chatId => { api.chats.cancel(chatId).catch(error => report(error, chatId)); },
     closeAdmin: chatId => { api.chats.closeAdmin(chatId).catch(error => report(error, chatId)); },
     setMode: (chatId, mode) => { api.chats.setMode(chatId, mode).catch(error => report(error, chatId)); },
-    setForeground: allowed => { api.chats.setForeground(allowed).catch(report); },
     // The folder the chat works in; the main process shows the folder dialog.
     pickDirectory: chatId => { api.chats.pickDirectory(chatId).catch(error => report(error, chatId)); },
     openDirectory: chatId => { api.chats.openDirectory(chatId).catch(error => report(error, chatId)); },

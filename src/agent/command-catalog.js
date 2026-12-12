@@ -60,7 +60,7 @@ export const COMMANDS = [
     "Fetch models from the configured endpoint and pick one by number." },
   { name: "/skills", description: "Browse your workflows", helpUsage: "/skills [list|show <name>|run <name> <task>|undo <name>|curate|path]", help:
     "Browse built-in and personal workflows, read one, or start a task with it.\n" +
-    "Includes computer use, ticket triage, research, inbox triage, data entry,\n" +
+    "Includes ticket triage, research, inbox triage, data entry, weekly review\n" +
     "and troubleshooting. Personal workflows live in ~/.edith/skills.\n" +
     "Wingman also learns skills from finished multi-step tasks (LEARNING=auto|suggest|off\n" +
     "in ~/.edith/config). /skills undo <name> restores a skill's previous version;\n" +
@@ -75,8 +75,8 @@ export const COMMANDS = [
   { name: "/author-skill", description: "Create a reusable workflow", usage: "<name> [description]", help:
     "Teach Wingman a new reusable skill by describing the task in conversation\n" +
     "instead of recording one. Wingman interviews you with follow-up questions\n" +
-    "(and may explore a live application or website itself with the computer\n" +
-    "tool) until it understands the task, then writes\n" +
+    "(and may look at a website itself in its browser) until it understands\n" +
+    "the task, then writes\n" +
     "~/.edith/skills/<name>.md. The name is lowercase letters, digits and\n" +
     "dashes (for example weekly-report). The skill passes the same safety\n" +
     "checks as a learned one and keeps a history: /skills undo <name> removes\n" +
@@ -109,17 +109,6 @@ export const COMMANDS = [
     { command: "/mode auto", description: "Run changes without asking" },
     { command: "/mode plan", description: "Read-only: plan first, then run it on approval" },
   ] },
-  { name: "/foreground", desktop: false, description: "Let Wingman bring apps to the front", usage: "[on|off]", help:
-    "Foreground control lets the computer tool take focus: bring a window to the\n" +
-    "front, launch an app, or deliver input in the foreground. It is off by default\n" +
-    "so Wingman works alongside you; only you can turn it on (also the Foreground\n" +
-    "switch under the desktop message box). Applies to every chat at once, takes\n" +
-    "effect immediately, and lasts until you turn it off or Wingman restarts\n" +
-    "(EDITH_CUA_FOREGROUND=1 turns it on at startup).",
-  picker: [
-    { command: "/foreground on", description: "Allow bringing apps to the front" },
-    { command: "/foreground off", description: "Background only" },
-  ] },
   { name: "/subagents", description: "Browse the subagents Wingman can delegate to", helpUsage: "/subagents [list|show <name>|path]", help:
     "Wingman hands self-contained work to subagents with delegate_task. Each works in\n" +
     "its own context with its own tools and budget and returns a checked report.\n" +
@@ -142,14 +131,8 @@ export const COMMANDS = [
     "Bridge mode asks the Wingman client for local operations using machine-readable text;\n" +
     "it does not require the provider to attach filesystem functions to the model.\n" +
     "Built-in tools include run_shell, which executes PowerShell on Windows or\n" +
-    "bash on Unix with your own privileges, and computer for graphical tasks.\n" +
-    "Computer and clipboard actions use the Cua SDK. Exact window handles come\n" +
-    "from list_windows and expire when the conversation changes. Read-only\n" +
-    "capability_profile, find_window_control, prepare_window_fill and\n" +
-    "read_window_table refuse incomplete/ambiguous window observations; stable\n" +
-    "snapshot IDs are required for table pages. Fill preparation is not a write\n" +
-    "authorization or atomic fill-if-empty proof. Browser binding may refuse for\n" +
-    "consent; no second graphical backend or automatic foreground fallback.\n" +
+    "bash on Unix with your own privileges. Wingman does not control desktop apps:\n" +
+    "web work goes to its own browser in the desktop app.\n" +
     "Custom user tools located in ~/.edith/tools (*.js) are automatically loaded;\n" +
     "/tools new <name> writes a commented template there (never over a file)." },
   { name: "/activity", description: "Show or hide activity details", help:

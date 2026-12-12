@@ -51,7 +51,7 @@ export function errorFingerprint(error) {
 // Short identifiers only: names of tools, operations, models, phases.
 export const NAME_FIELDS = Object.freeze(["tool", "action", "source", "phase", "mode", "kind", "outcome", "job", "provider", "decision", "origin"]);
 const NAME_PATTERN = /^[a-zA-Z0-9_.:/-]{1,80}$/;
-// A source is one word ("cua", "rule", "policy"). A custom tool's result can
+// A source is one word ("rule", "policy"). A custom tool's result can
 // name anything as its source, so an address or a path is never recorded.
 const FIELD_PATTERNS = { source: /^[a-zA-Z0-9_-]{1,40}$/ };
 // Set by sanitizeDiagnostic from the error, never passed in.

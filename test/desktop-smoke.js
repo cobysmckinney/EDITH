@@ -306,6 +306,7 @@ memoryFixture('office-city-2', ['description: Office is in Austin', 'type: fact'
 mkdirSync(join(fixture, '.edith/learning'), { recursive: true });
 writeFileSync(join(fixture, '.edith/learning/suggestions.json'), JSON.stringify([{ id: 's-0123456789ab', createdAt: '2026-09-20T09:00:00.000Z', kind: 'memory', sessionId: '', reason: '',
   memory: { name: 'prefers-tea', description: 'Prefers green tea', type: 'preference', content: 'Green tea, no sugar.' } }]));
+// Saved as 6.4 saves them: allow_computer stays in the file and is ignored (#828).
 writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
   id: 'fixture1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
   allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: '2099-01-01T08:00:00.000Z',

@@ -40,19 +40,6 @@ export function commonTarget(args = {}) {
   return args.path || args.filename || args.pattern || args.title || args.process || args.query || args.url || args.task || "";
 }
 
-const COMPUTER_LABELS = {
-  status: "Checking Cua", list_windows: "Finding windows", list_apps: "Finding apps",
-  wait: "Waiting",
-  get_window_state: "Reading window", get_desktop_state: "Reading desktop",
-  get_browser_state: "Reading browser", click: "Clicking", drag: "Dragging",
-  type_text: "Entering text", set_value: "Setting field", press_key: "Pressing key",
-  hotkey: "Pressing shortcut", scroll: "Scrolling", verify_state: "Verifying state",
-  browser_navigate: "Navigating browser", browser_click: "Clicking browser",
-  browser_type: "Entering browser text", browser_scroll: "Scrolling page",
-  browser_upload: "Attaching files", browser_wait_for: "Waiting for page", launch_app: "Opening app",
-  bring_to_front: "Focusing window", zoom: "Inspecting region",
-};
-
 // "title — URL" lines for search results, with the snippet under each.
 function searchResultLines(results) {
   return results.map((item, index) => {
@@ -145,7 +132,6 @@ const CORE = {
   },
   propose_plan: { label: "Proposing plan" },
   delegate_task: { label: (args) => `Subagent ${typeof args.agent === "string" ? args.agent.slice(0, 40) : "researcher"}` },
-  computer: { label: (args) => COMPUTER_LABELS[args.operation] || `Computer: ${args.operation || "working"}` },
 };
 
 function presentationOf(name) {

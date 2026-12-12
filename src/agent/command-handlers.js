@@ -73,10 +73,6 @@ export function installCommandHandlers(ctx) {
       if (readTunables().tunables.recoveryEnabled) {
         (dependencies.saveRecovery ?? saveRecovery)(ctx.savedSessionState(saved, restored), nextRecoveryId, recoveryOwner);
       }
-      await ctx.computerSession.reset();
-      // A request that started while the desktop session was resetting would
-      // be orphaned by the swap below and leave the chat busy for good.
-      if (ctx.operation) throw new Error("A request started while the session was loading. Nothing changed; use /stop, then /resume again.");
       ctx.releaseCheckpoint();
       ctx.cancelSideQuestion();
       ctx.generation++;
@@ -335,7 +331,6 @@ export function installCommandHandlers(ctx) {
       `Timeout ${DEFAULT_SHELL_TIMEOUT_MS / 1000}s default, ${MAX_SHELL_TIMEOUT_MS / 1000}s max; ` +
       `long output keeps the first ${SHELL_HEAD_CHARS.toLocaleString("en-US")} and last ` +
       `${SHELL_TAIL_CHARS.toLocaleString("en-US")} characters of each stream.\n` +
-      `Computer (computer): Cua SDK only; use status, list_windows and exact handles.\n` +
       `Custom tools (~/.edith/tools): ${customActive.length ? customActive.join(", ") : "none installed"}\n` +
       `Tool rounds per request: ${ctx.maxToolRounds} (MAX_TOOL_ROUNDS in ${CONFIG_PATH}; default ${DEFAULT_MAX_TOOL_ROUNDS}, cap ${HARD_MAX_TOOL_ROUNDS})\n` +
       (customErrors.length ? `Tool load errors: ${customErrors.join("; ")}\n` : "") +
@@ -429,10 +424,10 @@ export function installCommandHandlers(ctx) {
       "a couple at a time, about the exact goal, the concrete steps, which applications or " +
       "websites are involved, decision points and edge cases, what must be confirmed with me " +
       "before acting (anything irreversible), and what should vary between runs (parameters) " +
-      "versus stay fixed. If the task involves a website or application, you may use the " +
-      "computer tool yourself to look around read-only (list_windows, get_window_state, " +
-      "get_browser_state) and ground your questions in what you actually see rather than only in " +
-      "my description - do not take any state-changing action without asking first. Do not write " +
+      "versus stay fixed. If the task involves a website, you may open it with the browser tool " +
+      "(where it is available) to look around read-only and ground your questions in what you " +
+      "actually see rather than only in my description - do not take any state-changing action " +
+      "without asking first. Do not write " +
       "the skill file until you are confident you understand the whole task and I've confirmed it. " +
       "When ready, write a generalized, step-by-step skill (not a one-time transcript) in the same " +
       "structure as Wingman's built-in workflows: a title, a first paragraph saying what it does " +

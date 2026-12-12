@@ -594,7 +594,24 @@ test("the scheduler runs due jobs once, advances their next run, and disables on
   assert.equal(schedulerStatus().running, false);
 });
 
-test("a scheduled run uses a headless agent without computer tools and saves a session, run log and notification", async () => {
+// #828: a task 6.4 saved with desktop control allowed still runs, and is told
+// to report plainly that Wingman no longer controls desktop apps.
+test("a 6.4 task that was allowed desktop control runs with a note to report what that leaves undone", async () => {
+  const { addJob, updateJobs } = await import("../src/schedule.js");
+  const { runJobHere } = await import("../src/scheduler.js");
+  const job = addJob({ name: "Desk report", schedule: "every 6h", prompt: "Copy the totals from the ledger app." });
+  updateJobs((jobs) => jobs.map((entry) => entry.id === job.id ? { ...entry, allow_computer: true } : entry));
+  let sent = "";
+  const api = async (messages) => { sent ||= JSON.stringify(messages); return final("Wingman no longer controls desktop apps, so the totals were not copied."); };
+  const result = await runJobHere(job.id, {
+    createAgent: (ui, deps) => createAgent(ui, { ...deps, executeLlmCall: api, loadCustomTools: async () => [] }),
+    notify: async () => ({ ok: true }),
+  });
+  assert.match(sent, /set up when Wingman could control desktop apps[\s\S]*Copy the totals from the ledger app\./);
+  assert.match(readFileSync(result.runRecord, "utf8"), /no longer controls desktop apps/);
+});
+
+test("a scheduled run uses a headless agent without the clipboard tools and saves a session, run log and notification", async () => {
   const { addJob } = await import("../src/schedule.js");
   const { runJobHere } = await import("../src/scheduler.js");
   const { listSessions } = await import("../src/sessions.js");
@@ -620,6 +637,7 @@ test("a scheduled run uses a headless agent without computer tools and saves a s
   assert.ok(!seenTools.includes("computer") && !seenTools.includes("read_clipboard"));
   assert.ok(seenTools.includes("web_fetch"));
   assert.match(firstPrompt, /SCHEDULED TASK "Price check"[\s\S]*Nobody is watching/);
+  assert.doesNotMatch(firstPrompt, /could control desktop apps/);
   assert.equal(listSessions().find((entry) => entry.id === result.sessionId).title, "[Scheduled] Price check");
   assert.match(readFileSync(result.runRecord, "utf8"), /## Report\n\nWidgets cost \$4/);
   assert.match(readFileSync(result.runRecord, "utf8"), /- Evidence: task .*; verified 0; unresolved none/);
@@ -746,12 +764,12 @@ test("desktop data layer validates writes from the renderer for memory, schedule
   assert.throws(() => data.saveMemoryFromDesktop("not an object"), /Invalid memory/);
   assert.ok(!data.deleteMemoryFromDesktop("likes-tea").some((memory) => memory.name === "likes-tea"));
 
-  const schedule = data.createJobFromDesktop({ name: "Tea reminder", schedule: "0 15 * * *", prompt: "Remind me to drink tea.", allowComputer: false }, workspace);
+  const schedule = data.createJobFromDesktop({ name: "Tea reminder", schedule: "0 15 * * *", prompt: "Remind me to drink tea." }, workspace);
   const job = schedule.jobs.find((entry) => entry.name === "Tea reminder");
   assert.equal(job.workspace, workspace);
   assert.equal(data.jobActionFromDesktop(job.id, "pause").jobs.find((entry) => entry.id === job.id).enabled, false);
   assert.throws(() => data.jobActionFromDesktop(job.id, "explode"), /Unknown/);
-  assert.throws(() => data.createJobFromDesktop({ name: "x", schedule: "0 8 * * *", prompt: "y" }, workspace), /Invalid scheduled task/);
+  assert.throws(() => data.createJobFromDesktop({ name: "x", schedule: "0 8 * * *" }, workspace), /Invalid scheduled task/);
   data.jobActionFromDesktop(job.id, "remove");
 
   const permissions = data.addPermissionFromDesktop({ tool: "run_shell", command: "^ls$", decision: "allow", path: "" });

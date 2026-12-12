@@ -64,11 +64,11 @@ Fetch models from the configured endpoint and pick one by number.
 
 ## `/skills [list|show <name>|run <name> <task>|undo <name>|curate|path]`
 
-Browse built-in and personal workflows, read one, or start a task with it. Includes computer use, ticket triage, research, inbox triage, data entry, and troubleshooting. Personal workflows live in ~/.edith/skills. Wingman also learns skills from finished multi-step tasks (LEARNING=auto|suggest|off in ~/.edith/config). /skills undo `<name>` restores a skill's previous version; /skills curate merges near-duplicate learned skills and archives unused ones.
+Browse built-in and personal workflows, read one, or start a task with it. Includes ticket triage, research, inbox triage, data entry, weekly review and troubleshooting. Personal workflows live in ~/.edith/skills. Wingman also learns skills from finished multi-step tasks (LEARNING=auto|suggest|off in ~/.edith/config). /skills undo `<name>` restores a skill's previous version; /skills curate merges near-duplicate learned skills and archives unused ones.
 
 ## `/author-skill <name> [description]`
 
-Teach Wingman a new reusable skill by describing the task in conversation instead of recording one. Wingman interviews you with follow-up questions (and may explore a live application or website itself with the computer tool) until it understands the task, then writes `~/.edith/skills/<name>.md`. The name is lowercase letters, digits and dashes (for example weekly-report). The skill passes the same safety checks as a learned one and keeps a history: /skills undo `<name>` removes it again. Keep answering normally; there is no separate stop step.
+Teach Wingman a new reusable skill by describing the task in conversation instead of recording one. Wingman interviews you with follow-up questions (and may look at a website itself in its browser) until it understands the task, then writes `~/.edith/skills/<name>.md`. The name is lowercase letters, digits and dashes (for example weekly-report). The skill passes the same safety checks as a learned one and keeps a history: /skills undo `<name>` removes it again. Keep answering normally; there is no separate stop step.
 
 ## `/learn <what to learn from>`
 
@@ -86,12 +86,6 @@ Wingman reads the source one document at a time and saves one skill per procedur
 
 ask: every change waits for your approval. auto: changes run without asking. plan: read-only. Wingman investigates and presents a plan; approve it and the chat switches to auto and carries the plan out. In every mode, risky commands and Administrator actions still ask. Works while a task runs. Without a choice the chat follows CONFIRM_TOOLS (ask when set, else auto). Saved with the conversation.
 
-## `/foreground [on|off]`
-
-Foreground control lets the computer tool take focus: bring a window to the front, launch an app, or deliver input in the foreground. It is off by default so Wingman works alongside you; only you can turn it on (also the Foreground switch under the desktop message box). Applies to every chat at once, takes effect immediately, and lasts until you turn it off or Wingman restarts (EDITH_CUA_FOREGROUND=1 turns it on at startup).
-
-*Terminal only: the desktop app has a control for this instead.*
-
 ## `/subagents [list|show <name>|path]`
 
 Wingman hands self-contained work to subagents with delegate_task. Each works in its own context with its own tools and budget and returns a checked report. Built in: researcher and verifier (read-only) and worker (can make changes; every change goes through your usual approvals). Several run at once. Add your own as `~/.edith/subagents/<name>.md`: front matter (description, tools: read-only | all | names, access: read-only | act, model, max_rounds, max_tool_calls) followed by the subagent's instructions. In the desktop app, Settings, Subagents switches delegation or single subagents off and changes their model and budget (~/.edith/subagents/settings.json).
@@ -104,7 +98,7 @@ Inspect or manage the current workspace AGENTS.md. /notes remains as a compatibi
 
 ## `/tools [status|bridge|native|test|new <name>]`
 
-Inspect/change the host protocol or run a read-only connection test. Bridge mode asks the Wingman client for local operations using machine-readable text; it does not require the provider to attach filesystem functions to the model. Built-in tools include run_shell, which executes PowerShell on Windows or bash on Unix with your own privileges, and computer for graphical tasks. Computer and clipboard actions use the Cua SDK. Exact window handles come from list_windows and expire when the conversation changes. Read-only capability_profile, find_window_control, prepare_window_fill and read_window_table refuse incomplete/ambiguous window observations; stable snapshot IDs are required for table pages. Fill preparation is not a write authorization or atomic fill-if-empty proof. Browser binding may refuse for consent; no second graphical backend or automatic foreground fallback. Custom user tools located in ~/.edith/tools (*.js) are automatically loaded; /tools new `<name>` writes a commented template there (never over a file).
+Inspect/change the host protocol or run a read-only connection test. Bridge mode asks the Wingman client for local operations using machine-readable text; it does not require the provider to attach filesystem functions to the model. Built-in tools include run_shell, which executes PowerShell on Windows or bash on Unix with your own privileges. Wingman does not control desktop apps: web work goes to its own browser in the desktop app. Custom user tools located in ~/.edith/tools (*.js) are automatically loaded; /tools new `<name>` writes a commented template there (never over a file).
 
 ## `/activity`
 

@@ -197,7 +197,7 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
 
   // One read-only follow-up round when every unresolved action was submitted
   // and at least one of them can actually be verified by a host check (a file
-  // write with a revision, or a Cua action with expect). Shell commands,
+  // write with a revision). Shell commands,
   // memory_save, notify and custom tools have no verification path.
   function needsVerificationFollowUp(turn, round) {
     if (turn.verificationFollowUp || turn.observedSinceMutation || turn.finalRound || round >= ctx.maxToolRounds - 1) return false;

@@ -19,12 +19,10 @@
 //   commands.js         the slash-command table and submit()
 //   lifecycle.js        start, cancel, new conversation, quit
 //   directory.js        the chat's working folder (src/workspace.js)
-//   computer-lease.js   computer/clipboard calls and Cua authorization across agents
 //   learning-hook.js    finished-request events for the learning loop (src/learning/)
 //   side-question.js    /btw: a side question answered beside the running task
 //   history-view.js     what a resumed conversation shows
 // Command names, help and picker text live in command-catalog.js.
-import { registerComputerUser } from "./agent/computer-lease.js";
 import { onIncidentSaved } from "./incidents.js";
 import { setDebugStateProvider } from "./debug.js";
 import { createAgentContext } from "./agent/agent-state.js";
@@ -110,7 +108,6 @@ function connectDiagnostics(ctx) {
 //                           its recovery checkpoints are marked with it, so
 //                           History treats them like the run's saved session
 //   processHooks: false     do not claim process-wide debug/incident hooks
-//   computerSession         { reset(), shutdown() } for the shared Cua session
 //   otherWorkActive()       true while another agent in this process is working;
 //                           global model/provider/tool-mode changes are refused
 //   onSettingsChanged()     called after this agent changed global settings
@@ -121,9 +118,6 @@ export function createAgent(ui, dependencies = {}) {
   const ctx = createAgentContext(ui, dependencies);
   // A module that shares nothing, or a name shared twice, fails here.
   installAgentModules(ctx, AGENT_MODULES);
-  // Cua authorization reaches this agent's serial approval prompt while it
-  // holds the computer lease (src/agent/computer-lease.js).
-  ctx.unregisterComputerUser = registerComputerUser(ctx);
   if (dependencies.processHooks !== false) connectDiagnostics(ctx);
 
   ui.onSubmit = ctx.submit;

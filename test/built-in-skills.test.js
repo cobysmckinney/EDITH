@@ -16,20 +16,19 @@ test("built-in skills load with LF line endings however the files were checked o
 
 // #785: keyword triggers misfired both ways ("app.js" chose the desktop
 // skill, "Windows update" the desktop skill, any slowness nothing). Expected
-// selections, the same with and without Wingman's own browser. #828 removes
-// the computer-use skill; its rows then expect only the workflows.
+// selections; #828 removed the desktop (computer-use) skill.
 const SELECTIONS = [
   ["Debug this function in app.js", ["troubleshooting"]],
   ["Fix the Windows update error on my PC", ["troubleshooting"]],
-  ["Open Outlook and check my calendar", ["computer-use"]],
+  ["Open Outlook and check my calendar", []],
   ["Why is my laptop slow?", ["troubleshooting"]],
-  ["My computer keeps freezing", ["computer-use", "troubleshooting"]],
+  ["My computer keeps freezing", ["troubleshooting"]],
   ["Excel crashes when I open this workbook", ["troubleshooting"]],
   ["The printer won't print", ["troubleshooting"]],
-  ["Outlook won't start", ["computer-use", "troubleshooting"]],
+  ["Outlook won't start", ["troubleshooting"]],
   ["I won't be in on Friday; let Sam know", []],
-  ["Install the Windows Terminal app", ["computer-use"]],
-  ["Close the Settings window", ["computer-use"]],
+  ["Install the Windows Terminal app", []],
+  ["Close the Settings window", []],
   ["Rename app.config to app.config.bak", []],
   ["Research Windows 11 upgrade policies and cite sources", ["browser-research"]],
   ["Triage the support ticket queue", ["ticket-triage"]],
@@ -43,22 +42,19 @@ const SELECTIONS = [
 
 test("built-in workflows are selected by what the task is, not by a stray word", () => {
   const skills = readBuiltInSkills();
-  for (const ownBrowser of [false, true]) {
-    for (const [prompt, expected] of SELECTIONS) {
-      const selected = skillsForTask(skills, prompt, { ownBrowser }).filter((skill) => skill.selected).map((skill) => skill.name);
-      assert.deepEqual(selected, expected, `${ownBrowser ? "desktop" : "terminal"}: ${prompt}`);
-    }
+  for (const [prompt, expected] of SELECTIONS) {
+    const selected = skillsForTask(skills, prompt).filter((skill) => skill.selected).map((skill) => skill.name);
+    assert.deepEqual(selected, expected, prompt);
   }
 });
 
-// The full text of the workflows a request carries (computer-use aside: it
-// is outside the budget until #828 removes it).
+// The full text of the workflows a request carries.
 // The turn context comes last; the skill index before it lists summaries only.
 const turnContext = (messages) => { const text = messages.at(-1).content; return text.slice(text.lastIndexOf("WINGMAN TURN CONTEXT")); };
 
 function workflowChars(messages) {
   const section = turnContext(messages);
-  return section.split(/\n(?=### Skill: |\[Workflow )/).filter((part) => part.startsWith("### Skill: ") && !part.startsWith("### Skill: computer-use"))
+  return section.split(/\n(?=### Skill: |\[Workflow )/).filter((part) => part.startsWith("### Skill: "))
     .reduce((sum, part) => sum + part.length, 0);
 }
 

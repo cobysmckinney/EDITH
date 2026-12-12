@@ -12,9 +12,11 @@ import { parseLearnedSkill } from "./learning/skill-file.js";
 // Skills that ship with Wingman. Always active; no install step.
 export { readBuiltInSkills };
 
-const BUILT_IN_SKILL_NAMES = new Set(
-  readBuiltInSkills().map((skill) => skill.name.toLowerCase()),
-);
+// computer-use was built in until 27.1, when desktop control was removed: a
+// copy the old computer-use installer left in ~/.edith/skills stays unused.
+const BUILT_IN_SKILL_NAMES = new Set([
+  ...readBuiltInSkills().map((skill) => skill.name.toLowerCase()), "computer-use",
+]);
 
 // ES module imports are cached by URL, so editing a file in ~/.edith/tools used
 // to have no effect until Wingman restarted. Each module is imported with its
@@ -83,8 +85,8 @@ export function readUserSkillFiles() {
       if (!file.isFile()) continue;
       if (!/\.(md|txt)$/i.test(file.name)) continue;
       const fullPath = join(SKILLS_DIR, file.name);
-      // The old computer-use installer copied SKILL.md here. The skill is
-      // built in now, so a leftover copy is skipped instead of injected twice.
+      // A file named like a built-in skill (or the retired computer-use one)
+      // is skipped instead of injected twice.
       const name = file.name.replace(/\.(md|txt)$/i, "");
       if (BUILT_IN_SKILL_NAMES.has(name.toLowerCase())) continue;
       seen.add(fullPath);

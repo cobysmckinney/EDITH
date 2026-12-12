@@ -1,7 +1,7 @@
 import React, { useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
-import { PageHeader, Field, Toggle, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
+import { PageHeader, Field, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
 import { scheduleLoadError, jobErrorText, isHealthJob, healthSummaryText, healthTagClass, healthChangeLines, healthOptionsText, newResultsText, canBecomeBot,
   describeSchedule, scheduleFrom, DEFAULT_WHEN, whenFromSchedule, filterJobs } from './schedule-view.js';
 import { RunItem, WhenFields, SchedulerLine } from './ScheduleParts.jsx';
@@ -14,15 +14,15 @@ const api = window.edith;
 // only its name and timing.
 function TaskEditor({ job = null, onSave, onCancel }) {
   const [form, setForm] = useState(() => (job
-    ? { name: job.name, ...whenFromSchedule(job.schedule), prompt: job.prompt ?? '', allowComputer: Boolean(job.allowComputer) }
-    : { name: '', ...DEFAULT_WHEN, prompt: '', allowComputer: false }));
+    ? { name: job.name, ...whenFromSchedule(job.schedule), prompt: job.prompt ?? '' }
+    : { name: '', ...DEFAULT_WHEN, prompt: '' }));
   const [error, setError] = useState('');
   const health = isHealthJob(job);
   const change = (key, value) => setForm(previous => ({ ...previous, [key]: value }));
   const schedule = scheduleFrom(form);
   const submit = event => {
     event.preventDefault();
-    onSave(health ? { name: form.name, schedule } : { name: form.name, schedule, prompt: form.prompt, allowComputer: form.allowComputer })
+    onSave(health ? { name: form.name, schedule } : { name: form.name, schedule, prompt: form.prompt })
       .catch(problem => setError(problem.message));
   };
   return <form className="editor" onSubmit={submit}>
@@ -35,9 +35,7 @@ function TaskEditor({ job = null, onSave, onCancel }) {
       {!health && <><div className="wide"><Field label="Instructions" hint="Runs as a new conversation with nobody watching, so say exactly what to do and what to report.">
         <textarea rows={4} value={form.prompt} onChange={event => change('prompt', event.target.value)} maxLength={8000} required
           placeholder="Check my unread email and list anything that needs a reply today, with who it's from." />
-      </Field></div>
-      <div className="wide"><Toggle label="Allow computer use" checked={form.allowComputer} onChange={value => change('allowComputer', value)}
-        description="Lets the run use apps and signed-in websites on this computer. Leave off for web research and files." /></div></>}
+      </Field></div></>}
     </div>
     {schedule && <p className="page-note">{describeSchedule(schedule)}{job ? '.' : ', in this workspace.'}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
@@ -64,7 +62,7 @@ function TaskRow({ job, onAction, onOpenSession, onEdit, onMakeBot }) {
   const healthSummary = healthSummaryText(job);
   const changes = healthChangeLines(job);
   return <ExpandableRow onOpen={opened}
-    title={<><span>{job.name}</span>{statusTag(job)}{fresh && <span className="tag tag-sage">{fresh}</span>}{health && <span className={healthTagClass(job)}>Health check</span>}{job.allowComputer && <span className="tag tag-brass">Computer</span>}</>}
+    title={<><span>{job.name}</span>{statusTag(job)}{fresh && <span className="tag tag-sage">{fresh}</span>}{health && <span className={healthTagClass(job)}>Health check</span>}</>}
     sub={<>
       <div className="row-sub">{describeSchedule(job.schedule)}{healthSummary && ` · Last: ${healthSummary}`}</div>
       {failure && <div className="row-error">{failure}</div>}

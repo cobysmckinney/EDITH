@@ -13,9 +13,10 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { interactiveWebRoute } from "./web-routing.js";
 
 // Names the tool this process uses for pages web_fetch does not read: Wingman's
-// own browser in the desktop app, the computer tool elsewhere.
+// own browser in the desktop app; elsewhere there is none.
 export function privateTargetNote() {
-  return `web_fetch only reads public internet addresses. If the user wants this local or private address read, ask them, or use run_shell or ${interactiveWebRoute().label} with their approval.`;
+  const route = interactiveWebRoute();
+  return `web_fetch only reads public internet addresses. If the user wants this local or private address read, ask them, or use run_shell${route ? ` or ${route.label}` : ""} with their approval.`;
 }
 
 // [first address, prefix length] in dotted form.

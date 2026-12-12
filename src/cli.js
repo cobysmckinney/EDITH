@@ -11,7 +11,7 @@ import { releaseTerminalInput, terminalInput } from "./console-input.js";
 // Company root certificates from the Windows store, for HTTPS on work networks.
 trustSystemCertificates();
 
-// How long the terminal waits for a clean shutdown (Cua, runtimes) before
+// How long the terminal waits for a clean shutdown (runtimes) before
 // exiting anyway, so a stuck backend cannot hang the terminal.
 const QUIT_DEADLINE_MS = 5_000;
 

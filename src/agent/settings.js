@@ -16,7 +16,7 @@ import { readBuiltInSkills, readUserSkillFiles, skillLoadWarnings, loadCustomToo
 import { TOOL_REGISTRY } from "../tools.js";
 import { workspaceAgentsPath } from "../paths.js";
 import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode, sameEndpoint, keyNeededMessage } from "../providers.js";
-import { leaseComputerTools } from "./computer-lease.js";
+import { CLIPBOARD_TOOL_NAMES, clipboardAvailable } from "../clipboard.js";
 import { bindFeatureHandlers } from "../features/index.js";
 
 export const OTHER_WORK_ACTIVE_MESSAGE = "Another chat is working. Wait for it or stop it before changing the model, provider or tool mode.";
@@ -36,8 +36,10 @@ export function installSettings(ctx) {
     reportOncePerChange("skillWarnings", skillLoadWarnings(personal.failures));
     reportOncePerChange("customToolWarnings", customToolLoadWarnings(tools));
     refreshSubagents();
-    // Scheduled runs without computer permission never see those tools.
+    // Scheduled runs leave some tools out; the clipboard tools exist only
+    // where Electron's clipboard does (the desktop app).
     const excluded = new Set(dependencies.excludeTools ?? []);
+    if (!clipboardAvailable()) for (const name of CLIPBOARD_TOOL_NAMES) excluded.add(name);
     // delegate_task lists this agent's subagents, built in and personal; it
     // is left out when Settings switches delegation (or every subagent) off.
     const delegate = delegateTaskDefinition(ctx.subagentProfiles);
@@ -46,11 +48,11 @@ export function installSettings(ctx) {
       ...TOOL_DEFINITIONS.map((definition) => definition.function.name === delegate.function.name ? delegate : definition),
       ...customToolDefinitions(ctx.userTools),
     ].filter((definition) => !excluded.has(definition.function.name));
-    ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => ctx.isHeadless(),
+    ctx.combinedToolRegistry = { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => ctx.isHeadless(),
       taskId: () => ctx.activeTaskEvidence?.taskId ?? null, prompt: (show, options) => ctx.promptSerially(show, options),
       holdDeadline: () => ctx.operation?.deadline?.hold() ?? (() => {}) }), ...agentToolHandlers,
       load_tools: (args) => ctx.loadToolsHandler(args), propose_plan: (args, context) => ctx.proposePlan(args, context),
-      ask_user: (args, context) => ctx.askUser(args, context) });
+      ask_user: (args, context) => ctx.askUser(args, context) };
     for (const tool of ctx.userTools) {
       if (!tool.error) {
         ctx.combinedToolRegistry[tool.name] = tool.execute;

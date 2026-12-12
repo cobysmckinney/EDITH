@@ -2,7 +2,7 @@
 
 ## Skills
 
-A skill (workflow) is Markdown instructions Wingman follows for a kind of task. Seven ship with Wingman: computer-use, ticket-triage, browser-research, inbox-triage, data-entry, weekly-review and troubleshooting. Personal skills are files in `~/.edith/skills`. Browse them on the Skills page or with `/skills`, and start one with `/skills run <name> <task>`:
+A skill (workflow) is Markdown instructions Wingman follows for a kind of task. Six ship with Wingman: ticket-triage, browser-research, inbox-triage, data-entry, weekly-review and troubleshooting. Personal skills are files in `~/.edith/skills`. Browse them on the Skills page or with `/skills`, and start one with `/skills run <name> <task>`:
 
 ```
 /skills run ticket-triage Review the unassigned queue; propose changes only.

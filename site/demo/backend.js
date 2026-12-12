@@ -100,7 +100,6 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   const chats = new Map();
   let activeChatId = null;
   let serial = 0;
-  let foreground = false;
   let model = data.providers?.model ?? recording.model;
 
   const deliver = event => { for (const listener of [...listeners]) { try { listener(event); } catch { /* a view's error stays there */ } } };
@@ -355,14 +354,6 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       submit: guarded(submit),
       cancel: guarded(stop),
       closeAdmin: value(() => false),
-      setForeground: guarded(allowed => {
-        foreground = Boolean(allowed);
-        for (const chat of chats.values()) {
-          const meta = chat.events.findLast(event => event.type === 'meta')?.meta ?? {};
-          emit(chat, { type: 'meta', meta: { ...meta, foreground }, model });
-        }
-        return foreground;
-      }),
       setReasoning: guarded((chatId, visible) => { emit(find(chatId), { type: 'reasoning-visible', visible }); return visible; }),
       setMode: guarded((chatId, mode) => {
         const chat = find(chatId);

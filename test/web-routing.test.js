@@ -1,7 +1,7 @@
 // Web work that needs a sign-in or interaction goes to Wingman's own browser
-// where the process has one (the desktop app) and to the computer tool
-// elsewhere. These tests run in plain Node, where there is no browser
-// feature, so the browser route is declared by hand where a test needs it.
+// where the process has one (the desktop app); elsewhere there is no route.
+// These tests run in plain Node, where there is no browser feature, so the
+// browser route is declared by hand where a test needs it.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -47,19 +47,19 @@ const html = (body, head = "") => new Response(`<!doctype html><html><head>${hea
   { headers: { "content-type": "text/html; charset=utf-8" } });
 const fetchPage = (url) => webFetchTool({ url }, { lookup: publicLookup });
 
-test("the route is the computer tool until a feature declares its own, and only where that tool is offered", () => {
-  assert.equal(interactiveWebRoute().tool, "computer");
+test("there is no route until a feature declares one, and only where its tool is offered", () => {
+  assert.equal(interactiveWebRoute(), null);
   assert.equal(hasOwnBrowser(), false);
   withOwnBrowser(() => {
     assert.equal(interactiveWebRoute().tool, "browser");
     assert.match(interactiveWebRoute().label, /Wingman's own browser/);
     assert.equal(hasOwnBrowser(), true);
-    // A subagent whose tools do not include the browser is told about the computer tool.
-    assert.equal(interactiveWebRoute((name) => name === "computer").tool, "computer");
+    // A subagent whose tools do not include the browser has no route.
+    assert.equal(interactiveWebRoute((name) => name === "read_file"), null);
     assert.equal(hasOwnBrowser((name) => name === "browser"), true);
   });
   declareInteractiveWebRoute({ tool: 5 });
-  assert.equal(interactiveWebRoute().tool, "computer", "a malformed declaration is ignored");
+  assert.equal(interactiveWebRoute(), null, "a malformed declaration is ignored");
 });
 
 test("the browser feature declares the route for its own tool and group", () => {
@@ -67,50 +67,41 @@ test("the browser feature declares the route for its own tool and group", () => 
   assert.equal(BROWSER_ROUTE.group, browserFeature.group.id);
 });
 
-test("the always-sent instructions name the computer tool in the terminal and the browser tool in the desktop app", () => {
+test("the always-sent instructions name the browser tool only where the run has it (#828)", () => {
   const terminal = buildRuntimeContext("native", "", true, [], TOOL_DEFINITIONS);
-  assert.match(terminal, /much faster than the computer tool, which is for logged-in sites and interaction/);
-  assert.match(terminal, /its browser operations for logged-in pages/);
+  assert.match(terminal, /- Web: use web_search and web_fetch for public information\.\n/);
+  assert.doesNotMatch(terminal, /computer tool|Cua|- Desktop:/);
 
   const desktop = withOwnBrowser(() => buildRuntimeContext("native", "", true, [], withBrowserTool));
   assert.match(desktop, /much faster than the browser tool \(Wingman's own browser\), which is for logged-in sites and interaction/);
-  assert.match(desktop, /websites go to the browser tool \(Wingman's own browser\), not to the user's browser/);
-  assert.doesNotMatch(desktop, /computer tool, which is for logged-in sites/);
-  assert.doesNotMatch(desktop, /its browser operations for logged-in pages/);
+  assert.doesNotMatch(desktop, /computer tool|Cua|- Desktop:/);
 
   // The process has a browser, but this run's tools do not include it.
   const withoutTool = withOwnBrowser(() => buildRuntimeContext("native", "", true, [], TOOL_DEFINITIONS));
-  assert.match(withoutTool, /much faster than the computer tool/);
+  assert.match(withoutTool, /for public information\.\n/);
 });
 
 test("web_fetch's description and its private-address refusal name the same tool", () => {
   const description = (definitions) => definitions.find((tool) => tool.function.name === "web_fetch").function.description;
-  assert.match(description(webToolDefinitions()), /Use the computer tool instead for pages behind a login/);
-  assert.match(privateTargetNote(), /run_shell or the computer tool/);
+  assert.match(description(webToolDefinitions()), /It cannot read pages behind a login or that need interaction\./);
+  assert.match(privateTargetNote(), /or use run_shell with their approval\./);
   withOwnBrowser(() => {
     assert.match(description(webToolDefinitions()), /Use the browser tool \(Wingman's own browser\) instead for pages behind a login/);
-    assert.doesNotMatch(description(webToolDefinitions()), /computer tool/);
     assert.match(privateTargetNote(), /run_shell or the browser tool/);
   });
+  for (const text of [description(webToolDefinitions()), privateTargetNote()]) assert.doesNotMatch(text, /computer tool/);
 });
 
-test("with Wingman's own browser, web cues load the browser tools and only desktop cues select the computer-use skill", () => {
-  const skills = readBuiltInSkills();
-  const computerSelected = (request, options) => skillsForTask(skills, request, options).find((skill) => skill.name === "computer-use").selected;
-
+test("web cues load the browser tools, and no built-in skill is about desktop apps (#828)", () => {
   for (const request of ["Inspect the browser page", "Open the website and download my invoice", "Triage my Gmail inbox"]) {
-    assert.equal(computerSelected(request), true, `terminal: ${request}`);
-    assert.equal(computerSelected(request, { ownBrowser: true }), false, `desktop: ${request}`);
     assert.deepEqual(browserFeature.requiredGroups({}, { userText: request }), ["browser"], request);
   }
-  for (const request of ["Click Save in the Excel window", "What is on my screen?", "Rename the layer in the desktop app"]) {
-    assert.equal(computerSelected(request, { ownBrowser: true }), true, request);
-  }
-  // The computer tool was already used in this task: its skill stays.
-  assert.equal(computerSelected("Continue on the website", { ownBrowser: true, computerUsed: true }), true);
-  // Carried through a conversation as well.
-  const selected = skillsForConversation(skills, ["Open the website and sign in"], { ownBrowser: true });
-  assert.equal(selected.find((skill) => skill.name === "computer-use").selected, false);
+  const skills = readBuiltInSkills();
+  assert.ok(!skills.some((skill) => skill.name === "computer-use"));
+  for (const skill of skills) assert.doesNotMatch(skill.content, /computer tool|set_value|foreground control/, skill.name);
+  // A desktop request selects nothing that would send it to a driver.
+  assert.deepEqual(skillsForTask(skills, "Click Save in the Excel window").filter((skill) => skill.selected).map((skill) => skill.name), []);
+  assert.deepEqual(skillsForConversation(skills, ["Open the website and sign in"]).filter((skill) => skill.selected).map((skill) => skill.name), []);
 });
 
 test("a first request about a site has the browser group loaded; an ordinary request does not", () => {
@@ -136,32 +127,24 @@ test("features are given the turn's message when asked which groups they need", 
   assert.deepEqual(featureRequiredGroups({}, { userText: "hello" }, features), []);
 });
 
-test("the request sends the computer-use summary, not its full text, for a website task in the desktop app", () => {
+test("a website task's request carries no desktop-control guidance (#828)", () => {
   const history = [{ role: "user", content: "Open the website and download my invoice" }];
   const skills = readBuiltInSkills();
-  const full = /Work alongside the user, not instead of them/;
   const text = (messages) => JSON.stringify(messages);
-  assert.match(text(buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: true, skills, toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false, turnState: { now: new Date() } })), full);
-  const desktop = withOwnBrowser(() => buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: true, skills, toolDefinitions: withBrowserTool, categories: {}, promptCaching: false, turnState: { now: new Date() } }));
-  assert.doesNotMatch(text(desktop), full);
+  const request = (toolDefinitions) => buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: true, skills, toolDefinitions, categories: {}, promptCaching: false, turnState: { now: new Date() } });
+  assert.doesNotMatch(text(request(TOOL_DEFINITIONS)), /Work alongside the user, not instead of them|computer tool/);
+  assert.doesNotMatch(text(withOwnBrowser(() => request(withBrowserTool))), /Work alongside the user, not instead of them|computer tool/);
 });
 
-test("the computer-use skill is described without websites where Wingman has its own browser", () => {
-  const description = (skills) => skills.find((skill) => skill.name === "computer-use").description;
-  assert.match(description(readBuiltInSkills()), /logged-in browser pages/);
-  assert.match(description(readBuiltInSkills({ ownBrowser: true })), /Websites go to the browser tool/);
-  assert.equal(withOwnBrowser(() => description(readBuiltInSkills())), description(readBuiltInSkills({ ownBrowser: true })));
-});
-
-test("the built-in inbox and data-entry skills send web work to Wingman's browser first", () => {
+test("the built-in inbox and data-entry skills send web work to Wingman's browser and say desktop apps are out", () => {
   const content = (name) => readBuiltInSkills().find((skill) => skill.name === name).content;
   for (const name of ["inbox-triage", "data-entry", "browser-research"]) {
     assert.match(content(name), /Wingman's own browser/, name);
   }
   assert.match(content("inbox-triage"), /for web mail[^.]*use browser/);
-  assert.match(content("inbox-triage"), /computer tool only for a desktop mail client/);
+  assert.match(content("inbox-triage"), /Wingman does not control a desktop mail client/);
   assert.match(content("data-entry"), /website or web app, use browser/);
-  assert.match(content("data-entry"), /desktop application, or when there is no browser tool/);
+  assert.match(content("data-entry"), /Wingman does not control desktop applications/);
 });
 
 test("web_fetch hints at the interactive route for a page drawn by scripts", async () => {
@@ -169,7 +152,7 @@ test("web_fetch hints at the interactive route for a page drawn by scripts", asy
   await withFetch(async () => html(shell), async () => {
     const result = await fetchPage("https://app.example.test/");
     assert.match(result.hint, /almost no text came out of it/);
-    assert.match(result.hint, /computer tool/);
+    assert.match(result.hint, /needs a real browser, which this run does not have/);
     assert.equal((await fetchPage("https://app.example.test/")).hint, result.hint, "the hint comes back from the cache too");
   });
   await withFetch(async () => html(shell), async () => {
@@ -227,7 +210,7 @@ test("the sign-in and script checks read addresses and sizes, and stay linear on
 });
 
 test("the hint sentence names the route it is given", () => {
-  assert.match(interactiveWebHint("Reason."), /^Reason\. .*computer tool/);
+  assert.match(interactiveWebHint("Reason."), /^Reason\. It needs a real browser, which this run does not have/);
   withOwnBrowser(() => assert.match(interactiveWebHint("Reason."), /^Reason\. Open it with the browser tool/));
-  withOwnBrowser(() => assert.match(interactiveWebHint("Reason.", (name) => name === "computer"), /computer tool/));
+  withOwnBrowser(() => assert.match(interactiveWebHint("Reason.", (name) => name === "read_file"), /needs a real browser/));
 });

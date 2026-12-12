@@ -25,7 +25,6 @@ const originalCwd = process.cwd();
 const originalEnv = { ...process.env };
 process.env.HOME = home;
 process.env.USERPROFILE = home;
-process.env.EDITH_TEST_CUA = "1";
 process.chdir(workspace);
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 

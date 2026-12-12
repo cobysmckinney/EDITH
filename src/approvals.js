@@ -2,7 +2,7 @@
 //   { "rules": [
 //     { "tool": "run_shell", "command": "^git (status|diff|log)( [\\w./=:-]+)*$", "decision": "allow" },
 //     { "tool": "edit_file", "path": "~/Work/**", "decision": "allow" },
-//     { "tool": "computer", "operation": "click", "decision": "ask" },
+//     { "tool": "browser", "operation": "click", "decision": "ask" },
 //     { "tool": "delete_path", "decision": "deny" } ] }
 // A deny rule that matches blocks the call wherever it stands in the list,
 // also with CONFIRM_TOOLS=0. Among allow and ask rules the first match wins;
@@ -435,7 +435,7 @@ function pathAlwaysAllowRule(tool, workspace) {
 }
 
 // The narrowest useful rule for "always allow": one exact shell command in
-// one folder, one operation of a tool that has them (computer, browser), the
+// one folder, one operation of a tool that has them (browser), the
 // chat's folder (or one path) for file changes, else the whole tool.
 // folder: where a shell command runs, as decideApproval reported it; when
 // left out it is worked out from the cwd argument and the workspace.
