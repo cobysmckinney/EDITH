@@ -3,7 +3,7 @@
 // schedule.json with its own view and actions.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { botListEntries, entryKindText, entryKindLabel, upcomingDays, upcomingDayLabel, taskSidebarView, botsPageNotice }
+import { botListEntries, entryKindText, entryKindLabel, upcomingDays, upcomingDayLabel, taskSidebarView, botsPageNotice, botChatAfterSave }
   from "../src/desktop/renderer/bots-view.js";
 import { schedulerNotice, backgroundOfferText, NETWORK_WAIT_LABEL } from "../src/desktop/renderer/schedule-view.js";
 
@@ -82,4 +82,15 @@ test("the Bots page's one footnote names bots and scheduled tasks, and keeps the
   assert.match(botsPageNotice(schedulerNotice({ enabled: true, running: false }, tray).text), /^Bots and scheduled tasks run while Wingman is open\./);
   assert.match(botsPageNotice(backgroundOfferText({})), /^Run bots and scheduled tasks when Wingman is closed\?/);
   assert.equal(botsPageNotice("Run scheduled tasks and bots when Wingman is closed"), "Run scheduled tasks and bots when Wingman is closed");
+});
+
+test("Save as a bot opens the new bot's chat; every other save stays on the Bots page", () => {
+  // A task made a bot: its chat, by the id make-bot answered (the task's own).
+  assert.equal(botChatAfterSave({ type: "task", id: "t1" }, { jobs: [], bot: "t1" }), "t1");
+  assert.equal(botChatAfterSave({ type: "task", id: "t1" }, { jobs: [] }), "t1", "an answer without the bot's id falls back to the task's");
+  // A task saved as a task, a bot edited, a new bot or task: stay.
+  assert.equal(botChatAfterSave({ type: "task", id: "t1" }, null), null);
+  assert.equal(botChatAfterSave({ type: "bot", id: "b1" }, null), null);
+  assert.equal(botChatAfterSave("new", null), null);
+  assert.equal(botChatAfterSave(null, { bot: "x" }), null);
 });

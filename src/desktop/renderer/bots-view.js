@@ -134,6 +134,16 @@ export function taskSidebarView(job, when = iso => iso) {
 
 const isBot = (bots, id) => Array.isArray(bots) && bots.some(bot => bot.id === id);
 
+// The bot whose chat opens once the Bots page editor has saved, or null to
+// stay on the page. Only "Save as a bot" (a task made a bot) opens it, as the
+// task's "Make this a bot" did; any other save stays. entry: what the editor
+// changed ({ type, id }); made: what make-bot answered, or null when the save
+// made no bot.
+export function botChatAfterSave(entry, made) {
+  if (entry?.type !== 'task' || !made) return null;
+  return typeof made.bot === 'string' && made.bot ? made.bot : entry.id;
+}
+
 // The open chat with a bot, or null. list: ChatSummary[].
 export function botChatOf(list, botId) {
   return (Array.isArray(list) ? list : []).find(summary => summary.botId === botId) ?? null;
