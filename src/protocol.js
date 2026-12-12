@@ -541,7 +541,7 @@ export function validateToolArguments(name, args, toolDefinitions = TOOL_DEFINIT
   return args;
 }
 
-const CONTROL_CALL = /^(?:edith|tool):[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(([\s\S]*)\)$/i;
+const CONTROL_CALL = /^(?:wingman|edith|tool):[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(([\s\S]*)\)$/i;
 // Pretty-printed JSON arguments may span lines; stop looking for the closing
 // parenthesis after this many.
 const MAX_REQUEST_LINES = 200;

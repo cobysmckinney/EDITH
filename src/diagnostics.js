@@ -11,7 +11,14 @@ export const RUN_ID = randomUUID().slice(0, 8);
 // identifier is kept as it is, never the provider's text.
 const REQUEST_FAILURE_KIND = /^[a-z][a-z_]{2,39}$/;
 
+// A malformed or protocol-violating model request (BridgeProtocolError,
+// src/protocol.js), told by its class, so no wording of the message can
+// change how it is recorded. Named rather than imported: diagnostics stays
+// free of the protocol module.
+const isBridgeProtocolError = (error) => error instanceof Error && error.constructor?.name === "BridgeProtocolError";
+
 export function failureKind(error) {
+  if (isBridgeProtocolError(error)) return "protocol_error";
   if (typeof error?.failureKind === "string" && REQUEST_FAILURE_KIND.test(error.failureKind)) return error.failureKind;
   const text = String(error?.message ?? error ?? "");
   for (const [code, pattern] of [
@@ -32,7 +39,7 @@ export function failureKind(error) {
     ["uia_failure", /UI Automation failed for this window/i],
     ["stale_target", /unknown or expired window handle/i],
     ["control_missing", /no visible control|not found/i],
-    ["protocol_error", /malformed edith host request|bridge batches|host requests must/i],
+    ["protocol_error", /malformed (?:edith|wingman) host request|unknown host tool|too many host requests/i],
     ["context_budget", /MAX_CONTEXT_CHARS/i],
     ["tool_round_limit", /tool rounds/i],
     ["no_progress", /identical .* operations/i],
