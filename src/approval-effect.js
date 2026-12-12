@@ -122,7 +122,9 @@ function commandTargets(list, shell, move) {
 function fileCommands(command, shell, cwd) {
   const commands = commandsRun(command, { shell, cwd });
   if (!commands) return null;
-  const pathApi = shell === "bash" ? posix : win32;
+  // PowerShell takes the computer's own paths: Windows paths on Windows,
+  // and on Linux or macOS the same paths sharedFolder and wildcardMatches read.
+  const pathApi = shell === "bash" || process.platform !== "win32" ? posix : win32;
   const found = { deletes: [], moves: [], unknownTargets: false };
   for (const { list, name } of commands) {
     const kind = DELETE_COMMANDS.has(name) ? "deletes" : MOVE_COMMANDS.has(name) ? "moves" : null;
