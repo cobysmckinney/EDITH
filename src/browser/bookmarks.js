@@ -5,10 +5,10 @@
 // content. Independent of Electron; the desktop's browser
 // (src/desktop/browser-view.js) is the one that reads and writes it, for the
 // Browser panel and for the browser tool alike.
-import { copyFileSync, readFileSync } from "node:fs";
+import { defineStore } from "../core/store.js";
+import { isRecord } from "../is-record.js";
 import { join } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
-import { writeJsonAtomic } from "../desktop/json-file.js";
 import { isWebUrl, MAX_URL_CHARS, MAX_BOOKMARK_TITLE_CHARS, MAX_BOOKMARK_NOTE_CHARS, BOOKMARK_ID } from "./operations.js";
 
 export const BOOKMARKS_PATH = join(CONFIG_DIR, "bookmarks.json");
@@ -49,34 +49,48 @@ export function bookmarkMatches(bookmark, query) {
   return String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean).every((word) => text.includes(word));
 }
 
+// The file as a list: { bookmarks (newest first), nextId }.
+function listOf(saved) {
+  const seen = new Set();
+  const bookmarks = (Array.isArray(saved.bookmarks) ? saved.bookmarks : []).map(bookmarkOf)
+    .filter((bookmark) => bookmark && !seen.has(bookmark.id) && !seen.has(bookmark.url) && seen.add(bookmark.id) && seen.add(bookmark.url))
+    .slice(0, MAX_BOOKMARKS);
+  const highest = Math.max(0, ...bookmarks.map((bookmark) => Number(bookmark.id.slice(1))));
+  return { bookmarks, nextId: Math.max(highest + 1, Number.isSafeInteger(saved.nextId) ? saved.nextId : 1) };
+}
+
+// A file that is not a JSON object is damaged (src/core/store.js): it is set
+// aside as bookmarks.json.unreadable-<time> and its last good copy put back.
+function parseBookmarks(text) {
+  const saved = JSON.parse(text);
+  if (!isRecord(saved)) throw new Error("Not a bookmark list.");
+  return saved;
+}
+
 // path: the bookmarks file. now(): the time a bookmark is saved at.
 export function createBookmarkStore({ path = BOOKMARKS_PATH, now = Date.now } = {}) {
-  // The file as last read: { bookmarks (newest first), nextId, damaged }.
+  const file = defineStore({ name: "bookmarks", path, parse: parseBookmarks, format: (value) => JSON.stringify(value), empty: () => ({}) });
+  // The file as last read.
   let state = null;
-
-  function read() {
-    let text;
-    try { text = readFileSync(path, "utf8"); } catch { return { bookmarks: [], nextId: 1, damaged: false }; }
-    let saved;
-    try { saved = JSON.parse(text); } catch { return { bookmarks: [], nextId: 1, damaged: true }; }
-    const seen = new Set();
-    const bookmarks = (Array.isArray(saved?.bookmarks) ? saved.bookmarks : []).map(bookmarkOf)
-      .filter((bookmark) => bookmark && !seen.has(bookmark.id) && !seen.has(bookmark.url) && seen.add(bookmark.id) && seen.add(bookmark.url))
-      .slice(0, MAX_BOOKMARKS);
-    const highest = Math.max(0, ...bookmarks.map((bookmark) => Number(bookmark.id.slice(1))));
-    return { bookmarks, nextId: Math.max(highest + 1, Number.isSafeInteger(saved?.nextId) ? saved.nextId : 1), damaged: false };
-  }
 
   // Another Wingman process may have written the file: every change starts
   // from what is on disk now.
-  const refresh = () => { state = read(); return state; };
+  const refresh = () => { state = listOf(file.read()); return state; };
   const current = () => state ?? refresh();
 
-  function write(next) {
-    // A file that could not be read is kept beside the new one, not lost.
-    if (next.damaged) { try { copyFileSync(path, `${path}.damaged`); } catch { /* nothing to keep */ } }
-    writeJsonAtomic(path, { version: 1, nextId: next.nextId, bookmarks: next.bookmarks });
-    state = { ...next, damaged: false };
+  // Changes the list under the file's lock, keeping the file's other fields.
+  // edit(list) returns the new { bookmarks, nextId }, or undefined to leave
+  // the file as it is.
+  function change(edit) {
+    let result;
+    file.update((saved) => {
+      const next = edit(listOf(saved));
+      if (!next) return undefined;
+      result = next;
+      return { ...saved, version: 1, nextId: next.nextId, bookmarks: next.bookmarks };
+    });
+    if (result) state = result;
+    return result;
   }
 
   return {
@@ -95,27 +109,31 @@ export function createBookmarkStore({ path = BOOKMARKS_PATH, now = Date.now } = 
     save({ url, title, note, by = "user" }) {
       const key = bookmarkUrl(url);
       if (!key) return null;
-      const next = refresh();
-      const existing = next.bookmarks.find((bookmark) => bookmark.url === key);
-      if (existing) {
-        const changed = { ...existing, title: plainLine(title, MAX_BOOKMARK_TITLE_CHARS) || existing.title,
-          note: note === undefined ? existing.note : plainLine(note, MAX_BOOKMARK_NOTE_CHARS) };
-        write({ ...next, bookmarks: next.bookmarks.map((bookmark) => (bookmark === existing ? changed : bookmark)) });
-        return { bookmark: { ...changed }, updated: true };
-      }
-      if (next.bookmarks.length >= MAX_BOOKMARKS) throw new Error(`There are ${MAX_BOOKMARKS} bookmarks, the most Wingman keeps. Remove one first.`);
-      const bookmark = { id: `b${next.nextId}`, url: key, title: plainLine(title, MAX_BOOKMARK_TITLE_CHARS) || hostOf(key),
-        note: plainLine(note, MAX_BOOKMARK_NOTE_CHARS), by: SAVERS.has(by) ? by : "user", savedAt: new Date(now()).toISOString() };
-      write({ ...next, nextId: next.nextId + 1, bookmarks: [bookmark, ...next.bookmarks] });
-      return { bookmark: { ...bookmark }, updated: false };
+      let saved;
+      change((list) => {
+        const existing = list.bookmarks.find((bookmark) => bookmark.url === key);
+        if (existing) {
+          const changed = { ...existing, title: plainLine(title, MAX_BOOKMARK_TITLE_CHARS) || existing.title,
+            note: note === undefined ? existing.note : plainLine(note, MAX_BOOKMARK_NOTE_CHARS) };
+          saved = { bookmark: { ...changed }, updated: true };
+          return { ...list, bookmarks: list.bookmarks.map((bookmark) => (bookmark === existing ? changed : bookmark)) };
+        }
+        if (list.bookmarks.length >= MAX_BOOKMARKS) throw new Error(`There are ${MAX_BOOKMARKS} bookmarks, the most Wingman keeps. Remove one first.`);
+        const bookmark = { id: `b${list.nextId}`, url: key, title: plainLine(title, MAX_BOOKMARK_TITLE_CHARS) || hostOf(key),
+          note: plainLine(note, MAX_BOOKMARK_NOTE_CHARS), by: SAVERS.has(by) ? by : "user", savedAt: new Date(now()).toISOString() };
+        saved = { bookmark: { ...bookmark }, updated: false };
+        return { ...list, nextId: list.nextId + 1, bookmarks: [bookmark, ...list.bookmarks] };
+      });
+      return saved;
     },
     // Removes one by id. Returns the bookmark removed, or null when there is none.
     remove(id) {
-      const next = refresh();
-      const found = next.bookmarks.find((bookmark) => bookmark.id === id);
-      if (!found) return null;
-      write({ ...next, bookmarks: next.bookmarks.filter((bookmark) => bookmark !== found) });
-      return { ...found };
+      let found = null;
+      change((list) => {
+        found = list.bookmarks.find((bookmark) => bookmark.id === id) ?? null;
+        return found ? { ...list, bookmarks: list.bookmarks.filter((bookmark) => bookmark !== found) } : undefined;
+      });
+      return found ? { ...found } : null;
     },
   };
 }

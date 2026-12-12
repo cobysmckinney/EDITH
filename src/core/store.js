@@ -4,6 +4,7 @@
 //
 //   const store = defineStore({ name, path, kind, parse, format, empty });
 //   store.read()               the value; a damaged file is dealt with below
+//   store.check()              { value, incident }: what was done about one
 //   store.update(change)       lock, read, change(value), replace
 //   store.updateAsync(change)  the same for the desktop's main process
 //   store.replace(value)       write the whole value, under the lock
@@ -65,10 +66,13 @@ export function storeIncidents() {
   return incidents.map((incident) => ({ ...incident }));
 }
 
+// Records an incident; returns it.
 function report(name, outcome, kept) {
-  incidents.push({ store: name, outcome, at: new Date().toISOString(), kept });
+  const incident = { store: name, outcome, at: new Date().toISOString(), ...(kept ? { kept } : {}) };
+  incidents.push(incident);
   if (incidents.length > MAX_INCIDENTS) incidents.shift();
   recordDiagnostic("store_unreadable", { store: name, outcome });
+  return { ...incident };
 }
 
 // The file's text, or null when there is none.
@@ -159,15 +163,15 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     let kept;
     try { kept = setAside(file, kind); }
     catch {
-      report(name, "unrepaired");
-      return { value: backup ? backup.value : empty(), stuck: true };
+      const incident = report(name, "unrepaired");
+      return { value: backup ? backup.value : empty(), stuck: true, incident };
     }
     if (backup) {
       try { replaceStoreFile(file, backup.text, modes); }
       catch { /* read from the .bak again next time */ }
     }
-    report(name, backup ? "restored" : "set_aside", basename(kept));
-    return { value: backup ? backup.value : empty() };
+    const incident = report(name, backup ? "restored" : "set_aside", basename(kept));
+    return { value: backup ? backup.value : empty(), incident };
   }
 
   // { value, stuck }. locked: this process holds the file's lock already.
@@ -213,6 +217,9 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     name, kind,
     path: () => pathOf(),
     read: () => load(pathOf(), false).value,
+    // read(), and what was done about a damaged file: { value, incident },
+    // incident as storeIncidents() lists it, or null when the file was fine.
+    check: () => { const { value, incident = null } = load(pathOf(), false); return { value, incident }; },
     // Returns what was saved, or undefined when change saved nothing.
     update: (change, { waitMs } = {}) => {
       const file = pathOf();

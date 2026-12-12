@@ -6,7 +6,7 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import module from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -117,10 +117,17 @@ test("the list has a limit, and a file that is not the list is kept aside", () =
   writeFileSync(damaged, "{ not the list");
   const recovering = createBookmarkStore({ path: damaged });
   assert.deepEqual(recovering.list(), []);
-  assert.equal(existsSync(`${damaged}.damaged`), false, "reading changes nothing");
+  // Set aside, not overwritten (src/core/store.js).
+  const kept = readdirSync(fixture).filter((name) => name.startsWith("damaged.json.unreadable-"));
+  assert.equal(kept.length, 1);
+  assert.equal(readFileSync(join(fixture, kept[0]), "utf8"), "{ not the list");
   recovering.save({ url: "https://fresh.example/" });
-  assert.equal(readFileSync(`${damaged}.damaged`, "utf8"), "{ not the list");
   assert.equal(JSON.parse(readFileSync(damaged, "utf8")).bookmarks.length, 1);
+
+  // A field of a newer release is kept by every write.
+  writeFileSync(mixed, JSON.stringify({ version: 1, nextId: 9, folders: ["work"], bookmarks: [] }));
+  createBookmarkStore({ path: mixed }).save({ url: "https://f.example/" });
+  assert.deepEqual(JSON.parse(readFileSync(mixed, "utf8")).folders, ["work"]);
 });
 
 test("two Wingman processes add to the same list", () => {
