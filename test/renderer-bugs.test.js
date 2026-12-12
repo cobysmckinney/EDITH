@@ -560,7 +560,7 @@ test("the address bar takes the keyboard for a Ctrl+L pressed while it is shown,
   // panel is mounted anew each time it is shown.
   const app = await rendererSource("App.jsx");
   assert.match(app, /else if \(event\?\.type === 'browser-focus-address'\) setFocusAddress\(value => value \+ 1\);/);
-  assert.match(app, /\{browserShown && <BrowserPanel [^>]*focusAddress=\{browser\.focusAddress\}/);
+  assert.match(app, /\{browserShown && (?:<ErrorBoundary [^>]*>)?<BrowserPanel [^>]*focusAddress=\{browser\.focusAddress\}/);
   // So the count the bar mounts with is an old request: only a change takes focus.
   const address = componentBody(await rendererSource("BrowserPanel.jsx"), "AddressBar");
   assert.match(address, /const shownFocusRequest = useRef\(focusRequest\);\n  useEffect\(\(\) => \{\n    if \(focusRequest === shownFocusRequest\.current\) return;\n    shownFocusRequest\.current = focusRequest;\n    field\.current\?\.focus\(\);\n    field\.current\?\.select\(\);\n  \}, \[focusRequest\]\);/);
