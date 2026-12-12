@@ -37,6 +37,14 @@ export function normalizeUsage(usage) {
   };
 }
 
+// Input tokens written to a prompt cache, when the provider says. Anthropic
+// names them cache_creation_input_tokens; OpenAI-style gateways that report
+// them put them in prompt_tokens_details. Undefined when not reported.
+export function cacheWriteTokens(usage) {
+  return [usage?.prompt_tokens_details?.cache_write_tokens, usage?.prompt_tokens_details?.cache_creation_tokens,
+    usage?.cache_creation_input_tokens].find((value) => Number.isFinite(value) && value >= 0);
+}
+
 export function estimateCost(usage, prices = {}) {
   if (!Number.isFinite(prices.input) || !Number.isFinite(prices.output)) return null;
   const cachedPrice = Number.isFinite(prices.cachedInput) ? prices.cachedInput : prices.input;

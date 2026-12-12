@@ -59,8 +59,8 @@ export const ERROR_FIELDS = Object.freeze(["failure", "error_code", "error_finge
 export const NUMBER_FIELDS = Object.freeze([
   "ok", "attempted", "port", "duration_ms", "status", "exit_code", "tab_count", "selection_required", "script_line",
   "round", "rounds", "tool_calls", "attempt", "retries", "count", "chars", "chars_before", "chars_after", "dropped",
-  "messages", "result_chars", "bytes", "prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens",
-  "total_tokens", "request", "depth", "items", "images", "cost_microusd",
+  "messages", "result_chars", "max_result_chars", "bytes", "prompt_tokens", "completion_tokens", "cached_tokens",
+  "cache_write_tokens", "reasoning_tokens", "total_tokens", "request", "depth", "items", "images", "cost_microusd",
 ]);
 
 // Deliberately store metadata only. Arbitrary error messages can echo passwords,
