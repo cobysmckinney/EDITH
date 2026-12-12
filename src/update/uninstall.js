@@ -18,6 +18,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { installRoot, versionsDir } from "./versions.js";
+import { DATA_DIR_LABEL, dataDir } from "../data-dir.js";
 import { processAlive } from "../process-owner.js";
 import { POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, powerShellHost, windowsSystemTool } from "../windows-system.js";
 import { terminalCommandPath } from "../desktop/app-identity.js";
@@ -29,7 +30,7 @@ export const UNINSTALL_USAGE = [
   "",
   "Removes this installed copy of Wingman: its shortcuts or menu entry, the edith",
   "command, the desktop runtime it unpacked and its install folder.",
-  "  --data   also delete your Wingman data folder (~/.edith: chats, memory, skills, settings)",
+  `  --data   also delete your Wingman data folder (${DATA_DIR_LABEL}: chats, memory, skills, settings)`,
   "  --yes    do not ask (for scripts)",
   "Node.js, where installed, stays. A git checkout is never removed.",
 ].join("\n");
@@ -136,8 +137,8 @@ function jsonRecords(directory) {
 }
 
 // Processes that Wingman's own records say are running: [{ pid, what }].
-export function recordedEdithProcesses({ root, home, selfPids, alive = processAlive }) {
-  const edith = join(home, ".edith");
+export function recordedEdithProcesses({ root, home, env = process.env, selfPids, alive = processAlive }) {
+  const edith = dataDir({ home, env });
   const found = [];
   const add = (pid, startedAt, what) => {
     if (Number.isSafeInteger(pid) && !selfPids.has(pid) && alive(pid, startedAt) && !found.some((entry) => entry.pid === pid)) found.push({ pid, what });
@@ -232,8 +233,12 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
   const machineFolder = platform === "win32" && env.ProgramFiles ? join(env.ProgramFiles, "Wingman") : null;
   const machine = machineFolder ? join(machineFolder, "electron") : null;
   if (machine && existsSync(machine)) admin.push({ label: "Desktop runtime under Program Files (shared by every user of this computer)", path: machine, bytes: pathSize(machine), machineRuntime: true });
-  const data = join(home, ".edith");
-  if (withData && existsSync(data)) remove.push({ label: "Your Wingman data (chats, memory, skills, bots, settings, keys)", path: data, bytes: pathSize(data) });
+  const data = dataDir({ home, env });
+  // A folder chosen with WINGMAN_HOME can be any folder at all, so it is
+  // never deleted for the user, not even with --data.
+  const chosen = data !== dataDir({ home, env: {} });
+  if (chosen && existsSync(data)) kept.push(`Your data in ${data} (WINGMAN_HOME: chats, memory, skills, bots, settings). Delete it yourself if you no longer need it.`);
+  else if (withData && existsSync(data)) remove.push({ label: "Your Wingman data (chats, memory, skills, bots, settings, keys)", path: data, bytes: pathSize(data) });
   else if (existsSync(data)) kept.push(`Your data in ${data} (chats, memory, skills, bots, settings). Delete it too with: uninstall --data`);
   if (canChange(root)) remove.push({ label: "Install folder", path: root, bytes: pathSize(root), last: true });
   else admin.push({ label: "Install folder (installed by an administrator; shared by every user of this computer)", path: root, bytes: pathSize(root), installFolder: true,
@@ -356,7 +361,7 @@ export async function runUninstall(args = [], options = {}) {
     ...(options.execPath ? { execPath: options.execPath } : {}) });
   if (plan.refusal) { write(plan.refusal); return 1; }
   const selfPids = new Set([process.pid, process.ppid]);
-  const running = [...recordedEdithProcesses({ root, home, selfPids }),
+  const running = [...recordedEdithProcesses({ root, home, env, selfPids }),
     ...scannedEdithProcesses(options.processes ?? listProcesses(env, platform), { root, runtimeDirectory: runtimeCacheDirectory({ env, platform }), selfPids, platform })];
   if (running.length) {
     const which = [...new Map(running.map((entry) => [entry.pid, entry])).values()].slice(0, 5).map(({ pid, what }) => `${what} (pid ${pid})`).join(", ");

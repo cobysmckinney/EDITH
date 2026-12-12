@@ -54,6 +54,7 @@
 import { workspaceDirectory } from "./workspace.js";
 import { win32, posix } from "node:path";
 import { homedir } from "node:os";
+import { dataFolderNamePattern } from "./data-dir.js";
 import { ipCommandProblem } from "./command-verbs.js";
 
 export const RISK_CATEGORIES = Object.freeze({
@@ -1273,9 +1274,11 @@ const TEXT_RULES = [
     pattern: /getnetworkcredential\s*\(\s*\)\s*\.password|get-credential[\s\S]*(export-clixml|out-file|set-content|convertfrom-securestring)|ptrtostringauto[\s\S]*securestringtobstr|securestringtobstr/,
     reason: "exports a credential in readable form" },
   // Every Wingman folder but the ones the model is told to use: tools are
-  // imported and skills read into the prompt on the next round.
+  // imported and skills read into the prompt on the next round. The data
+  // folder is known by every name it has had or will have (.edith, .wingman)
+  // and by its own (src/data-dir.js), so a move never leaves it unguarded.
   { category: "credentials", label: "Accesses Wingman's private config or secrets",
-    pattern: /\.edith\b(?![\\/]+(outputs|downloads|attachments|artifacts|scratch)(?![\w.-])(?![^\s'"]*\.\.))/,
+    pattern: new RegExp(String.raw`(?:${dataFolderNamePattern(undefined, { lowerCase: true })})\b(?![\\/]+(outputs|downloads|attachments|artifacts|scratch)(?![\w.-])(?![^\s'"]*\.\.))`),
     reason: "Wingman's folder holds API keys and saved sign-ins, the approvals file that controls what runs without asking, and the tools and skills it loads" },
 ];
 

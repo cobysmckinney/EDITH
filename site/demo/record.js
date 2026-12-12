@@ -29,6 +29,8 @@ os.homedir = () => home;
 // The workspace is the working folder: the fixture home, not this checkout.
 process.chdir(home);
 syncBuiltinESMExports();
+// A data folder chosen for this computer would replace the fixture's.
+delete process.env.WINGMAN_HOME;
 app.setPath('userData', join(fixture, 'electron'));
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -115,7 +117,9 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 // --- Configuration, memories, schedule and bots --------------------------------
-const edith = join(home, '.edith');
+// Imported once home is the fixture: the resolver reads it when loaded.
+const { dataDir } = await import('../../src/data-dir.js');
+const edith = dataDir({ home });
 mkdirSync(join(edith, 'memory'), { recursive: true });
 writeFileSync(join(edith, 'config'), `API_URL=${base}/v1\nAPI_KEY=demo\nMODEL=${MODEL}\nTOOL_MODE=native\nRECOVERY_ENABLED=0\nLEARNING=off\n` +
   `SEARCH_PROVIDER=searxng\nSEARCH_URL=${base}/\nPRICE_INPUT_PER_MTOK=0.2\nPRICE_OUTPUT_PER_MTOK=0.6\n`);

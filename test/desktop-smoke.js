@@ -281,6 +281,8 @@ const fixture = mkdtempSync(join(os.tmpdir(), 'edith-desktop-smoke-'));
 const originalHome = os.homedir;
 os.homedir = () => fixture;
 syncBuiltinESMExports();
+// A data folder chosen for this computer would replace the fixture's.
+delete process.env.WINGMAN_HOME;
 app.setPath('userData', join(fixture, 'electron'));
 const server = createServer((request, response) => {
   let body = '';

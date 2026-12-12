@@ -1,9 +1,11 @@
 import { join, dirname, resolve as _resolve } from "node:path";
-import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { powerShellHost } from "./windows-system.js";
+import { DATA_DIR } from "./data-dir.js";
 
-export const CONFIG_DIR = join(homedir(), ".edith");
+// Wingman's data folder, as src/data-dir.js resolves it. Every message that
+// names the folder or a file in it writes it as DATA_DIR_LABEL from there.
+export const CONFIG_DIR = DATA_DIR;
 export const CONFIG_PATH = join(CONFIG_DIR, "config");
 export const SESSION_DIR = join(CONFIG_DIR, "sessions");
 export const AGENTS_FILENAME = "AGENTS.md";
