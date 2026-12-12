@@ -5,11 +5,10 @@
 //   "0 8 * * 1-5"          cron: minute hour day-of-month month day-of-week
 //   "every 30m" / "every 2h" / "every 1d"
 //   "at 2026-09-26 09:00"  once
-import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { SCHEDULE_PATH } from "./constants.js";
-import { replaceStoreFile, withStoreLock } from "./store-file.js";
+import { defineStore } from "./core/store.js";
 import { oneLine } from "./plain-text.js";
 
 const MAX_JOBS = 100;
@@ -173,25 +172,35 @@ export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
   return null;
 }
 
-// A missing file means no jobs. Any other failure (corrupt JSON, a file held
-// by antivirus) throws, so a read-modify-write never replaces the stored jobs
-// with an empty list.
-export function readJobs(path = SCHEDULE_PATH) {
-  let text;
-  try { text = readFileSync(path, "utf8"); }
-  catch (error) {
-    if (error.code === "ENOENT") return [];
-    throw new Error(`Could not read scheduled tasks (${error.code ?? "read failed"}); they were left unchanged.`, { cause: error });
-  }
-  let data;
-  try { data = JSON.parse(text); }
-  catch (error) { throw new Error(`Scheduled tasks file ${path} is not valid JSON; fix or remove it. It was left unchanged.`, { cause: error }); }
-  if (!data || !Array.isArray(data.jobs)) throw new Error(`Scheduled tasks file ${path} has an unexpected format; fix or remove it. It was left unchanged.`);
-  return data.jobs.filter((job) => job && typeof job.id === "string");
+// The job store, on the store layer (src/core/store.js): a damaged
+// schedule.json is set aside as schedule.json.unreadable-<time> and the jobs
+// run from its last good copy, schedule.json.bak, so scheduling never stops
+// until the user fixes JSON by hand. Without a good copy the damaged file is
+// still kept and the list starts empty. Top-level fields this release does
+// not know are kept; the file stays { jobs: [...] }, as 6.4 reads it.
+function parseScheduleFile(text) {
+  const data = JSON.parse(text);
+  if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.jobs)) throw new Error("Not a scheduled tasks file.");
+  return { ...data, jobs: data.jobs.filter((job) => job && typeof job.id === "string") };
 }
 
-function writeJobs(jobs, path = SCHEDULE_PATH) {
-  replaceStoreFile(path, `${JSON.stringify({ jobs }, null, 2)}\n`);
+const scheduleStores = new Map();
+function scheduleStore(path) {
+  let store = scheduleStores.get(path);
+  if (!store) {
+    store = defineStore({ name: "schedule", path, parse: parseScheduleFile, empty: () => ({ jobs: [] }) });
+    scheduleStores.set(path, store);
+  }
+  return store;
+}
+
+// Reads the store's value. A missing file means no jobs; a damaged one is
+// dealt with by the store layer. A file that cannot be read at all (held by
+// antivirus) throws, so a read-modify-write never replaces the stored jobs
+// with an empty list.
+export function readJobs(path = SCHEDULE_PATH) {
+  try { return scheduleStore(path).read().jobs; }
+  catch (error) { throw new Error(`Could not read scheduled tasks (${error.code ?? "read failed"}); they were left unchanged.`, { cause: error }); }
 }
 
 // Read-modify-write in one step; `change` returns the new job list. The
@@ -200,12 +209,26 @@ function writeJobs(jobs, path = SCHEDULE_PATH) {
 // never written over. `change` must be synchronous and not update jobs itself.
 // A change that keeps every job as it was writes nothing.
 export function updateJobs(change, path = SCHEDULE_PATH) {
-  return withStoreLock(path, () => {
-    const current = readJobs(path);
-    const jobs = change(current);
-    if (!sameJobs(current, jobs)) writeJobs(jobs, path);
-    return jobs;
-  });
+  let jobs;
+  try {
+    scheduleStore(path).update((stored) => {
+      jobs = change(stored.jobs);
+      return sameJobs(stored.jobs, jobs) ? undefined : { ...stored, jobs };
+    });
+  } catch (error) {
+    // A damaged file that could not be set aside is never written over.
+    if (error.code === "ESTORE") throw new Error("The scheduled tasks file could not be read or set aside; it was left unchanged.", { cause: error });
+    throw error;
+  }
+  return jobs;
+}
+
+// What the Schedule and Bots pages say about a damaged schedule.json: the
+// newest damaged copy that was set aside, { kept, at }, or null when there
+// is none. The jobs then run from the last good copy (or start empty).
+export function scheduleFileNotice(path = SCHEDULE_PATH) {
+  const newest = scheduleStore(path).keptCopies().at(-1);
+  return newest ? { kept: newest.name, at: newest.at } : null;
 }
 
 const sameJobs = (before, after) => before.length === after.length && before.every((job, index) => job === after[index]);

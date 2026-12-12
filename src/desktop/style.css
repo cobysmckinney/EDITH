@@ -677,6 +677,9 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .view-error p { margin: 0; }
 .view-error-overlay { position: fixed; z-index: 40; right: 16px; bottom: 16px; margin: 0; box-shadow: 0 12px 30px var(--shadow); }
 .page-warning { margin-top: 18px; padding: 10px 14px; border-radius: var(--radius); background: var(--attention-tint); color: var(--attention); font-size: 13px; overflow-wrap: anywhere; }
+/* A store that could not be read (#778): one quiet line, as the u-banner of the UI 27 boards (design/ui27). */
+.store-notice { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding: 10px 14px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.store-notice span { flex: 1; min-width: 0; }
 .row-error { margin-top: 4px; color: var(--danger); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .search-field { flex: 1 1 260px; min-width: 180px; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--faint); }
@@ -919,6 +922,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .update-bar-progress { width: 120px; accent-color: var(--attention); }
 .place-row.has-dot { position: relative; }
 .nav-dot { position: absolute; top: 7px; left: 23px; width: 7px; height: 7px; border-radius: 50%; background: var(--attention); }
+.update-ready-bar.is-notice { background: var(--raised); }
 .background-banner { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; padding: 12px 14px; border-radius: var(--radius); background: var(--success-tint); color: var(--ink); font-size: 13px; }
 .provider-row { display: flex; align-items: center; gap: 14px; }
 .provider-row .row-title { flex-wrap: wrap; }

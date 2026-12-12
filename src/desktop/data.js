@@ -6,12 +6,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
 import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
-import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, updateJob, isWaitingForNetwork } from '../schedule.js';
+import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, updateJob, isWaitingForNetwork, scheduleFileNotice } from '../schedule.js';
 import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';
 import { recentRuns, botFromScheduledTask } from '../bots.js';
 import { schedulerStatus, removeScheduledJob } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView, customToolDefinitions } from '../extensions.js';
-import { readApprovalRules, addApprovalRule, removeApprovalRule, moveApprovalRule, parseRules, ruleNote } from '../approvals.js';
+import { readApprovalRules, addApprovalRuleAsync, removeApprovalRuleAsync, moveApprovalRuleAsync, parseRules, ruleNote } from '../approvals.js';
 import { TOOL_DEFINITIONS } from '../tool-definitions.js';
 import { PROPOSE_PLAN_NAME } from '../agent/modes.js';
 import { usageReport, readUsageLedger, USAGE_PERIODS } from '../usage.js';
@@ -160,15 +160,27 @@ function readJobViews() {
   catch (error) { return { jobs: [], error: error.message }; }
 }
 
+// A damaged schedule.json that was set aside (#778): { kept, at, folder },
+// the copy's file name, when it was set aside and the data folder's name,
+// or null. The Schedule and Bots pages show a quiet banner for it.
+function scheduleFileView() {
+  try {
+    const notice = scheduleFileNotice();
+    return notice ? { kept: notice.kept, at: notice.at, folder: DATA_DIR_LABEL } : null;
+  } catch { return null; }
+}
+
 // Whether the scheduler runs, and where. The Bots view needs only this part.
 export function schedulerView() {
   const status = schedulerStatus();
   return { running: status.running, here: Boolean(status.self), enabled: readTunables().tunables.schedulerEnabled,
-    blocked: Boolean(status.blocked), reason: status.blocked ? status.reason ?? null : null };
+    blocked: Boolean(status.blocked), reason: status.blocked ? status.reason ?? null : null, fileNotice: scheduleFileView() };
 }
 
 export function scheduleView() {
-  return { scheduler: schedulerView(), ...readJobViews() };
+  // The jobs first: reading them sets a damaged file aside, which the scheduler view then reports.
+  const jobs = readJobViews();
+  return { scheduler: schedulerView(), ...jobs };
 }
 
 export function createJobFromDesktop(fields, workspace) {
@@ -245,26 +257,25 @@ export function addPermissionFromDesktop(rule) {
   const clean = Object.fromEntries(Object.entries(rule).filter(([, value]) => value.trim() !== '').map(([key, value]) => [key, value.trim()]));
   const { warnings } = parseRules({ rules: [clean] });
   if (warnings.length) throw new Error(warnings[0].replace(/^approvals\.json rule 1 ignored: /, ''));
-  addApprovalRule({ ...clean, note: ruleNote('Added in Settings') });
-  return permissionsView();
+  // The request is checked at once; the save waits for another process's
+  // lock without holding up the window, and resolves the new view.
+  return addApprovalRuleAsync({ ...clean, note: ruleNote('Added in Settings') }).then(() => permissionsView());
 }
 
 // index and the rule's id as listed; a list that is out of date is refused
-// by removeApprovalRule.
+// by removeApprovalRule. Resolves the new view.
 export function removePermissionFromDesktop(index, id) {
   if (!Number.isSafeInteger(index) || typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) throw new Error('Invalid rule removal.');
-  removeApprovalRule(index, id);
-  return permissionsView();
+  return removeApprovalRuleAsync(index, id).then(() => permissionsView());
 }
 
 // index, direction (up or down) and the rule's id as listed; a list that is
-// out of date is refused by moveApprovalRule.
+// out of date is refused by moveApprovalRule. Resolves the new view.
 export function movePermissionFromDesktop(index, direction, id) {
   if (!Number.isSafeInteger(index) || !['up', 'down'].includes(direction) || typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) {
     throw new Error('Invalid rule move.');
   }
-  moveApprovalRule(index, direction, id);
-  return permissionsView();
+  return moveApprovalRuleAsync(index, direction, id).then(() => permissionsView());
 }
 
 function pricesConfigured() {

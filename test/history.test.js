@@ -215,3 +215,11 @@ test("the launcher passes its start time to the desktop process", () => {
   const source = readFileSync(new URL("../src/desktop/launch.js", import.meta.url), "utf8");
   assert.match(source, /\[LAUNCHED_AT_ENV\]: String\(launchedAt\)/);
 });
+
+test("History's row for conversations that could not be read (#778)", () => {
+  assert.equal(view.unreadableSessionsText(undefined), "");
+  assert.equal(view.unreadableSessionsText({ count: 0, folder: "~/.edith/sessions/unreadable" }), "");
+  assert.equal(view.unreadableSessionsText({ count: 1, folder: "~/.edith/sessions/unreadable" }), "1 conversation could not be read (kept in ~/.edith/sessions/unreadable)");
+  assert.equal(view.unreadableSessionsText({ count: 3, folder: "~/.edith/sessions/unreadable" }), "3 conversations could not be read (kept in ~/.edith/sessions/unreadable)");
+  assert.equal(view.unreadableSessionsText({ count: 2 }), "2 conversations could not be read (kept in sessions/unreadable)");
+});

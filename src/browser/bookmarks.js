@@ -97,20 +97,93 @@ export function createBookmarkStore({ path = BOOKMARKS_PATH, now = Date.now } = 
   const refresh = () => { state = listOf(file.read()); return state; };
   const current = () => state ?? refresh();
 
-  // Changes the list under the file's lock, keeping the file's other fields.
-  // edit(list) returns the new { bookmarks, nextId }, or undefined to leave
-  // the file as it is.
+  // The store change for edit(list), which returns the new { bookmarks,
+  // nextId } or undefined to leave the file as it is. Keeps the file's other
+  // fields. done(result) is called with what was saved, if anything.
+  const changeOf = (edit, done) => (saved) => {
+    const next = edit(listOf(saved));
+    if (!next) return undefined;
+    done(next);
+    return { ...saved, version: 1, nextId: next.nextId, bookmarks: next.bookmarks.map(stored) };
+  };
+
+  // Changes the list under the file's lock.
   function change(edit) {
     let result;
-    file.update((saved) => {
-      const next = edit(listOf(saved));
-      if (!next) return undefined;
-      result = next;
-      return { ...saved, version: 1, nextId: next.nextId, bookmarks: next.bookmarks.map(stored) };
-    });
+    file.update(changeOf(edit, (next) => { result = next; }));
     if (result) state = result;
     return result;
   }
+
+  // The same for the desktop's main process: waiting for another process's
+  // lock never holds up the window (src/core/store.js updateAsync).
+  async function changeAsync(edit) {
+    let result;
+    await file.updateAsync(changeOf(edit, (next) => { result = next; }));
+    if (result) state = result;
+    return result;
+  }
+
+  // What save, update, importMany and remove change, for either lock. Each
+  // puts its answer in out.value.
+  function saveEdit({ url, title, note, folder, by }, key, out) {
+    return (list) => {
+      const existing = list.bookmarks.find((bookmark) => bookmark.url === key);
+      if (existing) {
+        const changed = { ...existing, title: plainLine(title, MAX_BOOKMARK_TITLE_CHARS) || existing.title,
+          note: note === undefined ? existing.note : plainLine(note, MAX_BOOKMARK_NOTE_CHARS),
+          folder: folder === undefined ? existing.folder : folderName(folder) };
+        out.value = { bookmark: { ...changed }, updated: true };
+        return { ...list, bookmarks: list.bookmarks.map((bookmark) => (bookmark === existing ? changed : bookmark)) };
+      }
+      if (list.bookmarks.length >= MAX_BOOKMARKS) throw new Error(`There are ${MAX_BOOKMARKS} bookmarks, the most Wingman keeps. Remove one first.`);
+      const bookmark = newBookmark(list.nextId, key, { title, note, folder, by });
+      out.value = { bookmark: { ...bookmark }, updated: false };
+      return { ...list, nextId: list.nextId + 1, bookmarks: [bookmark, ...list.bookmarks] };
+    };
+  }
+
+  function updateEdit(id, { title, note, folder }, out) {
+    return (list) => {
+      const found = list.bookmarks.find((bookmark) => bookmark.id === id);
+      if (!found) return undefined;
+      const changed = { ...found,
+        title: title === undefined ? found.title : plainLine(title, MAX_BOOKMARK_TITLE_CHARS) || hostOf(found.url),
+        note: note === undefined ? found.note : plainLine(note, MAX_BOOKMARK_NOTE_CHARS),
+        folder: folder === undefined ? found.folder : folderName(folder) };
+      out.value = changed;
+      return { ...list, bookmarks: list.bookmarks.map((bookmark) => (bookmark === found ? changed : bookmark)) };
+    };
+  }
+
+  function importEdit(entries, by, out) {
+    return (list) => {
+      const urls = new Set(list.bookmarks.map((bookmark) => bookmark.url));
+      const added = [];
+      const counts = { added: 0, existing: 0, unusable: 0, over_limit: 0 };
+      out.value = counts;
+      let nextId = list.nextId;
+      for (const entry of entries) {
+        const key = bookmarkUrl(entry?.url);
+        if (!key) { counts.unusable++; continue; }
+        if (urls.has(key)) { counts.existing++; continue; }
+        if (list.bookmarks.length + added.length >= MAX_BOOKMARKS) { counts.over_limit++; continue; }
+        urls.add(key);
+        added.push(newBookmark(nextId++, key, { title: entry.title, folder: entry.folder, by }));
+      }
+      counts.added = added.length;
+      return added.length ? { ...list, nextId, bookmarks: [...added, ...list.bookmarks] } : undefined;
+    };
+  }
+
+  function removeEdit(id, out) {
+    return (list) => {
+      out.value = list.bookmarks.find((bookmark) => bookmark.id === id) ?? null;
+      return out.value ? { ...list, bookmarks: list.bookmarks.filter((bookmark) => bookmark !== out.value) } : undefined;
+    };
+  }
+
+  const copy = (value) => (value ? { ...value } : null);
 
   return {
     // Every bookmark, newest first, as the file has them now.
@@ -129,71 +202,55 @@ export function createBookmarkStore({ path = BOOKMARKS_PATH, now = Date.now } = 
     save({ url, title, note, folder, by = "user" }) {
       const key = bookmarkUrl(url);
       if (!key) return null;
-      let saved;
-      change((list) => {
-        const existing = list.bookmarks.find((bookmark) => bookmark.url === key);
-        if (existing) {
-          const changed = { ...existing, title: plainLine(title, MAX_BOOKMARK_TITLE_CHARS) || existing.title,
-            note: note === undefined ? existing.note : plainLine(note, MAX_BOOKMARK_NOTE_CHARS),
-            folder: folder === undefined ? existing.folder : folderName(folder) };
-          saved = { bookmark: { ...changed }, updated: true };
-          return { ...list, bookmarks: list.bookmarks.map((bookmark) => (bookmark === existing ? changed : bookmark)) };
-        }
-        if (list.bookmarks.length >= MAX_BOOKMARKS) throw new Error(`There are ${MAX_BOOKMARKS} bookmarks, the most Wingman keeps. Remove one first.`);
-        const bookmark = newBookmark(list.nextId, key, { title, note, folder, by });
-        saved = { bookmark: { ...bookmark }, updated: false };
-        return { ...list, nextId: list.nextId + 1, bookmarks: [bookmark, ...list.bookmarks] };
-      });
-      return saved;
+      const out = { value: null };
+      change(saveEdit({ url, title, note, folder, by }, key, out));
+      return out.value;
+    },
+    // save() for the desktop's main process: resolves the same.
+    async saveAsync({ url, title, note, folder, by = "user" }) {
+      const key = bookmarkUrl(url);
+      if (!key) return null;
+      const out = { value: null };
+      await changeAsync(saveEdit({ url, title, note, folder, by }, key, out));
+      return out.value;
     },
     // The user's edit of one bookmark: its title, note and folder (one left
     // undefined stays as it was; an empty title becomes the site's name).
     // Returns the bookmark, or null when there is none with that id.
-    update(id, { title, note, folder } = {}) {
-      let changed = null;
-      change((list) => {
-        const found = list.bookmarks.find((bookmark) => bookmark.id === id);
-        if (!found) return undefined;
-        changed = { ...found,
-          title: title === undefined ? found.title : plainLine(title, MAX_BOOKMARK_TITLE_CHARS) || hostOf(found.url),
-          note: note === undefined ? found.note : plainLine(note, MAX_BOOKMARK_NOTE_CHARS),
-          folder: folder === undefined ? found.folder : folderName(folder) };
-        return { ...list, bookmarks: list.bookmarks.map((bookmark) => (bookmark === found ? changed : bookmark)) };
-      });
-      return changed ? { ...changed } : null;
+    update(id, fields = {}) {
+      const out = { value: null };
+      change(updateEdit(id, fields, out));
+      return copy(out.value);
+    },
+    async updateAsync(id, fields = {}) {
+      const out = { value: null };
+      await changeAsync(updateEdit(id, fields, out));
+      return copy(out.value);
     },
     // Adds many at once (an imported file), in their order, with one write:
     // entries { url, title, folder }. An address already saved, or one a
     // bookmark does not keep, is skipped; past MAX_BOOKMARKS the rest are.
     // Returns { added, existing, unusable, over_limit } (counts).
     importMany(entries, { by = "user" } = {}) {
-      let counts;
-      change((list) => {
-        const urls = new Set(list.bookmarks.map((bookmark) => bookmark.url));
-        const added = [];
-        counts = { added: 0, existing: 0, unusable: 0, over_limit: 0 };
-        let nextId = list.nextId;
-        for (const entry of entries) {
-          const key = bookmarkUrl(entry?.url);
-          if (!key) { counts.unusable++; continue; }
-          if (urls.has(key)) { counts.existing++; continue; }
-          if (list.bookmarks.length + added.length >= MAX_BOOKMARKS) { counts.over_limit++; continue; }
-          urls.add(key);
-          added.push(newBookmark(nextId++, key, { title: entry.title, folder: entry.folder, by }));
-        }
-        counts.added = added.length;
-        return added.length ? { ...list, nextId, bookmarks: [...added, ...list.bookmarks] } : undefined;
-      });
-      return counts;
+      const out = { value: null };
+      change(importEdit(entries, by, out));
+      return out.value;
+    },
+    async importManyAsync(entries, { by = "user" } = {}) {
+      const out = { value: null };
+      await changeAsync(importEdit(entries, by, out));
+      return out.value;
     },
     // Removes one by id. Returns the bookmark removed, or null when there is none.
     remove(id) {
-      let found = null;
-      change((list) => {
-        found = list.bookmarks.find((bookmark) => bookmark.id === id) ?? null;
-        return found ? { ...list, bookmarks: list.bookmarks.filter((bookmark) => bookmark !== found) } : undefined;
-      });
-      return found ? { ...found } : null;
+      const out = { value: null };
+      change(removeEdit(id, out));
+      return copy(out.value);
+    },
+    async removeAsync(id) {
+      const out = { value: null };
+      await changeAsync(removeEdit(id, out));
+      return copy(out.value);
     },
   };
 }

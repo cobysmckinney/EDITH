@@ -1,0 +1,1 @@
+When the Wingman process that runs your scheduled tasks and bots is closed by force or crashes, another one (the window, the terminal or the background scheduler) takes over at its next check instead of waiting several minutes for the old one's lock to go stale. Two Wingman processes still never run your tasks at the same time, including an older Wingman you switched back to.

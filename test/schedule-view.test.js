@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { schedulerNotice, scheduleLoadError, jobErrorText, describeSchedule, scheduleFrom, whenFromSchedule, DEFAULT_WHEN, DAYS } from "../src/desktop/renderer/schedule-view.js";
+import { schedulerNotice, scheduleLoadError, jobErrorText, describeSchedule, scheduleFrom, whenFromSchedule, DEFAULT_WHEN, DAYS,
+  scheduleFileNoticeText, scheduleFileNoticeDismissed, dismissScheduleFileNotice } from "../src/desktop/renderer/schedule-view.js";
 
 // --- A schedule's text and the When fields (#263) ------------------------------
 
@@ -74,4 +75,22 @@ test("job error text appears only for failed or interrupted jobs", () => {
   assert.equal(jobErrorText({ lastStatus: "Failed", lastError: "<b>boom</b>" }), "<b>boom</b>");
   assert.equal(jobErrorText({ lastStatus: "Finished", lastError: "stale" }), "");
   assert.equal(jobErrorText({ lastStatus: "Failed", lastError: null }), "");
+});
+
+// --- A damaged schedule.json (#778) ----------------------------------------------
+
+test("a damaged schedule file gets one quiet banner that names the kept copy, until dismissed", () => {
+  assert.equal(scheduleFileNoticeText(null), "");
+  assert.equal(scheduleFileNoticeText({ kept: "" }), "");
+  const notice = { kept: "schedule.json.unreadable-20261211T101500123Z", at: "2026-12-11T10:15:00.123Z", folder: "~/.edith" };
+  const text = scheduleFileNoticeText(notice);
+  assert.match(text, /^The scheduled tasks file could not be read on .+, so Wingman carried on from its last good copy\. /);
+  assert.ok(text.endsWith("The damaged file is kept as schedule.json.unreadable-20261211T101500123Z in ~/.edith."));
+  assert.match(scheduleFileNoticeText({ kept: notice.kept }), /could not be read, so Wingman/, "no time: none is said");
+  const values = new Map();
+  const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  assert.equal(scheduleFileNoticeDismissed(notice, storage), false);
+  dismissScheduleFileNotice(notice, storage);
+  assert.equal(scheduleFileNoticeDismissed(notice, storage), true);
+  assert.equal(scheduleFileNoticeDismissed({ ...notice, kept: "schedule.json.unreadable-20261212T000000000Z" }, storage), false, "a newer damaged copy shows again");
 });

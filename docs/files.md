@@ -15,6 +15,7 @@ Everything Wingman stores for you is in `~/.edith` (on Windows, `%USERPROFILE%\.
 | `tools/` | Custom JavaScript tools; see [Tools](tools.md#custom-tools). |
 | `subagents/` | Personal subagents and `settings.json`; see [Skills and subagents](skills-and-subagents.md#subagents). |
 | `schedule.json`, `schedule-runs/`, `scheduler.lock` | Scheduled tasks and bots, their run reports, and the runner lock. |
+| `run/` | On macOS and Linux, the sockets of the scheduler's leases: one is connectable only while the process holding it runs. On Windows they are named pipes and leave no files. |
 | `bots/<id>.md`, `<id>.previous.md`, `<id>.history` | Each bot's notebook, its previous version and its last 30 versions. |
 | `bots/<id>.chat.json` | What was said in the bot's chat that its notebook has not taken in yet. Removed once it has. |
 | `bots/<id>.reported` | The newest run whose report the bot's chat was given. |
@@ -27,6 +28,7 @@ Everything Wingman stores for you is in `~/.edith` (on Windows, `%USERPROFILE%\.
 | `outputs/` | Full copies of results too large to show. |
 | `usage.json` | Daily token and cost totals. |
 | `logs/`, `debug/` | The metadata-only event log and saved debug packs; see [Troubleshooting](troubleshooting.md). |
+| `crashes/` | Crash dumps of the desktop app's processes, newest 10 kept. Never uploaded; they hold process memory, so share one only on purpose. See [Troubleshooting](troubleshooting.md). |
 | `background` | Chat and recovery ids of chats finishing without a window. |
 | `connections.json` | Legacy only: the retired Microsoft connector's tokens, if present. Never opened by Wingman and refused to the model's file tools. |
 | `notes.md` | Legacy only: old notes, no longer sent with requests; Settings offers to import them into AGENTS.md. |

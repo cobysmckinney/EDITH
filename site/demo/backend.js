@@ -409,6 +409,8 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     // An error in the demo's window is not saved anywhere.
     reportRendererError: value(() => false),
     debugPack: refuse,
+    // The demo never closed unexpectedly.
+    uncleanExit: { notice: value(() => null), dismiss: value(() => true) },
     // No custom tools in the demo's recorded runs.
     customTools: value(() => ({ tools: [], folder: '~/.edith/tools' })),
     // The demo has no data folder to export or import into.

@@ -415,6 +415,25 @@ test("the scheduler notice says which process runs tasks and what happens while 
   assert.equal(view.backgroundOfferDismissed(fake), true);
 });
 
+// #775, #776: where Wingman has a tray, the notes and the switch say so.
+test("with a tray the scheduler notice, the offer and the switch describe Wingman staying in the tray", () => {
+  const place = "the notification area";
+  const notice = (background) => view.schedulerNotice({ enabled: true, running: true, here: true }, background).text;
+  assert.match(notice({ supported: true, enabled: false, tray: place }),
+    /Closing the window keeps Wingman running in the notification area while one is scheduled\.[\s\S]*turn on Start Wingman in the tray at sign-in/);
+  assert.match(notice({ supported: true, enabled: true, tray: place }), /It also starts there when you sign in\./);
+  assert.match(notice({ supported: true, enabled: true, switchedOffElsewhere: true, tray: "the menu bar" }), /menu bar[\s\S]*switched off in the system's startup apps/);
+  assert.doesNotMatch(notice({ supported: true, enabled: false, tray: place }), /background scheduler/);
+  assert.match(view.backgroundOfferText({ tray: place }), /^Start Wingman in the tray when you sign in\?/);
+  assert.match(view.backgroundOfferText({ tray: null }), /^Run scheduled tasks when Wingman is closed\?/);
+  assert.deepEqual(view.backgroundSwitchText({ supported: true, enabled: false, tray: place }), { label: "Start Wingman in the tray at sign-in",
+    description: "Wingman starts in the notification area with no window when you sign in, and runs your scheduled tasks and bots. Off: they wait until you open Wingman." });
+  assert.equal(view.backgroundSwitchText({ supported: true, enabled: false, tray: null }).label, "Run scheduled tasks and bots when Wingman is closed");
+  assert.match(view.backgroundSwitchText({ supported: true, enabled: true, switchedOffElsewhere: true, tray: place }).description, /startup apps/);
+  assert.equal(view.backgroundSwitchText({ supported: false, reason: "Start Wingman from its shortcut.", tray: place }).description, "Start Wingman from its shortcut.");
+  assert.equal(view.backgroundSwitchText(null).description, "");
+});
+
 // A stand-in for reg.exe: a map of values, answering like `reg query`.
 function fakeRegistry() {
   const values = new Map();
@@ -437,16 +456,17 @@ function fakeRegistry() {
 const RUN_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
 const APPROVED_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
 
-test("Windows: the switch writes a Run value that starts the install folder's launcher hidden, and removes it", async () => {
+test("Windows: the switch writes a Run value that starts the install folder's launcher in the tray, and removes it", async () => {
   const registry = fakeRegistry();
   const root = String.raw`C:\Users\Some One\Wingman`;
   const start = autostart.createSignInStart({ platform: "win32", node: String.raw`C:\Program Files\nodejs\node.exe`, root, reg: registry.reg, home });
-  assert.deepEqual(await start.status(), { supported: true, enabled: false, running: false });
+  assert.deepEqual(await start.status(), { supported: true, enabled: false, running: false, tray: "the notification area" });
   const enabled = await start.enable();
-  assert.deepEqual(enabled, { supported: true, enabled: true, running: false, current: true, switchedOffElsewhere: false });
+  assert.deepEqual(enabled, { supported: true, enabled: true, running: false, tray: "the notification area", current: true, switchedOffElsewhere: false });
   const value = registry.values.get(`${RUN_KEY}|${autostart.ENTRY_NAME}`);
   assert.equal(value.type, "REG_SZ");
-  assert.equal(value.data, String.raw`"C:\Program Files\nodejs\node.exe" "C:\Users\Some One\Wingman\src\main.js" scheduler --detach --sign-in`);
+  // The desktop, with no window: Wingman starts in the tray (#776).
+  assert.equal(value.data, String.raw`"C:\Program Files\nodejs\node.exe" "C:\Users\Some One\Wingman\src\main.js" desktop --hidden`);
   assert.doesNotMatch(value.data, /versions/, "it points at the launcher, not a versions/<commit> folder");
   assert.equal(daemon.backgroundWanted(), true);
   // Switched off in Task Manager's Startup apps.
@@ -455,7 +475,7 @@ test("Windows: the switch writes a Run value that starts the install folder's la
   // Turning it on again here clears that.
   await start.enable();
   assert.equal((await start.status()).switchedOffElsewhere, false);
-  assert.deepEqual(await start.disable(), { supported: true, enabled: false, running: false });
+  assert.deepEqual(await start.disable(), { supported: true, enabled: false, running: false, tray: "the notification area" });
   assert.equal(registry.values.size, 0);
   assert.equal(daemon.backgroundWanted(), false);
 });
@@ -482,7 +502,7 @@ test("Windows: an entry named EDITH scheduler (before the rename) counts as on a
   registry.values.set(`${RUN_KEY}|EDITH scheduler`, { type: "REG_SZ", data: command });
   registry.values.set(`${APPROVED_KEY}|EDITH scheduler`, { type: "REG_BINARY", data: "030000000000000000000000" });
   daemon.setBackgroundWanted(true);
-  assert.deepEqual(await start.status(), { supported: true, enabled: true, running: false, current: true, switchedOffElsewhere: true });
+  assert.deepEqual(await start.status(), { supported: true, enabled: true, running: false, tray: "the notification area", current: true, switchedOffElsewhere: true });
   assert.equal(await start.repair(), true);
   assert.equal(registry.values.has(`${RUN_KEY}|EDITH scheduler`), false);
   assert.equal(registry.values.has(`${APPROVED_KEY}|EDITH scheduler`), false);
@@ -577,10 +597,56 @@ test("Linux and macOS: an autostart entry and a LaunchAgent that run the launche
   const plist = readFileSync(join(home, "Library", "LaunchAgents", "computer.ascii.edith.scheduler.plist"), "utf8");
   assert.match(plist, /<string>\/Users\/a&amp;b\/Wingman\/src\/main\.js<\/string>/);
   assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>/);
-  assert.doesNotMatch(plist, /--detach/);
+  // The desktop in the menu bar, started from Node.js, which then exits (--detach).
+  assert.match(plist, /<string>desktop<\/string>\s*<string>--detach<\/string>\s*<string>--hidden<\/string>/);
+  assert.match(plist, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
+  assert.equal((await mac.status()).tray, "the menu bar");
+  assert.equal((await linux.status()).tray, null);
   assert.equal((await mac.status()).current, true);
   await mac.disable();
   assert.equal((await mac.status()).enabled, false);
+});
+
+// #776: an older release's entry started the Node scheduler. At startup it
+// becomes the tray start, keeping Task Manager's switch, while the switch is on.
+test("Windows and macOS: an older release's scheduler --sign-in entry is rewritten to start Wingman in the tray", async () => {
+  const registry = fakeRegistry();
+  const node = String.raw`C:\Program Files\Wingman\electron\win32-x64-v44.4.5-8ea7670d94e5\electron.exe`, root = String.raw`C:\Program Files\Wingman\app`;
+  const old = autostart.windowsCommandLine([node, String.raw`${root}\src\main.js`, "scheduler", "--detach", "--sign-in"]);
+  registry.values.set(`${RUN_KEY}|${autostart.ENTRY_NAME}`, { type: "REG_SZ", data: old });
+  const disabled = { type: "REG_BINARY", data: "030000000000000000000000" };
+  registry.values.set(`${APPROVED_KEY}|${autostart.ENTRY_NAME}`, disabled);
+  const start = autostart.createSignInStart({ platform: "win32", node, root, reg: registry.reg, home });
+  assert.equal(await start.repair(), false, "the switch is off: left alone");
+  daemon.setBackgroundWanted(true);
+  assert.equal((await start.status()).current, false);
+  assert.equal(await start.repair(), true);
+  assert.equal(registry.values.get(`${RUN_KEY}|${autostart.ENTRY_NAME}`).data, `"${node}" "${root}\\src\\main.js" desktop --hidden`);
+  assert.deepEqual(registry.values.get(`${APPROVED_KEY}|${autostart.ENTRY_NAME}`), disabled, "switched off in Task Manager stays off");
+  // The runtime is the same pinned electron.exe as before.
+  assert.equal(autostart.signInCommand({ node, root, platform: "win32" })[0], node);
+  assert.equal(await start.repair(), false, "nothing left to rewrite");
+
+  const mac = autostart.createSignInStart({ platform: "darwin", node: "/usr/local/bin/node", root: "/Applications/Wingman", home });
+  const plistPath = join(home, "Library", "LaunchAgents", "computer.ascii.edith.scheduler.plist");
+  mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
+  writeFileSync(plistPath, autostart.launchAgentText(["/usr/local/bin/node", "/Applications/Wingman/src/main.js", "scheduler", "--sign-in"], home));
+  assert.equal(await mac.repair(), true);
+  assert.match(readFileSync(plistPath, "utf8"), /<string>desktop<\/string>\s*<string>--detach<\/string>\s*<string>--hidden<\/string>/);
+  assert.equal((await mac.status()).current, true);
+  await mac.disable();
+});
+
+test("closing the window starts no background scheduler where Wingman stays in the tray", () => {
+  const spawned = [];
+  const spawnProcess = (executable, args, options) => { spawned.push({ executable, args, options }); return { unref() {}, on() {} }; };
+  daemon.setBackgroundWanted(true);
+  for (const platform of ["win32", "darwin"]) {
+    const start = autostart.createSignInStart({ platform, node: "/usr/bin/node", root: "/opt/edith", home, spawnProcess, reg: fakeRegistry().reg });
+    assert.equal(start.startNow(), false, platform);
+  }
+  assert.equal(spawned.length, 0);
+  daemon.setBackgroundWanted(false);
 });
 
 test("closing the window starts the background scheduler only when the switch is on and none runs", () => {
@@ -599,14 +665,14 @@ test("closing the window starts the background scheduler only when the switch is
   assert.equal(spawned.length, 1);
 });
 
-test("only one background scheduler runs at a time", () => {
+test("only one background scheduler runs at a time", async () => {
   mkdirSync(CONFIG_DIR, { recursive: true });
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid }));
-  assert.equal(daemon.claimDaemon(), false, "a live one holds it");
+  assert.equal(await daemon.claimDaemon(), false, "a live one holds it");
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: 2147483646 }));
-  assert.equal(daemon.claimDaemon(), true, "a dead one's claim is taken over");
+  assert.equal(await daemon.claimDaemon(), true, "a dead one's claim is taken over");
   assert.equal(daemon.runningDaemon().pid, process.pid);
-  daemon.releaseDaemon();
+  await daemon.releaseDaemon();
   assert.equal(existsSync(daemon.DAEMON_LOCK_PATH), false);
   // A claim whose holder stopped beating is a dead one's, even when its PID now belongs to a live program.
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid, beat_ms: daemon.DAEMON_BEAT_MS }));
@@ -614,18 +680,18 @@ test("only one background scheduler runs at a time", () => {
   const old = new Date(Date.now() - 48 * 3_600_000);
   utimesSync(daemon.DAEMON_LOCK_PATH, old, old);
   assert.equal(daemon.runningDaemon(), null);
-  assert.equal(daemon.claimDaemon(), true);
+  assert.equal(await daemon.claimDaemon(), true);
   utimesSync(daemon.DAEMON_LOCK_PATH, old, old);
   assert.equal(daemon.beatDaemon(), true);
   assert.ok(Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs < 60_000);
-  daemon.releaseDaemon();
+  await daemon.releaseDaemon();
 });
 
 // #625: the background scheduler claimed its place and never touched the
 // claim again, so two minutes later every other process took it for dead.
 test("the background scheduler keeps its claim fresh for as long as it holds it", async () => {
   mkdirSync(CONFIG_DIR, { recursive: true });
-  const release = daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20);
+  const release = await daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20);
   assert.equal(typeof release, "function", "the place was free");
   assert.equal(daemon.runningDaemon().pid, process.pid);
   // Its last touch looks ten minutes old: the next beat makes it fresh again.
@@ -634,7 +700,7 @@ test("the background scheduler keeps its claim fresh for as long as it holds it"
   const deadline = Date.now() + 10_000;
   while (Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs > 60_000 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.ok(Date.now() - statSync(daemon.DAEMON_LOCK_PATH).mtimeMs < 60_000, "the claim was touched again");
-  release();
+  await release();
   assert.equal(existsSync(daemon.DAEMON_LOCK_PATH), false, "giving the place up removes the claim");
   // The beat stopped with it: a claim left there afterwards is not touched.
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.pid, beat_ms: daemon.DAEMON_BEAT_MS }));
@@ -644,7 +710,7 @@ test("the background scheduler keeps its claim fresh for as long as it holds it"
   rmSync(daemon.DAEMON_LOCK_PATH);
   // Another live one holds the place: nothing is claimed and nothing beats.
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid }));
-  assert.equal(daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20), null);
+  assert.equal(await daemon.holdDaemon(daemon.DAEMON_LOCK_PATH, 20), null);
 });
 
 const MAIN = fileURLToPath(new URL("../src/main.js", import.meta.url));

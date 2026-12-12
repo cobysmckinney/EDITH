@@ -1,4 +1,4 @@
-import React, { memo, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { useLoader, formatTokens, whenLabel, CopyButton, SettingsLink } from './ui.jsx';
 import { cachedPercent, clockLabel, contextSegments, entryParts, formatCost, logView } from './activity-view.js';
@@ -112,17 +112,26 @@ function PackRow({ pack, viewing, onView, onError }) {
 }
 
 // Debug packs stay one click away at the foot of the drawer; the list of
-// saved packs opens above the buttons.
-function DiagnosticsBar({ refresh, onError }) {
+// saved packs opens above the buttons. packRequest ({ name, nonce }) opens
+// the list on that pack's contents (the unclean-exit notice's Details);
+// onPackShown() then forgets the request.
+function DiagnosticsBar({ refresh, packRequest, onPackShown, onError }) {
   const { data, reload } = useLoader(api.diagnostics, refresh);
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState(null);
   const packs = data?.packs ?? [];
   const snapshot = () => api.debug().then(reload).then(() => setOpen(true)).catch(onError);
+  const show = name => api.debugPack(name, 'contents').then(text => setShown({ name, text: String(text) }), onError);
   const view = name => {
     if (shown?.name === name) { setShown(null); return; }
-    api.debugPack(name, 'contents').then(text => setShown({ name, text: String(text) }), onError);
+    show(name);
   };
+  useEffect(() => {
+    if (!packRequest) return;
+    setOpen(true);
+    show(packRequest.name);
+    onPackShown();
+  }, [packRequest]);
   return <section className="drawer-foot" aria-label="Diagnostics">
     {open && <div id="debug-packs" className="pack-list">
       {packs.length ? packs.slice(0, 6).map(pack => <PackRow key={pack.name} pack={pack} viewing={shown?.name === pack.name}
@@ -140,7 +149,7 @@ function DiagnosticsBar({ refresh, onError }) {
   </section>;
 }
 
-export const ActivityDrawer = memo(function ActivityDrawer({ open, chatId, onClose, onOpenUsage, entries, reasoning, onReasoningChange, refresh, onError }) {
+export const ActivityDrawer = memo(function ActivityDrawer({ open, chatId, onClose, onOpenUsage, entries, reasoning, onReasoningChange, refresh, packRequest, onPackShown, onError }) {
   return <aside id="activity" className="drawer" hidden={!open} aria-label="Activity">
     <div className="drawer-head">
       <h2>Activity</h2>
@@ -152,7 +161,7 @@ export const ActivityDrawer = memo(function ActivityDrawer({ open, chatId, onClo
         <UsageSection chatId={chatId} refresh={refresh} onOpenUsage={onOpenUsage} />
         <LogSection entries={entries} reasoning={reasoning} onReasoningChange={onReasoningChange} />
       </div>
-      <DiagnosticsBar refresh={refresh} onError={onError} />
+      <DiagnosticsBar refresh={refresh} packRequest={packRequest} onPackShown={onPackShown} onError={onError} />
     </>}
   </aside>;
 });

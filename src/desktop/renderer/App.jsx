@@ -21,6 +21,7 @@ import { storeReducer, useChatEvents, useSnapshots, useProblems, useOverview, us
 import { useWorkspaceLayout } from './workspace-layout.js';
 import { usePageRequests } from './page-requests.js';
 import { ChatActionsContext, useChatHandlers } from './chat-actions.js';
+import { uncleanExitDetail, uncleanExitHeadline } from './unclean-exit-view.js';
 
 // The window: the sidebar, the chat or a place in the main pane, the browser
 // or a document beside it, the Activity drawer and what lies over them. What
@@ -73,8 +74,34 @@ function useStartupTour(ready, startTour) {
   }, [ready]);
 }
 
+// The last run ended without a clean quit (#774): said once, quietly.
+// Details opens its debug pack in the Activity drawer; nothing is sent.
+function UncleanExitBar({ notice, onDetails, onDismiss }) {
+  if (!notice) return null;
+  const detail = uncleanExitDetail(notice);
+  return <div className="update-ready-bar is-notice" role="status" id="unclean-exit">
+    <span><strong>{uncleanExitHeadline(notice)}</strong>{detail && ` ${detail}`}</span>
+    {notice.pack && <button type="button" className="outline-button small-button" onClick={onDetails}>Details</button>}
+    <button type="button" className="icon-button" onClick={onDismiss} aria-label="Close">×</button>
+  </div>;
+}
+
+// The notice, asked for once when the window starts.
+function useUncleanExitNotice(onDetails) {
+  const [notice, setNotice] = useState(null);
+  useEffect(() => { api.uncleanExit.notice().then(setNotice, () => { /* no notice this launch */ }); }, []);
+  const dismiss = useCallback(() => { setNotice(null); api.uncleanExit.dismiss().catch(() => {}); }, []);
+  const details = useCallback(() => { if (notice?.pack) onDetails(notice.pack); }, [notice, onDetails]);
+  return { notice, dismiss, details };
+}
+
 export function App() {
   const [store, dispatch] = useReducer(storeReducer, undefined, createStore);
+  // A debug pack the Activity drawer opens on: { name, nonce }.
+  const [packRequest, setPackRequest] = useState(null);
+  const showPack = useCallback(name => { setPackRequest({ name, nonce: Date.now() }); dispatch({ type: 'drawer', open: true }); }, []);
+  const packShown = useCallback(() => setPackRequest(null), []);
+  const unclean = useUncleanExitNotice(showPack);
   const storeRef = useRef(store);
   storeRef.current = store;
   const [launched, setLaunched] = useState(false);
@@ -203,6 +230,7 @@ export function App() {
           {toast && !browserSolo && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={dismissToast} aria-label="Dismiss">×</button></div>}
           <UpdateBar view={store.updateStatus} onStatus={receiveUpdateStatus} onError={report} />
           <FallbackBar view={store.updateStatus} onError={report} />
+          <UncleanExitBar notice={unclean.notice} onDetails={unclean.details} onDismiss={unclean.dismiss} />
           {page === 'chat' && (chat
             ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}
               setupRequired={store.setupRequired} activityOpen={store.drawerOpen} browserOpen={browserShown} artifactOpen={chatArtifactShown}
@@ -233,7 +261,7 @@ export function App() {
     </div>
     <ErrorBoundary area="activity" overlay>
     <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={closeActivity} onOpenUsage={openUsage} entries={activity}
-      reasoning={Boolean(chat?.reasoning)} onReasoningChange={changeReasoning} refresh={refresh} onError={report} />
+      reasoning={Boolean(chat?.reasoning)} onReasoningChange={changeReasoning} refresh={refresh} packRequest={packRequest} onPackShown={packShown} onError={report} />
     </ErrorBoundary>
     <Splash ready={launched} version={store.updateStatus?.current?.version} onGone={() => setSplashGone(true)} />
     {handlers.workspacePrompt && <WorkspacePrompt onCancel={handlers.cancelWorkspacePrompt}

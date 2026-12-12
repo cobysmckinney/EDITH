@@ -1,6 +1,6 @@
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -772,13 +772,13 @@ test("desktop data layer validates writes from the renderer for memory, schedule
   assert.throws(() => data.createJobFromDesktop({ name: "x", schedule: "0 8 * * *" }, workspace), /Invalid scheduled task/);
   data.jobActionFromDesktop(job.id, "remove");
 
-  const permissions = data.addPermissionFromDesktop({ tool: "run_shell", command: "^ls$", decision: "allow", path: "" });
+  const permissions = await data.addPermissionFromDesktop({ tool: "run_shell", command: "^ls$", decision: "allow", path: "" });
   assert.deepEqual(permissions.rules.at(0), { tool: "run_shell", command: "^ls$", decision: "allow", note: `Added in Settings, ${today()}` });
   assert.equal(permissions.details.at(0).exactCommand, "ls");
   assert.ok(permissions.tools.includes("run_shell") && permissions.tools.includes("edit_file"));
   assert.throws(() => data.addPermissionFromDesktop({ tool: "run_shell", decision: "sometimes" }), /decision/);
   assert.throws(() => data.addPermissionFromDesktop({ tool: "x", decision: "allow", evil: "1" }), /Invalid approval rule/);
-  assert.equal(data.removePermissionFromDesktop(0, permissions.details[0].id).rules.length, 0);
+  assert.equal((await data.removePermissionFromDesktop(0, permissions.details[0].id)).rules.length, 0);
 
   assert.ok(data.skillsView().some((skill) => skill.name === "browser-research" && skill.builtIn));
   assert.equal(typeof data.overviewView().memories, "number");
@@ -899,14 +899,15 @@ test("a usage ledger that cannot be read is never replaced by one holding only t
     writeFileSync(path, whole.slice(0, Math.floor(whole.length / 2)));
     recordLedger(usage, null, { path });
     flushLedger(path);
-    assert.equal(readFileSync(`${path}.damaged`, "utf8"), whole.slice(0, Math.floor(whole.length / 2)), "the damaged ledger is kept");
+    const kept = () => readdirSync(directory).filter((name) => name.startsWith("usage.json.unreadable-"));
+    assert.equal(readFileSync(join(directory, kept()[0]), "utf8"), whole.slice(0, Math.floor(whole.length / 2)), "the damaged ledger is kept");
     assert.equal(usageReport("7d", { path }).totals.requests, 1);
     // Any other read failure (here: a folder in its place) leaves it alone.
-    rmSync(path); rmSync(`${path}.damaged`);
+    rmSync(path); rmSync(join(directory, kept()[0]));
     mkdirSync(path);
     recordLedger(usage, null, { path });
     flushLedger(path);
-    assert.equal(existsSync(`${path}.damaged`), false);
+    assert.deepEqual(kept(), []);
     assert.equal(usageReport("7d", { path }).totals.requests, 0, "an unreadable ledger shows as empty");
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });

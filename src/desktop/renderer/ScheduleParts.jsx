@@ -3,7 +3,8 @@
 import React, { useEffect, useState } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { Field, whenLabel, LineDiff } from './ui.jsx';
-import { schedulerNotice, offerBackground, backgroundOfferDismissed, dismissBackgroundOffer, DAYS } from './schedule-view.js';
+import { schedulerNotice, offerBackground, backgroundOfferText, backgroundOfferDismissed, dismissBackgroundOffer, DAYS,
+  scheduleFileNoticeText, scheduleFileNoticeDismissed, dismissScheduleFileNotice } from './schedule-view.js';
 import { outcomeTagClass } from './outcome-tags.js';
 
 const api = window.edith;
@@ -43,6 +44,20 @@ export function WhenFields({ form, change, allowManual = false }) {
   </>;
 }
 
+// The quiet banner at the top of the Schedule and Bots pages when
+// schedule.json could not be read and was set aside (#778). notice:
+// scheduler.fileNotice from main.
+export function ScheduleFileNotice({ notice }) {
+  const [dismissed, setDismissed] = useState(null);
+  const message = scheduleFileNoticeText(notice);
+  if (!message || dismissed === notice.kept || scheduleFileNoticeDismissed(notice)) return null;
+  const close = () => { dismissScheduleFileNotice(notice); setDismissed(notice.kept); };
+  return <div className="store-notice" role="status">
+    <span>{message}</span>
+    <button type="button" className="outline-button small-button" onClick={close}>Dismiss</button>
+  </div>;
+}
+
 // The scheduler line under the Schedule and Bots lists (Bots renames it).
 export function SchedulerLine({ scheduler, background, count = 0, rename = text => text }) {
   const notice = schedulerNotice(scheduler, background);
@@ -55,7 +70,7 @@ export function SchedulerLine({ scheduler, background, count = 0, rename = text 
   return <>
     {notice.tone === 'warning' ? <p className="page-warning" role="status">{rename(notice.text)}</p> : <p className="page-note">{rename(notice.text)}</p>}
     {!dismissed && offerBackground(background, count) && <div className="background-offer" role="status">
-      <span>{rename('Run scheduled tasks when Wingman is closed? Wingman then starts a background scheduler when you sign in.')}</span>
+      <span>{rename(backgroundOfferText(background))}</span>
       <button type="button" className="primary-button small-button" onClick={turnOn}>Turn on</button>
       <button type="button" className="outline-button small-button" onClick={close}>Not now</button>
       {error && <span className="form-error" role="alert">{error}</span>}

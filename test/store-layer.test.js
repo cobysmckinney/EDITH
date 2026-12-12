@@ -37,6 +37,13 @@ const { readSubagentSettings, subagentSettingsPath } = await import("../src/suba
 const health = await import("../src/health.js");
 const { loadRecord, recordDir } = await import("../src/change-records.js");
 const { createTokenStore, GRAPH_DIR } = await import("../src/graph/token-store.js");
+const { SCHEDULE_PATH, MEMORY_DIR, SKILLS_DIR, BOTS_DIR, USAGE_PATH, SESSION_DIR } = await import("../src/constants.js");
+const { readJobs } = await import("../src/schedule.js");
+const { readMemory } = await import("../src/memory.js");
+const { readSkillFile } = await import("../src/learning/skill-store.js");
+const { readNotebook } = await import("../src/bots.js");
+const { readUsageLedger } = await import("../src/usage.js");
+const sessions = await import("../src/sessions.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 
 const setAsideCopies = (file) => {
@@ -178,6 +185,21 @@ const STORES = [
   { name: "Microsoft 365 account summary", file: join(GRAPH_DIR, "account.json"), record: true, read: () => tokenStore.readAccount(),
     good: JSON.stringify({ username: "user@example.com", name: "User", cloud: "Global", tenant: "common", permissions: [], signed_in_at: "" }),
     setup: () => { mkdirSync(GRAPH_DIR, { recursive: true }); writeFileSync(join(GRAPH_DIR, "token.bin"), "sealed"); } },
+  // #778: the schedule, memory, skills, bots and the usage ledger.
+  { name: "schedule", file: SCHEDULE_PATH, read: () => readJobs(),
+    good: JSON.stringify({ jobs: [{ id: "a1b2c3d4", name: "Report", schedule: "every 1h", prompt: "Report.", enabled: true }] }) },
+  { name: "memory", file: join(MEMORY_DIR, "home-address.md"), read: () => readMemory("home-address"),
+    good: "---\nname: home-address\ndescription: Where the user lives\ntype: user\nupdated: 2026-01-01T00:00:00.000Z\n---\n\nOak Street 1\n",
+    // Cut inside the header: the end of a memory's text cannot be told from a cut.
+    truncate: (text) => text.slice(0, text.indexOf("type:")) },
+  // A skill's or a notebook's text cut short is still text (nothing marks its
+  // end), so it is left as it is: shown, never wiped.
+  { name: "skill", file: join(SKILLS_DIR, "weekly-notes.md"), read: () => readSkillFile("weekly-notes")?.raw ?? null, cutIsText: true,
+    good: "---\norigin: learned\ndescription: Weekly notes\nversion: 1\n---\n# Weekly notes\n\n1. Collect the week's notes.\n" },
+  { name: "bot notebook", file: join(BOTS_DIR, "a1b2c3d4.md"), read: () => readNotebook("a1b2c3d4"), cutIsText: true,
+    good: "Report every Monday.\nSkip the newsletters.\n" },
+  { name: "usage ledger", file: USAGE_PATH, record: true, emptyValue: { days: {}, hours: {} }, read: () => readUsageLedger(USAGE_PATH),
+    good: JSON.stringify({ days: { "2026-01-01": { requests: 1, input: 5, output: 5 } }, hours: {} }) },
 ];
 
 const DAMAGE = {
@@ -200,13 +222,19 @@ for (const store of STORES) {
 
       const damaged = damage(store.good, store);
       writeFileSync(store.file, damaged);
-      const before = storeIncidents().length;
+      const before = storeIncidents().at(-1);
       const value = store.read();
-      assert.equal(storeIncidents().length, before + 1, "reported");
+      if (kind === "truncated" && store.cutIsText) {
+        assert.deepEqual(storeIncidents().at(-1), before, "text cut short is still text");
+        assert.equal(readFileSync(store.file, "utf8"), damaged, "and is left where it is");
+        clearCopies(store.file);
+        return;
+      }
       const copies = setAsideCopies(store.file);
       assert.equal(copies.length, 1);
+      assert.equal(storeIncidents().at(-1).kept, copies[0], "reported, naming the copy");
       assert.equal(readFileSync(join(dirname(store.file), copies[0]), "utf8"), damaged, "kept byte for byte");
-      if (store.record) assert.equal(value, null, "a record is read as empty");
+      if (store.record) assert.deepEqual(value, store.emptyValue ?? null, "a record is read as empty");
       else {
         assert.deepEqual(value, good, "read from the last good copy");
         assert.equal(readFileSync(store.file, "utf8"), store.good, "and put back in place");
@@ -215,6 +243,39 @@ for (const store of STORES) {
     });
   }
 }
+
+// Sessions are set aside, never copied (up to 8 MB each): a damaged one moves
+// to sessions/unreadable, the others are still listed, and History counts it.
+for (const [kind, damage] of Object.entries(DAMAGE)) {
+  test(`sessions: a ${kind} conversation does not throw, moves to sessions/unreadable and is counted`, () => {
+    rmSync(SESSION_DIR, { recursive: true, force: true });
+    const good = sessions.saveSession({ messages: [{ role: "user", content: "Plan the trip" }, { role: "assistant", content: "Done." }] });
+    const other = sessions.saveSession({ messages: [{ role: "user", content: "Second" }, { role: "assistant", content: "Fine." }] });
+    const text = readFileSync(other.file, "utf8");
+    const damaged = damage(text, {});
+    writeFileSync(other.file, damaged);
+    assert.equal(sessions.unreadableSessions().count, 0);
+    const listed = sessions.listSessions();
+    assert.deepEqual(listed.map((entry) => entry.id), [good.id], "the readable conversation is still listed");
+    assert.deepEqual([storeIncidents().at(-1).store, storeIncidents().at(-1).kept], ["session", basename(other.file)], "reported");
+    assert.equal(existsSync(other.file), false);
+    assert.equal(readFileSync(join(sessions.UNREADABLE_SESSIONS_DIR, basename(other.file)), "utf8"), damaged, "kept byte for byte");
+    assert.deepEqual(sessions.unreadableSessions(), { count: 1, folder: sessions.unreadableSessions().folder });
+    assert.match(sessions.unreadableSessions().folder, /sessions\/unreadable$/);
+    assert.equal(sessions.historyStorage().unreadable.count, 1, "History counts it");
+    assert.throws(() => sessions.loadSession(other.id));
+  });
+}
+
+test("a session of another version is not damage: it stays where it is", () => {
+  rmSync(SESSION_DIR, { recursive: true, force: true });
+  const saved = sessions.saveSession({ messages: [{ role: "user", content: "Hello" }, { role: "assistant", content: "Hi." }] });
+  const newer = JSON.stringify({ ...JSON.parse(readFileSync(saved.file, "utf8")), version: 2 });
+  writeFileSync(saved.file, newer);
+  assert.deepEqual(sessions.listSessions(), []);
+  assert.equal(readFileSync(saved.file, "utf8"), newer);
+  assert.equal(sessions.unreadableSessions().count, 0);
+});
 
 test("an emptied config file is no settings: a key removed that way does not come back", () => {
   clearCopies(CONFIG_PATH);
@@ -306,11 +367,9 @@ test("updateAsync waits for another process's lock without blocking the event lo
 
 // --- Lint: stores write through the layer -------------------------------------------------
 
-// Modules that still call the writer directly, with the issue that moves them.
-const NOT_YET_MOVED = new Map([
-  ["memory.js", "#778"], ["learning/skill-store.js", "#778"], ["bots.js", "#778"], ["usage.js", "#778"], ["schedule.js", "#778"],
-  ["scheduler-daemon.js", "#769"],
-]);
+// Modules that still call the writer directly, with the issue that moves
+// them. Empty since #778: every store is on the layer.
+const NOT_YET_MOVED = new Map([]);
 
 function sourceFiles(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {

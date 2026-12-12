@@ -286,31 +286,31 @@ test("moving a rule swaps it with the next allow or ask rule, leaves block rules
   assert.deepEqual(readApprovalRules().rules, [allow, block, ask], "nothing changed after a refusal");
 });
 
-test("the desktop data layer moves rules, validates the move and dates rules added in Settings", () => {
+test("the desktop data layer moves rules, validates the move and dates rules added in Settings", async () => {
   writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [{ tool: "a_tool", decision: "allow" }, { tool: "b_tool", decision: "ask" }] }));
   const view = data.permissionsView();
-  const next = data.movePermissionFromDesktop(1, "up", view.details[1].id);
+  const next = await data.movePermissionFromDesktop(1, "up", view.details[1].id);
   assert.deepEqual(next.rules.map((rule) => rule.tool), ["b_tool", "a_tool"]);
   assert.ok(Array.isArray(next.tools));
   assert.throws(() => data.movePermissionFromDesktop("1", "up", view.details[1].id), /Invalid rule move/);
   assert.throws(() => data.movePermissionFromDesktop(1, "up", "not-an-id"), /Invalid rule move/);
   assert.throws(() => data.movePermissionFromDesktop(1, "left", view.details[1].id), /Invalid rule move/);
-  const added = data.addPermissionFromDesktop({ tool: "unknown_tool_name", decision: "deny" });
+  const added = await data.addPermissionFromDesktop({ tool: "unknown_tool_name", decision: "deny" });
   assert.match(added.rules[0].note, /^Added in Settings, \d{4}-\d{2}-\d{2}$/);
   assert.ok(!added.tools.includes("unknown_tool_name"), "the page warns: no tool has that name");
 });
 
-test("removing a rule from a list that is out of date is refused, not applied to another rule (#471)", () => {
+test("removing a rule from a list that is out of date is refused, not applied to another rule (#471)", async () => {
   const block = { tool: "delete_path", decision: "deny" };
   const target = { tool: "edit_file", path: "c:/x/**", decision: "allow" };
   writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [block, target] }));
   const stale = data.permissionsView();
   // "Always allow" in a chat adds a rule at the top while Settings still shows the old list.
   addApprovalRule({ tool: "run_shell", command: "^ls$", decision: "allow" });
-  assert.throws(() => data.removePermissionFromDesktop(1, stale.details[1].id), /changed or no longer exists/);
+  await assert.rejects(() => data.removePermissionFromDesktop(1, stale.details[1].id), /changed or no longer exists/);
   assert.ok(readApprovalRules().rules.some((rule) => rule.tool === "delete_path"), "the block rule is still there");
   const fresh = data.permissionsView();
-  const left = data.removePermissionFromDesktop(2, fresh.details[2].id).rules;
+  const left = (await data.removePermissionFromDesktop(2, fresh.details[2].id)).rules;
   assert.deepEqual(left.map((rule) => rule.tool), ["run_shell", "delete_path"]);
   assert.throws(() => data.removePermissionFromDesktop(0), /Invalid rule removal/);
   assert.throws(() => data.removePermissionFromDesktop("0", fresh.details[0].id), /Invalid rule removal/);

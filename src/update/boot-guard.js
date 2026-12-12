@@ -13,12 +13,23 @@
 //
 //   <role>.json   the launch record, one per role ("desktop" for now):
 //                 { role, install, commit, version, pid, started,
-//                   attempts, healthy, healthyAt }
+//                   attempts, healthy, healthyAt,
+//                   closedAt, seenAt, run, uncleanExit }
 //                 attempts counts the starts of this release that have not
 //                 become healthy. The desktop is healthy once its window's
 //                 renderer has mounted and it has stayed up 30 seconds
-//                 (or quit cleanly after mounting). #774's unclean-exit
-//                 notice reads this same record: there is no second marker.
+//                 (or quit cleanly after mounting).
+//                 The same record tells whether the last run ended
+//                 cleanly (#774): there is no second marker. closedAt is
+//                 null while the process runs and the time of its clean
+//                 quit after; seenAt is when it last said it was alive
+//                 (once a minute) and run its diagnostics run id. A
+//                 launch that finds the record of a process that is gone
+//                 and never quit cleanly keeps what is known of that run
+//                 in uncleanExit: { started, seenAt, version, healthy,
+//                 run }, until the desktop takes it (takeUncleanExit) to
+//                 tell the user. A record without closedAt (written before
+//                 27.1's notice) is never judged.
 //   fallback.json the decision to run another release instead:
 //                 { install, from: { commit, version }, to: { commit,
 //                   version }, reason, role, at, noticeShown }
@@ -121,7 +132,20 @@ export function releaseVersion(directory) {
 
 // --- The launch record --------------------------------------------------------
 
-// A role's launch record, or null.
+const RUN_ID = /^[0-9a-f]{8}$/;
+const runOf = (value) => (typeof value === "string" && RUN_ID.test(value) ? value : null);
+const versionOf = (value) => (typeof value === "string" && /^[0-9A-Za-z.+-]{1,40}$/.test(value) ? value : null);
+
+// What a record keeps of a run that ended without a clean quit, or null.
+function readUncleanExit(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const started = timeOf(value.started);
+  if (!started) return null;
+  return { started, seenAt: timeOf(value.seenAt), version: versionOf(value.version), healthy: value.healthy === true, run: runOf(value.run) };
+}
+
+// A role's launch record, or null. closedAt is undefined in a record from
+// before the unclean-exit notice, so such a record is never judged.
 export function readLaunchRecord(role, { dataDir = dataDirectory() } = {}) {
   if (!RECORD_ROLE.test(role)) return null;
   const saved = readJson(launchRecordPath(role, dataDir));
@@ -130,10 +154,25 @@ export function readLaunchRecord(role, { dataDir = dataDirectory() } = {}) {
     role, install: saved.install, commit: validCommit(saved.commit), version: typeof saved.version === "string" ? saved.version : null,
     pid: pidOf(saved.pid), started: timeOf(saved.started), attempts: Number.isSafeInteger(saved.attempts) && saved.attempts > 0 ? saved.attempts : 1,
     healthy: saved.healthy === true, healthyAt: timeOf(saved.healthyAt),
+    closedAt: Object.hasOwn(saved, "closedAt") ? timeOf(saved.closedAt) : undefined,
+    seenAt: timeOf(saved.seenAt), run: runOf(saved.run), uncleanExit: readUncleanExit(saved.uncleanExit),
   };
 }
 
 const sameRelease = (record, install, commit) => Boolean(record) && samePath(record.install, install) && record.commit === (commit ?? null);
+
+// The run a record describes ended without a clean quit: its process is
+// gone and never said it closed. A record the boot guard keeps for a
+// release it fell back from describes that release's failed starts, not the
+// last run, so it is not judged.
+function endedUncleanly(record, { isAlive, dataDir }) {
+  if (!record || record.closedAt !== null || !record.pid || !record.started || isAlive(record.pid)) return false;
+  const decision = readFallback({ dataDir });
+  return !(decision && sameRelease(record, decision.install, decision.from.commit));
+}
+
+const uncleanExitOf = (record) => ({ started: record.started, seenAt: record.seenAt ?? record.started,
+  version: versionOf(record.version), healthy: record.healthy, run: record.run });
 
 // Records that this process starts `commit` of `install` in `role`, counting
 // the starts that have not become healthy. A launcher that hands the start
@@ -151,10 +190,50 @@ export function beginLaunch(role, { install, commit = null, version = null, pid 
     return record;
   }
   if (same && before.pid && before.pid !== pid && isAlive(before.pid)) return before;
-  const record = { role, install: resolve(install), commit: commit ?? null, version, pid, started: now.toISOString(),
-    attempts: same && !before.healthy ? before.attempts + 1 : 1, healthy: false, healthyAt: null };
+  const started = now.toISOString();
+  const record = { role, install: resolve(install), commit: commit ?? null, version, pid, started,
+    attempts: same && !before.healthy ? before.attempts + 1 : 1, healthy: false, healthyAt: null,
+    closedAt: null, seenAt: started, run: null,
+    uncleanExit: endedUncleanly(before, { isAlive, dataDir }) ? uncleanExitOf(before) : null };
   writeJson(launchRecordPath(role, dataDir), record);
   return record;
+}
+
+// The record, when it is this process's own launch of `commit` of `install`.
+function ownRecord(role, { install, commit, pid, dataDir }) {
+  const record = readLaunchRecord(role, { dataDir });
+  return sameRelease(record, install, commit) && record.pid === pid ? record : null;
+}
+
+// This process is alive (the desktop says so once a minute), and its
+// diagnostics run id, so the next launch can say when an unclean exit
+// happened and which events led up to it. A process still alive has not
+// closed: a shutdown that was cancelled after it marked the record closed
+// leaves it open again.
+export function noteLaunchAlive(role, { install, commit = null, pid = process.pid, run = null, now = new Date(), dataDir = dataDirectory() } = {}) {
+  const record = ownRecord(role, { install, commit, pid, dataDir });
+  if (!record || record.closedAt === undefined) return record;
+  const alive = { ...record, closedAt: null, seenAt: now.toISOString(), run: runOf(run) ?? record.run };
+  writeJson(launchRecordPath(role, dataDir), alive);
+  return alive;
+}
+
+// This process quits cleanly: the next launch does not report it.
+export function closeLaunch(role, { install, commit = null, pid = process.pid, now = new Date(), dataDir = dataDirectory() } = {}) {
+  const record = ownRecord(role, { install, commit, pid, dataDir });
+  if (!record || record.closedAt) return record;
+  const closed = { ...record, closedAt: now.toISOString() };
+  writeJson(launchRecordPath(role, dataDir), closed);
+  return closed;
+}
+
+// The run before this one that ended without a clean quit, or null; taken
+// once, so it is reported and shown once.
+export function takeUncleanExit(role, { install, commit = null, pid = process.pid, dataDir = dataDirectory() } = {}) {
+  const record = ownRecord(role, { install, commit, pid, dataDir });
+  if (!record?.uncleanExit) return null;
+  writeJson(launchRecordPath(role, dataDir), { ...record, uncleanExit: null });
+  return record.uncleanExit;
 }
 
 // The process that runs the role takes over the record its launcher wrote
@@ -335,7 +414,14 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
   pid = process.pid, parentPid = process.ppid, log = (line) => console.error(line), report = null, relaunch = null, showNotice = null,
   inElectronMain = process.type === "browser" } = {}) {
   const install = installRoot(packageRoot), commit = releaseCommitOf(packageRoot), role = launchRole(argv);
-  if (globalThis[HANDED_OVER] || !commit) return start(argv, {});
+  if (globalThis[HANDED_OVER]) return start(argv, {});
+  // A copy that is not a release under versions/ (a git checkout, an install
+  // folder's own copy) has no release to fall back to, but its desktop
+  // launches are recorded all the same, for the unclean-exit notice (#774).
+  if (!commit) {
+    if (role === "desktop") beginLaunch("desktop", { install, version: releaseVersion(packageRoot), pid, parentPid, now: now(), dataDir, isAlive });
+    return start(argv, {});
+  }
   const context = { install, commit, packageRoot, role, dataDir, log };
   const fallBack = async (target, reason, { error = null, attempts = null } = {}) => {
     const decision = decide(target, { ...context, reason, now: now() });

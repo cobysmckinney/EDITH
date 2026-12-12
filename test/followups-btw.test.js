@@ -20,7 +20,7 @@ const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const sessions = await import("../src/sessions.js");
-const { historyEntries, replyProse, resumeSummary } = await import("../src/agent/history-view.js");
+const { historyEntries, interruptedOperations, replyProse, resumeSummary } = await import("../src/agent/history-view.js");
 const { sideQuestionMessage, MAX_SIDE_QUESTION_CHARS } = await import("../src/agent/side-question.js");
 const { createDesktopUI, APPEND_FLUSH_MS } = await import("../src/desktop/ui.js");
 const { createChatManager, createReplayBuffer } = await import("../src/desktop/chats.js");
@@ -107,6 +107,37 @@ test("the resume notice is one line unless the user needs to know more", () => {
     "It was saved in /elsewhere, so its file paths and results may not apply here.",
     "Tool mode for this conversation: bridge.",
   ]);
+});
+
+test("a resume names the operations still running when Wingman closed, by tool only (#774)", () => {
+  const boundary = (extra = {}) => JSON.stringify({ error: "Recovery boundary: execution outcome unconfirmed. This operation may or may not have run.", outcome_unknown: true, ...extra });
+  const conversation = [
+    { role: "user", content: "earlier task" },
+    { role: "assistant", content: null, tool_calls: [{ id: "old", type: "function", function: { name: "old_tool", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "old", content: boundary() },
+    { role: "assistant", content: "Earlier reply." },
+    { role: "user", content: "the task that was cut short" },
+    { role: "assistant", content: null, tool_calls: [
+      { id: "a", type: "function", function: { name: "run_shell", arguments: JSON.stringify({ command: "secret-argument" }) } },
+      { id: "b", type: "function", function: { name: "write_file", arguments: "{}" } },
+      { id: "c", type: "function", function: { name: "read_file", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "a", content: boundary() },
+    { role: "tool", tool_call_id: "b", content: boundary() },
+    { role: "tool", tool_call_id: "c", content: JSON.stringify({ error: "timed out", outcome_unknown: true }) },
+  ];
+  assert.deepEqual(interruptedOperations(conversation), ["run_shell", "write_file"], "only the last turn's, only at the recovery boundary");
+  const bridge = [{ role: "user", content: "task" },
+    { role: "user", content: `WINGMAN HOST RESULT
+Requested operation: run_shell
+Arguments: {}
+Result: ${boundary()}` }];
+  assert.deepEqual(interruptedOperations(bridge), ["run_shell"]);
+  assert.deepEqual(interruptedOperations([{ role: "user", content: "task" }, { role: "tool", tool_call_id: "x", content: boundary() }]), ["an operation"]);
+  const same = { savedModel: "fixture", currentModel: "fixture", savedWorkspace: "/w", foreignWorkspace: false, toolMode: "native", previousToolMode: "native" };
+  assert.deepEqual(resumeSummary({ ...same, interrupted: ["run_shell"] }).split("\n"), ["Conversation resumed. Nothing from it was run again.",
+    "Outcome unknown: run_shell was still running when Wingman closed. Check before trying again; Wingman does not repeat it."]);
+  assert.match(resumeSummary({ ...same, interrupted: ["run_shell", "write_file"] }), /run_shell and write_file were still running .* repeat them\.$/);
+  assert.doesNotMatch(resumeSummary({ ...same, interrupted: interruptedOperations(conversation) }), /secret-argument/);
 });
 
 test("/resume leaves one short notice and keeps the model's caution out of the conversation", async () => {

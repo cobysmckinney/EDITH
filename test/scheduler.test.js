@@ -62,9 +62,9 @@ test('a lock whose holder stopped beating is stale even when its PID belongs to 
   assert.equal(scheduler.schedulerStatus(lock).running, false);
   assert.equal(scheduler.schedulerStatus(lock).blocked, true);
   // Its process exists, so it gets one more beat to show itself (#629).
-  assert.equal(scheduler.acquireSchedulerLock(lock, 'me', null, 30_000), false, 'not on first sight');
+  assert.equal(await scheduler.acquireSchedulerLock(lock, 'me', null, 30_000), false, 'not on first sight');
   await sleep(40);
-  assert.equal(scheduler.acquireSchedulerLock(lock, 'me', null, 30_000), true, 'the stale lock is reclaimed');
+  assert.equal(await scheduler.acquireSchedulerLock(lock, 'me', null, 30_000), true, 'the stale lock is reclaimed');
   assert.equal(JSON.parse(fs.readFileSync(lock, 'utf8')).beat_ms, 30_000);
   fs.utimesSync(lock, old, old);
   assert.equal(scheduler.beatSchedulerLock(lock, 'someone-else'), false, 'only the holder beats');
@@ -80,7 +80,7 @@ test('a lock whose holder stopped beating is stale even when its PID belongs to 
 // Tries for the lock on a few checks, a beat apart, as a scheduler's ticks do.
 async function takeOver(lock, owner, checks = 4) {
   for (let check = 0; check < checks; check++) {
-    if (scheduler.acquireSchedulerLock(lock, owner, null, 20)) return true;
+    if (await scheduler.acquireSchedulerLock(lock, owner, null, 20)) return true;
     await sleep(40);
   }
   return false;
@@ -92,15 +92,17 @@ async function takeOver(lock, owner, checks = 4) {
 test('a scheduler that was reclaimed and took the lock back can be reclaimed again', async () => {
   const lock = join(fixture, 'twice.lock');
   const holder = () => JSON.parse(fs.readFileSync(lock, 'utf8')).owner;
-  assert.equal(scheduler.acquireSchedulerLock(lock, 'A', null, 20), true);
+  // A is a 6.4 scheduler in another (live) process: it knows no lease, so
+  // its lock is judged by its beats.
+  const holdingOfA = () => fs.writeFileSync(lock, JSON.stringify({ pid: process.ppid, owner: 'A', started: new Date().toISOString(), process_started: Date.now(), beat_ms: 20 }));
+  holdingOfA();
   // A stands still (the computer slept) and B takes the lock over.
   backdate(lock);
   assert.equal(await takeOver(lock, 'B'), true);
   assert.equal(holder(), 'B');
   // B's beats stop; A, still running with the same token, takes it back.
-  backdate(lock);
-  assert.equal(await takeOver(lock, 'A'), true);
-  assert.equal(holder(), 'A');
+  fs.rmSync(lock);
+  holdingOfA();
   // A stops for good while holding it.
   backdate(lock);
   assert.equal(await takeOver(lock, 'C'), true, 'reclaimed from the same owner a second time');
@@ -109,17 +111,17 @@ test('a scheduler that was reclaimed and took the lock back can be reclaimed aga
   removeLockFiles('twice.lock');
 });
 
-test('a reclaim marker nobody acted on stops refusing the reclaim after a day', () => {
+test('a reclaim marker nobody acted on stops refusing the reclaim after a day', async () => {
   const lock = join(fixture, 'marker.lock');
   const dead = JSON.stringify({ pid: 2147483647, owner: 'gone', started: new Date().toISOString() });
   fs.writeFileSync(lock, dead);
-  assert.equal(scheduler.acquireSchedulerLock(lock, 'first'), true, 'reclaimed, which leaves the marker of that holding');
+  assert.equal(await scheduler.acquireSchedulerLock(lock, 'first'), true, 'reclaimed, which leaves the marker of that holding');
   // The same holding again, as left by a contender that died between writing its marker and deleting the lock.
   fs.writeFileSync(lock, dead);
-  assert.equal(scheduler.acquireSchedulerLock(lock, 'second'), false, 'the marker says another contender is reclaiming it');
-  assert.equal(scheduler.acquireSchedulerLock(lock, 'second'), false);
+  assert.equal(await scheduler.acquireSchedulerLock(lock, 'second'), false, 'the marker says another contender is reclaiming it');
+  assert.equal(await scheduler.acquireSchedulerLock(lock, 'second'), false);
   for (const file of fs.readdirSync(fixture).filter((entry) => entry.startsWith('marker.lock.reclaimed-'))) backdate(join(fixture, file));
-  assert.equal(scheduler.acquireSchedulerLock(lock, 'second'), true, 'a marker older than a day is cleared before the reclaim');
+  assert.equal(await scheduler.acquireSchedulerLock(lock, 'second'), true, 'a marker older than a day is cleared before the reclaim');
   assert.equal(JSON.parse(fs.readFileSync(lock, 'utf8')).owner, 'second');
   removeLockFiles('marker.lock');
 });
@@ -129,22 +131,22 @@ test('a holder that only stood still keeps its lock: stopped beats count on the 
   const owner = () => JSON.parse(fs.readFileSync(lock, 'utf8')).owner;
   fs.writeFileSync(lock, JSON.stringify({ pid: process.ppid, owner: 'asleep', started: new Date().toISOString(), process_started: Date.now(), beat_ms: 20 }));
   backdate(lock);
-  assert.equal(scheduler.acquireSchedulerLock(lock, 'me', null, 20), false, 'first sighting of stopped beats');
+  assert.equal(await scheduler.acquireSchedulerLock(lock, 'me', null, 20), false, 'first sighting of stopped beats');
   // It runs again and beats before the next check: alive, and the count starts over.
   fs.utimesSync(lock, new Date(), new Date());
   await sleep(40);
-  assert.equal(scheduler.acquireSchedulerLock(lock, 'me', null, 20), false);
+  assert.equal(await scheduler.acquireSchedulerLock(lock, 'me', null, 20), false);
   assert.equal(owner(), 'asleep');
   // Its beats stop for good: seen twice, a beat apart, the lock is reclaimed.
   backdate(lock, 24);
-  assert.equal(scheduler.acquireSchedulerLock(lock, 'me', null, 20), false);
+  assert.equal(await scheduler.acquireSchedulerLock(lock, 'me', null, 20), false);
   await sleep(40);
-  assert.equal(scheduler.acquireSchedulerLock(lock, 'me', null, 20), true);
+  assert.equal(await scheduler.acquireSchedulerLock(lock, 'me', null, 20), true);
   assert.equal(owner(), 'me');
   // A holder whose process is gone is not waited for.
   fs.writeFileSync(lock, JSON.stringify({ pid: 2147483647, owner: 'gone', started: new Date().toISOString(), beat_ms: 20 }));
   backdate(lock);
-  assert.equal(scheduler.acquireSchedulerLock(lock, 'next', null, 20), true);
+  assert.equal(await scheduler.acquireSchedulerLock(lock, 'next', null, 20), true);
   removeLockFiles('asleep.lock');
 });
 
@@ -213,5 +215,76 @@ test('a job whose finish write fails is retried on the next tick instead of stay
     await loop.tick();
   } finally { loop.stop(); writes.mock.restore(); syncBuiltinESMExports(); }
   assert.equal(schedule.readJobs()[0].last_status, 'Finished');
+  fs.rmSync(SCHEDULE_PATH, { force: true });
+});
+
+// Quit from the tray (#775): the run in progress is ended and recorded as
+// interrupted, and the lock is released before Wingman goes.
+test('stop({ endRun }) ends the run in progress, records it as interrupted and releases the lock', async () => {
+  schedule.updateJobs(() => [job('quit-run')]);
+  const killed = [];
+  let endRun;
+  const ended = new Promise((resolve) => { endRun = resolve; });
+  let spawned;
+  const spawnedOnce = new Promise((resolve) => { spawned = resolve; });
+  const loop = scheduler.startScheduler({ intervalMs: 60_000,
+    runJob: async (_entry, { onSpawn }) => { onSpawn(4242); spawned(); await ended; return { outcome: 'Crashed', error: 'killed' }; },
+    killRun: async (pid) => { killed.push(pid); endRun(); return true; } });
+  const ticking = loop.tick();
+  await spawnedOnce;
+  assert.equal(loop.running, true);
+  assert.equal(scheduler.schedulerStatus().self, true, 'the lock is held while the run goes on');
+  loop.stop({ endRun: true });
+  assert.equal(await loop.idle({ timeoutMs: 5_000 }), true);
+  await ticking;
+  assert.deepEqual(killed, [4242]);
+  assert.equal(scheduler.schedulerStatus().running, false, 'the lock is released');
+  const stored = schedule.findJob('quit-run');
+  assert.equal(stored.last_status, 'Interrupted');
+  assert.equal(stored.child_pid, undefined);
+  assert.equal(await loop.idle(), true, 'idle at once when nothing runs');
+  // The lock's lease (#779) is free too: another scheduler takes the lock at once.
+  const next = scheduler.startScheduler({ intervalMs: 60_000, runJob: async () => ({ outcome: 'Finished' }) });
+  try {
+    await next.tick();
+    assert.equal(scheduler.schedulerStatus().self, true, 'the next scheduler holds the lock');
+  } finally { next.stop(); assert.equal(await next.idle({ timeoutMs: 5_000 }), true); }
+  assert.equal(scheduler.schedulerStatus().running, false);
+  fs.rmSync(SCHEDULE_PATH, { force: true });
+});
+
+// A stop while a tick is still taking the lock (its lease, #779): idle()
+// waits for that tick to give the lock back.
+test('idle() after stop() waits for a tick that is still taking the lock', async () => {
+  schedule.updateJobs(() => [job('taking-lock')]);
+  const ran = [];
+  const loop = scheduler.startScheduler({ intervalMs: 60_000, runJob: async (entry) => { ran.push(entry.id); return { outcome: 'Finished' }; } });
+  const ticking = loop.tick();
+  loop.stop({ endRun: true });
+  assert.equal(await loop.idle({ timeoutMs: 10_000 }), true);
+  assert.equal(scheduler.schedulerStatus().running, false, 'the lock is released by the time idle() resolves');
+  await ticking;
+  assert.deepEqual(ran, [], 'nothing starts after stop()');
+  fs.rmSync(SCHEDULE_PATH, { force: true });
+});
+
+test('a plain stop() leaves the run in progress alone and releases the lock when it ends', async () => {
+  schedule.updateJobs(() => [job('keep-run')]);
+  let endRun, spawned;
+  const ended = new Promise((resolve) => { endRun = resolve; });
+  const spawnedOnce = new Promise((resolve) => { spawned = resolve; });
+  const killed = [];
+  const loop = scheduler.startScheduler({ intervalMs: 60_000,
+    runJob: async (_entry, { onSpawn }) => { onSpawn(4243); spawned(); await ended; return { outcome: 'Finished' }; },
+    killRun: async (pid) => { killed.push(pid); return true; } });
+  const ticking = loop.tick();
+  await spawnedOnce;
+  loop.stop();
+  assert.equal(await loop.idle({ timeoutMs: 20 }), false, 'still running');
+  endRun();
+  await ticking;
+  assert.deepEqual(killed, []);
+  assert.equal(schedule.findJob('keep-run').last_status, 'Finished');
+  assert.equal(scheduler.schedulerStatus().running, false);
   fs.rmSync(SCHEDULE_PATH, { force: true });
 });

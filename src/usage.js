@@ -2,10 +2,10 @@
 // ~/.edith/usage.json with daily totals (400 days) and hourly totals (the
 // last few days, for the rolling 24-hour view). Bucket keys are UTC. Costs
 // are estimates from the PRICE_* settings.
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { USAGE_PATH } from "./constants.js";
-import { replaceStoreFile, withStoreLock } from "./store-file.js";
+import { defineStore } from "./core/store.js";
 import { isRecord as isBucketMap } from "./is-record.js";
 
 const LEDGER_DAYS = 400;
@@ -80,34 +80,23 @@ export function formatUsage(total) {
 
 const emptyLedger = () => ({ days: {}, hours: {} });
 
-// The ledger file as it is, or null when there is none. Throws when it
-// cannot be read; a file that is there but holds no ledger (cut short, or
-// edited by hand) throws an error marked damaged.
-function loadLedger(path) {
-  let text;
-  try { text = readFileSync(path, "utf8"); }
-  catch (error) { if (error.code === "ENOENT") return null; throw error; }
-  let ledger;
-  try { ledger = JSON.parse(text); } catch { ledger = null; }
-  if (!ledger || !isBucketMap(ledger.days)) throw Object.assign(new Error(`The usage ledger ${path} is damaged.`), { damaged: true });
+// The ledger on the store layer (src/core/store.js), as a record: a file that
+// is there but holds no ledger (cut short, or edited by hand) is set aside as
+// usage.json.unreadable-<time>, reported, and a new ledger starts. Any other
+// read failure stops a write, so the file is never replaced by one holding
+// only the newest replies. Top-level fields this release does not know are kept.
+function parseLedger(text) {
+  const ledger = JSON.parse(text);
+  if (!ledger || !isBucketMap(ledger.days)) throw new Error("Not a usage ledger.");
   return { ...ledger, hours: isBucketMap(ledger.hours) ? ledger.hours : {} };
 }
 
+const ledgerStore = (path) => defineStore({ name: "usage", path, kind: "record", parse: parseLedger,
+  format: (ledger) => JSON.stringify(ledger), empty: emptyLedger });
+
 // For showing totals: an unreadable ledger shows as empty.
 function readLedger(path) {
-  try { return loadLedger(path) ?? emptyLedger(); } catch { return emptyLedger(); }
-}
-
-// For adding to it: a damaged ledger is moved aside (usage.json.damaged)
-// before a new one starts, and any other read failure stops the write, so
-// the file is never replaced by one holding only the newest replies.
-function ledgerToExtend(path) {
-  try { return loadLedger(path) ?? emptyLedger(); }
-  catch (error) {
-    if (!error.damaged) throw error;
-    renameSync(path, `${path}.damaged`);
-    return emptyLedger();
-  }
+  try { return ledgerStore(path).read(); } catch { return emptyLedger(); }
 }
 
 const dayKey = (date) => date.toISOString().slice(0, 10);
@@ -128,6 +117,8 @@ function keepNewest(buckets, limit) {
 // How long a write waits for another Wingman process to finish its own, which
 // takes that process a few milliseconds.
 const LEDGER_LOCK_WAIT_MS = 1_000;
+// At exit nothing can try again later, so a write waits longer.
+const LEDGER_EXIT_WAIT_MS = 5_000;
 
 // Replies waiting to be added to a ledger file, by path. They are written
 // together shortly after the first one (LEDGER_FLUSH_MS), before the ledger
@@ -139,50 +130,88 @@ const pendingReplies = new Map();
 let ledgerTimer = null;
 let ledgerExitHooked = false;
 
-function addReplies(path, replies) {
-  const ledger = ledgerToExtend(path);
+// The ledger with the replies added.
+function addReplies(stored, replies) {
+  const ledger = { ...stored, days: { ...stored.days }, hours: { ...stored.hours } };
   for (const { usage, cost, model, date } of replies) {
     ledger.days[dayKey(date)] = addToBucket(ledger.days[dayKey(date)], usage, cost, model);
     ledger.hours[hourKey(date)] = addToBucket(ledger.hours[hourKey(date)], usage, cost, model);
   }
   keepNewest(ledger.days, LEDGER_DAYS);
   keepNewest(ledger.hours, LEDGER_HOURS);
-  replaceStoreFile(path, JSON.stringify(ledger));
+  return ledger;
+}
+
+// Replies that could not be written yet go back to the front of the queue,
+// for the next flush.
+function requeue(path, replies) {
+  pendingReplies.set(path, [...replies, ...(pendingReplies.get(path) ?? [])]);
+  scheduleLedgerFlush();
 }
 
 // Adds replies to the ledger file. The desktop, the scheduler and a terminal
 // session record usage at the same time, so the file is read and replaced
-// under its lock: no process writes over what another just added. When the
-// lock stays taken the replies are written without it rather than dropped.
-function writeLedger(path, replies) {
-  try { withStoreLock(path, () => addReplies(path, replies), { waitMs: LEDGER_LOCK_WAIT_MS }); }
+// under its lock (the store layer's update): no process writes over what
+// another just added. When the lock stays taken the replies wait for the
+// next flush rather than being dropped or written without the lock.
+function writeLedger(path, replies, waitMs = LEDGER_LOCK_WAIT_MS) {
+  try { ledgerStore(path).update((ledger) => addReplies(ledger, replies), { waitMs }); }
   catch (error) {
     if (error.code !== "ELOCKED") throw error;
-    addReplies(path, replies);
+    requeue(path, replies);
   }
 }
 
-// Writes the waiting replies of one ledger file, or of all of them. Failures
-// are ignored: accounting must never break a request.
-export function flushLedger(path) {
+// The same from the timer: waiting for another process's lock never holds
+// up this process's event loop (the desktop's main process records usage).
+async function writeLedgerAsync(path, replies) {
+  try { await ledgerStore(path).updateAsync((ledger) => addReplies(ledger, replies), { waitMs: LEDGER_LOCK_WAIT_MS }); }
+  catch (error) {
+    if (error.code !== "ELOCKED") throw error;
+    requeue(path, replies);
+  }
+}
+
+// The waiting replies of one ledger file, or of all of them, taken off the queue.
+function takePending(path) {
   const paths = path === undefined ? [...pendingReplies.keys()] : [path];
+  const taken = [];
   for (const target of paths) {
     const replies = pendingReplies.get(target);
     if (!replies) continue;
     pendingReplies.delete(target);
-    try { writeLedger(target, replies); } catch {}
+    taken.push([target, replies]);
   }
   if (!pendingReplies.size) { clearTimeout(ledgerTimer); ledgerTimer = null; }
+  return taken;
+}
+
+// Writes the waiting replies of one ledger file, or of all of them. Failures
+// are ignored: accounting must never break a request. waitMs: how long to
+// wait for another process's lock (longer when the process is exiting, as
+// nothing can retry later).
+export function flushLedger(path, { waitMs = LEDGER_LOCK_WAIT_MS } = {}) {
+  for (const [target, replies] of takePending(path)) {
+    try { writeLedger(target, replies, waitMs); } catch {}
+  }
+}
+
+async function flushLedgerAsync() {
+  for (const [target, replies] of takePending()) {
+    try { await writeLedgerAsync(target, replies); } catch {}
+  }
 }
 
 function scheduleLedgerFlush() {
   if (!ledgerExitHooked) {
     ledgerExitHooked = true;
     // A folder removed meanwhile (a test's fixture home) is not created again.
-    process.once("exit", () => { for (const target of [...pendingReplies.keys()]) if (existsSync(dirname(target))) flushLedger(target); });
+    process.once("exit", () => {
+      for (const target of [...pendingReplies.keys()]) if (existsSync(dirname(target))) flushLedger(target, { waitMs: LEDGER_EXIT_WAIT_MS });
+    });
   }
   if (ledgerTimer) return;
-  ledgerTimer = setTimeout(() => { ledgerTimer = null; flushLedger(); }, LEDGER_FLUSH_MS);
+  ledgerTimer = setTimeout(() => { ledgerTimer = null; flushLedgerAsync(); }, LEDGER_FLUSH_MS);
   ledgerTimer.unref?.();
 }
 

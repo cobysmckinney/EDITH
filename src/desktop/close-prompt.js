@@ -2,6 +2,8 @@
 // ~/.edith/config (Settings, General).
 //   ask         ask each time (the default)
 //   background  keep them working without a window; Wingman exits when they end
+//               (on Windows and macOS it waits in the tray instead, while it
+//               has work: src/desktop/tray-host.js)
 //   stop        stop them and quit
 // "Restart to update" never asks: its chats always finish in the background.
 
@@ -23,14 +25,20 @@ const named = (tasks) => {
 
 // The native message box's options. tasks: the chat manager's runningTasks()
 // ({ title, waiting }); only chat titles are shown, never conversation text.
-export function closePromptOptions(tasks) {
+// trayPlace: where Wingman waits when the window closes ("the notification
+// area", src/desktop/tray-host.js), or null where it has no tray.
+export function closePromptOptions(tasks, { trayPlace = null } = {}) {
   const count = tasks.length;
   const waiting = tasks.filter((task) => task.waiting);
-  const detail = [
-    "In the background they finish without a window, and Wingman closes when the last one ends. Opening Wingman again shows them.",
+  const detail = [trayPlace
+    ? `In the background they keep working while Wingman waits in ${trayPlace}. Opening Wingman again shows them.`
+    : "In the background they finish without a window, and Wingman closes when the last one ends. Opening Wingman again shows them.",
   ];
   if (waiting.length) {
-    detail.push(`${waiting.length === 1 ? "This chat is" : "These chats are"} waiting for your approval or answer, so ${waiting.length === 1 ? "it stops" : "they stop"} instead of continuing:\n${named(waiting)}`);
+    const one = waiting.length === 1;
+    // In the tray the window is only hidden: the question waits for the user.
+    const outcome = trayPlace ? `${one ? "it waits" : "they wait"} until you open Wingman` : `so ${one ? "it stops" : "they stop"} instead of continuing`;
+    detail.push(`${one ? "This chat is" : "These chats are"} waiting for your approval or answer, ${outcome}:\n${named(waiting)}`);
   }
   return {
     type: "question", title: "Wingman",

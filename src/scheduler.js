@@ -7,7 +7,7 @@ import { deleteEnv, envPair, readEnv } from "./env-names.js";
 import { spawn } from "node:child_process";
 import { killProcessTree, stopChildTree } from "./process-tree.js";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, unlinkSync, statSync } from "node:fs";
-import { join, dirname, basename } from "node:path";
+import { join, dirname, basename, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
@@ -23,6 +23,7 @@ import { reportIncident } from "./incidents.js";
 import { taskReceiptReport } from "./task-evidence.js";
 import { CLIPBOARD_TOOL_NAMES } from "./clipboard.js";
 import { processAlive, PROCESS_STARTED_AT, heartbeatStopped, beatStoppedTwice, touchLock } from "./process-owner.js";
+import { acquireLease } from "./core/lease.js";
 import { HOST_RESULT_PREFIX, startsWithMarker } from "./context.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
 
@@ -180,43 +181,113 @@ function reclaimStaleLock(path, stale) {
 // Who may hold the lock, as schedulerStatus reports it.
 const SCHEDULER_ROLES = new Set(["desktop", "terminal", "background"]);
 
-function createLock(path, owner, role = null, beatMs = null) {
+function createLock(path, owner, role = null, beatMs = null, leaseTag = null) {
   try {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     writeFileSync(path, JSON.stringify({ pid: process.pid, owner, started: new Date().toISOString(), process_started: PROCESS_STARTED_AT,
-      ...(SCHEDULER_ROLES.has(role) ? { role } : {}), ...(Number.isSafeInteger(beatMs) && beatMs > 0 ? { beat_ms: beatMs } : {}) }),
+      ...(SCHEDULER_ROLES.has(role) ? { role } : {}), ...(Number.isSafeInteger(beatMs) && beatMs > 0 ? { beat_ms: beatMs } : {}),
+      ...(leaseTag ? { lease: leaseTag } : {}) }),
       { mode: 0o600, flag: "wx" });
     return readLock(path).owner === owner;
   } catch { return false; }
 }
 
-// Returns true when this process holds the lock afterwards. beatMs: how
-// often the holder touches the lock (beatSchedulerLock); omitted, the lock
-// is held for as long as its PID lives.
-export function acquireSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER, role = null, beatMs = null) {
+// The lock is two things (#779). Among this release's schedulers, a lease
+// (src/core/lease.js) decides: only its holder may write the lock file, so a
+// lock file written under the lease (one that names it in `lease`) whose
+// lease this process now holds was left by a holder that is gone, however
+// recently it beat and whoever has its PID now. Against 6.4 and earlier,
+// which know no lease, the same file decides as it always has: created, never
+// replaced (flag "wx"), beaten while held, and reclaimed by one contender at a
+// time (reclaimStaleLock). A file without `lease` keeps the PID and beat rules.
+// The lease is taken before the file and given up after it.
+
+// The lease each lock of this process is held under: path -> { owner, lease }.
+const lockLeases = new Map();
+
+const lockLeaseName = (path) => `scheduler-${createHash("sha256").update(resolve(path)).digest("hex").slice(0, 16)}`;
+
+// Whether `owner` of this process holds the lock file at path.
+function holdsLockFile(path, owner) {
+  try { const lock = readLock(path); return lock.pid === process.pid && lock.owner === owner; } catch { return false; }
+}
+
+// The lock's lease for `owner`, or null when another process holds it, or
+// another scheduler of this process that still holds the lock file. One of
+// this process's that no longer does (its file was reclaimed) passes it on.
+async function takeLockLease(path, owner, role) {
+  const kept = lockLeases.get(path);
+  if (kept) {
+    if (kept.owner === owner) return kept.lease;
+    if (holdsLockFile(path, kept.owner)) return null;
+    lockLeases.set(path, { owner, lease: kept.lease });
+    return kept.lease;
+  }
+  const lease = await acquireLease(lockLeaseName(path), { dir: dirname(path), role: SCHEDULER_ROLES.has(role) ? role : null });
+  if (!lease) return null;
+  // Another scheduler of this process took it meanwhile: only one goes on.
+  if (lockLeases.has(path)) { await lease.release(); return null; }
+  lockLeases.set(path, { owner, lease });
+  return lease;
+}
+
+function releaseLockLease(path, owner) {
+  const kept = lockLeases.get(path);
+  if (kept?.owner !== owner) return Promise.resolve();
+  lockLeases.delete(path);
+  return kept.lease.release();
+}
+
+// The lock file, taken with its lease held. Returns whether owner holds it.
+function takeLockFile(path, owner, role, beatMs, lease) {
   let current = null;
   try { current = readLock(path); }
   catch (error) { if (error.code !== "ENOENT") return false; } // Unreadable or mid-write: not ours to touch.
   if (current) {
     if (current.pid === process.pid && current.owner === owner) return true;
-    if (lockOwnerAlive(current, path) || !lockAbandoned(current, path) || !reclaimStaleLock(path, current)) return false;
+    const holderGone = current.lease === lease.tag;
+    if (holderGone ? !reclaimStaleLock(path, current)
+      : lockOwnerAlive(current, path) || !lockAbandoned(current, path) || !reclaimStaleLock(path, current)) return false;
   }
-  const acquired = createLock(path, owner, role, beatMs);
+  const acquired = createLock(path, owner, role, beatMs, lease.tag);
   if (acquired) pruneReclaimMarkers(path);
   return acquired;
 }
 
-// The holder's beat: touches the lock when this owner holds it.
+// Resolves true when this process holds the lock afterwards. beatMs: how
+// often the holder touches the lock (beatSchedulerLock); omitted, a 6.4
+// scheduler holds it for as long as the PID lives.
+export async function acquireSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER, role = null, beatMs = null) {
+  if (holdsLockFile(path, owner) && lockLeases.get(path)?.owner === owner) return true;
+  let lease;
+  try { lease = await takeLockLease(path, owner, role); }
+  catch (error) {
+    recordDiagnostic("scheduler_lease_failed", { phase: "scheduler", error });
+    return false;
+  }
+  if (!lease) return false;
+  let acquired = false;
+  try { acquired = takeLockFile(path, owner, role, beatMs, lease); }
+  finally { if (!acquired) await releaseLockLease(path, owner); }
+  return acquired;
+}
+
+// The holder's beat: touches the lock (and its lease's socket) when this owner holds it.
 export function beatSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER) {
   try { if (readLock(path).owner !== owner) return false; } catch { return false; }
+  const kept = lockLeases.get(path);
+  if (kept?.owner === owner) kept.lease.touch();
   return touchLock(path);
 }
 
+// The file goes first, then the lease, so no holder of the lease ever finds
+// this owner's file and takes it for a gone holder's while this one lives.
 function releaseSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER) {
   try {
     const current = readLock(path);
     if (current.pid === process.pid && current.owner === owner) unlinkSync(path);
   } catch {}
+  return releaseLockLease(path, owner).catch(() => {});
 }
 
 function blockedReason(lock) {
@@ -539,9 +610,20 @@ export async function sendRunNotification(args) {
 // cannot, up to networkWaitMs of waking time, without using its slot: the
 // slot is taken only when the run starts (markStarted). now: the clock.
 export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob = spawnJobProcess, keepAlive = false, notify = null, ownerNotifies = false, role = null,
-  networkReady = null, networkWaitMs = NETWORK_WAIT_MS, now = Date.now } = {}) {
+  networkReady = null, networkWaitMs = NETWORK_WAIT_MS, now = Date.now, killRun = killProcessTree } = {}) {
   let running = false;
+  let acquiring = false;
   let stopped = false;
+  // The process of the run in progress, and whether stop({ endRun }) ended it.
+  let runPid = null;
+  let runEnded = false;
+  // idle() callers, told once no check is running or taking the lock.
+  const idleWaiters = new Set();
+  // The lock's release after stop() (the file, then its lease): idle() waits
+  // for it, so a quit from the tray ends only once the lock is free.
+  let released = null;
+  const releaseLock = () => (released ??= releaseSchedulerLock(LOCK_PATH, owner));
+  const tellIdle = () => { for (const done of idleWaiters) done(true); idleWaiters.clear(); };
   const owner = randomUUID();
   // Runs waiting for the network: "<job id> <slot>" -> when the wait began.
   const waitingForNetwork = new Map();
@@ -570,8 +652,11 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     recordDiagnostic("scheduled_job_started", { job: job.id });
     onEvent({ type: "started", job });
     let result;
-    try { result = await runJob(job, { onSpawn: (pid) => recordChildProcess(job, pid), ...(ownerNotifies && notify ? { env: envPair("OWNER_NOTIFIES", "1") } : {}) }); }
+    try { result = await runJob(job, { onSpawn: (pid) => { runPid = pid; recordChildProcess(job, pid); }, ...(ownerNotifies && notify ? { env: envPair("OWNER_NOTIFIES", "1") } : {}) }); }
     catch (error) { result = { outcome: "Failed to start", error: error.message }; }
+    finally { runPid = null; }
+    // Quit ended it (stop({ endRun })): recorded as interrupted, never retried.
+    if (runEnded) { runEnded = false; result = { outcome: INTERRUPTED_STATUS, error: INTERRUPTED_NOTE }; }
     // The job was removed while it ran, and its process stopped with it
     // (removeScheduledJob): nothing is left to finish, record or announce.
     if (!jobExists(job.id)) {
@@ -647,8 +732,15 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     const time = now();
     if (lastTick !== null && time - lastTick > intervalMs * SLEEP_GAP_INTERVALS) resumed();
     lastTick = time;
-    if (running) return;
-    if (!readTunables().tunables.schedulerEnabled || !acquireSchedulerLock(LOCK_PATH, owner, role, intervalMs)) return;
+    if (running || acquiring) return;
+    if (!readTunables().tunables.schedulerEnabled) return;
+    // Taking the lock waits for its lease: no other tick starts meanwhile.
+    acquiring = true;
+    let held = false;
+    try { held = await acquireSchedulerLock(LOCK_PATH, owner, role, intervalMs); } finally { acquiring = false; }
+    if (!held) { tellIdle(); return; }
+    // Stopped while the lock was being taken: it is given back at once.
+    if (stopped) { await releaseLock(); tellIdle(); return; }
     running = true;
     networkCheck = null;
     try {
@@ -664,7 +756,11 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
         await runIsolated(job);
         networkCheck = null;
       }
-    } finally { running = false; if (stopped) releaseSchedulerLock(LOCK_PATH, owner); }
+    } finally {
+      running = false;
+      if (stopped) await releaseLock();
+      tellIdle();
+    }
   }
 
   // One bad job must not stop the others or leave itself marked running.
@@ -685,11 +781,36 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     tick,
     // Called when the computer wakes from sleep (the desktop's powerMonitor).
     resumed,
-    stop() {
+    // Starts nothing more; the lock is released once no check is running.
+    // endRun: a run in progress is stopped too (Quit from the tray, #775):
+    // its process tree is ended, and it is recorded as interrupted.
+    stop({ endRun = false } = {}) {
       stopped = true;
       clearInterval(timer);
       clearTimeout(first);
-      if (!running) releaseSchedulerLock(LOCK_PATH, owner);
+      // A tick taking the lock right now gives it back itself.
+      if (!running && !acquiring) { releaseLock(); return; }
+      if (!running) return;
+      if (endRun && Number.isSafeInteger(runPid)) {
+        const pid = runPid;
+        runEnded = true;
+        Promise.resolve(killRun(pid)).then((ended) => {
+          // The tree kill failed (taskkill missing or refused): end the run itself.
+          if (!ended) { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } }
+        }).catch(() => {});
+      }
+    },
+    // Resolves true once no check is running or taking the lock (and, after
+    // stop(), the lock file and its lease are released), or false after
+    // timeoutMs.
+    idle({ timeoutMs = 10_000 } = {}) {
+      if (!running && !acquiring) return Promise.resolve(released).then(() => true);
+      return new Promise((resolve) => {
+        const done = (value) => { clearTimeout(limit); idleWaiters.delete(done); resolve(value); };
+        const limit = setTimeout(() => done(false), timeoutMs);
+        limit.unref?.();
+        idleWaiters.add(done);
+      });
     },
     get running() { return running; },
   };

@@ -175,9 +175,10 @@ export function createChatManager(options) {
 
   // The saved session a chat reopens from after a restart: the one its agent
   // names (its recovery record, or with recovery off its last save), or for a
-  // chat not opened yet the one it is still to restore.
+  // chat not opened yet the one it is still to restore. A chat whose first
+  // task has just started already has its recovery record's name.
   function reopenSessionOf(chat) {
-    if (!chat.agent?.conversation.length) return chat.restoreSessionId ?? null;
+    if (!chat.agent?.conversation.length && !chat.agent?.busy) return chat.restoreSessionId ?? null;
     return chat.agent.reopenSessionId ?? chat.agent.recoveryId;
   }
 
@@ -211,7 +212,9 @@ export function createChatManager(options) {
         break;
       case "dismiss-prompt": if (!chat.ui.prompting) chat.promptKind = null; break;
       case "admin-session": chat.admin = event.active === true; break;
-      case "run-start": chat.unseen = false; chat.lastOutcome = null; chat.lastActivity = now(); reportRun({ type: "start", chatId: chat.id }); break;
+      // Saved now, so a chat whose first task is cut short (Wingman killed,
+      // a power cut) still opens again with what the task did (#774).
+      case "run-start": chat.unseen = false; chat.lastOutcome = null; chat.lastActivity = now(); persistList(); reportRun({ type: "start", chatId: chat.id }); break;
       case "finished":
         chat.lastOutcome = event.outcome;
         chat.unseen = chat.id !== activeChatId;

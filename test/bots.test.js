@@ -1,6 +1,6 @@
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -543,17 +543,20 @@ test("chat exchanges are queued per bot: bounded, redacted, cleared up to a poin
   assert.ok(!existsSync(join(BOTS_DIR, `${bot.id}.chat.json`)));
 });
 
-test("a bot's queued chat that cannot be read is left as it is: runs see none, changes are refused (#414)", () => {
+test("a bot's queued chat that cannot be read is set aside as it was, and a new queue starts (#414, #778)", () => {
   const bot = bots.createBot({ name: "Damaged queue", mission: "Do it." });
   const path = join(BOTS_DIR, `${bot.id}.chat.json`);
+  const damaged = '{"exchanges": [{"at": "2026-03-01T09:00:00.000Z", "user": "kept"';
   mkdirSync(BOTS_DIR, { recursive: true });
-  writeFileSync(path, '{"exchanges": [{"at": "2026-03-01T09:00:00.000Z", "user": "kept"');
+  writeFileSync(path, damaged);
   assert.deepEqual(bots.pendingChat(bot.id), []);
-  assert.throws(() => bots.recordChatExchange(bot.id, { user: "New", reply: "ok" }), /not valid JSON/);
-  assert.throws(() => bots.clearPendingChat(bot.id, "2026-03-02T09:00:00.000Z"), /not valid JSON/);
-  assert.equal(readFileSync(path, "utf8"), '{"exchanges": [{"at": "2026-03-01T09:00:00.000Z", "user": "kept"');
+  const kept = readdirSync(BOTS_DIR).filter((name) => name.startsWith(`${bot.id}.chat.json.unreadable-`));
+  assert.equal(kept.length, 1);
+  assert.equal(readFileSync(join(BOTS_DIR, kept[0]), "utf8"), damaged, "kept byte for byte");
+  assert.equal(bots.recordChatExchange(bot.id, { user: "New", reply: "ok" }).length, 1);
   assert.ok(!existsSync(`${path}.lock`));
   bots.deleteBot(bot.id);
+  assert.deepEqual(readdirSync(BOTS_DIR).filter((name) => name.startsWith(`${bot.id}.`)), [], "deleting the bot takes its kept copies too");
 });
 
 test("an unattended run is shown what the chat said, and that is settled once the run rewrites the notebook", () => {

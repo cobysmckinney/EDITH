@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
-import { PageHeader, Empty, SettingsLink, ConfirmButton, SearchField, useFocusAfterRender, RenameField } from './ui.jsx';
-import { groupHistory, rowDate, rowDetails, searchRows, contentSearchNote } from './history-view.js';
+import { PageHeader, Empty, SettingsLink, ConfirmButton, SearchField, useFocusAfterRender, RenameField, useLoader } from './ui.jsx';
+import { groupHistory, rowDate, rowDetails, searchRows, contentSearchNote, unreadableSessionsText } from './history-view.js';
 import { searchWords, highlightParts, plainExcerpt } from './history-search.js';
 
+const api = window.edith;
 const SCHEDULED_PREFIX = '[Scheduled] ';
 // Words inside conversations are searched once typing pauses; while older
 // conversations are still being indexed the search is repeated a few times.
@@ -84,6 +85,9 @@ export const HistoryPage = memo(function HistoryPage({ sessions, openSessionIds,
   // A conversation found by a search opens at the words searched.
   const open = id => onResume(id, query.trim());
   const searchNote = contentSearchNote(query, content);
+  // Conversations that could not be read, counted again when the list changes.
+  const { data: storage } = useLoader(api.historyStorage, sessions);
+  const unreadable = unreadableSessionsText(storage?.unreadable);
   return <main className="page" aria-label="History">
     <PageHeader title="History" description={<>Every conversation stays here until you delete it. Kept ones are never removed to make room; past the limit in <SettingsLink tab="system" />, the oldest others go first. A bot's conversation and its runs are with the bot.</>} />
     <div className="page-toolbar">
@@ -95,6 +99,7 @@ export const HistoryPage = memo(function HistoryPage({ sessions, openSessionIds,
       <ul className="session-list">{group.items.map(item => <SessionRow key={item.id} item={item} open={isOpen(item)} words={words}
         onResume={open} onDelete={onDelete} onRename={onRename} onKeep={onKeep} />)}</ul>
     </section>)}
+    {unreadable && !query && <p className="store-notice" role="status"><span>{unreadable}</span></p>}
     {!groups.length && <Empty title={query ? 'Nothing matches' : 'No saved conversations yet'}>
       {query ? 'Try other words.' : 'Conversations appear here once you have sent a message.'}
     </Empty>}

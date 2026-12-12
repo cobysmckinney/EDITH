@@ -14,7 +14,7 @@ import { toolResultMessage } from "../protocol.js";
 import { toolStepSummary } from "../tool-presentation.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
-import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere } from "../approvals.js";
+import { loadApprovalRules, decideApproval, addApprovalRuleAsync, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 import { toolStarted } from "../watchdog-state.js";
 import { BOOKKEEPING_TOOLS } from "../task-evidence.js";
@@ -316,7 +316,9 @@ export function installToolDispatch(ctx) {
       checkTurn(turn);
       if (approved === "always" && offer?.rule) {
         try {
-          const rule = addApprovalRule(offer.rule);
+          // The desktop runs chats in its main process: the save waits for
+          // another process's lock without holding up the window.
+          const rule = await addApprovalRuleAsync(offer.rule);
           sink.activity(`Approval rule added to ${APPROVALS_PATH}: ${describeRule(rule)}`);
           ctx.ui.message("SYSTEM", `Saved an approval rule: this prompt is skipped from now on for ${offer.scope}. `
             + `Change or remove it in Settings, Permissions (${APPROVALS_PATH}).`);
