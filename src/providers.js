@@ -383,7 +383,8 @@ export function endpointProvider(state, endpoint) {
 function endpointProviders(state, endpoint) {
   const providers = state?.providers ?? [];
   if (endpoint?.id) return providers.filter((provider) => provider.id === endpoint.id);
-  const at = (provider) => (provider?.kind ?? "api") === "api" && sameEndpoint(provider.apiUrl, endpoint?.apiUrl);
+  // No active provider when none is saved (the endpoint came from the environment).
+  const at = (provider) => Boolean(provider) && (provider.kind ?? "api") === "api" && sameEndpoint(provider.apiUrl, endpoint?.apiUrl);
   const active = providers.find((provider) => provider.id === state?.active);
   return [...(at(active) ? [active] : []), ...providers.filter((provider) => provider !== active && at(provider))];
 }

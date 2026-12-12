@@ -502,6 +502,14 @@ test("the saved window is used for the request's endpoint before CONTEXT_TOKENS,
   assert.match(describeContextBudget(resolveContextBudget({}, {}), "m"), /\/context window <tokens>/);
 });
 
+test("an endpoint from the environment, with no provider saved, has no saved window", () => {
+  // The connection given only as API_URL/API_KEY/MODEL in the environment:
+  // nothing is saved, so there is no active provider to compare with.
+  const none = { providers: [], active: "", balance: { enabled: false } };
+  assert.equal(providers.endpointProvider(none, { apiUrl: "https://a.invalid/v1" }), null);
+  assert.equal(providers.configuredWindow(none, [{ apiUrl: "https://a.invalid/v1", model: "model-a" }]), null);
+});
+
 test("two chats on two models are budgeted for their own windows, without CONTEXT_TOKENS", async () => {
   const a = addProvider({ name: "A", apiUrl: "https://a.invalid/v1", model: "model-a", contextTokens: "16384" });
   const b = addProvider({ name: "B", apiUrl: "https://b.invalid/v1", model: "model-b", contextTokens: "65536" });
