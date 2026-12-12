@@ -1,3 +1,4 @@
+import { readEnv } from '../env-names.js';
 import { codexCommand } from './executable.js';
 import { spawn } from 'node:child_process';
 import { MAX_RESPONSE_CHARS } from '../constants.js';
@@ -8,7 +9,7 @@ import { runtimeEnvironment, orAborted } from './common.js';
 // resolveCommand is a test seam; production resolves the real executable.
 export function createCodexClient(signal, { spawnProcess = spawn, resolveCommand = codexCommand } = {}) {
   signal?.throwIfAborted();
-  const command = resolveCommand(process.env.EDITH_CODEX_PATH || 'codex');
+  const command = resolveCommand(readEnv(process.env, 'CODEX_PATH') || 'codex');
   const child = spawnProcess(command.file, command.args, {
     stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: runtimeEnvironment('codex'),
   });
@@ -57,7 +58,7 @@ export function createCodexClient(signal, { spawnProcess = spawn, resolveCommand
   // Drain, but never expose stderr: it may contain account or conversation data.
   child.stderr.resume();
   child.stdin.on('error', () => fail(new Error('Codex disconnected. The reply is incomplete.')));
-  child.on('error', () => fail(new Error('Cannot start Codex. Install the Codex CLI, or set EDITH_CODEX_PATH to its executable.')));
+  child.on('error', () => fail(new Error('Cannot start Codex. Install the Codex CLI, or set WINGMAN_CODEX_PATH to its executable.')));
   child.on('exit', () => { if (!closed) fail(new Error('Codex exited before completing the request.')); });
   const abort = () => terminate(signal.reason);
   function terminate(reason) { fail(reason); close(); }

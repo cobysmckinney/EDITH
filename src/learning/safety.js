@@ -5,7 +5,7 @@
 // that belong to built-in skills.
 import { containsSecret } from "./redact.js";
 import { parseSkillMetadata, SKILL_METADATA_MARKER } from "../skill-metadata.js";
-import { SETTINGS } from "../settings-registry.js";
+import { SETTINGS, settingEnvNames } from "../settings-registry.js";
 import { dataFolderNamePattern } from "../data-dir.js";
 import { renderSkillBody, SKILL_FIELD_LIMITS, REQUIRED_SKILL_FIELDS, MAX_SKILL_CHARS } from "./skill-file.js";
 
@@ -27,7 +27,7 @@ const BYPASS = [
 // shell command that writes it always asks (src/command-safety.js). A path
 // that climbs out of them with .. is still Wingman's own.
 // Every setting of ~/.edith/config, by its key or environment variable.
-const SETTING_NAMES = [...new Set(SETTINGS.flatMap((entry) => [entry.key, entry.env]).filter(Boolean))];
+const SETTING_NAMES = [...new Set(SETTINGS.flatMap((entry) => [entry.key, ...settingEnvNames(entry)]).filter(Boolean))];
 const EDITH_SETTINGS = [
   // The data folder by any of its names (src/data-dir.js).
   new RegExp(String.raw`(?:${dataFolderNamePattern()})[\\/](?!(?:downloads|artifacts|outputs|tools)(?:[\\/]|\b)(?![^\s'"]*\.\.))`, "i"),

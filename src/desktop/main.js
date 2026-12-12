@@ -63,7 +63,8 @@ import { contextMenuTemplate } from './context-menu.js';
 import { createAttentionNotifier } from './attention.js';
 import { closePromptOptions, closePromptAnswer, onCloseSetting } from './close-prompt.js';
 import { createWindowStateStore } from './window-state.js';
-import { APP_USER_MODEL_ID, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, refreshLauncherCommands, refreshTerminalCommand, relaunchCommandLine, terminalCommandPath } from './app-identity.js';
+import { APP_USER_MODEL_ID, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, refreshLauncherCommands, refreshTerminalCommand, relaunchCommandLine, terminalCommandPath, terminalCommandText, addWingmanCommand, posixCommandPath } from './app-identity.js';
+import { readEnv } from '../env-names.js';
 import { isElectronExecutable } from '../launcher-executable.js';
 import { notifyExecute } from '../notify.js';
 import { createQuitTeardown } from './quit-teardown.js';
@@ -230,7 +231,8 @@ let nativeNotifications = process.platform !== 'win32';
 // no window (chats finishing after it closed), open Wingman again.
 function showChat(chatId) {
   if (!window || window.isDestroyed()) {
-    if (process.env.EDITH_NODE) spawn(...relaunchCommand({ node: process.env.EDITH_NODE, root: installRoot(PACKAGE_ROOT) })).unref();
+    const node = readEnv(process.env, 'NODE');
+    if (node) spawn(...relaunchCommand({ node, root: installRoot(PACKAGE_ROOT) })).unref();
     return;
   }
   if (window.isMinimized()) window.restore();
@@ -554,10 +556,11 @@ function restartIntoUpdate() {
 // After this window's chats were saved and released: the new window may
 // start (it takes the single-instance lock and reads the saved chat list).
 function startNewWindow() {
-  if (!relaunchRequested || !process.env.EDITH_NODE) return;
+  const node = readEnv(process.env, 'NODE');
+  if (!relaunchRequested || !node) return;
   relaunchRequested = false;
   app.releaseSingleInstanceLock();
-  spawn(...relaunchCommand({ node: process.env.EDITH_NODE, root: installRoot(PACKAGE_ROOT) })).unref();
+  spawn(...relaunchCommand({ node, root: installRoot(PACKAGE_ROOT) })).unref();
 }
 
 // Settings, Updates: background checks and downloads, the release channel,
@@ -950,20 +953,29 @@ function refreshLinuxMenuEntry() {
   }
 }
 
+// macOS and Linux: the `wingman` command beside an `edith` command the
+// website's install.sh wrote for this install (#762). Best effort.
+function addPosixWingmanCommand() {
+  const paths = { wingman: posixCommandPath(process.env, homedir(), 'wingman'), edith: posixCommandPath(process.env, homedir(), 'edith') };
+  if (addWingmanCommand({ paths, launcherRoot: installRoot(PACKAGE_ROOT) })) recordDiagnostic('desktop_identity', { outcome: 'terminal_command_added' });
+}
+
 // Windows: the taskbar pin starts Wingman again (this install's launcher,
 // run by the desktop runtime), with Wingman's icon; the current user's
 // shortcuts get the ID and icon (so Windows shows Wingman's notifications),
 // those an earlier version named EDITH.lnk are renamed, and those, a pin, the
-// edith command and the installer's .cmd launchers that start node.exe or an
-// older runtime are pointed at this one (#565, #680). Best effort.
+// wingman and edith commands and the installer's .cmd launchers that start
+// node.exe or an older runtime are pointed at this one (#565, #680); a
+// wingman command is added beside this install's edith (#762). Best effort.
 function installAppIdentity() {
-  if (process.platform === 'linux') return refreshLinuxMenuEntry();
-  if (process.platform !== 'win32') return;
+  if (process.platform === 'linux') refreshLinuxMenuEntry();
+  if (process.platform !== 'win32') return addPosixWingmanCommand();
   const launcherRoot = installRoot(PACKAGE_ROOT);
   const icon = stableIconPath({ configDir: CONFIG_DIR });
+  const node = readEnv(process.env, 'NODE');
   try {
     window.setAppDetails({ appId: APP_USER_MODEL_ID, ...(icon ? { appIconPath: icon, appIconIndex: 0 } : {}),
-      ...(process.env.EDITH_NODE ? { relaunchCommand: relaunchCommandLine({ node: process.env.EDITH_NODE, root: launcherRoot }), relaunchDisplayName: 'Wingman' } : {}) });
+      ...(node ? { relaunchCommand: relaunchCommandLine({ node, root: launcherRoot }), relaunchDisplayName: 'Wingman' } : {}) });
   } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'app_details', error }); }
   const roaming = process.env.APPDATA ? join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
   const common = process.env.ProgramData ? join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
@@ -980,9 +992,13 @@ function installAppIdentity() {
     const launchers = launcher ? refreshLauncherCommands({ folders, launcherRoot, executable: launcher }) : 0;
     recordDiagnostic('desktop_identity', { outcome: registered ? 'registered' : 'unregistered', count: updated + launchers });
   } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'shortcuts', error }); }
-  const command = terminalCommandPath();
-  if (launcher && command && refreshTerminalCommand({ path: command, launcherRoot, executable: launcher })) {
-    recordDiagnostic('desktop_identity', { outcome: 'terminal_command_updated' });
+  if (!launcher) return;
+  const paths = { wingman: terminalCommandPath(process.env, 'wingman'), edith: terminalCommandPath(process.env, 'edith') };
+  for (const path of [paths.edith, paths.wingman]) {
+    if (path && refreshTerminalCommand({ path, launcherRoot, executable: launcher })) recordDiagnostic('desktop_identity', { outcome: 'terminal_command_updated' });
+  }
+  if (addWingmanCommand({ paths, launcherRoot, text: terminalCommandText({ executable: launcher, launcherRoot }) })) {
+    recordDiagnostic('desktop_identity', { outcome: 'terminal_command_added' });
   }
 }
 

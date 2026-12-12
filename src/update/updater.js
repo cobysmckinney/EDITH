@@ -19,9 +19,10 @@ import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
 import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
 import { currentRelease, isExpired, isNewer, parseChannelManifest, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
 import { CHANNELS, channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
+import { readEnv } from "../env-names.js";
 
 // The release tree on the Wingman website (channels/, source/, objects/, modules/,
-// electron/). EDITH_UPDATE_URL overrides it (https:// or http://).
+// electron/). WINGMAN_UPDATE_URL (or EDITH_UPDATE_URL) overrides it (https:// or http://).
 export const DEFAULT_UPDATE_URL = "https://agent.ascii.computer/content/";
 export const UPDATES_DIR = join(CONFIG_DIR, "updates");
 export const LAST_UPDATE_PATH = join(UPDATES_DIR, "last-update.json");
@@ -29,7 +30,7 @@ const DOWNLOAD_CONCURRENCY = 6;
 const EMPTY_SHA256 = createHash("sha256").digest("hex");
 
 export function updateBaseUrl(env = process.env) {
-  const url = env.EDITH_UPDATE_URL?.trim() || DEFAULT_UPDATE_URL;
+  const url = readEnv(env, "UPDATE_URL")?.trim() || DEFAULT_UPDATE_URL;
   return url.endsWith("/") ? url : `${url}/`;
 }
 
@@ -37,7 +38,7 @@ export function updateBaseUrl(env = process.env) {
 // install folder's own release (currentRelease of the install root).
 export function installBlocker(install, env = process.env) {
   if (install.checkout) return "This copy is a git checkout. Update it with git pull instead.";
-  if (!env.EDITH_NODE) return "Start Wingman from its shortcut to install updates.";
+  if (!readEnv(env, "NODE")) return "Start Wingman from its shortcut to install updates.";
   return null;
 }
 
@@ -125,8 +126,8 @@ export function extractZip(archive, destination, { run = spawnSync, env = proces
   // 5.1 may be blocked by policy.
   const host = powerShellHost(env, exists);
   const result = run(host.path, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-    "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:EDITH_ZIP -DestinationPath $env:EDITH_DEST -Force"],
-  { ...options, env: powerShellChildEnv(host, { ...env, EDITH_ZIP: archive, EDITH_DEST: destination }) });
+    "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:WINGMAN_ZIP -DestinationPath $env:WINGMAN_DEST -Force"],
+  { ...options, env: powerShellChildEnv(host, { ...env, WINGMAN_ZIP: archive, WINGMAN_DEST: destination }) });
   if (result.error || result.status !== 0) throw new Error(`Could not unpack ${basename(archive)} (${tarFailure}; Expand-Archive: ${failure(result)}).`);
   return "Expand-Archive";
 }
@@ -508,7 +509,7 @@ export async function stageVersion(manifest, { root, trees = [], sourceArchive =
       const counts = await writeReleaseFiles(manifest, staging, { ...common, trees: localTrees, sourceArchive });
       return { count: counts.downloaded, items: counts.copied, bytes: counts.bytes };
     });
-    const modules = await timed("dependencies", async () => ({ source: await prepareModules(manifest, staging, { ...common, install, node: env.EDITH_NODE, platformKey }) }));
+    const modules = await timed("dependencies", async () => ({ source: await prepareModules(manifest, staging, { ...common, install, node: readEnv(env, "NODE"), platformKey }) }));
     if (prepareRuntime && existsSync(join(staging, "src", "desktop", "electron-runtime.json"))) {
       await timed("runtime", async () => {
         await prepareRuntime(join(staging, "src", "desktop", "electron-runtime.json"), {

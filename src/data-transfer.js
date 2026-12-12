@@ -11,6 +11,7 @@
 // Import copies those entries into ~/.edith. It refuses while Wingman runs and,
 // unless --replace is given, when any of them already holds data here; with
 // --replace the data it replaces is moved aside, not deleted.
+import { readEnv } from "./env-names.js";
 import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -295,11 +296,11 @@ function runningEdith(home) {
     ...scannedEdithProcesses(listProcesses(), { root, runtimeDirectory: runtimeCacheDirectory(), selfPids })];
 }
 
-// `edith` is the command the installers create; a Windows install has no
+// `wingman` (and `edith`) is the command the installers create; a Windows install has no
 // Node.js to run src/main.js with (#565).
 export const TRANSFER_USAGE = [
-  "Usage: edith export <folder> [--with-keys]    (or: node src/main.js export ...)",
-  "       edith import <folder> [--replace]      (or: node src/main.js import ...)",
+  "Usage: wingman export <folder> [--with-keys]    (or: node src/main.js export ...)",
+  "       wingman import <folder> [--replace]      (or: node src/main.js import ...)",
   "",
   "export copies your memories, skills, tools, subagents, scripts, conversations, schedule, bots,",
   "permission rules, usage totals, host inventory and settings into a new or empty folder.",
@@ -377,8 +378,8 @@ function launcherCommand(main, args, { platform, program }) {
 
 // What importing a chosen export would do, and the command that does it
 // once Wingman is closed (import refuses while Wingman runs). program: what
-// runs the launcher here (EDITH_NODE, src/launcher-executable.js).
-export function importPreviewForDesktop(folder, { home = homedir(), platform = process.platform, program = process.env.EDITH_NODE } = {}) {
+// runs the launcher here (WINGMAN_NODE, src/launcher-executable.js).
+export function importPreviewForDesktop(folder, { home = homedir(), platform = process.platform, program = readEnv(process.env, "NODE") } = {}) {
   const preview = previewImport(folder, { home });
   const main = join(installRoot(fileURLToPath(new URL("../", import.meta.url))), "src", "main.js");
   const replace = preview.categories.some((category) => category.conflict);

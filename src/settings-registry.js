@@ -28,7 +28,9 @@
 //                rest of Wingman (scheduler, learning, sign-ins); provider: set
 //                with the provider flows (/model, Settings, Models), never
 //                with /config
-//   env          an environment variable that overrides the saved value
+//   env          an environment variable that overrides the saved value, or
+//                its names in the order they are read ([WINGMAN_X, EDITH_X],
+//                src/env-names.js); the first is the one people are shown
 //   aliases      older names still read (the first key found wins)
 //   field        the desktop Settings field that shows and saves it
 //   invalid      what Settings says when its choice is not one of values
@@ -50,6 +52,7 @@ import {
 } from "./constants.js";
 import { RUNTIME_KINDS } from "./model-runtimes/common.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
+import { envNames } from "./env-names.js";
 
 // OpenAI documents stream_options; other gateways may reject it, so
 // STREAM_USAGE is only on by default there.
@@ -220,10 +223,10 @@ export const SETTINGS = Object.freeze([
     label: "Chats working at once", description: "How many desktop chats may run a task at the same time.", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, General",
     docs: "How many desktop chats may run a task at once. A change applies to the next message, also while chats work." },
-  { key: "KEEP_AWAKE", type: "boolean", default: true, env: "EDITH_KEEP_AWAKE", field: "keepAwake", scope: "window",
+  { key: "KEEP_AWAKE", type: "boolean", default: true, env: envNames("KEEP_AWAKE"), field: "keepAwake", scope: "window",
     label: "Keep the PC awake", description: "1 keeps the PC from idle sleep while a chat or scheduled task works (the display may still lock).", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, General",
-    docs: "1 keeps the computer from idle sleep while a desktop chat or a scheduled task works; the display may still turn off and lock. 0 turns it off at once. EDITH_KEEP_AWAKE in the environment overrides it." },
+    docs: "1 keeps the computer from idle sleep while a desktop chat or a scheduled task works; the display may still turn off and lock. 0 turns it off at once. WINGMAN_KEEP_AWAKE in the environment overrides it." },
   { key: "NOTIFY_CHATS", type: "boolean", default: true, field: "notifyChats", scope: "window",
     label: "Notify when a chat needs you", description: "1: while Wingman is not in front, a chat that finishes or waits for you flashes the taskbar and notifies.", safeForDiagnostics: true,
     group: "Desktop app", changedIn: "Settings, General",
@@ -313,14 +316,21 @@ export function settingDefault(keyOrEntry, config = {}, env = process.env) {
   return entry.default;
 }
 
+// The environment variables that override a setting, in the order they are
+// read; the first is the name people are shown. [] when none does.
+export function settingEnvNames(keyOrEntry) {
+  return [].concat(entryOf(keyOrEntry).env ?? []);
+}
+
 const present = (value) => value !== undefined && value !== null && String(value).trim() !== "";
 
 // Where a setting's value comes from: { source, raw, name }. source is
-// "environment" (env, naming the variable), "config" (naming the key or the
+// "environment" (env, naming the variable that is set), "config" (naming the key or the
 // older alias it was saved under) or "default".
 export function settingSource(keyOrEntry, config = {}, env = process.env) {
   const entry = entryOf(keyOrEntry);
-  if (entry.env && present(env[entry.env])) return { source: "environment", raw: env[entry.env], name: entry.env };
+  const variable = settingEnvNames(entry).find((name) => present(env[name]));
+  if (variable) return { source: "environment", raw: env[variable], name: variable };
   for (const name of [entry.key, ...(entry.aliases ?? [])]) {
     if (present(config[name])) return { source: "config", raw: config[name], name };
   }

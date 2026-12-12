@@ -28,6 +28,7 @@ import { curlDownload, curlDownloadBuffer, findCurl } from "../update/curl.js";
 import { lastLine, runElevated } from "../update/elevate.js";
 import { canChangeFolder } from "../update/uninstall.js";
 import { isElectronExecutable } from "../launcher-executable.js";
+import { envPair, readEnv } from "../env-names.js";
 
 const FIRST_CHECK_MS = 20_000;
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
@@ -206,13 +207,13 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     const started = Date.now();
     set({ phase: "installing", error: "", progress: { phase: "installing" } });
     try {
-      const program = env.EDITH_NODE;
+      const program = readEnv(env, "NODE");
       if (!inside(program, machineRuntime)) {
         throw new Error("Wingman's desktop runtime is not under Program Files, so the update cannot run as an administrator. Run the install command again to update.");
       }
       const running = releaseCommitOf(packageRoot);
       const result = await elevate({ program, env: { ...(isElectronExecutable(program) ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
-        ...(env.EDITH_UPDATE_URL ? { EDITH_UPDATE_URL: env.EDITH_UPDATE_URL } : {}) },
+        ...(readEnv(env, "UPDATE_URL") ? envPair("UPDATE_URL", readEnv(env, "UPDATE_URL")) : {}) },
         args: [join(root, "src", "main.js"), "update", "--channel", channel, ...(running ? ["--keep", running] : []), "--runtime-dir", machineRuntime] });
       if (!result.approved) throw new Error("No administrator approved it, so nothing was installed.");
       if (result.exitCode !== 0 && result.exitCode !== 3) {

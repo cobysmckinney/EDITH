@@ -647,7 +647,8 @@ test("an update that needs an administrator waits for Install update and runs up
   await controller.install();
   assert.equal(elevations.length, 1);
   assert.deepEqual(elevations[0].args, [join(root, "src", "main.js"), "update", "--channel", "stable", "--runtime-dir", "C:\\Program Files\\Wingman\\electron"]);
-  assert.deepEqual(elevations[0].env, { ELECTRON_RUN_AS_NODE: "1", EDITH_UPDATE_URL: "https://example.test/content/" });
+  // Under both names: the elevated launcher may start a release before 27.1.
+  assert.deepEqual(elevations[0].env, { ELECTRON_RUN_AS_NODE: "1", WINGMAN_UPDATE_URL: "https://example.test/content/", EDITH_UPDATE_URL: "https://example.test/content/" });
   assert.equal(controller.view().phase, "idle");
   assert.equal(controller.view().available, false);
   assert.throws(() => controller.install(), /No update is waiting/);

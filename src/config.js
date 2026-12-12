@@ -251,7 +251,8 @@ export function readTunables(config = readSavedConfig()) {
     },
     schedulerEnabled: values.SCHEDULER_ENABLED,
     // Keeps the PC from idle sleep while the desktop app has a chat working or
-    // a scheduled task running. The EDITH_KEEP_AWAKE environment variable
+    // a scheduled task running. The WINGMAN_KEEP_AWAKE (or EDITH_KEEP_AWAKE)
+    // environment variable
     // overrides the saved KEEP_AWAKE value. The display may still turn off/lock.
     keepAwake: values.KEEP_AWAKE,
     // The desktop flashes the taskbar and notifies when a chat finishes or

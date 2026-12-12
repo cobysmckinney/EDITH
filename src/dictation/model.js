@@ -36,7 +36,7 @@ export function validateModelManifest(manifest) {
 
 export const modelSize = manifest => manifest.files.reduce((total, entry) => total + entry.size, 0);
 export const modelDirectory = (manifest, root = MODELS_DIR) => join(root, manifest.id);
-// Where the model's files are served: beside the releases (EDITH_UPDATE_URL
+// Where the model's files are served: beside the releases (WINGMAN_UPDATE_URL
 // moves both).
 export const modelBaseUrl = (manifest, env = process.env) => `${updateBaseUrl(env)}models/${manifest.id}/`;
 
