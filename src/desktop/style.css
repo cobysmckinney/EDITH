@@ -667,6 +667,10 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .section-title { margin: 26px 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .load-error { padding: 12px 14px; border-radius: var(--radius); background: var(--danger-tint); color: var(--danger); }
 .load-error + .load-error, .load-error + .rows { margin-top: 12px; }
+/* A part of the window that hit an error (ErrorBoundary.jsx); an overlay's shows as a card. */
+.view-error { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin: 12px; padding: 12px 14px; border-radius: var(--radius); background: var(--danger-tint); color: var(--danger); font-size: 13px; }
+.view-error p { margin: 0; }
+.view-error-overlay { position: fixed; z-index: 40; right: 16px; bottom: 16px; margin: 0; box-shadow: 0 12px 30px var(--shadow); }
 .page-warning { margin-top: 18px; padding: 10px 14px; border-radius: var(--radius); background: var(--attention-tint); color: var(--attention); font-size: 13px; overflow-wrap: anywhere; }
 .row-error { margin-top: 4px; color: var(--danger); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 

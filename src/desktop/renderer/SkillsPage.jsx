@@ -2,7 +2,7 @@ import React, { memo, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { PageHeader, Empty, ExpandableRow, SearchField, useLoader, LineDiff } from './ui.jsx';
-import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, editErrorText, filterSkills, skippedSkillFiles, LEARNING_MODE_LABELS } from './learning-view.js';
+import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, filterSkills, skippedSkillFiles, LEARNING_MODE_LABELS } from './learning-view.js';
 
 const api = window.edith;
 
@@ -20,7 +20,7 @@ function SkillTextEditor({ initial, label, saveLabel, note, onSave, onCancel }) 
   const [saving, setSaving] = useState(false);
   const save = () => {
     setSaving(true);
-    onSave(draft).catch(problem => { setError(editErrorText(problem)); setSaving(false); });
+    onSave(draft).catch(problem => { setError(problem?.message || String(problem)); setSaving(false); });
   };
   return <div className="skill-editor">
     <textarea rows={16} value={draft} aria-label={label} spellCheck={false} onChange={event => { setDraft(event.target.value); setError(''); }} />
@@ -36,7 +36,7 @@ function SkillTextEditor({ initial, label, saveLabel, note, onSave, onCancel }) 
 // Opens a personal skill's Markdown and saves the edit as its next version.
 function SkillEditor({ name, onSaved, onCancel }) {
   const { data, error } = useLoader(() => api.learning.source(name), 0, name);
-  if (error) return <p className="load-error">{editErrorText(error)}</p>;
+  if (error) return <p className="load-error">{error}</p>;
   if (!data) return <p className="page-note">Loading…</p>;
   return <SkillTextEditor initial={data.text} label={`Edit the skill ${name}`} saveLabel="Save as new version"
     note="Saving keeps the current version in History, and Undo brings it back."

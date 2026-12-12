@@ -169,8 +169,17 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `openFolder(name)`, `overview()`, `memories()`,
 `saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
 `scheduleAction(id, action, payload)`, `autostart.status()`, `autostart.set(enabled)`, `skills()`, `permissions()`, `addPermission(rule)`,
-`removePermission(index, id)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `learning.*` (see Learning loop) and
-the script library methods below. `debugPack` takes a pack's `name` from
+`removePermission(index, id)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `reportRendererError(report)`, `learning.*` (see Learning loop) and
+the script library methods below. `reportRendererError` takes `{ kind, area,
+name, frames, components }`: `kind` `component` (an error boundary caught
+it), `script` (a window error) or `rejection` (an unhandled rejection),
+`area` the part of the window, `name` the error's type, and `frames` and
+`components` up to 25 function and component names with their bundle
+positions (`Name (index.js:12:345)`), never a message, props or page text.
+Main checks each frame again, saves a `renderer_error` incident (at most ten
+reports a minute) and resolves `true`, or `false` when over that limit.
+Every method's rejection carries main's own sentence: the preload removes
+Electron's "Error invoking remote method ..." prefix. `debugPack` takes a pack's `name` from
 `diagnostics().packs` (never a path) and `view` `contents` (the plain-text
 summary `node src/main.js debug --read` prints) or `file` (the pack file's
 text, for Copy); both are plain text, never HTML. `customTools()` returns

@@ -23,6 +23,7 @@ import { EMPTY_BROWSER_VIEW, browserViewOf, bookmarksOf, fitsBesideChat } from '
 import { BROWSER_TAB, EMPTY_TABS, activateTab, addTab, artifactTab, chatTab, closeTab, hideBeside, pageOf, pageTab, parseTab,
   pruneTabs, restoredTabs, showBeside, storedTabs, tabAfterShortcut, tabKind } from './tabs-view.js';
 import { Splash } from './Splash.jsx';
+import { ErrorBoundary } from './ErrorBoundary.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { startupTour } from './tour-steps.js';
@@ -767,26 +768,31 @@ export function App() {
   const chatArtifactShown = Boolean(artifactShown && chat && artifactChat?.id === chat.id);
   return <NavigationContext.Provider value={navigate}><div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}${sideKey ? ' browser-open' : ''}${browserSolo ? ' browser-solo' : ''}`}>
     <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>
+    {/* Each part of the window fails on its own (#771): the rest, and the composer, keep working. */}
+    <ErrorBoundary area="sidebar">
     <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots} featurePacks={overview?.featurePacks}
       collapsed={collapsed} onToggle={toggleSidebar} onNewChat={newChat} onSelect={select} browserOpen={browserShown} onToggleBrowser={toggleBrowser}
       revealMore={Boolean(tour) && page === 'chat' && tourReveal === MORE_MENU}
       onRename={rename} onClose={close} onSettle={settle} onClearSettled={clearSettled} onNavigate={navigate}
       onOpenBot={openBot} onRunBot={runBot} onManageBot={manageBot} onNewBot={newBot} />
+    </ErrorBoundary>
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={() => setCollapsed(true)} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="workspace">
+      <ErrorBoundary area="tabs">
       <WorkspaceTabs state={tabs} front={browserSolo ? sideKey : tabs.active} shownBeside={besideShown} list={store.list} chats={store.chats} bots={sidebarBots} browserView={browser.view}
         collapsed={collapsed} waitingOnYou={waitingOnUser(store.list)} onActivate={activate} onClose={closeTabKey} onNewChat={newChat} onShowSidebar={showSidebar} />
+      </ErrorBoundary>
       <div className="workspace-body">
         <div className="main-pane">
           {/* Solo hides this pane: the side pane shows the toast then (ToastBar). */}
           {toast && !browserSolo && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={dismissToast} aria-label="Dismiss">×</button></div>}
           <UpdateReadyBar view={store.updateStatus} onError={report} />
           {page === 'chat' && (chat
-            ? <ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}
+            ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}
               setupRequired={store.setupRequired} activityOpen={store.drawerOpen} browserOpen={browserShown} artifactOpen={chatArtifactShown}
               savedDraft={drafts.current.get(chat.id)} savedScroll={scrolls.current.get(chat.id)}
               composeRequest={composeRequest} attachRequest={attachRequest?.chatId === chat.id ? attachRequest.nonce : 0}
-              revealRequest={revealRequest?.chatId === chat.id ? revealRequest : null} actions={actions} />
+              revealRequest={revealRequest?.chatId === chat.id ? revealRequest : null} actions={actions} /></ErrorBoundary>
             : <main className="chat chat-loading" aria-busy="true"><p className="page-note">Starting Wingman…</p></main>)}
           {page === 'none' && <main className="chat chat-loading workspace-empty" aria-busy={!launched}>
             {launched
@@ -794,6 +800,7 @@ export function App() {
                 <button type="button" className="primary-button small-button" onClick={newChat}>New chat</button></>
               : <p className="page-note">Starting Wingman…</p>}
           </main>}
+          <ErrorBoundary area="page" resetKey={page}>
           {page === 'memory' && <MemoryPage refresh={refresh} focus={memoryFocus} onError={report} onChanged={NOTHING} onOpenSession={openSession} />}
           {page === 'bots' && <BotsPage refresh={refresh} focus={botFocus} onChanged={reloadBots} onError={report} onChat={openBot} onTeach={teachBot} onOpenSession={openSession} />}
           {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={reloadBots} onOpenSession={openSession} onOpenBot={openBot} />}
@@ -808,20 +815,23 @@ export function App() {
             onEditGuidance={editGuidance}
             providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} onStartTour={startTour}
             updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} saving={savingSettings} error={settingsError} />}
+          </ErrorBoundary>
         </div>
-        {browserShown && <BrowserPanel view={browser.view} bookmarks={browser.bookmarks} solo={browserSolo} canSplit={browserFits} wide={browserSolo} focusAddress={browser.focusAddress}
+        {browserShown && <ErrorBoundary area="browser"><BrowserPanel view={browser.view} bookmarks={browser.bookmarks} solo={browserSolo} canSplit={browserFits} wide={browserSolo} focusAddress={browser.focusAddress}
           shortcut={browser.shortcut} findResult={browser.findResult}
-          waiting={hiddenRequest} onShowChat={select} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onWide={toggleWide} onClose={closeBrowser} onError={report} />}
-        {artifactShown && <ArtifactPanel key={`${artifactChat.id}:${artifactChat.conversation}`} chatId={artifactChat.id} artifact={shownArtifactItem} artifacts={artifactChat.artifacts} solo={browserSolo} canSplit={browserFits} wide={browserSolo}
+          waiting={hiddenRequest} onShowChat={select} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onWide={toggleWide} onClose={closeBrowser} onError={report} /></ErrorBoundary>}
+        {artifactShown && <ErrorBoundary key={`${artifactChat.id}:${artifactChat.conversation}`} area="artifact"><ArtifactPanel key={`${artifactChat.id}:${artifactChat.conversation}`} chatId={artifactChat.id} artifact={shownArtifactItem} artifacts={artifactChat.artifacts} solo={browserSolo} canSplit={browserFits} wide={browserSolo}
           onWide={toggleWide} onPick={pickArtifact} onClose={closeShownArtifact}
-          onOpenLink={openArtifactLink} waiting={hiddenRequest} onShowChat={select} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onError={report} />}
+          onOpenLink={openArtifactLink} waiting={hiddenRequest} onShowChat={select} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onError={report} /></ErrorBoundary>}
         {page === 'artifact' && !artifactShown && <main className="chat chat-loading" aria-busy="true"><p className="page-note">Opening the document…</p></main>}
       </div>
     </div>
+    <ErrorBoundary area="activity" overlay>
     <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={closeActivity} onOpenUsage={openUsage} entries={activity}
       reasoning={Boolean(chat?.reasoning)} onReasoningChange={changeReasoning} refresh={refresh} onError={report} />
+    </ErrorBoundary>
     <Splash ready={launched} version={store.updateStatus?.current?.version} onGone={() => setSplashGone(true)} />
     {workspacePrompt && <WorkspacePrompt onCancel={() => setWorkspacePrompt(null)} onResumeHere={() => resume(workspacePrompt.sessionId, true, workspacePrompt.query)} />}
-    {tour && page === 'chat' && <Tour tour={tour} onStep={tourStep} onClose={closeTour} />}
+    {tour && page === 'chat' && <ErrorBoundary area="tour" overlay><Tour tour={tour} onStep={tourStep} onClose={closeTour} /></ErrorBoundary>}
   </div></NavigationContext.Provider>;
 }

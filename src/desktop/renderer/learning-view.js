@@ -45,13 +45,6 @@ export function diffCounts(diff) {
   return { added: lines.filter(line => line.kind === 'added').length, removed: lines.filter(line => line.kind === 'removed').length };
 }
 
-// The reason main refused an edit, without the IPC wrapper around it
-// ("Error invoking remote method 'edith:learning-edit': SkillEditError: ...").
-export function editErrorText(error) {
-  const text = typeof error === 'string' ? error : error?.message || String(error);
-  return text.replace(/^Error invoking remote method '[^']*': (?:[A-Za-z]*Error: )?/, '');
-}
-
 // "Learned from C:\SOPs\refunds.docx" for a skill written by /learn, else ''.
 export function skillSourceText(skill) {
   const source = typeof skill?.learned?.source === 'string' ? skill.learned.source.trim() : '';
