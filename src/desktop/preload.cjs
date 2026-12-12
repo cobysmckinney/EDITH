@@ -362,6 +362,12 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   // A pack from diagnostics() by name: 'contents' (summary) or 'file' (its text).
   debugPack: (name, view) => (typeof name === 'string' && name.length <= 240 && (view === 'contents' || view === 'file')
     ? invoke('debug-pack', name, view) : Promise.reject(new Error('Invalid debug pack.'))),
+  // "Wingman closed unexpectedly": the notice ({ at, pack, restored } or
+  // null) and closing it. Takes no arguments.
+  uncleanExit: Object.freeze({
+    notice: () => invoke('unclean-exit'),
+    dismiss: () => invoke('unclean-exit-dismiss'),
+  }),
   customTools: () => invoke('custom-tools'),
   // Settings, Storage: main shows the folder dialogs; null when cancelled.
   dataExport: includeKeys => (typeof includeKeys === 'boolean' ? invoke('data-export', includeKeys) : Promise.reject(new Error('Invalid export.'))),

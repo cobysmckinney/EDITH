@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, crashReporter, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
@@ -22,11 +22,13 @@ import { installHistoryHandlers } from './history.js';
 import { createLaunchTimings } from './launch-timings.js';
 import { saveConfig, readSavedConfig, readTunables, guidanceSharingEnabled } from '../config.js';
 import { BROWSER_PROFILE_DIR, CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
-import { recordDiagnostic } from '../diagnostics.js';
+import { recordDiagnostic, RUN_ID } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
 import { installRoot, registerThisRelease, releaseCommitOf } from '../update/versions.js';
-import { attachLaunch, markLaunchHealthy, HEALTHY_AFTER_MS } from '../update/boot-guard.js';
+import { attachLaunch, closeLaunch, markLaunchHealthy, noteLaunchAlive, takeUncleanExit, HEALTHY_AFTER_MS } from '../update/boot-guard.js';
+import { pruneCrashDumps, startCrashDumps } from '../crash-dumps.js';
+import { reportUncleanExit } from './unclean-exit.js';
 import { createBackgroundRegistry } from './background.js';
 import { machineRuntimeDirectory, prepareElectronRuntime, pruneElectronRuntimes, relaunchCommand } from './launch.js';
 import { loadModelSdk } from '../api.js';
@@ -93,6 +95,15 @@ const appIcon = fileURLToPath(new URL(`./icons/edith.${process.platform === 'win
 let window, chats, updates, browser, artifacts, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
 // The release this process runs, as the boot guard's launch record names it.
 const LAUNCHED_RELEASE = { install: installRoot(PACKAGE_ROOT), commit: releaseCommitOf(PACKAGE_ROOT) };
+// "Wingman closed unexpectedly" (#774): the window's notice, when the run
+// before this one ended without a clean quit (./unclean-exit.js).
+let uncleanNotice = null;
+// How often this process tells its launch record it is alive, so the next
+// launch can say when an unclean exit happened.
+const ALIVE_EVERY_MS = 60_000;
+const noteAlive = () => { try { noteLaunchAlive('desktop', { ...LAUNCHED_RELEASE, run: RUN_ID }); } catch { /* the record is best effort */ } };
+// A clean quit: the next launch does not report this run.
+const closeLaunchRecord = () => { try { closeLaunch('desktop', LAUNCHED_RELEASE); } catch { /* the record is best effort */ } };
 // Teardown on quit, held back while the open window may still cancel it (#499).
 const onQuit = createQuitTeardown({ app, decided: () => !window || window.isDestroyed() || closing || stopEverything });
 function handle(name, handler) {
@@ -172,10 +183,17 @@ const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 // The release this process runs stays installed until it exits, also after
 // its launcher has exited and while chats finish in the background (#381).
-// Its launch record (src/update/boot-guard.js) now names this process.
+// Its launch record (src/update/boot-guard.js) now names this process, and
+// says whether the run before it ended cleanly.
 else {
   registerThisRelease(PACKAGE_ROOT);
   attachLaunch('desktop', LAUNCHED_RELEASE);
+  noteAlive();
+  setInterval(noteAlive, ALIVE_EVERY_MS).unref();
+  // Native crashes of any of the app's processes leave a dump in
+  // <data>/crashes, never uploaded (../crash-dumps.js). Before the app is
+  // ready, so every process it starts is covered.
+  startCrashDumps({ app, crashReporter, record: error => recordDiagnostic('crash_reporter_failed', { phase: 'desktop', error }) });
 }
 app.on('second-instance', () => {
   if (!window || window.isDestroyed()) return;
@@ -191,13 +209,20 @@ hardenRendererProcesses(app, { record: outcome => recordDiagnostic('page_hardeni
 // Without this, Electron answers an uncaught error with a modal box that
 // stops the main process until someone dismisses it (#342).
 keepRunningOnUncaughtErrors();
+// A crash's dump is written by the reporter's own process a moment later;
+// the oldest beyond the ten kept go after that.
+const CRASH_DUMP_SETTLE_MS = 10_000;
+const pruneDumpsSoon = () => setTimeout(() => pruneCrashDumps(), CRASH_DUMP_SETTLE_MS).unref?.();
 app.on('child-process-gone', (_event, details) => {
-  if (details.reason !== 'clean-exit') reportIncident('child_process_gone', { error: `${details.type} ${details.reason}`, phase: 'desktop' });
+  if (details.reason === 'clean-exit') return;
+  reportIncident('child_process_gone', { error: `${details.type} ${details.reason}`, phase: 'desktop' });
+  pruneDumpsSoon();
 });
 // app.exit ends the process without Node's 'exit' event (app.quit raises it),
 // and that event is what writes the event-log lines and usage replies still
 // waiting to be written together. They are written here first.
 function exitApp(code = 0) {
+  closeLaunchRecord();
   flushEventLog();
   flushLedger();
   app.exit(code);
@@ -261,6 +286,8 @@ function rendererDidMount() {
   setTimeout(markHealthy, HEALTHY_AFTER_MS).unref?.();
 }
 app.on('will-quit', () => { if (rendererMounted) markHealthy(); });
+// 'quit' comes once nothing can cancel the quit any more.
+app.on('quit', closeLaunchRecord);
 
 // One OS notification: a chat's title and how its task ended, nothing more.
 const shownNotifications = new Set();
@@ -892,6 +919,14 @@ function installDataHandlers() {
   });
   // A listed pack, by name: its plain-text summary or its file's text.
   handle('debug-pack', (name, view) => savedDebugPackText(name, view));
+  // "Wingman closed unexpectedly" (./unclean-exit.js): the notice, until
+  // it is closed. Details opens its pack through debug-pack.
+  handle('unclean-exit', () => uncleanNotice);
+  handle('unclean-exit-dismiss', () => {
+    if (uncleanNotice) recordDiagnostic('previous_run_notice', { outcome: 'dismissed' });
+    uncleanNotice = null;
+    return true;
+  });
   // Settings, Custom tools: a plain view of ~/.edith/tools.
   handle('custom-tools', () => data.customToolsSettingsView());
   // Settings, Storage: moving Wingman's data to another computer. Folders come
@@ -1041,6 +1076,7 @@ app.whenReady().then(async () => {
   };
   window.webContents.on('render-process-gone', (_event, details) => {
     const saved = reportIncident('renderer_gone', { error: details.reason, phase: 'desktop' });
+    if (details.reason !== 'clean-exit') pruneDumpsSoon();
     if (closing || window.isDestroyed() || details.reason === 'clean-exit') return;
     if (!crashLoop(recentCrashes)) { reloadPage(); return; }
     hideNativePanels();
@@ -1067,13 +1103,23 @@ app.whenReady().then(async () => {
   windowState.track(window);
   window.on('close', () => windowState.saveNow(window));
   // Windows is ending the session: nothing can finish in the background.
-  window.on('session-end', () => { stopEverything = true; });
+  // Windows may end the process before it quits: a shutdown or sign-out is
+  // not an unexpected close, so the launch record says closed now.
+  window.on('session-end', () => { stopEverything = true; closeLaunchRecord(); });
+  // The same on Linux and macOS, where the system announces a shutdown.
+  powerMonitor.on('shutdown', closeLaunchRecord);
   // The page starts loading now (#537). Everything it can ask for is
   // registered below in this same tick, before any request of it arrives;
   // the load is awaited at the end.
   const loaded = window.loadURL(page);
   loaded.catch(() => {}); // Reported where it is awaited, or by the start's own failure.
+  // The run before this one, when it ended without a clean quit: taken from
+  // the launch record once, now that it can be reported. Whether chats were
+  // open then is read before the chat manager opens them again.
+  const uncleanExit = takeUncleanExit('desktop', LAUNCHED_RELEASE);
+  const hadOpenChats = Boolean(uncleanExit) && (() => { try { return (createChatListStore(OPEN_CHATS_PATH).load()?.chats.length ?? 0) > 0; } catch { return false; } })();
   chats = createChats();
+  if (uncleanExit) uncleanNotice = reportUncleanExit(uncleanExit, { restored: hadOpenChats });
   // A run this app starts may use its browser (src/browser/run-channel.js).
   const runJob = (job, options) => spawnJobProcess(job, { ...options, serve: browserRunServer(browserHost) });
   // A run that needs the model waits for the network after sleep (#777).

@@ -31,6 +31,7 @@ import { useLoader, useStableCallback, NavigationContext } from './ui.jsx';
 import { readStoredFlag as readFlag, writeStoredFlag as writeFlag, readStoredText, writeStoredText } from './stored-flag.js';
 import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, unsentInput, awaitingUserNotice, waitingOnUser, errorNeedsToast } from './chat-store.js';
 import { fallbackHeadline } from './updates-view.js';
+import { uncleanExitDetail, uncleanExitHeadline } from './unclean-exit-view.js';
 
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
@@ -209,6 +210,27 @@ function FallbackBar({ view, onError }) {
   </div>;
 }
 
+// The last run ended without a clean quit (#774): said once, quietly.
+// Details opens its debug pack in the Activity drawer; nothing is sent.
+function UncleanExitBar({ notice, onDetails, onDismiss }) {
+  if (!notice) return null;
+  const detail = uncleanExitDetail(notice);
+  return <div className="update-ready-bar is-notice" role="status" id="unclean-exit">
+    <span><strong>{uncleanExitHeadline(notice)}</strong>{detail && ` ${detail}`}</span>
+    {notice.pack && <button type="button" className="outline-button small-button" onClick={onDetails}>Details</button>}
+    <button type="button" className="icon-button" onClick={onDismiss} aria-label="Close">×</button>
+  </div>;
+}
+
+// The notice, asked for once when the window starts.
+function useUncleanExitNotice(onDetails) {
+  const [notice, setNotice] = useState(null);
+  useEffect(() => { api.uncleanExit.notice().then(setNotice, () => { /* no notice this launch */ }); }, []);
+  const dismiss = useCallback(() => { setNotice(null); api.uncleanExit.dismiss().catch(() => {}); }, []);
+  const details = useCallback(() => { if (notice?.pack) onDetails(notice.pack); }, [notice, onDetails]);
+  return { notice, dismiss, details };
+}
+
 const WELCOME_SINCE_KEY = 'edith.welcomeSince';
 const readWelcomeSince = () => readStoredText(WELCOME_SINCE_KEY);
 const writeWelcomeSince = value => writeStoredText(WELCOME_SINCE_KEY, value);
@@ -235,6 +257,11 @@ export function App() {
   const [historySearch, setHistorySearch] = useState(0); // changes when History's search should take the keyboard
   const [launched, setLaunched] = useState(false);
   const [splashGone, setSplashGone] = useState(false);
+  // A debug pack the Activity drawer opens on: { name, nonce }.
+  const [packRequest, setPackRequest] = useState(null);
+  const showPack = useCallback(name => { setPackRequest({ name, nonce: Date.now() }); dispatch({ type: 'drawer', open: true }); }, []);
+  const packShown = useCallback(() => setPackRequest(null), []);
+  const unclean = useUncleanExitNotice(showPack);
   const showBrowserRef = useRef(null);
   const browser = useBrowserPanel(requested => showBrowserRef.current(requested));
   const drafts = useRef(new Map());
@@ -802,6 +829,7 @@ export function App() {
           {toast && !browserSolo && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={dismissToast} aria-label="Dismiss">×</button></div>}
           <UpdateReadyBar view={store.updateStatus} onError={report} />
           <FallbackBar view={store.updateStatus} onError={report} />
+          <UncleanExitBar notice={unclean.notice} onDetails={unclean.details} onDismiss={unclean.dismiss} />
           {page === 'chat' && (chat
             ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}
               setupRequired={store.setupRequired} activityOpen={store.drawerOpen} browserOpen={browserShown} artifactOpen={chatArtifactShown}
@@ -843,7 +871,7 @@ export function App() {
     </div>
     <ErrorBoundary area="activity" overlay>
     <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={closeActivity} onOpenUsage={openUsage} entries={activity}
-      reasoning={Boolean(chat?.reasoning)} onReasoningChange={changeReasoning} refresh={refresh} onError={report} />
+      reasoning={Boolean(chat?.reasoning)} onReasoningChange={changeReasoning} refresh={refresh} packRequest={packRequest} onPackShown={packShown} onError={report} />
     </ErrorBoundary>
     <Splash ready={launched} version={store.updateStatus?.current?.version} onGone={() => setSplashGone(true)} />
     {workspacePrompt && <WorkspacePrompt onCancel={() => setWorkspacePrompt(null)} onResumeHere={() => resume(workspacePrompt.sessionId, true, workspacePrompt.query)} />}
