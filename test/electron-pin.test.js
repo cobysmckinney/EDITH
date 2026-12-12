@@ -103,6 +103,9 @@ test('shortcuts, the sign-in entry and relaunch run the runtime the desktop runs
   const install = 'C:\\Program Files\\Wingman\\app';
   assert.equal(signInCommand({ node: APPROVED_PATH, root: install, platform: 'win32' })[0], APPROVED_PATH);
   assert.ok(relaunchCommandLine({ node: APPROVED_PATH, root: install }).startsWith(`"${APPROVED_PATH}" `));
+  // Shortcuts are Windows .lnk files, read with Windows paths: elsewhere the
+  // path module cannot take this one apart, so the shortcut is checked on Windows.
+  if (process.platform !== 'win32') return;
   const perUser = 'C:\\Users\\me\\AppData\\Local\\edith-electron\\win32-x64-v44.4.5-8ea7670d94e5\\electron.exe';
   const link = { target: perUser, args: `"${join(install, 'src', 'main.js')}" desktop`, appUserModelId: 'EDITH.Desktop' };
   assert.equal(shortcutUpdate(link, { launcherRoot: install, launcher: APPROVED_PATH })?.target, APPROVED_PATH);
