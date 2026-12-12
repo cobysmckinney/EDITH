@@ -1,11 +1,11 @@
-// Pure view logic for the Schedule page, kept out of JSX so it can be tested in Node.
+// Pure view logic for scheduled tasks, which the Bots page lists with the
+// bots (#757), kept out of JSX so it can be tested in Node.
 import { isFailure } from '../../outcomes.js';
 import { toneTagClass } from './outcome-tags.js';
-import { filterByWords } from './search-view.js';
 import { formatDate } from './date-format.js';
 import { readStoredText, writeStoredText } from './stored-flag.js';
 
-// --- A schedule's text and the When fields (Schedule and Bots editors) ----------
+// --- A schedule's text and the When fields (the Bots page's editor) -------------
 
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -70,7 +70,7 @@ export function whenFromSchedule(spec) {
   return { ...DEFAULT_WHEN, kind: 'cron', cron: spec };
 }
 
-// --- The Schedule page -------------------------------------------------------
+// --- The scheduler line and the background offer ------------------------------
 
 const OFFER_KEY = 'edith.backgroundOffer';
 
@@ -249,13 +249,9 @@ export function newResultsText(job) {
   return count === 0 ? '' : count === 1 ? 'New result' : `${count} new results`;
 }
 
-// Whether "Make this a bot" is offered: a task Wingman carries out with a
-// model (not a health check), not running now.
+// Whether a task's editor offers "Learns from each run" (the task's "Make
+// this a bot"): a task Wingman carries out with a model (not a health
+// check), not running now.
 export function canBecomeBot(job) {
   return Boolean(job) && !job.kind && job.lastStatus !== 'running';
-}
-
-// The tasks the Schedule page's search keeps: by name, what it does and when it runs.
-export function filterJobs(jobs, query) {
-  return filterByWords(jobs, query, job => [job?.name, isHealthJob(job) ? healthOptionsText(job) : job?.prompt, job?.schedule ? describeSchedule(job.schedule) : '']);
 }

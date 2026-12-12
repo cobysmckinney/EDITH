@@ -51,7 +51,10 @@ test("a place opens over the chat: the browser beside stays, one in front is cov
 });
 
 test("a place opens only when it is one this platform has", () => {
-  for (const place of ["settings", "history", "skills", "memory", "help", "bots", "schedule"]) assert.equal(placeToShow(place, { windowsAdmin: false }), place);
+  for (const place of ["settings", "history", "skills", "memory", "help", "bots"]) assert.equal(placeToShow(place, { windowsAdmin: false }), place);
+  // Schedule is the Bots page's Upcoming view (#757): navigate turns it into
+  // Bots before a place is chosen, so it is not a place of its own.
+  assert.equal(placeToShow("schedule", { windowsAdmin: false }), null);
   // The Windows admin places need the pack; before the overview arrives they open (the page checks again).
   assert.equal(placeToShow("scripts", { windowsAdmin: false }), null);
   assert.equal(placeToShow("changes", { windowsAdmin: false }), null);

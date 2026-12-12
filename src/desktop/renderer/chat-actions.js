@@ -122,12 +122,16 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
   const manageBot = useCallback(botId => showBots(botId), []);
   const newBot = useCallback(() => showBots('new'), []);
   const runBot = useCallback(botId => { api.bots.action(botId, 'run').then(reloadBots, report); }, []);
-  // A run on the welcome brief or a clicked notification: the bot's chat, or the task's run.
-  const openRun = useCallback(run => (run.bot ? openBot(run.jobId) : run.session ? resume(run.session) : navigate('schedule')), []);
+  // A scheduled task's Run now, from its row in the sidebar.
+  const runTask = useCallback(jobId => { api.scheduleAction(jobId, 'run').then(reloadBots, report); }, []);
+  // A run on the welcome brief or a clicked notification: the bot's chat, or
+  // the task's run, or else the task on the Bots page.
+  const openRun = useCallback(run => (run.bot ? openBot(run.jobId) : run.session ? resume(run.session) : run.jobId ? showBots(run.jobId) : navigate('schedule')), []);
   useEffect(() => api.chats.onEvent(event => {
     if (event?.type !== 'open-run') return;
     if (event.botId) openBot(event.botId);
     else if (event.sessionId) resume(event.sessionId);
+    else if (typeof event.jobId === 'string' && event.jobId) showBots(event.jobId);
     else navigate('schedule');
   }), []);
   // Settings, Guidance: the instruction file opens for editing in the shown chat.
@@ -207,6 +211,6 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     savedDraft: chatId => drafts.current.get(chatId), savedScroll: chatId => scrolls.current.get(chatId),
     refreshSessions, resume, openSession, resumeFromHistory, deleteSession, renameSession, keepSession, searchSessions,
     workspacePrompt, cancelWorkspacePrompt, switchModel, setReasoningVisible,
-    openBot, teachBot, manageBot, newBot, runBot, editGuidance,
+    openBot, teachBot, manageBot, newBot, runBot, runTask, editGuidance,
   };
 }

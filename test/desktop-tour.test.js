@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TOUR_STEPS, BASELINE, compareVersions, fullTour, newsSince, startupTour, latestNews } from "../src/desktop/renderer/tour-steps.js";
 import { placeCard, visibleRect } from "../src/desktop/renderer/tour-layout.js";
-import { PLACES, FOOT_PLACES, BOT_PLACES, PLACE_IDS, USAGE_SETTINGS_TAB, isPlace, navLayout, placeOffered } from "../src/desktop/renderer/nav-view.js";
+import { PLACES, FOOT_PLACES, BOT_PLACES, BOT_LINKS, SCHEDULE_PLACE, PLACE_IDS, USAGE_SETTINGS_TAB, isPlace, navLayout, placeOffered } from "../src/desktop/renderer/nav-view.js";
 import { createTourStore } from "../src/desktop/tour.js";
 
 const steps = [
@@ -76,8 +76,13 @@ test("the sidebar lists Skills, Memory and History as rows, Help and Settings at
   assert.ok([...windows.places, ...windows.foot].every(page => page.label && page.icon), "every row is labelled");
   // Every place has a row or a link in the sidebar; Usage is a tab of Settings now.
   assert.deepEqual([...PLACES, ...FOOT_PLACES, ...BOT_PLACES].map(page => page.id).sort(), [...PLACE_IDS].sort());
-  assert.deepEqual([...PLACE_IDS].sort(), ["bots", "changes", "help", "history", "memory", "schedule", "scripts", "settings", "skills"]);
+  assert.deepEqual([...PLACE_IDS].sort(), ["bots", "changes", "help", "history", "memory", "scripts", "settings", "skills"]);
   assert.equal(isPlace("usage"), false);
+  // Schedule is the Bots page's Upcoming view (#757): not a place of its own,
+  // but the request its link (and older callers) make.
+  assert.equal(isPlace(SCHEDULE_PLACE), false);
+  assert.deepEqual(BOT_LINKS.map(link => [link.id, link.label, link.request, link.view]), [["bots", "All bots", "bots", "all"], ["upcoming", "Upcoming", SCHEDULE_PLACE, "upcoming"]]);
+  assert.deepEqual(BOT_PLACES.map(place => place.id), ["bots"]);
   assert.equal(USAGE_SETTINGS_TAB, "usage");
   assert.equal(placeOffered("scripts", { windowsAdmin: false }), false);
   assert.equal(placeOffered("scripts", undefined), true);
@@ -86,7 +91,7 @@ test("the sidebar lists Skills, Memory and History as rows, Help and Settings at
 
 test("every tour step in the sidebar points at a row people can see, never into a menu", () => {
   // Settings keeps its id, #settings; the other places are #nav-<id>.
-  const ids = new Set([...PLACE_IDS.filter(id => id !== "settings").map(id => `#nav-${id}`), "#settings", "#places", "#new-chat", "#sidebar", ".bots-group", ".sidebar-top .brand"]);
+  const ids = new Set([...PLACE_IDS.filter(id => id !== "settings").map(id => `#nav-${id}`), ...BOT_LINKS.map(link => `#nav-${link.id}`), "#settings", "#places", "#new-chat", "#sidebar", ".bots-group", ".sidebar-top .brand"]);
   for (const step of TOUR_STEPS) {
     assert.equal(step.reveal, undefined, step.id);
     if (step.area === "sidebar") assert.ok(ids.has(step.target), `${step.id}: ${step.target}`);

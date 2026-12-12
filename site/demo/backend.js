@@ -24,11 +24,11 @@ export const DEMO_HELP = [
     '### /help', 'Opens this Help page on the commands.', '',
     '### /docs [topic]', 'Opens Help on a topic, or searches it.', '',
     '### /btw <question>', 'Ask a side question while Wingman works.', '',
-    '### /schedule', 'Manage scheduled tasks. Ask Wingman in plain words to schedule one.'].join('\n') },
+    '### /schedule', 'Opens Upcoming on the Bots page. Ask Wingman in plain words to schedule a task.'].join('\n') },
   { id: 'about-the-demo', title: 'About this demo', markdown: [
     'This page replays tasks recorded from the real app. In Wingman, Help holds the whole manual: ' +
     'the desktop, bots, scheduled tasks, Microsoft 365, approvals and every setting.', '',
-    '### Scheduled tasks', 'The Schedule page lists tasks with their next run and last report.'].join('\n') },
+    '### Scheduled tasks', 'The Bots page lists scheduled tasks with the bots, and Upcoming shows what runs next.'].join('\n') },
 ];
 const helpHeadings = markdown => [...markdown.matchAll(/^### (.+)$/gm)].map(match => match[1]);
 export function demoHelpTopics(query = '') {

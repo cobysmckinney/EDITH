@@ -107,8 +107,19 @@ test("the sidebar has Needs you, Chats and Bots, then labelled places, and a cha
   assert.match(grouped, /aria-expanded="false" aria-controls="settled-list"><svg[^]*?<span>Settled<\/span><span class="group-count">1<\/span>/);
   assert.doesNotMatch(grouped, /<img/);
   assert.match(grouped, /<span class="chat-title">&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;<\/span>/);
-  // Bots link to all bots and to Schedule by name.
-  assert.match(grouped, /<button type="button" id="nav-bots" class="side-link">All bots<\/button><button type="button" id="nav-schedule" class="side-link">Schedule<\/button>/);
+  // Bots link to all bots and to their Upcoming view (once the Schedule page) by name.
+  assert.match(grouped, /<button type="button" id="nav-bots" class="side-link">All bots<\/button><button type="button" id="nav-upcoming" class="side-link">Upcoming<\/button>/);
+  // Scheduled tasks are listed with the bots (#757), after them, with a clock: a row shows the task on the Bots page.
+  const tasks = [{ id: "t1", name: "Clean <b>Downloads</b>", enabled: true, nextRunAt: new Date(Date.now() + 3_600_000).toISOString(), schedule: "0 8 * * *", lastStatus: null, newResults: 0 },
+    { id: "t2", name: "Timesheet reminder", enabled: false, schedule: "0 15 * * 5", lastStatus: "ok", newResults: 2 }];
+  const withTasks = markup(Sidebar, { ...props, list: [], bots: [{ id: "b1", name: "Inbox bot", enabled: true, schedule: null, runs: 0, recentRuns: [] }], tasks, onRunTask: NOOP });
+  const botsBand = withTasks.slice(withTasks.indexOf('<ul id="bots-list"'), withTasks.indexOf("</ul>", withTasks.indexOf('<ul id="bots-list"')));
+  assert.deepEqual([...botsBand.matchAll(/data-(bot|task)-id="(\w+)"/g)].map((match) => `${match[1]}:${match[2]}`), ["bot:b1", "task:t1", "task:t2"]);
+  assert.match(withTasks, /<span>Bots<\/span><span class="group-count">3<\/span>/);
+  assert.match(botsBand, /<li class="bot-item task-item bot-idle" data-task-id="t1">/);
+  assert.match(botsBand, /<span class="chat-title">Clean &lt;b&gt;Downloads&lt;\/b&gt;<\/span><span class="chat-sub">Next in 1 hour<\/span>/);
+  assert.match(botsBand, /data-task-id="t2">[^]*?<span class="chat-sub">2 new results<\/span>/, "a paused task's new results show");
+  assert.match(botsBand, /aria-label="Run Timesheet reminder now"/);
   // Places are labelled rows; Help and Settings at the foot; no More menu and no icon row.
   const rows = (navHtml) => [...navHtml.matchAll(/<button type="button" id="([\w-]+)" class="place-row"[^>]*><svg[^]*?<\/svg><span>([^<]+)<\/span><\/button>/g)].map((match) => `${match[1]}:${match[2]}`);
   const places = (featurePacks) => { const out = markup(Sidebar, { ...props, list: [], featurePacks }); return out.slice(out.indexOf('<nav id="places"')); };

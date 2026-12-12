@@ -112,7 +112,7 @@ export function App() {
   const { toast, setToast, dismissToast, report, shownRef } = useProblems(storeRef, dispatch);
   const refresh = store.scheduleVersion + store.runsFinished;
   const overview = useOverview(refresh);
-  const { bots: sidebarBots, reloadBots } = useBots(refresh);
+  const { bots: sidebarBots, tasks: sidebarTasks, reloadBots } = useBots(refresh);
   const layout = useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth: browser.windowWidth, launched, featurePacks: overview?.featurePacks, shownRef });
   showBrowserRef.current = layout.followBrowser;
   const { page, collapsed, sideKey, solo } = layout;
@@ -216,10 +216,10 @@ export function App() {
     <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>
     {/* Each part of the window fails on its own (#771): the rest, and the composer, keep working. */}
     <ErrorBoundary area="sidebar">
-    <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots} featurePacks={overview?.featurePacks}
+    <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots} tasks={sidebarTasks} botsView={requests.botsView} featurePacks={overview?.featurePacks}
       collapsed={collapsed} onToggle={layout.toggleSidebar} onNewChat={handlers.newChat} onSelect={select} onSearch={requests.searchHistory}
       onRename={handlers.rename} onClose={handlers.closeChat} onSettle={handlers.settle} onClearSettled={handlers.clearSettled} onNavigate={navigate}
-      onOpenBot={handlers.openBot} onRunBot={handlers.runBot} onManageBot={handlers.manageBot} onNewBot={handlers.newBot} settingsDot={settingsDot(store.updateStatus)} />
+      onOpenBot={handlers.openBot} onRunBot={handlers.runBot} onManageBot={handlers.manageBot} onRunTask={handlers.runTask} onNewBot={handlers.newBot} settingsDot={settingsDot(store.updateStatus)} />
     </ErrorBoundary>
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={layout.hideSidebar} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="workspace">

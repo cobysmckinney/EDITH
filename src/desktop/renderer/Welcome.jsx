@@ -49,10 +49,10 @@ export function Welcome({ overview, onStart, onNavigate, onAttach, onOpenRun }) 
     <h1>{greeting(now.getHours())}</h1>
     <p className="welcome-lead">Ask for research, admin work or something on your screen. {BRAND} shows its steps as it works.</p>
     {overview && <div className="brief">
-      <BriefRow icon={next?.bot ? 'bot' : 'clock'} upcoming={Boolean(next)} onClick={() => onNavigate(next?.bot ? 'bots' : 'schedule')}
+      <BriefRow icon={next?.bot ? 'bot' : 'clock'} upcoming={Boolean(next)} onClick={() => onNavigate(next ? 'schedule' : 'bots')}
         title={next ? next.name : 'Nothing scheduled'} detail={next ? whenLabel(next.at) : 'Set up a recurring task'} />
-      {overview.newResults > 0 && <BriefRow icon="clock" onClick={() => onNavigate('schedule')}
-        title={overview.newResults === 1 ? '1 scheduled task has a new result' : `${overview.newResults} scheduled tasks have new results`} detail="Open Schedule" />}
+      {overview.newResults > 0 && <BriefRow icon="clock" onClick={() => onNavigate('bots')}
+        title={overview.newResults === 1 ? '1 scheduled task has a new result' : `${overview.newResults} scheduled tasks have new results`} detail="Open Bots" />}
       <RecentRuns runs={overview.recentRuns} onOpenRun={onOpenRun} />
       <BriefRow icon="memory" onClick={() => onNavigate('memory')}
         title={overview.memories ? `Remembers ${overview.memories} ${overview.memories === 1 ? 'thing' : 'things'} about you` : 'Nothing remembered yet'}
