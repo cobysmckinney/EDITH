@@ -38,7 +38,7 @@ export function installCommandHandlers(ctx) {
     try {
       if (command === "/save") {
         if (argument) throw new Error("Usage: /save");
-        // A save the user asks for keeps the conversation (Keep): History's
+        // A save the user asks for pins the conversation (Pin; "kept" in stored data): History's
         // budget never removes it, and its later records are kept too.
         ctx.conversationKept = true;
         const saved = saveSession({ ...ctx.sessionState(), kept: true });
@@ -58,7 +58,7 @@ export function installCommandHandlers(ctx) {
         if (argument) throw new Error("Usage: /sessions [delete <id> [<id> ...]]");
         const entries = listSessions();
         return display("Sessions", entries.length ? entries.map((entry) =>
-          `${entry.id}${entry.kept ? " [kept]" : ""}${entry.recovery ? " [recovery]" : ""}\n  ${entry.title} | ${entry.model} | ${entry.toolMode}\n  ${entry.workspace} | ${entry.messageCount} messages`).join("\n\n") + "\n\n/resume <id> | /sessions delete <id>" : "No saved sessions. Use /save after a turn.");
+          `${entry.id}${entry.kept ? " [pinned]" : ""}${entry.recovery ? " [recovery]" : ""}\n  ${entry.title} | ${entry.model} | ${entry.toolMode}\n  ${entry.workspace} | ${entry.messageCount} messages`).join("\n\n") + "\n\n/resume <id> | /sessions delete <id>" : "No saved sessions. Use /save after a turn.");
       }
       const parts = argument.split(/\s+/);
       if (!parts[0] || parts.length > 2 || (parts.length === 2 && parts[1] !== "--here")) throw new Error("Usage: /resume <id> [--here]");
@@ -148,9 +148,12 @@ export function installCommandHandlers(ctx) {
     return isBotJob(findJob(id)) ? deleteBot(id) : removeScheduledJob(id);
   }
 
+  // A bare /schedule in the desktop opens the Bots page's Upcoming view
+  // (ui.openSchedule); /schedule list prints the jobs with their ids.
   function scheduleCommand(argument) {
     const [action = "list", id] = argument.split(/\s+/).filter(Boolean);
     try {
+      if (!argument.trim() && ui.openSchedule) return ui.openSchedule();
       if (action === "list") return display("Schedule", scheduleListText());
       if (!id) throw new Error("Usage: /schedule [list | pause <id> | resume <id> | run <id> | remove <id>]");
       if (action === "remove") return display("Schedule", `Removed ${removeScheduled(id).name}.`);

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { ToastBar, WaitingBar } from './BrowserPanel.jsx';
+import { PanelHead } from './PanelHead.jsx';
 import { useStage } from './use-stage.js';
 import { artifactDetail, kindIcon, kindLabel, linkView, openLabel, opensInOwnApp } from './artifact-view.js';
 
@@ -51,11 +52,36 @@ function useRequestedLink(artifactKey) {
   return [link, () => setLink(null)];
 }
 
-// solo: the panel has the whole pane (the chat is hidden behind it).
+// The Files panel (board M1): the documents the chat in view made, one row
+// of them, then the one picked. head: the panel's switch and buttons
+// (PanelHead). artifact: the one shown, or null when the chat has none;
 // artifacts: every artifact of the chat, for switching between them.
 // waiting, onShowChat: as for the browser (WaitingBar); toast,
-// onDismissToast: the window's toast while solo (ToastBar).
-export const ArtifactPanel = memo(function ArtifactPanel({ chatId, artifact, artifacts, solo, canSplit, wide, waiting = null, toast = '', onDismissToast, onShowChat, onWide, onPick, onClose, onOpenLink, onError }) {
+// onDismissToast: the window's toast while the panel has the whole place (ToastBar).
+export const FilesPanel = memo(function FilesPanel({ chatId, conversation, artifact, artifacts, head, waiting = null, toast = '', onDismissToast, onShowChat, onPick, onOpenLink, onError }) {
+  return <section id="artifact-panel" className="browser-panel artifact-panel" aria-label="This chat's files">
+    <PanelHead head={head} scope="Documents this chat made" />
+    {artifacts.length > 1 && <div id="files-list" className="files-list" role="group" aria-label="Files">
+      {artifacts.map(item => <button key={item.id} type="button" className="files-item" data-artifact-id={item.id} aria-pressed={item.id === artifact?.id}
+        onClick={() => onPick(item.id)} title={item.title}><Icon name={kindIcon(item.kind)} size={15} /><span>{item.title}</span></button>)}
+    </div>}
+    {artifact
+      ? <FileView key={`${chatId}:${conversation}`} chatId={chatId} artifact={artifact} waiting={waiting} toast={toast} onDismissToast={onDismissToast}
+        onShowChat={onShowChat} onOpenLink={onOpenLink} onError={onError} />
+      : <>
+        <ToastBar text={toast} onDismiss={onDismissToast} />
+        <WaitingBar waiting={waiting} onShowChat={onShowChat} />
+        <div className="browser-empty files-empty">
+          <Icon name="doc" size={30} />
+          <h2>No files in this chat yet</h2>
+          <p>Ask for a report, a one-pager, a slide deck or a spreadsheet: Wingman makes it as a real file, and it shows here beside the conversation.</p>
+        </div>
+      </>}
+  </section>;
+});
+
+// One document of the chat, shown in the panel's page (a native view).
+function FileView({ chatId, artifact, waiting, toast, onDismissToast, onShowChat, onOpenLink, onError }) {
   const stage = useRef(null);
   const covered = useStage(stage, true, api.artifacts.setBounds);
   const { view, reload } = useArtifactPage(chatId, artifact, onError);
@@ -69,15 +95,11 @@ export const ArtifactPanel = memo(function ArtifactPanel({ chatId, artifact, art
   const act = name => () => api.artifacts[name](chatId, artifact.id).catch(onError);
   const saveCopy = () => api.artifacts.saveAs(chatId, artifact.id).then(name => { if (name) setSaved(`Saved a copy as ${name}`); }, onError);
   const note = view?.problem || view?.note || '';
-  return <section id="artifact-panel" className="browser-panel artifact-panel" aria-label="Files">
+  return <>
     <header className="artifact-head">
       <span className={`artifact-kind artifact-kind-${artifact.kind}`} aria-hidden="true"><Icon name={kindIcon(artifact.kind)} size={17} /></span>
       <div className="artifact-heading">
-        {artifacts.length > 1
-          ? <select id="artifact-pick" className="artifact-pick" aria-label="File" value={artifact.id} onChange={event => onPick(event.target.value)}>
-            {artifacts.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-          </select>
-          : <h2 id="artifact-title" className="artifact-title">{artifact.title}</h2>}
+        <h2 id="artifact-title" className="artifact-title">{artifact.title}</h2>
         <span className="artifact-detail">{artifactDetail(artifact)} · {artifact.name}</span>
       </div>
       <div className="browser-head-actions">
@@ -85,10 +107,6 @@ export const ArtifactPanel = memo(function ArtifactPanel({ chatId, artifact, art
         <button type="button" id="artifact-save" className="icon-button" onClick={saveCopy} aria-label="Save a copy" title="Save a copy…"><Icon name="download" size={16} /></button>
         {opensInOwnApp(artifact.kind) && <button type="button" id="artifact-open" className="icon-button" onClick={act('open')} aria-label={openLabel(artifact.kind)} title={openLabel(artifact.kind)}><Icon name="external" size={16} /></button>}
         <button type="button" id="artifact-reveal" className="icon-button" onClick={act('reveal')} aria-label="Show in its folder" title="Show in its folder"><Icon name="folder" size={16} /></button>
-        {canSplit && <button type="button" className="icon-button" onClick={onWide} aria-pressed={wide}
-          aria-label={wide ? 'Show the chat beside the file' : 'Give the file the whole pane'} title={wide ? 'Show the chat beside the artifact' : 'Hide the chat'}><Icon name="panel" size={16} /></button>}
-        <button type="button" id="artifact-close" className="icon-button" onClick={onClose} aria-label={solo ? 'Back to the chat' : 'Close the Files panel'}
-          title={solo ? 'Back to the chat' : 'Close the panel'}>×</button>
       </div>
     </header>
     <ToastBar text={toast} onDismiss={onDismissToast} />
@@ -103,5 +121,5 @@ export const ArtifactPanel = memo(function ArtifactPanel({ chatId, artifact, art
     <div ref={stage} id="artifact-stage" className="browser-stage artifact-stage" aria-busy={view === null}>
       <p className="browser-stage-note">{covered ? 'The document is hidden while something is open over it.' : view === null ? 'Opening…' : ''}</p>
     </div>
-  </section>;
-});
+  </>;
+}

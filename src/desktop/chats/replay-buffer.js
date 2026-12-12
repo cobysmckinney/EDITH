@@ -7,7 +7,7 @@ import { appendTail } from "../step-progress.js";
 export const REPLAY_LIMITS = Object.freeze({ events: 5000, chars: 3_000_000 });
 // One-off view nudges that must not repeat when a chat is shown again. A side
 // answer (/btw) is not part of the conversation, so it is not replayed either.
-const TRANSIENT_EVENTS = new Set(["restore-input", "focus", "follow", "activity-visible", "side", "open-help"]);
+const TRANSIENT_EVENTS = new Set(["restore-input", "focus", "follow", "activity-visible", "side", "open-help", "open-schedule"]);
 
 // Rough size of an event for the replay budget.
 function eventSize(event) {

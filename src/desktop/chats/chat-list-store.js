@@ -55,6 +55,8 @@ export function createChatListStore(path) {
           selection: validSelection(entry.selection),
           botId: typeof entry.botId === "string" && BOT_ID_PATTERN.test(entry.botId) ? entry.botId : null,
           settledAt: entry.settled === true && Number.isFinite(entry.settledAt) ? entry.settledAt : null,
+          // Made Done by itself after days idle (#748); a field 6.4 ignores.
+          settledAuto: entry.settled === true && entry.settledAuto === true,
           createdAt: savedTime(entry.createdAt), lastActivity: savedTime(entry.lastActivity),
           // The folder the chat works in, or null (the default workspace).
           directory: normalizeDirectory(entry.directory),

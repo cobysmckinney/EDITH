@@ -1,10 +1,11 @@
-// What the window does with chats: open, make, rename, settle and close
-// them, resume and manage saved conversations, run and teach bots, switch
+// What the window does with chats: open, make, rename, mark Done (settle),
+// pin, delete and close them, resume and manage saved conversations, run and teach bots, switch
 // models, and everything the shown chat's controls ask for. The chat view
 // reads the per-chat actions from ChatActionsContext (useChatActions); the
 // sidebar and pages get the window's handlers as props.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { idleChatId, reusableChat } from './workspace-view.js';
+import { chatTitle } from './chat-store.js';
 
 const api = window.edith;
 
@@ -13,11 +14,13 @@ export const ChatActionsContext = createContext(null);
 export const useChatActions = () => useContext(ChatActionsContext);
 
 const focusMessageBox = () => requestAnimationFrame(() => document.getElementById('input')?.focus());
+// How long "… is Done and in History" offers Undo.
+const DONE_NOTICE_MS = 10_000;
 
 // storeRef: the chat store, current. layout: useWorkspaceLayout's; pages:
 // usePageRequests'. Only their stable functions are used.
 export function useChatHandlers({ storeRef, dispatch, report, layout, pages, reloadBots, setProviders }) {
-  const { showChat, openPage, closeChatTab, closeSidebarIfNarrow } = layout;
+  const { showChat, openPage, closeSidebarIfNarrow } = layout;
   const { navigate, compose, showBots, showMemory } = pages;
   const drafts = useRef(new Map());
   const scrolls = useRef(new Map());
@@ -42,14 +45,38 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     catch (error) { report(error); }
   }, []);
   const rename = useCallback((chatId, title) => { api.chats.rename(chatId, title).catch(report); }, []);
-  // A settled chat's tab closes (closeChatTab). From the sidebar and from the chat's header.
+  // "<title>" is Done and in History, with Undo (board M2): { chatId, title } or null.
+  const [doneNotice, setDoneNotice] = useState(null);
+  useEffect(() => {
+    if (!doneNotice) return undefined;
+    const timer = setTimeout(() => setDoneNotice(null), DONE_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [doneNotice]);
+  // Done (settled true) moves the chat to History and Wingman shows a new
+  // chat, which the main process picks; false brings it back. From the
+  // sidebar's menu and the chat's header.
   const settle = useCallback((chatId, settled) => {
-    if (settled) closeChatTab(chatId);
-    api.chats.settle(chatId, settled).catch(error => report(error, chatId));
+    const summary = storeRef.current.list.find(item => item.id === chatId);
+    api.chats.settle(chatId, settled)
+      .then(() => setDoneNotice(settled ? { chatId, title: chatTitle(summary) } : null))
+      .catch(error => report(error, chatId));
   }, []);
-  const clearSettled = useCallback(() => {
-    api.chats.list().then(view => view.chats.filter(item => item.settled).forEach(item => forget(item.id)))
-      .then(() => api.chats.clearSettled()).catch(report);
+  // Undo on the notice: the chat comes back to Chats and is shown.
+  const undoDone = useCallback(() => {
+    const notice = doneNoticeRef.current;
+    setDoneNotice(null);
+    if (!notice) return;
+    api.chats.settle(notice.chatId, false).then(() => showChat(notice.chatId, false)).catch(report);
+  }, []);
+  const doneNoticeRef = useRef(null);
+  doneNoticeRef.current = doneNotice;
+  const dismissDone = useCallback(() => setDoneNotice(null), []);
+  // Pin from the sidebar's menu: first in Chats and never removed from History.
+  const pin = useCallback((chatId, kept) => { api.chats.keep(chatId, kept).then(refreshSessions).catch(error => report(error, chatId)); }, []);
+  // Delete in the chat's menu, once its dialog has been confirmed.
+  const deleteChat = useCallback(chatId => {
+    forget(chatId);
+    return api.chats.delete(chatId).then(refreshSessions).catch(error => report(error, chatId));
   }, []);
   // From the sidebar and from a bot's chat.
   const closeChat = useCallback(chatId => {
@@ -122,12 +149,16 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
   const manageBot = useCallback(botId => showBots(botId), []);
   const newBot = useCallback(() => showBots('new'), []);
   const runBot = useCallback(botId => { api.bots.action(botId, 'run').then(reloadBots, report); }, []);
-  // A run on the welcome brief or a clicked notification: the bot's chat, or the task's run.
-  const openRun = useCallback(run => (run.bot ? openBot(run.jobId) : run.session ? resume(run.session) : navigate('schedule')), []);
+  // A scheduled task's Run now, from its row in the sidebar.
+  const runTask = useCallback(jobId => { api.scheduleAction(jobId, 'run').then(reloadBots, report); }, []);
+  // A run on the welcome brief or a clicked notification: the bot's chat, or
+  // the task's run, or else the task on the Bots page.
+  const openRun = useCallback(run => (run.bot ? openBot(run.jobId) : run.session ? resume(run.session) : run.jobId ? showBots(run.jobId) : navigate('schedule')), []);
   useEffect(() => api.chats.onEvent(event => {
     if (event?.type !== 'open-run') return;
     if (event.botId) openBot(event.botId);
     else if (event.sessionId) resume(event.sessionId);
+    else if (typeof event.jobId === 'string' && event.jobId) showBots(event.jobId);
     else navigate('schedule');
   }), []);
   // Settings, Guidance: the instruction file opens for editing in the shown chat.
@@ -141,6 +172,7 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
   // The shown chat's controls (ChatView), through ChatActionsContext.
   const chatActions = useMemo(() => ({
     submit: (chatId, text, attachmentIds) => api.chats.submit(chatId, text, attachmentIds),
+    showHelp: topic => pages.showHelp(topic),
     updateTask: async (chatId, text) => {
       const state = await api.chats.taskState(chatId);
       if (!state.taskId || !(await api.chats.updateTask(chatId, state.taskId, text))) {
@@ -163,7 +195,7 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     // "Show in folder" for a file a reply wrote (an id from its 'turn-files' event).
     revealFile: (chatId, fileId) => { api.chats.revealFile(chatId, fileId).catch(error => report(error, chatId)); },
     clearDirectory: chatId => { api.chats.clearDirectory(chatId).catch(error => report(error, chatId)); },
-    settle,
+    settle, deleteChat, rename,
     answer: (chatId, requestId, value) => { api.chats.answer(chatId, requestId, value).catch(error => report(error, chatId)); },
     answerCredential: (chatId, requestId, value) => { api.chats.answerCredential(chatId, requestId, value).catch(error => report(error, chatId)); },
     keep: (chatId, kept) => api.chats.keep(chatId, kept).then(refreshSessions).catch(error => report(error, chatId)),
@@ -174,9 +206,9 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     runBot, manageBot, closeChat,
     toggleActivity: () => dispatch({ type: 'drawer' }),
     toggleBrowser: layout.toggleBrowser,
-    // An artifact card: the document in its tab.
+    // An artifact card: the document in the Files panel.
     openArtifact: layout.showArtifact,
-    // The header's Artifacts button (toggleArtifacts in workspace-layout.js).
+    // The header's Files button (toggleArtifacts in workspace-layout.js).
     toggleArtifacts: layout.toggleArtifacts,
     saveDraft: (chatId, value) => drafts.current.set(chatId, value),
     saveScroll: (chatId, value) => scrolls.current.set(chatId, value),
@@ -203,10 +235,10 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
   }), []);
 
   return {
-    chatActions, newChat, rename, settle, clearSettled, closeChat, restoreUnsent,
+    chatActions, newChat, rename, settle, pin, closeChat, restoreUnsent, doneNotice, undoDone, dismissDone,
     savedDraft: chatId => drafts.current.get(chatId), savedScroll: chatId => scrolls.current.get(chatId),
     refreshSessions, resume, openSession, resumeFromHistory, deleteSession, renameSession, keepSession, searchSessions,
     workspacePrompt, cancelWorkspacePrompt, switchModel, setReasoningVisible,
-    openBot, teachBot, manageBot, newBot, runBot, editGuidance,
+    openBot, teachBot, manageBot, newBot, runBot, runTask, editGuidance,
   };
 }

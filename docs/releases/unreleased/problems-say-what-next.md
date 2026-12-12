@@ -1,0 +1,1 @@
+When a task fails, its message now offers Try again, which picks the task up where it stopped, and a link to the Troubleshooting help. In the terminal the same message names /continue and /docs troubleshooting. Error notices at the top of the window stay until you dismiss them, so one is not missed; short notices such as the text size still go away by themselves.

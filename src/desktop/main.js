@@ -19,6 +19,7 @@ import { createSignInStart } from './autostart.js';
 import { stageAttachmentsFromPaths, stageAttachmentFromBytes, unstageAttachment, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
 import { listSessions, groupSessionsByConversation } from '../sessions.js';
 import { installHistoryHandlers } from './history.js';
+import { createPreferences } from './preferences.js';
 import { createLaunchTimings } from './launch-timings.js';
 import { saveConfig, saveConfigAsync, readSavedConfig, readTunables, guidanceSharingEnabled } from '../config.js';
 import { BROWSER_PROFILE_DIR, CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
@@ -349,6 +350,21 @@ const attention = createAttentionNotifier({
   windowless: () => inBackground,
 });
 
+// The window's own preferences (./preferences.js): automatic Done and
+// whether usage figures show.
+const preferences = createPreferences();
+// How often idle chats are checked for automatic Done (Settings, General).
+const AUTO_DONE_CHECK_MS = 60 * 60 * 1000;
+let autoDoneTimer = null;
+
+// Makes the chats left idle long enough Done; never one at work, waiting
+// on the user (in the chat or in its browser), pinned or shown (chats.js
+// autoDone). Best effort.
+function runAutoDone() {
+  try { chats?.autoDone(preferences.read().autoDoneDays, { browserWaiting: browser?.waitingChats().map(entry => entry.chat) ?? [] }); }
+  catch (error) { recordDiagnostic('auto_done_failed', { error }); }
+}
+
 function createChats() {
   const manager = createChatManager({
     createAgent, send: sendEvent,
@@ -362,7 +378,7 @@ function createChats() {
     // The Browser panel shows the tabs of the chat in view (#808): which chat
     // that is comes from here, never from the renderer's browser calls.
     onStatus: view => { attention.status(view); browser?.showChat(view.activeChatId); },
-    // A chat settled (Done) or closed: its browser tabs close (#810).
+    // A chat made Done (settled) or closed: its browser tabs close (#810).
     onChatEnd: chatId => browser?.endChat(chatId),
     onRun: event => attention.run(event),
     // A report placed in a bot's chat no longer waits: the bots view changed.
@@ -423,6 +439,13 @@ function installChatHandlers() {
         sendEvent({ type: 'setup-required' });
       },
     });
+    // Chats left idle become Done now and then; the first check waits
+    // until the list is restored.
+    if (!autoDoneTimer) {
+      setTimeout(runAutoDone, 0);
+      autoDoneTimer = setInterval(runAutoDone, AUTO_DONE_CHECK_MS);
+      autoDoneTimer.unref?.();
+    }
     return { activeChatId };
   });
   handle('chats:list', () => chats.list());
@@ -437,7 +460,15 @@ function installChatHandlers() {
   // Which providers this chat's requests use (balancing, usage limits). No keys.
   handle('chats:routing', chatId => routingView(chats.get(chatId).agent.selection));
   handle('chats:settle', (chatId, settled = true) => chats.settle(chatId, settled));
-  handle('chats:clear-settled', () => chats.clearSettled());
+  // Delete in the chat's menu: the renderer has asked the user first.
+  handle('chats:delete', chatId => chats.deleteChat(chatId));
+  // The window's own preferences; a shorter automatic Done applies at once.
+  handle('preferences:get', () => preferences.read());
+  handle('preferences:set', async changes => {
+    const view = await preferences.set(changes);
+    if (changes?.autoDoneDays !== undefined) runAutoDone();
+    return view;
+  });
   handle('chats:activate', chatId => chats.activate(chatId));
   handle('chats:snapshot', chatId => chats.snapshot(chatId));
   handle('chats:open-session', async (id, here = false) => { checkSessionId(id); const chat = await chats.openSession(id, { here }); sendSessions(); return chat; });
@@ -761,7 +792,7 @@ function installBrowserHandlers() {
     chatWorking: chatId => chats.busy(chatId) });
   browser.attachWindow(window);
   browser.showChat(chats.list().activeChatId);
-  setBrowserHost({ run: browser.run, describe: browser.describe, endRun: browser.endRun });
+  setBrowserHost({ run: browser.run, describe: browser.describe, pageSite: browser.pageSite, endRun: browser.endRun });
   onQuit(() => { setBrowserHost(null); browser.dispose(); });
   const tab = id => {
     if (!isTabId(id)) throw new Error('Invalid tab.');
@@ -939,7 +970,6 @@ function installDataHandlers() {
   handle('skills', () => data.skillsView());
   // Learning loop: suggestions, history, undo/restore, mode. See learning-data.js.
   handle('learning', () => learning.learningView());
-  handle('learning-mode', mode => learning.setLearningMode(mode));
   handle('learning-history', name => learning.historyView(name));
   handle('learning-undo', (name, version = null) => learning.undoFromDesktop(name, version));
   handle('learning-restore', (name, version) => learning.restoreVersionFromDesktop(name, version));
@@ -1223,6 +1253,9 @@ function installTrayHost(scheduler) {
 
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
+  // Written once, before anything makes this install look used (setup, a
+  // conversation): whether a new install shows usage figures (./preferences.js).
+  await preferences.ensure().catch(error => recordDiagnostic('store_write_failed', { store: 'desktop-preferences', error }));
   // The clipboard tools use Electron's clipboard, which only this process has.
   useClipboard(clipboard);
   Menu.setApplicationMenu(null);

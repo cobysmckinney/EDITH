@@ -116,10 +116,13 @@ export const SETTINGS = Object.freeze([
     label: "Time budget per request", description: "Milliseconds per request; waiting for you does not count. When it is used up Wingman wraps up after its step.", help: true,
     group: "Requests and context",
     docs: "Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval, a plan, a question) does not count. When it is used up Wingman finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped." },
+  // The default stays 0 for configurations that do not set it, so existing
+  // installs keep their mode; a configuration Wingman creates is written with
+  // CONFIRM_TOOLS=1, so new installs start in Asks first (src/config.js, #751).
   { key: "CONFIRM_TOOLS", type: "boolean", default: false, field: "confirmTools", scope: "request",
-    label: "Ask before changes", description: "1: chats without a mode of their own ask before every change (ask mode); 0: they run changes (auto).", help: true, safeForDiagnostics: true,
-    group: "Tools and approvals", changedIn: "Settings, General",
-    docs: "What a chat without a chosen approval mode does: 0 runs changes without asking (auto), 1 asks before each operation that may change something (ask), including shell, make_directory and custom tools not declared read-only. Only y approves. See [Approvals and modes](approvals.md)." },
+    label: "New chats start in Asks first", description: "1: chats without a mode of their own start in Asks first (ask before every change); 0: in Works on its own (changes run without asking).", help: true, safeForDiagnostics: true,
+    group: "Tools and approvals", changedIn: "Settings, General (New chats start in)",
+    docs: "The mode a chat without a chosen approval mode is in: 1 is Asks first (ask mode: each operation that may change something asks, including shell, make_directory and custom tools not declared read-only), 0 is Works on its own (auto: changes run without asking). New installs are written with 1; a configuration without the key keeps 0. Only y approves. See [Approvals and modes](approvals.md)." },
   { key: "CONFIRM_TOOLS_SKIP", type: "tools", default: null, scope: "request",
     label: "Tools that never ask", description: "Comma-separated tool names exempted from CONFIRM_TOOLS, e.g. edit_file,make_directory.",
     group: "Tools and approvals",
@@ -245,7 +248,7 @@ export const SETTINGS = Object.freeze([
   { key: "LEARNING", type: "enum", values: LEARNING_MODES, default: "auto", field: "learningMode", scope: "app",
     invalid: "Choose how Wingman learns from your work.",
     label: "Learning", description: "auto applies learned skills and memories with undo, suggest queues them for review, off learns nothing.",
-    group: "Learning", changedIn: "Settings, General; the Skills page",
+    group: "Learning", changedIn: "Settings, General",
     docs: "How Wingman learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its chat. See [Skills and subagents](skills-and-subagents.md)." },
   { key: "LEARNING_DAILY_LIMIT", type: "integer", min: 0, max: 500, default: 20, scope: "app",
     label: "Reflections per day", description: "How many finished tasks Wingman reflects on per day.",

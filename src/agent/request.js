@@ -131,7 +131,12 @@ export function installRequests(ctx) {
     if (ui.viewMode === "splash") {
       await ui.notice(cancelled ? "Cancelled" : "Request error", detail);
     } else {
-      ui.message(cancelled ? "CANCELLED" : "ERROR", detail + (request.userMessage && somethingRan(current) ? "\nIncomplete replies are not saved or executed. Earlier completed edits are not undone." : ""));
+      // A chat turn that failed (not one that was stopped, or that pauses
+      // until its quota resets) can be tried again: /continue picks the task
+      // up through the ordinary request path, with its own retries.
+      const retry = !cancelled && !pausedUntil && request.kind === "turn";
+      ui.message(cancelled ? "CANCELLED" : "ERROR", detail + (request.userMessage && somethingRan(current) ? "\nIncomplete replies are not saved or executed. Earlier completed edits are not undone." : ""),
+        ...(retry ? [{ retry: true }] : []));
     }
     if (pausedUntil) ui.message("SYSTEM", ctx.pauseNotice(pausedUntil));
     ui.activity(`Request ${current.id}: ${detail}`, cancelled || pausedUntil ? "info" : "error");

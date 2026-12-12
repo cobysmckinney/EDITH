@@ -10,7 +10,7 @@
 // read back with the strict readers extract_document uses; a file they would
 // refuse or read differently is never saved.
 import { lstatSync, readFileSync, existsSync } from "node:fs";
-import { dirname, extname } from "node:path";
+import { basename, dirname, extname } from "node:path";
 import { resolveAbsPath, describeProtection } from "../paths.js";
 import { atomicWriteFile, fileRevision } from "../file-writes.js";
 import { replaceableFile, writeFailureMessage } from "../file-destination.js";
@@ -158,7 +158,17 @@ function preflight(args = {}) {
 
 function approvalDetail(args = {}) {
   const { path, format, existing, outline } = plan(args);
-  return { approval_text: `Save ${FORMAT_NAMES[format]} to ${path}${existing ? " (replaces the existing file)" : ""}.\n\n${outline}` };
+  return { approval_text: `Save ${FORMAT_NAMES[format]} to ${path}${existing ? " (replaces the existing file)" : ""}.\n\n${outline}`,
+    effect: saveEffect(path, format, existing) };
+}
+
+// The approval's plain words: which file is created or replaced, and where.
+function saveEffect(path, format, existing) {
+  const name = `"${basename(path)}"`;
+  return existing
+    ? { kind: "save_document", what: `Replace ${name} with ${FORMAT_NAMES[format]}`, where: dirname(path),
+      undo: "Not by Wingman: the file's previous content is replaced", undoable: "no" }
+    : { kind: "save_document", what: `Create ${FORMAT_NAMES[format]}, ${name}`, where: dirname(path), undo: "Can be undone: delete the file", undoable: "yes" };
 }
 
 function writeFailure(error, path, replacing) {

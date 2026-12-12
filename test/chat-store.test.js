@@ -146,6 +146,8 @@ test("the fold summary reads naturally for thinking-only and token-reporting tur
   assert.equal(foldSummary([think, answer], { startedAt: 0, finishedAt: 4_000 }).text, "Thought · 4s");
   const step = { id: "s", role: "STEP", status: "done", at: 0 };
   assert.equal(foldSummary([step, answer], { startedAt: 0, finishedAt: 41_000, usage: "12k tokens" }).text, "1 step · 41s · 12k tokens");
+  // With "Show usage and cost" off (new installs, #749) the tokens stay out.
+  assert.equal(foldSummary([step, answer], { startedAt: 0, finishedAt: 41_000, usage: "12k tokens" }, { showUsage: false }).text, "1 step · 41s");
   assert.equal(outcomeView("Finished"), null);
   assert.equal(outcomeView("Partial").tone, "warning");
   assert.equal(outcomeView("Needs attention").tone, "error");

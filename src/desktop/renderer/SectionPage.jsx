@@ -2,7 +2,6 @@ import React, { useEffect, useRef } from 'react';
 import { Icon } from './Icons.jsx';
 import { SettingsPanel } from './SettingsPanel.jsx';
 import { MemoryPage } from './MemoryPage.jsx';
-import { SchedulePage } from './SchedulePage.jsx';
 import { BotsPage } from './BotsPage.jsx';
 import { SkillsPage } from './SkillsPage.jsx';
 import { ScriptsPage } from './ScriptsPage.jsx';
@@ -10,20 +9,20 @@ import { ChangesPage } from './ChangesPage.jsx';
 import { HistoryPage } from './HistoryPage.jsx';
 import { HelpPage } from './HelpPage.jsx';
 import { escapeGoesBack } from './place-keys.js';
+import { SidebarOpener } from './Sidebar.jsx';
 
 // A handler that does nothing, with one identity (a memoized page keeps its props).
 const NOTHING = () => {};
 
-// The place's page: Memory, Bots, Schedule, Skills, Scripts and Changes
+// The place's page: Memory, Bots (with the scheduled tasks), Skills, Scripts and Changes
 // (Windows admin pack), History, Help or Settings; null for the chat.
 function placeContent({ page, refresh, featurePacks, sessions, openSessionIds, requests, handlers, onError, onBotsChanged,
-  providers, onProvidersChanged, updateStatus, onUpdateStatus, onStartTour }) {
+  providers, onProvidersChanged, updateStatus, onUpdateStatus, onStartTour, preferences, onPreferences }) {
   const windowsAdmin = featurePacks?.windowsAdmin === true;
   switch (page) {
     case 'memory': return <MemoryPage refresh={refresh} focus={requests.memoryFocus} onError={onError} onChanged={NOTHING} onOpenSession={handlers.openSession} />;
-    case 'bots': return <BotsPage refresh={refresh} focus={requests.botFocus} onChanged={onBotsChanged} onError={onError} onChat={handlers.openBot} onTeach={handlers.teachBot}
+    case 'bots': return <BotsPage refresh={refresh} focus={requests.botFocus} view={requests.botsView} onView={requests.setBotsView} onChanged={onBotsChanged} onError={onError} onChat={handlers.openBot} onTeach={handlers.teachBot}
       onOpenSession={handlers.openSession} />;
-    case 'schedule': return <SchedulePage refresh={refresh} onError={onError} onChanged={onBotsChanged} onOpenSession={handlers.openSession} onOpenBot={handlers.openBot} />;
     case 'skills': return <SkillsPage refresh={refresh} onError={onError} onCompose={requests.compose} />;
     case 'scripts': return windowsAdmin ? <ScriptsPage refresh={refresh} onError={onError} onCompose={requests.compose} /> : null;
     case 'changes': return windowsAdmin ? <ChangesPage refresh={refresh} onError={onError} onCompose={requests.compose} /> : null;
@@ -33,7 +32,8 @@ function placeContent({ page, refresh, featurePacks, sessions, openSessionIds, r
     case 'settings': return <SettingsPanel initial={requests.settings} tab={requests.settingsTab} onTab={requests.setSettingsTab} onSave={requests.saveSettings} onError={onError}
       onEditGuidance={handlers.editGuidance} refresh={refresh}
       providers={providers} onProvidersChanged={onProvidersChanged} onUseModel={handlers.switchModel} onStartTour={onStartTour}
-      updateStatus={updateStatus} onUpdateStatus={onUpdateStatus} saving={requests.savingSettings} error={requests.settingsError} />;
+      updateStatus={updateStatus} onUpdateStatus={onUpdateStatus} saving={requests.savingSettings} error={requests.settingsError}
+      preferences={preferences} onPreferences={onPreferences} />;
     default: return null;
   }
 }
@@ -52,7 +52,7 @@ function useEscapeBack(shown, onBack) {
 }
 
 // A place in the main area, in the chat's stead: Settings, History, Skills...
-// It replaces the place shown before it and is never a tab; "Back to chat",
+// It replaces the place shown before it; "Back to chat",
 // Escape or Ctrl+W return to the chat (onBack). The pages are memoized and
 // every handler given to them keeps one identity, so a streamed frame does
 // not re-render them. requests: the pages' requests (usePageRequests);
@@ -62,9 +62,12 @@ export function SectionPage(props) {
   useEscapeBack(Boolean(content), props.onBack);
   if (!content) return null;
   return <div className="place" data-place={props.page}>
-    <button type="button" id="place-back" className="text-button place-back" onClick={props.onBack} title="Back to chat (Esc)">
-      <Icon name="back" size={15} />Back to chat
-    </button>
+    <div className="place-nav">
+      <SidebarOpener />
+      <button type="button" id="place-back" className="text-button place-back" onClick={props.onBack} title="Back to chat (Esc)">
+        <Icon name="back" size={15} />Back to chat
+      </button>
+    </div>
     {content}
   </div>;
 }

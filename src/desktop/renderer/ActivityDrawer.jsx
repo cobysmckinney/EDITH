@@ -87,8 +87,8 @@ function LogSection({ entries, reasoning, onReasoningChange }) {
   const chip = (id, label, count) => <button type="button" className="chip" aria-pressed={filter === id} onClick={() => setFilter(id)}>
     {label}{count > 0 && <span className="chip-count">{count}</span>}
   </button>;
-  return <section className="drawer-section" aria-label="Log">
-    <h3>Log<span className="chips" role="group" aria-label="Show">{chip('all', 'All')}{chip('problems', 'Problems', view.problems)}</span></h3>
+  return <section className="drawer-section" aria-label="What Wingman did">
+    <h3>What Wingman did<span className="chips" role="group" aria-label="Show">{chip('all', 'All')}{chip('problems', 'Problems', view.problems)}</span></h3>
     {view.lines.length ? <ol id="activity-log" className="log-list">{view.lines.map(entry => <LogLine key={entry.id} entry={entry} />)}</ol>
       : <p className="drawer-note">{filter === 'problems' ? 'No warnings or errors.' : 'Retries, warnings and changes appear here while Wingman works.'}</p>}
     {view.details.length > 0 && <details className="log-fold">
@@ -157,9 +157,10 @@ export const ActivityDrawer = memo(function ActivityDrawer({ open, chatId, onClo
     </div>
     {open && <>
       <div className="drawer-body">
+        {/* What Wingman did first; the context and usage figures last (#749). */}
+        <LogSection entries={entries} reasoning={reasoning} onReasoningChange={onReasoningChange} />
         <ContextSection chatId={chatId} refresh={refresh} />
         <UsageSection chatId={chatId} refresh={refresh} onOpenUsage={onOpenUsage} />
-        <LogSection entries={entries} reasoning={reasoning} onReasoningChange={onReasoningChange} />
       </div>
       <DiagnosticsBar refresh={refresh} packRequest={packRequest} onPackShown={onPackShown} onError={onError} />
     </>}

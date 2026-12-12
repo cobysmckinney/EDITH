@@ -1,11 +1,12 @@
-// What History shows of saved conversations: their groups (kept ones first,
+// What History shows of saved conversations: their groups (pinned ones first,
 // then by period), each row's details and date, and the rows a search finds
 // (title matches at once, words inside conversations from the main process).
 // No React here, so it can be tested on its own.
 
 import { formatDate } from './date-format.js';
 
-const KEPT_GROUP = 'Kept';
+// Pinned is "kept" in code and stored data.
+const KEPT_GROUP = 'Pinned';
 
 const startOfDay = date => new Date(date.getFullYear(), date.getMonth(), date.getDate());
 // Weeks start on Monday.
@@ -24,7 +25,7 @@ function periodOf(savedAt, now = new Date()) {
   return formatDate(value, { month: 'long', year: 'numeric' });
 }
 
-// [{ name, items }]: kept conversations first, then each period in the
+// [{ name, items }]: pinned conversations first, then each period in the
 // order the (newest-first) items reach it. Empty groups are left out.
 export function groupHistory(items, now = new Date()) {
   const groups = new Map();
@@ -53,6 +54,15 @@ export function rowDetails(item) {
   if (item.model) details.push(item.model);
   if (Number.isInteger(item.messageCount)) details.push(`${item.messageCount} ${item.messageCount === 1 ? 'message' : 'messages'}`);
   return details;
+}
+
+// Where a conversation is, beside its row: 'In Chats' while a chat in the
+// sidebar has it, 'Done automatically after idle days' when it went to
+// History by itself (#748), '' otherwise. chat: { done, auto } or undefined.
+export function rowPlace(chat) {
+  if (!chat) return '';
+  if (!chat.done) return 'In Chats';
+  return chat.auto ? 'Done automatically after idle days' : '';
 }
 
 // The line under the search field about the search inside conversations for

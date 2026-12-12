@@ -9,6 +9,7 @@ import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDeta
 import { latestOnly } from './latest-only.js';
 import { mayTakeFocus, usePromptFocus } from './focus-policy.js';
 import { IS_MAC } from './app-shortcuts.js';
+import { PanelHead } from './PanelHead.jsx';
 
 const api = window.edith;
 const COMMAND = IS_MAC ? 'Cmd' : 'Ctrl';
@@ -658,6 +659,10 @@ function useFinishedDownload(downloads) {
 
 // A chat hidden behind a side pane (the browser or an artifact) waits on
 // the user. waiting: { chatId, text } or null.
+// The panel's line: whose browser it is (always the chat in view) and how
+// many tabs it has.
+const browserScope = view => `This chat's browser${view.tabs.length ? ` · ${view.tabs.length} ${view.tabs.length === 1 ? 'tab' : 'tabs'}` : ''}`;
+
 export function WaitingBar({ waiting, onShowChat }) {
   if (!waiting) return null;
   return <div className="browser-waiting-bar" role="alert">
@@ -678,7 +683,8 @@ export function ToastBar({ text, onDismiss }) {
   </div>;
 }
 
-// solo: the browser has the whole pane (the chat is hidden behind it).
+// head: the panel's switch and buttons (PanelHead); head.solo: the browser
+// has the whole place (the chat is hidden behind it).
 // waiting: { chatId, text } while a chat hidden that way waits on the user;
 // onShowChat(chatId) brings that chat back into view.
 // toast, onDismissToast: the window's toast while solo (ToastBar).
@@ -688,8 +694,8 @@ export function ToastBar({ text, onDismiss }) {
 // findResult: the latest browser-find event ({ tab, active, matches }).
 // onAsk(text): "Ask Wingman" in the address bar's suggestions puts the text
 // in the chat's message box (it sends nothing).
-export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], solo, canSplit, wide, focusAddress, shortcut = null, findResult = null, waiting = null, toast = '',
-  onDismissToast, onShowChat, onWide, onClose, onAsk, onError }) {
+export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], head, focusAddress, shortcut = null, findResult = null, waiting = null, toast = '',
+  onDismissToast, onShowChat, onAsk, onError }) {
   const stage = useRef(null);
   // What is open under the toolbar: 'more' (the options) or nothing.
   const [drawer, setDrawer] = useState(null);
@@ -789,15 +795,10 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
   const downloading = view.downloads.some(download => download.state === 'progressing');
   // Where "Did you mean" looks: this chat's tabs and the bookmarks.
   const suggestions = [...view.tabs.map(item => item.url), ...bookmarks.map(bookmark => bookmark.url)];
-  return <section id="browser-panel" className="browser-panel" aria-label="Wingman's browser" onKeyDown={onPanelKey}>
+  return <section id="browser-panel" className="browser-panel" aria-label="This chat's browser" onKeyDown={onPanelKey}>
+    <PanelHead head={head} scope={browserScope(view)} />
     <header className="browser-head">
       <TabStrip view={view} onAllTabs={() => setLibrary('chat')} onError={onError} />
-      <div className="browser-head-actions">
-        {canSplit && <button type="button" className="icon-button" onClick={onWide} aria-pressed={wide}
-          aria-label={wide ? 'Show the chat beside the browser' : 'Give the browser the whole pane'} title={wide ? 'Show the chat beside the browser' : 'Hide the chat'}><Icon name="panel" size={16} /></button>}
-        <button type="button" id="browser-close" className="icon-button" onClick={onClose} aria-label={solo ? 'Back to the chat' : 'Close the browser panel'}
-          title={solo ? 'Back to the chat (tabs stay open)' : 'Close the panel (tabs stay open)'}>×</button>
-      </div>
     </header>
     <div className="browser-toolbar">
       <HistoryButton tab={tab} direction="back" onError={onError} />

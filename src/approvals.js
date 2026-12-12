@@ -54,6 +54,7 @@ import { workspaceDirectory } from "./workspace.js";
 import { classifyCommand, defaultShell, mergeFindings } from "./command-safety.js";
 import { preflightShellCommand } from "./script-check.js";
 import { commandScripts, sameScripts, MISSING_SCRIPT, MAX_PINNED_SCRIPTS } from "./command-scripts.js";
+import { buildApprovalEffect, modelReason } from "./approval-effect.js";
 
 const DECISIONS = ["allow", "ask", "deny"];
 // Tools whose `command` is a shell command run on this computer: parsed,
@@ -72,6 +73,16 @@ export function declareCommandTools(definitions = []) {
     else if (definition.shellCommand === "remote") REMOTE_COMMAND_TOOLS.add(name);
   }
 }
+
+// What a call that asks will do, in plain words (src/approval-effect.js):
+// { kind, title, what, where, undo, undoable, count? }, or null for a tool
+// Wingman cannot describe, which keeps its usual approval text. detail: the
+// tool's approval detail; risk, workspace, location: as for decideApproval.
+export function approvalEffect(tool, { detail, risk, shell, workspace, location } = {}) {
+  return buildApprovalEffect(tool, { detail, risk, shell, workspace, location, shellTool: (name) => SHELL_COMMAND_TOOLS.has(name) });
+}
+export { modelReason };
+
 const PATH_FIELDS = ["path", "filename", "source", "destination", "cwd"];
 const RULE_FIELDS = new Set(["tool", "decision", "command", "path", "operation", "cwd", "scripts", "note"]);
 // Allow rules read from the file. Deny and ask rules are not limited: leaving

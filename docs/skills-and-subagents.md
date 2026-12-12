@@ -8,6 +8,17 @@ A skill (workflow) is Markdown instructions Wingman follows for a kind of task. 
 /skills run ticket-triage Review the unassigned queue; propose changes only.
 ```
 
+The Skills page names each skill for people: a title and a one-line summary, with the skill's id beside a title that does not already say it. A skill file can give its own in front matter at its very start:
+
+```
+---
+title: Month-end close
+summary: Reconciles the ledger and sends the close report.
+---
+```
+
+Without them the title is the skill's first `# heading`, else its id, and the summary is its description, else its first paragraph. Both are worked out on this computer, never by the model, and only the Skills page shows them; Wingman keeps them when it updates a learned skill but never writes them itself. A skill saved by `/learn` also shows the source it was learned from.
+
 Matching task words select the relevant built-in instructions; naming a workflow selects it too, and the model can load any workflow from the skill index with `use_skill`. Other workflows appear as short catalog entries to save context; personal skills too, until their names match the task or `/skills run` selects them. Selected skills get the prompt budget first. Each request carries at most 6,000 characters of selected workflow text: one workflow at a time, those loaded with `use_skill` first; one that does not fit is named instead, and a personal skill longer than that is read from its file when the task needs it. Built-in names are reserved: choose a different name for a personal variant. A file in `~/.edith/skills` that cannot be loaded (longer than 32,000 characters, or with a malformed `edith-skill-metadata` block) is left out; Activity names it with the reason once, and `/skills` lists it under Skipped files. Skills are instructions for the model, not app integrations or enforced timers; give them your application, rubric and permitted changes.
 
 ## Learning skills from your work
@@ -16,7 +27,7 @@ Wingman learns from its own work. After a finished task with at least five tool 
 
 Learned skills carry their origin, version and usage counts in front matter; earlier versions stay in `~/.edith/skills/.history`. Skills containing secrets, approval bypasses or Wingman settings are rejected; built-in skills are never changed. `/skills undo <name>` restores a skill's previous version. `/skills curate` merges near-duplicate learned skills and archives those unused for 60 days in `~/.edith/skills/.archive` (nothing is deleted). A merge is written from the full text of the skills it replaces; when they are too long together to send in one pass, the merge is queued for review on the Skills page instead of applied.
 
-`LEARNING` (auto, suggest or off) and the `LEARNING_*` keys in [Configuration](configuration.md#learning) set how much it learns. `session_search` lets Wingman recall earlier conversations by keyword (its index is in `~/.edith/index`, brought up to date at each search; a deleted or pruned session leaves it at once).
+`LEARNING` (auto, suggest or off; in the desktop app, Settings, General, which the Skills page links to) and the `LEARNING_*` keys in [Configuration](configuration.md#learning) set how much it learns. `session_search` lets Wingman recall earlier conversations by keyword (its index is in `~/.edith/index`, brought up to date at each search; a deleted or pruned session leaves it at once).
 
 ## Learning from documents: /learn
 

@@ -13,6 +13,7 @@ import { LEARNING_MODE_LABELS } from './learning-view.js';
 import { SETTINGS_TABS } from './settings-tabs.js';
 import { backgroundSwitchText } from './schedule-view.js';
 import { byteLabel } from './text-format.js';
+import { MODE_NAMES } from '../../approval-wording.js';
 
 const api = window.edith;
 
@@ -73,11 +74,21 @@ function BackgroundToggle() {
   </>;
 }
 
+// The mode a new chat starts in, by the composer's names (CONFIRM_TOOLS: on is
+// Asks first). Plans first is chosen per chat, in its message box.
+function NewChatMode({ confirmTools, commit }) {
+  const mode = confirmTools ? 'ask' : 'auto';
+  return <SettingRow label="New chats start in" description={`${MODE_NAMES[mode].description} Each chat can change it from the message box, where Plans first is too.`}>
+    <select id="new-chat-mode" value={mode} onChange={event => commit({ confirmTools: event.target.value === 'ask' })} aria-label="New chats start in">
+      {['ask', 'auto'].map(id => <option key={id} value={id}>{MODE_NAMES[id].label}</option>)}
+    </select>
+  </SettingRow>;
+}
+
 function GeneralSettings({ values, commit, onEditGuidance }) {
   return <>
     <SettingsGroup title="Safety" description="Rules for individual tools are under Permissions.">
-      <Toggle label="Confirm actions" description="Ask before anything that changes files, runs commands or uses the computer."
-        checked={values.confirmTools} onChange={value => commit({ confirmTools: value })} />
+      <NewChatMode confirmTools={values.confirmTools} commit={commit} />
       <Toggle label="Session recovery" description="Save checkpoints so interrupted work can be resumed."
         checked={values.recoveryEnabled} onChange={value => commit({ recoveryEnabled: value })} />
     </SettingsGroup>
@@ -103,6 +114,24 @@ function GeneralSettings({ values, commit, onEditGuidance }) {
 }
 
 const MAX_WORKING_CHOICES = Array.from({ length: 16 }, (_, index) => index + 1);
+// When an idle chat becomes Done by itself (src/desktop/preferences.js AUTO_DONE_CHOICES).
+const AUTO_DONE_LABELS = [[0, 'Never'], [1, 'After 1 day'], [3, 'After 3 days'], [7, 'After 7 days'], [14, 'After 14 days'], [30, 'After 30 days']];
+
+// The window's own preferences (boards M2, M4), saved apart from the config:
+// idle chats becoming Done, and usage figures in chats.
+function ChatPreferences({ preferences, onPreferences, onError }) {
+  if (!preferences || !onPreferences) return null;
+  const save = changes => { onPreferences(changes).catch(onError); };
+  return <SettingsGroup title="Chats">
+    <SettingRow label="Mark idle chats Done" description="After this many days without a message the chat moves to History. Never while a chat is working, waiting for you, or pinned.">
+      <select id="auto-done-days" value={preferences.autoDoneDays} onChange={event => save({ autoDoneDays: Number(event.target.value) })} aria-label="Mark idle chats Done">
+        {AUTO_DONE_LABELS.map(([days, label]) => <option key={days} value={days}>{label}</option>)}
+      </select>
+    </SettingRow>
+    <Toggle label="Show usage and cost" description="Tokens and cost under each reply and in the chat's menu. Settings, Usage always has the full report."
+      checked={preferences.showUsage} onChange={value => save({ showUsage: value })} />
+  </SettingsGroup>;
+}
 const ON_CLOSE_LABELS = { ask: 'Ask each time', background: 'Keep them working in the background', stop: 'Stop them and quit' };
 
 // The window and its chats: these also change while chats are working.
@@ -264,7 +293,7 @@ function Permissions({ onError }) {
     {ordered.length > 0 && <p className="rule-section-head">Allow and ask: checked from the top, the first match decides</p>}
     {ordered.map((entry, position) => row(entry, position, ordered))}
     {others.map((entry, position) => row(entry, position, others))}
-    {data && !rules.length && !adding && <p className="settings-empty">No rules yet. Without rules, Confirm actions (General) decides.</p>}
+    {data && !rules.length && !adding && <p className="settings-empty">No rules yet. Without rules, each chat's mode decides: Asks first, Works on its own or Plans first.</p>}
     {data?.warnings.map(warning => <p key={warning} className="form-error">{warning}</p>)}
   </SettingsGroup>;
 }
@@ -304,7 +333,8 @@ function SaveStatus({ saving, error, saved }) {
   </p>;
 }
 
-export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, updateStatus, onUpdateStatus, saving, error, onError, refresh }) {
+export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, updateStatus, onUpdateStatus, saving, error, onError, refresh,
+  preferences = null, onPreferences = null }) {
   const [values, setValues] = useState(null);
   const [saved, setSaved] = useState(false);
   const initialRef = useRef(initial);
@@ -345,6 +375,7 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, 
           {id === 'models' && <ContextSettings values={values} saved={initial} commit={commit} />}
           {id === 'web' && <WebSettings values={values} saved={initial} commit={commit} />}
         </>)}
+        {id === 'general' && settingsReady && <ChatPreferences preferences={preferences} onPreferences={onPreferences} onError={onError} />}
         {id === 'general' && settingsReady && <DictationSettings onError={onError} />}
       </div>
     </div>

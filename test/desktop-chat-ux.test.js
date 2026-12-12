@@ -165,13 +165,14 @@ test("shortcut keys read as the platform says them, in tooltips and the list", (
   assert.deepEqual(SHORTCUTS.map((shortcut) => shortcut.id).filter(allowedWhileDictating), ["zoom-in", "zoom-out", "zoom-reset"]);
 });
 
-test("the tab shortcuts are said as tabs", () => {
+test("the chat shortcuts walk the sidebar, and Ctrl+W closes a place or the panel (#754)", () => {
   const label = id => SHORTCUTS.find((shortcut) => shortcut.id === id).label;
-  assert.equal(label("next-chat"), "Next tab");
-  assert.equal(label("previous-chat"), "Previous tab");
-  assert.equal(label("chat-number"), "Go to the first … ninth tab");
-  assert.match(label("close-tab"), /^Close the tab/);
-  assert.equal(allowedWhileDictating("close-tab"), false, "closing the tab would end the dictation");
+  assert.equal(label("next-chat"), "Next chat in the sidebar");
+  assert.equal(label("previous-chat"), "Previous chat in the sidebar");
+  assert.equal(label("chat-number"), "Go to the first … ninth chat in the sidebar");
+  assert.match(label("close-tab"), /^Go back to the chat from a place, or close the panel/);
+  for (const id of ["next-chat", "previous-chat", "chat-number", "close-tab"]) assert.doesNotMatch(label(id), /\btab\b/, id);
+  assert.equal(allowedWhileDictating("close-tab"), false, "leaving a place would end the dictation");
 });
 
 test("text size steps within bounds, is remembered, and scales the browser panel's area", () => {

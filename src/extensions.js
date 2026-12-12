@@ -7,7 +7,7 @@ import { TOOL_DEFINITIONS } from "./tool-definitions.js";
 import { ensureExtensionDirs, normalizeGuidance } from "./config.js";
 import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
-import { parseLearnedSkill } from "./learning/skill-file.js";
+import { parseLearnedSkill, skillDisplayFields } from "./learning/skill-file.js";
 import { readSkillText } from "./learning/skill-store.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
 
@@ -55,7 +55,9 @@ function loadSkillFile(name, filename, fullPath) {
   // only the procedure itself reaches the model.
   const learned = parseLearnedSkill(content);
   const parsed = parseSkillMetadata(learned.body);
-  return { name, filename, path: fullPath,
+  // display: the title and summary the file gives for people (#753); the
+  // Skills page shows them, the model never reads them.
+  return { name, filename, path: fullPath, display: skillDisplayFields(content),
     ...parsed, content: normalizeGuidance(parsed.content),
     ...(learned.meta ? { description: parsed.description || learned.meta.description, learned: learned.meta } : {}) };
 }

@@ -38,3 +38,22 @@ export function WorkspacePrompt({ onCancel, onResumeHere }) {
     </dialog>
   </div>;
 }
+
+// Delete in a chat's "⋯" menu asks first (board M2): the conversation goes
+// for good; files saved in the user's folders stay.
+export function DeleteChatPrompt({ title, onCancel, onDelete }) {
+  const dialog = useRef(null);
+  const cancel = useRef(null);
+  useEffect(() => { cancel.current?.focus(); }, []);
+  useModalKeys(dialog, onCancel);
+  return <div className="modal-backdrop">
+    <dialog ref={dialog} open className="workspace-prompt delete-chat-prompt" aria-modal="true" aria-labelledby="delete-chat-title" aria-describedby="delete-chat-text">
+      <h2 id="delete-chat-title">Delete "{title}"?</h2>
+      <p id="delete-chat-text">The conversation is removed from Chats and History for good. Files Wingman saved in your folders stay where they are.</p>
+      <div className="modal-actions">
+        <button ref={cancel} type="button" className="outline-button" onClick={onCancel}>Cancel</button>
+        <button id="delete-chat-confirm" type="button" className="danger-button" onClick={onDelete}>Delete</button>
+      </div>
+    </dialog>
+  </div>;
+}

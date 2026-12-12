@@ -10,8 +10,19 @@ const workflows = [
   ["troubleshooting", "Find the root cause of an app, browser, system or code problem with a reproduction and ranked hypotheses, then make the smallest verified fix.", "Investigate this error, preserve evidence, and propose the smallest fix."],
 ];
 
+// What the Skills page shows for each (#753): a title and one plain line a
+// person can read. The description above is the model's and stays as it is.
+const DISPLAY = {
+  "ticket-triage": { title: "Ticket triage", summary: "Goes through a queue of support tickets and gives each a category, a priority and an owner, saying why." },
+  "browser-research": { title: "Web research", summary: "Answers a question from sources it reads and checks, with dated links you can follow." },
+  "inbox-triage": { title: "Inbox triage", summary: "Goes through your email or chats, lists what needs you and drafts replies. Nothing is sent without your OK." },
+  "data-entry": { title: "Data entry", summary: "Copies rows from a spreadsheet or file into a form or another app, checking for duplicates and reading each one back." },
+  "weekly-review": { title: "Weekly review", summary: "Looks back at your week's calendar and tasks, flags what slipped, and plans next week around the time you have." },
+  "troubleshooting": { title: "Troubleshooting", summary: "Finds out why something is not working, tests the likely causes, and makes the smallest fix that works." },
+};
+
 const skills = workflows.map(([name, description, example]) => ({
-  name, description, example,
+  name, description, example, display: DISPLAY[name],
   // A Windows checkout or a release built from one (git archive with
   // core.autocrlf) has CRLF here; the skill budget counts characters.
   content: readFileSync(new URL(`./skills/${name}.md`, import.meta.url), "utf8").replace(/\r\n?/g, "\n"),

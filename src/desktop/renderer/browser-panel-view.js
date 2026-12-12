@@ -1,7 +1,7 @@
 // What the Browser panel shows, apart from React: labels, the page area's
 // bounds, and whether the panel fits beside the chat.
 
-export const EMPTY_BROWSER_VIEW = Object.freeze({ tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8 });
+export const EMPTY_BROWSER_VIEW = Object.freeze({ tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [] });
 // Below this much room for chat and browser together, the browser (or a
 // document) opens in front instead of beside the chat.
 export const SIDE_BY_SIDE_MIN_WIDTH = 900;
@@ -83,7 +83,16 @@ export function browserViewOf(view) {
   }));
   const activeTabId = tabs.some(tab => tab.id === view.activeTabId) ? view.activeTabId : tabs[0]?.id ?? null;
   const maxAgentTabs = Number.isSafeInteger(view.maxAgentTabs) && view.maxAgentTabs > 0 ? view.maxAgentTabs : 8;
-  return { tabs, activeTabId, downloads, maxAgentTabs };
+  return { tabs, activeTabId, downloads, maxAgentTabs, waiting: waitingChatsOf(view.waiting) };
+}
+
+// What a chat's browser waits on the user for (browser-view.js waitingChats).
+export const BROWSER_WAITS = Object.freeze(['certificate', 'handoff', 'dialog']);
+const WAITING_CHAT_ID = /^chat-[0-9a-f]{12}$/;
+// The chats whose browser waits on the user: [{ chat, kind }], checked.
+function waitingChatsOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter(item => item && WAITING_CHAT_ID.test(item.chat) && BROWSER_WAITS.includes(item.kind)).slice(0, 200).map(({ chat, kind }) => ({ chat, kind }));
 }
 
 // The operations the activity line names (src/browser/activity.js).

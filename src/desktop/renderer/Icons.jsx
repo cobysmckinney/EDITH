@@ -8,6 +8,7 @@ const paths = {
   chevron: <path d="m7 10 5 5 5-5" />,
   back: <path d="m15 18-6-6 6-6M9 12h11" />,
   trash: <><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13M10 11v5m4-5v5" /></>,
+  expand: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
   panel: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>,
   stop: <rect x="7" y="7" width="10" height="10" rx="2" />,
   mic: <><rect x="9" y="3.5" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5" /></>,

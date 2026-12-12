@@ -24,11 +24,11 @@ export const DEMO_HELP = [
     '### /help', 'Opens this Help page on the commands.', '',
     '### /docs [topic]', 'Opens Help on a topic, or searches it.', '',
     '### /btw <question>', 'Ask a side question while Wingman works.', '',
-    '### /schedule', 'Manage scheduled tasks. Ask Wingman in plain words to schedule one.'].join('\n') },
+    '### /schedule', 'Opens Upcoming on the Bots page. Ask Wingman in plain words to schedule a task.'].join('\n') },
   { id: 'about-the-demo', title: 'About this demo', markdown: [
     'This page replays tasks recorded from the real app. In Wingman, Help holds the whole manual: ' +
     'the desktop, bots, scheduled tasks, Microsoft 365, approvals and every setting.', '',
-    '### Scheduled tasks', 'The Schedule page lists tasks with their next run and last report.'].join('\n') },
+    '### Scheduled tasks', 'The Bots page lists scheduled tasks with the bots, and Upcoming shows what runs next.'].join('\n') },
 ];
 const helpHeadings = markdown => [...markdown.matchAll(/^### (.+)$/gm)].map(match => match[1]);
 export function demoHelpTopics(query = '') {
@@ -101,13 +101,14 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   let activeChatId = null;
   let serial = 0;
   let model = data.providers?.model ?? recording.model;
+  const preferences = { autoDoneDays: 7, showUsage: true };
 
   const deliver = event => { for (const listener of [...listeners]) { try { listener(event); } catch { /* a view's error stays there */ } } };
   const summary = chat => ({
     id: chat.id, title: chat.title, customTitle: chat.customTitle, status: chat.status, phase: chat.phase, promptKind: chat.promptKind,
     outcome: chat.outcome, unseen: chat.unseen, active: chat.id === activeChatId, createdAt: chat.createdAt, lastActivity: chat.lastActivity,
     sessionId: chat.events.some(event => event.type === 'message') ? `demo-${chat.id}` : null, ready: true, admin: false,
-    settled: chat.settled, settledAt: chat.settledAt, selection: chat.selection, botId: chat.botId,
+    settled: chat.settled, settledAt: chat.settledAt, settledAuto: false, kept: false, selection: chat.selection, botId: chat.botId,
   });
   const view = () => {
     const list = [...chats.values()].sort((a, b) => b.createdAt - a.createdAt).map(summary);
@@ -159,7 +160,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       .sort((a, b) => Date.parse(a.nextRunAt) - Date.parse(b.nextRunAt))[0];
     const next = upcoming ? { name: upcoming.name, at: upcoming.nextRunAt, bot: false, id: upcoming.id ?? null } : null;
     // The Scripts page (Windows admin pack) has no recorded data: keep it hidden.
-    return { ...data.overview, featurePacks: {}, memories: data.memories.length, next, recentRuns: [], newResults: 0 };
+    return { ...data.overview, featurePacks: {}, memories: data.memories.length, personalSkills: (data.skills ?? []).filter(skill => !skill.builtIn).length, next, recentRuns: [], newResults: 0 };
   }
 
   // The demo runs nothing while it is closed: there is no sign-in entry to make.
@@ -332,21 +333,21 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       create: guarded((options = {}) => summary(createChat(options))),
       close: guarded(close),
       rename: guarded((chatId, title) => { const chat = find(chatId); chat.customTitle = String(title).slice(0, 80); chat.title = chat.customTitle; emitStatus(); return summary(chat); }),
+      // Done: the chat leaves Chats and a new chat is shown, as in the app.
       settle: guarded((chatId, settled = true) => {
         const chat = find(chatId);
         if (chat.play) throw new Error('Wait for the task to finish first.');
         chat.settled = settled; chat.settledAt = settled ? now() : null;
-        if (settled && activeChatId === chatId) {
-          const next = [...chats.values()].filter(item => !item.settled).sort((a, b) => b.lastActivity - a.lastActivity)[0];
-          if (next) activeChatId = next.id;
-        }
+        if (settled && activeChatId === chatId) createChat();
         emitStatus();
         return { settled, activeChatId };
       }),
-      clearSettled: guarded(() => {
-        const settled = [...chats.values()].filter(chat => chat.settled && !chat.play);
-        for (const chat of settled) close(chat.id);
-        return settled.length;
+      delete: guarded(chatId => {
+        const chat = find(chatId);
+        if (chat.play) throw new Error('Wait for the task to finish first.');
+        if (activeChatId === chatId) createChat();
+        close(chatId);
+        return { deleted: true, activeChatId };
       }),
       activate: guarded(activate),
       snapshot: guarded(snapshot),
@@ -382,6 +383,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     // History is empty in the demo: nothing to search, nothing stored.
     searchSessions: value(() => ({ results: [], pending: 0 })),
     historyStorage: value(() => ({ conversations: 0, kept: 0, bytes: 0, limits: { conversations: 1000, bytes: 1_000_000_000 } })),
+    // The demo shows usage figures, as an install that had them keeps them.
+    preferences: value(() => ({ ...preferences })),
+    setPreferences: guarded(changes => Object.assign(preferences, changes) && { ...preferences }),
     overview: value(overview),
     providers: value(() => data.providers),
     providerModels: value(() => data.providerModels),
