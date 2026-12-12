@@ -1033,12 +1033,15 @@ try {
     const edith = (operation, args = {}) => browserHost().run(operation, args, { chat: browserChat });
     const usersTab = await js(`window.edith.browser.open(${JSON.stringify(`${site}/site/windows`)})`);
     await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke windows'");
+    // Where Wingman's pointer rests is the tab's link too, marked as Wingman's
+    // (#847). Checked after a hover: a click that opens a tab moves the page's
+    // pointer state on, so the line may already be gone after it.
+    await edith('hover', { tab: usersTab, x: 60, y: 25 });
+    for (let i = 0; i < 120 && !(await browserState()).tabs.find(tab => tab.id === usersTab)?.link?.agent; i++) await pause();
+    assert.deepEqual((await browserState()).tabs.find(tab => tab.id === usersTab).link, { url: `${site}/site/first`, agent: true }, "Wingman's pointer on a link");
     const newTab = await edith('click', { tab: usersTab, x: 60, y: 25 });
     assert.equal(newTab.opened_tabs?.length, 1, 'the link opened a tab');
     assert.equal(newTab.opened_tabs[0].opened_by, 'Wingman', "a tab Wingman's click opened is Wingman's, also from a tab of the user's");
-    // Where Wingman's pointer went is the tab's link too, marked as Wingman's (#847).
-    for (let i = 0; i < 80 && !(await browserState()).tabs.find(tab => tab.id === usersTab)?.link?.agent; i++) await pause();
-    assert.deepEqual((await browserState()).tabs.find(tab => tab.id === usersTab).link, { url: `${site}/site/first`, agent: true }, "Wingman's pointer on a link");
     for (let i = 0; i < 200 && !tabContents(`${site}/site/first`)?.getTitle().startsWith('First page'); i++) await pause();
     const firstPage = tabContents(`${site}/site/first`);
     assert.equal(firstPage.getTitle(), 'First page: print replaced, file picker undefined', 'the first page of a tab a page opened is set up before its scripts run');

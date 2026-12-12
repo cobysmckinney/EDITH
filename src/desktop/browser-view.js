@@ -68,6 +68,7 @@ const LOAD_ABORTED = -3;
 // Certificate requests one tab may have waiting; a later one is declined.
 const MAX_CERTIFICATE_REQUESTS = 8;
 const AGENT_ACTIVE_MS = 4_000;
+const AGENT_POINTER_MS = 1_000;
 // How long after one of Wingman's actions in a tab what the page opens still
 // counts as Wingman's doing: as long as a browser lets a click open things.
 const AGENT_GESTURE_MS = 5_000;
@@ -510,7 +511,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     tab.link = null;
     contents.on("update-target-url", (_event, url) => {
       const address = linkAddress(url);
-      const next = address ? { url: address, agent: tab.agentRunning > 0 } : null;
+      // The event can arrive just after Wingman's action ended: a link that
+      // shows up within a moment of it is still under Wingman's pointer.
+      const agent = tab.agentRunning > 0 || Date.now() - tab.agentAt < AGENT_POINTER_MS;
+      const next = address ? { url: address, agent } : null;
       if (next?.url === tab.link?.url && next?.agent === tab.link?.agent) return;
       tab.link = next;
       publishSoon();
