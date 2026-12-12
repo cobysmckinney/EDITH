@@ -219,6 +219,8 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          # The signer may hold only its role on the certificate profile.
+          allow-no-subscriptions: true
       # Both channels are signed (#734). If the action cannot sign .ps1, the
       # fallback is scripts/code-signing.js with SignTool and the Artifact
       # Signing dlib on this signed-in Azure CLI session.

@@ -534,11 +534,16 @@ export function unsignedRelease(stage, files, source) {
   return { tag: stage.tag, channel: stage.channel, previousCommit: stage.previousCommit, manifest, assets };
 }
 
+// The module that reads format-3 envelopes (#877).
+export const FORMAT_THREE_READER = "src/update/release-envelope.js";
+
 // Step 2. mode "required" (--sign) checks every listed script's signature
 // with verify(path); "off" or "auto" does not. Returns { unsigned, source,
 // files } and writes <out>/release/ and <out>/deps/.
 export function sealRelease({ out = BUILD_DIRECTORY, mode = "auto", verify = null, log = console.log } = {}) {
   const stage = readStage(out);
+  // Envelopes are published only for releases that read them (#877).
+  if (!stage.paths.includes(FORMAT_THREE_READER)) throw new Error(`This tree has no ${FORMAT_THREE_READER}: it cannot read the format-3 release it would be published as.`);
   const scripts = stage.paths.filter(needsSignature);
   if (mode === "required") {
     let check = verify;

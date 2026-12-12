@@ -39,7 +39,7 @@ function temporary(t, prefix) {
 // published deps release.
 function stagedRelease(t, { channel = "beta", tag = "nightly-20261212" } = {}) {
   const out = temporary(t, "wingman-stage-");
-  const files = { "install.ps1": "Write-Output 'hi'\n", "src/main.js": "console.log('main');\n", "package.json": "{}\n" };
+  const files = { "install.ps1": "Write-Output 'hi'\n", "src/main.js": "console.log('main');\n", "src/update/release-envelope.js": "// reader\n", "package.json": "{}\n" };
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(join(out, "tree", ...path.split("/").slice(0, -1)), { recursive: true });
     writeFileSync(join(out, "tree", ...path.split("/")), content);
@@ -99,6 +99,12 @@ test("--seal writes the source asset, the new dependencies archive and the unsig
   writeFileSync(join(out, "stage.json"), JSON.stringify({ ...reused, built: [] }));
   assert.equal(sealRelease({ out, log: quiet }).unsigned.depsTag, undefined);
   assert.ok(existsSync(join(out, "deps", "README.txt")));
+});
+
+test("--seal refuses a tree that cannot read the format-3 release it would become", (t) => {
+  const { out, stage } = stagedRelease(t);
+  writeFileSync(join(out, "stage.json"), JSON.stringify({ ...stage, paths: stage.paths.filter((path) => path !== "src/update/release-envelope.js") }));
+  assert.throws(() => sealRelease({ out, log: quiet }), /has no src\/update\/release-envelope\.js/);
 });
 
 test("--seal --sign refuses a script without a valid signature, naming it", (t) => {
