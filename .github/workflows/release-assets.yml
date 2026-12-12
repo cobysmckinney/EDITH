@@ -1,0 +1,57 @@
+name: Release assets
+
+# Creates the GitHub Releases that hold files which do not change from one
+# Wingman release to the next (docs/github-releases-plan.md, section 2.1):
+#   runtime-electron-v44.4.5-signed-8ea7670d94e5   the signed Electron archive
+#                                                 (src/desktop/electron-runtime.json)
+#   model-parakeet-unified-en-0.6b-int8           the dictation model files
+#                                                 (src/dictation/parakeet-model.json)
+# scripts/release-assets.js downloads each file from
+# https://agent.ascii.computer/content/, checks its size and SHA-256 against
+# the pin, and uploads it only when every file matches. The bytes are never
+# rebuilt, re-signed or repacked. The releases are pre-releases and never
+# "Latest". Running it again is safe: matching releases are left alone,
+# missing assets are added, and any asset that differs from its pin stops the
+# run before anything changes.
+#   gh workflow run release-assets.yml -f which=both
+on:
+  workflow_dispatch:
+    inputs:
+      which:
+        description: 'Which release to create or complete'
+        type: choice
+        options:
+          - both
+          - runtime
+          - model
+        default: both
+      dry_run:
+        description: 'Download and check only; change nothing on GitHub'
+        type: boolean
+        default: false
+
+# The token may create releases and nothing more.
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  assets:
+    name: Create or complete the releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check the pinned files and upload them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WHICH: ${{ inputs.which }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+          TARGET: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: node scripts/release-assets.js --which "$WHICH" --work "$RUNNER_TEMP/release-assets" --target "$TARGET" --repo "$REPO" $DRY_RUN
