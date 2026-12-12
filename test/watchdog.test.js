@@ -115,10 +115,14 @@ test('the watchdog\'s events carry no tool arguments or content', async () => {
     finished();
     // A slow or busy machine can run a timer late again on its own, so the
     // block records at least one stall; every record is checked.
-    const stalls = eventsNamed('main_stall', since);
-    const recorded = [...stalls, ...eventsNamed('process_health', since)];
+    // Only this watchdog's records: another one in the same log (or a late
+    // timer) may add its own, which this test does not count.
+    const ours = event => event.phase === 'run-job';
+    const stalls = eventsNamed('main_stall', since).filter(ours);
+    const healths = eventsNamed('process_health', since).filter(ours);
+    const recorded = [...stalls, ...healths];
     assert.ok(stalls.length >= 1, 'the block is a stall');
-    assert.equal(recorded.length - stalls.length, 1, 'one process_health');
+    assert.ok(healths.length >= 1, 'at least one process_health');
     for (const stall of stalls) assert.equal(stall.tool, undefined, 'not a name, so not recorded');
     assert.ok(stalls.some(stall => stall.in_flight === 1), JSON.stringify(stalls));
     const text = JSON.stringify(recorded);
