@@ -3,8 +3,8 @@ import { Icon } from './Icons.jsx';
 import { ConfirmButton, SearchField } from './ui.jsx';
 import { useStage } from './use-stage.js';
 import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDetail, defaultCertificate, bookmarkDetail, filterBookmarks, canBookmark, BOOKMARK_FILTER_FROM,
-  loadFailure, findStatus, neighborTab, visibleTabs, MIN_TAB_WIDTH, TAB_STRIP_BUTTONS_WIDTH, statusOf, LOAD_STAGE_WIDTH, bookmarkFolders, bookmarksIn,
-  importSummary, downloadDetail, downloadPercent, didYouMean, failureKind } from './browser-panel-view.js';
+  loadFailure, findStatus, neighborTab, groupedTabs, MIN_TAB_WIDTH, TAB_STRIP_BUTTONS_WIDTH, TAB_GROUP_LABELS_WIDTH, statusOf, LOAD_STAGE_WIDTH, bookmarkFolders, bookmarksIn,
+  importSummary, downloadDetail, downloadPercent, didYouMean, failureKind, activityText, tabTooltip, waitedFor, siteLetter } from './browser-panel-view.js';
 import { mayTakeFocus, usePromptFocus } from './focus-policy.js';
 import { IS_MAC } from './app-shortcuts.js';
 
@@ -15,46 +15,55 @@ const HOLD_MS = 450;
 // How long a finished download stays in the line under the page.
 const FINISHED_DOWNLOAD_MS = 8_000;
 
-// A tab's tooltip: its name, its site, and who opened it.
-function tabTitle(tab, label) {
-  const host = hostOf(tab.url);
-  return [label, host && host !== label ? host : '', tab.byAgent ? 'opened by Wingman' : '', tab.unloaded ? 'reloads when opened' : '',
-    tab.agent ? 'Wingman is working here' : ''].filter(Boolean).join(' · ');
+// One tab on the strip: its site's letter (or what it waits for, or that it
+// loads), its name, and a dot while Wingman works there.
+function Tab({ tab, selected, onError }) {
+  const label = tabLabel(tab);
+  const letter = siteLetter(tab.url);
+  // A middle click closes a tab, as in other browsers (and does not start autoscroll).
+  return <div className={`browser-tab${selected ? ' selected' : ''}${tab.unloaded ? ' unloaded' : ''}`} data-tab-id={tab.id}
+    onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
+    onAuxClick={event => { if (event.button === 1) { event.preventDefault(); api.browser.close(tab.id).catch(onError); } }}>
+    <button type="button" role="tab" aria-selected={selected} className="browser-tab-open" title={tabTooltip(tab, label)}
+      onClick={() => api.browser.activate(tab.id).catch(onError)}>
+      {tab.dialog || tab.certificate || tab.handoff?.waiting ? <span className="browser-tab-alert" title={tab.dialog ? 'This page is waiting for an answer' : tab.certificate ? 'This site is waiting for you to choose a certificate' : 'Wingman needs you in this tab'}>!</span>
+        : tab.loading && !tab.unloaded ? <span className="spinner" aria-hidden="true" /> : letter ? <span className="browser-site-letter" aria-hidden="true">{letter}</span> : null}
+      <span className="browser-tab-title">{label}</span>
+      {tab.agent && <span className="browser-agent-dot" aria-hidden="true" />}
+    </button>
+    <button type="button" className="icon-button browser-tab-close" aria-label={`Close ${label}`} title="Close tab"
+      onClick={() => api.browser.close(tab.id).catch(onError)}>×</button>
+  </div>;
 }
 
-// The tabs with room on the strip, and "+n" for the rest: n tabs are listed
-// in a native menu (drawn by the system, so it may cover the page).
+// The tabs in two groups (#848): Wingman's, with how many of the tabs it may
+// open it has, then the user's. Without a tab of Wingman's the strip is one
+// plain row. "+n" lists the tabs it has no room for in a native menu (drawn
+// by the system, so it may cover the page).
 function TabStrip({ view, onError }) {
   const strip = useRef(null);
-  const [room, setRoom] = useState(8);
+  const [width, setWidth] = useState(800);
   useLayoutEffect(() => {
     const node = strip.current;
     if (!node) return undefined;
-    const measure = () => setRoom(Math.max(1, Math.floor((node.clientWidth - TAB_STRIP_BUTTONS_WIDTH) / MIN_TAB_WIDTH)));
+    const measure = () => setWidth(node.clientWidth);
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     measure();
     return () => observer.disconnect();
   }, []);
-  const { shown, hidden } = visibleTabs(view.tabs, view.activeTabId, room);
+  const agentCount = view.tabs.filter(tab => tab.byAgent).length;
+  const grouped = agentCount > 0;
+  const labels = grouped ? TAB_GROUP_LABELS_WIDTH.wingman + (agentCount < view.tabs.length ? TAB_GROUP_LABELS_WIDTH.yours : 0) : 0;
+  const room = Math.max(1, Math.floor((width - TAB_STRIP_BUTTONS_WIDTH - labels) / MIN_TAB_WIDTH));
+  const { wingman, yours, hidden } = groupedTabs(view.tabs, view.activeTabId, room);
+  const tab = item => <Tab key={item.id} tab={item} selected={item.id === view.activeTabId} onError={onError} />;
   return <div ref={strip} className="browser-tabs" role="tablist" aria-label="Browser tabs">
-    {shown.map(tab => {
-      const label = tabLabel(tab);
-      const selected = tab.id === view.activeTabId;
-      // A middle click closes a tab, as in other browsers (and does not start autoscroll).
-      return <div key={tab.id} className={`browser-tab${selected ? ' selected' : ''}${tab.unloaded ? ' unloaded' : ''}`} data-tab-id={tab.id}
-        onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
-        onAuxClick={event => { if (event.button === 1) { event.preventDefault(); api.browser.close(tab.id).catch(onError); } }}>
-        <button type="button" role="tab" aria-selected={selected} className="browser-tab-open" title={tabTitle(tab, label)}
-          onClick={() => api.browser.activate(tab.id).catch(onError)}>
-          {tab.dialog || tab.certificate || tab.handoff?.waiting ? <span className="browser-tab-alert" title={tab.dialog ? 'This page is waiting for an answer' : tab.certificate ? 'This site is waiting for you to choose a certificate' : 'Wingman needs you in this tab'}>!</span>
-            : tab.loading ? <span className="spinner" aria-hidden="true" /> : tab.agent ? <span className="browser-agent-dot" aria-hidden="true" /> : null}
-          <span className="browser-tab-title">{label}</span>
-        </button>
-        <button type="button" className="icon-button browser-tab-close" aria-label={`Close ${label}`} title="Close tab"
-          onClick={() => api.browser.close(tab.id).catch(onError)}>×</button>
-      </div>;
-    })}
+    {grouped && <span id="browser-group-wingman" className="browser-tab-group" title={`Tabs Wingman opened in this chat: ${agentCount} of the ${view.maxAgentTabs} it may have`}>
+      <Icon name="bot" size={13} /><span className="sr-only">Wingman's tabs:</span> {agentCount}/{view.maxAgentTabs}</span>}
+    {wingman.map(tab)}
+    {grouped && yours.length > 0 && <><span className="browser-tab-sep" aria-hidden="true" /><span id="browser-group-yours" className="browser-tab-group">Yours</span></>}
+    {yours.map(tab)}
     {hidden > 0 && <button type="button" id="browser-more-tabs" className="browser-more-tabs" aria-label={`All ${view.tabs.length} tabs of this chat (${hidden} not shown)`}
       title={`All of this chat's tabs (${hidden} more)`} onClick={() => api.browser.tabMenu().catch(onError)}>+{hidden}</button>}
     <button type="button" id="browser-new-tab" className="icon-button" aria-label="New tab" title={`New tab (${COMMAND}+T)`}
@@ -388,7 +397,8 @@ function StatusLine({ tab, downloads, onError }) {
   let body = null;
   if (status?.kind === 'link') body = <><span className="browser-status-lead">{status.other ? 'Other site' : 'Link'} →</span>{address(status.host, status.rest)}</>;
   else if (status?.kind === 'agent-link') body = <><span className="browser-agent-dot" aria-hidden="true" /><span className="browser-status-lead agent">Wingman →</span>{address(status.host, status.rest)}</>;
-  else if (status?.kind === 'working') body = <><span className="browser-agent-dot" aria-hidden="true" /><span className="browser-status-text">Wingman is working in this tab. You can still click and type.</span></>;
+  else if (status?.kind === 'working') body = <><span className="browser-agent-dot" aria-hidden="true" /><span className="browser-status-text">{activityText(status.activity)}</span></>;
+  else if (status?.kind === 'waiting') body = <span className="browser-status-text">Wingman is waiting for you{status.since ? <> · <WaitClock since={status.since} /></> : null}</span>;
   else if (status?.kind === 'loading') body = <span className="browser-status-text">{status.host ? `Loading ${status.host}…` : 'Loading…'}</span>;
   else if (status?.kind === 'download') {
     const { download } = status;
@@ -404,6 +414,16 @@ function StatusLine({ tab, downloads, onError }) {
     </>;
   }
   return <div id="browser-status" className={`browser-status${status ? ` ${status.kind}` : ''}`} data-kind={status?.kind ?? ''}>{body}</div>;
+}
+
+// How long Wingman has waited, counting up each second.
+function WaitClock({ since }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <span className="browser-status-clock">{waitedFor(since, now)}</span>;
 }
 
 // The download of this chat's that finished in the last few seconds, for the

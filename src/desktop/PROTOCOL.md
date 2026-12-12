@@ -299,11 +299,18 @@ and cannot call any of this.
 
 ```
 BrowserView = { tabs: Tab[], activeTabId,
+                maxAgentTabs, // how many tabs Wingman may have open in a chat (8); the user's do not count
                 downloads: [{ id, name, state, received, total, // this chat's, newest first (at most 20 in all chats)
                               host,       // the site it came from, or ''
                               byAgent }] } // Wingman's action started it
 Tab = { id, title, url, loading, canGoBack, canGoForward,
         agent,      // Wingman acted in this tab moments ago
+        activity,   // while agent: what Wingman is doing there (#848), or null:
+                    // { operation, host?, count?, key?, download?, target? }. operation is a
+                    // browser tool operation; target a control's name (one line, at most 80
+                    // characters, page text: render it as text). Never typed text or form values.
+        lastAction, // what Wingman did there last, or null: { operation, at } (milliseconds)
+        openedAt,   // when the tab was opened (milliseconds)
         crashed,
         failed,     // the page did not load: { error, url } (a Chromium error name such as
                     // 'ERR_NAME_NOT_RESOLVED', and the address it tried), or null.
@@ -318,7 +325,8 @@ Tab = { id, title, url, loading, canGoBack, canGoForward,
                     // pointer, while its action runs). A web address without credentials.
         zoom,       // the page's zoom in percent (100: none)
         loadStage,  // how far a load has come: 'start', 'response', 'dom', or null
-        handoff }   // Wingman handed this tab to the user, or null: { reason, waiting }.
+        handoff }   // Wingman handed this tab to the user, or null: { reason, waiting, since? }
+                    // (since: when Wingman started waiting, in milliseconds).
                     // reason is model text (at most 200 characters): render it as text.
                     // waiting: Wingman holds its work (show with wait) until handoff() or
                     // 10 minutes; otherwise it is a notice that goes when Wingman acts there.

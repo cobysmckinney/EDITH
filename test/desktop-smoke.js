@@ -464,6 +464,19 @@ try {
     mkdirSync(screenshotDirectory, { recursive: true });
     writeFileSync(join(screenshotDirectory, `${setupMode ? 'setup-' : ''}${name}.png`), (await window.webContents.capturePage()).toPNG());
   };
+  // A scene at 1280 and 480 px wide, in the light and the dark theme, as
+  // the design boards show it (#848). The window gets its size back after.
+  const shotAcross = async name => {
+    if (!screenshotDirectory) return;
+    const [width, height] = window.getSize();
+    for (const size of [1280, 480]) {
+      window.setSize(size, 800);
+      for (const theme of ['light', 'dark']) { nativeTheme.themeSource = theme; await shot(`${name}-${theme}-${size}`); }
+    }
+    nativeTheme.themeSource = 'system';
+    window.setSize(width, height);
+    await new Promise(resolve => setTimeout(resolve, 400));
+  };
   const send = async text => {
     await fill('#input', text);
     await js("document.getElementById('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
@@ -653,7 +666,7 @@ try {
       throw new Error('The browser run did not finish.');
     };
     assert.equal(window.contentView.children.length, 0, 'no page is shown before the panel opens');
-    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [] });
+    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8 });
     assert.match(await js("window.edith.browser.navigate('tab-1', 'x').then(() => 'accepted', error => error.message)"), /Invalid tab/);
     assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 999999, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
     assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
@@ -960,6 +973,15 @@ try {
     const steps = await js("[...lastTurn().querySelectorAll('.step')].map(step => step.textContent).join(' | ')");
     for (const label of ['Opening page', 'Reading page', 'Typing on page', 'Clicking on page', 'Looking at page', 'Saving bookmark']) assert.ok(steps.includes(label), `step ${label}`);
     await shot('browser-run');
+    // The tabs in two groups (#848): Wingman's, with the 8 it may open, then
+    // the user's. A tab's tooltip says who opened it and what Wingman did there.
+    const agentTabId = (await browserState()).tabs.find(tab => tab.byAgent).id;
+    assert.equal(await js("document.getElementById('browser-group-wingman')?.textContent"), "Wingman's tabs: 1/8");
+    assert.equal(await js("document.querySelector('#browser-group-wingman + .browser-tab')?.dataset.tabId"), agentTabId, "Wingman's tab comes first");
+    assert.equal(await js("document.querySelector('#browser-group-yours')?.textContent"), 'Yours');
+    assert.equal(await js("document.querySelector('#browser-group-yours + .browser-tab .browser-tab-title')?.textContent"), 'Smoke portal');
+    assert.match(await js(`document.querySelector('[data-tab-id=${agentTabId}] .browser-tab-open').title`), /Opened by Wingman at .* · Wingman \w+/);
+    await shotAcross('browser-groups');
 
     // Closing the panel keeps the tabs; Wingman still works in them, and the
     // panel stays closed because the user closed it.
@@ -1036,6 +1058,12 @@ try {
     const edith = (operation, args = {}) => browserHost().run(operation, args, { chat: browserChat });
     const usersTab = await js(`window.edith.browser.open(${JSON.stringify(`${site}/site/windows`)})`);
     await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke windows'");
+    // The line under the page says what Wingman is doing in the shown tab (#848).
+    const waitingForDownload = edith('wait_for', { tab: usersTab, download: true, timeout_ms: 2500 });
+    await until("document.querySelector('#browser-status .browser-status-text')?.textContent === 'Wingman is waiting for a download'");
+    assert.equal(await js("document.getElementById('browser-status').dataset.kind"), 'working');
+    await shotAcross('browser-activity');
+    assert.equal((await waitingForDownload).satisfied, false);
     // Where Wingman's pointer rests is the tab's link too, marked as Wingman's
     // (#847). Checked after a hover: a click that opens a tab moves the page's
     // pointer state on, so the line may already be gone after it.
