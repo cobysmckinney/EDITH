@@ -7,6 +7,9 @@
 //                 (0: never). Never a chat at work, waiting on the user, with
 //                 a result not yet seen, pinned, a bot's or waiting in its browser
 //                 (chats.js autoDone).
+//   modelDone     Wingman may mark a chat whose work it finished Done, once
+//                 the user has seen the reply and left the chat (on unless
+//                 turned off; chats/model-done.js).
 //   showUsage     tokens and cost under each reply and in the chat's menu.
 //                 New installs start with it off, an existing install keeps
 //                 the figures it always showed.
@@ -42,7 +45,8 @@ export function existingInstall({ config = CONFIG_PATH, providers = PROVIDERS_PA
 export function preferencesView(saved = {}, { fresh = true } = {}) {
   const days = Number.isInteger(saved.autoDoneDays) && AUTO_DONE_CHOICES.includes(saved.autoDoneDays) ? saved.autoDoneDays : DEFAULT_AUTO_DONE_DAYS;
   const showUsage = typeof saved.showUsage === "boolean" ? saved.showUsage : !fresh;
-  return { autoDoneDays: days, showUsage };
+  const modelDone = saved.modelDone !== false;
+  return { autoDoneDays: days, showUsage, modelDone };
 }
 
 // A change from the renderer, checked whole before anything is saved.
@@ -56,6 +60,9 @@ export function checkPreferenceChanges(changes) {
     } else if (key === "showUsage") {
       if (typeof value !== "boolean") throw new Error("Invalid usage setting.");
       checked.showUsage = value;
+    } else if (key === "modelDone") {
+      if (typeof value !== "boolean") throw new Error("Invalid Done setting.");
+      checked.modelDone = value;
     } else throw new Error("Unknown preference.");
   }
   return checked;

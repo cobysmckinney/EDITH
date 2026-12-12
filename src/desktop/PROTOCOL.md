@@ -40,6 +40,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or, with recovery off, an automatic save that a later one of the same conversation replaces), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
 | `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
 | `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Done: marks the chat's work complete (its conversation saved to History; the sidebar leaves it out of Chats) or, with `false`, brings it back (Undo). Done on the active chat shows a new chat: an empty one already in Chats, else a new one. Rejects for a bot's chat, while the chat works or when it has no conversation. Sending a message in a Done chat brings it back. A Done chat stays in the open-chat list until room is needed: at the 24-chat limit the one made Done longest ago (idle, not shown) closes. |
+| `inView(showing)` | `showing` | Whether the window shows the chat (`true`) or a page over it, such as Settings or History (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Wingman mark it Done (see Done by Wingman). |
 | `delete(chatId)` | `{ deleted, activeChatId }` | Delete in the chat's menu, after the renderer has asked the user: closes the chat without saving it and deletes every saved record of its conversation (as History's Delete does). The active chat is replaced by a new chat first. Rejects for a bot's chat or while the chat works; rejects after closing when a record could not be deleted. |
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
 | `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
@@ -666,6 +667,18 @@ batched per chat). Events without `chatId` are global.
 
 ### Global
 
+- `done-by-wingman` -> `{ id, title }`: Wingman marked that chat Done (it is
+  `settled` with `settledByModel` in the next `chats:status`). The window
+  shows the Done notice with Undo (`settle(id, false)`). Done by Wingman: the
+  model calls `mark_done` with its final reply (src/agent/mark-done.js; only
+  desktop chats that are not a bot's are offered it, and only while
+  Settings has "Wingman may mark finished chats Done" on). The chat moves
+  only after the reply was on screen (the chat shown, the window visible
+  and not minimized, no page over it) and the user then left it (another
+  chat or page shown, or the window closed); never while it is pinned,
+  working, waiting on the user (a prompt, its browser), unread or a bot's.
+  A new message or any run in the chat before then cancels it, and so does
+  a prompt after the signal. Pending signals are kept in memory only.
 - `chats:status` -> `ChatsView`, sent whenever a chat's status, phase, title,
   prompt kind or the active chat changes:
   ```
@@ -674,6 +687,7 @@ batched per chat). Events without `chatId` are global.
                   createdAt, lastActivity, sessionId, ready, admin,
                   settled, settledAt, // Done (and when); the sidebar leaves it out of Chats
                   settledAuto,  // it became Done by itself after days idle
+                  settledByModel, // Wingman marked it Done (see Done by Wingman)
                   kept,         // pinned: first in Chats, never removed from History
                   background,   // true while another Wingman process finishes this chat's task
                   selection,    // the chat's own { providerId, model }, or null
