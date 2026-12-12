@@ -24,7 +24,8 @@ import { BROWSER_PROFILE_DIR, CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '
 import { recordDiagnostic } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
-import { installRoot, registerThisRelease } from '../update/versions.js';
+import { installRoot, registerThisRelease, releaseCommitOf } from '../update/versions.js';
+import { attachLaunch, markLaunchHealthy, HEALTHY_AFTER_MS } from '../update/boot-guard.js';
 import { createBackgroundRegistry } from './background.js';
 import { machineRuntimeDirectory, prepareElectronRuntime, pruneElectronRuntimes, relaunchCommand } from './launch.js';
 import { loadModelSdk } from '../api.js';
@@ -83,6 +84,8 @@ const appIcon = fileURLToPath(new URL(`./icons/edith.${process.platform === 'win
 // here, then Wingman exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
 let window, chats, updates, browser, artifacts, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
+// The release this process runs, as the boot guard's launch record names it.
+const LAUNCHED_RELEASE = { install: installRoot(PACKAGE_ROOT), commit: releaseCommitOf(PACKAGE_ROOT) };
 // Teardown on quit, held back while the open window may still cancel it (#499).
 const onQuit = createQuitTeardown({ app, decided: () => !window || window.isDestroyed() || closing || stopEverything });
 function handle(name, handler) {
@@ -162,7 +165,11 @@ const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 // The release this process runs stays installed until it exits, also after
 // its launcher has exited and while chats finish in the background (#381).
-else registerThisRelease(PACKAGE_ROOT);
+// Its launch record (src/update/boot-guard.js) now names this process.
+else {
+  registerThisRelease(PACKAGE_ROOT);
+  attachLaunch('desktop', LAUNCHED_RELEASE);
+}
 app.on('second-instance', () => {
   if (!window || window.isDestroyed()) return;
   if (window.isMinimized()) window.restore();
@@ -231,6 +238,19 @@ function showChat(chatId) {
 // the window was shown, the renderer asked for its chats, the shown chat is ready.
 const markLaunch = createLaunchTimings();
 markLaunch('main_started');
+
+// The boot guard (src/update/boot-guard.js) falls back to the previous
+// release after starts that never became healthy: healthy is the renderer
+// mounted and this process up HEALTHY_AFTER_MS after that, or a clean quit
+// after it mounted.
+let rendererMounted = false;
+const markHealthy = () => { try { markLaunchHealthy('desktop', LAUNCHED_RELEASE); } catch { /* the record is best effort */ } };
+function rendererDidMount() {
+  if (rendererMounted) return;
+  rendererMounted = true;
+  setTimeout(markHealthy, HEALTHY_AFTER_MS).unref?.();
+}
+app.on('will-quit', () => { if (rendererMounted) markHealthy(); });
 
 // One OS notification: a chat's title and how its task ended, nothing more.
 const shownNotifications = new Set();
@@ -302,6 +322,7 @@ const checkSessionId = id => {
 function installChatHandlers() {
   handle('ready', () => {
     markLaunch('renderer_ready');
+    rendererDidMount();
     const activeChatId = chats.start({
       onReady: () => { markLaunch('active_chat_ready'); sendSessions(); },
       onSetupRequired: error => {
@@ -534,6 +555,9 @@ function installUpdateHandlers() {
   handle('update-check', () => updates.checkNow());
   handle('update-channel', channel => updates.setChannel(channel));
   handle('update-restart', () => updates.restart());
+  // The active release did not start (src/update/boot-guard.js): start it again, or close the notice.
+  handle('update-retry', () => updates.retryRelease());
+  handle('update-dismiss-fallback', () => updates.dismissFallbackNotice());
   handle('update-install', () => updates.install());
   // The feature tour: which release's tour was seen; marking records the installed one.
   const tour = createTourStore(join(CONFIG_DIR, 'desktop-tour.json'), updates.view().current.version);

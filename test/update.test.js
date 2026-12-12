@@ -194,7 +194,7 @@ test("checking a channel verifies its manifest and picks the newer of beta and s
   server.files["channels/beta.json"] = channelRelease({ "src/main.js": "// old beta" }, { channel: "beta", commit: "beefbeef1234", releasedAt: "2026-11-20T10:00:00Z" }).bytes;
   server.files["channels/beta.json.sig"] = Buffer.from(signRelease(server.files["channels/beta.json"], keys.privateKey));
   assert.equal((await checkChannel(root, "beta", options)).latest.commit, "abcdef123456", "a newer stable reaches beta users too");
-  await assert.rejects(checkChannel(root, "stable", { ...options, publicKeys: RELEASE_PUBLIC_KEYS }), /not signed by the Wingman release key/);
+  await assert.rejects(checkChannel(root, "stable", { ...options, publicKeys: RELEASE_PUBLIC_KEYS, signatureRetryMs: 0 }), /not signed by the Wingman release key/);
   await assert.rejects(channelManifest("stable", { ...options, now: Date.parse("2027-06-01T00:00:00Z") }), /expired on 2027-05-01/);
   // A server with no channel manifest has no release.
   const empty = await releaseServer(t, {});
@@ -431,6 +431,7 @@ test("the launcher starts the active release, and the install folder's copy when
   cpSync(new URL("../src/main.js", import.meta.url), join(root, "src", "main.js"));
   cpSync(new URL("../src/entry-point.js", import.meta.url), join(root, "src", "entry-point.js"));
   cpSync(new URL("../src/update/versions.js", import.meta.url), join(root, "src", "update", "versions.js"));
+  cpSync(new URL("../src/update/boot-guard.js", import.meta.url), join(root, "src", "update", "boot-guard.js"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module" }));
   writeFileSync(join(root, "src", "cli.js"), "export function runCli(argv) { console.log(`install folder ${argv[2]}`); }\n");
   const run = () => spawnSync(process.execPath, [join(root, "src", "main.js"), "desktop"], { encoding: "utf8" });
@@ -447,6 +448,19 @@ test("the launcher starts the active release, and the install folder's copy when
   const broken = run();
   assert.equal(broken.stdout.trim(), "install folder desktop");
   assert.match(broken.stderr, /could not load/);
+  // With a release before it on disk, that one runs instead of the install folder's copy.
+  const previousDir = join(root, "versions", "0123456789ab");
+  mkdirSync(join(previousDir, "src"), { recursive: true });
+  writeFileSync(join(previousDir, "package.json"), JSON.stringify({ type: "module" }));
+  writeFileSync(join(previousDir, "release.json"), JSON.stringify({ version: "5.1.0", commit: "0123456789ab", releasedAt: "2026-11-20T00:00:00Z" }));
+  writeFileSync(join(previousDir, "src", "main.js"), "export function run(argv) { console.log(`previous ${argv.slice(2).join(' ')}`); }\n");
+  writeFileSync(join(previousDir, ".complete"), "");
+  writeFileSync(join(root, "versions", "active.json"), JSON.stringify({ channel: "stable", stable: "abcdef123456", beta: null, previous: { stable: "0123456789ab" } }));
+  const fellBack = run();
+  assert.equal(fellBack.stdout.trim(), "previous desktop");
+  assert.match(fellBack.stderr, /could not load .*; starting Wingman 5\.1\.0\./);
+  const update = spawnSync(process.execPath, [join(root, "src", "main.js"), "update", "--channel", "stable", "--future-flag", "1"], { encoding: "utf8" });
+  assert.equal(update.stdout.trim(), "previous update --channel stable", "an older release gets only the update options it knows");
 });
 
 test("the Updates controller checks, downloads in the background, switches channels and restarts", async (t) => {
@@ -667,4 +681,104 @@ test("Install update runs elevated only on the runtime under Program Files", asy
   assert.deepEqual(elevations, []);
   assert.match(controller.view().error, /not under Program Files/);
   controller.dispose();
+});
+
+// What Wingman 6.4 does with active.json (src/update/versions.js at 6.4.0):
+// it reads three fields and writes only those back.
+const readActive64 = (root) => {
+  let saved = null;
+  try { saved = JSON.parse(readFileSync(join(root, "versions", "active.json"), "utf8")); } catch { /* none yet */ }
+  const commit = (value) => (typeof value === "string" && /^[0-9a-f]{7,40}$/.test(value) ? value : null);
+  return { channel: ["stable", "beta"].includes(saved?.channel) ? saved.channel : "stable", stable: commit(saved?.stable), beta: commit(saved?.beta) };
+};
+const writeActive64 = (root, active) => writeFileSync(join(root, "versions", "active.json"),
+  `${JSON.stringify({ channel: active.channel, stable: active.stable, beta: active.beta }, null, 2)}\n`);
+
+test("each channel remembers the release it ran before, which pruning keeps and 6.4 can read past", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "edith-update-previous-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const staged = (commit) => {
+    mkdirSync(join(versionPath(root, commit), "src"), { recursive: true });
+    writeFileSync(join(versionPath(root, commit), "src", "main.js"), "");
+    writeFileSync(join(versionPath(root, commit), ".complete"), "");
+  };
+  const resultPath = join(root, "last.json");
+  for (const commit of ["aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"]) {
+    staged(commit);
+    activateVersion(root, "stable", { commit, channel: "stable", version: "1.0.0" }, { resultPath });
+  }
+  // After two updates, the second names the first as stable's previous release.
+  assert.deepEqual(readActive(root), { channel: "stable", stable: "cccccccccccc", beta: null,
+    previous: { stable: "bbbbbbbbbbbb", beta: "bbbbbbbbbbbb" } }, "beta follows stable, so it ran that release too");
+  pruneVersions(root, { isAlive: () => false });
+  assert.equal(existsSync(versionPath(root, "aaaaaaaaaaaa")), false, "the release before that is removed");
+  assert.ok(existsSync(versionPath(root, "bbbbbbbbbbbb")), "the previous release stays on disk");
+
+  // 6.4 reads the new format, and what it writes (without previous) reads here.
+  assert.deepEqual(readActive64(root), { channel: "stable", stable: "cccccccccccc", beta: null });
+  writeActive64(root, { ...readActive64(root), channel: "beta" });
+  assert.deepEqual(readActive(root), { channel: "beta", stable: "cccccccccccc", beta: null, previous: { stable: null, beta: null } });
+  // Fields a newer release added survive this release's writes.
+  const path = join(root, "versions", "active.json");
+  writeFileSync(path, JSON.stringify({ channel: "stable", stable: "cccccccccccc", beta: null, previous: { stable: "bbbbbbbbbbbb", beta: null }, later: { x: 1 } }));
+  selectChannel(root, "beta");
+  const saved = JSON.parse(readFileSync(path, "utf8"));
+  assert.deepEqual(saved.later, { x: 1 });
+  assert.deepEqual(saved.previous, { stable: "bbbbbbbbbbbb", beta: null });
+  assert.equal(saved.channel, "beta");
+  writeFileSync(path, "[1, 2]");
+  assert.deepEqual(readActive(root), { channel: "stable", stable: null, beta: null, previous: { stable: null, beta: null } }, "a damaged file reads as none");
+});
+
+test("a manifest whose signature does not match is read once more before it is refused", async () => {
+  const good = channelRelease({ "src/main.js": "// next" });
+  const stale = channelRelease({ "src/main.js": "// before" });
+  // Each read of the pair returns the next of `pairs`: [manifest, signature].
+  const serving = (pairs) => {
+    const reads = [];
+    let index = -1;
+    const download = async (url) => {
+      reads.push(url.split("/").pop());
+      if (!url.endsWith(".sig")) index++;
+      const [bytes, signature] = pairs[Math.min(index, pairs.length - 1)];
+      return url.endsWith(".sig") ? Buffer.from(signature) : bytes;
+    };
+    return { reads, download };
+  };
+  const options = { baseUrl: "https://updates.invalid/", publicKeys: [keys.publicKey], signatureRetryMs: 1 };
+  // The new manifest is up, but its signature is still the old one's.
+  const once = serving([[good.bytes, stale.signature], [good.bytes, good.signature]]);
+  assert.equal((await channelManifest("stable", { ...options, download: once.download })).commit, "abcdef123456");
+  assert.deepEqual(once.reads, ["stable.json", "stable.json.sig", "stable.json", "stable.json.sig"]);
+  const twice = serving([[good.bytes, stale.signature]]);
+  await assert.rejects(channelManifest("stable", { ...options, download: twice.download }),
+    /^Error: The release on the update server is not signed by the Wingman release key, so it was not used\./);
+  assert.equal(twice.reads.length, 4, "one retry, not a new retry budget");
+  // A cancelled check does not wait for the retry.
+  const stop = new AbortController();
+  const waiting = channelManifest("stable", { ...options, signatureRetryMs: 60_000, signal: stop.signal, download: serving([[good.bytes, stale.signature]]).download });
+  setTimeout(() => stop.abort(new Error("cancelled")), 10);
+  await assert.rejects(waiting, /cancelled/);
+});
+
+// #733: the boot guard never rewrites active.json, so after a fallback the
+// release that did not start is still the channel's release, and no updater
+// (this one or 6.4's) stages it again; a newer release is.
+test("a release the boot guard fell back from is not staged again until a newer one is published", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "edith-update-fellback-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  installedCopy(root);
+  const bad = channelRelease({ "src/main.js": "// 27.2" }, { commit: "bbbbbbbbbbbb", releasedAt: "2026-12-10T00:00:00Z" });
+  const staged = versionPath(root, "bbbbbbbbbbbb");
+  mkdirSync(join(staged, "src"), { recursive: true });
+  writeFileSync(join(staged, "src", "main.js"), "// 27.2");
+  writeFileSync(join(staged, "release.json"), JSON.stringify({ version: "5.2.0", commit: "bbbbbbbbbbbb", releasedAt: "2026-12-10T00:00:00Z" }));
+  writeFileSync(join(staged, ".complete"), "");
+  writeActive(root, { channel: "stable", stable: "bbbbbbbbbbbb", beta: null });
+  const server = await releaseServer(t, published(bad));
+  const options = { baseUrl: server.baseUrl, publicKeys: [keys.publicKey] };
+  assert.equal((await checkChannel(root, "stable", options)).available, false, "the same release again is not an update");
+  Object.assign(server.files, published(channelRelease({ "src/main.js": "// 27.3" }, { commit: "cccccccccccc", releasedAt: "2026-12-20T00:00:00Z" })));
+  const newer = await checkChannel(root, "stable", options);
+  assert.deepEqual([newer.available, newer.latest.commit], [true, "cccccccccccc"]);
 });

@@ -233,6 +233,8 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     check: () => invoke('update-check'),
     setChannel: channel => (channel === 'stable' || channel === 'beta' ? invoke('update-channel', channel) : Promise.reject(new Error('Invalid channel.'))),
     restart: () => invoke('update-restart'),
+    retry: () => invoke('update-retry'),
+    dismissFallback: () => invoke('update-dismiss-fallback'),
     // Installs a release that needs an administrator: Windows asks first.
     install: () => invoke('update-install'),
   }),

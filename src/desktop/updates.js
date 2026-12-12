@@ -11,11 +11,17 @@
 // src/update/update-cli.js), and Windows asks first. Only code in folders the
 // user cannot change ever runs elevated: a copy in the user's own folder
 // updates as before.
+//
+// When this release runs because the active one did not start (the boot
+// guard, src/update/boot-guard.js), the view says so (fallback), once as a
+// notice, and "Try again" (retryRelease) starts the active release again.
+// Restarting into that release is not offered as an update meanwhile.
 import { join, resolve, win32 } from "node:path";
 import { PACKAGE_ROOT } from "../constants.js";
 import { currentRelease } from "../update/release.js";
 import { activateVersion, checkChannel, installBlocker, lastUpdateResult, pruneVersions, selectChannel, stageVersion, updateBaseUrl } from "../update/updater.js";
 import { activeVersionRoot, CHANNELS, installRoot, lockStaging, readActive, releaseCommitOf } from "../update/versions.js";
+import { clearFallback, fallbackInEffect, markFallbackNoticed } from "../update/boot-guard.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve } from "../update/transport.js";
 import { curlDownload, curlDownloadBuffer, findCurl } from "../update/curl.js";
@@ -56,13 +62,19 @@ function inside(path, folder) {
 // prepareRuntime(manifestPath, options), pruneRuntimes(manifestPaths),
 // firstCheckMs, intervalMs, progressIntervalMs, now; on Windows also
 // machineRuntime (the runtime folder under Program Files), platform,
-// canChange(folder) and elevate(options) (src/update/elevate.js runElevated).
+// canChange(folder) and elevate(options) (src/update/elevate.js runElevated);
+// bootRecords: the boot guard's data folder (tests).
 export function createUpdateController({ restart = () => {}, onChange = () => {}, packageRoot = PACKAGE_ROOT, root = installRoot(packageRoot),
   env = process.env, downloads = updateDownloads(), check = checkChannel, stage = stageVersion, prepareRuntime = null, pruneRuntimes = () => {},
   firstCheckMs = FIRST_CHECK_MS, intervalMs = CHECK_INTERVAL_MS, progressIntervalMs = PROGRESS_INTERVAL_MS, now = Date.now,
-  machineRuntime = null, platform = process.platform, canChange = canChangeFolder, elevate = runElevated } = {}) {
+  machineRuntime = null, platform = process.platform, canChange = canChangeFolder, elevate = runElevated, bootRecords } = {}) {
   const current = currentRelease(packageRoot);
   const blocker = installBlocker(currentRelease(root), env);
+  const records = bootRecords ? { dataDir: bootRecords } : {};
+  // The notice shows in this window only: the decision records it as shown.
+  const fallbackAtStart = fallbackInEffect(packageRoot, records);
+  let fallbackNotice = Boolean(fallbackAtStart && !fallbackAtStart.noticeShown);
+  if (fallbackNotice) markFallbackNoticed(records);
   let state = { phase: "idle", latest: null, available: false, needsAdmin: null, progress: null, error: "", checkedAt: null };
   let controller = null, timers = [], disposed = false;
   // The last view sent, and the progress waiting for its turn.
@@ -91,11 +103,16 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     return platform === "win32" && !canChange(root) ? "install-folder" : null;
   }
 
-  // Ready: the launcher would now start a different release than this one.
+  // Why this release runs in place of the active one, or null.
+  const fallback = () => fallbackInEffect(packageRoot, records);
+
+  // Ready: the launcher would now start a different release than this one,
+  // other than the one that did not start.
   function readyRelease() {
     if (blocker) return null;
     const directory = activeVersionRoot(root);
-    return directory === resolve(packageRoot) ? null : currentRelease(directory);
+    if (directory === resolve(packageRoot) || fallback()) return null;
+    return currentRelease(directory);
   }
 
   function view() {
@@ -107,6 +124,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
       current: { version: current.version, commit: current.commit, releasedAt: current.releasedAt, checkout: current.checkout },
       latest: latest && { version: latest.version, commit: latest.commit, releasedAt: latest.releasedAt, channel: latest.channel, notes: latest.notes ?? "" },
       ready: ready && { version: ready.version, commit: ready.commit, releasedAt: ready.releasedAt },
+      fallback: fallbackView(),
       server: updateBaseUrl(env), last: lastUpdateResult(),
     };
   }
@@ -233,6 +251,28 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     return checkNow();
   }
 
+  function fallbackView() {
+    const decision = fallback();
+    return decision && { from: { version: decision.from.version, commit: decision.from.commit }, notice: fallbackNotice };
+  }
+
+  // "Try again": forgets that the active release did not start and starts it.
+  function retryRelease() {
+    if (!fallback()) throw new Error("No release is waiting to be tried again.");
+    clearFallback(records);
+    fallbackNotice = false;
+    recordDiagnostic("update_retry", {});
+    restart();
+    return view();
+  }
+
+  // The notice was closed: Settings, Updates still offers "Try again".
+  function dismissFallbackNotice() {
+    fallbackNotice = false;
+    set({});
+    return view();
+  }
+
   function restartNow() {
     if (!readyRelease()) throw new Error("No update is ready to start.");
     recordDiagnostic("update_restart", {});
@@ -258,5 +298,5 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     controller?.abort(new DOMException("Wingman closed.", "AbortError"));
   }
 
-  return { view, checkNow, setChannel, install, restart: restartNow, start, dispose };
+  return { view, checkNow, setChannel, install, restart: restartNow, retryRelease, dismissFallbackNotice, start, dispose };
 }

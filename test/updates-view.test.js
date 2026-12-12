@@ -1,7 +1,7 @@
 // Settings, Updates: one status for each state of the update service's view.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { updateStatus, progressPercent, progressText } from "../src/desktop/renderer/updates-view.js";
+import { fallbackHeadline, updateStatus, progressPercent, progressText } from "../src/desktop/renderer/updates-view.js";
 
 const current = { version: "6.1.1", commit: "aaaaaaa1", releasedAt: "2026-11-28T00:00:00Z", checkout: false };
 const latest = { version: "6.2.0", commit: "bbbbbbb2", releasedAt: "2026-11-30T00:00:00Z", channel: "stable", notes: "Faster updates." };
@@ -75,4 +75,13 @@ test("a release that needs an administrator waits for Install update, then insta
   assert.equal(installing.title, "Installing Wingman 6.2.0");
   assert.match(installing.detail, /administrator prompt/);
   assert.equal(progressText({ phase: "installing" }), "Installing as an administrator…");
+});
+
+test("a release that did not start: this one runs instead, and it can be tried again", () => {
+  const fellBack = view({ fallback: { from: { version: "6.2.0", commit: "bbbbbbb2" }, notice: true }, latest: { ...latest, version: "6.2.0" } });
+  const status = updateStatus(fellBack);
+  assert.deepEqual([status.state, status.tone, status.title], ["fallback", "attention", "Wingman 6.2.0 did not start, so you are on Wingman 6.1.1"]);
+  assert.match(status.detail, /newer release is installed/);
+  assert.equal(fallbackHeadline(view({ fallback: { from: { version: null, commit: "bbbbbbb2" }, notice: false } })), "Wingman did not start, so you are on Wingman 6.1.1");
+  assert.equal(updateStatus(view({ ...fellBack, phase: "downloading" })).state, "downloading", "a newer release on its way comes first");
 });

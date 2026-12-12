@@ -29,6 +29,7 @@ import { startupTour } from './tour-steps.js';
 import { useLoader, useStableCallback, NavigationContext } from './ui.jsx';
 import { readStoredFlag as readFlag, writeStoredFlag as writeFlag, readStoredText, writeStoredText } from './stored-flag.js';
 import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, unsentInput, awaitingUserNotice, waitingOnUser, errorNeedsToast } from './chat-store.js';
+import { fallbackHeadline } from './updates-view.js';
 
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
@@ -190,6 +191,20 @@ function UpdateReadyBar({ view, onError }) {
     <span><strong>Wingman {ready.version} is ready.</strong> Restart to use it; running tasks keep going and open here when they finish.</span>
     <button type="button" className="primary-button small-button" onClick={restart} disabled={restarting}>{restarting ? 'Restarting…' : 'Restart to update'}</button>
     <button type="button" className="icon-button" onClick={() => setHidden(ready.commit)} aria-label="Later">×</button>
+  </div>;
+}
+
+// The active release did not start, so the boot guard started this one
+// (src/update/boot-guard.js). Shown once; Try again starts that release.
+function FallbackBar({ view, onError }) {
+  const [restarting, setRestarting] = useState(false);
+  if (!view?.fallback?.notice) return null;
+  const retry = () => { setRestarting(true); api.updates.retry().catch(error => { setRestarting(false); onError(error); }); };
+  const dismiss = () => { api.updates.dismissFallback().catch(onError); };
+  return <div className="update-ready-bar is-fallback" role="status">
+    <span><strong>{fallbackHeadline(view)}.</strong> It starts again when a newer release is installed.</span>
+    <button type="button" className="primary-button small-button" onClick={retry} disabled={restarting}>{restarting ? 'Restarting…' : 'Try again'}</button>
+    <button type="button" className="icon-button" onClick={dismiss} aria-label="Close">×</button>
   </div>;
 }
 
@@ -780,6 +795,7 @@ export function App() {
           {/* Solo hides this pane: the side pane shows the toast then (ToastBar). */}
           {toast && !browserSolo && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={dismissToast} aria-label="Dismiss">×</button></div>}
           <UpdateReadyBar view={store.updateStatus} onError={report} />
+          <FallbackBar view={store.updateStatus} onError={report} />
           {page === 'chat' && (chat
             ? <ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}
               setupRequired={store.setupRequired} activityOpen={store.drawerOpen} browserOpen={browserShown} artifactOpen={chatArtifactShown}

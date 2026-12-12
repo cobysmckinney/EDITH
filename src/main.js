@@ -4,34 +4,72 @@
 // In an installed copy, updates live side by side under versions/ (see
 // src/update/versions.js). The launcher starts the active release's
 // src/main.js, through its run(argv) export, and otherwise this copy. Old
-// launchers keep calling run(argv), so that export must stay.
+// launchers keep calling run(argv), so that export must stay. run(argv)
+// starts the release through its boot guard (src/update/boot-guard.js),
+// which starts the release before it when this one fails to start.
 //
 // On Windows the shortcuts run this file with the desktop runtime
 // (electron.exe) instead of Node.js; run(argv) then hands the mode to
-// src/desktop/electron-launcher.js. Node built-ins only before run().
+// src/desktop/electron-launcher.js. Node built-ins, versions.js,
+// entry-point.js and boot-guard.js only before run() (a test checks).
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isEntryPoint } from "./entry-point.js";
+import { fallbackTarget, launchRelease, launchRole, updateArgumentsEveryReleaseKnows } from "./update/boot-guard.js";
 import { activeVersionEntry, registerRunningVersion } from "./update/versions.js";
 
+const PACKAGE_ROOT = fileURLToPath(new URL("../", import.meta.url));
+
 export async function run(argv = process.argv) {
-  const { runCli } = await import("./cli.js");
-  return runCli(argv);
+  return launchRelease(argv, { packageRoot: PACKAGE_ROOT, report: reportFallback, showNotice: showFallbackNotice, relaunch: relaunchDesktop,
+    start: async (args, hooks) => {
+      const { runCli } = await import("./cli.js");
+      return runCli(args, hooks);
+    } });
+}
+
+// For the boot guard, from this release's own modules, which may be the
+// ones that failed: each is best effort.
+async function reportFallback({ reason, role, source, attempts, error, fromVersion }) {
+  const [{ recordDiagnostic }, { reportIncident }] = await Promise.all([import("./diagnostics.js"), import("./incidents.js")]);
+  recordDiagnostic("update_rollback", { kind: reason, mode: role, outcome: source, attempt: attempts ?? undefined, error });
+  reportIncident("update_rollback", { error: error ?? new Error(`${reason}: ${fromVersion}`), phase: role ?? "start" });
+}
+
+// A text file opened for the user, as a launch failure is shown.
+async function showFallbackNotice(heading, detail) {
+  const { showDetachedFailure } = await import("./desktop/launch.js");
+  if (!showDetachedFailure(new Error(detail), { heading })) throw new Error("The notice could not be shown.");
+}
+
+// Starts the desktop app again (the same launcher and mode) and ends this
+// process; the new one runs the fallback.
+async function relaunchDesktop() {
+  const { app } = await import("electron");
+  app.relaunch();
+  app.exit(0);
 }
 
 async function launch(argv) {
-  const root = fileURLToPath(new URL("../", import.meta.url));
+  const root = PACKAGE_ROOT;
   const entry = activeVersionEntry(root);
   if (!entry) return run(argv);
+  const commit = resolve(entry, "..", "..").split(/[\\/]/).pop();
   let release;
   try { release = await import(pathToFileURL(entry).href); }
   catch (error) {
-    // A release that cannot even load must not lock the user out: this copy
-    // still runs, and Settings, Updates can install a working release.
-    console.error(`Wingman: the installed update could not load (${error.message}); starting the original copy.`);
-    return run(argv);
+    // A release that cannot even load must not lock the user out: the
+    // release before it runs (or this copy), and Settings, Updates can
+    // install a working release.
+    const target = fallbackTarget(root, commit);
+    console.error(`Wingman: the installed update could not load (${error.message}); starting ${target?.commit ? `Wingman ${target.version ?? target.commit}` : "the original copy"}.`);
+    if (!target?.commit) return run(argv);
+    try { release = await import(pathToFileURL(target.entry).href); }
+    catch { return run(argv); }
+    registerRunningVersion(root, target.commit);
+    return release.run(launchRole(argv) === "update" ? updateArgumentsEveryReleaseKnows(argv) : argv);
   }
-  registerRunningVersion(root, resolve(entry, "..", "..").split(/[\\/]/).pop());
+  registerRunningVersion(root, commit);
   return release.run(argv);
 }
 

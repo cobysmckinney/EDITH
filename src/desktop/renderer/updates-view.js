@@ -38,6 +38,13 @@ function notesFor(view, state) {
   return relevant ? { version: latest.version, text: latest.notes } : null;
 }
 
+// The boot guard started this release because the active one did not
+// start (view.fallback; src/update/boot-guard.js).
+export function fallbackHeadline(view) {
+  const from = view.fallback.from.version;
+  return `Wingman${from ? ` ${from}` : ''} did not start, so you are on ${version(view.current)}`;
+}
+
 function describe(view) {
   const { phase, latest, ready, blocker, available, current } = view;
   if (phase === 'checking') return { state: 'checking', tone: 'working', icon: 'reload', title: 'Checking for updates…', detail: '' };
@@ -46,6 +53,8 @@ function describe(view) {
   if (phase === 'installing') return { state: 'installing', tone: 'working', icon: 'shield',
     title: latest ? `Installing ${version(latest)}` : 'Installing an update',
     detail: 'Approve the Windows administrator prompt. You can keep working; it will be ready after a restart.' };
+  if (view.fallback) return { state: 'fallback', tone: 'attention', icon: 'reload', title: fallbackHeadline(view),
+    detail: 'It starts again when a newer release is installed, or when you try it again now.' };
   if (ready) return { state: 'ready', tone: 'success', icon: 'download', title: `${version(ready)} is ready`,
     detail: phase === 'error' && view.error ? `Restart to start using it. The last check did not finish: ${view.error}` : 'Restart to start using it.' };
   if (phase === 'error') return { state: 'error', tone: 'danger', icon: 'reload', title: 'The update did not finish', detail: view.error };

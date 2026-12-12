@@ -95,7 +95,7 @@ test("the installer run again stages the newer release beside the installed copy
   assert.equal(existsSync(join(target, "docs")), false);
   assert.equal(JSON.parse(readFileSync(join(target, "release.json"), "utf8")).version, "5.0.0");
   // The app's launcher starts the new release, and its updater sees nothing left to do.
-  assert.deepEqual(readActive(target), { channel: "stable", stable: TWO, beta: null });
+  assert.deepEqual(readActive(target), { channel: "stable", stable: TWO, beta: null, previous: { stable: null, beta: null } });
   assert.equal(activeVersionEntry(target), join(versionPath(target, TWO), "src", "main.js"));
   assert.equal(readFileSync(activeVersionEntry(target), "utf8"), "// Wingman 5.1.0");
   assert.equal(readFileSync(join(versionPath(target, TWO), "docs", "new.txt"), "utf8"), "new");
@@ -142,14 +142,16 @@ test("changed dependencies get a shared set by lockfile, and releases nothing us
   assert.equal(ran.length, 2, "the same lockfile needs no second npm ci");
   assert.deepEqual(names(join(target, "versions")), [TWO, THREE, "active.json", "modules", "running"].sort());
 
-  // Once it has exited, the next update removes its release; the set stays in use.
+  // Once it has exited, the next update removes its release; the set stays
+  // in use. The release stable ran until now stays as its previous one.
   rmSync(join(target, "versions", "running", `${process.pid}.json`));
   site.publish(release("5.3.0", FOUR, "2026-11-24T10:00:00.000Z", withNewLock));
   assert.equal((await install({ directory: target, base: site.base, ...options })).version, "5.3.0");
-  assert.deepEqual(names(join(target, "versions")), [FOUR, "active.json", "modules", "running"].sort());
+  assert.deepEqual(readActive(target).previous, { stable: THREE, beta: THREE }, "beta follows stable, so it ran that release too");
+  assert.deepEqual(names(join(target, "versions")), [THREE, FOUR, "active.json", "modules", "running"].sort());
   assert.deepEqual(names(join(target, "versions", "modules")), [fingerprint]);
   assert.equal(readFileSync(join(versionPath(target, FOUR), "node_modules", "dep", "index.js"), "utf8"), "export default 1;");
-  assert.deepEqual(pruneVersions(target), [versionPath(target, FOUR)], "the app's pruning agrees");
+  assert.deepEqual(pruneVersions(target), [versionPath(target, THREE), versionPath(target, FOUR)], "the app's pruning agrees");
   assert.deepEqual(names(join(target, "versions", "modules")), [fingerprint]);
 });
 
@@ -165,13 +167,13 @@ test("an installed copy keeps the channel it follows unless one is asked for", a
   site.publish(release("5.1.0", THREE, "2026-11-22T10:00:00.000Z"));
   const result = await install({ directory: target, base: site.base, ...options });
   assert.deepEqual([result.status, result.channel, result.version], ["updated", "beta", "5.1.0"]);
-  assert.deepEqual(readActive(target), { channel: "beta", stable: THREE, beta: THREE });
+  assert.deepEqual(readActive(target), { channel: "beta", stable: THREE, beta: THREE, previous: { stable: null, beta: null } });
 
   // Asking for stable switches the copy; its release is already on disk.
   site.requests.length = 0;
   const switched = await install({ directory: target, channel: "stable", base: site.base, ...options });
   assert.deepEqual([switched.status, switched.channel, switched.version], ["up-to-date", "stable", "5.1.0"]);
-  assert.deepEqual(readActive(target), { channel: "stable", stable: THREE, beta: THREE });
+  assert.deepEqual(readActive(target), { channel: "stable", stable: THREE, beta: THREE, previous: { stable: null, beta: null } });
   assert.equal(site.requests.some((path) => path.startsWith("objects/") || path.startsWith("modules/")), false);
   await assert.rejects(install({ directory: target, channel: "nightly", base: site.base, ...options }), /--channel must be stable or beta/);
 });
@@ -182,11 +184,11 @@ test("a beta release that stable has overtaken stops being beta's, as in the app
   site.publish(release("5.1.0-beta", TWO, "2026-11-21T10:00:00.000Z", { channel: "beta" }));
   assert.equal((await install({ directory: target, channel: "beta", base: site.base, ...options })).commit, TWO);
   assert.equal((await install({ directory: target, channel: "stable", base: site.base, ...options })).status, "up-to-date");
-  assert.deepEqual(readActive(target), { channel: "stable", stable: null, beta: TWO });
+  assert.deepEqual(readActive(target), { channel: "stable", stable: null, beta: TWO, previous: { stable: null, beta: null } });
   site.publish(release("5.1.0", THREE, "2026-11-22T10:00:00.000Z"));
   assert.equal((await install({ directory: target, base: site.base, ...options })).commit, THREE);
-  assert.deepEqual(readActive(target), { channel: "stable", stable: THREE, beta: null }, "beta now runs stable's newer release");
-  assert.deepEqual(names(join(target, "versions")), [THREE, "active.json"], "the overtaken beta is removed");
+  assert.deepEqual(readActive(target), { channel: "stable", stable: THREE, beta: null, previous: { stable: null, beta: TWO } }, "beta now runs stable's newer release");
+  assert.deepEqual(names(join(target, "versions")), [TWO, THREE, "active.json"], "the overtaken beta stays only as beta's previous release");
 });
 
 test("a failed update leaves the installed copy as it was", async (t) => {
@@ -194,7 +196,7 @@ test("a failed update leaves the installed copy as it was", async (t) => {
   const { site, target } = await installed(t, options);
   const unchanged = () => {
     assert.deepEqual(names(join(target, "versions")), ["active.json"], "no partial release and no lock");
-    assert.deepEqual(readActive(target), { channel: "stable", stable: null, beta: null });
+    assert.deepEqual(readActive(target), { channel: "stable", stable: null, beta: null, previous: { stable: null, beta: null } });
     assert.equal(activeVersionEntry(target), null);
   };
   // An archive that is not the one the manifest names is never unpacked.
