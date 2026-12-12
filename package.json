@@ -14,7 +14,7 @@
     "release:vendored": "node scripts/bundle.js",
     "release:ftp": "node scripts/release-ftp.js",
     "release:key": "node scripts/release-key.js",
-    "test": "node --test \"test/*.test.js\"",
+    "test": "node scripts/run-tests.js",
     "test:desktop": "node src/desktop/launch.js test/desktop-smoke.js",
     "install:shortcut": "bash scripts/install-edith.sh",
     "install:windows": "node scripts/install-windows.js"
