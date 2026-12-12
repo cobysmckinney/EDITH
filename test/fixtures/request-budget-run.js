@@ -162,7 +162,8 @@ function contextChars(messages) {
     const start = text.indexOf("WINGMAN LOCAL CLIENT CONTEXT");
     if (start < 0) continue;
     const end = text.indexOf("[User message", start);
-    const turn = text.indexOf("WINGMAN TURN CONTEXT", start);
+    // The header itself, not the client context's mention of it.
+    const turn = text.indexOf("WINGMAN TURN CONTEXT (", start);
     const stops = [end, turn].filter((index) => index > start);
     return (stops.length ? Math.min(...stops) : text.length) - start;
   }

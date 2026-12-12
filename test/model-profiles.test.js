@@ -295,9 +295,16 @@ test("a sign-in runtime's turn context is its own marked part, kept out of the h
   assert.equal(first[0].role, "system");
   const last = first.at(-1).content;
   assert.ok(Array.isArray(last) && last.at(-1).text.startsWith("WINGMAN TURN CONTEXT"));
-  // In the next round the same message is history: it reads the same, without the turn context.
-  const [, next] = [runtimeInput(first), runtimeInput(runtimeRequest(rounds[1]))];
-  assert.ok(next.text.includes(JSON.stringify(text({ content: last.slice(0, -1) }))));
+  // In the next round the same message is history: its block reads the same,
+  // and the previous request's cache mark is a block boundary of this one (#790).
+  const [previous, next] = [runtimeInput(first), runtimeInput(runtimeRequest(rounds[1]))];
+  const repeated = previous.blocks.slice(0, -1);
+  assert.deepEqual(next.blocks.slice(0, repeated.length).map((block) => block.text), repeated.map((block) => block.text));
+  assert.ok(repeated.at(-1).cache);
+  // The host-result footer is in the tail, after the latest results, not in their block.
+  assert.match(next.blocks.at(-2).text, /^### user\nWINGMAN HOST RESULT[^]*\n\n$/);
+  assert.doesNotMatch(next.blocks.at(-2).text, /user-operated Wingman client/);
+  assert.match(next.blocks.at(-1).text, /^This result was produced by the user-operated Wingman client[^]*\n\nWINGMAN TURN CONTEXT \(/);
   // An API profile still appends it to the last message's text.
   const gateway = buildRequestMessages({ history: rounds[0], profile: defaultProfile("bridge"), guidance: "", guidanceEnabled: false, skills: [], categories: {}, turnState: { now: new Date(0) } });
   assert.equal(typeof gateway.at(-1).content, "string");
@@ -312,4 +319,20 @@ test("runtime input numbers images in history order, before any in the turn cont
   assert.deepEqual(input.images, ["data:image/png;base64,QQ==", "data:image/png;base64,Qg=="]);
   assert.ok(input.text.indexOf("[Attached image 1]") < input.text.indexOf("WINGMAN TURN CONTEXT"));
   assert.ok(input.text.indexOf("[Attached image 2]") > input.text.indexOf("WINGMAN TURN CONTEXT"));
+});
+
+// #790: the footer that frames host results follows only the latest ones.
+test("the host-result footer follows the latest results only", () => {
+  const footer = /This result was produced by the user-operated Wingman client/g;
+  const second = RESULT.replace("notes.txt", "other.txt");
+  const items = [...rounds[1], { role: "assistant", content: "edith: read_file({\"path\":\"other.txt\"})" }, { role: "user", content: second }];
+  for (const profile of [defaultProfile("bridge"), modelProfile({ kind: "claude" }, { toolMode: "bridge" })]) {
+    const messages = buildRequestMessages({ history: items, profile, guidance: "", guidanceEnabled: false, skills: [], categories: {}, turnState: { now: new Date(0) } });
+    const all = messages.map(text).join("\n");
+    assert.equal(all.match(footer).length, 1, profile.id);
+    assert.ok(all.indexOf("other.txt\"}\nResult") < all.search(footer), profile.id);
+  }
+  // Nothing after an ordinary user message.
+  const plain = buildRequestMessages({ history: rounds[0], profile: defaultProfile("bridge"), guidance: "", guidanceEnabled: false, skills: [], categories: {}, turnState: { now: new Date(0) } });
+  assert.equal(plain.map(text).join("\n").match(footer), null);
 });

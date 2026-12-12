@@ -418,15 +418,18 @@ export function buildRequestMessages({
     workflows, notes: [...sections.notes, ...(turnState.notes ?? []), ...(toolMode === "bridge" ? [BRIDGE_REMINDER] : [])],
   });
 
-  if (toolMode === "bridge") messages = bridgeRequestHistory(messages);
+  // The host-result footer follows the latest results only, at the start of
+  // the step's tail (#790); runs of user messages are joined.
+  const footer = toolMode === "bridge" && isHostResultMessage(messages.at(-1)) ? `${HOST_RESULT_FOOTER}\n\n` : "";
+  if (toolMode === "bridge") messages = mergeConsecutiveUserMessages(messages);
   const last = messages.at(-1);
   if (turnTail === "part") {
     // Its own part, marked, so a sign-in runtime can send it after the
     // history that the next request repeats (src/model-runtimes/common.js).
-    const tail = { type: "text", text: turnContext, [TURN_TAIL]: true };
+    const tail = { type: "text", text: footer + turnContext, [TURN_TAIL]: true };
     if (last?.role === "user") last.content = [...(Array.isArray(last.content) ? last.content : [{ type: "text", text: last.content ?? "" }]), tail];
     else messages.push({ role: "user", content: [tail] });
-  } else if (last?.role === "user") appendText(last, `\n\n${turnContext}`);
+  } else if (last?.role === "user") appendText(last, `\n\n${footer}${turnContext}`);
   else messages.push({ role: "user", content: turnContext });
 
   const contextTarget = repeatsRequest ? messages.at(-1) : messages[0];
@@ -520,16 +523,6 @@ export function mergeConsecutiveUserMessages(messages) {
     }
   }
   return merged;
-}
-
-// Bridge history as sent: one footer after each run of host results, then
-// runs of user messages merged.
-export function bridgeRequestHistory(messages) {
-  const withFooters = messages.map((message, index) =>
-    isHostResultMessage(message) && !isHostResultMessage(messages[index + 1])
-      ? { ...message, content: `${message.content}\n\n${HOST_RESULT_FOOTER}` }
-      : message);
-  return mergeConsecutiveUserMessages(withFooters);
 }
 
 // Raised for a malformed or protocol-violating model request (bad JSON, an
