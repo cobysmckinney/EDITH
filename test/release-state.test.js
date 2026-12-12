@@ -94,6 +94,7 @@ const headFrom = (files) => async (url) => {
 async function importedState(t, host = oldHost()) {
   const state = join(temporary(t, "wingman-state-"), "state");
   await importState(state, { from: OLD_HOST, download: host.download, publicKeys, now: NOW, log: quiet });
+  assert.match(readFileSync(join(state, ".gitattributes"), "utf8"), /^\* -text$/m, "the seeded branch keeps its signed files byte for byte on Windows checkouts");
   return state;
 }
 
