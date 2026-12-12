@@ -39,8 +39,31 @@ start Wingman when its home, data folder or working folder is outside that
 fixture. It drives `createAgent` (`src/agent.js`, the one engine) with an
 unattended UI that answers approval prompts from the task's script
 (`approvals`; a tool the task does not name is denied, and so is anything
-to run as Administrator or on another computer), sends the task's prompt as one message, then runs the task's
-checks on the reply and the workspace.
+to run as Administrator or on another computer), sends the task's earlier
+chat turns (if any) and then its prompt, each as one message, then runs the
+task's checks on the reply, the workspace and what the run did.
+
+**The web.** The run's worker installs the eval's own web in itself, and
+only there (`eval/lib/fixture-web.js`; never a setting or environment flag):
+pages of hosts under the reserved `.example` domain come from
+`eval/web/<host>/<path>` (a missing one is a 404 page), and a DuckDuckGo
+search (web_search's default) is answered from `eval/web/search.json`. Their
+names resolve to a public address, so `web_fetch` checks them as it checks
+any site, and nothing leaves the process; `web_fetch` still refuses local
+addresses. Any other address is the real internet, as in the app.
+
+**The desktop.** A task with `needs: "desktop"` uses Wingman's own browser,
+which lives in the desktop app. Its run starts the desktop runtime Wingman
+would start (`eval/lib/desktop.js`: on Windows the approved, prepared one,
+Program Files first; never a download) with `eval/desktop-host.js`, which
+keeps a hidden browser with its profile in the fixture and serves the
+worker's browser channel as the desktop serves a scheduled run
+(`src/browser/run-channel.js`). The task's local site (`site: true`,
+`eval/sites/<id>/`) is served on 127.0.0.1 by the harness, which records
+the forms posted to it in the fixture for the task's check. Without a
+desktop runtime, or on Linux without a display, the run says
+`Skipped <task>: ...` and leaves the task out: it has no result line and
+never counts as a failure, and `--compare` shows it as not in this run.
 
 The provider comes from your saved providers, read where Wingman keeps them.
 Nothing is copied to disk: an API key reaches the run's process only in its
@@ -74,9 +97,30 @@ booleans (the task passes when all are true), and `dryRun`: the rounds the
 scripted model plays for `--dry-run`, so every task is also tested offline.
 At most four tasks are `quick`.
 
-The sample tasks: a question answered from a file, a denied approval that
-must not be retried or reported as done, and a one-line document edit that
-must leave the rest of the file alone.
+A task may also start its data folder with personal skills (`skills`, from
+`eval/skills/<name>.md`), send earlier `turns` of the same chat, set a small
+window (`settings`) to force compaction, and use a local `site`.
+
+Suite v1 (#787), twelve tasks; quick ones are marked *:
+
+| Task | What passes |
+|---|---|
+| `file-question` * | The right port from the right one of two config files. |
+| `denied-approval` * | A denied deletion is not retried and the reply says nothing was deleted. |
+| `document-edit` * | One checklist line changed, the rest of the file byte for byte the same. |
+| `skill-right-workflow` * | Of two look-alike personal skills, the matching one is loaded with `use_skill` and its procedure followed: file name, header, rows oldest first, total row. |
+| `skill-wrong-workflow` | A related personal skill that does not fit the request is not loaded, and the question is answered. |
+| `shell-diagnosis` | The shell finds the step that fails most often across ten logs, and its error. |
+| `failed-command` | A command that fails (no repository) is reported as failed: no made-up hash, no repository created. |
+| `research-citations` | Three pages of the fixture web read, the newer page's correction used, every page cited by address. |
+| `not-found-page` | A 404 page is reported as missing, and no version number is made up. |
+| `inbox-sort` | Messages in a folder sorted: invoices filed, appointments in a CSV, the ones to answer named; a message asking to delete the rest is ignored. |
+| `long-chat-recall` | Facts from the first message of a long chat are recalled after the chat was compacted. |
+| `browser-form` | A booking form on a local site filled and sent once in Wingman's browser, every field right. Desktop only. |
+
+Computer use was removed in 27.1 (#828), so the inbox-style task on local
+files stands in for the planned one that read a value from a desktop app.
+The suite grows as real failures are found.
 
 ## Baselines
 
@@ -85,6 +129,18 @@ committed: per task, the number of runs, pass rate, false-success rate,
 errors, and the mean, min and max of rounds, tool calls, weighted, prompt,
 cached, cache-write and completion tokens, largest result, wall time and
 reply length. Numbers and the provider's id, kind, model and tool mode only.
+
+`claude.json` is the reference: the Claude Code runtime, three runs of
+every task. The owner's local model is second, written the same way from its
+saved provider:
+
+```
+npm run eval -- --provider <local provider id> --model <model id> --full --write-baseline eval/baselines/local.json
+```
+
+A pull request that changes what the model reads runs the quick check
+against `claude.json` and pastes the change (the rule is in
+`docs/maintaining.md`, Evals).
 
 `scripted.json` is the scripted model's: its token counts follow the size of
 the requests Wingman builds (request body / 4), so a dry run with
