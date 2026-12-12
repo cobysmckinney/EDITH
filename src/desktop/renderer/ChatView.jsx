@@ -17,6 +17,7 @@ import { sentMessages } from './composer-input.js';
 import { conversationMarkdown } from './copy-markdown.js';
 import { copyText } from './clipboard.js';
 import { useCopied } from './ui.jsx';
+import { useChatActions } from './chat-actions.js';
 import { withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
 import { findAnchor, scrollToAnchor, followsAfterScroll } from './scroll-anchor.js';
@@ -242,8 +243,10 @@ function CopyConversation({ text, onError }) {
 }
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
+// Its controls act through the window's chat actions (chat-actions.js).
 export const ChatView = memo(function ChatView({ chat, summary, bot = null, providers, overview, setupRequired, activityOpen, browserOpen, artifactOpen, savedDraft, savedScroll,
-  composeRequest, attachRequest, revealRequest = null, actions }) {
+  composeRequest, attachRequest, revealRequest = null }) {
+  const actions = useChatActions();
   const conversation = useRef(null);
   const input = useRef(null);
   const following = useRef(savedScroll?.following ?? true);
