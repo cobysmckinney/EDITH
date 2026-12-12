@@ -1,14 +1,15 @@
 // Side-by-side releases in the install folder (the one the shortcut runs):
 //
 //   <install>/src/main.js            the launcher; runs the active release
-//   <install>/versions/active.json   { channel, stable, beta } commits
+//   <install>/versions/active.json   { channel, stable, beta } commits, and
+//                                    previous: { stable, beta }
 //   <install>/versions/<commit>/     one complete release (.complete marker)
 //   <install>/versions/modules/<fp>/ node_modules for one lockfile; each
 //                                    release links to its set
 //   <install>/versions/running/<pid>.json  releases a live process runs
 //
 // One stable and one beta release are kept, so switching channels needs no
-// download. A release that a running process still uses (for example one
+// download, and the release each ran before, to fall back to. A release that a running process still uses (for example one
 // finishing chats in the background after an update) is kept until that
 // process exits, so no running code ever has its files replaced.
 //
@@ -46,25 +47,43 @@ export function releaseCommitOf(packageRoot) {
   return basename(dirname(directory)) === "versions" ? validCommit(basename(directory)) : null;
 }
 
-// { channel, stable, beta }: the chosen channel and each channel's release
-// (null: the install folder's own copy).
+const readSaved = (root) => {
+  try {
+    const saved = JSON.parse(readFileSync(activePath(root), "utf8"));
+    return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : null;
+  } catch { return null; }
+};
+
+// Each channel's release before its current one, for the boot guard
+// (src/update/boot-guard.js) to fall back to. Releases up to 6.4 drop it when
+// they write active.json, so it may be missing: never rely on it alone.
+const readPrevious = (value) => ({ stable: validCommit(value?.stable), beta: validCommit(value?.beta) });
+
+// { channel, stable, beta, previous: { stable, beta } }: the chosen channel,
+// each channel's release (null: the install folder's own copy) and the one
+// each channel ran before it.
 export function readActive(root) {
-  let saved = null;
-  try { saved = JSON.parse(readFileSync(activePath(root), "utf8")); } catch { /* none yet */ }
+  const saved = readSaved(root);
   return {
     channel: CHANNELS.includes(saved?.channel) ? saved.channel : "stable",
     stable: validCommit(saved?.stable), beta: validCommit(saved?.beta),
+    previous: readPrevious(saved?.previous),
   };
 }
 
+// Fields active.json holds that this release does not know are kept as they
+// are, so a newer release's record survives this one's writes. previous
+// comes from `active` when it has one, else from the file.
 export function writeActive(root, active) {
-  const value = { channel: CHANNELS.includes(active.channel) ? active.channel : "stable",
-    stable: validCommit(active.stable), beta: validCommit(active.beta) };
+  const saved = readSaved(root) ?? {};
+  const value = { ...saved, channel: CHANNELS.includes(active.channel) ? active.channel : "stable",
+    stable: validCommit(active.stable), beta: validCommit(active.beta),
+    previous: readPrevious(active.previous ?? saved.previous) };
   mkdirSync(versionsDir(root), { recursive: true });
   const temporary = `${activePath(root)}.${process.pid}.tmp`;
   writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`);
   renameSync(temporary, activePath(root));
-  return value;
+  return { channel: value.channel, stable: value.stable, beta: value.beta, previous: value.previous };
 }
 
 export function isCompleteVersion(directory) {

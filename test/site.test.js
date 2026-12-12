@@ -77,7 +77,7 @@ test("the installer installs a release from its source archive, checked against 
   assert.ok(existsSync(join(target, "node_modules")), "dependencies installed");
   assert.deepEqual(JSON.parse(readFileSync(join(target, "release.json"), "utf8")),
     { version: "9.9.9", commit: "abcdef1234567", releasedAt: "2026-11-20T10:00:00.000Z", channel: "stable" });
-  assert.deepEqual(JSON.parse(readFileSync(join(target, "versions", "active.json"), "utf8")), { channel: "stable", stable: null, beta: null });
+  assert.deepEqual(JSON.parse(readFileSync(join(target, "versions", "active.json"), "utf8")), { channel: "stable", stable: null, beta: null, previous: { stable: null, beta: null } });
   assert.deepEqual(site.requests.filter((path) => !path.startsWith("channels/")).map((path) => path.split("/")[0]), ["source"], "one download");
   assert.deepEqual(site.requests.filter((path) => path.startsWith("channels/")), ["channels/stable.json", "channels/stable.json.sig"],
     "the release's installer checks the manifest the bootstrap downloaded");

@@ -668,3 +668,51 @@ test("Install update runs elevated only on the runtime under Program Files", asy
   assert.match(controller.view().error, /not under Program Files/);
   controller.dispose();
 });
+
+// What Wingman 6.4 does with active.json (src/update/versions.js at 6.4.0):
+// it reads three fields and writes only those back.
+const readActive64 = (root) => {
+  let saved = null;
+  try { saved = JSON.parse(readFileSync(join(root, "versions", "active.json"), "utf8")); } catch { /* none yet */ }
+  const commit = (value) => (typeof value === "string" && /^[0-9a-f]{7,40}$/.test(value) ? value : null);
+  return { channel: ["stable", "beta"].includes(saved?.channel) ? saved.channel : "stable", stable: commit(saved?.stable), beta: commit(saved?.beta) };
+};
+const writeActive64 = (root, active) => writeFileSync(join(root, "versions", "active.json"),
+  `${JSON.stringify({ channel: active.channel, stable: active.stable, beta: active.beta }, null, 2)}\n`);
+
+test("each channel remembers the release it ran before, which pruning keeps and 6.4 can read past", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "edith-update-previous-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const staged = (commit) => {
+    mkdirSync(join(versionPath(root, commit), "src"), { recursive: true });
+    writeFileSync(join(versionPath(root, commit), "src", "main.js"), "");
+    writeFileSync(join(versionPath(root, commit), ".complete"), "");
+  };
+  const resultPath = join(root, "last.json");
+  for (const commit of ["aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"]) {
+    staged(commit);
+    activateVersion(root, "stable", { commit, channel: "stable", version: "1.0.0" }, { resultPath });
+  }
+  // After two updates, the second names the first as stable's previous release.
+  assert.deepEqual(readActive(root), { channel: "stable", stable: "cccccccccccc", beta: null,
+    previous: { stable: "bbbbbbbbbbbb", beta: "bbbbbbbbbbbb" } }, "beta follows stable, so it ran that release too");
+  pruneVersions(root, { isAlive: () => false });
+  assert.equal(existsSync(versionPath(root, "aaaaaaaaaaaa")), false, "the release before that is removed");
+  assert.ok(existsSync(versionPath(root, "bbbbbbbbbbbb")), "the previous release stays on disk");
+
+  // 6.4 reads the new format, and what it writes (without previous) reads here.
+  assert.deepEqual(readActive64(root), { channel: "stable", stable: "cccccccccccc", beta: null });
+  writeActive64(root, { ...readActive64(root), channel: "beta" });
+  assert.deepEqual(readActive(root), { channel: "beta", stable: "cccccccccccc", beta: null, previous: { stable: null, beta: null } });
+  // Fields a newer release added survive this release's writes.
+  const path = join(root, "versions", "active.json");
+  writeFileSync(path, JSON.stringify({ channel: "stable", stable: "cccccccccccc", beta: null, previous: { stable: "bbbbbbbbbbbb", beta: null }, later: { x: 1 } }));
+  selectChannel(root, "beta");
+  const saved = JSON.parse(readFileSync(path, "utf8"));
+  assert.deepEqual(saved.later, { x: 1 });
+  assert.deepEqual(saved.previous, { stable: "bbbbbbbbbbbb", beta: null });
+  assert.equal(saved.channel, "beta");
+  writeFileSync(path, "[1, 2]");
+  assert.deepEqual(readActive(root), { channel: "stable", stable: null, beta: null, previous: { stable: null, beta: null } }, "a damaged file reads as none");
+});
+
