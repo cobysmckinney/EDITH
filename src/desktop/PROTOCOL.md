@@ -588,7 +588,8 @@ The window's own settings save at any time, also while chats work:
 `maxWorkingChats` (1-16, `MAX_WORKING_CHATS`; raising it lets a refused chat
 start at once), `keepAwake` (`KEEP_AWAKE`, read at every 5 s check, so turning
 it off releases the wake lock; `keepAwakeFromEnvironment` is `true` when
-`EDITH_KEEP_AWAKE` overrides it), `notifyChats` (`NOTIFY_CHATS`, see Telling
+`WINGMAN_KEEP_AWAKE` or `EDITH_KEEP_AWAKE` overrides it, and
+`keepAwakeVariable` names the one that does, else `''`), `notifyChats` (`NOTIFY_CHATS`, see Telling
 the user) and `onClose` (`'ask' | 'background' | 'stop'`, `ON_CLOSE`, see
 Closing the window). A request that also changes any other setting follows
 the rule above.

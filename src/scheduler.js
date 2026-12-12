@@ -3,6 +3,7 @@
 // `npm start scheduler` daemon, whichever holds the lock. Each job runs in its
 // own child process (`node src/main.js run-job <id>`) in the job's workspace,
 // so a failing or hung job cannot take the app down with it.
+import { deleteEnv, envPair, readEnv } from "./env-names.js";
 import { spawn } from "node:child_process";
 import { killProcessTree, stopChildTree } from "./process-tree.js";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, unlinkSync, statSync } from "node:fs";
@@ -22,7 +23,6 @@ import { reportIncident } from "./incidents.js";
 import { taskReceiptReport } from "./task-evidence.js";
 import { CLIPBOARD_TOOL_NAMES } from "./clipboard.js";
 import { processAlive, PROCESS_STARTED_AT, heartbeatStopped, beatStoppedTwice, touchLock } from "./process-owner.js";
-import { BROWSER_CHANNEL_ENV } from "./browser/run-channel.js";
 import { HOST_RESULT_PREFIX, startsWithMarker } from "./context.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
 
@@ -50,6 +50,8 @@ const RESULT_MARGIN_MS = 60 * 1000;
 // How long a run stopped at its time limit may take to wind down, and to
 // quit, before it reports anyway.
 const STOP_WAIT_MS = 15 * 1000;
+// The run may be another release than its scheduler (the launcher starts the
+// active one), so this line keeps the name every release reads.
 const RESULT_MARKER = "EDITH_JOB_RESULT ";
 const SESSIONS_KEPT_PER_JOB = 5;
 const DEFAULT_OWNER = randomUUID();
@@ -270,10 +272,10 @@ export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = scheduled
     let settled = false;
     const resolve = (result) => { if (!settled) { settled = true; settle(result); } };
     const cwd = job.workspace && existsSync(job.workspace) ? job.workspace : homedir();
-    const { [BROWSER_CHANNEL_ENV]: _inherited, ...runEnv } = { ...process.env, ...env };
-    const offers = serve ? { [BROWSER_CHANNEL_ENV]: "1" } : {};
+    const runEnv = deleteEnv({ ...process.env, ...env }, "BROWSER_CHANNEL");
+    const offers = serve ? envPair("BROWSER_CHANNEL", "1") : {};
     const child = spawn(process.execPath, [MAIN_PATH, "run-job", job.id], {
-      cwd, env: { ...runEnv, ...offers, ELECTRON_RUN_AS_NODE: "1", EDITH_SCHEDULED_CHILD: "1", [JOB_TIMEOUT_ENV]: String(timeoutMs) }, stdio: ["ignore", "pipe", "pipe", "ipc"],
+      cwd, env: { ...runEnv, ...offers, ELECTRON_RUN_AS_NODE: "1", ...envPair("SCHEDULED_CHILD", "1"), [JOB_TIMEOUT_ENV]: String(timeoutMs) }, stdio: ["ignore", "pipe", "pipe", "ipc"],
       windowsHide: true, detached: process.platform !== "win32",
     });
     if (child.pid) {
@@ -514,8 +516,9 @@ export function runNoticeMessage(outcome, reply, coverage = null) {
 
 // Set by a scheduler whose owner raises run notifications itself (the
 // desktop app, so a click opens the run): the run then returns its
-// notification in its result instead of showing it.
-export const OWNER_NOTIFIES_ENV = "EDITH_OWNER_NOTIFIES";
+// notification in its result instead of showing it. Set as
+// EDITH_OWNER_NOTIFIES too, for a run of another release (src/env-names.js).
+export const OWNER_NOTIFIES_ENV = "WINGMAN_OWNER_NOTIFIES";
 
 // The desktop notification of a run, for startScheduler's `notify`.
 export async function sendRunNotification(args) {
@@ -567,7 +570,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     recordDiagnostic("scheduled_job_started", { job: job.id });
     onEvent({ type: "started", job });
     let result;
-    try { result = await runJob(job, { onSpawn: (pid) => recordChildProcess(job, pid), ...(ownerNotifies && notify ? { env: { [OWNER_NOTIFIES_ENV]: "1" } } : {}) }); }
+    try { result = await runJob(job, { onSpawn: (pid) => recordChildProcess(job, pid), ...(ownerNotifies && notify ? { env: envPair("OWNER_NOTIFIES", "1") } : {}) }); }
     catch (error) { result = { outcome: "Failed to start", error: error.message }; }
     // The job was removed while it ran, and its process stopped with it
     // (removeScheduledJob): nothing is left to finish, record or announce.
@@ -946,10 +949,10 @@ function runTimeLeft() {
 // channel so nothing keeps the process alive (a listening channel would hold
 // it open until the owner's timeout).
 export async function runJobCli(jobId) {
-  const disarm = process.env.EDITH_SCHEDULED_CHILD === '1' ? installScheduledJobFence() : null;
+  const disarm = readEnv(process.env, "SCHEDULED_CHILD") === '1' ? installScheduledJobFence() : null;
   try {
     // The scheduler's owner may raise this run's notification itself.
-    const notify = process.env[OWNER_NOTIFIES_ENV] === "1" ? null : sendRunNotification;
+    const notify = readEnv(process.env, "OWNER_NOTIFIES") === "1" ? null : sendRunNotification;
     // Direct jobs (health checks) never load the agent (and so never reach a model).
     const job = findJob(jobId);
     // The run's browser tool asks the desktop app that started it, or says

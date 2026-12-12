@@ -1,6 +1,7 @@
 // The full-screen terminal interface (Ink). It speaks the same UI contract
 // as the readline REPL (src/repl.js), which stays the interface for piped
 // input, dumb terminals and WINGMAN_CLASSIC_CLI=1. src/cli.js picks one.
+import { readEnv } from "../env-names.js";
 import React from "react";
 import { render } from "ink";
 import { createTuiController } from "./controller.js";
@@ -10,7 +11,7 @@ import { restoreOnExit } from "../terminal-screen.js";
 // Whether the Ink interface can run here: a person at a real terminal.
 export function tuiSupported({ stdin = process.stdin, stdout = process.stdout, env = process.env } = {}) {
   if (!stdin.isTTY || !stdout.isTTY || env.TERM === "dumb") return false;
-  if (/^(?:1|true|yes)$/i.test(env.WINGMAN_CLASSIC_CLI ?? env.EDITH_CLASSIC_CLI ?? "")) return false;
+  if (/^(?:1|true|yes)$/i.test(readEnv(env, "CLASSIC_CLI") ?? "")) return false;
   return (stdout.columns ?? 0) >= 40 && (stdout.rows ?? 0) >= 12;
 }
 

@@ -120,7 +120,7 @@ function WindowSettings({ values, commit }) {
     <Toggle label="Tell me when a chat finishes or needs me" description="While Wingman is not in front: flashes the taskbar and shows a notification with the chat's name."
       checked={values.notifyChats} onChange={value => commit({ notifyChats: value })} />
     <Toggle label="Keep the PC awake while chats work" disabled={values.keepAwakeFromEnvironment}
-      description={values.keepAwakeFromEnvironment ? 'Set by EDITH_KEEP_AWAKE in the environment Wingman was started with.' : 'Stops idle sleep while a chat or scheduled task works. The screen may still turn off and lock.'}
+      description={values.keepAwakeFromEnvironment ? `Set by ${values.keepAwakeVariable || 'WINGMAN_KEEP_AWAKE'} in the environment Wingman was started with.` : 'Stops idle sleep while a chat or scheduled task works. The screen may still turn off and lock.'}
       checked={values.keepAwake} onChange={value => commit({ keepAwake: value })} />
   </SettingsGroup>;
 }

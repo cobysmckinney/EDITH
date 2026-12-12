@@ -12,6 +12,7 @@ import { isEntryPoint } from '../entry-point.js';
 import { downloadRelease } from '../update/updater.js';
 import { POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, powerShellHost, windowsSystemTool } from '../windows-system.js';
 import { asNodeEnvironment } from '../launcher-executable.js';
+import { envSource, readEnv, setEnv } from '../env-names.js';
 import { updateDownloads } from './updates.js';
 
 const require = createRequire(import.meta.url);
@@ -159,12 +160,12 @@ export function unpackElectronArchive(archive, destination, { run = spawnSync, e
     rmSync(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     mkdirSync(destination, { recursive: true });
   }
-  const command = "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:EDITH_ZIP -DestinationPath $env:EDITH_DEST -Force";
+  const command = "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:WINGMAN_ZIP -DestinationPath $env:WINGMAN_DEST -Force";
   // PowerShell 7 when installed (src/windows-system.js): Windows PowerShell
   // 5.1 may be blocked by policy.
   const host = powerShellHost(env, exists);
   const result = run(host.path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
-    { ...options, env: powerShellChildEnv(host, { ...env, EDITH_ZIP: archive, EDITH_DEST: destination }) });
+    { ...options, env: powerShellChildEnv(host, { ...env, WINGMAN_ZIP: archive, WINGMAN_DEST: destination }) });
   if (result.error || result.status !== 0) {
     throw new Error(`Could not unpack the desktop runtime (${tarFailure}; Expand-Archive: ${failureText(result)}).`);
   }
@@ -378,13 +379,13 @@ export function pruneElectronRuntimes(manifestPaths, { env = process.env, platfo
 }
 
 // The executable this copy's desktop runs on, when it is ready to start
-// now: EDITH_ELECTRON_PATH, or on Windows x64 the pinned runtime already
+// now: WINGMAN_ELECTRON_PATH (or EDITH_ELECTRON_PATH), or on Windows x64 the pinned runtime already
 // unpacked and verified (nothing is downloaded or unpacked). null: it must
 // be prepared first (resolveElectronExecutable); undefined: no pinned
 // runtime on this platform.
 export function preparedDesktopRuntime({ env = process.env, platform = process.platform, arch = process.arch,
   manifestPath = defaultManifestPath, cacheDirectory } = {}) {
-  const explicit = env.EDITH_ELECTRON_PATH?.trim();
+  const explicit = readEnv(env, 'ELECTRON_PATH')?.trim();
   if (explicit) return isFile(resolve(explicit)) ? resolve(explicit) : null;
   if (platform !== 'win32' || arch !== 'x64') return undefined;
   let manifest;
@@ -414,10 +415,10 @@ export async function resolveElectronExecutable({
   unpack = (archive, destination) => unpackElectronArchive(archive, destination, { env }),
   report = silentReporter,
 } = {}) {
-  const explicit = env.EDITH_ELECTRON_PATH?.trim();
+  const explicit = readEnv(env, 'ELECTRON_PATH')?.trim();
   if (explicit) {
     const path = resolve(explicit);
-    if (!isFile(path)) throw new Error(`EDITH_ELECTRON_PATH does not point to an Electron executable: ${path}`);
+    if (!isFile(path)) throw new Error(`${envSource(env, 'ELECTRON_PATH')} does not point to an Electron executable: ${path}`);
     return path;
   }
 
@@ -434,14 +435,14 @@ export async function resolveElectronExecutable({
   let directory = packageDirectory;
   if (!directory) {
     try { directory = dirname(require.resolve('electron/package.json')); }
-    catch { throw new Error(`No bundled Electron runtime is available for ${platform}/${arch}. Set EDITH_ELECTRON_PATH to an approved Electron executable.`); }
+    catch { throw new Error(`No bundled Electron runtime is available for ${platform}/${arch}. Set WINGMAN_ELECTRON_PATH to an approved Electron executable.`); }
   }
   const path = join(directory, 'dist', executableRelativePath(platform));
   if (isFile(path)) return path;
 
   throw new Error(
     `Electron's ${platform} executable is missing at ${path}. The npm package alone does not include the binary. ` +
-    'Install the approved Electron binary for this platform, or set EDITH_ELECTRON_PATH to an extracted Electron executable. ' +
+    'Install the approved Electron binary for this platform, or set WINGMAN_ELECTRON_PATH to an extracted Electron executable. ' +
     'Wingman did not attempt a download.'
   );
 }
@@ -480,12 +481,12 @@ export function probeWindowsLaunch(executable, run = spawnSync, host = powerShel
     // Windows' message may be in the user's language: read as UTF-8 below.
     POWERSHELL_UTF8_OUTPUT,
     "$ErrorActionPreference = 'Stop'",
-    "$signature = try { [string](Get-AuthenticodeSignature -LiteralPath $env:EDITH_PROBE_EXE).Status } catch { '' }",
+    "$signature = try { [string](Get-AuthenticodeSignature -LiteralPath $env:WINGMAN_PROBE_EXE).Status } catch { '' }",
     '$result = $null',
     // .NET keeps the numeric Win32 code; Constrained Language Mode refuses
     // the type, and then Start-Process (message only) answers instead.
     'try {',
-    '  $info = New-Object System.Diagnostics.ProcessStartInfo $env:EDITH_PROBE_EXE',
+    '  $info = New-Object System.Diagnostics.ProcessStartInfo $env:WINGMAN_PROBE_EXE',
     "  $info.Arguments = '--version'; $info.UseShellExecute = $false; $info.CreateNoWindow = $true",
     '  $process = [System.Diagnostics.Process]::Start($info); if (-not $process.WaitForExit(15000)) { $process.Kill() }',
     '  $result = @{ started = $true; signature = $signature }',
@@ -495,7 +496,7 @@ export function probeWindowsLaunch(executable, run = spawnSync, host = powerShel
     '}',
     'if (-not $result) {',
     '  try {',
-    "    Start-Process -FilePath $env:EDITH_PROBE_EXE -ArgumentList '--version' -WindowStyle Hidden -Wait | Out-Null",
+    "    Start-Process -FilePath $env:WINGMAN_PROBE_EXE -ArgumentList '--version' -WindowStyle Hidden -Wait | Out-Null",
     '    $result = @{ started = $true; signature = $signature }',
     '  } catch {',
     '    $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }',
@@ -505,7 +506,7 @@ export function probeWindowsLaunch(executable, run = spawnSync, host = powerShel
     'Write-Output ($result | ConvertTo-Json -Compress)',
   ].join('\n');
   const result = run(host.path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-    { encoding: 'utf8', windowsHide: true, timeout: 30_000, env: powerShellChildEnv(host, { ...process.env, EDITH_PROBE_EXE: executable }) });
+    { encoding: 'utf8', windowsHide: true, timeout: 30_000, env: powerShellChildEnv(host, { ...process.env, WINGMAN_PROBE_EXE: executable }) });
   try { return JSON.parse(result.stdout); } catch { return null; }
 }
 
@@ -587,15 +588,15 @@ export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.j
   catch (error) { showFailure(error); throw error; }
 }
 
-// The environment the desktop runs with. EDITH_NODE names the program that
+// The environment the desktop runs with. WINGMAN_NODE names the program that
 // runs the launcher (src/launcher-executable.js): on Windows the desktop
 // runtime itself, so the desktop moves shortcuts that still start node.exe
-// over to it (src/desktop/app-identity.js); elsewhere this Node.js.
+// over to it (src/desktop/app-identity.js); elsewhere this Node.js. It is
+// set as EDITH_NODE too, for a release before 27.1 (src/env-names.js).
 export function desktopEnvironment(executable, { launchedAt = Date.now(), env: base = process.env, platform = process.platform, execPath = process.execPath } = {}) {
   const env = { ...base, [LAUNCHED_AT_ENV]: String(launchedAt) };
   delete env.ELECTRON_RUN_AS_NODE;
-  env.EDITH_NODE = platform === 'win32' ? executable : execPath;
-  return env;
+  return setEnv(env, 'NODE', platform === 'win32' ? executable : execPath);
 }
 
 function launchFailure(executable) {

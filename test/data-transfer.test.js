@@ -209,7 +209,7 @@ test("the import command on Windows runs the desktop runtime, not node", async (
     assert.match(importPreviewForDesktop(folder, { home: fresh("i"), platform, program }).command, /^node '.*main\.js' import '/, platform);
   }
   assert.equal(importPreviewForDesktop(folder, { home: fresh("j"), platform: "linux" }).terminal, "a terminal");
-  assert.match(TRANSFER_USAGE, /^Usage: edith export <folder>/);
+  assert.match(TRANSFER_USAGE, /^Usage: wingman export <folder>/);
 });
 
 // #405: the command is pasted into the user's shell, so a folder name must stay text.

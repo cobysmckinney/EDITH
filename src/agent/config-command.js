@@ -9,7 +9,7 @@ import { CONFIG_PATH } from "../constants.js";
 import { readSavedConfig, saveConfig } from "../config.js";
 import {
   SETTINGS, settingDefinition, settingSource, parseSetting, formatSettingValue, describeSettingRange,
-  readSettings, nearestSettingKey, validateSettingText, settingDefault,
+  readSettings, nearestSettingKey, validateSettingText, settingDefault, settingEnvNames,
 } from "../settings-registry.js";
 import { withSearchKeyOwner } from "../search-key.js";
 
@@ -62,7 +62,8 @@ function explain(entry, config, env) {
     `Value: ${text} (${sourceText(entry, origin)}); default ${defaultText}.`,
     `Takes ${describeSettingRange(entry)}.`];
   if (entry.aliases?.length) lines.push(`Older name, still read: ${entry.aliases.join(", ")}.`);
-  if (entry.env) lines.push(`${entry.env} in the environment overrides the saved value${origin.source === "environment" ? " (it does now)" : ""}.`);
+  const [variable] = settingEnvNames(entry);
+  if (variable) lines.push(`${origin.source === "environment" ? origin.name : variable} in the environment overrides the saved value${origin.source === "environment" ? " (it does now)" : ""}.`);
   if (warnings.length) lines.push(`Problem: ${warnings.join(" ")}`);
   lines.push(`${SCOPE_NOTES[entry.scope] ?? ""}${entry.field ? " Also in Settings." : ""}`.trim());
   return lines.join("\n");
@@ -89,7 +90,7 @@ function change(entry, value, config, env, { busy, onSaved }) {
   const saved = { ...config, ...changes };
   onSaved?.(entry);
   const after = describeValue(entry, saved, env);
-  const override = after.origin.source === "environment" ? ` ${entry.env} in the environment still overrides it in this process.` : "";
+  const override = after.origin.source === "environment" ? ` ${after.origin.name} in the environment still overrides it in this process.` : "";
   return `${entry.key} ${cleared ? "is back to its default" : "saved"}: ${after.text}.${override} ${SCOPE_NOTES[entry.scope] ?? ""}`.trim();
 }
 

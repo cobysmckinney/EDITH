@@ -1,6 +1,6 @@
 # Terminal
 
-The terminal interface is a maintenance tool, for fixing the desktop app or working on a computer without a desktop. Start it with `npm start` in a checkout, or `edith` where an installer added that command. It shares the agent, tools, configuration and saved conversations with the [desktop app](desktop.md).
+The terminal interface is a maintenance tool, for fixing the desktop app or working on a computer without a desktop. Start it with `npm start` in a checkout, or `wingman` where an installer added that command. It shares the agent, tools, configuration and saved conversations with the [desktop app](desktop.md).
 
 ## The screen
 

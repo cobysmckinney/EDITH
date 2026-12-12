@@ -50,7 +50,7 @@ const runTimeout = (ms) => ms ?? DEFAULT_PROGRAM_TIMEOUT_MS;
 // private temp file, and the command line only loads and runs it.
 export async function runLocalProgram(script, timeoutMs, signal, run = runPowerShellScript, options = {}) {
   if (fitsWindowsCommandLine(POWERSHELL_EXECUTABLE, powerShellArguments(script))) return run(script, timeoutMs, signal, options);
-  const directory = mkdtempSync(join(tmpdir(), "edith-change-"));
+  const directory = mkdtempSync(join(tmpdir(), "wingman-change-"));
   try {
     const path = join(directory, "program.ps1");
     writeFileSync(path, `﻿${script}`, { mode: 0o600 });

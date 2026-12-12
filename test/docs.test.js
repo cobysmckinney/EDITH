@@ -31,7 +31,7 @@ test("a new command or config key makes the generated reference stale", () => {
   // The registry's facts: an older name, an environment override, the Settings tab.
   const reference = configurationReference();
   assert.match(reference, /### AGENTS_ENABLED\n[\s\S]*?Old name, still read: NOTES_ENABLED[\s\S]*?Changed in: Settings, General/);
-  assert.match(reference, /### KEEP_AWAKE\n[\s\S]*?Overridden by the environment variable EDITH_KEEP_AWAKE/);
+  assert.match(reference, /### KEEP_AWAKE\n[\s\S]*?Overridden by the environment variable WINGMAN_KEEP_AWAKE/);
   assert.throws(() => settingDocs([{ key: "ZEBRA_MODE", type: "boolean", default: () => true, group: "Learning", docs: "Zebras." }]), /needs docsDefault/);
   // The text around the markers is kept; losing a marker is an error.
   const page = `# Configuration\n\nIntro.\n\n${BEGIN_MARK}\nold\n${END_MARK}\n\nAfter.\n`;

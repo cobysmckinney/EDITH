@@ -97,7 +97,7 @@ test("recordings must be 16 kHz samples within the length limits", () => {
 });
 
 const recording = (first = 0, seconds = 1) => { const samples = new Float32Array(SAMPLE_RATE * seconds); samples[0] = first; return samples; };
-const fakeWorker = () => forkNodeWorker({ env: { ...process.env, EDITH_DICTATION_ENGINE: FAKE_ENGINE } });
+const fakeWorker = () => forkNodeWorker({ env: { ...process.env, WINGMAN_TEST_DICTATION_ENGINE: FAKE_ENGINE } });
 
 test("the dictation process transcribes, keeps the model loaded, and reports a failed decode", async () => {
   const transcriber = createTranscriber({ paths: { encoder: "e", decoder: "d", joiner: "j", tokens: "t" }, fork: fakeWorker, threads: 1 });

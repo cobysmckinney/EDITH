@@ -41,7 +41,7 @@ function waitForExit(child, signal, timeoutMs) {
 export async function printPdfWithRuntime(html, options, { signal, timeoutMs = PDF_PRINT_TIMEOUT_MS, resolveExecutable = runtimeExecutable, start = spawn } = {}) {
   signal?.throwIfAborted();
   const executable = await resolveExecutable();
-  const folder = mkdtempSync(join(tmpdir(), "edith-pdf-"));
+  const folder = mkdtempSync(join(tmpdir(), "wingman-pdf-"));
   try {
     const input = join(folder, "page.html"), output = join(folder, "page.pdf");
     writeFileSync(input, html, { encoding: "utf8", mode: 0o600 });

@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { COMMANDS } from "../src/agent/command-catalog.js";
-import { SETTINGS, SETTING_GROUPS, describeSettingRange, formatSettingValue } from "../src/settings-registry.js";
+import { SETTINGS, SETTING_GROUPS, describeSettingRange, formatSettingValue, settingEnvNames } from "../src/settings-registry.js";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const BEGIN_MARK = "<!-- BEGIN GENERATED from src/settings-registry.js by npm run docs:build; edit that file, not this part -->";
@@ -76,7 +76,9 @@ export function settingDocs(settings = SETTINGS) {
     values: setting.docsValues ?? describeSettingRange(setting),
     settings: setting.changedIn ?? "",
     aliases: setting.aliases ?? [],
-    env: setting.env ?? "",
+    // The name people are shown; the older EDITH_ one is one note in the
+    // reference's introduction (docs/configuration.md).
+    env: settingEnvNames(setting)[0] ?? "",
     text: [].concat(setting.docs ?? []),
   }));
 }

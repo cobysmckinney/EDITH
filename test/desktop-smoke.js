@@ -1,7 +1,7 @@
 // Run with npm run test:desktop. Uses the actual desktop entrypoint, isolated
 // configuration and a local fake provider; never touches the user's credentials.
 // --setup starts without configuration and goes through first-run setup.
-// Screenshots: set EDITH_DESKTOP_SCREENSHOT_DIR, or pass --screenshots.
+// Screenshots: set WINGMAN_TEST_SCREENSHOT_DIR, or pass --screenshots.
 // Focus: checks use the page's own focus (document.activeElement), so the
 // run passes with another window in front, such as another session's smoke
 // test. --os-focus (CI) also checks what needs the operating system's focus:
@@ -457,7 +457,7 @@ try {
     await js(`document.getElementById('nav-${id}').click()`);
     await until("!document.getElementById('nav-menu')");
   };
-  const screenshotDirectory = process.env.EDITH_DESKTOP_SCREENSHOT_DIR ||
+  const screenshotDirectory = process.env.WINGMAN_TEST_SCREENSHOT_DIR ||
     (process.argv.includes('--screenshots') ? join(os.tmpdir(), 'edith-desktop-review') : null);
   const shot = async name => {
     if (!screenshotDirectory) return;
@@ -1036,7 +1036,7 @@ try {
     await edith('close_tab', { tab: checkout.tab });
     // The profile is recorded as this process's, and its screenshots are in a folder of its own.
     assert.equal(JSON.parse(readFileSync(join(fixture, '.edith', 'browser.owner'), 'utf8')).pid, process.pid);
-    assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`edith-browser-pages-${process.pid}-`)).length, 1);
+    assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`wingman-browser-pages-${process.pid}-`)).length, 1);
     for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
     await until("!!document.querySelector('#browser-panel .browser-empty')");
     await js("document.getElementById('browser-close').click()");

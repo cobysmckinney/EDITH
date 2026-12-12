@@ -188,7 +188,7 @@ function windowsBatchFile(command, env) {
 // which editor opens, and suspend(callback) runs the editor with the
 // terminal released.
 export async function editGuidanceExternally(text, save, { out, info = out, suspend = async (callback) => callback() }) {
-  const tmp = join(tmpdir(), `edith-agents-${process.pid}-${randomUUID()}.md`);
+  const tmp = join(tmpdir(), `wingman-agents-${process.pid}-${randomUUID()}.md`);
   try { writeFileSync(tmp, text, "utf8"); } catch (err) {
     out(`Could not stage AGENTS.md for editing: ${err.message}\nEdit ${workspaceAgentsPath()} directly instead.`);
     return null;

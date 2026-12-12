@@ -149,7 +149,7 @@ async function uploadSignedRuntime(manifest, output, target) {
   const remote = `${base}electron/${signedFolder(manifest.sha256)}/${manifest.archive}`;
   console.log(`Uploading ${remote}...`);
   uploadFile(output, remote, uploadCredentials());
-  const work = mkdtempSync(join(tmpdir(), "edith-electron-check-"));
+  const work = mkdtempSync(join(tmpdir(), "wingman-electron-check-"));
   try {
     console.log(`Downloading ${manifest.url} to check it...`);
     await downloadElectronArchive(manifest, join(work, manifest.archive));
@@ -174,7 +174,7 @@ async function main() {
   checkSigningAllowed(current);
   const setup = signingSetup();
   if (setup.missing) throw new Error(`Cannot sign: ${setup.missing}.`);
-  const work = mkdtempSync(join(tmpdir(), "edith-electron-sign-"));
+  const work = mkdtempSync(join(tmpdir(), "wingman-electron-sign-"));
   try {
     const { manifest, output } = await buildSignedRuntime(current, setup, work);
     readRuntimeManifest(writeManifest(join(work, "electron-runtime.json"), manifest));

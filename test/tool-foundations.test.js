@@ -583,7 +583,7 @@ test("atomic writes reject destination conflicts and stale snapshots, cleaning t
   assert.equal(readFileSync(path, "utf8"), "before\n");
   const directory = join(workspace, "atomic-directory"); mkdirSync(directory);
   assert.throws(() => atomicWriteFile(directory, "replacement", previous), /changed during edit/);
-  assert.deepEqual(readdirSync(workspace).filter((name) => name.includes(".edith-") && name.endsWith(".tmp")), []);
+  assert.deepEqual(readdirSync(workspace).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name)), []);
 });
 
 
@@ -594,7 +594,7 @@ test("mocked ownership/rename failures leave originals and no temporary files", 
   const previous = { mode: stats.mode, uid: stats.uid, gid: stats.gid, ino: stats.ino, dev: stats.dev, revision: fileRevision(original) };
   const checkUnchanged = () => {
     assert.deepEqual(readFileSync(path), original);
-    assert.deepEqual(readdirSync(workspace).filter((name) => name.includes(".edith-") && name.endsWith(".tmp")), []);
+    assert.deepEqual(readdirSync(workspace).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name)), []);
   };
   try {
     t.mock.method(fs, "renameSync", () => { throw new Error("mocked rename failure (open target)"); });

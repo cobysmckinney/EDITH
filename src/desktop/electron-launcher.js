@@ -26,6 +26,7 @@
 import { spawn } from 'node:child_process';
 import { LAUNCHED_AT_ENV } from './launch-timings.js';
 import { asNodeEnvironment, samePath } from '../launcher-executable.js';
+import { setEnv } from '../env-names.js';
 
 // The launcher again, as Node, hidden and on its own.
 function startAsNode(args, { spawnChild = spawn, execPath = process.execPath, env = process.env } = {}) {
@@ -43,7 +44,7 @@ export async function startDesktop(argv, { runtime, execPath = process.execPath,
   // undefined: no pinned runtime on this platform; this one is the runtime.
   if (ready === undefined || (ready && samePath(ready, execPath))) {
     env[LAUNCHED_AT_ENV] = String(launchedAt);
-    env.EDITH_NODE = execPath;
+    setEnv(env, 'NODE', execPath);
     delete env.ELECTRON_RUN_AS_NODE;
     await importMain();
     return 'here';

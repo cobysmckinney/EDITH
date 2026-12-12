@@ -30,6 +30,7 @@ import { lastLine, runElevated } from "../update/elevate.js";
 import { latestProgress } from "../update/progress-lines.js";
 import { canChangeFolder } from "../update/uninstall.js";
 import { isElectronExecutable } from "../launcher-executable.js";
+import { envPair, envSource, readEnv } from "../env-names.js";
 
 const FIRST_CHECK_MS = 20_000;
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
@@ -105,19 +106,21 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     return platform === "win32" && !canChange(root) ? "install-folder" : null;
   }
 
-  // The release server an elevated update may be given: EDITH_UPDATE_URL
-  // only when it is https://, since an administrator runs what comes from
-  // it (signatures are checked either way). {} for the default server.
+  // The release server an elevated update may be given: WINGMAN_UPDATE_URL
+  // (or EDITH_UPDATE_URL) only when it is https://, since an administrator
+  // runs what comes from it (signatures are checked either way). Passed on
+  // under both names, for a release that reads only the old one (#826).
+  // {} for the default server.
   function elevatedUpdateUrl() {
-    const url = env.EDITH_UPDATE_URL?.trim();
+    const url = readEnv(env, "UPDATE_URL")?.trim();
     if (!url) return {};
     let protocol = "";
     try { protocol = new URL(url).protocol; } catch { /* refused below */ }
     if (protocol !== "https:") {
-      throw new Error("EDITH_UPDATE_URL is not an https:// address, so an update that runs as an administrator does not use it. " +
+      throw new Error(`${envSource(env, "UPDATE_URL")} is not an https:// address, so an update that runs as an administrator does not use it. ` +
         "Remove it, or set an https:// address, and try again.");
     }
-    return { EDITH_UPDATE_URL: url };
+    return envPair("UPDATE_URL", url);
   }
 
   // Why this release runs in place of the active one, or null.
@@ -223,7 +226,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     const started = Date.now();
     set({ phase: "installing", error: "", progress: { phase: "installing" } });
     try {
-      const program = env.EDITH_NODE;
+      const program = readEnv(env, "NODE");
       if (!inside(program, machineRuntime)) {
         throw new Error("Wingman's desktop runtime is not under Program Files, so the update cannot run as an administrator. Run the install command again to update.");
       }

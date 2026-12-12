@@ -61,7 +61,7 @@ function mockFs(t, name, implementation) {
 function failing(code) {
   return () => { throw Object.assign(new Error(`${code}: link refused`), { code }); };
 }
-const leftovers = (directory) => readdirSync(directory).filter((name) => name.includes(".edith-"));
+const leftovers = (directory) => readdirSync(directory).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name));
 
 // --- New files where hard links are unavailable (exFAT, FAT32) ---------------
 
@@ -711,7 +711,7 @@ test("atomicWriteFile creates new files without hard links when linking is unsup
   const restore = mockFs(t, "linkSync", () => { const error = new Error("operation not permitted"); error.code = "EPERM"; throw error; });
   try { atomicWriteFile(target, "on exfat"); } finally { restore(); }
   assert.equal(readFileSync(target, "utf8"), "on exfat");
-  assert.deepEqual(readdirSync(workspace).filter((name) => name.includes(".edith-")), []);
+  assert.deepEqual(readdirSync(workspace).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name)), []);
   assert.throws(() => atomicWriteFile(target, "again"), /EEXIST|exist/);
 });
 
@@ -722,7 +722,7 @@ test("atomicWriteFile reports the original failure, not a cleanup error", (t) =>
   try {
     assert.throws(() => atomicWriteFile(target, "x"), /disk full/);
   } finally { restoreUnlink(); restoreWrite(); }
-  for (const name of readdirSync(workspace).filter((entry) => entry.includes(".edith-"))) rmSync(join(workspace, name));
+  for (const name of readdirSync(workspace).filter((name) => /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name))) rmSync(join(workspace, name));
 });
 
 // 16. Attachment notes point to extract_document.
