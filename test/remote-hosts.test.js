@@ -1043,7 +1043,10 @@ test("remote collection wrapper runs the same scripts through Invoke-Command (in
   // the local process: the remote wrapper (temp folder, result and file
   // return) runs for real without WinRM.
   const loopback = { name: "loopback", connect: "$__connect = @{}" };
-  const query = events.normalizeQuery({ log: "System", since_hours: 72, max_events: 20 });
+  // Only the event log service's own start and uptime events: what the
+  // test checks is the wrapper, and rendering a whole System log's messages
+  // in Windows PowerShell 5.1 outran the time limit on CI runners.
+  const query = events.normalizeQuery({ log: "System", since_hours: 72, max_events: 20, event_ids: [6005, 6013] });
   const fetched = await events.fetchEvents(query, { remote: loopback });
   assert.equal(fetched.error, undefined, fetched.error);
   assert.ok(Array.isArray(fetched.events));
