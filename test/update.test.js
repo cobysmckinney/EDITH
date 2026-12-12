@@ -432,6 +432,7 @@ test("the launcher starts the active release, and the install folder's copy when
   cpSync(new URL("../src/entry-point.js", import.meta.url), join(root, "src", "entry-point.js"));
   cpSync(new URL("../src/update/versions.js", import.meta.url), join(root, "src", "update", "versions.js"));
   cpSync(new URL("../src/update/boot-guard.js", import.meta.url), join(root, "src", "update", "boot-guard.js"));
+  cpSync(new URL("../src/data-dir.js", import.meta.url), join(root, "src", "data-dir.js"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module" }));
   writeFileSync(join(root, "src", "cli.js"), "export function runCli(argv) { console.log(`install folder ${argv[2]}`); }\n");
   const run = () => spawnSync(process.execPath, [join(root, "src", "main.js"), "desktop"], { encoding: "utf8" });

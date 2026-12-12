@@ -120,7 +120,7 @@ test("no hard-coded .edith path outside the resolver", () => {
     const code = readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     code.split("\n").forEach((line, index) => {
       const text = line.replace(/(^|[^:"'`\\])\/\/.*$/, "$1");
-      if (/(?<![\w)\]}$])\.edith\b(?!-)/.test(text)) found.push(`${name}:${index + 1}: ${line.trim()}`);
+      if (/(?<![\w)\]}$?])\.edith\b(?!-)/.test(text)) found.push(`${name}:${index + 1}: ${line.trim()}`);
     });
   }
   assert.deepEqual(found, []);

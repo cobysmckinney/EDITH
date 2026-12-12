@@ -65,8 +65,8 @@ async function launchBad(root, dataDir, argv, start, options = {}) {
   return { ran, logs, started, result };
 }
 
-test("src/main.js loads only Node built-ins, versions.js, entry-point.js and boot-guard.js before run()", () => {
-  const allowed = new Set(["src/main.js", "src/entry-point.js", "src/update/versions.js", "src/update/boot-guard.js"]);
+test("src/main.js loads only Node built-ins, versions.js, entry-point.js, boot-guard.js and data-dir.js before run()", () => {
+  const allowed = new Set(["src/main.js", "src/entry-point.js", "src/update/versions.js", "src/update/boot-guard.js", "src/data-dir.js"]);
   const builtins = new Set(builtinModules);
   const seen = new Set();
   const visit = (relative) => {
@@ -290,7 +290,7 @@ if (isEntryPoint(import.meta.url)) {
 // The guard's own files from this checkout, in a release whose cli.js is broken.
 function guardedRelease(root, commit, cli) {
   const directory = release(root, commit, { version: "27.2.0", releasedAt: "2026-12-10T00:00:00Z", main: readFileSync(join(repo, "src", "main.js"), "utf8") });
-  for (const file of ["entry-point.js", "update/versions.js", "update/boot-guard.js"]) copyFileSync(join(repo, "src", file), mkdirFor(join(directory, "src", file)));
+  for (const file of ["entry-point.js", "data-dir.js", "update/versions.js", "update/boot-guard.js"]) copyFileSync(join(repo, "src", file), mkdirFor(join(directory, "src", file)));
   write(join(directory, "src", "cli.js"), cli);
   return directory;
 }

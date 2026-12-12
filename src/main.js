@@ -11,7 +11,7 @@
 // On Windows the shortcuts run this file with the desktop runtime
 // (electron.exe) instead of Node.js; run(argv) then hands the mode to
 // src/desktop/electron-launcher.js. Node built-ins, versions.js,
-// entry-point.js and boot-guard.js only before run() (a test checks).
+// entry-point.js, boot-guard.js and data-dir.js only before run() (a test checks).
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isEntryPoint } from "./entry-point.js";

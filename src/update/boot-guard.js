@@ -5,7 +5,7 @@
 // (src/main.js; see versions.js), and that launcher only catches a release
 // whose src/main.js cannot be imported. So the guard runs inside the
 // release's own run(argv), first, which works under every launcher already
-// installed. It uses Node built-ins and versions.js only (a test pins
+// installed. It uses Node built-ins, versions.js and data-dir.js only (a test pins
 // src/main.js's static imports), so it still runs when the rest of the
 // release is broken.
 //
@@ -47,9 +47,9 @@
 // 6.4 throws on `update` options it does not know, so an `update` handed
 // over gets only the options every release knows (EVERY_RELEASE_UPDATE_OPTIONS).
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { dataDir } from "../data-dir.js";
 import { channelCommit, installRoot, isCompleteVersion, readActive, registerRunningVersion, releaseCommitOf, validCommit, versionPath, versionsDir } from "./versions.js";
 
 export const UNHEALTHY_STARTS = 2;
@@ -67,9 +67,10 @@ const RECORD_ROLE = /^[a-z][a-z-]{0,30}$/;
 // that release's own guard (27.1 and later) does not fall back again.
 const HANDED_OVER = Symbol.for("wingman.bootGuard.handedOver");
 
-// Where the records live. #765 moves the data folder; this follows it.
-export function dataDirectory(home = homedir()) {
-  return join(home, ".edith");
+// Where the records live: the data folder (src/data-dir.js), so they follow
+// it when #765 moves it.
+export function dataDirectory() {
+  return dataDir();
 }
 
 const runDirectory = (dataDir) => join(dataDir, "run");
