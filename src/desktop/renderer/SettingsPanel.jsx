@@ -114,6 +114,24 @@ function GeneralSettings({ values, commit, onEditGuidance }) {
 }
 
 const MAX_WORKING_CHOICES = Array.from({ length: 16 }, (_, index) => index + 1);
+// When an idle chat becomes Done by itself (src/desktop/preferences.js AUTO_DONE_CHOICES).
+const AUTO_DONE_LABELS = [[0, 'Never'], [1, 'After 1 day'], [3, 'After 3 days'], [7, 'After 7 days'], [14, 'After 14 days'], [30, 'After 30 days']];
+
+// The window's own preferences (boards M2, M4), saved apart from the config:
+// idle chats becoming Done, and usage figures in chats.
+function ChatPreferences({ preferences, onPreferences, onError }) {
+  if (!preferences || !onPreferences) return null;
+  const save = changes => { onPreferences(changes).catch(onError); };
+  return <SettingsGroup title="Chats">
+    <SettingRow label="Mark idle chats Done" description="After this many days without a message the chat moves to History. Never while a chat is working, waiting for you, or pinned.">
+      <select id="auto-done-days" value={preferences.autoDoneDays} onChange={event => save({ autoDoneDays: Number(event.target.value) })} aria-label="Mark idle chats Done">
+        {AUTO_DONE_LABELS.map(([days, label]) => <option key={days} value={days}>{label}</option>)}
+      </select>
+    </SettingRow>
+    <Toggle label="Show usage and cost" description="Tokens and cost under each reply and in the chat's menu. Settings, Usage always has the full report."
+      checked={preferences.showUsage} onChange={value => save({ showUsage: value })} />
+  </SettingsGroup>;
+}
 const ON_CLOSE_LABELS = { ask: 'Ask each time', background: 'Keep them working in the background', stop: 'Stop them and quit' };
 
 // The window and its chats: these also change while chats are working.
@@ -315,7 +333,8 @@ function SaveStatus({ saving, error, saved }) {
   </p>;
 }
 
-export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, updateStatus, onUpdateStatus, saving, error, onError, refresh }) {
+export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, updateStatus, onUpdateStatus, saving, error, onError, refresh,
+  preferences = null, onPreferences = null }) {
   const [values, setValues] = useState(null);
   const [saved, setSaved] = useState(false);
   const initialRef = useRef(initial);
@@ -356,6 +375,7 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, 
           {id === 'models' && <ContextSettings values={values} saved={initial} commit={commit} />}
           {id === 'web' && <WebSettings values={values} saved={initial} commit={commit} />}
         </>)}
+        {id === 'general' && settingsReady && <ChatPreferences preferences={preferences} onPreferences={onPreferences} onError={onError} />}
         {id === 'general' && settingsReady && <DictationSettings onError={onError} />}
       </div>
     </div>

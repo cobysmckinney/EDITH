@@ -1,10 +1,11 @@
-// What the window does with chats: open, make, rename, settle and close
-// them, resume and manage saved conversations, run and teach bots, switch
+// What the window does with chats: open, make, rename, mark Done (settle),
+// pin, delete and close them, resume and manage saved conversations, run and teach bots, switch
 // models, and everything the shown chat's controls ask for. The chat view
 // reads the per-chat actions from ChatActionsContext (useChatActions); the
 // sidebar and pages get the window's handlers as props.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { idleChatId, reusableChat } from './workspace-view.js';
+import { chatTitle } from './chat-store.js';
 
 const api = window.edith;
 
@@ -13,6 +14,8 @@ export const ChatActionsContext = createContext(null);
 export const useChatActions = () => useContext(ChatActionsContext);
 
 const focusMessageBox = () => requestAnimationFrame(() => document.getElementById('input')?.focus());
+// How long "… is Done and in History" offers Undo.
+const DONE_NOTICE_MS = 10_000;
 
 // storeRef: the chat store, current. layout: useWorkspaceLayout's; pages:
 // usePageRequests'. Only their stable functions are used.
@@ -42,14 +45,39 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     catch (error) { report(error); }
   }, []);
   const rename = useCallback((chatId, title) => { api.chats.rename(chatId, title).catch(report); }, []);
-  // A settled chat's tab closes (closeChatTab). From the sidebar and from the chat's header.
+  // "<title>" is Done and in History, with Undo (board M2): { chatId, title } or null.
+  const [doneNotice, setDoneNotice] = useState(null);
+  useEffect(() => {
+    if (!doneNotice) return undefined;
+    const timer = setTimeout(() => setDoneNotice(null), DONE_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [doneNotice]);
+  // Done (settled true) moves the chat to History and Wingman shows a new
+  // chat; false brings it back. Its tab closes (closeChatTab). From the
+  // sidebar's menu and the chat's header.
   const settle = useCallback((chatId, settled) => {
+    const summary = storeRef.current.list.find(item => item.id === chatId);
     if (settled) closeChatTab(chatId);
-    api.chats.settle(chatId, settled).catch(error => report(error, chatId));
+    api.chats.settle(chatId, settled)
+      .then(() => setDoneNotice(settled ? { chatId, title: chatTitle(summary) } : null))
+      .catch(error => report(error, chatId));
   }, []);
-  const clearSettled = useCallback(() => {
-    api.chats.list().then(view => view.chats.filter(item => item.settled).forEach(item => forget(item.id)))
-      .then(() => api.chats.clearSettled()).catch(report);
+  // Undo on the notice: the chat comes back to Chats and is shown.
+  const undoDone = useCallback(() => {
+    const notice = doneNoticeRef.current;
+    setDoneNotice(null);
+    if (!notice) return;
+    api.chats.settle(notice.chatId, false).then(() => showChat(notice.chatId, false)).catch(report);
+  }, []);
+  const doneNoticeRef = useRef(null);
+  doneNoticeRef.current = doneNotice;
+  const dismissDone = useCallback(() => setDoneNotice(null), []);
+  // Pin from the sidebar's menu: first in Chats and never removed from History.
+  const pin = useCallback((chatId, kept) => { api.chats.keep(chatId, kept).then(refreshSessions).catch(error => report(error, chatId)); }, []);
+  // Delete in the chat's menu, once its dialog has been confirmed.
+  const deleteChat = useCallback(chatId => {
+    forget(chatId);
+    return api.chats.delete(chatId).then(refreshSessions).catch(error => report(error, chatId));
   }, []);
   // From the sidebar and from a bot's chat.
   const closeChat = useCallback(chatId => {
@@ -168,7 +196,7 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     // "Show in folder" for a file a reply wrote (an id from its 'turn-files' event).
     revealFile: (chatId, fileId) => { api.chats.revealFile(chatId, fileId).catch(error => report(error, chatId)); },
     clearDirectory: chatId => { api.chats.clearDirectory(chatId).catch(error => report(error, chatId)); },
-    settle,
+    settle, deleteChat, rename,
     answer: (chatId, requestId, value) => { api.chats.answer(chatId, requestId, value).catch(error => report(error, chatId)); },
     answerCredential: (chatId, requestId, value) => { api.chats.answerCredential(chatId, requestId, value).catch(error => report(error, chatId)); },
     keep: (chatId, kept) => api.chats.keep(chatId, kept).then(refreshSessions).catch(error => report(error, chatId)),
@@ -208,7 +236,7 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
   }), []);
 
   return {
-    chatActions, newChat, rename, settle, clearSettled, closeChat, restoreUnsent,
+    chatActions, newChat, rename, settle, pin, closeChat, restoreUnsent, doneNotice, undoDone, dismissDone,
     savedDraft: chatId => drafts.current.get(chatId), savedScroll: chatId => scrolls.current.get(chatId),
     refreshSessions, resume, openSession, resumeFromHistory, deleteSession, renameSession, keepSession, searchSessions,
     workspacePrompt, cancelWorkspacePrompt, switchModel, setReasoningVisible,

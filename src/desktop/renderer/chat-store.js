@@ -564,7 +564,8 @@ export function outcomeView(outcome) {
 }
 
 // The one line a finished turn folds into: "6 steps · 41s · 1 failed".
-export function foldSummary(entries, turn) {
+// showUsage: its tokens and cost too (Settings, General; off for new installs).
+export function foldSummary(entries, turn, { showUsage = true } = {}) {
   const { work } = splitTurn(replyFlow(entries));
   // A subagent's steps are counted in its own row, not the turn's.
   const steps = work.filter((entry) => entry.role === 'STEP' && !entry.parent);
@@ -578,7 +579,7 @@ export function foldSummary(entries, turn) {
   if (duration !== null) parts.push(formatElapsed(duration));
   if (failed) parts.push(`${failed} failed`);
   if (stopped) parts.push(`${stopped} stopped`);
-  if (turn.usage) parts.push(turn.usage);
+  if (turn.usage && showUsage) parts.push(turn.usage);
   // A failed step, or an outcome that failed or did not end properly.
   const attention = failed > 0 || (Boolean(turn.outcome) && isFailure(turn.outcome));
   return { text: parts.join(' · '), steps: steps.length, failed, stopped, attention };
@@ -697,17 +698,16 @@ const byUrgency = (a, b) => (ATTENTION_ORDER[a.status] - ATTENTION_ORDER[b.statu
 // chats that wait), for the "Show sidebar" buttons.
 export const waitingOnUser = (list) => list.filter((summary) => !summary.settled && needsAttention(summary)).length;
 
-// The sidebar's chat bands (board M1): Needs you (waiting on the user, most
-// urgent first), Chats (every other open chat, pinned first, then newest; a
-// working chat shows its spinner and an unread result its check there), then
-// Settled (most recently settled first) until Done replaces Settle (#748).
-const byPinnedThenNewest = (a, b) => (Number(b.pinned === true) - Number(a.pinned === true)) || byNewest(a, b);
+// The sidebar's chat bands (boards M1, M2): Needs you (waiting on the user,
+// most urgent first) and Chats (every other chat, pinned first, then newest;
+// a working chat shows its spinner and an unread result its check there).
+// A Done chat is in neither: it is in History (#748).
+const byPinnedThenNewest = (a, b) => (Number(b.kept === true) - Number(a.kept === true)) || byNewest(a, b);
 export function sidebarSections(list) {
-  const unsettled = list.filter(summary => !summary.settled);
-  const attention = unsettled.filter(needsAttention).sort(byUrgency);
-  const chats = unsettled.filter(summary => !needsAttention(summary)).sort(byPinnedThenNewest);
-  const settled = list.filter(summary => summary.settled).sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0));
-  return { attention, chats, settled };
+  const inChats = list.filter(summary => !summary.settled);
+  const attention = inChats.filter(needsAttention).sort(byUrgency);
+  const chats = inChats.filter(summary => !needsAttention(summary)).sort(byPinnedThenNewest);
+  return { attention, chats };
 }
 
 // A chat that waits for the user's approval or answer, said in one line for
@@ -724,7 +724,8 @@ export function awaitingUserNotice(list, selectedChatId, bots = null) {
   return { chatId: summary.id, text: `Another chat is waiting for ${wants}: ${bot?.name || chatTitle(summary)}` };
 }
 
-// A chat can be settled once it has a conversation and is not working.
+// A chat can be marked Done once it has a conversation and is not working
+// (Done is "settle" in code and stored data).
 export function canSettle(summary) {
   return Boolean(summary?.sessionId) && summary.settled !== true && !['working', 'awaiting_approval'].includes(summary.status);
 }

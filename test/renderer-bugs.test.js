@@ -647,7 +647,8 @@ test("focus comes back after a prompt is answered, a rename ends, Escape closes 
   }
 
   const app = await rendererSource("App.jsx");
-  assert.match(app, /dispatch\(\{ type: 'drawer', open: false \}\);\n\s+document\.getElementById\('activity-toggle'\)\?\.focus\(\);/);
+  // Activity opens from the chat's "⋯" menu (#749): focus goes back to that menu's button.
+  assert.match(app, /dispatch\(\{ type: 'drawer', open: false \}\);\n\s+document\.getElementById\('chat-menu-toggle'\)\?\.focus\(\);/);
   assert.match(app, /<ActivityDrawer open=\{store\.drawerOpen\} chatId=\{selectedId\} onClose=\{closeActivity\}/);
 });
 
@@ -676,9 +677,12 @@ test("a failed send keeps newer typing and goes back to its own chat, and its er
   assert.match(windowStore, /const report = useCallback\(\(error, chatId\) => \{\n.*\n.*\n\s+const target = chatId && chats\[chatId\] \? chatId : selectedChatId;\n\s+dispatch\(\{ type: 'error', chatId: target, text, now: Date\.now\(\) \}\);/);
   // Per-chat actions name their chat.
   const chatActions = await rendererSource("chat-actions.js");
-  for (const call of ["cancel(chatId)", "setMode(chatId, mode)", "answer(chatId, requestId, value)", "answerCredential(chatId, requestId, value)", "settle(chatId, settled)"]) {
+  for (const call of ["cancel(chatId)", "setMode(chatId, mode)", "answer(chatId, requestId, value)", "answerCredential(chatId, requestId, value)"]) {
     assert.ok(chatActions.includes(`api.chats.${call}.catch(error => report(error, chatId))`), call);
   }
+  assert.match(chatActions, /api\.chats\.settle\(chatId, settled\)\n\s+\.then\([^]*?\.catch\(error => report\(error, chatId\)\);/, "Done names its chat");
+  assert.match(chatActions, /api\.chats\.delete\(chatId\)\.then\(refreshSessions\)\.catch\(error => report\(error, chatId\)\);/, "Delete names its chat");
+  assert.ok(chatActions.includes("api.chats.keep(chatId, kept).then(refreshSessions).catch(error => report(error, chatId))"), "Pin names its chat");
   assert.match(chatActions, /restoreUnsent = useCallback\(\(chatId, text, attachments = \[\]\) => \{/);
   const chatView = await rendererSource("ChatView.jsx");
   assert.match(chatView, /const report = useCallback\(error => actions\.report\(error, chat\.id\), \[chat\.id\]\);/);

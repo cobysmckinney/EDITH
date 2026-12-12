@@ -188,9 +188,12 @@ const chats = Object.freeze({
   rename: (chatId, title) => callChat('chats:rename', chatId, title),
   // The providers this chat's requests use (balancing, usage limits).
   routing: chatId => callChat('chats:routing', chatId),
-  // Marks a chat's work complete (true) or picks it back up (false).
+  // Done: marks a chat's work complete and moves it to History (true), or
+  // brings it back to Chats (false).
   settle: (chatId, settled = true) => (typeof settled === 'boolean' ? callChat('chats:settle', chatId, settled) : Promise.reject(new Error('Invalid settle request.'))),
-  clearSettled: () => invoke('chats:clear-settled'),
+  // Delete in the chat's menu, once the user has confirmed: closes the chat
+  // and deletes its conversation.
+  delete: chatId => callChat('chats:delete', chatId),
   activate: chatId => callChat('chats:activate', chatId),
   snapshot: chatId => callChat('chats:snapshot', chatId),
   openSession: (sessionId, here = false) => invoke('chats:open-session', sessionId, here),
@@ -412,6 +415,10 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   keepSession: (id, kept) => (typeof id === 'string' && typeof kept === 'boolean'
     ? invoke('sessions:keep', id, kept) : Promise.reject(new Error('Invalid keep request.'))),
   historyStorage: () => invoke('sessions:storage'),
+  // The window's own preferences: { autoDoneDays, showUsage }.
+  preferences: () => invoke('preferences:get'),
+  setPreferences: changes => (changes && typeof changes === 'object' && !Array.isArray(changes)
+    ? invoke('preferences:set', { ...changes }) : Promise.reject(new Error('Invalid preferences.'))),
   getSettings: () => invoke('get-settings'),
   saveSettings: values => invoke('save-settings', values),
   providers: () => invoke('providers'),

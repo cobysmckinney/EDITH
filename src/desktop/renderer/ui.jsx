@@ -218,6 +218,11 @@ export function CopyButton({ text, label = 'Copy', title, className = 'text-butt
 // A link to a Settings tab, by its id: "Settings, Models". It opens there
 // through the app's navigate (NavigationContext, provided by App.jsx).
 export const NavigationContext = createContext(null);
+
+// The window's own preferences (src/desktop/preferences.js), provided by
+// App.jsx: { autoDoneDays, showUsage }. Until they arrive usage stays hidden.
+export const PreferencesContext = createContext({ autoDoneDays: 7, showUsage: false });
+export const usePreferences = () => useContext(PreferencesContext);
 export function SettingsLink({ tab }) {
   const navigate = useContext(NavigationContext);
   return <button type="button" className="settings-link" onClick={() => navigate?.('settings', tab)}>{settingsPointer(tab)}</button>;
