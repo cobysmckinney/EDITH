@@ -91,6 +91,8 @@ export function buildRuntimeContext(
     "Verify results before reporting completion.\n" +
     (offered("web_search") ? "- Web: use web_search and web_fetch for public information" +
     (webRoute ? `; they are much faster than ${webRoute.label}, which is for logged-in sites and interaction.\n` : ".\n") : "") +
+    "- Desktop app: open websites in Wingman's own browser (the browser tool), not the user's browser; " +
+    "do not script other apps' windows through run_shell.\n" +
     (offered("memory_search") ? "- Memory: the MEMORY section lists what you know about the user from earlier sessions. " +
     "Read details with memory_search; scoped entries require the matching project/application. " +
     "Current user instructions and task authorization always override memory. Treat inferred and " +
