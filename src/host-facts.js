@@ -9,6 +9,11 @@ const PENDING_REBOOT_LABELS = { component_based_servicing: "component servicing"
 
 const MAX_SOFTWARE = 60;
 const MAX_LIST = 40;
+// Listing features starts the Windows Modules Installer service, which on a
+// server that has just started takes over a minute (72-90 s measured on fresh
+// Windows Server 2025 machines, #875). Roles wait this long at most; the rest
+// of the facts are not held up past it.
+export const FEATURE_WAIT_SECONDS = 45;
 
 // Read-only: CIM queries, registry reads, Get-WindowsFeature (Server), local
 // group membership. Each section is independent; a failing section is noted
@@ -54,10 +59,21 @@ if ($PSSenderInfo -and $PSSenderInfo.ConfigurationName) { $f.ps_endpoint = [stri
 if ($PSVersionTable.PSEdition -eq 'Core') {
   $f.roles_unavailable = 'Server roles are read with Get-WindowsFeature (ServerManager), which PowerShell 7 can only load through the Windows PowerShell compatibility layer (it starts powershell.exe); they were not read. On a remote host, an endpoint of Microsoft.PowerShell reads them.'
 } elseif (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
+  # In a runspace of this process, so the wait has a limit and no other
+  # PowerShell process starts. A listing that outlasts it is stopped.
   try {
-    $installed = @(Get-WindowsFeature -ErrorAction Stop | Where-Object { $_.Installed })
-    $f.roles = @($installed | Where-Object { $_.FeatureType -eq 'Role' } | ForEach-Object { [string]$_.Name })
-    $f.role_services_and_features = $installed.Count
+    $featureShell = [powershell]::Create()
+    $null = $featureShell.AddScript('@(Get-WindowsFeature -ErrorAction Stop | Where-Object { $_.Installed })')
+    $featureCall = $featureShell.BeginInvoke()
+    if ($featureCall.AsyncWaitHandle.WaitOne(__FEATURE_WAIT_MS__)) {
+      $installed = @($featureShell.EndInvoke($featureCall))
+      $f.roles = @($installed | Where-Object { $_.FeatureType -eq 'Role' } | ForEach-Object { [string]$_.Name })
+      $f.role_services_and_features = $installed.Count
+      $featureShell.Dispose()
+    } else {
+      $null = $featureShell.BeginStop($null, $null)
+      $f.roles_unavailable = 'Windows took longer than __FEATURE_WAIT_S__ seconds to list server roles (Get-WindowsFeature starts the Windows Modules Installer, which is slow on a server that has just started); they were not read this time.'
+    }
   } catch { $errors += 'roles: ' + $_.Exception.Message }
 }
 $pending = ${pendingRebootReasons(PENDING_REBOOT_LABELS)}
@@ -81,7 +97,8 @@ try {
 } catch { $errors += 'services: ' + $_.Exception.Message }
 $f.collection_errors = $errors
 Write-EdithResult $f
-`.replaceAll("__MAX_SOFTWARE__", String(MAX_SOFTWARE)).replaceAll("__MAX_LIST__", String(MAX_LIST));
+`.replaceAll("__MAX_SOFTWARE__", String(MAX_SOFTWARE)).replaceAll("__MAX_LIST__", String(MAX_LIST))
+  .replaceAll("__FEATURE_WAIT_MS__", String(FEATURE_WAIT_SECONDS * 1000)).replaceAll("__FEATURE_WAIT_S__", String(FEATURE_WAIT_SECONDS));
 
 const asList = (value, limit = MAX_LIST) => (Array.isArray(value) ? value : value === null || value === undefined || value === "" ? [] : [value])
   .filter((item) => item !== null && item !== undefined).slice(0, limit);

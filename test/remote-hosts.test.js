@@ -1210,6 +1210,15 @@ test("host facts record the PowerShell edition and endpoint, and PowerShell 7 ne
   assert.equal(gathered.facts.roles, undefined, "roles stored earlier are kept, not replaced by an empty list");
 });
 
+test("host facts wait for server roles only so long, and say so when Windows takes longer (#875)", () => {
+  // Measured 72-90 s on freshly started servers: the rest of the facts must not wait for it.
+  assert.ok(facts.FEATURE_WAIT_SECONDS * 1000 + 30_000 < 120_000, "the roles' wait leaves the other sections time within the facts limit");
+  assert.match(facts.FACTS_SCRIPT, /\$featureCall\.AsyncWaitHandle\.WaitOne\(45000\)/);
+  assert.match(facts.FACTS_SCRIPT, /\$f\.roles_unavailable = 'Windows took longer than 45 seconds to list server roles/);
+  assert.doesNotMatch(facts.FACTS_SCRIPT, /__FEATURE_WAIT_/);
+  assert.doesNotMatch(facts.FACTS_SCRIPT, /Start-Job|Start-Process/i, "no other PowerShell process is started for the wait");
+});
+
 test("host facts: a section that failed leaves its fact as it was, not as an empty list", async () => {
   const { normalizeObservedFacts } = await import("../src/host-facts.js");
   const root = join(fixture, "facts-partial");
