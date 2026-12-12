@@ -46,7 +46,7 @@
 //                notebook), so they never leave a task with an unverified action.
 //   readOnly:   names of its tools that never change anything (may run in parallel)
 //   handlers:    { toolName: (args, context) => result } where context has
-//                { signal, state, featureStates, agentId, ui, headless, prompt, holdDeadline, subagent };
+//                { signal, state, featureStates, agentId, ui, headless, prompt, holdDeadline, subagent, chatId };
 //                state is this chat's feature state, featureStates every
 //                feature's state, ui the chat's UI (for secure prompts),
 //                headless() is true in scheduled runs, subagent is true when
@@ -57,7 +57,10 @@
 //                prompt queue with the request's deadline held (never call a
 //                ui prompt method directly); holdDeadline() holds the
 //                deadline while a call waits on the user outside a ui
-//                prompt (a browser hand-off) and returns its release
+//                prompt (a browser hand-off) and returns its release;
+//                chatId is the desktop chat the call is for (assigned by
+//                the host; null outside the desktop), for state kept per
+//                chat such as the browser's tabs
 //   preflight:   { toolName: async (args, { signal }) => null | { findings, details? }
 //                  | { blocked: true, message, errors } }, optional. Runs before
 //                the approval decision, like the run_shell parse preflight:

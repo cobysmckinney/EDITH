@@ -238,7 +238,10 @@ export function installToolDispatch(ctx) {
       // never reaches the result, history or diagnostics.
       onOutput: liveOutput(sink, tool),
       // The call comes from a subagent's frame, which runs nothing elevated.
-      subagent: Boolean(turn.agent) };
+      subagent: Boolean(turn.agent),
+      // The desktop chat the call is for (src/agent/agent-state.js), or null.
+      // A subagent's calls are its parent chat's.
+      chatId: ctx.chatId };
     // A frame's own policy (a subagent's access, budget, desktop claim) is
     // checked before anything else, so a refused call never asks the user.
     const refused = turn.admit?.(tool);

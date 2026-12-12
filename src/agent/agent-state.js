@@ -125,6 +125,11 @@ function createServices(ctx, ui, dependencies) {
     // The Cua session is process-wide. A host running several agents decides
     // when a reset (/new, /resume) or shutdown (quit) is safe for the others.
     computerSession: dependencies.computerSession ?? { reset: resetCuaSession, shutdown: shutdownCua },
+    // The desktop chat this agent serves, assigned by the host (null: no
+    // chat, as in the terminal or a scheduled run). It follows the chat, not
+    // the conversation (/new, /resume), and tools that keep state per chat
+    // (the browser's tabs) are told it with each call; no call can name another.
+    chatId: typeof dependencies.chatId === "string" && dependencies.chatId ? dependencies.chatId : null,
     recoveryOwner: randomUUID(),
     // Workflows the model loaded with use_skill for the current task.
     activeSkills: new Set(),

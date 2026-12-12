@@ -111,6 +111,7 @@ function connectDiagnostics(ctx) {
 //                           History treats them like the run's saved session
 //   processHooks: false     do not claim process-wide debug/incident hooks
 //   computerSession         { reset(), shutdown() } for the shared Cua session
+//   chatId                  the desktop chat this agent serves (its browser tabs)
 //   otherWorkActive()       true while another agent in this process is working;
 //                           global model/provider/tool-mode changes are refused
 //   onSettingsChanged()     called after this agent changed global settings
