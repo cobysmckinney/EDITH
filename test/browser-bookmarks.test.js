@@ -49,7 +49,7 @@ test("pages are saved once, newest first, and found by their address", () => {
   const store = createBookmarkStore({ path, now: () => clock });
   assert.deepEqual(store.list(), []);
   const first = store.save({ url: "https://shop.example/orders", title: "Orders", by: "user" });
-  assert.deepEqual(first, { bookmark: { id: "b1", url: "https://shop.example/orders", title: "Orders", note: "", by: "user", savedAt: "2026-12-01T09:00:00.000Z" }, updated: false });
+  assert.deepEqual(first, { bookmark: { id: "b1", url: "https://shop.example/orders", title: "Orders", note: "", folder: "", by: "user", savedAt: "2026-12-01T09:00:00.000Z" }, updated: false });
   clock += 60_000;
   const second = store.save({ url: "https://ada:pw@docs.example/guide", note: "  Read\nbefore the review ", by: "agent" });
   assert.deepEqual([second.bookmark.id, second.bookmark.url, second.bookmark.title, second.bookmark.note, second.bookmark.by],
@@ -197,8 +197,8 @@ test("the panel's view of the saved pages", () => {
     { id: "bookmark-3", url: "https://x.example/" }, { id: "b4", url: "not an address" }, { id: "b5" }, null,
   ]);
   assert.deepEqual(list, [
-    { id: "b2", url: "https://docs.example/guide", title: "Guide <b>now</b>", note: "Read before the review", byAgent: true },
-    { id: "b1", url: "https://shop.example/orders", title: "shop.example", note: "", byAgent: false },
+    { id: "b2", url: "https://docs.example/guide", title: "Guide <b>now</b>", note: "Read before the review", folder: "", byAgent: true },
+    { id: "b1", url: "https://shop.example/orders", title: "shop.example", note: "", folder: "", byAgent: false },
   ]);
   assert.deepEqual(panel.bookmarksOf("x"), []);
   // The row says where a bookmark leads, whatever its title claims.
@@ -287,7 +287,7 @@ test("the user and Wingman save pages to one list", { skip }, async () => {
     assert.deepEqual(browser.user.bookmarks(), []);
 
     // The star: the page the tab shows.
-    assert.deepEqual(browser.user.addBookmark(orders), { id: "b1", url: "https://shop.example/orders", title: "Page at shop.example", note: "", by: "user" });
+    assert.deepEqual(browser.user.addBookmark(orders), { id: "b1", url: "https://shop.example/orders", title: "Page at shop.example", note: "", folder: "", by: "user" });
     assert.equal(tabOf(orders).bookmark, "b1", "the tab says its page is saved");
     assert.deepEqual(lists(), [["b1"]], "the panel is given the new list");
 
@@ -296,7 +296,7 @@ test("the user and Wingman save pages to one list", { skip }, async () => {
     assert.deepEqual(saved.bookmark, { id: "b2", title: "Style guide", url: "https://docs.example/guide", note: "Read before the review", saved_by: "Wingman", saved: new Date().toISOString().slice(0, 10) });
     assert.match(saved.note, /Bookmarks in the Browser panel/);
     assert.deepEqual(lists().at(-1), ["b2", "b1"]);
-    assert.deepEqual(browser.user.bookmarks()[0], { id: "b2", url: "https://docs.example/guide", title: "Style guide", note: "Read before the review", by: "agent" });
+    assert.deepEqual(browser.user.bookmarks()[0], { id: "b2", url: "https://docs.example/guide", title: "Style guide", note: "Read before the review", folder: "", by: "agent" });
 
     // Wingman: the page of a tab. One already saved keeps its bookmark.
     const again = await browser.run("bookmark", { tab: orders, note: "Check refunds" }, {});
