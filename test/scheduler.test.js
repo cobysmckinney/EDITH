@@ -217,3 +217,74 @@ test('a job whose finish write fails is retried on the next tick instead of stay
   assert.equal(schedule.readJobs()[0].last_status, 'Finished');
   fs.rmSync(SCHEDULE_PATH, { force: true });
 });
+
+// Quit from the tray (#775): the run in progress is ended and recorded as
+// interrupted, and the lock is released before Wingman goes.
+test('stop({ endRun }) ends the run in progress, records it as interrupted and releases the lock', async () => {
+  schedule.updateJobs(() => [job('quit-run')]);
+  const killed = [];
+  let endRun;
+  const ended = new Promise((resolve) => { endRun = resolve; });
+  let spawned;
+  const spawnedOnce = new Promise((resolve) => { spawned = resolve; });
+  const loop = scheduler.startScheduler({ intervalMs: 60_000,
+    runJob: async (_entry, { onSpawn }) => { onSpawn(4242); spawned(); await ended; return { outcome: 'Crashed', error: 'killed' }; },
+    killRun: async (pid) => { killed.push(pid); endRun(); return true; } });
+  const ticking = loop.tick();
+  await spawnedOnce;
+  assert.equal(loop.running, true);
+  assert.equal(scheduler.schedulerStatus().self, true, 'the lock is held while the run goes on');
+  loop.stop({ endRun: true });
+  assert.equal(await loop.idle({ timeoutMs: 5_000 }), true);
+  await ticking;
+  assert.deepEqual(killed, [4242]);
+  assert.equal(scheduler.schedulerStatus().running, false, 'the lock is released');
+  const stored = schedule.findJob('quit-run');
+  assert.equal(stored.last_status, 'Interrupted');
+  assert.equal(stored.child_pid, undefined);
+  assert.equal(await loop.idle(), true, 'idle at once when nothing runs');
+  // The lock's lease (#779) is free too: another scheduler takes the lock at once.
+  const next = scheduler.startScheduler({ intervalMs: 60_000, runJob: async () => ({ outcome: 'Finished' }) });
+  try {
+    await next.tick();
+    assert.equal(scheduler.schedulerStatus().self, true, 'the next scheduler holds the lock');
+  } finally { next.stop(); assert.equal(await next.idle({ timeoutMs: 5_000 }), true); }
+  assert.equal(scheduler.schedulerStatus().running, false);
+  fs.rmSync(SCHEDULE_PATH, { force: true });
+});
+
+// A stop while a tick is still taking the lock (its lease, #779): idle()
+// waits for that tick to give the lock back.
+test('idle() after stop() waits for a tick that is still taking the lock', async () => {
+  schedule.updateJobs(() => [job('taking-lock')]);
+  const ran = [];
+  const loop = scheduler.startScheduler({ intervalMs: 60_000, runJob: async (entry) => { ran.push(entry.id); return { outcome: 'Finished' }; } });
+  const ticking = loop.tick();
+  loop.stop({ endRun: true });
+  assert.equal(await loop.idle({ timeoutMs: 10_000 }), true);
+  assert.equal(scheduler.schedulerStatus().running, false, 'the lock is released by the time idle() resolves');
+  await ticking;
+  assert.deepEqual(ran, [], 'nothing starts after stop()');
+  fs.rmSync(SCHEDULE_PATH, { force: true });
+});
+
+test('a plain stop() leaves the run in progress alone and releases the lock when it ends', async () => {
+  schedule.updateJobs(() => [job('keep-run')]);
+  let endRun, spawned;
+  const ended = new Promise((resolve) => { endRun = resolve; });
+  const spawnedOnce = new Promise((resolve) => { spawned = resolve; });
+  const killed = [];
+  const loop = scheduler.startScheduler({ intervalMs: 60_000,
+    runJob: async (_entry, { onSpawn }) => { onSpawn(4243); spawned(); await ended; return { outcome: 'Finished' }; },
+    killRun: async (pid) => { killed.push(pid); return true; } });
+  const ticking = loop.tick();
+  await spawnedOnce;
+  loop.stop();
+  assert.equal(await loop.idle({ timeoutMs: 20 }), false, 'still running');
+  endRun();
+  await ticking;
+  assert.deepEqual(killed, []);
+  assert.equal(schedule.findJob('keep-run').last_status, 'Finished');
+  assert.equal(scheduler.schedulerStatus().running, false);
+  fs.rmSync(SCHEDULE_PATH, { force: true });
+});

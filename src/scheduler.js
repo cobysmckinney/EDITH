@@ -610,10 +610,20 @@ export async function sendRunNotification(args) {
 // cannot, up to networkWaitMs of waking time, without using its slot: the
 // slot is taken only when the run starts (markStarted). now: the clock.
 export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob = spawnJobProcess, keepAlive = false, notify = null, ownerNotifies = false, role = null,
-  networkReady = null, networkWaitMs = NETWORK_WAIT_MS, now = Date.now } = {}) {
+  networkReady = null, networkWaitMs = NETWORK_WAIT_MS, now = Date.now, killRun = killProcessTree } = {}) {
   let running = false;
   let acquiring = false;
   let stopped = false;
+  // The process of the run in progress, and whether stop({ endRun }) ended it.
+  let runPid = null;
+  let runEnded = false;
+  // idle() callers, told once no check is running or taking the lock.
+  const idleWaiters = new Set();
+  // The lock's release after stop() (the file, then its lease): idle() waits
+  // for it, so a quit from the tray ends only once the lock is free.
+  let released = null;
+  const releaseLock = () => (released ??= releaseSchedulerLock(LOCK_PATH, owner));
+  const tellIdle = () => { for (const done of idleWaiters) done(true); idleWaiters.clear(); };
   const owner = randomUUID();
   // Runs waiting for the network: "<job id> <slot>" -> when the wait began.
   const waitingForNetwork = new Map();
@@ -642,8 +652,11 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     recordDiagnostic("scheduled_job_started", { job: job.id });
     onEvent({ type: "started", job });
     let result;
-    try { result = await runJob(job, { onSpawn: (pid) => recordChildProcess(job, pid), ...(ownerNotifies && notify ? { env: envPair("OWNER_NOTIFIES", "1") } : {}) }); }
+    try { result = await runJob(job, { onSpawn: (pid) => { runPid = pid; recordChildProcess(job, pid); }, ...(ownerNotifies && notify ? { env: envPair("OWNER_NOTIFIES", "1") } : {}) }); }
     catch (error) { result = { outcome: "Failed to start", error: error.message }; }
+    finally { runPid = null; }
+    // Quit ended it (stop({ endRun })): recorded as interrupted, never retried.
+    if (runEnded) { runEnded = false; result = { outcome: INTERRUPTED_STATUS, error: INTERRUPTED_NOTE }; }
     // The job was removed while it ran, and its process stopped with it
     // (removeScheduledJob): nothing is left to finish, record or announce.
     if (!jobExists(job.id)) {
@@ -725,9 +738,9 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     acquiring = true;
     let held = false;
     try { held = await acquireSchedulerLock(LOCK_PATH, owner, role, intervalMs); } finally { acquiring = false; }
-    if (!held) return;
+    if (!held) { tellIdle(); return; }
     // Stopped while the lock was being taken: it is given back at once.
-    if (stopped) { await releaseSchedulerLock(LOCK_PATH, owner); return; }
+    if (stopped) { await releaseLock(); tellIdle(); return; }
     running = true;
     networkCheck = null;
     try {
@@ -743,7 +756,11 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
         await runIsolated(job);
         networkCheck = null;
       }
-    } finally { running = false; if (stopped) releaseSchedulerLock(LOCK_PATH, owner); }
+    } finally {
+      running = false;
+      if (stopped) await releaseLock();
+      tellIdle();
+    }
   }
 
   // One bad job must not stop the others or leave itself marked running.
@@ -764,12 +781,36 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     tick,
     // Called when the computer wakes from sleep (the desktop's powerMonitor).
     resumed,
-    stop() {
+    // Starts nothing more; the lock is released once no check is running.
+    // endRun: a run in progress is stopped too (Quit from the tray, #775):
+    // its process tree is ended, and it is recorded as interrupted.
+    stop({ endRun = false } = {}) {
       stopped = true;
       clearInterval(timer);
       clearTimeout(first);
       // A tick taking the lock right now gives it back itself.
-      if (!running && !acquiring) releaseSchedulerLock(LOCK_PATH, owner);
+      if (!running && !acquiring) { releaseLock(); return; }
+      if (!running) return;
+      if (endRun && Number.isSafeInteger(runPid)) {
+        const pid = runPid;
+        runEnded = true;
+        Promise.resolve(killRun(pid)).then((ended) => {
+          // The tree kill failed (taskkill missing or refused): end the run itself.
+          if (!ended) { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } }
+        }).catch(() => {});
+      }
+    },
+    // Resolves true once no check is running or taking the lock (and, after
+    // stop(), the lock file and its lease are released), or false after
+    // timeoutMs.
+    idle({ timeoutMs = 10_000 } = {}) {
+      if (!running && !acquiring) return Promise.resolve(released).then(() => true);
+      return new Promise((resolve) => {
+        const done = (value) => { clearTimeout(limit); idleWaiters.delete(done); resolve(value); };
+        const limit = setTimeout(() => done(false), timeoutMs);
+        limit.unref?.();
+        idleWaiters.add(done);
+      });
     },
     get running() { return running; },
   };

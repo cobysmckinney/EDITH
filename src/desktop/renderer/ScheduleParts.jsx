@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { Field, whenLabel, LineDiff } from './ui.jsx';
-import { schedulerNotice, offerBackground, backgroundOfferDismissed, dismissBackgroundOffer, DAYS,
+import { schedulerNotice, offerBackground, backgroundOfferText, backgroundOfferDismissed, dismissBackgroundOffer, DAYS,
   scheduleFileNoticeText, scheduleFileNoticeDismissed, dismissScheduleFileNotice } from './schedule-view.js';
 import { outcomeTagClass } from './outcome-tags.js';
 
@@ -70,7 +70,7 @@ export function SchedulerLine({ scheduler, background, count = 0, rename = text 
   return <>
     {notice.tone === 'warning' ? <p className="page-warning" role="status">{rename(notice.text)}</p> : <p className="page-note">{rename(notice.text)}</p>}
     {!dismissed && offerBackground(background, count) && <div className="background-offer" role="status">
-      <span>{rename('Run scheduled tasks when Wingman is closed? Wingman then starts a background scheduler when you sign in.')}</span>
+      <span>{rename(backgroundOfferText(background))}</span>
       <button type="button" className="primary-button small-button" onClick={turnOn}>Turn on</button>
       <button type="button" className="outline-button small-button" onClick={close}>Not now</button>
       {error && <span className="form-error" role="alert">{error}</span>}

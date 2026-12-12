@@ -15,3 +15,13 @@ export function createQuitTeardown({ app, decided }) {
     app.on("before-quit", () => { if (decided()) teardown(); });
   };
 }
+
+// Whether a quit was asked for from outside the window (the macOS Dock's
+// Quit, logging out): closing the window then quits instead of keeping
+// Wingman in the tray (src/desktop/tray-host.js). reset(): the close it
+// started was cancelled, so a later close may go to the tray again.
+export function trackQuitRequests(app) {
+  let asked = false;
+  app.on("before-quit", () => { asked = true; });
+  return { asked: () => asked, reset: () => { asked = false; } };
+}
