@@ -203,7 +203,7 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
   }), []);
 
   return {
-    chatActions, newChat, select: layout.select, rename, settle, clearSettled, closeChat, restoreUnsent,
+    chatActions, newChat, rename, settle, clearSettled, closeChat, restoreUnsent,
     savedDraft: chatId => drafts.current.get(chatId), savedScroll: chatId => scrolls.current.get(chatId),
     refreshSessions, resume, openSession, resumeFromHistory, deleteSession, renameSession, keepSession, searchSessions,
     workspacePrompt, cancelWorkspacePrompt, switchModel, setReasoningVisible,
