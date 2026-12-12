@@ -290,7 +290,9 @@ test("beta copies follow a stable rollback without looping, and a beta rollback 
   await withdrawRelease("rollback", "stable", { ...server.hooks, now: NOW });
   const moved = await update(beta, "beta", options);
   assert.deepEqual([moved.available, moved.latest.commit, moved.staged.reused], [true, A.commit, true], "the rollback is later than the nightly");
-  assert.deepEqual(readActive(beta), { channel: "beta", stable: A.commit, beta: A.commit }, "withoutOvertakenBeta keeps both on A");
+  // previous (#727) names the releases each channel ran before: B and the nightly.
+  assert.deepEqual(readActive(beta), { channel: "beta", stable: A.commit, beta: A.commit, previous: { stable: B.commit, beta: nightly.commit } },
+    "withoutOvertakenBeta keeps both on A");
   assert.equal((await checkChannel(beta, "beta", options)).available, false, "and the next check finds nothing");
   // The next nightly moves beta on again.
   server.publish("beta", release("beta", { commit: "dddddddddddd", version: "6.5.0-beta", releasedAt: new Date(NOW + DAY).toISOString() }));
