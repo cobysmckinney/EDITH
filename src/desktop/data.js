@@ -25,6 +25,7 @@ import { recordDiagnostic } from '../diagnostics.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
 import { featureJobKind } from '../features/index.js';
 import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR, TOOLS_DIR, CHANGES_DIR, DOWNLOADS_DIR } from '../constants.js';
+import { DATA_DIR_LABEL } from '../data-dir.js';
 import { OUTPUT_DIR } from '../output-files.js';
 
 // A string no longer than limit: the check of every text field a page sends.
@@ -299,7 +300,7 @@ export async function loadedCustomToolDefinitions() {
 }
 
 export function diagnosticsView() {
-  return { packs: listDebugPacks().slice(0, 12), logs: eventLogSummary(), folders: { debug: DEBUG_DIR, logs: LOG_DIR } };
+  return { packs: listDebugPacks().slice(0, 12), logs: eventLogSummary(), folders: { debug: DEBUG_DIR, logs: LOG_DIR }, dataFolder: DATA_DIR_LABEL };
 }
 
 const RUNS_SINCE_SHOWN = 5;

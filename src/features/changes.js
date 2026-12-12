@@ -14,6 +14,7 @@ import { TARGET_TYPES } from "../change-targets.js";
 import { commonTarget } from "../tool-presentation.js";
 import { toolDefinition } from "./tool-definition.js";
 import { powerShellHost } from "../windows-system.js";
+import { DATA_DIR_LABEL } from "../data-dir.js";
 
 // The PowerShell this machine runs change scripts in (PowerShell 7 when it is
 // installed); a remote host runs them in its endpoint's edition.
@@ -62,7 +63,7 @@ const definitions = [
     },
     ["title", "reason", "targets", "apply_script", "verify_script"], { approval: "never" }),
   tool("change_snapshot",
-    "Capture the current state of every target of a change (registry export + values, service config + security descriptor, file copy + hash + ACL, task XML, firewall rule + filters, secedit/auditpol export, feature state, custom output). Writes only under ~/.edith/changes. Optional: change_apply takes the \"before\" snapshot itself when there is none, and the \"after\" one. Use it to look at the current state first.",
+    `Capture the current state of every target of a change (registry export + values, service config + security descriptor, file copy + hash + ACL, task XML, firewall rule + filters, secedit/auditpol export, feature state, custom output). Writes only under ${DATA_DIR_LABEL}/changes. Optional: change_apply takes the "before" snapshot itself when there is none, and the "after" one. Use it to look at the current state first.`,
     { id: ID, phase: { type: "string", enum: ["before", "after"] } }, ["id", "phase"], showsScripts("change_snapshot")),
   tool("change_preview",
     "Dry-run a change's apply_script with $WhatIfPreference = $true and report what it would do. Refuses (executes nothing) when the script contains native commands (reg.exe, sc.exe, auditpol...), .NET method calls, redirections, cmdlets without -WhatIf or, under PowerShell 7, commands of modules it loads through the Windows PowerShell compatibility layer (ServerManager, WebAdministration...) not given -WhatIf themselves, and lists them for review. Only worth calling when change_plan reported previewable: true.",

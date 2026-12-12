@@ -205,7 +205,7 @@ export function createThinkingView(ui) {
 function mayStartHostRequest(partial) {
   const start = partial.trimStart().toLowerCase();
   if (!start || start.startsWith("`")) return true;
-  return ["edith:", "tool:"].some((prefix) => prefix.startsWith(start) || start.startsWith(prefix));
+  return ["wingman:", "edith:", "tool:"].some((prefix) => prefix.startsWith(start) || start.startsWith(prefix));
 }
 
 // Streams a reply line by line. In bridge mode a reply may open with a short

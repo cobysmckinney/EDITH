@@ -14,6 +14,7 @@ import { readLimited } from "./http-body.js";
 import { assertPublicUrl } from "./web-guard.js";
 import { documentExtension, saveDocument } from "./web-downloads.js";
 import { MAX_DOCUMENT_BYTES } from "./constants.js";
+import { DATA_DIR_LABEL } from "./data-dir.js";
 
 const FETCH_TIMEOUT_MS = 20_000;
 const MAX_DOWNLOAD_BYTES = 5_000_000;
@@ -659,7 +660,7 @@ const SEARCH_BACKENDS = {
     return (data.results ?? []).map((item) => ({ title: item.title, url: item.url, snippet: String(item.content ?? "").slice(0, 400), date: item.published_date }));
   },
   async searxng(query, count, signal, config) {
-    if (!config.SEARCH_URL) throw new Error("SEARCH_PROVIDER=searxng needs SEARCH_URL (your SearXNG instance) in ~/.edith/config.");
+    if (!config.SEARCH_URL) throw new Error(`SEARCH_PROVIDER=searxng needs SEARCH_URL (your SearXNG instance) in ${DATA_DIR_LABEL}/config.`);
     const base = checkUrl(config.SEARCH_URL);
     const data = await getJson(new URL(`search?q=${encodeURIComponent(query)}&format=json`, base.href.endsWith("/") ? base : `${base.href}/`), signal);
     return (data.results ?? []).slice(0, count).map((item) => ({ title: item.title, url: item.url, snippet: item.content ?? "", date: item.publishedDate }));

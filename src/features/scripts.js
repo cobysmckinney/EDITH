@@ -20,6 +20,7 @@ import { writeOutputFile } from "../output-files.js";
 import { commonTarget } from "../tool-presentation.js";
 import { toolDefinition } from "./tool-definition.js";
 import { formatArgValue, formatGenericApproval, formatRiskLines, formatTargetLines } from "../ui-helpers.js";
+import { DATA_DIR_LABEL } from "../data-dir.js";
 
 const definition = toolDefinition;
 
@@ -27,7 +28,7 @@ const NAME = { type: "string", description: "Script name, e.g. Get-DiskReport (l
 
 const definitions = [
   definition("script_save",
-    "Save a PowerShell script to the script library (~/.edith/scripts) as a reusable, versioned tool. It is parsed first: scripts with "
+    `Save a PowerShell script to the script library (${DATA_DIR_LABEL}/scripts) as a reusable, versioned tool. It is parsed first: scripts with `
       + "syntax errors are refused. Parameters come from its param() block (types, Mandatory, ValidateSet, help), and risky operations, "
       + "admin needs and PowerShell compatibility are recorded (checked for the PowerShell its #Requires names, else the one scripts run in here). If it has no comment-based help, help is generated from the "
       + "description and parameters and added at the top (the code itself is not changed). Saving over an existing name needs "
@@ -73,7 +74,7 @@ const definitions = [
       + "in the syntax of the installed Pester version. Refuses to replace an existing file unless overwrite is true.",
     { name: NAME, overwrite: { type: "boolean", description: "Replace an existing tests file." } }, ["name"]),
   definition("script_delete",
-    "Delete a saved script from the library. An archive copy (all versions, tests and stats) is kept in ~/.edith/scripts/.archive.",
+    `Delete a saved script from the library. An archive copy (all versions, tests and stats) is kept in ${DATA_DIR_LABEL}/scripts/.archive.`,
     { name: NAME }, ["name"]),
   definition("script_export",
     "Copy the current version of a saved script (with its help) to a .ps1 file or into an existing folder, e.g. to share or deploy it.",

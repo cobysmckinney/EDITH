@@ -150,7 +150,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
         <input value={values.resource} onChange={event => changeResource(event.target.value)} placeholder="my-resource" autoComplete="off" spellCheck={false}
           pattern="[A-Za-z0-9][A-Za-z0-9\-]{0,62}[A-Za-z0-9]" title="2 to 64 letters, digits and hyphens, starting and ending with a letter or digit." required />
       </Field></div>}
-      <div className="wide"><Field label="API key" hint={preset?.keyless ? 'Not needed for this local server; leave it blank.' : 'Kept in your .edith folder, readable only by you. For a local server that needs none, enter any placeholder.'}>
+      <div className="wide"><Field label="API key" hint={preset?.keyless ? 'Not needed for this local server; leave it blank.' : 'Kept in your Wingman data folder, readable only by you. For a local server that needs none, enter any placeholder.'}>
         <input type="password" value={values.apiKey} onChange={event => changeConnection('apiKey', event.target.value)} autoComplete="off"
           placeholder={provider?.keyConfigured ? 'Saved. Leave blank to keep it.' : preset?.keyless ? 'Not needed' : 'Paste the API key'} required={!provider?.keyConfigured && !preset?.keyless} />
       </Field></div>

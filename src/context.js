@@ -169,7 +169,7 @@ export function summarizeHistory(messages, { scope = "conversation" } = {}) {
         assistantReplies++;
         // Keep the latest plans, decisions and unresolved task state. Tool
         // payloads are summarized; long text is shortened with a marker.
-        if (!message.content.trimStart().match(/^(?:edith|tool):/)) {
+        if (!message.content.trimStart().match(/^(?:wingman|edith|tool):/)) {
           replies.push(`Earlier assistant task state:\n${clipMiddle(message.content, RECORD_REPLY_CHARS)}`);
         }
       }

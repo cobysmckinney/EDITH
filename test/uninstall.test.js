@@ -69,6 +69,26 @@ test("uninstall --data also deletes ~/.edith", async () => {
   assert.match(output, /Your Wingman data/);
 });
 
+test("uninstall --data deletes the data folder the resolver finds, never one WINGMAN_HOME chose", async () => {
+  // A marked ~/.wingman is the data folder; ~/.edith beside it is not touched.
+  const moved = installed();
+  mkdirSync(join(moved.home, ".wingman"));
+  writeFileSync(join(moved.home, ".wingman", ".wingman-data"), "");
+  const first = await run(moved, ["--data", "--yes"]);
+  assert.equal(first.code, 0, first.output);
+  assert.equal(existsSync(join(moved.home, ".wingman")), false);
+  assert.equal(existsSync(join(moved.home, ".edith", "memory", "office.md")), true);
+  // A folder chosen with WINGMAN_HOME can be any folder: it is listed, kept.
+  const chosen = installed();
+  const folder = join(chosen.base, "chosen-data");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "config"), "MODEL=m\n");
+  const second = await run(chosen, ["--data", "--yes"], { env: { ...chosen.env, WINGMAN_HOME: folder } });
+  assert.equal(second.code, 0, second.output);
+  assert.equal(existsSync(join(folder, "config")), true);
+  assert.match(second.output, /WINGMAN_HOME[\s\S]*Delete it yourself/);
+});
+
 test("uninstall from a git checkout refuses and changes nothing", async () => {
   const fixture = installed({ checkout: true });
   const { code, output } = await run(fixture, ["--yes", "--data"]);

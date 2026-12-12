@@ -22,6 +22,7 @@ import { CLIPBOARD_TOOL_NAMES } from "./clipboard.js";
 import { processAlive, PROCESS_STARTED_AT, heartbeatStopped, beatStoppedTwice, touchLock } from "./process-owner.js";
 import { BROWSER_CHANNEL_ENV } from "./browser/run-channel.js";
 import { HOST_RESULT_PREFIX, startsWithMarker } from "./context.js";
+import { DATA_DIR_LABEL } from "./data-dir.js";
 
 const LOCK_PATH = join(CONFIG_DIR, "scheduler.lock");
 const MAIN_PATH = fileURLToPath(new URL("./main.js", import.meta.url));
@@ -189,7 +190,7 @@ function releaseSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER) {
 function blockedReason(lock) {
   let orphan = null;
   try { orphan = liveOrphanChild(runningJobs()); }
-  catch { return "The scheduled tasks file is unreadable, so the previous scheduler's work cannot be checked. Fix ~/.edith/schedule.json."; }
+  catch { return `The scheduled tasks file is unreadable, so the previous scheduler's work cannot be checked. Fix ${DATA_DIR_LABEL}/schedule.json.`; }
   if (orphan) return `Interrupted task ${orphan.id} still has a running process (pid ${orphan.child_pid}). Stop it; Wingman then clears the lock automatically.`;
   return `The previous scheduler (pid ${lock.pid}) exited without releasing its lock. Wingman reclaims it on its next check and marks any task it was running as interrupted, without re-running it.`;
 }
@@ -202,7 +203,7 @@ export function schedulerStatus(path = LOCK_PATH) {
   try { lock = readLock(path); }
   catch (error) {
     if (error.code === "ENOENT") return { running: false, blocked: false };
-    return { running: false, blocked: true, reason: "The scheduler lock file is unreadable. Check that no Wingman scheduler is running, then delete ~/.edith/scheduler.lock." };
+    return { running: false, blocked: true, reason: `The scheduler lock file is unreadable. Check that no Wingman scheduler is running, then delete ${DATA_DIR_LABEL}/scheduler.lock.` };
   }
   if (lockOwnerAlive(lock, path)) {
     return { running: true, blocked: false, pid: lock.pid, self: lock.pid === process.pid, since: lock.started,
