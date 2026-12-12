@@ -158,8 +158,13 @@ The upload always goes to `ftp://agent.ascii.computer:2121/content/` as
 `edith-release`, and it always comes from `npm run release:ftp`. Never copy files
 into `/srv/release/content` by hand, and never edit a manifest there. The
 script sends only files the server does not have yet, and it sends the
-manifests last, so a client never sees a manifest whose files are missing. A
-manifest that is live stays live: a bad release is fixed with a new one.
+manifest last, so a client never sees a manifest whose files are missing. The
+manifest and its signature are uploaded under temporary names and renamed
+into place, the `.json` last, so a client never reads one without the
+other. A release's date (`releasedAt`) is when its manifest is signed, so
+any release published later is newer to installed copies. A bad release is
+taken back with `pause` or `rollback` (see
+[Taking a release back](#taking-a-release-back)).
 
 The release server publishes the nightly beta, deploys the site and records
 every release. It has no signing tools, so the stable upload itself is made
@@ -177,22 +182,30 @@ that holds the release key. Its command is `wingman-release`
 | --- | --- |
 | `sudo wingman-release stable` | Releases master as stable. When stable already serves master's commit (uploaded with `--sign` from the desktop), it deploys the website, checks the install and records the release. Otherwise it builds with `--sign`, which this server refuses before the tests because it cannot sign. It refuses if package.json's version is already released from another commit. |
 | `sudo wingman-release beta [commit]` | Publishes next, or another commit of next or master, to beta. A branch name means the branch on GitHub |
+| `sudo wingman-release renew [stable\|beta]` | Re-signs the live manifest of a channel (default both) with a new expiry, 180 days out, and nothing else changed |
+| `sudo wingman-release pause <channel> [commit] [--force]` | Takes the newest release back from new installs (see below) |
+| `sudo wingman-release rollback <channel> [commit] [--force]` | Moves every copy on the newest release back to the one before (see below) |
 | `sudo wingman-release site [commit]` | Deploys the website only |
-| `sudo wingman-release status` | Shows what each channel serves, the last runs and the next nightly |
-| `sudo wingman-release check` | Tests the key, the upload account, GitHub and the web host; publishes nothing |
+| `sudo wingman-release status` | Shows what each channel serves, when each manifest expires, the last runs and the next nightly |
+| `sudo wingman-release check` | Tests the key, the upload account (including the renames a manifest goes live with), GitHub and the web host; publishes nothing |
 
 The **nightly beta** is a systemd timer (`wingman-release-nightly.timer`,
-00:00 Pacific). It runs `wingman-release nightly`, which publishes `next` to
+00:00 Pacific). It runs `wingman-release nightly`, which first renews any
+channel's manifest that expires within 45 days, then publishes `next` to
 beta unless its commit already has a `v<version>` or `nightly-*` tag or
 either channel already serves it.
 
-Beta copies run whichever of beta and stable was released later (a release's
-date is its commit's). So a commit that the live stable release is not older
-than is never published to beta: it would reach nobody, and the install check
-would install stable. The nightly says so and publishes nothing until `next`
-has a newer commit; `beta` run by hand stops with the reason before the
-tests. Merging `master` into `next` after a stable release gives `next` such
-a commit.
+Installed copies refuse a manifest after its expiry, 180 days after it was
+signed, and the website installer does too. The nightly's renewal keeps
+stable, which gets a new release only once a quarter, from reaching that
+date; `status` shows each expiry. A renewed manifest differs from the live
+one only in its expiry and signature, so no copy downloads anything.
+
+A release's date is when it is signed, so a nightly is always newer than the
+live stable release, and `next` needs no merge of `master` to be released
+after a stable. Beta copies run whichever of beta and stable was released
+later, so for a few hours after a stable release (until the next nightly)
+they run that stable release.
 
 A stable release, start to finish:
 
@@ -231,6 +244,36 @@ fix the problem and publish again. The command publishes each version to
 stable only once, but if it stopped before recording the release, running
 `stable` again picks up where it left off.
 
+#### Taking a release back
+
+Every manifest the command signs, and every live one it reads, is kept in
+`/var/lib/wingman-release/manifests/<channel>/` (named by time, what made it
+and the commit). `pause` and `rollback` sign one of those again; a kept file
+is used only when the release key signed it. Neither builds or uploads
+anything but the manifest, and both run next's `scripts/release-ftp.js`.
+
+- `pause <channel>` serves the release before the newest one again with its
+  own release date and a new expiry. Nobody new takes the newest release,
+  copies already on it stay on it, and new installs get the one before. A
+  new release replaces the pause.
+- `rollback <channel>` serves the release before the newest one with today
+  as its release date. Every copy on the newest release, 6.x included,
+  takes it as an update at its next check (within about 4 hours): from the
+  copy it may still have on disk, otherwise by download. Use it when the newest release hurts
+  the people who already have it.
+
+Both go back one release from the newest one published, skipping a release
+already paused or rolled back. Going further, or naming an older release by
+its commit, needs `--force`: a release is only sure to read what the
+release right after it wrote. A pause can be followed by a rollback to the
+same release. The history starts with the first run that kept it, so
+releases before that cannot be gone back to.
+
+A beta rollback is refused when the live stable release was published after
+the release it would go back to: beta copies that still have that release
+on disk would switch to it and back to stable at every check. Pause beta
+instead, or publish stable's commit to beta (`wingman-release beta <commit>`).
+
 **Settings and secrets** are in `/etc/wingman-release/`, readable by root and
 the `wingman` service account only:
 
@@ -261,8 +304,7 @@ needs no npm packages, so that runner skips `npm ci`), and records the
 release on GitHub:
 
 - **beta**: `gh workflow run publish.yml` cuts `nightly-YYYYMMDD` from
-  `next`, unless either channel already serves that commit or the live
-  stable release is not older than it.
+  `next`, unless either channel already serves that commit.
   `-f tag=nightly-YYYYMMDD` publishes an existing tag on `next` or `master`.
 - **stable**: tag the version bump on master and push the tag
   (`git tag v6.2.0 && git push origin v6.2.0`). Then run
@@ -274,7 +316,8 @@ release on GitHub:
 
 The Plan job (`scripts/release-plan.js`) makes these decisions from the
 live manifests, not from git tags alone, and warns when a channel's
-manifest expires within 30 days.
+manifest expires within 30 days (the release server's nightly renews it 45
+days out, so the warning means the nightly has not been running).
 
 The GitHub release is created only after the upload succeeds,
 `channels/<channel>.json` names the new commit, and the release has been

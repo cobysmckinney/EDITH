@@ -211,8 +211,7 @@ test('dependencies are built for the platforms asked for', () => {
 // What the release script publishes as source/<sha256>.zip unpacks, with the
 // installs' own tool, to exactly the files the manifest lists. Its entries
 // carry one constant time, not the commit's or the release's (#725), so the
-// same tree always gives the same archive: a stable promoted from a nightly
-// (another commit, the same tree) ships exactly the bytes that were tested.
+// same tree always gives the same archive, whichever commit it is built from.
 test('the source archive holds every release file, byte for byte, and the same tree gives the same archive', async t => {
   const files = releaseFiles();
   const archive = sourceArchive(files);

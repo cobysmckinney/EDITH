@@ -60,7 +60,16 @@ Move `package.json` and `package-lock.json` together: `npm version --no-git-tag-
 npm run release:ftp [-- --channel stable|beta] [-- --platform win32-x64] [-- --upload ftp://agent.ascii.computer:2121/content/]
 ```
 
-builds `release/ftp/edith/` from the last commit (see [Code signing](#code-signing) for `--sign` and `--no-sign`). `--platform win32-x64[,linux-x64,...]` chooses the prebuilt dependency sets the manifest carries (default: this computer's); another platform's is installed with `npm ci --os --cpu`, which works because every native dependency is a prebuilt package for each platform. The release server passes `win32-x64`. `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD` set) sends, over FTPS only (`curl --ssl-reqd`), only the files the published manifests do not already list, manifests last. It refuses to sign with a key the app does not trust. Publish at least every 180 days: installed copies refuse an expired manifest.
+builds `release/ftp/edith/` from the last commit (see [Code signing](#code-signing) for `--sign` and `--no-sign`). `--platform win32-x64[,linux-x64,...]` chooses the prebuilt dependency sets the manifest carries (default: this computer's); another platform's is installed with `npm ci --os --cpu`, which works because every native dependency is a prebuilt package for each platform. The release server passes `win32-x64`. `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD` set) sends, over FTPS only (`curl --ssl-reqd`), only the files the published manifests do not already list, then the manifest: it and its signature are uploaded under temporary names and renamed into place, the `.json` last (`scripts/release-upload.js`). It refuses to sign with a key the app does not trust. A release's `releasedAt` is when its manifest is signed, so any release published later is newer to installed copies (`isNewer`, `src/update/release.js`).
+
+Installed copies refuse a manifest after its expiry, 180 days after it was signed. The release server's nightly renews any manifest within 45 days of it:
+
+```
+node scripts/release-ftp.js --renew stable[,beta] [--within <days>] [--upload <url>]
+node scripts/release-ftp.js --pause|--rollback <channel> [--to <commit>] [--force] [--upload <url>]
+```
+
+`--renew` re-signs a live manifest with a new expiry and nothing else changed. `--pause` and `--rollback` sign a kept manifest of the release before the newest one again, with its own `releasedAt` or with now (see [Taking a release back](../site/README.md#taking-a-release-back)). Every manifest the script signs or reads live is kept in `WINGMAN_RELEASE_MANIFESTS` (default `release/manifests`; `scripts/release-manifests.js`). Without `--upload` these only write the manifest into `release/ftp/edith/channels/`.
 
 The release tree (`/content/`) is content-addressed and shared by both channels:
 
@@ -78,7 +87,7 @@ modules/<fp>-<os>-<arch>-<sha>.zip   prebuilt node_modules for a lockfile
 electron/<archive>           the pinned desktop runtime (not uploaded by the script)
 ```
 
-A channel manifest holds the version, commit, release notes (every commit since the channel's previous release), each file's path, size and SHA-256, the source archive and the dependencies archive (each with its size and SHA-256), and an expiry 180 days out. Installs and updates download the source archive, check it, unpack it (tar.exe on Windows, unzip elsewhere) and check the unpacked tree against the file list: exactly the listed files, each with its size and SHA-256. Promoting a beta to stable rebuilds the same archive, so it uploads one manifest.
+A channel manifest holds the version, commit, release notes (every commit since the channel's previous release), each file's path, size and SHA-256, the source archive and the dependencies archive (each with its size and SHA-256), its release date (`releasedAt`, when it was signed) and an expiry 180 days out. Installs and updates download the source archive, check it, unpack it (tar.exe on Windows, unzip elsewhere) and check the unpacked tree against the file list: exactly the listed files, each with its size and SHA-256. Every entry of the source archive carries one constant time, so the same files always give the same archive, whatever the commit or the release date: a stable built from the tree of a tested nightly ships the same archive, once both ship the same PowerShell scripts (stable signs them; beta built on the release server does not, yet).
 
 Transition: copies up to 6.1 ignore `source` and download each file from `objects/` (copying unchanged ones from releases on disk). So every release still publishes `objects/` and keeps the file list in the manifest, and the updater still reads a release without `source` file by file (a stable manifest published before the archive, for example). The website's `install.mjs` does not: it runs the release's own `src/update/install-release.js` from its source archive, so it refuses a release without `source` or without that file (see [site/README.md](../site/README.md#the-installers) for when to deploy it). Stop publishing `objects/` once installed copies have moved past 6.1; the file list stays, because it is what the unpacked archive is checked against.
 

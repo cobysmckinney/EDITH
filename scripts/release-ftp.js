@@ -299,9 +299,10 @@ function writeSigned(channel, value, privateKey) {
 const manifestPath = (channel) => join(outputDirectory, "channels", `${channel}.json`);
 
 // Every entry's timestamp in the source archive: one constant, so the same
-// files always give the same bytes and the same name. A stable promoted from
-// a tested nightly (another commit, the same tree) ships that archive as it
-// is, and only its manifest is new.
+// files always give the same bytes and the same name, whatever the commit or
+// the release date. A stable built from a tested nightly's tree (another
+// commit) ships that archive as it is, as long as both sign their PowerShell
+// scripts alike.
 export const SOURCE_ARCHIVE_TIME = "2000-01-01T00:00:00Z";
 
 // The release's files as one archive, "source/<sha256>.zip".
