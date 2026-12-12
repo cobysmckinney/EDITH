@@ -66,38 +66,6 @@ async function until(condition, label, ms = 8_000) {
 
 // --- An unknown effect blocks a retry until its target was inspected (#75) --
 
-const windowCall = (operation, window, extra = {}) => ({ operation, arguments: { window, ...extra } });
-
-test("a look at the same window releases the retry gate of an unknown computer action; the receipt stays unknown", () => {
-  const ledger = createTaskEvidence("task-window");
-  const click = windowCall("click", "w_abcdefgh", { x: 1, y: 2 });
-  const typing = windowCall("type_text", "w_abcdefgh", { text: "hello" });
-  const action = ledger.begin("computer", click);
-  ledger.record("computer", click, { error: "The server did not answer.", outcome_unknown: true }, "mutating", action.id);
-  assert.equal(ledger.unknownFor("computer", typing)?.id, action.id, "another action on the window is held back too");
-  // Looking elsewhere, or a look that failed or was cut short, is no inspection.
-  ledger.record("computer", windowCall("get_window_state", "w_other123"), { ok: true }, "read-only");
-  ledger.record("computer", windowCall("get_window_state", "w_abcdefgh"), { error: "stale handle" }, "read-only");
-  ledger.record("computer", windowCall("get_window_state", "w_abcdefgh"), { ok: true, complete: false }, "read-only");
-  ledger.record("computer", { operation: "list_windows", arguments: {} }, { ok: true }, "read-only");
-  assert.equal(ledger.unknownFor("computer", typing)?.id, action.id);
-  ledger.record("computer", windowCall("get_window_state", "w_abcdefgh"), { ok: true }, "read-only");
-  assert.equal(ledger.unknownFor("computer", typing), null);
-  assert.equal(ledger.unknownFor("computer", click), null);
-  assert.equal(action.state, "outcome_unknown");
-  assert.equal(taskOutcome(ledger), "Unknown", "looking proves nothing about the effect");
-  // The release is saved with the task, so /continue and a restart keep it.
-  const saved = structuredClone(ledger.snapshot());
-  assert.notEqual(validTaskEvidence(saved), null);
-  const restored = createTaskEvidence("task-window", saved);
-  assert.equal(restored.unknownFor("computer", typing), null);
-  assert.equal(restored.actions[0].state, "outcome_unknown");
-  // A retry that is unknown again needs its own inspection.
-  const retry = restored.begin("computer", click);
-  restored.record("computer", click, { outcome_unknown: true }, "mutating", retry.id);
-  assert.equal(restored.unknownFor("computer", typing)?.id, retry.id);
-});
-
 test("reading the file, or learning that it is not there, releases a cancelled edit of that path", () => {
   const ledger = createTaskEvidence("task-file");
   const path = join(workspace, "report.txt");
@@ -188,27 +156,6 @@ test("inspect, then retry: the refused call is dispatched once the model has loo
 });
 
 // --- Compaction of the task record (#123) ----------------------------------
-
-test("compaction leaves no screen observation pointing at an archived action", () => {
-  const ledger = createTaskEvidence("task-archive");
-  const expect = [{ window: { exists: true } }];
-  const click = { ...windowCall("click", "w_abcdefgh", { x: 1, y: 1 }), expect };
-  const action = ledger.begin("computer", click);
-  ledger.record("computer", click, { ok: true }, "mutating", action.id);
-  ledger.record("computer", windowCall("verify_state", "w_abcdefgh", { expect }), { ok: true, verified: true }, "read-only");
-  assert.equal(action.state, "verified");
-  // The same window is looked at again: a plain screen state naming the action.
-  ledger.record("computer", windowCall("get_window_state", "w_abcdefgh"), { ok: true }, "read-only");
-  assert.equal(ledger.observations.at(-1).actionId, action.id);
-  assert.notEqual(validTaskEvidence(structuredClone(ledger.snapshot())), null);
-  for (let index = 0; index < 91; index++) ledger.record("fixture_step", { index }, { ok: true }, "mutating");
-  const saved = structuredClone(ledger.snapshot());
-  assert.deepEqual(saved.archived.map((item) => item.id), [action.id], "the verified action was archived");
-  assert.deepEqual(saved.observations.filter((item) => item.kind === "computer_state").map((item) => item.actionId), [null]);
-  assert.notEqual(validTaskEvidence(saved), null, "the saved record still validates");
-  assert.doesNotThrow(() => sessions.serializeSession({ messages: [{ role: "user", content: "go" }], toolMode: "native",
-    taskEvidence: saved, taskWorkspace: { taskId: saved.taskId, plan: [], methods: [] } }));
-});
 
 // --- The saved conversation's own limits (#76) ------------------------------
 

@@ -9,20 +9,18 @@ import { interactiveSetup } from "./setup.js";
 import { disposeFeatureStates, resetFeatureStates, settleFeatureStates } from "../features/index.js";
 
 export function installLifecycle(ctx) {
-  const { ui, runtimeSessions, usage, publishUsage, computerSession } = ctx;
+  const { ui, runtimeSessions, usage, publishUsage } = ctx;
   let quitPromise;
 
   function quit() {
     if (quitPromise) return quitPromise;
     ctx.cancelPendingResume();
     ctx.cancelSideQuestion();
-    ctx.stopForegroundUpdates();
     ctx.releaseCheckpoint();
     ctx.closed = true;
     ctx.operation?.controller.abort(new DOMException("Wingman is closing.", "AbortError"));
     runtimeSessions.close();
-    ctx.unregisterComputerUser?.();
-    quitPromise = Promise.allSettled([computerSession.shutdown(), disposeFeatureStates(ctx.featureStates)]).then(() => undefined);
+    quitPromise = Promise.allSettled([disposeFeatureStates(ctx.featureStates)]).then(() => undefined);
     ui.close();
     return quitPromise;
   }
@@ -61,7 +59,7 @@ export function installLifecycle(ctx) {
     ui.setState("Ready");
     ui.focusInput();
     // A new conversation starts from a clean shell session too.
-    await Promise.all([computerSession.reset(), resetFeatureStates(ctx.featureStates)]);
+    await resetFeatureStates(ctx.featureStates);
   }
 
   function cancel(quitWhenIdle = false, source = "/stop") {

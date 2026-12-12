@@ -216,8 +216,6 @@ test("changes nothing can verify finish the task; failed, unknown and unread edi
 
   assert.equal(taskOutcome(evidenceWith(["run_shell", { command: "x" }, { exit_code: 1 }])), "Blocked");
   assert.equal(taskOutcome(evidenceWith(["run_shell", { command: "x" }, { outcome_unknown: true }])), "Unknown");
-  // A change on screen stays open until verify_state checks it.
-  assert.equal(taskOutcome(evidenceWith(["computer", { operation: "click", arguments: { window: "w1" } }, { ok: true }])), "Partial");
 });
 
 test("a failed step that a later call of the same tool carried out no longer blocks the task", () => {

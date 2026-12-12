@@ -34,7 +34,6 @@ const { boundToolResult, toolResultFingerprint } = await import("../src/tool-res
 const { buildRuntimeContext, buildRequestMessages } = await import("../src/protocol.js");
 const { readBuiltInSkills } = await import("../src/built-in-skills.js");
 const { runShellTool, buildPowerShellScript } = await import("../src/shell.js");
-const { installCuaTestDriver, shutdownCua, runCuaOperation } = await import("../src/computer/cua.js");
 // Evidence targets are canonical (case-folded on Windows, 8.3 names expanded).
 const { canonicalPath } = await import("../src/paths.js");
 mkdirSync(CONFIG_DIR);
@@ -752,7 +751,7 @@ test("request prefix stays byte-identical across turns so provider prompt caches
   assert.equal(second.every((message) => message.sent_at === undefined), true);
 });
 
-test("request context follows the current workflow and expands computer guidance after use", () => {
+test("request context follows the current workflow", () => {
   const skills = readBuiltInSkills();
   const switched = buildRequestMessages({ history: [
     { role: "user", content: "Research the policy" },
@@ -762,14 +761,6 @@ test("request context follows the current workflow and expands computer guidance
   const context = switched.at(-1).content;
   assert.match(context, /# Data entry and record transfer/);
   assert.doesNotMatch(context, /# Browser research/);
-
-  const afterComputer = buildRequestMessages({ history: [
-    { role: "user", content: "Continue" },
-    { role: "assistant", tool_calls: [{ id: "c1", type: "function", function: { name: "computer", arguments: "{}" } }] },
-    { role: "tool", tool_call_id: "c1", content: "observed" },
-  ], mode: "native", guidance: "", guidanceEnabled: false, skills: skills });
-  assert.equal(afterComputer.at(-1).role, "user");
-  assert.match(afterComputer.at(-1).content, /# Computer use/);
 
   const loaded = buildRequestMessages({ history: [{ role: "user", content: "Help me with a trip" }], mode: "native", guidance: "", guidanceEnabled: false,
     skills: [...skills, { name: "travel-booking", content: "# Travel booking\n\nDetailed private instructions." }], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false,
@@ -1474,327 +1465,49 @@ test("agent compacts completed turns before the next provider request and preser
   assert(ui.events.some((e) => String(e[1]).startsWith("Context compacted (deterministic summary):")));
 });
 
-test("an oversized Cua screenshot is dropped to stay within MAX_CONTEXT_CHARS and the reply proceeds without it", async () => {
-  process.env.EDITH_TEST_CUA = "1";
+test("an oversized image is dropped to stay within MAX_CONTEXT_CHARS and the reply proceeds without it", async () => {
   const png = Buffer.alloc(60_000);
   Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(png);
   png.write("IHDR", 12); png.writeUInt32BE(1, 16); png.writeUInt32BE(1, 20);
-  const dataBase64 = png.toString("base64");
-  const fake = { callTool: async () => ({ structuredJson: "{}", text: "", images: [{ mimeType: "image/png", dataBase64 }], isError: false }),
-    endSession: async () => ({}), shutdown: async () => {}, uniffiDestroy: () => {} };
-  installCuaTestDriver(fake);
-  const screenshotCall = () => finishReply({ role: "assistant", content: null, tool_calls: [
-    { id: "id-0", type: "function", function: { name: "computer", arguments: JSON.stringify({ operation: "get_desktop_state", arguments: {} }) } },
+  const path = join(workspace, "oversized.png");
+  writeFileSync(path, png);
+  const imageCall = () => finishReply({ role: "assistant", content: null, tool_calls: [
+    { id: "id-0", type: "function", function: { name: "view_image", arguments: JSON.stringify({ path }) } },
   ] }, "tool_calls");
-  try {
-    let captured;
-    let count = 0;
-    const { agent: calibration } = await agentWith(async (messages, _text, _signal, options) => {
-      count++;
-      if (count === 1) return screenshotCall();
-      captured = { messages, tools: options.tools };
-      return final("described from the screenshot");
-    });
-    await calibration.submit("Take a screenshot");
-    assert.equal(count, 2);
-    const lastMessage = captured.messages[captured.messages.length - 1];
-    assert(Array.isArray(lastMessage.content) && lastMessage.content.some((part) => part.type === "image_url"),
-      "calibration turn must include the screenshot");
-    const withImage = JSON.stringify({ messages: captured.messages, tools: captured.tools }).length;
-    const withoutImage = JSON.stringify({ messages: captured.messages.slice(0, -1), tools: captured.tools }).length;
-    assert(withImage > withoutImage + 10_000, "the screenshot should add substantial bulk to the request");
-
-    config(`MAX_CONTEXT_CHARS=${withoutImage + 2000}\n`);
-    count = 0;
-    const { agent, ui } = await agentWith(async (messages, _text, _signal, options) => {
-      count++;
-      if (count === 1) return screenshotCall();
-      assert(!messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "image_url")),
-        "the oversized screenshot must be dropped once it cannot fit the budget");
-      // The model was told the image is attached; the request says it is not (#517).
-      const last = messages.at(-1);
-      assert.equal(last.role, "user");
-      assert.match(JSON.stringify(last.content), /could not be attached: the request is at its size limit/);
-      return final("described without the screenshot");
-    });
-    await agent.submit("Take a screenshot");
-    assert.equal(count, 2);
-    assert(ui.events.some((e) => String(e[1]).includes("Screenshot omitted")));
-  } finally {
-    await shutdownCua();
-    delete process.env.EDITH_TEST_CUA;
-  }
-});
-
-function fakeCuaDriver(overrides = {}) {
-  return { listWindows: async () => ({ windows: [{ windowId: 1n, pid: 424_242, appName: "Fixture", title: "Editor",
-    bounds: { x: 0, y: 0, width: 10, height: 10 }, isOnScreen: true }] }),
-    callTool: async () => ({ structuredJson: "{}", text: "", images: [], isError: false }),
-    endSession: async () => ({}), startSession: async () => ({}), shutdown: async () => {}, uniffiDestroy: () => {}, ...overrides };
-}
-
-test("/new revokes previously issued Cua window handles", async () => {
-  process.env.EDITH_TEST_CUA = "1";
-  installCuaTestDriver(fakeCuaDriver());
-  try {
-    const { agent } = await agentWith(async () => final());
-    await agent.submit("noop");
-    const handle = (await runCuaOperation("list_windows", {})).data.windows[0].handle;
-    assert.equal((await runCuaOperation("click", { window: handle, x: 1, y: 1 })).ok, true);
-    await agent.submit("/new");
-    const stale = await runCuaOperation("click", { window: handle, x: 1, y: 1 });
-    assert.match(stale.error, /expired window handle/);
-    assert.equal(stale.not_executed, true);
-  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-});
-
-test("each chat's Cua window handles are its own: another chat's list_windows does not expire them (#514)", async () => {
-  process.env.EDITH_TEST_CUA = "1";
-  installCuaTestDriver(fakeCuaDriver());
-  const { leaseComputerTools } = await import("../src/agent/computer-lease.js");
-  const { computerExecute } = await import("../src/computer.js");
-  const chatA = { closed: false, ui: {} }, chatB = { closed: false, ui: {} };
-  const toolsA = leaseComputerTools(chatA, { computer: computerExecute });
-  const toolsB = leaseComputerTools(chatB, { computer: computerExecute });
-  const call = (tools, operation, args) => tools.computer({ operation, arguments: args }, {});
-  try {
-    const handleA = (await call(toolsA, "list_windows", {})).data.windows[0].handle;
-    const handleB = (await call(toolsB, "list_windows", {})).data.windows[0].handle;
-    assert.equal((await call(toolsA, "click", { window: handleA, x: 1, y: 1 })).ok, true, "B's listing left A's handle valid");
-    assert.match((await call(toolsB, "click", { window: handleA, x: 1, y: 1 })).error, /expired window handle/, "a handle is only good in its own chat");
-    assert.match((await runCuaOperation("click", { window: handleB, x: 1, y: 1 })).error, /expired window handle/);
-    // Within one chat a new listing still replaces the old handles.
-    await call(toolsA, "list_windows", {});
-    assert.match((await call(toolsA, "click", { window: handleA, x: 1, y: 1 })).error, /expired window handle/);
-    assert.equal((await call(toolsB, "click", { window: handleB, x: 1, y: 1 })).ok, true);
-  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-});
-
-test("a Cua session that fails to restart does not break /new; the driver is discarded for a fresh start", async () => {
-  process.env.EDITH_TEST_CUA = "1";
-  let shutdowns = 0;
-  installCuaTestDriver(fakeCuaDriver({
-    startSession: async () => { throw new Error("fixture start failure"); },
-    shutdown: async () => { shutdowns++; },
-  }));
-  try {
-    const { agent } = await agentWith(async () => final());
-    await agent.submit("noop");
-    await agent.submit("/new");
-    assert.equal(agent.conversation.length, 0);
-    assert.equal(shutdowns, 1, "the broken driver is shut down so the next computer call starts a new one");
-  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-});
-
-test("quit shuts down the Cua driver exactly once, even if called twice, and revokes handles", async () => {
-  process.env.EDITH_TEST_CUA = "1";
-  let shutdowns = 0, destroyed = 0;
-  installCuaTestDriver(fakeCuaDriver({ shutdown: async () => { shutdowns++; }, uniffiDestroy: () => { destroyed++; } }));
-  const { agent } = await agentWith(async () => final());
-  await agent.submit("noop");
-  const handle = (await runCuaOperation("list_windows", {})).data.windows[0].handle;
-  await Promise.all([agent.quit(), agent.quit()]);
-  assert.equal(shutdowns, 1);
-  assert.equal(destroyed, 1);
-  const stale = await runCuaOperation("click", { window: handle, x: 1, y: 1 });
-  assert.equal(stale.not_executed, true);
-  delete process.env.EDITH_TEST_CUA;
-});
-
-function twoWindowFixture() {
-  return fakeCuaDriver({ listWindows: async () => ({ windows: [
-    { windowId: 1n, pid: 111_111, appName: "A", title: "Window A", bounds: { x: 0, y: 0, width: 10, height: 10 }, isOnScreen: true },
-    { windowId: 2n, pid: 222_222, appName: "B", title: "Window B", bounds: { x: 0, y: 0, width: 10, height: 10 }, isOnScreen: true },
-  ] }) });
-}
-function computerCall(id, operation, args) {
-  return finishReply({ role: "assistant", content: null, tool_calls: [
-    { id, type: "function", function: { name: "computer", arguments: JSON.stringify({ operation, arguments: args }) } },
-  ] }, "tool_calls");
-}
-
-test("observing a different Cua window does not satisfy a pending verification check for the mutated window", async () => {
-  process.env.EDITH_TEST_CUA = "1";
-  installCuaTestDriver(twoWindowFixture());
-  try {
-    const windows = (await runCuaOperation("list_windows", {})).data.windows;
-    const [handleA, handleB] = [windows[0].handle, windows[1].handle];
-    let round = 0;
-    const { agent, ui } = await agentWith(async () => {
-      round++;
-      if (round === 1) return computerCall("id-0", "click", { window: handleA, x: 1, y: 1 });
-      if (round === 2) return computerCall("id-1", "get_window_state", { window: handleB, include_accessibility_tree: true });
-      return final("done");
-    });
-    await agent.submit("click window A then check window B");
-    assert.equal(round, 3);
-    assert(ui.events.some((e) => e[0] === "message" && /Not checked yet: /.test(String(e[2]))),
-      "checking a different window must not clear the pending check for the window that was actually clicked");
-  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-});
-
-test("observing the same Cua window records inspection but does not verify a postcondition", async () => {
-  process.env.EDITH_TEST_CUA = "1";
-  installCuaTestDriver(twoWindowFixture());
-  try {
-    const windows = (await runCuaOperation("list_windows", {})).data.windows;
-    const handleA = windows[0].handle;
-    let round = 0;
-    const snapshots = [];
-    const { agent, ui } = await agentWith(async () => {
-      round++;
-      if (round === 1) return computerCall("id-0", "click", { window: handleA, x: 1, y: 1 });
-      if (round === 2) return computerCall("id-1", "get_window_state", { window: handleA, include_accessibility_tree: true });
-      return final("done");
-    }, [], mockUi(), { saveRecovery: (state) => { snapshots.push(structuredClone(state)); } });
-    await agent.submit("click window A then check window A");
-    assert.equal(round, 3);
-    const evidence = snapshots.at(-1).taskEvidence;
-    assert.equal(evidence.actions.length, 1);
-    assert.equal(evidence.actions[0].state, 'submitted');
-    assert.equal(evidence.observations.at(-1).actionId, evidence.actions[0].id);
-    assert.equal(evidence.observations.at(-1).target, `window:${handleA}`);
-    assert(ui.events.some((e) => e[0] === "message" && /Not checked yet: /.test(String(e[2]))),
-      "inspection alone must not claim the requested change was verified");
-  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-});
-
-test("an unsatisfied verify_state does not clear a pending verification check", async () => {
-  process.env.EDITH_TEST_CUA = "1";
-  installCuaTestDriver(fakeCuaDriver({ callTool: async (operation) => ({ structuredJson: "{}", text: "", images: [], isError: false,
-    ...(operation === "verify_state" ? { verification: { status: 1, stable: false } } : {}) }) }));
-  try {
-    const handle = (await runCuaOperation("list_windows", {})).data.windows[0].handle;
-    let round = 0;
-    const { agent, ui } = await agentWith(async () => {
-      round++;
-      if (round === 1) return computerCall("id-0", "click", { window: handle, x: 1, y: 1 });
-      if (round === 2) return computerCall("id-1", "verify_state", { window: handle,
-        expect: [{ element: { selector: { label_contains: "Saved" }, exists: true } }] });
-      return final("done");
-    });
-    await agent.submit("click then verify");
-    assert.equal(round, 3);
-    assert(ui.events.some((e) => e[0] === "message" && /Not checked yet: /.test(String(e[2]))),
-      "a verification that did not pass must not count as confirming the click");
-  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-});
-
-test('bridge Cua mutation and inspection persist without postcondition verification', async () => {
-  process.env.EDITH_TEST_CUA = '1'; process.env.TOOL_MODE = 'bridge';
-  installCuaTestDriver(twoWindowFixture());
-  try {
-    const handle = (await runCuaOperation('list_windows', {})).data.windows[0].handle;
-    const snapshots = [];
-    let round = 0;
-    const { agent } = await agentWith(async () => {
-      if (++round === 1) return final(`edith: computer(${JSON.stringify({ operation: 'click', arguments: { window: handle, x: 1, y: 1 } })})`);
-      if (round === 2) return final(`edith: computer(${JSON.stringify({ operation: 'get_window_state', arguments: { window: handle, include_accessibility_tree: true } })})`);
-      return final('done');
-    }, [], mockUi(), { saveRecovery: (state) => { snapshots.push(structuredClone(state)); } });
-    await agent.submit('bridge Cua fixture');
-    assert.equal(round, 3);
-    const evidence = snapshots.at(-1).taskEvidence;
-    assert.equal(evidence.actions.length, 1);
-    assert.equal(evidence.actions[0].state, 'submitted');
-    assert.equal(evidence.observations.at(-1).actionId, evidence.actions[0].id);
-  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-});
-
-test('denied Cua mutation records not_executed without calling the driver', async () => {
-  process.env.EDITH_TEST_CUA = '1'; config('CONFIRM_TOOLS=1\n');
-  let dispatched = 0;
-  installCuaTestDriver(fakeCuaDriver({ callTool: async () => { dispatched++; return { structuredJson: '{}', text: '', images: [], isError: false }; } }));
-  try {
-    const handle = (await runCuaOperation('list_windows', {})).data.windows[0].handle;
-    const snapshots = []; let round = 0;
-    const ui = mockUi(); ui.confirmTool = async () => false;
-    const { agent } = await agentWith(async () => (++round === 1 ? computerCall('id-1', 'click', { window: handle, x: 1, y: 1 }) : final()),
-      [], ui, { saveRecovery: (state) => { snapshots.push(structuredClone(state)); } });
-    await agent.submit('denied click');
-    assert.equal(dispatched, 0);
-    assert.equal(snapshots.at(-1).taskEvidence.actions[0].state, 'not_executed');
-  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-});
-
-test('unknown Cua mutation persists and blocks identical native retry after a new turn', async () => {
-  process.env.EDITH_TEST_CUA = '1';
-  let calls = 0;
-  installCuaTestDriver(fakeCuaDriver({ callTool: async (operation) => {
-    if (operation === 'click') { calls++; throw new Error('fixture timeout'); }
-    return { structuredJson: '{}', text: '', images: [], isError: false };
-  } }));
-  try {
-    const handle = (await runCuaOperation('list_windows', {})).data.windows[0].handle;
-    const snapshots = [];
-    let round = 0;
-    const { agent } = await agentWith(async () => (++round % 2 ? computerCall(`id-${round}`, 'click', { window: handle, x: 1, y: 1 }) : final()),
-      [], mockUi(), { saveRecovery: (state) => { snapshots.push(structuredClone(state)); } });
-    await agent.submit('first click');
-    assert.equal(snapshots.at(-1).taskEvidence.actions[0].state, 'outcome_unknown');
-    await agent.submit(`/continue ${snapshots.at(-1).taskEvidence.taskId} repeat click`);
-    assert.equal(calls, 1);
-    assert.equal(snapshots.at(-1).taskEvidence.actions.length, 1);
-    assert.equal(snapshots.at(-1).taskEvidence.actions[0].state, 'outcome_unknown');
-  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-});
-
-for (const mode of ['native', 'bridge']) {
-  test(`${mode} model-issued exact control lookup stays read-only and rejects ambiguous results`, async () => {
-    process.env.EDITH_TEST_CUA = '1'; process.env.TOOL_MODE = mode;
-    let reads = 0;
-    installCuaTestDriver(fakeCuaDriver({ getWindowState: async () => {
-      reads++;
-      return { pid: 42, windowId: 7n, snapshotId: 'snap-native',
-        elements: [{ role: 'textbox', label: 'Search', elementToken: 'a', elementIndex: 1n },
-          { role: 'textbox', label: 'Search', elementToken: 'b', elementIndex: 2n }],
-        elementsComplete: true, truncated: false, degraded: false, totalElementCount: 2n, returnedElementCount: 2n, images: [] };
-    }, listWindows: async () => ({ windows: [{ pid: 42, windowId: 7n, title: 'Editor' }] }),
-      callTool: async () => { throw new Error('no generic action'); } }));
-    try {
-      const handle = (await runCuaOperation('list_windows', {})).data.windows[0].handle;
-      const payload = { operation: 'find_window_control', arguments: { window: handle, role: 'textbox', label: 'Search' } };
-      let round = 0;
-      const { agent } = await agentWith(async () => {
-        if (++round === 1) return mode === 'native' ? computerCall('lookup', payload.operation, payload.arguments)
-          : final(`edith: computer(${JSON.stringify(payload)})`);
-        return final();
-      });
-      await agent.submit('find Search control');
-      assert.equal(reads, 1);
-      assert.equal(agent.sessionSnapshot().taskEvidence.actions.length, 0);
-    } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
+  let captured;
+  let count = 0;
+  const { agent: calibration } = await agentWith(async (messages, _text, _signal, options) => {
+    count++;
+    if (count === 1) return imageCall();
+    captured = { messages, tools: options.tools };
+    return final("described from the image");
   });
-}
+  await calibration.submit("Look at the image");
+  assert.equal(count, 2);
+  const lastMessage = captured.messages[captured.messages.length - 1];
+  assert(Array.isArray(lastMessage.content) && lastMessage.content.some((part) => part.type === "image_url"),
+    "calibration turn must include the image");
+  const withImage = JSON.stringify({ messages: captured.messages, tools: captured.tools }).length;
+  const withoutImage = JSON.stringify({ messages: captured.messages.slice(0, -1), tools: captured.tools }).length;
+  assert(withImage > withoutImage + 10_000, "the image should add substantial bulk to the request");
 
-for (const mode of ['native', 'bridge']) {
-  test(`${mode} model-issued fill preparation preserves a draft without dispatch or receipt`, async () => {
-    process.env.EDITH_TEST_CUA = '1'; process.env.TOOL_MODE = mode;
-    let reads = 0; let actions = 0;
-    installCuaTestDriver(fakeCuaDriver({ getWindowState: async () => {
-      reads++;
-      return { pid: 42, windowId: 7n, snapshotId: 'snap-draft',
-        elements: [{ role: 'textbox', label: 'Search', value: 'unsaved draft', enabled: true, elementToken: 'draft', elementIndex: 1n }],
-        elementsComplete: true, truncated: false, degraded: false, totalElementCount: 1n, returnedElementCount: 1n, images: [] };
-    }, listWindows: async () => ({ windows: [{ pid: 42, windowId: 7n, title: 'Editor' }] }),
-      callTool: async () => { actions++; throw new Error('unexpected mutation'); } }));
-    try {
-      const handle = (await runCuaOperation('list_windows', {})).data.windows[0].handle;
-      const payload = { operation: 'prepare_window_fill', arguments: { window: handle, role: 'textbox', label: 'Search' } };
-      let round = 0;
-      const { agent } = await agentWith(async () => {
-        if (++round === 1) return mode === 'native' ? computerCall('prepare', payload.operation, payload.arguments)
-          : final(`edith: computer(${JSON.stringify(payload)})`);
-        return final();
-      });
-      await agent.submit('prepare field');
-      assert.equal(reads, 1);
-      assert.equal(actions, 0);
-      assert.equal(agent.sessionSnapshot().taskEvidence.actions.length, 0);
-      assert(!JSON.stringify(agent.sessionSnapshot().taskEvidence).includes('unsaved draft'));
-    } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
+  config(`MAX_CONTEXT_CHARS=${withoutImage + 2000}\n`);
+  count = 0;
+  const { agent, ui } = await agentWith(async (messages) => {
+    count++;
+    if (count === 1) return imageCall();
+    assert(!messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "image_url")),
+      "the oversized image must be dropped once it cannot fit the budget");
+    // The model was told the image is attached; the request says it is not (#517).
+    const last = messages.at(-1);
+    assert.equal(last.role, "user");
+    assert.match(JSON.stringify(last.content), /could not be attached: the request is at its size limit/);
+    return final("described without the image");
   });
-}
+  await agent.submit("Look at the image");
+  assert.equal(count, 2);
+  assert(ui.events.some((e) => String(e[1]).includes("Screenshot omitted")));
+});
 
 for (const mode of ['native', 'bridge']) {
   test(`${mode} model-issued document extraction and excerpt retain source provenance without mutation receipts`, async () => {
@@ -1942,268 +1655,6 @@ for (const mode of ['native', 'bridge']) {
     assert.equal(agent.sessionSnapshot().taskEvidence.actions.length, 0);
   });
 }
-
-for (const mode of ['native', 'bridge']) {
-  test(`${mode} model-issued table read refuses ambiguous tables without mutation receipts`, async () => {
-    process.env.EDITH_TEST_CUA = '1'; process.env.TOOL_MODE = mode;
-    let reads = 0;
-    installCuaTestDriver(fakeCuaDriver({ getWindowState: async () => {
-      reads++;
-      return { pid: 42, windowId: 7n, snapshotId: 'snap-table', elements: [
-        { role: 'table', label: 'Records', elementIndex: 1n },
-        { role: 'table', label: 'Records', elementIndex: 2n }],
-        elementsComplete: true, truncated: false, degraded: false, totalElementCount: 2n, returnedElementCount: 2n, images: [] };
-    }, listWindows: async () => ({ windows: [{ pid: 42, windowId: 7n, title: 'Editor' }] }),
-      callTool: async () => { throw new Error('no generic action'); } }));
-    try {
-      const handle = (await runCuaOperation('list_windows', {})).data.windows[0].handle;
-      const payload = { operation: 'read_window_table', arguments: { window: handle, label: 'Records', page_size: 1 } };
-      let round = 0;
-      const { agent } = await agentWith(async () => {
-        if (++round === 1) return mode === 'native' ? computerCall('table', payload.operation, payload.arguments)
-          : final(`edith: computer(${JSON.stringify(payload)})`);
-        return final();
-      });
-      await agent.submit('read Records table');
-      assert.equal(reads, 1);
-      assert.equal(agent.sessionSnapshot().taskEvidence.actions.length, 0);
-    } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-  });
-}
-
-for (const mode of ['native', 'bridge']) {
-  test(`${mode} binds expected Cua value before dispatch and verifies only identical read-back`, async () => {
-    process.env.EDITH_TEST_CUA = '1'; process.env.TOOL_MODE = mode;
-    let dispatched = 0;
-    installCuaTestDriver(fakeCuaDriver({ callTool: async operation => {
-      if (operation === 'set_value') dispatched++;
-      return { structuredJson: '{}', text: '', images: [], isError: false,
-        ...(operation === 'verify_state' ? { verification: { status: 0, stable: true } } : {}) };
-    } }));
-    try {
-      const handle = (await runCuaOperation('list_windows', {})).data.windows[0].handle;
-      const expect = [{ element: { selector: { role: 'textbox' }, value_equals: 'fixture-private-value' } }];
-      const call = (operation, arguments_, bound) => {
-        const payload = { operation, arguments: arguments_, ...(bound ? { expect: bound } : {}) };
-        return mode === 'native' ? finishReply({ role: 'assistant', content: null, tool_calls: [
-          { id: `id-${round}`, type: 'function', function: { name: 'computer', arguments: JSON.stringify(payload) } },
-        ] }, 'tool_calls') : final(`edith: computer(${JSON.stringify(payload)})`);
-      };
-      let round = 0;
-      const ui = mockUi(); ui.endRun = status => ui.events.push(['endRun', status]);
-      const { agent } = await agentWith(async () => {
-        round++;
-        if (round === 1) return call('set_value', { window: handle, element_token: 'field', value: 'fixture-private-value' }, expect);
-        if (round === 2) return call('verify_state', { window: handle, expect: [{ window: { exists: true } }] });
-        if (round === 3) return call('verify_state', { window: handle, expect });
-        return final('done');
-      }, [], ui);
-      await agent.submit('set and verify field');
-      const saved = agent.sessionSnapshot().taskEvidence;
-      assert.equal(dispatched, 1);
-      assert.equal(saved.actions[0].state, 'verified');
-      assert.equal(saved.actions[0].operation, 'set_value');
-      assert(!JSON.stringify(saved).includes('fixture-private-value'));
-      const { buildDebugPack } = await import('../src/debug.js');
-      assert(!JSON.stringify(buildDebugPack()).includes('fixture-private-value'));
-      assert.deepEqual(ui.events.filter(e => e[0] === 'endRun').at(-1), ['endRun', 'Verified']);
-    } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-  });
-
-  test(`${mode} rejects invalid or tab-target Cua expectations before any dispatch`, async () => {
-    process.env.EDITH_TEST_CUA = '1'; process.env.TOOL_MODE = mode;
-    let dispatched = 0;
-    installCuaTestDriver(fakeCuaDriver({ callTool: async () => { dispatched++; return { structuredJson: '{}', text: '', images: [], isError: false }; } }));
-    try {
-      const handle = (await runCuaOperation('list_windows', {})).data.windows[0].handle;
-      const payload = { operation: 'click', arguments: { window: handle, x: 1, y: 1 },
-        expect: [{ element: { selector: { role: 'textbox' }, value_equals: 42 } }] };
-      const response = mode === 'native' ? finishReply({ role: 'assistant', content: null, tool_calls: [
-        { id: 'invalid', type: 'function', function: { name: 'computer', arguments: JSON.stringify(payload) } },
-      ] }, 'tool_calls') : final(`edith: computer(${JSON.stringify(payload)})`);
-      const browserPayload = { operation: 'browser_type', arguments: { target_id: 'target', tab_id: 'tab', ref: 'field', text: 'fixture' },
-        expect: [{ window: { exists: true } }] };
-      const browserResponse = mode === 'native' ? finishReply({ role: 'assistant', content: null, tool_calls: [
-        { id: 'browser-invalid', type: 'function', function: { name: 'computer', arguments: JSON.stringify(browserPayload) } },
-      ] }, 'tool_calls') : final(`edith: computer(${JSON.stringify(browserPayload)})`);
-      let rounds = 0;
-      const { agent } = await agentWith(async () => { rounds++; return rounds === 1 ? response : final(); });
-      await agent.submit('invalid expectation');
-      const { agent: browserAgent } = await agentWith(async () => browserResponse);
-      await browserAgent.submit('invalid browser expectation');
-      assert.equal(dispatched, 0);
-      assert.equal(agent.sessionSnapshot().taskEvidence.actions.length, 0);
-      assert.equal(browserAgent.sessionSnapshot().taskEvidence.actions.length, 0);
-    } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-  });
-
-  test(`${mode} wrong-target and wrong-predicate verify_state do not resolve a bound action`, async () => {
-    process.env.EDITH_TEST_CUA = '1'; process.env.TOOL_MODE = mode;
-    installCuaTestDriver(fakeCuaDriver({ listWindows: twoWindowFixture().listWindows,
-      callTool: async operation => ({ structuredJson: '{}', text: '', images: [], isError: false,
-        ...(operation === 'verify_state' ? { verification: { status: 0, stable: true } } : {}) }) }));
-    try {
-      const [first, second] = (await runCuaOperation('list_windows', {})).data.windows.map(w => w.handle);
-      // This fixture exposes two independent windows, not two names for one target.
-      const expected = [{ element: { selector: { role: 'textbox' }, value_equals: 'expected-value' } }];
-      const request = payload => mode === 'native' ? finishReply({ role: 'assistant', content: null, tool_calls: [
-        { id: `id-${round}`, type: 'function', function: { name: 'computer', arguments: JSON.stringify(payload) } },
-      ] }, 'tool_calls') : final(`edith: computer(${JSON.stringify(payload)})`);
-      let round = 0;
-      const ui = mockUi(); ui.endRun = status => ui.events.push(['endRun', status]);
-      const { agent } = await agentWith(async () => {
-        round++;
-        if (round === 1) return request({ operation: 'set_value', arguments: { window: first, element_token: 'field', value: 'expected-value' }, expect: expected });
-        if (round === 2) return request({ operation: 'verify_state', arguments: { window: second, expect: expected } });
-        if (round === 3) return request({ operation: 'verify_state', arguments: { window: first, expect: [{ window: { exists: true } }] } });
-        return final();
-      }, [], ui);
-      await agent.submit('wrong checks');
-      assert.equal(agent.sessionSnapshot().taskEvidence.actions[0].state, 'submitted');
-      assert.deepEqual(ui.events.filter(e => e[0] === 'endRun').at(-1), ['endRun', 'Partial']);
-    } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-  });
-
-  test(`${mode} a restored bound action is not verified by a stale window handle`, async () => {
-    process.env.EDITH_TEST_CUA = '1'; process.env.TOOL_MODE = mode;
-    let dispatches = 0;
-    installCuaTestDriver(fakeCuaDriver({ callTool: async operation => {
-      if (operation === 'set_value') dispatches++;
-      return { structuredJson: '{}', text: '', images: [], isError: false,
-        ...(operation === 'verify_state' ? { verification: { status: 0, stable: true } } : {}) };
-    } }));
-    try {
-      const handle = (await runCuaOperation('list_windows', {})).data.windows[0].handle;
-      const expect = [{ element: { selector: { role: 'textbox' }, value_equals: 'restored-secret' } }];
-      const request = payload => mode === 'native' ? finishReply({ role: 'assistant', content: null, tool_calls: [
-        { id: 'id-0', type: 'function', function: { name: 'computer', arguments: JSON.stringify(payload) } },
-      ] }, 'tool_calls') : final(`edith: computer(${JSON.stringify(payload)})`);
-      let round = 0;
-      const { agent } = await agentWith(async () => ++round === 1
-        ? request({ operation: 'set_value', arguments: { window: handle, element_token: 'field', value: 'restored-secret' }, expect }) : final());
-      await agent.submit('set one value');
-      assert.equal(agent.sessionSnapshot().taskEvidence.actions[0].state, 'submitted');
-      await agent.submit('/save');
-      const { listSessions } = await import('../src/sessions.js');
-      const saved = listSessions().find(s => !s.recovery);
-      const { agent: resumed } = await agentWith(async () => request({ operation: 'verify_state', arguments: { window: handle, expect } }));
-      await resumed.submit(`/resume ${saved.id}`);
-      assert.equal(resumed.sessionSnapshot().taskEvidence.actions[0].state, 'submitted');
-      await resumed.submit(`/continue ${resumed.sessionSnapshot().taskEvidence.taskId} inspect saved window`);
-      assert.equal(resumed.sessionSnapshot().taskEvidence.actions[0].state, 'submitted');
-      assert.equal(dispatches, 1, 'stale inspection never reaches Cua and mutation is not replayed');
-    } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-  });
-
-  const click = handle => mode === 'native'
-    ? finishReply({ role: 'assistant', content: null, tool_calls: [
-      { id: 'id-0', type: 'function', function: { name: 'computer', arguments: JSON.stringify({ operation: 'click',
-        arguments: { window: handle, x: 1, y: 1 }, expect: [{ window: { exists: true } }] }) } },
-    ] }, 'tool_calls')
-    : final(`edith: computer(${JSON.stringify({ operation: 'click', arguments: { window: handle, x: 1, y: 1 },
-      expect: [{ window: { exists: true } }] })})`);
-  test(`${mode} denied pre-dispatch Cua action has a not_executed receipt`, async () => {
-    process.env.EDITH_TEST_CUA = '1'; process.env.TOOL_MODE = mode; config('CONFIRM_TOOLS=1\n');
-    let dispatched = 0;
-    installCuaTestDriver(fakeCuaDriver({ callTool: async () => { dispatched++; return { structuredJson: '{}', text: '', images: [], isError: false }; } }));
-    try {
-      const handle = (await runCuaOperation('list_windows', {})).data.windows[0].handle;
-      let round = 0;
-      const ui = mockUi(); ui.confirmTool = async () => false;
-      const { agent } = await agentWith(async () => (++round === 1 ? click(handle) : final()), [], ui);
-      await agent.submit('deny click');
-      assert.equal(dispatched, 0);
-      assert.equal(agent.sessionSnapshot().taskEvidence.actions[0].state, 'not_executed');
-    } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-  });
-
-  test(`${mode} cancellation at approval is not an unknown Cua effect`, async () => {
-    process.env.EDITH_TEST_CUA = '1'; process.env.TOOL_MODE = mode; config('CONFIRM_TOOLS=1\n');
-    let dispatched = 0;
-    installCuaTestDriver(fakeCuaDriver({ callTool: async () => { dispatched++; return { structuredJson: '{}', text: '', images: [], isError: false }; } }));
-    try {
-      const handle = (await runCuaOperation('list_windows', {})).data.windows[0].handle;
-      const entered = deferred(); const ui = mockUi();
-      ui.confirmTool = () => { entered.resolve(); return new Promise(() => {}); };
-      const { agent } = await agentWith(async () => click(handle), [], ui);
-      const turn = agent.submit('cancel before dispatch'); await entered.promise;
-      agent.cancel(); await turn;
-      assert.equal(dispatched, 0);
-      assert.equal(agent.sessionSnapshot().taskEvidence.actions[0].state, 'not_executed');
-    } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-  });
-
-  test(`${mode} cancellation after Cua dispatch remains unknown through saved restart`, async () => {
-    process.env.EDITH_TEST_CUA = '1'; process.env.TOOL_MODE = mode; config('RECOVERY_ENABLED=1\n');
-    const entered = deferred(); const completion = deferred(); let dispatched = 0;
-    installCuaTestDriver(fakeCuaDriver({ callTool: async operation => {
-      if (operation === 'click') { dispatched++; entered.resolve(); return completion.promise; }
-      return { structuredJson: '{}', text: '', images: [], isError: false };
-    } }));
-    try {
-      const handle = (await runCuaOperation('list_windows', {})).data.windows[0].handle;
-      const snapshots = []; let round = 0;
-      const { agent } = await agentWith(async () => (++round === 1 ? click(handle) : final()), [], mockUi(),
-        { saveRecovery: state => snapshots.push(structuredClone(state)) });
-      const turn = agent.submit('cancel after click'); await entered.promise;
-      agent.cancel(); await turn;
-      assert.equal(agent.sessionSnapshot().taskEvidence.actions[0].state, 'outcome_unknown');
-      const preDispatch = snapshots.find(s => s.taskEvidence?.actions[0]?.state === 'outcome_unknown');
-      assert(preDispatch, 'durable boundary exists before dispatch');
-      const { saveSession } = await import('../src/sessions.js');
-      const saved = saveSession(preDispatch);
-      // A test driver cannot survive a process death; release its pending call before booting the replacement agent.
-      completion.resolve({ structuredJson: '{}', text: '', images: [], isError: false });
-      await new Promise(setImmediate);
-      const { agent: restarted } = await agentWith(async () => { round++; return click(handle); });
-      await restarted.submit(`/resume ${saved.id}`);
-      assert.equal(restarted.sessionSnapshot().taskEvidence.actions[0].state, 'outcome_unknown');
-      await restarted.submit(`/continue ${preDispatch.taskEvidence.taskId} inspect first`);
-      assert.equal(dispatched, 1);
-      assert.equal(restarted.sessionSnapshot().taskEvidence.actions.length, 1);
-    } finally {
-      completion.resolve({ structuredJson: '{}', text: '', images: [], isError: false });
-      await shutdownCua(); delete process.env.EDITH_TEST_CUA;
-    }
-  });
-
-  test(`${mode} dispatched Cua timeout survives resume without replay`, async () => {
-    process.env.EDITH_TEST_CUA = '1'; process.env.TOOL_MODE = mode; config('RECOVERY_ENABLED=1\n');
-    let dispatched = 0;
-    installCuaTestDriver(fakeCuaDriver({ callTool: async operation => {
-      if (operation === 'click') { dispatched++; throw new Error('fixture deadline elapsed'); }
-      return { structuredJson: '{}', text: '', images: [], isError: false };
-    } }));
-    try {
-      const handle = (await runCuaOperation('list_windows', {})).data.windows[0].handle;
-      let round = 0;
-      const { agent } = await agentWith(async () => (++round === 1 ? click(handle) : final()));
-      await agent.submit('timed-out click');
-      assert.equal(agent.sessionSnapshot().taskEvidence.actions[0].state, 'outcome_unknown');
-      await agent.submit('/save');
-      const { listSessions } = await import('../src/sessions.js');
-      const saved = listSessions().find(s => !s.recovery);
-      assert(saved);
-      const { agent: restarted } = await agentWith(async () => click(handle));
-      await restarted.submit(`/resume ${saved.id}`);
-      const taskId = restarted.sessionSnapshot().taskEvidence.taskId;
-      await restarted.submit(`/continue ${taskId} inspect timed-out action`);
-      assert.equal(dispatched, 1);
-      assert.deepEqual(restarted.sessionSnapshot().taskEvidence.actions.map(a => a.state), ['outcome_unknown']);
-    } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-  });
-}
-
-test("a screenshot observation that returns no image is noted in activity", async () => {
-  process.env.EDITH_TEST_CUA = "1";
-  installCuaTestDriver(fakeCuaDriver());
-  try {
-    let round = 0;
-    const { agent, ui } = await agentWith(async () => (++round === 1 ? computerCall("id-0", "get_desktop_state", {}) : final("done")));
-    await agent.submit("look at the desktop");
-    assert(ui.events.some((e) => e[0] === "activity" && /observation image was unavailable/.test(String(e[1]))));
-  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
-});
 
 test("bridge requests share central approval and serialized bounded results", async () => {
   process.env.TOOL_MODE = "bridge"; config("CONFIRM_TOOLS=1\n");
@@ -2472,7 +1923,7 @@ test("/author-skill <name> [description] hands the model a seed message that int
   assert.ok(shown, "the seed message must be shown to the user, not hidden");
   assert.match(shown[2], /Interview me/);
   assert.match(shown[2], /summarize last week's tickets into a slide/);
-  assert.match(shown[2], /computer tool/);
+  assert.match(shown[2], /browser tool/);
   assert.match(shown[2], new RegExp(expectedPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.match(shown[2], /Do not write the skill file until/);
 

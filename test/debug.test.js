@@ -54,11 +54,11 @@ test("diagnostic events are appended to the persistent event log", () => {
 });
 
 test("debug packs round-trip and snapshots include source/runtime diagnostics", async () => {
-  const pack = await collectDebugPack({ probeCua: false });
+  const pack = await collectDebugPack();
   const decoded = decodeDebugPack(encodeDebugPack(pack));
   assert.deepEqual(decoded, JSON.parse(JSON.stringify(pack)));
   assert.equal(decoded.schema, "edith-debug-v2");
-  assert.ok(decoded.sources["src/computer.js"]);
+  assert.ok(decoded.sources["src/agent.js"]);
   assert.equal(decoded.interface, "terminal");
   assert.ok(decoded.recent_log.length > 0);
   assert.ok(Number.isInteger(decoded.edith_dir.sessions));
@@ -134,13 +134,13 @@ test("a saved pack's text is read by its listed name, never by a path", async ()
 
 test("a debug pack sends this run's events once: in recent_log while the file log is written", async () => {
   recordDiagnostic("dedupe_probe", { tool: "read_file" });
-  const pack = await collectDebugPack({ probeCua: false });
+  const pack = await collectDebugPack();
   assert.equal(pack.events, undefined);
   assert.ok(pack.recent_log.some((entry) => entry.event === "dedupe_probe"));
   const previous = process.env.EDITH_LOG;
   process.env.EDITH_LOG = "0";
   try {
-    const offline = await collectDebugPack({ probeCua: false });
+    const offline = await collectDebugPack();
     assert.ok(offline.events.some((entry) => entry.event === "dedupe_probe"));
   } finally { process.env.EDITH_LOG = previous; }
 });
@@ -152,13 +152,6 @@ test("debug packs keep only real stack frames and read config lines with spaces"
   assert.equal(frames.length, 1);
   assert.ok(!frames[0].includes("hunter2") && !frames[0].includes("John"), frames[0]);
   assert.equal(safeConfig("API_KEY = abc\nAPI_URL = https://api.openai.com/v1\n").api_key_present, true);
-});
-
-test('collectDebugPack reports Cua state without initializing the driver', async () => {
-  const pack = await collectDebugPack();
-  assert.equal(typeof pack.cua.state.driver, 'string');
-  assert.equal(pack.cua.failure, undefined);
-  assert.equal(pack.cua.available, undefined);
 });
 
 test('file:// stack frames with percent-encoded spaces map to Wingman-relative paths', () => {

@@ -177,7 +177,6 @@ export function buildDebugPack({ incident = null } = {}) {
     process: { uptime_s: Math.round(process.uptime()), rss_mb: Math.round(memory.rss / 1e6), heap_used_mb: Math.round(memory.heapUsed / 1e6) },
     config_readable: configReadable, settings: safeConfig(configText, process.env),
     interface: process.versions.electron ? "desktop" : "terminal",
-    cua: { version: manifest.dependencies?.["@trycua/cua-driver"] || "unknown" },
     edith_dir: edithDirectorySummary(configDir),
     agent: agentState(),
     sources: sourceHashes(),
@@ -212,12 +211,6 @@ export async function powerShellFacts({ host = POWERSHELL_HOST, env = process.en
 export async function collectDebugPack(options = {}) {
   const pack = buildDebugPack(options);
   pack.powershell = process.platform === "win32" ? await powerShellFacts() : { supported_platform: false };
-  // Reports the driver as it is; collecting a pack never starts Cua or waits
-  // behind queued computer actions.
-  if (options.probeCua !== false) {
-    const { getCuaState } = await import("./computer/cua.js");
-    pack.cua.state = getCuaState();
-  }
   return pack;
 }
 
@@ -390,8 +383,11 @@ export function describeDebugPack(pack, { events = DEFAULT_READ_EVENTS } = {}) {
     `Process:   running ${Number(running.uptime_s) || 0} s, ${Number(running.rss_mb) || 0} MB in use (${Number(running.heap_used_mb) || 0} MB JavaScript heap)`,
     `Settings:  ${pack.config_readable === false ? "the config file could not be read; " : ""}${settingsLine(pack.settings)}`,
     `Stored:    ${storedLine(pack.edith_dir)}`,
-    `Cua:       driver ${plain(cua.version, 40) || "unknown"}${known(record(cua.state).driver) ? `, ${plain(record(cua.state).driver, 40).replaceAll("_", " ")}` : ""}`,
   ];
+  // Packs from 6.4 and earlier describe the Cua driver too.
+  if (pack.cua && typeof pack.cua === "object") {
+    lines.push(`Cua:       driver ${plain(cua.version, 40) || "unknown"}${known(record(cua.state).driver) ? `, ${plain(record(cua.state).driver, 40).replaceAll("_", " ")}` : ""}`);
+  }
   if (powershell.supported_platform) lines.push(`PowerShell: ${powerShellLine(powershell)}`);
   lines.push(...agentLines(pack.agent));
   const all = [...list(pack.recent_log), ...list(pack.events)].filter((event) => event && typeof event === "object");

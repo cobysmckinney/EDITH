@@ -102,7 +102,7 @@ test("the task digest removes passwords, tokens, connection strings and API keys
   for (const secret of secrets) assert.equal(digest.includes(secret), false, `digest leaked ${secret}`);
   assert.match(digest, /Connect-VIServer vc01 -User admin -Password <redacted>/);
   assert.match(digest, /FAILED: boom/);
-  assert.match(digest, /EXISTING SKILLS:\n- computer-use \[built in\]/);
+  assert.match(digest, /EXISTING SKILLS:\n- ticket-triage \[built in\]/);
   // Placeholders and ordinary commands survive.
   assert.equal(redactText("$cred = Get-Credential; Invoke-Command -Credential $cred"), "$cred = Get-Credential; Invoke-Command -Credential $cred");
   assert.equal(containsSecret("Get-ADUser -Filter * -Properties PasswordLastSet"), false);

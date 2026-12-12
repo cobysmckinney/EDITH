@@ -153,8 +153,8 @@
 //   webRoute:    { tool, label, group }, optional. Declares the feature's tool
 //                as where websites that need a sign-in or interaction go in
 //                this process (Wingman's browser in the desktop app). The
-//                always-sent prompt, web_fetch and the built-in skills then
-//                name it instead of the computer tool (src/web-routing.js).
+//                always-sent prompt and web_fetch then name it; without
+//                one they say such pages cannot be read (src/web-routing.js).
 // Handler and hook contexts carry taskId: the active task's id, or null.
 //   resultImage: { toolName: (args, result) => path | null }, optional. A PNG or
 //                JPEG file the call produced for the model to look at (a page

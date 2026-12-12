@@ -3,7 +3,6 @@
 // arguments, results or conversation text.
 import { recordDiagnostic } from "./diagnostics.js";
 import { isToolFailure } from "./tool-results.js";
-import { CUA_OPERATIONS } from "./computer/operations.js";
 import { BROWSER_OPERATIONS } from "./browser/operations.js";
 
 const TIMELINE_LIMIT = 40;
@@ -11,7 +10,7 @@ const TIMELINE_LIMIT = 40;
 // A tool's operation is recorded before the tool validates its arguments, and
 // the model can put any text there (a URL, a path). Only an operation the tool
 // is known to have is recorded; anything else is "other".
-const KNOWN_OPERATIONS = new Map([["computer", new Set(CUA_OPERATIONS)], ["browser", new Set(BROWSER_OPERATIONS)]]);
+const KNOWN_OPERATIONS = new Map([["browser", new Set(BROWSER_OPERATIONS)]]);
 
 function toolAction(tool) {
   const operation = tool?.args?.operation;

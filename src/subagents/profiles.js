@@ -24,7 +24,7 @@ const MAX_USER_SUBAGENTS = 24;
 const RESEARCH_TOOLS = ["web_search", "web_fetch", "read_file", "list_files", "search_files", "find_files", "file_info",
   "extract_document", "read_document_excerpt", "memory_search", "session_search"];
 
-// tools: "read-only" (every read-only tool, plus computer observations),
+// tools: "read-only" (every read-only tool),
 //        "all" (every tool a subagent may have), or a list of tool names.
 // readOnly: the host refuses any call that could change something.
 export const BUILT_IN_SUBAGENTS = Object.freeze([
@@ -124,6 +124,9 @@ export function parseSubagentFile(name, content, { isReadOnlyTool = () => false 
   }
   if (fields.access !== undefined && !["read-only", "act"].includes(fields.access)) throw new Error("access must be read-only or act.");
   const readOnly = fields.access ? fields.access === "read-only"
+    // A profile written for 6.4 or earlier may still list the computer tool,
+    // which no longer exists; it is left out as missing, and the profile is
+    // read-only as it was then.
     : tools === "read-only" ? true : tools === "all" ? false : tools.every((tool) => tool === "computer" || isReadOnlyTool(tool));
   const model = fields.model ? text(fields.model, 120, "model") : null;
   return {

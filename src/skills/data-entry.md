@@ -5,23 +5,23 @@ Move structured records from a source (CSV, spreadsheet, document, email or anot
 ## When to use
 
 - "Enter these rows into...", "import this CSV", "copy these contacts into the CRM"
-- Filling a web or desktop form repeatedly from a list
+- Filling a web form repeatedly from a list
 - Moving records between two applications that have no import feature
 
 Don't use for: a single form the user dictates field by field, or bulk imports the destination already supports. If the destination has a CSV import, suggest it first.
 
 ## Before starting
 
-Establish the source, destination, exact field mapping, unique identifier (such as email, order number or SKU) and expected row count. The user's request to enter or import records authorizes ordinary submission, not editing or deleting existing records. Ask about ambiguous mappings before writing. For a website or web app, use browser (Wingman's own browser, when its tool group is listed); if the site asks for a sign-in, show the tab and ask the user to sign in. For a desktop application, or when there is no browser tool, enter data with the computer tool's background, window-targeted actions so the user can keep working; if the destination is not open or background input is refused, ask the user to open it or to allow foreground control. Never type into the destination with SendKeys-style shell scripts.
+Establish the source, destination, exact field mapping, unique identifier (such as email, order number or SKU) and expected row count. The user's request to enter or import records authorizes ordinary submission, not editing or deleting existing records. Ask about ambiguous mappings before writing. For a website or web app, use browser (Wingman's own browser, when its tool group is listed); if the site asks for a sign-in, show the tab and ask the user to sign in. Wingman does not control desktop applications: if the destination is one, or there is no browser tool, say so before writing anything. Never type into the destination with SendKeys-style shell scripts.
 
 ## Procedure
 
 1. Read and validate the source. Use read_file for CSV and text. For .xlsx use extract_document; for other spreadsheets ask for a CSV export. Count rows. Check required fields, formats, duplicates within the source and malformed rows. Done when you have row count, valid count and a list of problems by source ID.
-2. Map fields. Inspect the destination (a browser snapshot for a website, the computer tool for a desktop app) and match source columns to destination labels, not positions. Note required destination fields that have no source, dropdown value sets, and the formats each field expects. Done when every source column is mapped or deliberately skipped and the user has confirmed any guess.
+2. Map fields. Inspect the destination (a browser snapshot) and match source columns to destination labels, not positions. Note required destination fields that have no source, dropdown value sets, and the formats each field expects. Done when every source column is mapped or deliberately skipped and the user has confirmed any guess.
 3. Preserve values. Keep IDs as text, leading zeros, dates, time zones, units, currency and exact spelling. Transform only when the destination requires it, the same way for every row, and state the rule. Trim stray whitespace; never "correct" names or numbers.
 4. Check for duplicates. Before each write, search the destination for the unique ID. If it exists, skip and record it. Do not overwrite or merge unless the user said so. With no reliable duplicate check, stop writes and report the risk.
 5. Pilot one record. Enter the first valid row, submit, reopen the saved record and compare every field with the source. Show the user the result for the first batch unless they said to proceed unattended. Done when one record round-trips exactly.
-6. Enter in small batches. Use refs from the current browser snapshot, or current element tokens with the computer tool, never coordinates from an old observation. Replace field content deliberately: browser fill (one call per record) or type with replace:true; with the computer tool, set_value or browser_type with replace:true. For dropdowns and autocomplete, pick the option whose text exactly matches; if none matches, record an exception instead of choosing the nearest. Before submitting, review the mapped values on the intended record.
+6. Enter in small batches. Use refs from the current browser snapshot, never coordinates from an old observation. Replace field content deliberately: browser fill (one call per record) or type with replace:true. For dropdowns and autocomplete, pick the option whose text exactly matches; if none matches, record an exception instead of choosing the nearest. Before submitting, review the mapped values on the intended record.
 7. Read back each record after saving and compare with the source. A success banner is not proof. Done when every field matches or the mismatch is recorded.
 8. Keep a ledger with one line per source ID: verified, skipped duplicate, invalid, uncertain or failed, with a reason. For a CSV with unique IDs, use the batch tools: batch_link each row's browser submit, then batch_export. Otherwise, past about 20 rows, write it to a workspace file so a later session can resume.
 

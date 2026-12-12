@@ -5,7 +5,6 @@ import { existsSync } from "node:fs";
 import { allTopics, findTopic, MAX_HELP_QUERY_CHARS } from "../help-topics.js";
 import { DOCS_DIR, SKILLS_DIR, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
 import { findProfile, profileLine } from "../subagents/profiles.js";
-import { cuaForegroundAllowed, setCuaForegroundAllowed } from "../computer/cua.js";
 import { readTunables } from "../config.js";
 import { readBuiltInSkills } from "../extensions.js";
 import { createTaskEvidence, openActions, uncheckedActions, describeAction } from "../task-evidence.js";
@@ -113,17 +112,6 @@ export function installCommands(ctx) {
     const notes = { ask: "Every change waits for your approval.", auto: "Changes run without asking; risky commands and Administrator actions still ask.",
       plan: "Read-only: Wingman investigates and presents a plan. Approving it switches to auto and runs it." };
     return display("Mode", `Approval mode: ${ctx.currentMode()}. ${notes[ctx.currentMode()]}`);
-  }
-
-  // Foreground Cua control (process-wide; src/computer/cua.js). A user
-  // command only: nothing the model sends reaches it. Allowed while working.
-  function foregroundCommand(argument) {
-    const value = argument.trim().toLowerCase();
-    if (value === "on" || value === "off") setCuaForegroundAllowed(value === "on");
-    else if (value) return display("Foreground", "Usage: /foreground [on|off]");
-    return display("Foreground", cuaForegroundAllowed()
-      ? "Foreground control is on: Wingman may bring apps to the front, launch apps and use foreground input. /foreground off stops it."
-      : "Foreground control is off: Wingman works in the background and asks you to open or focus apps. /foreground on allows it.");
   }
 
   // The subagents delegate_task can use, as of the last extension reload.
@@ -388,7 +376,6 @@ export function installCommands(ctx) {
     "/author-skill": startAuthorSkill,
     "/learn": startLearn,
     "/mode": modeCommand,
-    "/foreground": foregroundCommand,
     "/subagents": subagentsCommand,
     "/agents": agentsCommandReportingErrors,
     "/tools": toolsCommand,

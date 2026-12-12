@@ -114,7 +114,7 @@ export const SETTINGS = Object.freeze([
   { key: "CONFIRM_TOOLS", type: "boolean", default: false, field: "confirmTools", scope: "request",
     label: "Ask before changes", description: "1: chats without a mode of their own ask before every change (ask mode); 0: they run changes (auto).", help: true, safeForDiagnostics: true,
     group: "Tools and approvals", changedIn: "Settings, General",
-    docs: "What a chat without a chosen approval mode does: 0 runs changes without asking (auto), 1 asks before each operation that may change something (ask), including shell, computer, make_directory and custom tools not declared read-only. Only y approves. See [Approvals and modes](approvals.md)." },
+    docs: "What a chat without a chosen approval mode does: 0 runs changes without asking (auto), 1 asks before each operation that may change something (ask), including shell, make_directory and custom tools not declared read-only. Only y approves. See [Approvals and modes](approvals.md)." },
   { key: "CONFIRM_TOOLS_SKIP", type: "tools", default: null, scope: "request",
     label: "Tools that never ask", description: "Comma-separated tool names exempted from CONFIRM_TOOLS, e.g. edit_file,make_directory.",
     group: "Tools and approvals",

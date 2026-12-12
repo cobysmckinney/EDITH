@@ -10,11 +10,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 
 # Node.js 22 (NodeSource), the GitHub CLI and PowerShell, from their signed apt
-# repositories. PowerShell and the X11 libraries the Cua driver loads are what
-# npm test needs on Linux, as on GitHub's Ubuntu runners.
+# repositories. PowerShell is what npm test needs on Linux, as on GitHub's
+# Ubuntu runners.
 apt-get update -qq
 apt-get install -y -qq ca-certificates curl gnupg git zip unzip openssh-client >/dev/null
-apt-get install -y -qq --no-install-recommends libx11-6 libxi6 libxkbcommon0 >/dev/null
 install -d -m 755 /etc/apt/keyrings
 if [ ! -f /etc/apt/sources.list.d/nodesource.list ]; then
   curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg

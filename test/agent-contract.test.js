@@ -35,7 +35,7 @@ function mockUi() {
   return ui;
 }
 const dependencies = () => ({ executeLlmCall: async () => { throw new Error("no model in this test"); }, loadCustomTools: async () => [],
-  processHooks: false, computerSession: { reset() {}, shutdown() {} } });
+  processHooks: false });
 // A context with every module installed, and the contract that resulted.
 function installedContext(modules = AGENT_MODULES) {
   const ctx = createAgentContext(mockUi(), dependencies());
@@ -52,28 +52,23 @@ function agentSources() {
 
 test("every module shares functions under its own name, and no function is shared twice", () => {
   const { ctx, contract } = installedContext();
-  try {
-    assert.deepEqual(Object.keys(contract), ["agent-state", ...AGENT_MODULES.map(({ name }) => name)]);
-    const shared = Object.values(contract).flat();
-    assert.equal(new Set(shared).size, shared.length);
-    for (const [name, names] of Object.entries(contract)) assert.ok(names.length > 0, name);
-    assert.deepEqual(contextFunctionNames(ctx), [...shared].sort());
-  } finally { ctx.stopForegroundUpdates(); }
+  assert.deepEqual(Object.keys(contract), ["agent-state", ...AGENT_MODULES.map(({ name }) => name)]);
+  const shared = Object.values(contract).flat();
+  assert.equal(new Set(shared).size, shared.length);
+  for (const [name, names] of Object.entries(contract)) assert.ok(names.length > 0, name);
+  assert.deepEqual(contextFunctionNames(ctx), [...shared].sort());
 });
 
 test("every ctx.<name>(...) call in the agent names a function some module shares", () => {
   const { ctx } = installedContext();
-  try {
-    // createAgent adds this one itself, after installing the modules.
-    const provided = new Set([...contextFunctionNames(ctx), "unregisterComputerUser"]);
-    const unknown = [];
-    for (const [file, source] of agentSources()) {
-      for (const match of source.matchAll(/\bctx\.([A-Za-z_$][\w$]*)(?:\?\.)?\(/g)) {
-        if (!provided.has(match[1])) unknown.push(`${file}: ctx.${match[1]}(`);
-      }
+  const provided = new Set(contextFunctionNames(ctx));
+  const unknown = [];
+  for (const [file, source] of agentSources()) {
+    for (const match of source.matchAll(/\bctx\.([A-Za-z_$][\w$]*)(?:\?\.)?\(/g)) {
+      if (!provided.has(match[1])) unknown.push(`${file}: ctx.${match[1]}(`);
     }
-    assert.deepEqual(unknown, []);
-  } finally { ctx.stopForegroundUpdates(); }
+  }
+  assert.deepEqual(unknown, []);
 });
 
 test("installing refuses a module that shares nothing, a non-function or a name already taken", () => {
@@ -96,14 +91,12 @@ test("createAgent installs every module and starts complete", async () => {
 
 test("agent modules call shared functions directly, never with optional chaining", () => {
   const { ctx } = installedContext();
-  try {
-    const shared = new Set(contextFunctionNames(ctx));
-    const optional = [];
-    for (const [file, source] of agentSources()) {
-      for (const match of source.matchAll(/ctx\.([A-Za-z_$][\w$]*)\?\.\(/g)) {
-        if (shared.has(match[1])) optional.push(`${file}: ctx.${match[1]}?.(`);
-      }
+  const shared = new Set(contextFunctionNames(ctx));
+  const optional = [];
+  for (const [file, source] of agentSources()) {
+    for (const match of source.matchAll(/ctx\.([A-Za-z_$][\w$]*)\?\.\(/g)) {
+      if (shared.has(match[1])) optional.push(`${file}: ctx.${match[1]}?.(`);
     }
-    assert.deepEqual(optional, []);
-  } finally { ctx.stopForegroundUpdates(); }
+  }
+  assert.deepEqual(optional, []);
 });

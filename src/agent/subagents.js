@@ -9,8 +9,7 @@
 //     unknown effect blocks a matching retry anywhere, and Wingman's outcome
 //     reflects them;
 //   - the approval prompt (labelled with the subagent's name), the request
-//     deadline, cancellation, /update (a correction stops every child), and
-//     the computer lease.
+//     deadline and cancellation, and /update (a correction stops every child).
 //   - recovery: before each of its batches the conversation's checkpoint is
 //     saved, so a crash leaves both the delegation and the child's in-flight
 //     actions recorded as outcome unknown.
@@ -31,7 +30,6 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { LOAD_TOOLS_NAME, toolGroupOf } from "../toolsets.js";
 import { findProfile } from "../subagents/profiles.js";
 import { SUBMIT_REPORT_DEFINITION, SUBMIT_REPORT_NAME, buildReport, changesFrom, readSources } from "../subagents/report.js";
-import { LEASED_TOOLS } from "./computer-lease.js";
 import { createToolset } from "./tool-groups.js";
 import { frameState } from "./turn-loop.js";
 
@@ -65,7 +63,7 @@ export function subagentDefinitions(profile, rootDefinitions) {
   else if (profile.tools === "read-only") {
     // A tool whose effect depends on the call (the browser: looking or
     // acting) is included; the host refuses its changing calls one by one.
-    chosen = available.filter((definition) => nameOf(definition) === "computer" || typeof definition.effect === "function"
+    chosen = available.filter((definition) => typeof definition.effect === "function"
       || isReadOnlyTool(nameOf(definition), rootDefinitions));
   } else {
     const wanted = new Set(profile.tools);
@@ -283,11 +281,11 @@ export function installSubagents(ctx) {
     };
   }
 
-  // Checked before approval: a read-only subagent's changes, an exhausted
-  // budget, and the desktop held by another subagent are refused outright.
+  // Checked before approval: a read-only subagent's changes and an exhausted
+  // budget are refused outright.
   function childAdmission(child) {
     return (tool) => {
-      const { agent, current } = child;
+      const { agent } = child;
       // Switching the chat to plan mode stops a subagent's changes too.
       const planned = ctx.admitInMode(tool, child);
       if (planned) return planned;
@@ -296,13 +294,6 @@ export function installSubagents(ctx) {
       }
       if (child.stats.tool_calls >= agent.maxToolCalls) {
         return { error: `Not executed: this subagent has used its budget of ${agent.maxToolCalls} tool calls. Finish now with ${SUBMIT_REPORT_NAME}.`, not_executed: true };
-      }
-      if (LEASED_TOOLS.has(tool.name)) {
-        const holder = current.desktopHolder;
-        if (holder && holder !== child) {
-          return { error: `Not executed: the desktop is in use by the ${holder.agent.label} subagent for this request. Work without the computer and clipboard, or report that this step needs them.`, not_executed: true };
-        }
-        current.desktopHolder = child;
       }
       child.stats.tool_calls++;
       return null;
@@ -399,7 +390,6 @@ export function installSubagents(ctx) {
     } finally {
       controller.abort();
       child.taskEvidence.close();
-      if (parent.current.desktopHolder === child) parent.current.desktopHolder = null;
     }
     const stats = { rounds: child.stats.rounds, tool_calls: child.stats.tool_calls, duration_ms: Date.now() - started };
     const report = buildReport(outcome, { profile, observed: child.observed, changes: changesFrom(child.taskEvidence, child.ownActions),

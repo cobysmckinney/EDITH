@@ -1,8 +1,8 @@
 // Direct web access: web_fetch reads a page as text, web_search queries a
 // configured search backend. Both are read-only and much cheaper than driving
 // a browser through screenshots. Pages that need a login or interaction go to
-// Wingman's own browser in the desktop app and to the computer tool elsewhere
-// (src/web-routing.js); web_fetch says so when a page comes back unreadable.
+// Wingman's own browser in the desktop app; elsewhere they cannot be read
+// (src/web-routing.js). web_fetch says so when a page comes back unreadable.
 import { TextDecoder } from "node:util";
 import { interactiveWebRoute, interactiveWebHint } from "./web-routing.js";
 import { readSavedConfig } from "./config.js";
@@ -691,7 +691,7 @@ export const webToolDefinitions = (route = interactiveWebRoute()) => [
     type: "function",
     function: {
       name: "web_fetch",
-      description: `Fetch a public web page or text/JSON URL and return its readable text as Markdown, with source metadata (dates, author, site) when declared. PDF, Office and CSV/TSV files are saved instead and return saved_path for extract_document. Much faster than ${route.label}. Long pages are paged: pass start from next_start (5-minute cache). Local and private-network addresses are refused. Use ${route.label} instead for pages behind a login or that need interaction.`,
+      description: `Fetch a public web page or text/JSON URL and return its readable text as Markdown, with source metadata (dates, author, site) when declared. PDF, Office and CSV/TSV files are saved instead and return saved_path for extract_document. ${route ? `Much faster than ${route.label}. ` : ""}Long pages are paged: pass start from next_start (5-minute cache). Local and private-network addresses are refused. ${route ? `Use ${route.label} instead for pages behind a login or that need interaction.` : "It cannot read pages behind a login or that need interaction."}`,
       parameters: {
         type: "object",
         properties: {

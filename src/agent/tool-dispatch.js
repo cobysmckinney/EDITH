@@ -12,8 +12,6 @@ import { isReadOnlyTool, TOOL_DEFINITIONS } from "../tool-definitions.js";
 import { boundToolResult, toolOperationKey, toolResultFingerprint, awaitWithSignal, isToolFailure } from "../tool-results.js";
 import { toolResultMessage } from "../protocol.js";
 import { toolStepSummary } from "../tool-presentation.js";
-import { imageMessageForComputerResult } from "../vision.js";
-import { MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
 import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere } from "../approvals.js";
@@ -37,14 +35,13 @@ export function toolLocation(args = {}) {
   return "";
 }
 
-// Calls that may share a batch: read-only calls (never the computer, whose
-// observations still take the desktop) and delegated subagents. A subagent
+// Calls that may share a batch: read-only calls and delegated subagents. A subagent
 // that can make changes still runs beside the others: the model asked for
 // them in one reply as independent work, and every change a subagent makes
 // is approved, ordered and recorded inside its own run.
 function runsConcurrently(tool, definitions) {
   if (tool.name === DELEGATE_TOOL_NAME) return true;
-  return tool.name !== "computer" && isReadOnlyTool(tool.name, definitions, tool.args);
+  return isReadOnlyTool(tool.name, definitions, tool.args);
 }
 
 // Groups consecutive concurrent calls into runs of up to MAX_PARALLEL_TOOLS
@@ -78,15 +75,6 @@ export function summarizeToolResult(result = {}, tool = null) {
 }
 
 export const yieldToEventLoop = () => new Promise((resolve) => setImmediate(resolve));
-
-// Observations that normally include a screenshot, so a missing image is
-// worth reporting.
-function expectsObservationImage(operation, args = {}) {
-  if (operation === "get_desktop_state" || operation === "zoom") return true;
-  if (operation === "get_window_state") return args.include_screenshot !== false;
-  if (operation === "get_browser_state") return args.include_screenshot === true;
-  return false;
-}
 
 const riskCategories = (risk) => [...new Set(risk.findings.map((finding) => finding.category))].join("/").slice(0, 80);
 
@@ -489,8 +477,7 @@ export function installToolDispatch(ctx) {
     ctx.recordToolCall(turn, tool, result, failed, failed ? summarizeToolResult(result, tool) : "");
     turn.onToolOutcome?.(tool, result, failed);
     detectRepetition(turn, tool, result, failed);
-    if (tool.name === "computer") queueObservationImage(turn, tool, result);
-    else queueFeatureImage(turn, tool, result);
+    queueFeatureImage(turn, tool, result);
     if (!turn.agent && ctx.queuedImages.length) {
       turn.pendingImages.push(...ctx.queuedImages);
       ctx.queuedImages = [];
@@ -552,18 +539,8 @@ export function installToolDispatch(ctx) {
     return { ...result, tool_group_loaded: `${groupId} (its tools stay available in this conversation)` };
   }
 
-  // Screenshots are sent with the next model request only, never stored.
-  function queueObservationImage(turn, tool, result) {
-    const image = imageMessageForComputerResult(tool.args.operation, result);
-    if (image) {
-      turn.pendingImages.push(image);
-    } else if (result.ok && expectsObservationImage(tool.args.operation, tool.args.arguments)) {
-      turn.sink.activity(`A Cua observation image was unavailable or exceeded the ${MAX_IMAGE_BYTES / 1_000_000} MB image limit; only structured/text results were sent to the model.`, "warning");
-    }
-  }
-
-  // A feature tool's image (a page screenshot), sent like a Cua screenshot:
-  // with the next model request only.
+  // A feature tool's image (a page screenshot) is sent with the next model
+  // request only, never stored.
   function queueFeatureImage(turn, tool, result) {
     const path = featureResultImage(tool, result);
     if (!path) return;

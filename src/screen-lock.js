@@ -1,5 +1,5 @@
-// Whether the user's Windows session is locked, so graphical computer actions
-// can be refused instead of acting on a desktop nobody can see.
+// Whether the user's Windows session is locked, so actions that need someone
+// at the unlocked desktop (an elevation prompt) can be refused instead.
 //
 // Two sources, in order of precedence:
 // 1. Authoritative: the Electron app reports powerMonitor 'lock-screen' and

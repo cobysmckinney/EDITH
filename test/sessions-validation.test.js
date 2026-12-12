@@ -180,21 +180,24 @@ test('160 verified actions archive through atomic session save and recovery with
   await agent.quit();
 });
 
-test('Cua evidence resumes as unresolved metadata and never replays a saved native action', async () => {
-  const { createTaskEvidence } = await import('../src/task-evidence.js');
-  const ledger = createTaskEvidence('cua-resume');
-  const action = ledger.begin('computer', { operation: 'click', arguments: { window: 'w_abcdefgh' } });
-  ledger.record('computer', { operation: 'get_window_state', arguments: { window: 'w_abcdefgh' } }, { ok: true }, 'read-only');
-  const saved = sessions.saveSession({ ...state(), taskEvidence: ledger.snapshot() });
+// The computer tool is gone (27.1, #828); a task 6.4 saved with one still
+// resumes, and its action is never replayed.
+test('a 6.4 task with an unresolved computer action resumes as metadata and never replays it', async () => {
+  const at = (minute) => `2026-12-01T10:0${minute}:00.000Z`;
+  const actionId = 'cua-resume:1';
+  const taskEvidence = { version: 1, taskId: 'cua-resume', nextSerial: 1, verifiedCount: 0,
+    actions: [{ id: actionId, name: 'computer', target: 'window:w_abcdefgh', state: 'outcome_unknown', expectedRevision: null, observedAt: at(1), operation: 'click' }],
+    observations: [{ target: 'window:w_abcdefgh', revision: null, observedAt: at(2), kind: 'computer_state', actionId }] };
+  const saved = sessions.saveSession({ ...state(), taskEvidence });
   let requests = 0;
   const { agent, ui } = await agentWith(async () => { requests++; return final(); });
   await agent.submit(`/resume ${saved.id}`);
   assert.equal(requests, 0);
-  await agent.submit(`/continue ${action.id.split(':')[0]} inspect prior work`);
+  await agent.submit(`/continue ${actionId.split(':')[0]} inspect prior work`);
   const current = sessions.loadSession(sessions.listSessions().find(entry => entry.recovery && entry.conversationId === sessions.loadSession(saved.id).conversationId).id);
-  assert.equal(current.taskEvidence.actions[0].id, action.id);
+  assert.equal(current.taskEvidence.actions[0].id, actionId);
   assert.equal(current.taskEvidence.actions[0].state, 'outcome_unknown');
-  assert.equal(current.taskEvidence.observations[0].actionId, action.id);
+  assert.equal(current.taskEvidence.observations[0].actionId, actionId);
   assert(ui.events.some(e => e[0] === 'message' && /^Effect unknown: /.test(String(e[2]))));
   agent.quit();
 });

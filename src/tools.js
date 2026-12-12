@@ -7,7 +7,6 @@ import {
 import { isPrivateConfigFile, describeProtection, resolveAbsPath } from "./paths.js";
 import { isProbablyBinaryFile, decodeText, encodeText, isLosslessText } from "./binary.js";
 import { runShellTool } from "./shell.js";
-import { COMPUTER_TOOL_NAME, computerExecute } from "./computer.js";
 import {
   listFilesTool, fileInfoTool, deletePathTool, movePathTool, copyPathTool, makeDirectoryTool,
 } from "./file-tools.js";
@@ -376,7 +375,6 @@ export const TOOL_REGISTRY = {
   copy_path: copyPathTool,
   make_directory: makeDirectoryTool,
   [SHELL_TOOL_NAME]: runShellTool,
-  [COMPUTER_TOOL_NAME]: computerExecute,
   [READ_CLIPBOARD_TOOL_NAME]: readClipboardTool,
   [WRITE_CLIPBOARD_TOOL_NAME]: writeClipboardTool,
   [NOTIFY_TOOL_NAME]: notifyExecute,
