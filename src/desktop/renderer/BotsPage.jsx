@@ -7,7 +7,7 @@ import { TaskRow } from './TaskRow.jsx';
 import { MODE_NAMES, JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES } from '../../approval-wording.js';
 import { scheduleLoadError, DEFAULT_WHEN, scheduleFrom, whenFromSchedule, describeSchedule, isHealthJob, canBecomeBot } from './schedule-view.js';
 import { botStatus, botScheduleText, waitingReportsText, notebookAuthorText, diffCountText, botListEntries, entryKindText, filterEntries,
-  upcomingDays, botsPageNotice } from './bots-view.js';
+  upcomingDays, botsPageNotice, botChatAfterSave } from './bots-view.js';
 
 const api = window.edith;
 
@@ -220,6 +220,7 @@ export const BotsPage = memo(function BotsPage({ refresh, focus, view = 'all', o
   const shown = filterEntries(entries, query, describeSchedule);
   const changed = () => onChanged?.();
   const save = async ({ learns, name, instructions, schedule, approvalMode }) => {
+    let made = null;
     if (editing === 'new') {
       if (learns) bots.setData(await api.bots.create({ name, mission: instructions, schedule, approvalMode }));
       else tasks.setData(await api.createScheduledTask({ name, schedule, prompt: instructions, approvalMode }));
@@ -230,13 +231,16 @@ export const BotsPage = memo(function BotsPage({ refresh, focus, view = 'all', o
       tasks.setData(await api.scheduleAction(editing.id, 'edit', health ? { name, schedule } : { name, schedule, prompt: instructions, approvalMode }));
       // "Learns from each run" turned on: the task becomes a bot with the same id, runs and mode.
       if (learns && !health) {
-        tasks.setData(await api.scheduleAction(editing.id, 'make-bot'));
+        made = await api.scheduleAction(editing.id, 'make-bot');
+        tasks.setData(made);
         await bots.reload();
-        show(editing.id);
       }
     }
     setEditing(null);
     changed();
+    // "Save as a bot" opens the new bot's chat; other saves stay on the page.
+    const botChat = botChatAfterSave(editing, made);
+    if (botChat) onChat(botChat);
   };
   const act = (id, action, payload) => api.bots.action(id, action, payload).then(next => { bots.setData(next); changed(); }, problem => { onError(problem); throw problem; });
   const quietAct = (id, action, payload) => act(id, action, payload).catch(() => {});

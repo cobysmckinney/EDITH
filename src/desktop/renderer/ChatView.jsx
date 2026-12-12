@@ -19,6 +19,7 @@ import { copyText } from './clipboard.js';
 import { useCopied, useDismiss, usePreferences, RenameField } from './ui.jsx';
 import { DeleteChatPrompt } from './Dialogs.jsx';
 import { ModelPicker } from './ModelPicker.jsx';
+import { showsModelPicker } from './model-picker-view.js';
 import { useChatActions } from './chat-actions.js';
 import { withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
@@ -195,12 +196,11 @@ function useRouting(chatId, selection, providers) {
   return routing;
 }
 
-// The model picker in the message box (board M4): hidden while there is
-// one provider with one model to choose, the usual managed case.
+// The model picker in the message box (board M4): hidden only while the one
+// provider's full model list has one model (model-picker-view.js).
 function ComposerModel({ summary, providers, busy, onUse, onManage, onError }) {
   const routing = useRouting(summary?.id, summary?.selection, providers);
-  const choices = providers?.providers?.reduce((count, provider) => count + Math.max(1, provider.models?.length ?? 0), 0) ?? 0;
-  if (providers?.providers?.length && choices <= 1) return null;
+  if (!showsModelPicker(providers)) return null;
   return <ModelPicker view={providers} selection={summary?.selection} routing={routing} busy={busy}
     onUse={(providerId, model) => onUse(providerId, model, summary?.id)} onError={onError} onManage={onManage} />;
 }

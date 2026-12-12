@@ -833,6 +833,26 @@ try {
     const savedVisits = JSON.parse(readFileSync(join(fixture, '.edith', 'browser-visits.json'), 'utf8'));
     assert.ok(savedVisits.visits.some(visit => visit.url === `${site}/site/form` && visit.title === 'Smoke portal'), 'the visit is in its own file');
     await shotAcross('browser-library-history');
+    // The data export (Settings, Move to another computer) carries the
+    // history, the bookmarks and the desktop preferences, never the browser
+    // profile with its cookies and site data (#757).
+    {
+      const exportParent = join(fixture, 'Smoke exports');
+      mkdirSync(exportParent, { recursive: true });
+      const realOpenDialog = dialog.showOpenDialog;
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [exportParent] });
+      let exported;
+      try { exported = JSON.parse(await js('window.edith.dataExport(false).then(JSON.stringify)')); }
+      finally { dialog.showOpenDialog = realOpenDialog; }
+      const labels = exported.categories.map(category => category.label);
+      for (const label of ['Browser history', 'Browser bookmarks', 'Desktop preferences']) assert.ok(labels.includes(label), `the export holds ${label}: ${labels.join(', ')}`);
+      const exportedData = readdirSync(exported.folder).find(name => /-data$/.test(name));
+      const exportedVisits = JSON.parse(readFileSync(join(exported.folder, exportedData, 'browser-visits.json'), 'utf8'));
+      assert.ok(exportedVisits.visits.some(visit => visit.url === `${site}/site/form`), 'the exported history lists the visit');
+      assert.equal(typeof JSON.parse(readFileSync(join(exported.folder, exportedData, 'desktop-preferences.json'), 'utf8')).showUsage, 'boolean');
+      assert.equal(existsSync(join(exported.folder, exportedData, 'browser')), false, 'never the browser profile');
+      rmSync(exportParent, { recursive: true, force: true });
+    }
     // Escape (or "Page") brings the page back.
     await js("document.querySelector('#browser-library input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
     await until("!document.getElementById('browser-library')");
@@ -1659,6 +1679,17 @@ try {
   assert.ok(sawBots, 'the tour points at Bots');
   await until("window.edith.tour.status().then(view => view.seenVersion === view.version)");
   await until("document.activeElement?.id === 'input'");
+  // The fixture provider's model list was never listed, so the model picker
+  // stays and can list it (#749). It lists one model: once the providers are
+  // read again (after the next run) the picker goes, checked further down.
+  await until("!!document.querySelector('#composer .model-picker .model-trigger')");
+  await js("document.querySelector('#composer .model-picker .model-trigger').click()");
+  await until("[...document.querySelectorAll('.model-menu button')].some(button => button.textContent === 'Show all models')");
+  await js("[...document.querySelectorAll('.model-menu button')].find(button => button.textContent === 'Show all models').click()");
+  await until("!!document.querySelector('.model-menu') && ![...document.querySelectorAll('.model-menu button')].some(button => button.textContent === 'Show all models') && !document.querySelector('.model-menu .spinner')");
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await until("!document.querySelector('.model-menu')");
+  assert.equal(await js(`window.edith.providers().then(view => view.providers.find(provider => provider.id === ${JSON.stringify(fixtureProvider)})?.modelCount)`), 1, 'the listed catalog is counted');
   await js("document.getElementById('new-chat').click()");
   assert.equal(await js('typeof window.require'), 'undefined');
   assert.equal(await js('typeof window.process'), 'undefined');
@@ -1718,8 +1749,10 @@ try {
   assert.equal(await js("document.getElementById('activity').hidden"), true);
   await shot('conversation');
 
-  // With one model to choose there is no model picker beside Send (#749).
-  assert.equal(await js("!!document.querySelector('#composer .model-picker')"), false, 'no picker with one model');
+  // With one model in the provider's full list there is no model picker
+  // beside Send (#749): the list was loaded above, and the runs since have
+  // read the providers again.
+  await until("!!document.getElementById('input') && !document.querySelector('#composer .model-picker')");
 
   // Sessions: pin, clear the chat, resume from History, rename, delete.
   await chooseInMenu('keep-conversation');
@@ -2110,8 +2143,17 @@ try {
   await js("document.getElementById('bot-learns').click()");
   await until(`document.querySelector('${botsPage} .editor button[type=submit]')?.textContent === 'Save as a bot'`);
   await js(`document.querySelector('${botsPage} .editor button[type=submit]').click()`);
+  // Save as a bot opens the new bot's chat, as "Make this a bot" did; All
+  // bots goes back to the list.
+  await until("!!document.querySelector('.bot-bar') && document.getElementById('chat-title')?.textContent === 'Morning inbox summary'");
+  await until("document.querySelector('.bot-item[data-bot-id=f1f1f1f1]')?.classList.contains('selected') === true");
+  await js("document.querySelector('.bot-bar-close').click()");
+  await until("!document.querySelector('.bot-bar')");
+  await js("document.getElementById('nav-bots').click()");
   await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-sub')?.textContent.startsWith('Bot · learns from each run · Weekdays at')`);
   assert.equal(await js(`document.querySelectorAll('${botsPage} .rows > .row').length`), 3, 'still listed once');
+  await js(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-head').click()`);
+  await until(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
   await until("!!document.querySelector('#bots-list .bot-item[data-bot-id=f1f1f1f1]') && !document.querySelector('#bots-list [data-task-id]')");
   const madeBot = JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.id === 'f1f1f1f1');
   assert.deepEqual([madeBot.kind, madeBot.approval_mode], ['bot', 'ask']);
