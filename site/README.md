@@ -19,7 +19,7 @@ Deploying the site and publishing a release are separate steps: see
 release key and the release script are in
 [docs/maintaining.md](../docs/maintaining.md#releases). The app's default
 update address is `https://agent.ascii.computer/content/`
-(`src/update/updater.js`); `EDITH_UPDATE_URL` still overrides it.
+(`src/update/updater.js`); `WINGMAN_UPDATE_URL` still overrides it.
 
 ## The page
 
@@ -151,7 +151,7 @@ are in [docs/maintaining.md](../docs/maintaining.md#branches)):
   Windows computer with the signing tools can do (see
   [Code signing](../docs/maintaining.md#code-signing)).
 - **beta**: nightly builds of `next`, for copies set to the beta channel
-  (`EDITH_CHANNEL=beta`, or Settings, Updates). A fix made on `master` can be
+  (`WINGMAN_CHANNEL=beta`, or Settings, Updates). A fix made on `master` can be
   published to beta too.
 
 The upload always goes to `ftp://agent.ascii.computer:2121/content/` as
@@ -407,7 +407,7 @@ use nothing else from the file, then `install.mjs` from a copy in `Program
 Files\Wingman` with the SHA-256 it had when downloaded; its output is shown as it
 works. What `Invoke-Elevated` runs is itself copied there and
 checked the same way, since programs running as the user can change the
-temporary folder. Setup (shortcuts, the `edith` command) runs as the user.
+temporary folder. Setup (shortcuts, the `wingman` command) runs as the user.
 The PowerShell either starts is found as `src/windows-system.js` finds it
 (`Get-PowerShellProgram`): PowerShell 7 from Program Files when it is
 installed, else Windows PowerShell 5.1 from System32, by full path, since
@@ -415,7 +415,7 @@ some organizations block 5.1. `install.ps1` itself runs in whichever the
 user has, so both scripts stay free of syntax and commands only one of
 them has (`test/site.test.js` checks), and their tests run in every
 PowerShell the Windows runner has. Neither installs PowerShell 7.
-`EDITH_PER_USER=1` installs both in the user's own folder and asks for
+`WINGMAN_PER_USER=1` installs both in the user's own folder and asks for
 nobody; a copy already in the user's own folder is updated there.
 Neither ever installs Node.js. A release from before #565 still sets itself
 up with Node.js; for one of those, `install.ps1` looks for Node.js for that
@@ -442,8 +442,8 @@ dependencies archive continues where a dropped connection stopped). A refusal
 is reported in a few lines, never as the filter's page. On Windows the
 installed copy's `scripts/install-edith.ps1` then verifies and test-starts the
 desktop runtime and creates the shortcuts. Options are environment variables:
-`EDITH_CHANNEL=beta`, `EDITH_INSTALL_DIR`, on Windows `EDITH_PER_USER=1`, and
-on macOS and Linux `EDITH_BIN_DIR`. `test/site.test.js` covers signatures, tampering, unsafe
+`WINGMAN_CHANNEL=beta`, `WINGMAN_INSTALL_DIR`, on Windows `WINGMAN_PER_USER=1`, and
+on macOS and Linux `WINGMAN_BIN_DIR`. `test/site.test.js` covers signatures, tampering, unsafe
 paths, expiry, channels and the dependencies archive.
 
 Run again where Wingman is installed, the same command updates that copy. The
@@ -460,7 +460,7 @@ be using; the launcher starts the new release the next time Wingman starts.
 The bootstrap itself decides only two things: a git checkout or a copy from
 before 5.2 is left alone without asking the server, and a copy whose channel
 already runs the newest release downloads nothing beyond the manifest. It
-keeps the copy's channel unless `EDITH_CHANNEL` is set, and exits with 0 when
+keeps the copy's channel unless `WINGMAN_CHANNEL` is set, and exits with 0 when
 it installed or updated, 3 when there was nothing to do, 1 when it failed.
 `test/installer-update.test.js` and `test/site.test.js` publish releases that
 carry this checkout's installer and updater (`test/installer-release.js`), so
@@ -486,7 +486,8 @@ All of them print as one installer: a heading, one line per finished step
 On a terminal the running step is a single line that redraws, with a spinner
 and, for downloads, a progress bar (`createReporter` in `install.mjs`; the
 same shape in `scripts/install-edith.ps1`, which `install.ps1` runs with
-`EDITH_SETUP_NESTED=1` so it adds steps without a heading of its own).
+`WINGMAN_SETUP_NESTED=1`, and `EDITH_SETUP_NESTED=1` for a release before
+27.1, so it adds steps without a heading of its own).
 Output that is not a terminal gets the finished steps only, in ASCII, and
 `NO_COLOR` leaves the colours out of `install.mjs` and the shell scripts.
 Symbols follow the terminal: Windows Terminal and UTF-8 locales get `✓`, the

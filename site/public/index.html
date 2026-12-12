@@ -201,16 +201,16 @@
             <li data-os-only="windows">Downloads and verifies the desktop runtime and puts it and Wingman under Program Files (Windows asks for an administrator once, for that step only), then test-starts it and adds Wingman to your Start Menu and Desktop.</li>
             <li data-os-only="macos linux" hidden>Adds an <code>edith</code> command to <code>~/.local/bin</code>.</li>
           </ol>
-          <p class="fine">Read it first: <a href="install.ps1">install.ps1</a>, <a href="install.sh">install.sh</a> and <a href="install.mjs">install.mjs</a>, which does the verifying. For the beta channel, set <code>EDITH_CHANNEL=beta</code> before running it.<span data-os-only="windows"> Without an administrator, set <code>$env:EDITH_PER_USER = '1'</code> first: Wingman then goes in your own folder.</span></p>
+          <p class="fine">Read it first: <a href="install.ps1">install.ps1</a>, <a href="install.sh">install.sh</a> and <a href="install.mjs">install.mjs</a>, which does the verifying. For the beta channel, set <code>WINGMAN_CHANNEL=beta</code> before running it.<span data-os-only="windows"> Without an administrator, set <code>$env:WINGMAN_PER_USER = '1'</code> first: Wingman then goes in your own folder.</span></p>
         </div>
         <div>
           <h3>Platforms</h3>
           <dl class="platforms">
             <dt>Windows 10 and 11, x64</dt><dd>The full desktop app, with Start Menu and Desktop shortcuts.</dd>
-            <dt>macOS and Linux</dt><dd>The terminal interface. The desktop app runs with an Electron you provide (<code>EDITH_ELECTRON_PATH</code>).</dd>
+            <dt>macOS and Linux</dt><dd>The terminal interface. The desktop app runs with an Electron you provide (<code>WINGMAN_ELECTRON_PATH</code>).</dd>
             <dt>Models</dt><dd>Any OpenAI-compatible API, or your Codex or Claude Code sign-in.</dd>
           </dl>
-          <p class="fine">Updates arrive in the desktop app under Settings, Updates. If you use Wingman from the terminal, run the install command again to update. Wingman was called EDITH before: an existing install updates in place and keeps its data. To remove Wingman, run <code>edith uninstall</code> (on Windows too, in a new PowerShell window). It lists what it removes and asks first; your data in <code>~/.edith</code> stays unless you add <code>--data</code>, and Node.js is never touched.</p>
+          <p class="fine">Updates arrive in the desktop app under Settings, Updates. If you use Wingman from the terminal, run the install command again to update. Wingman was called EDITH before: an existing install updates in place and keeps its data. To remove Wingman, run <code>wingman uninstall</code> (<code>edith uninstall</code> on a copy installed before Wingman 27.1; on Windows too, in a new PowerShell window). It lists what it removes and asks first; your data in <code>~/.edith</code> stays unless you add <code>--data</code>, and Node.js is never touched.</p>
         </div>
       </div>
     </section>

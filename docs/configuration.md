@@ -12,17 +12,22 @@ These are read from the environment only:
 
 | Variable | What it does |
 | --- | --- |
-| `EDITH_ELECTRON_PATH` | Use this Electron executable for the desktop app instead of the downloaded runtime (needed outside Windows). |
-| `EDITH_CODEX_PATH`, `EDITH_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when Wingman cannot find it. A path, not a shell command. |
-| `EDITH_NODE` | macOS, Linux and Git Bash: the node executable the shortcut scripts use, when node is not on PATH. (Windows runs on the desktop runtime's own Node.js; the desktop sets this for itself.) |
-| `EDITH_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
-| `EDITH_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
-| `EDITH_UPDATE_URL` | Another update server (https:// or http://). |
-| `EDITH_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
-| `EDITH_INSTALL_DIR`, `EDITH_BIN_DIR` | Where the website installer puts Wingman, and the `edith` command (Windows: `%LOCALAPPDATA%\Microsoft\WindowsApps` by default). |
-| `EDITH_PER_USER` | Windows: `1` has the website installer put Wingman and its desktop runtime in your own folder (`%LOCALAPPDATA%\Programs\Wingman`, `%LOCALAPPDATA%\edith-electron`) instead of under Program Files, so it needs no administrator. |
+| `WINGMAN_ELECTRON_PATH` | Use this Electron executable for the desktop app instead of the downloaded runtime (needed outside Windows). |
+| `WINGMAN_CODEX_PATH`, `WINGMAN_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when Wingman cannot find it. A path, not a shell command. |
+| `WINGMAN_NODE` | macOS, Linux and Git Bash: the node executable the shortcut scripts use, when node is not on PATH. (Windows runs on the desktop runtime's own Node.js; the desktop sets this for itself.) |
+| `WINGMAN_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
+| `WINGMAN_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
+| `WINGMAN_UPDATE_URL` | Another update server (https:// or http://). |
+| `WINGMAN_CLASSIC_CLI` | `1` keeps the plain line-by-line [terminal](terminal.md) instead of the full-screen one. |
+| `WINGMAN_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
+| `WINGMAN_INSTALL_DIR`, `WINGMAN_BIN_DIR` | Where the website installer puts Wingman, and the `wingman` and `edith` commands (Windows: `%LOCALAPPDATA%\Microsoft\WindowsApps` by default). |
+| `WINGMAN_PER_USER` | Windows: `1` has the website installer put Wingman and its desktop runtime in your own folder (`%LOCALAPPDATA%\Programs\Wingman`, `%LOCALAPPDATA%\edith-electron`) instead of under Program Files, so it needs no administrator. |
+| `WINGMAN_SHORTCUT_DIRS` | Folders for the shortcuts `scripts/install-edith.sh` makes, separated by `;`. |
+| `WINGMAN_HOME` | Another folder for Wingman's data, instead of `~/.edith` (an absolute path). |
 | `NO_COLOR` | No colors in the terminal and the installers. |
 | `TERM=dumb` | No interactive rendering in the terminal. |
+
+Each `WINGMAN_` variable above, except `WINGMAN_HOME`, still works under the `EDITH_` name it had before Wingman 27.1 (`EDITH_KEEP_AWAKE`, ...); when both are set, the `WINGMAN_` one is used. A copy of Wingman 6 reads only the `EDITH_` names (and `WINGMAN_HOME`).
 
 <!-- BEGIN GENERATED from src/settings-registry.js by npm run docs:build; edit that file, not this part -->
 
@@ -256,9 +261,9 @@ How many desktop chats may run a task at once. A change applies to the next mess
 
 ### KEEP_AWAKE
 
-1 keeps the computer from idle sleep while a desktop chat or a scheduled task works; the display may still turn off and lock. 0 turns it off at once. EDITH_KEEP_AWAKE in the environment overrides it.
+1 keeps the computer from idle sleep while a desktop chat or a scheduled task works; the display may still turn off and lock. 0 turns it off at once. WINGMAN_KEEP_AWAKE in the environment overrides it.
 
-*Default: 1 · Values: 1 or 0 · Overridden by the environment variable EDITH_KEEP_AWAKE · Changed in: Settings, General*
+*Default: 1 · Values: 1 or 0 · Overridden by the environment variable WINGMAN_KEEP_AWAKE · Changed in: Settings, General*
 
 ### NOTIFY_CHATS
 
