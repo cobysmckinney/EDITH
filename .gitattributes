@@ -26,5 +26,3 @@ site/demo-inputs.json linguist-generated -diff
 # and scripts/bundle.js build from it). Installed copies never run the tests,
 # and some quote malicious commands that network filters refuse to deliver.
 /test export-ignore
-# The eval harness (npm run eval) is a development tool, like the tests.
-/eval export-ignore
