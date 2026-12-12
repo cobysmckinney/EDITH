@@ -39,7 +39,20 @@ CI (`.github/workflows/ci.yml`) runs on pull requests in two jobs: on Linux, the
 - **Full run** (every task, three runs each), before a release: `npm run eval -- --full --compare eval/baselines/<provider>.json`.
 - **Offline**: `npm run eval -- --dry-run` plays each task's scripted rounds through a local stand-in model and needs no provider; `test/eval-harness.test.js` runs it with `npm test`. CI never runs a real model.
 
-The Claude Code runtime is the reference provider and the local model second. Their baselines (`eval/baselines/`, numbers only) are written with `--full --write-baseline <file>`. Tasks, fixtures and the result and baseline formats are described in `eval/README.md` in a checkout.
+The Claude Code runtime is the reference provider and the local model second. Their baselines (`eval/baselines/claude.json` and `eval/baselines/local.json`, numbers only) are written with `--full --write-baseline <file>`. The suite's tasks (twelve in v1, #787), fixtures and the result and baseline formats are described in `eval/README.md` in a checkout. The browser task needs the desktop runtime and a display; elsewhere the run skips it and says so.
+
+### The prompt-change rule
+
+Prompt text grows unless each change is measured, so:
+
+- **A pull request that changes what the model reads** runs the quick check on the Claude Code runtime against its baseline and pastes the result in the pull request, with the request-budget diff. That is any change to `src/protocol.js`, a tool's description or schema (`src/tool-definitions.js`, `src/agent-tools.js`, a feature's tool definition, `src/web.js`), a built-in skill (`src/skills/`), `src/context.js`, `src/agent/request-builder.js` or `src/model-runtimes/`.
+  - Smoke delta: `npm run eval -- --provider <claude provider id> --compare eval/baselines/claude.json` (four tasks, about 0.3 million tokens).
+  - Budget diff: `npm run budget:update`, then the diff of `test/fixtures/request-budget.json` (#783).
+  A task that drops below its baseline pass rate needs a sentence in the pull request on why, or a fix.
+- **Before each release**, the full suite runs on the Claude Code runtime: `npm run eval -- --provider <claude provider id> --full --compare eval/baselines/claude.json` (twelve tasks, three runs each, about 3 million tokens). A release does not ship with a task below its baseline pass rate unless its release notes say why.
+- **A new baseline** is written with `--full --write-baseline eval/baselines/claude.json` when a change is meant to move the numbers, and committed with it; the pull request says why the old one no longer holds.
+
+`.github/pull_request_template.md` asks for both pastes.
 
 ## Built files
 
@@ -181,6 +194,7 @@ Every process start must run the approved electron.exe. This is the checklist th
 | Scheduler, jobs, model app servers (`src/cli.js`, `src/scheduler.js`, `src/model-runtimes/common.js`) | `process.execPath` with `ELECTRON_RUN_AS_NODE`. |
 | Dictation (`src/desktop/main.js` utility process, `src/dictation/transcriber.js`) | `utilityProcess.fork` and `child_process.fork` run the same executable. |
 | PDF printing (`src/artifacts/pdf-runtime.js`) | `resolveElectronExecutable`. |
+| Eval runs that need the browser (`eval/lib/desktop.js`, `eval/desktop-host.js`) | `preparedDesktopRuntime` (Program Files first, never a download); the host starts the run's worker with `process.execPath` and `ELECTRON_RUN_AS_NODE`. |
 | Data import command (`src/data-transfer.js`) | Shows a command that runs `EDITH_NODE`. |
 
 Planned starts (the SYSTEM update task, #729; autostart and the tray host, #776) must run the same `Program Files\Wingman\electron\<folder>\electron.exe`, never one of their own.
