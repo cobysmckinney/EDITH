@@ -44,6 +44,7 @@ import { createProvidersController, settingsGuards } from './providers-controlle
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
 import { createBrowserManager, MAX_FIND_CHARS } from './browser-view.js';
+import { hardenRendererProcesses } from './page-hardening.js';
 import { isTabId } from '../browser/operations.js';
 import { checkCertificateAnswer } from '../browser/client-certificates.js';
 import { setBrowserHost, browserHost } from '../browser/host.js';
@@ -170,6 +171,9 @@ app.on('second-instance', () => {
 });
 
 installCrashReporting();
+// Less for a page to attack on the pinned, older Chromium (#827). Before
+// Electron is ready, as these modules load (src/main.js).
+hardenRendererProcesses(app, { record: outcome => recordDiagnostic('page_hardening', { outcome }) });
 // Without this, Electron answers an uncaught error with a modal box that
 // stops the main process until someone dismisses it (#342).
 keepRunningOnUncaughtErrors();
