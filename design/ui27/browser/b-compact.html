@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B · Compact · Browser QoL mockups</title>
+<link rel="stylesheet" href="../../../src/desktop/style.css">
+<link rel="stylesheet" href="../ui27.css">
+<link rel="stylesheet" href="browser.css">
+<script src="../icons.js"></script>
+<script src="../kit.js"></script>
+<script src="bkit.js"></script>
+</head>
+<body>
+<script>
+const { icon, pointer, site, address, BOOKMARKS, CRM_TABS, MANY_TABS, PAGE, tile, panel, board, callout, esc } = B;
+const { windowFrame, chat, user, reply } = K;
+
+// ---------- Direction B's pieces ----------
+// The tab rail: one tile per tab (site letter; Wingman's dot; ! when the
+// tab waits for you; outlined when unloaded). 44 px, or 196 px with titles.
+function rail(list, { wide = false, dl = '', c = 0 } = {}) {
+  const item = t => `<div class="b-rail-item${t.selected ? ' b-on' : ''}${t.unloaded ? ' u-unloaded' : ''}" title="${esc(t.title)} · ${esc(t.host)}${t.by === 'agent' ? ' · opened by Wingman' : ''}">
+    ${t.loading ? '<span class="spinner" style="flex:none"></span>' : site(t.host)}${t.alert ? '<span class="browser-tab-alert">!</span>' : t.agent ? '<span class="browser-agent-dot"></span>' : ''}${wide ? `<span>${esc(t.title)}</span>` : ''}</div>`;
+  const groups = wide
+    ? `<div class="b-rail-head">Wingman · ${list.filter(t => t.by === 'agent').length} of 8</div>${list.filter(t => t.by === 'agent').map(item).join('')}<div class="b-rail-head">Yours</div>${list.filter(t => t.by !== 'agent').map(item).join('')}`
+    : list.map(item).join('');
+  return `<nav class="b-rail${wide ? ' b-wide' : ''} has-callout" aria-label="Tabs">${groups}
+    <div class="b-rail-item b-rail-new" title="New tab (Ctrl+T)">${icon('plus', 16)}${wide ? '<span>New tab</span>' : ''}</div><span class="b-rail-spacer"></span>
+    ${dl ? `<div class="b-rail-item b-dl-button" title="Downloads">${icon('download', 16)}${dl === 'running' ? '<span class="b-dl-ring"></span>' : '<span class="b-mini browser-agent-dot" style="background:var(--ink)"></span>'}${wide ? '<span>Downloads</span>' : ''}</div>` : ''}
+    ${callout(c, 'top:6px;right:-10px')}</nav>`;
+}
+// The toolbar: show or hide titles, Back, Forward, Reload, one command
+// field (address, search, tabs, bookmarks, actions), the star and More.
+function toolbar(o = {}) {
+  const { url = 'https://contoso.example/pricing', wide = false, focus = false, typed = null, starred = false, zoom = '', insecure = false, loading = false, c = {} } = o;
+  const a = address(url);
+  const text = focus
+    ? `<span class="b-text">${typed !== null ? esc(typed) : ''}<span class="b-caret"></span>${typed ? '' : '<span class="b-muted"> Search tabs, bookmarks, history, or type an address</span>'}</span>`
+    : `<span class="b-text"><span class="b-host">${esc(a.host)}</span><span class="b-path">${esc(a.path)}</span></span>`;
+  return `<div class="b-toolbar has-callout">
+    <button type="button" class="icon-button${wide ? ' b-pressed' : ''}" aria-label="Show tab titles" title="Show tab titles (Ctrl+Shift+S)">${icon('tabs', 16)}</button>
+    <button type="button" class="icon-button b-back-hold" aria-label="Back" title="Back (Alt+Left). Hold for this tab's history">${icon('back', 16)}</button>
+    <button type="button" class="icon-button" aria-label="${loading ? 'Stop' : 'Reload'}">${icon(loading ? 'stop' : 'reload', 16)}</button>
+    <div class="b-cmd${focus ? ' b-focus' : ''} has-callout">${focus ? icon('search', 14) : insecure ? `<span class="b-notsecure">${icon('warn', 13)}Not secure</span>` : site(a.host)}${text}
+      ${!focus && zoom ? `<span class="b-chip">${icon('zoom', 13)}${zoom}</span>` : ''}${focus ? '<span class="b-kbd">Esc</span>' : '<span class="b-kbd">Ctrl L</span>'}${callout(c.cmd, 'top:-10px;left:45%')}</div>
+    <button type="button" class="icon-button${starred ? ' b-pressed' : ''}" aria-label="Bookmark" title="Bookmark this page (Ctrl+D)">${starred ? `<span style="display:inline-flex;color:var(--ink)">${icon('star', 16).replace('fill="none"', 'fill="currentColor"')}</span>` : icon('star', 16)}</button>
+    <button type="button" class="icon-button" aria-label="More">${icon('more', 16)}</button>${callout(c.tools, 'top:-6px;right:4px')}</div>`;
+}
+// The bubble at the bottom left of the page (drawn in the overlay view).
+const bubble = (host, path, { working = false, c = 0 } = {}) => `<div class="b-bubble${working ? ' b-working' : ''}">${working ? 'Wingman → ' : ''}<span class="b-host">${esc(host)}</span><span class="b-path">${esc(path)}</span></div>${callout(c, 'bottom:16px;left:12px')}`;
+// The command palette, over the page (overlay view; the page dims).
+function palette({ input = '', scope = 'All', rows = '', foot = '', c = 0 } = {}) {
+  const scopes = ['All', 'Tabs', 'Bookmarks', 'History', 'Downloads'];
+  return `<div class="b-scrim"></div><div class="b-palette has-callout"><div class="b-palette-input">${icon('search', 16)}<span style="flex:1">${input ? esc(input) : '<span class="b-muted">Search or type an address</span>'}<span class="b-caret"></span></span><span class="b-kbd">Esc</span></div>
+    <div class="b-scopes">${scopes.map(s => `<button type="button" aria-pressed="${s === scope}">${s}</button>`).join('')}</div>
+    <div class="b-palette-list">${rows}</div>${foot ? `<div class="b-pop-foot">${foot}</div>` : ''}${callout(c, 'top:-8px;left:-8px')}</div>`;
+}
+const row = (lead, title, sub, end = '', on = false) => `<div class="b-row${on ? ' b-on' : ''}">${lead}<span class="b-row-text"><span>${title}</span>${sub ? `<small>${sub}</small>` : ''}</span>${end ? `<span class="b-row-end">${end}</span>` : ''}</div>`;
+const crm = (o = {}) => ({ rows: toolbar(o.bar), side: rail(o.tabs ?? CRM_TABS, o.rail) });
+
+// ---------- The chats, from M12 ----------
+const crmRow = { id: 'crm', title: 'Compare the three CRM vendors', sub: 'Reading contoso.example', status: 'working' };
+const others = [
+  { id: 'trip', title: 'Trip report for March', sub: 'Pinned · Tuesday', status: 'idle', pinned: true },
+  { id: 'room', title: 'Book the training room', sub: 'Working in its browser', status: 'working' },
+  { id: 'invoices', title: 'Rename the invoices', sub: 'Finished · 2 h ago', status: 'done' },
+];
+const crmChat = () => chat({
+  header: { browser: true, stop: true, done: false, pill: { label: 'Working', tone: 'working' } },
+  messages: user('Compare the three CRM vendors on our shortlist: price per seat, where they host data, and contract length.')
+    + reply({ live: { steps: [{ action: 'Opened', target: 'fabrikam.example/pricing' }, { action: 'Read', target: 'Fabrikam CRM pricing' }, { action: 'Opened', target: 'contoso.example/pricing', state: 'running' }], status: 'Reading Contoso Relate pricing', time: '0:41' } }),
+  composer: { placeholder: 'Add to the task…' },
+});
+const roomTab = extra => [{ title: 'Room booking · B-214', host: 'facilities.example', by: 'agent', selected: true, ...extra }];
+
+board({
+  id: 'B',
+  title: 'Compact: vertical tabs and one command field',
+  lead: 'The page gets nearly the whole panel. Tabs move to a thin rail on the left; one command field (Ctrl+L) finds addresses, this chat\'s tabs, bookmarks, history, downloads and browser actions. The link bubble, the palette, find and Wingman\'s marks float over the live page in a second view Wingman draws above it.',
+  facts: { title: 'How B handles the native page', items: [
+    '<strong>Overlay view</strong>: a second, Wingman-owned view with a transparent background, laid over the page and sized to what it shows (the bubble, a popover, the palette with its dimmed backdrop). The page stays live. Medium to high cost; needs a spike on Windows and macOS (RESEARCH.md, section 2).',
+    'No bookmarks bar and no status line: about 56 px more page than A.',
+    '<strong>Native menus</strong> for Back\'s history and the rail\'s right-click.',
+    'No new Electron. Fallback if the overlay spike fails: A\'s freeze frame for popovers and a status line for links.',
+  ] },
+  scenes: [
+    {
+      title: 'At rest',
+      lead: 'The CRM chat\'s four tabs are letters on the rail; Contoso is shown, with Wingman\'s dot. The command field shows the site.',
+      height: 780, narrowHeight: 760,
+      html: () => windowFrame({
+        sidebar: { needs: [], chats: [others[0], crmRow, others[1], others[2]], selected: 'crm' },
+        main: crmChat(),
+        panel: panel({ body: PAGE.pricing(), ...crm({ bar: { c: { cmd: 2, tools: 3 } }, rail: { c: 1 } }) }),
+      }),
+      notes: [
+        'The rail: one tile per tab, the shown one inverted, Wingman\'s dot, "!" when a tab waits for you, outlined when unloaded. 44 px; the first button shows titles (196 px, scene 6). It pushes the page aside rather than floating, so a click on the page always reaches the page.',
+        'The command field: site letter and host at rest; Ctrl+L, Ctrl+T or a click opens the palette (scene 4). It replaces the address bar, tab search and the bookmarks drawer.',
+        'Star, and More (find, zoom, browsing data). Back hides Forward behind a long press and Alt+Right to save a button.',
+      ],
+    },
+    {
+      title: 'Bookmarks: the star floats, the palette searches',
+      lead: 'The star\'s editor floats over the live page. All bookmarks is the palette\'s Bookmarks scope (Ctrl+Shift+O).',
+      tiles: [
+        tile('Star pressed: saved, and the editor opens', () => panel({ body: PAGE.pricing() + `<div class="b-pop has-callout" style="top:6px;right:40px;width:290px">
+            <div class="b-pop-head">${icon('star', 15)} Bookmark saved<small>Ctrl+D</small></div>
+            <div class="b-field"><label>Name</label><div class="b-input b-focus">Contoso Relate pricing<span class="b-caret"></span></div></div>
+            <div class="b-field"><label>Tags</label><div class="b-input" style="gap:6px"><span class="b-tag">crm</span><span class="b-tag">vendors</span><span class="b-muted">add…</span></div></div>
+            <div class="b-field"><label>Note for Wingman</label><div class="b-input b-faint">Optional</div></div>
+            <div class="b-actions"><button class="text-button small-button b-left">Remove</button><button class="primary-button small-button">Done</button></div>${callout(1, 'top:-8px;left:-8px')}</div>`,
+          ...crm({ bar: { starred: true } }) })),
+        tile('Ctrl+Shift+O: the palette\'s Bookmarks', () => panel({ body: PAGE.pricing() + palette({ scope: 'Bookmarks', input: '', c: 2,
+            rows: `<div class="b-group">Saved recently</div>${BOOKMARKS.slice(0, 5).map((b, i) => row(site(address(b.url).host), esc(b.title), `${esc(address(b.url).host)}${b.note ? ` · ${esc(b.note)}` : ''}`, b.by === 'agent' ? '<span class="b-tag b-agent">Wingman</span>' : '', i === 0)).join('')}`,
+            foot: '<span>Enter opens · Ctrl+E edits · Delete removes</span><span style="margin-left:auto">Import…</span>' }),
+          ...crm({}) })),
+      ],
+      notes: [
+        'The editor floats over the live page (overlay view). Tags in place of folders: a bookmark can be in several, and the palette filters by them ("#crm"). Stored in the bookmark\'s record, not in the note, so the browser tool can pass them too.',
+        'The palette lists the newest first; typing searches titles, hosts, notes and tags. Each row: title, host, note, a Wingman tag. Import as in A.',
+      ],
+    },
+    {
+      title: 'Hovering a link',
+      lead: 'Chrome\'s bubble, at the bottom left of the page, in the app\'s colours. The rail\'s tooltips are the operating system\'s.',
+      tiles: [
+        tile('Pointer on a link: the bubble', () => panel({ body: PAGE.links('residency') + pointer('152px', '214px') + bubble('contoso.example', '/legal/data-residency', { c: 1 }), ...crm({}) })),
+        tile('Pointer on a tab in the rail', () => panel({ body: PAGE.pricing() + `<div class="b-ostip" style="top:4px;left:4px">Fabrikam CRM pricing · fabrikam.example · opened by Wingman</div>` + pointer('-14px', '6px', 'arrow') + callout(2, 'top:-6px;left:4px'), ...crm({}) })),
+      ],
+      notes: [
+        'The bubble is a small piece of the overlay view, so it can sit over the live page as in Chrome; it moves to the right when the pointer comes near. The host in bold, the path cut in the middle. Electron\'s <code>update-target-url</code>.',
+        'The rail has no titles when narrow, so its tooltip gives the title, the host and who opened the tab. A native <code>title</code> tooltip is drawn by the system above the page.',
+      ],
+    },
+    {
+      title: 'One field for addresses, tabs, bookmarks, history and actions',
+      lead: 'Ctrl+L opens the palette over the dimmed page. It ranks this chat\'s tabs, bookmarks and visited pages, and offers actions by name.',
+      tiles: [
+        tile('Typing "fab"', () => panel({ body: PAGE.pricing() + palette({ input: 'fab', c: 1,
+            rows: `<div class="b-group">This chat's tabs</div>${row(site('fabrikam.example'), '<mark>Fab</mark>rikam CRM pricing', '<mark>fab</mark>rikam.example/pricing', `Switch ${icon('arrowRight', 13)}`, true)}
+              <div class="b-group">Bookmarks</div>${row(site('fabrikam.example'), '<mark>Fab</mark>rikam CRM security', '<mark>fab</mark>rikam.example · SOC 2 report is behind a form', '<span class="b-tag b-agent">Wingman</span>')}
+              <div class="b-group">Visited</div>${row(icon('history', 15), '<mark>Fab</mark>rikam price calculator', '<mark>fab</mark>rikam.example/calculator · yesterday')}
+              ${row(icon('search', 15), 'Search the web for "fab"', '')}`,
+            foot: '<span>↑ ↓ choose · Enter opens · Tab switches scope</span>' }), ...crm({ bar: { focus: true, typed: 'fab' } }) })),
+        tile('Empty: recent, closed tabs and actions', () => panel({ body: PAGE.pricing() + palette({ input: '', c: 2,
+            rows: `<div class="b-group">Closed recently</div>${row(site('fabrikam.example'), 'Fabrikam CRM login', 'fabrikam.example · closed 2 min ago', '<span class="b-kbd">Ctrl Shift T</span>', true)}
+              <div class="b-group">This page</div>${row(icon('search', 15), 'Find in page', '', '<span class="b-kbd">Ctrl F</span>')}${row(icon('zoom', 15), 'Zoom', '100 %', '<span class="b-kbd">Ctrl =</span>')}${row(icon('copy', 15), 'Copy address', 'https://contoso.example/pricing')}${row(icon('tune', 15), 'Site controls', 'Secure connection · may copy and go full screen')}`,
+            foot: '<span>Type an address, or words to search</span>' }), ...crm({ bar: { focus: true } }) })),
+      ],
+      notes: [
+        'Same order as A: this chat\'s tabs, bookmarks, visited (Wingman\'s own list, RESEARCH.md section 4), search. Scope chips narrow it; "@tabs", "@bookmarks", "@history" typed at the start do the same, as in Chrome.',
+        'Empty, it offers what you reach for: the tab just closed, and the page\'s actions with their keys, so the toolbar can stay small. Security shows under Site controls; "Not secure" stays in the field for HTTP pages.',
+      ],
+    },
+    {
+      title: 'Find in page, and zoom',
+      lead: 'Find floats at the top right over the live page, like Chrome\'s. Zoom is per site and shows in the field.',
+      tiles: [
+        tile('Ctrl+F: "hosted"', () => panel({ body: `<div class="u-web"><div class="u-web-bar"><b>Contoso Relate</b><span>Product</span><span>Pricing</span><span>Security</span></div>
+            <div class="u-web-body"><h3>Simple pricing for growing teams</h3><p>Billed monthly. All data <span class="b-hit b-current">hosted</span> in Frankfurt, Germany.</p><p>Enterprise plans can be <span class="b-hit">hosted</span> in the EU or the US. Backups are <span class="b-hit">hosted</span> in a second EU region.</p></div></div>`
+            + `<div class="b-findfloat has-callout"><div class="b-input b-focus">hosted<span class="b-caret"></span></div><span class="b-chip">Aa</span><span style="padding:0 4px">1 of 3</span><button class="icon-button">${icon('chevronUp', 15)}</button><button class="icon-button">${icon('chevronDown', 15)}</button><button class="icon-button">×</button>${callout(1, 'top:-8px;left:-8px')}</div>`, ...crm({}) })),
+        tile('Ctrl+= on a small-print site: 125 %', () => panel({ body: `<div style="zoom:1.25;height:100%">${PAGE.pricing()}</div><div class="b-findfloat has-callout"><button class="icon-button">−</button><b style="padding:0 8px;color:var(--ink)">125 %</b><button class="icon-button">+</button><button class="outline-button small-button" style="height:26px">Reset</button>${callout(2, 'top:-8px;left:-8px')}</div>`,
+          ...crm({ bar: { zoom: '125 %' } }) })),
+      ],
+      notes: [
+        'Floating, the page does not move when find opens. Match case, Enter and Shift+Enter, Escape. Same <code>findInPage</code> as today.',
+        'The zoom box appears for two seconds after Ctrl+= or Ctrl+-, then the level stays in the field until it is 100 % again. <code>setZoomLevel</code>; per site.',
+      ],
+    },
+    {
+      title: 'Many tabs, and unloaded ones',
+      lead: 'Nine tabs: the rail holds them all without scrolling. With titles shown, Wingman\'s and yours are grouped, with Wingman\'s budget.',
+      tiles: [
+        tile('Titles shown: grouped by who opened them', () => panel({ scope: 'This chat\'s browser · <strong>9 tabs</strong>', body: PAGE.pricing(), rows: toolbar({ wide: true }), side: rail(MANY_TABS, { wide: true, c: 1 }) }), 520),
+        tile('Narrow rail: nine letters', () => panel({ scope: 'This chat\'s browser · <strong>9 tabs</strong>', body: PAGE.pricing(), rows: toolbar({}), side: rail(MANY_TABS, { c: 2 }) }), 520),
+      ],
+      notes: [
+        'Wingman\'s tabs first with its budget ("7 of 8", M12 question 3); yours below, which do not count against it. Unloaded tabs in italics; they reload when opened. The rail pushes the page (it resizes once, on your click), never floats over it.',
+        'Narrow, nine tabs still fit in a 470 px panel without scrolling (37 px each); the outlined letters are unloaded, the spinner is loading. Past what fits, the rail scrolls and the palette\'s Tabs scope finds any tab.',
+      ],
+    },
+    {
+      title: 'Downloads',
+      lead: 'The rail shows a Downloads button with the first download. Its list is the palette\'s Downloads scope.',
+      tiles: [
+        tile('One downloading: the palette\'s Downloads', () => panel({ body: PAGE.resources() + palette({ scope: 'Downloads', c: 1,
+            rows: `<div class="b-dl">${icon('file', 18)}<span class="b-row-text"><span>Security whitepaper.pdf</span><small>1.1 of 2.4 MB · contoso.example</small><span class="u-meter"><span style="width:46%"></span></span></span><button class="icon-button">${icon('pause', 14)}</button><button class="icon-button">×</button></div>
+              <div class="b-dl">${icon('table', 18)}<span class="b-row-text"><span>Subprocessor list.xlsx</span><small>48 KB · contoso.example · saved by Wingman</small></span><button class="text-button">Show in folder</button></div>
+              <div class="b-dl">${icon('file', 18)}<span class="b-row-text"><span style="color:var(--faint)">Fabrikam pricing.pdf</span><small>Cancelled · fabrikam.example</small></span><button class="text-button">Retry</button></div>`,
+            foot: '<span>In your Downloads folder</span><span style="margin-left:auto">Open folder</span>' }), ...crm({ bar: { url: 'https://contoso.example/security' }, rail: { dl: 'running' } }) })),
+        tile('Finished: a note over the page, for a moment', () => panel({ body: PAGE.resources() + `<div class="b-pop has-callout" style="right:10px;bottom:10px;flex-direction:row;align-items:center;gap:10px;padding:8px 8px 8px 12px">${icon('check', 15)}<span><b>Security whitepaper.pdf</b> saved</span><button class="text-button small-button">Show in folder</button><button class="icon-button" style="width:26px;height:26px">×</button>${callout(2, 'top:-8px;left:-8px')}</div>`,
+          ...crm({ bar: { url: 'https://contoso.example/security' }, rail: { dl: 'done' } }) })),
+      ],
+      notes: [
+        'Pause, cancel, retry; where it came from; "saved by Wingman". The ring on the rail\'s button runs while a download does.',
+        'A note at the bottom right of the page for 8 seconds (overlay view), then the dot on the rail\'s button.',
+      ],
+    },
+    {
+      title: 'Error pages',
+      lead: 'The panel\'s own pages, as in A, filling the page area beside the rail.',
+      tiles: [
+        tile('A typo in the address', () => panel({ body: `<div class="browser-failed b-failed" role="alert">${icon('globe', 28)}<h2>This site can't be found</h2><p class="b-failed-host">contsoo.example</p><p>Check the address for a typo.</p>
+            <p>Did you mean <a class="settings-link" style="text-decoration:underline">contoso.example</a>? You visited it today.</p><div class="b-failed-actions"><button class="outline-button small-button">Go back</button><button class="primary-button small-button">Try again</button></div></div>`,
+          ...crm({ bar: { url: 'https://contsoo.example/pricing' } }) })),
+        tile('No connection', () => panel({ body: `<div class="browser-failed b-failed" role="alert">${icon('globe', 28)}<h2>No connection</h2><p class="b-failed-host">contoso.example</p><p>Check that this computer is online. The page reloads by itself when the connection is back.</p>
+            <p class="b-wing">Wingman is waiting for the connection and will continue in this tab.</p><div class="b-failed-actions"><button class="primary-button small-button">Try again</button></div></div>`,
+          ...crm({ rail: {} }) })),
+      ],
+      notes: [
+        'As in A: host in large type, Go back, a "Did you mean" from bookmarks and visited pages only.',
+        'Offline pages reload by themselves when the network returns (Electron\'s <code>net.online</code> and a retry). Wingman\'s tabs say what Wingman does meanwhile.',
+      ],
+    },
+    {
+      title: 'Wingman drives the page, and the hand-offs both ways',
+      lead: 'Wingman\'s target gets a ring and its action a pill, both over the page. Take over pauses Wingman in this tab until you hand it back.',
+      tiles: [
+        tile('Wingman is clicking', () => panel({ scope: 'This chat\'s browser · <strong>1 tab</strong>', body: PAGE.rooms(true) + `<div class="b-pop has-callout" style="left:50%;bottom:12px;transform:translateX(-50%);flex-direction:row;align-items:center;gap:10px;padding:6px 6px 6px 12px;white-space:nowrap"><span class="browser-agent-dot"></span><span class="b-row-text"><span>Clicking "Book 08:00 – 12:00"</span><small>→ facilities.example/bookings/new</small></span><button class="outline-button small-button" style="height:28px">Take over</button>${callout(1, 'top:-8px;left:-8px')}</div>`,
+          rows: toolbar({ url: 'https://facilities.example/rooms/b-214' }), side: rail(roomTab({ agent: true })) })),
+        tile('Wingman needs you (today\'s hand-off, unchanged)', () => panel({ scope: 'This chat\'s browser · <strong>1 tab</strong>', body: PAGE.signin(),
+          rows: toolbar({ url: 'https://facilities.example/login' }) + `<div class="browser-handoff"><p class="browser-handoff-text"><strong>Wingman needs you:</strong> Sign in with your work account. I will continue with the booking after that.</p><div class="browser-handoff-actions"><button class="outline-button small-button">I can't do this</button><button class="primary-button small-button">Done, continue</button></div></div>`,
+          side: rail(roomTab({ alert: true })) })),
+        tile('You took over: Wingman is paused here', () => panel({ scope: 'This chat\'s browser · <strong>1 tab</strong>', body: PAGE.rooms() + `<div class="b-pop has-callout" style="left:50%;bottom:12px;transform:translateX(-50%);flex-direction:row;align-items:center;gap:10px;padding:6px 6px 6px 12px;white-space:nowrap">${icon('pause', 14)}<span>You have this tab. Wingman waits.</span><button class="primary-button small-button" style="height:28px">Hand back</button>${callout(3, 'top:-8px;left:-8px')}</div>`,
+          rows: toolbar({ url: 'https://facilities.example/rooms/b-214' }), side: rail(roomTab({})) })),
+        tile('Hand back, with a word for Wingman', () => panel({ scope: 'This chat\'s browser · <strong>1 tab</strong>', body: PAGE.rooms() + `<div class="b-pop has-callout" style="left:50%;bottom:12px;transform:translateX(-50%);width:min(380px,90%)">
+            <div class="b-field"><label>Tell Wingman (optional)</label><div class="b-input b-focus">Book the afternoon instead, the morning is taken<span class="b-caret"></span></div></div>
+            <div class="b-actions"><button class="text-button small-button b-left">Keep it</button><button class="primary-button small-button">Hand back</button></div>${callout(4, 'top:-8px;left:-8px')}</div>`,
+          rows: toolbar({ url: 'https://facilities.example/rooms/b-214' }), side: rail(roomTab({})) })),
+      ],
+      notes: [
+        'The ring marks the element Wingman acts on and the pill names the action and where it leads. Both are in the overlay view, never in the page (a style in the page would change its layout and could be seen by its scripts). Take over is always there while Wingman works in the tab.',
+        'Wingman\'s own hand-off stays the bar above the page: it must not be missed, and it is in the app\'s view, not the overlay.',
+        'Take over pauses Wingman\'s browser actions in this tab (a pause in the tool\'s dispatch: frame policy, not a second loop). The chat says "Paused: you have the browser". Your keys and clicks go to the page as always.',
+        'Hand back, optionally with a note that reaches Wingman as your message in the chat. "Keep it" closes the box and keeps the tab.',
+      ],
+    },
+  ],
+  questions: [
+    { q: 'Build the overlay view (a second view over the page) at all?', rec: 'only after a one-day spike on Windows and macOS shows it stays on top, takes no clicks outside its shapes, and costs little memory. Without it, B falls back to A\'s still pictures and status line, and loses most of its point.' },
+    { q: 'Tags instead of folders?', rec: 'tags fit a palette better (a bookmark in several places, "#crm" filters), folders fit a bar. Pick one for all directions.' },
+    { q: 'Vertical tabs in a 530 px panel?', rec: 'only as the 44 px rail. Titles on demand push the page; they never float.' },
+  ],
+});
+</script>
+</body>
+</html>
