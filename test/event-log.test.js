@@ -52,3 +52,41 @@ test('event log lines are written together: before the log is read, and shortly 
   } finally { writes.mock.restore(); syncBuiltinESMExports(); }
   assert.match(fs.readFileSync(eventLogPath(), 'utf8'), /"event":"timed"/);
 });
+
+// #770: a failed write (antivirus or the indexer holding the file) is
+// counted and retried later, never the end of the log for the process.
+test('a failed write is retried after a backoff, and debug packs count the failures', async () => {
+  const { flushEventLog, eventLogHealth, eventLogWriting } = await import('../src/event-log.js');
+  const { buildDebugPack, describeDebugPack } = await import('../src/debug.js');
+  readRecentEvents(1); // writes whatever earlier tests left waiting
+  const failuresBefore = eventLogHealth().write_failures;
+  let refuse = true;
+  const original = fs.appendFileSync;
+  const writes = mock.method(fs, 'appendFileSync', (...args) => {
+    if (refuse) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return original(...args);
+  });
+  syncBuiltinESMExports();
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  try {
+    appendEventLine({ event: 'kept', count: 1 });
+    flushEventLog();
+    assert.equal(writes.mock.callCount(), 5, 'busy: tried again at once a few times (retryWhileBusy)');
+    assert.equal(eventLogHealth().write_failures, failuresBefore + 1);
+    assert.equal(eventLogHealth().failing, true);
+    assert.equal(eventLogWriting(), false, 'packs carry the in-memory events meanwhile');
+    appendEventLine({ event: 'kept', count: 2 });
+    flushEventLog();
+    assert.equal(writes.mock.callCount(), 5, 'not again before the retry is due');
+    const pack = buildDebugPack();
+    assert.equal(pack.event_log.write_failures, failuresBefore + 1);
+    assert.match(describeDebugPack(pack), new RegExp(`^Event log: ${failuresBefore + 1} write failures? since start; failing now, retried later$`, 'm'));
+    refuse = false;
+    mock.timers.tick(30_000);
+    flushEventLog();
+    assert.equal(eventLogHealth().failing, false);
+    assert.equal(eventLogWriting(), true);
+  } finally { mock.timers.reset(); writes.mock.restore(); syncBuiltinESMExports(); }
+  const kept = readRecentEvents(20).filter(entry => entry.event === 'kept');
+  assert.deepEqual(kept.map(entry => entry.count), [1, 2], 'the lines that waited are written in order');
+});

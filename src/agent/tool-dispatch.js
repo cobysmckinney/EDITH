@@ -18,6 +18,7 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
 import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
+import { toolStarted } from "../watchdog-state.js";
 import { BOOKKEEPING_TOOLS } from "../task-evidence.js";
 import { workspaceDirectory } from "../workspace.js";
 import { featurePreflight, featureToolLocation, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage,
@@ -349,8 +350,11 @@ export function installToolDispatch(ctx) {
         hookContext({ signal: context.signal, actionId: actionIds.get(tool) ?? null }));
       if (featureRefusal) return featureRefusal;
       onDispatch();
+      // The watchdog names the tool running during a stall (src/watchdog.js).
+      const finished = toolStarted(tool.name);
       // Parameters a feature added (a batch_link) are its hooks', not the tool's.
-      return handler(ownToolArgs(tool.name, tool.args), context);
+      try { return Promise.resolve(handler(ownToolArgs(tool.name, tool.args), context)).finally(finished); }
+      catch (error) { finished(); throw error; }
     }), context.signal);
     if (tool.name === "save_skill" && result?.action === "skill_saved") ctx.skillAuthoringName = "";
     return result;

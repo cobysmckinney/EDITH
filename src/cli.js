@@ -98,6 +98,12 @@ export function start() {
   });
 }
 
+// Stalls and process health of the long-running modes (src/watchdog.js).
+async function startProcessWatchdog(phase) {
+  const [{ startWatchdog }, { livePowerShellHosts }] = await Promise.all([import("./watchdog.js"), import("./ps-session.js")]);
+  startWatchdog({ phase, facts: () => ({ shell_hosts: livePowerShellHosts() }) });
+}
+
 // How often a background scheduler started by "Run when Wingman is closed"
 // checks that the switch is still on.
 const SIGN_IN_CHECK_MS = 30_000;
@@ -129,6 +135,7 @@ async function runSchedulerDaemon(options = []) {
     log(`Another Wingman background scheduler (pid ${daemon.runningDaemon()?.pid}) is already running; exiting.`);
     return;
   }
+  await startProcessWatchdog("scheduler");
   const { startScheduler, schedulerStatus, sendRunNotification } = await import("./scheduler.js");
   const scheduler = startScheduler({ keepAlive: true, notify: sendRunNotification, role: "background", onEvent: ({ type, job, result }) =>
     log(type === "started" ? `started ${job.id} ${job.name}` : `finished ${job.id} ${job.name}: ${result.outcome}${result.runRecord ? ` (${result.runRecord})` : ""}`) });
@@ -156,6 +163,7 @@ function failed(error) {
 
 function runJob(argv) {
   installCrashReporting();
+  startProcessWatchdog("run-job").catch((error) => recordDiagnostic("watchdog_start_failed", { phase: "run-job", error }));
   return import("./scheduler.js").then(({ runJobCli }) => runJobCli(argv[3])).then((result) => {
     // Finished or Verified: the run went as planned.
     process.exitCode = isSuccess(result.outcome) ? 0 : 1;

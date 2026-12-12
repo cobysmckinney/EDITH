@@ -4,6 +4,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, chmodSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { join } from "node:path";
 import { LOG_DIR } from "./constants.js";
+import { retryWhileBusy } from "./store-file.js";
 
 const RETENTION_DAYS = 30;
 const MAX_TOTAL_BYTES = 50_000_000;
@@ -15,7 +16,21 @@ const FILE_PATTERN = /^events-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const PRUNE_EVERY_APPENDS = 1_000;
 let preparedDay = null;
 let appendsSincePrune = 0;
-let failed = false;
+
+// A failed write never turns the log off (antivirus or the indexer can hold
+// the file for a moment, for days on end in a long-running desktop). The
+// lines wait, at most MAX_WAITING_LINES of them (the oldest are dropped
+// first), and the write is tried again after RETRY_FIRST_MS, then after
+// twice as long each time, up to RETRY_LONGEST_MS. Debug packs show the
+// counts (eventLogHealth).
+const RETRY_FIRST_MS = 30_000;
+const RETRY_LONGEST_MS = 300_000;
+const MAX_WAITING_LINES = 1_000;
+let writeFailures = 0;
+let droppedLines = 0;
+let failing = false;
+let retryDelay = 0;
+let retryAt = 0;
 
 // The test runner sets NODE_TEST_CONTEXT; tests opt in with EDITH_LOG=1 so a
 // test run never writes into the developer's real ~/.edith.
@@ -62,10 +77,16 @@ function prepare(day) {
   appendsSincePrune = 0;
 }
 
-// Logging must never break the agent: one failure disables it for the process.
+// Logging must never break the agent: a failure is counted and retried.
 // True while this process's diagnostic events also reach the file log.
 export function eventLogWriting() {
-  return !failed && eventLogEnabled();
+  return !failing && eventLogEnabled();
+}
+
+// Counts only: how often writing failed since this process started, how
+// many lines were dropped while it failed, and whether it fails now.
+export function eventLogHealth() {
+  return { write_failures: writeFailures, dropped_lines: droppedLines, waiting_lines: buffered.length, failing };
 }
 
 // Lines wait here briefly and are written together: one file append for the
@@ -82,50 +103,61 @@ let exitHooked = false;
 
 const dayOf = (date) => date.toISOString().slice(0, 10);
 
-export function flushEventLog() {
+// While writing fails, the waiting lines are written only once the retry is
+// due; retry: true (the process is exiting) tries at once.
+export function flushEventLog({ retry = false } = {}) {
   clearTimeout(flushTimer);
   flushTimer = null;
   if (!buffered.length) return;
-  const lines = buffered, at = bufferedAt;
-  buffered = [];
-  if (failed) return;
+  if (failing && !retry && Date.now() < retryAt) { scheduleTimer(retryAt - Date.now()); return; }
+  // Lines that waited through a failure go to the file of the first one's day.
+  const day = dayOf(bufferedAt);
   try {
-    const day = dayOf(at);
     if (day !== preparedDay || appendsSincePrune >= PRUNE_EVERY_APPENDS) prepare(day);
-    appendFileSync(eventLogPath(at), lines.join(""), { mode: 0o600 });
-    appendsSincePrune += lines.length;
-    if (appendsSincePrune >= PRUNE_EVERY_APPENDS) prepare(day);
+    retryWhileBusy(() => appendFileSync(eventLogPath(bufferedAt), buffered.join(""), { mode: 0o600 }));
   } catch {
-    failed = true;
+    writeFailed();
+    return;
   }
+  appendsSincePrune += buffered.length;
+  buffered = [];
+  failing = false;
+  retryDelay = 0;
+  try { if (appendsSincePrune >= PRUNE_EVERY_APPENDS) prepare(day); } catch { /* pruned with the next write */ }
 }
 
-function scheduleFlush() {
+function writeFailed() {
+  writeFailures++;
+  failing = true;
+  retryDelay = Math.min(retryDelay ? retryDelay * 2 : RETRY_FIRST_MS, RETRY_LONGEST_MS);
+  retryAt = Date.now() + retryDelay;
+  scheduleTimer(retryDelay);
+}
+
+function scheduleTimer(delay) {
   if (!exitHooked) {
     exitHooked = true;
     // A folder removed meanwhile (a test's fixture home) is not created again.
-    process.once("exit", () => { if (existsSync(LOG_DIR)) flushEventLog(); });
+    process.once("exit", () => { if (existsSync(LOG_DIR)) flushEventLog({ retry: true }); });
   }
   if (flushTimer) return;
-  flushTimer = setTimeout(flushEventLog, FLUSH_MS);
+  flushTimer = setTimeout(flushEventLog, delay);
   flushTimer.unref?.();
 }
 
 export function appendEventLine(entry) {
-  if (failed || !eventLogEnabled()) return;
-  try {
-    const line = JSON.stringify(entry);
-    if (line.length > MAX_LINE_CHARS) return;
-    const now = new Date();
-    // One file per day: lines from before midnight go to their own day's file.
-    if (buffered.length && dayOf(now) !== dayOf(bufferedAt)) flushEventLog();
-    if (!buffered.length) bufferedAt = now;
-    buffered.push(`${line}\n`);
-    if (buffered.length >= MAX_BUFFERED_LINES) flushEventLog();
-    else scheduleFlush();
-  } catch {
-    failed = true;
-  }
+  if (!eventLogEnabled()) return;
+  let line;
+  try { line = JSON.stringify(entry); } catch { return; }
+  if (line.length > MAX_LINE_CHARS) return;
+  const now = new Date();
+  // One file per day: lines from before midnight go to their own day's file.
+  if (buffered.length && !failing && dayOf(now) !== dayOf(bufferedAt)) flushEventLog();
+  if (buffered.length >= MAX_WAITING_LINES) { buffered.shift(); droppedLines++; }
+  if (!buffered.length) bufferedAt = now;
+  buffered.push(`${line}\n`);
+  if (buffered.length >= MAX_BUFFERED_LINES && !failing) flushEventLog();
+  else scheduleTimer(FLUSH_MS);
 }
 
 // Lines from the end of one file, reading at most maxBytes. A line cut by the

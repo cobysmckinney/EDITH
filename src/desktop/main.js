@@ -66,6 +66,8 @@ import { isElectronExecutable } from '../launcher-executable.js';
 import { notifyExecute } from '../notify.js';
 import { createQuitTeardown } from './quit-teardown.js';
 import { coalesced } from './coalesce.js';
+import { startWatchdog } from '../watchdog.js';
+import { livePowerShellHosts } from '../ps-session.js';
 
 // Company root certificates from the Windows store, for HTTPS on work networks
 // (model APIs and updates), as a browser would trust them.
@@ -281,6 +283,17 @@ function createChats() {
   setDebugStateProvider(() => manager.debugState());
   onIncidentSaved(path => globalActivity(`Debug pack saved automatically: ${path}`, 'error'));
   return manager;
+}
+
+// Numbers for the watchdog's process_health record: chats, PowerShell hosts
+// and the totals of every process of the app (renderers, GPU, utilities).
+function desktopHealthFacts() {
+  const view = chats?.list();
+  const metrics = app.getAppMetrics();
+  return { open_chats: view?.chats.length, working_chats: view?.working, shell_hosts: livePowerShellHosts(),
+    app_processes: metrics.length,
+    app_memory_mb: metrics.reduce((sum, metric) => sum + (metric.memory?.workingSetSize ?? 0), 0) / 1024,
+    app_cpu_percent: metrics.reduce((sum, metric) => sum + (metric.cpu?.percentCPUUsage ?? 0), 0) };
 }
 
 // bytes: what the conversation takes on disk, every record of it together.
@@ -1025,6 +1038,12 @@ app.whenReady().then(async () => {
       ? 'Screen locked: Wingman keeps working on non-screen steps; desktop actions wait until you unlock.'
       : 'Screen unlocked.') });
   onQuit(() => power.dispose());
+  // Stalls and process health of this process (../watchdog.js). A computer
+  // waking from sleep makes every timer late: that is not a stall.
+  const sleeps = [];
+  for (const name of ['suspend', 'resume']) powerMonitor.on(name, () => { sleeps.push(Date.now()); if (sleeps.length > 4) sleeps.shift(); });
+  const watchdog = startWatchdog({ phase: 'desktop', slept: (from, to) => sleeps.some(at => at >= from && at <= to), facts: desktopHealthFacts });
+  onQuit(() => watchdog.stop());
   // The shared PowerShell parse worker (check_script, run_shell syntax checks).
   app.on('will-quit', () => disposeScriptCheck());
   installChatHandlers();
