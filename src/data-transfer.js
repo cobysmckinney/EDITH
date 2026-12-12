@@ -10,11 +10,14 @@
 //
 // Import copies those entries into ~/.edith. It refuses while Wingman runs and,
 // unless --replace is given, when any of them already holds data here; with
-// --replace the data it replaces is moved aside, not deleted.
+// --replace the data it replaces is moved aside, not deleted. A file kept by
+// a store that has its own export (`portable`) is checked as that store
+// reads it and written through the store; one that is not usable is left
+// out, and the import says so.
 import { readEnv } from "./env-names.js";
 import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { currentRelease } from "./update/release.js";
 import { installRoot } from "./update/versions.js";
@@ -26,6 +29,8 @@ import { keyStore } from "./key-store.js";
 import { sameAddress } from "./provider-presets.js";
 import { listProcesses, recordedEdithProcesses, scannedEdithProcesses, runtimeCacheDirectory } from "./update/uninstall.js";
 import { DATA_DIR_LABEL, dataDir, dataDirLabel } from "./data-dir.js";
+import { PREFERENCES_PATH, portablePreferences, restorePreferences } from "./desktop/preferences.js";
+import { VISITS_PATH, portableVisits, restoreVisits } from "./browser/visits.js";
 
 export const MANIFEST_NAME = "edith-export.json";
 export const DATA_FOLDER = "edith-data";
@@ -95,7 +100,11 @@ function providersWithKeys(text, store) {
 
 // What moves, in ~/.edith. `keys` marks a file whose secrets are removed
 // unless the user asks for them; `withKeys` puts back the ones held in the
-// protected store when they are asked for.
+// protected store when they are asked for. `portable` (text, now) is a
+// store's file as the export writes it and the import checks it (throws when
+// it is not usable); `restore` (value, path) writes it through that store.
+// The desktop preferences and the browser history are files 6.4 never reads
+// (#826): a 6.4 import of a newer export leaves them out by their ids.
 export const CATEGORIES = Object.freeze([
   { id: "memory", path: "memory", label: "Memories" },
   { id: "skills", path: "skills", label: "Skills, with their history" },
@@ -114,6 +123,9 @@ export const CATEGORIES = Object.freeze([
   { id: "notes", path: "notes.md", label: "Notes" },
   { id: "config", path: "config", label: "Settings", keys: stripConfigKeys, withKeys: configWithKeys },
   { id: "providers", path: "providers.json", label: "Model providers", keys: stripProviderKeys, withKeys: providersWithKeys },
+  { id: "preferences", path: basename(PREFERENCES_PATH), label: "Desktop preferences", portable: portablePreferences, restore: restorePreferences },
+  // Addresses and titles only: never the browser profile (cookies, stored site data, passwords).
+  { id: "browser-history", path: basename(VISITS_PATH), label: "Browser history", portable: portableVisits, restore: restoreVisits },
 ].map(Object.freeze));
 
 // Said with every export and import: what is not in an export, and why.
@@ -195,14 +207,18 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
   if (isWithin(source, target)) throw new Error("Export to a folder outside your Wingman data folder.");
   if (!folderIsEmpty(target)) throw new Error(`${target} is not empty. Choose a new or empty folder.`);
   mkdirSync(join(target, DATA_FOLDER), { recursive: true, mode: 0o700 });
-  const included = [], removedKeys = [], linked = [];
+  const included = [], removedKeys = [], leftOut = [];
   for (const category of CATEGORIES) {
     const from = join(source, category.path);
-    if (isLink(from)) { linked.push(`${category.label}: ${category.path} is a link, which an export never follows; copy what it points to yourself`); continue; }
+    if (isLink(from)) { leftOut.push(`${category.label}: ${category.path} is a link, which an export never follows; copy what it points to yourself`); continue; }
     const files = listFiles(from);
     if (!files.length) continue;
     const to = join(target, DATA_FOLDER, category.path);
-    if (category.keys && !withKeys) {
+    if (category.portable) {
+      let value;
+      try { value = category.portable(readFileSync(from, "utf8"), now.getTime()); } catch { leftOut.push(`${category.label}: not exported (the file could not be read)`); continue; }
+      writeFileSync(to, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+    } else if (category.keys && !withKeys) {
       let stripped;
       // A file that cannot be read cannot have its keys removed: it stays here.
       try { stripped = category.keys(readFileSync(from, "utf8")); } catch { removedKeys.push(`${category.label}: not exported (the file could not be read)`); continue; }
@@ -218,7 +234,7 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
     included.push({ id: category.id, path: category.path, files: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0) });
   }
   const manifest = { format: FORMAT, version: 1, edith: version, created_at: now.toISOString(), keys_included: withKeys === true,
-    categories: included, not_moved: [...linked, ...NOT_MOVED, ...(withKeys ? [] : ["API keys: enter them again in Settings, Models"])] };
+    categories: included, not_moved: [...leftOut, ...NOT_MOVED, ...(withKeys ? [] : ["API keys: enter them again in Settings, Models"])] };
   writeFileSync(join(target, MANIFEST_NAME), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
   return { folder: target, manifest, removedKeys };
 }
@@ -259,10 +275,11 @@ function missingJobFolders(home) {
     .map((job) => `${String(job.name ?? job.id).slice(0, 80)} (${job.workspace.slice(0, 200)})`);
 }
 
-// What the user has to do again after an import.
-function redoList(imported, keysIncluded, home) {
+// What the user has to do again after an import. unusable: categories left
+// out because their file in the export could not be used.
+function redoList(imported, keysIncluded, home, unusable = []) {
   const ids = new Set(imported.map((category) => category.id));
-  const redo = [];
+  const redo = unusable.map((category) => `${category.label}: not imported (the file in the export could not be read).`);
   if (!keysIncluded && (ids.has("config") || ids.has("providers"))) redo.push("Enter your API keys again in Settings, Models (the export did not include them).");
   redo.push("Sign in to Microsoft 365 again in Settings, Connections, if you used it.");
   redo.push("Sign in again to the websites you used in Wingman's browser.");
@@ -279,7 +296,11 @@ function undoImport(target, backup, copied, movedAside) {
   try {
     // A category that was copied into held no files and no link (or it was
     // moved aside first), so removing it removes only what the import wrote.
-    for (const category of copied) rmSync(join(target, category.path), { recursive: true, force: true });
+    for (const category of copied) {
+      rmSync(join(target, category.path), { recursive: true, force: true });
+      // A store write keeps a copy beside a config file; the store makes it again from the file.
+      if (CATEGORIES.find((entry) => entry.id === category.id)?.restore) rmSync(join(target, `${category.path}.bak`), { force: true });
+    }
     for (const category of [...movedAside].reverse()) renameSync(join(backup, category.path), join(target, category.path));
     if (backup) rmSync(backup, { recursive: true, force: true });
     return true;
@@ -292,8 +313,17 @@ function undoImport(target, backup, copied, movedAside) {
 // was replaced. Returns { imported, backup, redo }.
 export function importData(folder, { home = homedir(), replace = false, now = new Date() } = {}) {
   const preview = previewImport(folder, { home });
-  if (!preview.categories.length) throw new Error(`${preview.folder} holds nothing to import.`);
-  const conflicts = preview.categories.filter((category) => category.conflict);
+  // Store files are checked before anything here is moved or written.
+  const values = new Map(), unusable = [];
+  for (const category of preview.categories) {
+    const known = CATEGORIES.find((entry) => entry.id === category.id);
+    if (!known.portable) continue;
+    try { values.set(category.id, known.portable(readFileSync(join(preview.folder, preview.contentFolder, category.path), "utf8"), now.getTime())); }
+    catch { unusable.push(category); }
+  }
+  const categories = preview.categories.filter((category) => !unusable.includes(category));
+  if (!categories.length) throw new Error(`${preview.folder} holds nothing to import.`);
+  const conflicts = categories.filter((category) => category.conflict);
   if (conflicts.length && !replace) {
     throw Object.assign(new Error(`Wingman already has data here for: ${conflicts.map((category) => category.label).join(", ")}. Nothing was imported. ` +
       "Run the import again with --replace to replace it (what it replaces is moved aside, not deleted)."), { conflicts });
@@ -308,9 +338,10 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
       renameSync(join(target, category.path), join(backup, category.path));
       movedAside.push(category);
     }
-    for (const category of preview.categories) {
+    for (const category of categories) {
       copied.push(category);
-      copyTree(join(preview.folder, preview.contentFolder, category.path), join(target, category.path));
+      if (values.has(category.id)) CATEGORIES.find((entry) => entry.id === category.id).restore(values.get(category.id), join(target, category.path));
+      else copyTree(join(preview.folder, preview.contentFolder, category.path), join(target, category.path));
     }
   } catch (error) {
     const undone = undoImport(target, backup, copied, movedAside);
@@ -319,7 +350,7 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
         : `The import is incomplete: remove what it copied into ${target} (${copied.map((category) => category.path).join(", ")}) and import again.`;
     throw Object.assign(new Error(`The import failed (${error.message}). ${outcome}`), { cause: error, backup: undone ? null : backup });
   }
-  return { imported: preview.categories, backup, redo: redoList(preview.categories, preview.keysIncluded, home) };
+  return { imported: categories, backup, redo: redoList(categories, preview.keysIncluded, home, unusable) };
 }
 
 // Wingman processes that would race an import: [{ pid, what }].
@@ -337,7 +368,8 @@ export const TRANSFER_USAGE = [
   "       wingman import <folder> [--replace]      (or: node src/main.js import ...)",
   "",
   "export copies your memories, skills, tools, subagents, scripts, conversations, schedule, bots,",
-  "permission rules, usage totals, host inventory and settings into a new or empty folder.",
+  "permission rules, usage totals, host inventory, browser bookmarks and history, and settings",
+  "into a new or empty folder.",
   "  --with-keys  also copy your API keys. They are saved there in plain text: keep the folder private.",
   `import copies an export into ${DATA_DIR_LABEL} on this computer. Close Wingman first.`,
   `  --replace    replace data Wingman already has here (it is moved aside into ${DATA_DIR_LABEL}/import-backup-*)`,

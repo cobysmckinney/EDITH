@@ -72,12 +72,29 @@ function parseVisits(text) {
   return saved;
 }
 
+// A record: the list can be lost without harm, so no .bak copy is kept
+// (one copy fewer of the user's browsing on disk).
+const visitsFile = (path) => defineStore({ name: "browser-visits", path, kind: "record", parse: parseVisits, format: (value) => JSON.stringify(value), empty: () => ({}) });
+
+// The file's text as the data export carries it and an import restores it
+// (src/data-transfer.js): checked as the store reads it (throws when it is
+// not a list of visits), its visits as the list keeps them (addresses
+// without credentials, none older than VISIT_DAYS), other top-level fields
+// kept. Visits only: the browser profile never goes into an export.
+export function portableVisits(text, now = Date.now()) {
+  const saved = parseVisits(text);
+  return { ...saved, version: 1, visits: visitsOf(saved, now) };
+}
+
+// Writes an imported list (from portableVisits) through the store, under its lock.
+export function restoreVisits(value, path = VISITS_PATH) {
+  visitsFile(path).replace(value);
+}
+
 // path: the file. now(): the time. writeDelayMs: how long changes gather
 // before they are written (record); flush() writes them at once.
 export function createVisitStore({ path = VISITS_PATH, now = Date.now, writeDelayMs = WRITE_DELAY_MS } = {}) {
-  // A record: the list can be lost without harm, so no .bak copy is kept
-  // (one copy fewer of the user's browsing on disk).
-  const file = defineStore({ name: "browser-visits", path, kind: "record", parse: parseVisits, format: (value) => JSON.stringify(value), empty: () => ({}) });
+  const file = visitsFile(path);
   // Visits recorded and not written yet, oldest first.
   let pending = [];
   let timer = null;

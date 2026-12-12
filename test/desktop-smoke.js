@@ -824,6 +824,26 @@ try {
     const savedVisits = JSON.parse(readFileSync(join(fixture, '.edith', 'browser-visits.json'), 'utf8'));
     assert.ok(savedVisits.visits.some(visit => visit.url === `${site}/site/form` && visit.title === 'Smoke portal'), 'the visit is in its own file');
     await shotAcross('browser-library-history');
+    // The data export (Settings, Move to another computer) carries the
+    // history, the bookmarks and the desktop preferences, never the browser
+    // profile with its cookies and site data (#757).
+    {
+      const exportParent = join(fixture, 'Smoke exports');
+      mkdirSync(exportParent, { recursive: true });
+      const realOpenDialog = dialog.showOpenDialog;
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [exportParent] });
+      let exported;
+      try { exported = JSON.parse(await js('window.edith.dataExport(false).then(JSON.stringify)')); }
+      finally { dialog.showOpenDialog = realOpenDialog; }
+      const labels = exported.categories.map(category => category.label);
+      for (const label of ['Browser history', 'Browser bookmarks', 'Desktop preferences']) assert.ok(labels.includes(label), `the export holds ${label}: ${labels.join(', ')}`);
+      const exportedData = readdirSync(exported.folder).find(name => /-data$/.test(name));
+      const exportedVisits = JSON.parse(readFileSync(join(exported.folder, exportedData, 'browser-visits.json'), 'utf8'));
+      assert.ok(exportedVisits.visits.some(visit => visit.url === `${site}/site/form`), 'the exported history lists the visit');
+      assert.equal(typeof JSON.parse(readFileSync(join(exported.folder, exportedData, 'desktop-preferences.json'), 'utf8')).showUsage, 'boolean');
+      assert.equal(existsSync(join(exported.folder, exportedData, 'browser')), false, 'never the browser profile');
+      rmSync(exportParent, { recursive: true, force: true });
+    }
     // Escape (or "Page") brings the page back.
     await js("document.querySelector('#browser-library input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
     await until("!document.getElementById('browser-library')");

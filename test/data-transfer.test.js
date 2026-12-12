@@ -5,9 +5,13 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exportData, importData, previewImport, runTransfer, MANIFEST_NAME, DATA_FOLDER } from "../src/data-transfer.js";
+import { exportData, importData, previewImport, readExport, runTransfer, CATEGORIES, MANIFEST_NAME, DATA_FOLDER } from "../src/data-transfer.js";
+import { PREFERENCE_KEYS, preferencesView } from "../src/desktop/preferences.js";
+import { createVisitStore } from "../src/browser/visits.js";
 
 const base = mkdtempSync(join(tmpdir(), "edith-transfer-"));
+// A visit recent enough to be kept (the list keeps 90 days).
+const RECENT = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 test.after(() => rmSync(base, { recursive: true, force: true }));
 let serial = 0;
 const fresh = (name) => { const path = join(base, `${name}-${++serial}`); mkdirSync(path, { recursive: true }); return path; };
@@ -27,6 +31,13 @@ function machineA() {
   write(join(edith, "providers.json"), JSON.stringify({ providers: [{ id: "p1", name: "Work", apiUrl: "https://models.example/v1", apiKey: "sk-secret-three" }] }));
   write(join(edith, "graph", "account.json"), "graph-token-marker");
   write(join(edith, "browser", "Cookies"), "cookie-marker");
+  write(join(edith, "browser", "Local Storage", "leveldb", "000003.log"), "site-data-marker");
+  write(join(edith, "browser", "Login Data"), "password-marker");
+  write(join(edith, "bookmarks.json"), JSON.stringify({ version: 1, bookmarks: [{ url: "https://example.com/", title: "Example" }] }));
+  write(join(edith, "browser-visits.json"), JSON.stringify({ version: 1, visits: [
+    { url: "https://user:visit-password-marker@example.org/page#part", title: "Example page", at: RECENT, by: "user", chat: "chat-1" },
+    { url: "https://old.example/", title: "Too old", at: "2020-01-01T00:00:00.000Z", by: "agent" }] }));
+  write(join(edith, "desktop-preferences.json"), JSON.stringify({ autoDoneDays: 3, showUsage: false, laterField: "kept" }));
   write(join(edith, "connections.json"), "connections-marker");
   write(join(edith, "credentials", "host.bin"), "credential-marker");
   write(join(edith, "scheduler.lock"), '{"pid":1}');
@@ -55,12 +66,16 @@ test("an export holds the allowlist without keys, and never reads connections.js
   let result;
   try { result = exportData(join(base, "export-plain"), { home, version: "5.4.0" }); }
   finally { Object.assign(fs, original); syncBuiltinESMExports(); }
-  assert.ok(!touched.some((path) => /connections\.json|[\\/]graph|[\\/]browser|[\\/]credentials/.test(path)), touched.filter((path) => /connections|graph|browser|credentials/.test(path)).join("\n"));
+  // The browser profile folder (browser/) is never read; the history beside it (browser-visits.json) is.
+  assert.ok(!touched.some((path) => /connections\.json|[\\/]graph|[\\/]browser([\\/]|$)|[\\/]credentials/.test(path)), touched.filter((path) => /connections|graph|browser|credentials/.test(path)).join("\n"));
   const text = allText(result.folder);
-  for (const marker of ["sk-secret-one", "search-secret-two", "sk-secret-three", "graph-token-marker", "cookie-marker", "connections-marker", "credential-marker", "log-marker", "lock-marker"]) {
+  for (const marker of ["sk-secret-one", "search-secret-two", "sk-secret-three", "graph-token-marker", "cookie-marker", "connections-marker", "credential-marker", "log-marker", "lock-marker",
+    "site-data-marker", "password-marker", "visit-password-marker", "old.example"]) {
     assert.ok(!text.includes(marker), marker);
   }
-  for (const path of ["memory/office.md", "skills/invoice.md", "skills/.history/invoice/1.md", "bots/bot-1/notebook.md", "sessions/2026-11-01-chat.json", "schedule.json"]) {
+  assert.ok(!existsSync(join(result.folder, DATA_FOLDER, "browser")), "never the browser profile");
+  for (const path of ["memory/office.md", "skills/invoice.md", "skills/.history/invoice/1.md", "bots/bot-1/notebook.md", "sessions/2026-11-01-chat.json", "schedule.json",
+    "bookmarks.json", "browser-visits.json", "desktop-preferences.json"]) {
     assert.ok(existsSync(join(result.folder, DATA_FOLDER, path)), path);
   }
   assert.ok(!existsSync(join(result.folder, DATA_FOLDER, "scheduler.lock")));
@@ -276,4 +291,102 @@ test("when a failed import cannot be undone, the message names the backup folder
   assert.ok(backup);
   assert.equal(readFileSync(join(home, ".edith", backup, "memory", "local.md"), "utf8"), "mine\n");
   assert.ok(messages.join("\n").includes(`What it replaced is in ${join(home, ".edith", backup)}`), messages.join("\n"));
+});
+
+// --- Desktop preferences and browser history (#757) ----------------------------
+
+const SECRET_LOOKING = /key|token|secret|password|passphrase|credential|cookie|auth|session/i;
+
+test("the desktop preferences hold no secrets, so they go into an export as they are", () => {
+  // A preference added to the window's view must be listed, and its name must not look like a secret.
+  assert.deepEqual(Object.keys(preferencesView({})).sort(), [...PREFERENCE_KEYS].sort());
+  for (const key of PREFERENCE_KEYS) assert.doesNotMatch(key, SECRET_LOOKING, key);
+  const home = machineA();
+  const { folder } = exportData(join(base, "export-preferences"), { home, version: "27.1.0" });
+  const exported = JSON.parse(readFileSync(join(folder, DATA_FOLDER, "desktop-preferences.json"), "utf8"));
+  assert.deepEqual(exported, { autoDoneDays: 3, showUsage: false, laterField: "kept" });
+});
+
+test("the browser history goes into an export as the list keeps it, never the browser profile", () => {
+  const { folder, manifest } = exportData(join(base, "export-history"), { home: machineA(), version: "27.1.0" });
+  const exported = JSON.parse(readFileSync(join(folder, DATA_FOLDER, "browser-visits.json"), "utf8"));
+  assert.deepEqual(exported.visits, [{ url: "https://example.org/page", title: "Example page", at: RECENT, by: "user", chat: "chat-1" }]);
+  assert.ok(manifest.categories.some((entry) => entry.id === "browser-history") && manifest.categories.some((entry) => entry.id === "bookmarks"));
+  assert.ok(CATEGORIES.every((category) => !/^browser([\\/]|$)/.test(category.path)), "no category is the browser profile");
+  assert.ok(manifest.not_moved.some((line) => /browser profile/.test(line)));
+});
+
+test("an export from this release round-trips its preferences and history through their stores", async () => {
+  const { folder } = exportData(join(base, "export-roundtrip"), { home: machineA(), version: "27.1.0" });
+  const home = fresh("roundtrip");
+  const { imported, redo } = importData(folder, { home });
+  assert.ok(imported.some((category) => category.id === "preferences") && imported.some((category) => category.id === "browser-history"));
+  assert.ok(!redo.some((line) => /not imported/.test(line)));
+  const edith = join(home, ".edith");
+  assert.deepEqual(JSON.parse(readFileSync(join(edith, "desktop-preferences.json"), "utf8")), { autoDoneDays: 3, showUsage: false, laterField: "kept" });
+  // Written through the preferences store: its copy is kept beside it.
+  assert.ok(existsSync(join(edith, "desktop-preferences.json.bak")));
+  const visits = createVisitStore({ path: join(edith, "browser-visits.json") });
+  assert.deepEqual(visits.list().map(({ url, title }) => [url, title]), [["https://example.org/page", "Example page"]]);
+  assert.ok(existsSync(join(edith, "bookmarks.json")));
+});
+
+test("an export from 6.4 (without preferences or history) still imports", () => {
+  const { folder } = exportData(join(base, "export-64"), { home: machineA(), version: "6.4.0" });
+  // What 6.4 wrote: its own categories only.
+  const manifestPath = join(folder, MANIFEST_NAME);
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.categories = manifest.categories.filter((entry) => !["preferences", "browser-history"].includes(entry.id));
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  rmSync(join(folder, DATA_FOLDER, "desktop-preferences.json")); rmSync(join(folder, DATA_FOLDER, "browser-visits.json"));
+  const home = fresh("from-64");
+  const { imported } = importData(folder, { home });
+  assert.ok(imported.some((category) => category.id === "memory"));
+  assert.equal(existsSync(join(home, ".edith", "desktop-preferences.json")), false);
+  assert.equal(existsSync(join(home, ".edith", "browser-visits.json")), false);
+});
+
+test("6.4 reading a newer export finds only the categories it knows", () => {
+  // 6.4's readExport keeps the manifest's categories it has by id; the new ones have ids it does not know.
+  const { folder } = exportData(join(base, "export-for-64"), { home: machineA(), version: "27.1.0" });
+  const manifest = JSON.parse(readFileSync(join(folder, MANIFEST_NAME), "utf8"));
+  assert.equal(manifest.format, "edith-export");
+  assert.equal(manifest.version, 1);
+  const ids = readExport(folder).categories.map((category) => category.id);
+  assert.ok(ids.includes("preferences") && ids.includes("browser-history"));
+});
+
+test("an unusable preferences or history file in an export is left out and said, the rest imports", () => {
+  const { folder } = exportData(join(base, "export-damaged"), { home: machineA(), version: "27.1.0" });
+  writeFileSync(join(folder, DATA_FOLDER, "browser-visits.json"), "[not json");
+  writeFileSync(join(folder, DATA_FOLDER, "desktop-preferences.json"), "[1, 2]");
+  const home = fresh("damaged");
+  write(join(home, ".edith", "desktop-preferences.json"), JSON.stringify({ autoDoneDays: 14 }));
+  // Without --replace: the unusable preferences are not a conflict, nothing here is touched.
+  const { imported, redo, backup } = importData(folder, { home });
+  assert.equal(backup, null);
+  assert.ok(!imported.some((category) => ["preferences", "browser-history"].includes(category.id)));
+  assert.ok(imported.some((category) => category.id === "memory"));
+  assert.ok(redo.includes("Browser history: not imported (the file in the export could not be read)."), redo.join("\n"));
+  assert.ok(redo.includes("Desktop preferences: not imported (the file in the export could not be read)."), redo.join("\n"));
+  assert.deepEqual(JSON.parse(readFileSync(join(home, ".edith", "desktop-preferences.json"), "utf8")), { autoDoneDays: 14 });
+  assert.equal(existsSync(join(home, ".edith", "browser-visits.json")), false);
+});
+
+test("an unreadable history file here is not exported, and the export says so", () => {
+  const home = machineA();
+  write(join(home, ".edith", "browser-visits.json"), "garbage");
+  const { folder, manifest } = exportData(join(base, "export-unreadable"), { home, version: "27.1.0" });
+  assert.equal(existsSync(join(folder, DATA_FOLDER, "browser-visits.json")), false);
+  assert.ok(manifest.not_moved.includes("Browser history: not exported (the file could not be read)"));
+});
+
+test("--replace moves this computer's preferences aside and restores the export's", () => {
+  const { folder } = exportData(join(base, "export-replace-prefs"), { home: machineA(), version: "27.1.0" });
+  const home = fresh("replace-prefs");
+  write(join(home, ".edith", "desktop-preferences.json"), JSON.stringify({ autoDoneDays: 14, showUsage: true }));
+  assert.throws(() => importData(folder, { home }), /Desktop preferences/);
+  const { backup } = importData(folder, { home, replace: true });
+  assert.deepEqual(JSON.parse(readFileSync(join(backup, "desktop-preferences.json"), "utf8")), { autoDoneDays: 14, showUsage: true });
+  assert.equal(JSON.parse(readFileSync(join(home, ".edith", "desktop-preferences.json"), "utf8")).autoDoneDays, 3);
 });

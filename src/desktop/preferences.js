@@ -22,13 +22,28 @@ export const PREFERENCES_PATH = join(CONFIG_DIR, "desktop-preferences.json");
 // The choices Settings, General offers for automatic Done, in days.
 export const AUTO_DONE_CHOICES = Object.freeze([0, 1, 3, 7, 14, 30]);
 export const DEFAULT_AUTO_DONE_DAYS = 7;
+// Every preference the file holds. None is a secret, so the file goes into
+// the data export as it is (src/data-transfer.js); test/data-transfer.test.js
+// fails when a name here looks like one.
+export const PREFERENCE_KEYS = Object.freeze(["autoDoneDays", "showUsage"]);
 
-const preferencesStore = (path) => defineStore({ name: "desktop-preferences", path,
-  parse: (text) => {
-    const value = JSON.parse(text);
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Not a preferences file.");
-    return value;
-  } });
+function parsePreferences(text) {
+  const value = JSON.parse(text);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Not a preferences file.");
+  return value;
+}
+
+const preferencesStore = (path) => defineStore({ name: "desktop-preferences", path, parse: parsePreferences });
+
+// The file's text as the data export carries it and an import restores it:
+// checked as the store reads it (throws when it is not a preferences file),
+// fields this release does not know kept.
+export const portablePreferences = (text) => parsePreferences(text);
+
+// Writes imported preferences through the store, under its lock.
+export function restorePreferences(value, path = PREFERENCES_PATH) {
+  preferencesStore(path).replace(value);
+}
 
 // Whether Wingman was used here before this file existed: a setting, a
 // provider, a usage ledger or a saved conversation. A first launch has none.
