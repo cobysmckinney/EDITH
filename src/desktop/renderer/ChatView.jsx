@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
+import { SidebarOpener } from './Sidebar.jsx';
 import { Composer, FolderBar } from './Composer.jsx';
 import { PromptCard } from './ApprovalCard.jsx';
 import { Welcome } from './Welcome.jsx';
@@ -196,6 +197,7 @@ function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen,
   const kept = summary?.kept === true;
   const routing = useRouting(summary?.id, summary?.selection, providers);
   return <header className="chat-header">
+    <SidebarOpener />
     <div className="chat-heading">
       {bot && <span className="chat-heading-bot" title="A chat with one of your bots"><Icon name="bot" size={17} /></span>}
       <h1 id="chat-title">{title}</h1>
@@ -219,9 +221,9 @@ function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen,
         aria-pressed={kept} aria-label={kept ? 'Stop keeping this conversation' : 'Keep this conversation'}
         title={kept ? 'Kept: History never removes this conversation to make room. Click to stop keeping it.' : 'Keep: History never removes this conversation to make room'}><Icon name="pin" size={16} /></button>}
       {artifacts > 0 && <button id="artifact-toggle" type="button" className="icon-button artifact-toggle" onClick={onToggleArtifacts} aria-pressed={artifactOpen === true}
-        aria-label={`Files (${artifacts})`} title="Files: the documents Wingman made in this chat"><Icon name="doc" size={16} /><span className="artifact-count" aria-hidden="true">{artifacts}</span></button>}
+        aria-label={`Files (${artifacts})`} title="Files: the documents Wingman made in this chat, beside it"><Icon name="doc" size={16} /><span className="artifact-count" aria-hidden="true">{artifacts}</span></button>}
       <button id="browser-toggle" type="button" className="icon-button" onClick={onToggleBrowser} aria-pressed={browserOpen === true}
-        aria-label="Browser" title={withShortcut("Wingman's browser: watch it work on a site, or sign in yourself", 'toggle-browser', { mac: IS_MAC })}><Icon name="globe" size={16} /></button>
+        aria-label="Browser" title={withShortcut("This chat's browser: watch Wingman work on a site, or sign in yourself", 'toggle-browser', { mac: IS_MAC })}><Icon name="globe" size={16} /></button>
       <button id="activity-toggle" type="button" className="icon-button" onClick={onToggleActivity} aria-expanded={activityOpen} aria-controls="activity"
         aria-label="Activity and diagnostics" title="Activity and diagnostics"><Icon name="pulse" size={16} /></button>
       <button id="stop" type="button" className="stop-button" onClick={onStop} hidden={!busy} title={withShortcut('Stop the task', 'stop', { mac: IS_MAC })}><Icon name="stop" size={14} /> Stop</button>
