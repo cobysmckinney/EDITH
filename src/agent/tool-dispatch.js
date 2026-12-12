@@ -14,7 +14,7 @@ import { toolResultMessage } from "../protocol.js";
 import { toolStepSummary } from "../tool-presentation.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
-import { loadApprovalRules, decideApproval, addApprovalRuleAsync, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere } from "../approvals.js";
+import { loadApprovalRules, decideApproval, addApprovalRuleAsync, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere, approvalEffect, modelReason } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 import { toolStarted } from "../watchdog-state.js";
 import { BOOKKEEPING_TOOLS } from "../task-evidence.js";
@@ -101,21 +101,32 @@ function approvalOf(definition, tool) {
 }
 
 // A definition may describe its own approval: approvalDetail(args, context)
-// returns { approval_text, risk? } (for example the change record behind an
-// id), or nothing to keep the tool's usual approval text. context is the
-// call's dispatch context.
+// returns { approval_text, risk?, effect? } (for example the change record
+// behind an id), or nothing to keep the tool's usual approval text. context
+// is the call's dispatch context. Resolves { request, detail }.
 async function approvalRequest(tool, definition, risk, context) {
   const request = risk ? { ...tool, risk } : tool;
-  if (typeof definition?.approvalDetail !== "function") return request;
+  if (typeof definition?.approvalDetail !== "function") return { request, detail: null };
   try {
     const detail = await definition.approvalDetail(ownToolArgs(tool.name, tool.args ?? {}), context);
     // No detail for this call: the tool's usual approval text.
-    if (!detail) return request;
+    if (!detail) return { request, detail: null };
     const findings = [...(risk?.findings ?? []), ...(detail?.risk?.findings ?? [])];
-    return { ...request, approval_text: String(detail?.approval_text ?? ""), ...(findings.length ? { risk: { findings } } : {}) };
+    return { request: { ...request, approval_text: String(detail?.approval_text ?? ""), ...(findings.length ? { risk: { findings } } : {}) }, detail };
   } catch (error) {
-    return { ...request, approval_text: `Details unavailable: ${error.message}` };
+    return { request: { ...request, approval_text: `Details unavailable: ${error.message}` }, detail: null };
   }
+}
+
+// What the approval says the call will do (approvalEffect, built by code from
+// the arguments and findings) and, apart from it, the model's own reason:
+// the prose of the reply that made the call. Neither when the tool cannot be
+// described: the approval keeps its usual text.
+function plainWords(tool, request, detail, { turn, location }) {
+  const effect = approvalEffect(tool, { detail, risk: request.risk, location });
+  if (!effect) return {};
+  const reason = modelReason(turn.roundText);
+  return { effect, ...(reason ? { reason } : {}) };
 }
 
 // Tools that ask on every call (alwaysConfirm, e.g. run_shell_elevated)
@@ -300,8 +311,8 @@ export function installToolDispatch(ctx) {
       const targets = assessment?.targets;
       // A detail that never settles (a page that stopped answering) must not
       // keep /stop from ending the request.
-      const base = await awaitWithSignal(approvalRequest(tool, definition, risk, context), context.signal);
-      const request = { ...base, ...(preflight?.details ? { details: preflight.details } : {}),
+      const { request: base, detail } = await awaitWithSignal(approvalRequest(tool, definition, risk, context), context.signal);
+      const request = { ...base, ...plainWords(tool, base, detail, { turn, location }), ...(preflight?.details ? { details: preflight.details } : {}),
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) };
       const allowAlways = tool.name !== "save_skill" && approval !== "always" && source !== "always"
         && !policy && !(targets && risk) && !elevated;

@@ -126,11 +126,28 @@ export async function browserTool(args = {}, context = {}) {
   finally { release?.(); }
 }
 
-// What an approval prompt shows: the control and page behind the ids.
+// What an approval prompt shows: the control and page behind the ids, and
+// for a form that is filled in or sent, what that does in plain words.
 async function approvalDetail(args = {}, context = {}) {
   const { operation, args: checked } = validateBrowserCall(args);
-  const text = await browserHost()?.describe?.(operation, checked, { chat: context?.chatId ?? null });
-  return { approval_text: String(text || operation) };
+  const host = browserHost();
+  const chat = context?.chatId ?? null;
+  const text = await host?.describe?.(operation, checked, { chat });
+  const effect = formEffect(operation, checked, () => String(host?.pageSite?.(checked, { chat }) ?? ""));
+  return { approval_text: String(text || operation), ...(effect ? { effect } : {}) };
+}
+
+// A fill or typed text that is sent (submit_ref, submit), or a fill that is
+// not: the number of fields and the site, never what is typed into them.
+export function formEffect(operation, args, site) {
+  const sends = (operation === "fill" && typeof args.submit_ref === "string") || (operation === "type" && args.submit === true);
+  if (!sends && operation !== "fill") return null;
+  const count = operation === "fill" ? args.fields.length : 1;
+  const fields = `${count} field${count === 1 ? "" : "s"}`;
+  const where = site() || "A page in Wingman's browser";
+  return sends
+    ? { kind: "submit_form", what: `Fill in ${fields} and send the form`, where, count, undo: "Cannot be undone from Wingman: the site receives it", undoable: "no" }
+    : { kind: "fill_form", what: `Fill in ${fields} without sending`, where, count, undo: "Can be undone: change the fields back", undoable: "yes" };
 }
 definition.approvalDetail = approvalDetail;
 

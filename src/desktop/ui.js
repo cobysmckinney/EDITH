@@ -1,5 +1,6 @@
 import { recordDiagnostic } from '../diagnostics.js';
 import { formatToolApproval } from '../ui-helpers.js';
+import { effectView, reasonView } from '../approval-wording.js';
 import { describeTool } from '../repl-style.js';
 import { DESKTOP_COMMAND_DETAILS } from '../agent/command-catalog.js';
 import { isToolFailure } from '../tool-results.js';
@@ -293,8 +294,13 @@ export function createDesktopUI(send, onClose = () => {}) {
         const admin = elevated === true || tool?.elevated === true;
         if (admin) allowAlways = false;
         const hosts = approvalTargets(targets ?? tool?.targets);
+        // What the call will do (built by Wingman's code) and the model's
+        // reason, each as bounded plain data (src/approval-wording.js).
+        const effect = effectView(tool?.effect);
+        const reason = effect ? reasonView(tool?.reason) : '';
         const answer = await request('confirm', { title: admin ? 'Run as Administrator?' : 'Allow this action?', label: formatToolApproval(tool), allowAlways,
           tool: String(tool?.name ?? ''), description: describeApproval(tool), ...(findings.length ? { risk: { findings } } : {}),
+          ...(effect ? { effect } : {}), ...(reason ? { reason } : {}),
           ...(admin ? { elevated: true } : {}), ...(hosts ? { targets: hosts } : {}),
           ...(allowAlways && typeof alwaysScope === 'string' && alwaysScope ? { alwaysScope: alwaysScope.slice(0, 2_000) } : {}),
           ...(!allowAlways && !admin && typeof alwaysUnavailable === 'string' && alwaysUnavailable ? { alwaysUnavailable: alwaysUnavailable.slice(0, 500) } : {}),

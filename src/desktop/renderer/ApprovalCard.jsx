@@ -32,6 +32,19 @@ function TargetHosts({ targets }) {
   </div>;
 }
 
+// What, Where, Undo and Why: written by Wingman's code from the call, except
+// Why, the model's own reason, quoted and labelled as such. Plain text only.
+function EffectLines({ lines, undoable }) {
+  return <dl id="approval-effect" className="approval-effect" aria-label="What will happen">
+    {lines.map(line => <React.Fragment key={line.label}>
+      <dt>{line.label}</dt>
+      <dd className={line.label === 'Undo' ? `undo-${undoable}` : line.note ? 'approval-why' : undefined}>
+        {line.text}{line.note && <small>{line.note}</small>}
+      </dd>
+    </React.Fragment>)}
+  </dl>;
+}
+
 // Username and password for a remote host. The password field is never
 // pre-filled or echoed: the answer goes to the main process, which stores it
 // encrypted (DPAPI) and never sends it back here or to the model.
@@ -98,6 +111,7 @@ function ApprovalCard({ prompt, onAnswer }) {
       </div>
       {view.tool && <code className="prompt-tool">{view.tool}</code>}
     </header>
+    {view.lines.length > 0 && <EffectLines lines={view.lines} undoable={view.effect.undoable} />}
     {view.targets && <TargetHosts targets={view.targets} />}
     {view.risky && <ul className="risk-findings" aria-label="Why this needs care">
       {view.findings.map((finding, index) => <li key={index}>

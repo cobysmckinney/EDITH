@@ -433,6 +433,15 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .prompt-icon { display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 28px; border-radius: 50%; background: var(--attention-tint); color: var(--attention); font-weight: 700; }
 .prompt-tool { flex-shrink: 0; padding: 2px 7px; border-radius: 5px; background: var(--raised); color: var(--muted); font: 12px var(--mono); }
 .prompt-details { margin: 12px 0 0; max-height: 34vh; overflow: auto; padding: 10px 12px; border-radius: var(--radius); background: var(--well); white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.55 var(--mono); color: var(--ink); }
+/* What, Where, Undo and Why (board M3): Wingman's own words about the call. */
+.approval-effect { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 14px 0 0; font-size: 14px; }
+.approval-effect dt { color: var(--faint); font-size: 13px; padding-top: 1px; }
+.approval-effect dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.approval-effect dd small { display: block; color: var(--faint); font-size: 12px; }
+.approval-effect .approval-why { color: var(--muted); font-style: italic; }
+.approval-effect .approval-why small { font-style: normal; }
+.approval-effect .undo-no { color: var(--danger); font-weight: 600; }
+.approval-effect .undo-yes { color: var(--success); }
 /* What Always allow saves, stated before the click. */
 .always-scope { margin-top: 12px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .always-scope strong { color: var(--ink); font-weight: 600; }

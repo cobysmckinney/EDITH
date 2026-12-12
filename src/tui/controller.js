@@ -744,7 +744,7 @@ export function createTuiController({ now = Date.now } = {}) {
     // alwaysScope says what "a" saves; alwaysUnavailable why it is not offered.
     async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable } = {}) {
       if (signal?.aborted) return false;
-      const { risky, elevated, heading, privileges, always, alwaysText, unavailableText } = approvalText(tool, { allowAlways, alwaysScope, alwaysUnavailable });
+      const { risky, elevated, heading, privileges, always, alwaysText, unavailableText, effect } = approvalText(tool, { allowAlways, alwaysScope, alwaysUnavailable });
       const note = always ? `Always ${alwaysText}` : unavailableText;
       const label = describeTool(tool);
       // The live area must fit the screen: long details (a diff, a script)
@@ -754,6 +754,8 @@ export function createTuiController({ now = Date.now } = {}) {
         commit({ kind: "notice", title: `Details · ${label}`, text: body });
         body = color.dim(`Full details above (${body.split("\n").length} lines).`);
       }
+      // What, Where, Undo and Why stay on the card above the request.
+      if (effect) body = `${plain(effect)}\n\n${body}`;
       const card = {
         kind: "approval", heading, tone: risky || elevated ? "warn" : "normal",
         body,

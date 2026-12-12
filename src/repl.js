@@ -507,7 +507,9 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       // Risky and elevated ([ADMIN], run_shell_elevated) requests stand out.
       const approval = approvalText(tool, { allowAlways, alwaysScope, alwaysUnavailable });
       const heading = approval.risky || approval.elevated ? color.yellow(color.bold(approval.heading)) : approval.heading;
-      out(`\n${heading}\n${formatToolApproval(tool, { color })}\n\n${approval.privileges}`);
+      // What, Where, Undo and Why first, when Wingman can say them; then the request itself.
+      const effect = approval.effect ? `${terminalText(approval.effect)}\n\n` : "";
+      out(`\n${heading}\n${effect}${formatToolApproval(tool, { color })}\n\n${approval.privileges}`);
       if (approval.always) out(color.dim(`  a = always: ${approval.alwaysText}`));
       else if (approval.unavailableText) out(color.dim(`  ${approval.unavailableText}`));
       if (hasDraft() && !await settleDraft(signal)) return false;
