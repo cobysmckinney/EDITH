@@ -11,6 +11,7 @@ import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js
 import { recentRuns, botFromScheduledTask } from '../bots.js';
 import { schedulerStatus, removeScheduledJob } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView, customToolDefinitions } from '../extensions.js';
+import { skillDisplay } from '../skill-display.js';
 import { readApprovalRules, addApprovalRuleAsync, removeApprovalRuleAsync, moveApprovalRuleAsync, parseRules, ruleNote } from '../approvals.js';
 import { TOOL_DEFINITIONS } from '../tool-definitions.js';
 import { PROPOSE_PLAN_NAME } from '../agent/modes.js';
@@ -220,9 +221,12 @@ export function jobActionFromDesktop(id, action, payload = null) {
   return scheduleView();
 }
 
+// title and summary are for people (#753, src/skill-display.js); the model
+// reads the name, description and content.
 export function skillsView() {
   return [...readBuiltInSkills(), ...readUserSkills()].map(skill => ({
-    name: skill.name, description: skill.description || '', builtIn: Boolean(skill.builtIn), example: skill.example || '', content: skill.content,
+    name: skill.name, description: skill.description || '', ...skillDisplay(skill),
+    builtIn: Boolean(skill.builtIn), example: skill.example || '', content: skill.content,
     // Learned (or learning-updated) skills: origin, version and usage counts,
     // and for a /learn skill the document or page it was learned from.
     learned: skill.learned ? { origin: skill.learned.origin, version: skill.learned.version, uses: skill.learned.uses,
@@ -347,6 +351,8 @@ export function overviewView(since = null, now = Date.now()) {
     newResults: stored.filter(job => !isBotJob(job)).reduce((count, job) => count + (newResultCount(job.id) > 0 ? 1 : 0), 0),
     memories: listMemories().length,
     skills: readBuiltInSkills().length + readUserSkills().length,
+    // The user's own skills, which the welcome brief counts (#753).
+    personalSkills: readUserSkills().length,
     // Optional packs this platform has; the renderer shows their pages
     // (Scripts, Changes) only when present.
     featurePacks: { windowsAdmin: windowsAdminAvailable() },
