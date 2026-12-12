@@ -9,6 +9,7 @@ import { ChangesPage } from './ChangesPage.jsx';
 import { HistoryPage } from './HistoryPage.jsx';
 import { HelpPage } from './HelpPage.jsx';
 import { escapeGoesBack } from './place-keys.js';
+import { SidebarOpener } from './Sidebar.jsx';
 
 // A handler that does nothing, with one identity (a memoized page keeps its props).
 const NOTHING = () => {};
@@ -51,7 +52,7 @@ function useEscapeBack(shown, onBack) {
 }
 
 // A place in the main area, in the chat's stead: Settings, History, Skills...
-// It replaces the place shown before it and is never a tab; "Back to chat",
+// It replaces the place shown before it; "Back to chat",
 // Escape or Ctrl+W return to the chat (onBack). The pages are memoized and
 // every handler given to them keeps one identity, so a streamed frame does
 // not re-render them. requests: the pages' requests (usePageRequests);
@@ -61,9 +62,12 @@ export function SectionPage(props) {
   useEscapeBack(Boolean(content), props.onBack);
   if (!content) return null;
   return <div className="place" data-place={props.page}>
-    <button type="button" id="place-back" className="text-button place-back" onClick={props.onBack} title="Back to chat (Esc)">
-      <Icon name="back" size={15} />Back to chat
-    </button>
+    <div className="place-nav">
+      <SidebarOpener />
+      <button type="button" id="place-back" className="text-button place-back" onClick={props.onBack} title="Back to chat (Esc)">
+        <Icon name="back" size={15} />Back to chat
+      </button>
+    </div>
     {content}
   </div>;
 }

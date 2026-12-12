@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
+import { SidebarOpener } from './Sidebar.jsx';
 import { Composer } from './Composer.jsx';
 import { PromptCard } from './ApprovalCard.jsx';
 import { Welcome } from './Welcome.jsx';
@@ -262,6 +263,7 @@ function ChatHeader({ title, summary, bot, busy, usage, activityOpen, browserOpe
   const { showUsage } = usePreferences();
   const [renaming, setRenaming] = useState(false);
   return <header className="chat-header">
+    <SidebarOpener />
     <div className="chat-heading">
       {bot && <span className="chat-heading-bot" title="A chat with one of your bots"><Icon name="bot" size={17} /></span>}
       {renaming
@@ -280,10 +282,10 @@ function ChatHeader({ title, summary, bot, busy, usage, activityOpen, browserOpe
         <Icon name="check" size={14} /> Done
       </button>}
       <button id="browser-toggle" type="button" className="header-button" onClick={onToggleBrowser} aria-pressed={browserOpen === true}
-        aria-label="Browser" title={withShortcut("Wingman's browser: watch it work on a site, or sign in yourself", 'toggle-browser', { mac: IS_MAC })}>
+        aria-label="Browser" title={withShortcut("This chat's browser: watch Wingman work on a site, or sign in yourself", 'toggle-browser', { mac: IS_MAC })}>
         <Icon name="globe" size={16} /><span className="header-label" aria-hidden="true">Browser</span></button>
       {artifacts > 0 && <button id="artifact-toggle" type="button" className="header-button artifact-toggle" onClick={onToggleArtifacts} aria-pressed={artifactOpen === true}
-        aria-label={`Files (${artifacts})`} title="Files: the documents Wingman made in this chat">
+        aria-label={`Files (${artifacts})`} title="Files: the documents Wingman made in this chat, beside it">
         <Icon name="doc" size={16} /><span className="header-label" aria-hidden="true">Files</span><span className="artifact-count" aria-hidden="true">{artifacts}</span></button>}
       <ChatMenu bot={bot} summary={summary} busy={busy} usage={usage} showUsage={showUsage} activityOpen={activityOpen} conversation={conversation}
         onKeep={onKeep} onRename={() => setRenaming(true)} onToggleActivity={onToggleActivity} onOpenUsage={onOpenUsage} onDelete={onDelete} onError={onError} />

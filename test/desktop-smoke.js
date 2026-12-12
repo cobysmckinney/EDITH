@@ -690,7 +690,7 @@ try {
       throw new Error('The browser run did not finish.');
     };
     assert.equal(window.contentView.children.length, 0, 'no page is shown before the panel opens');
-    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8 });
+    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [] });
     assert.match(await js("window.edith.browser.navigate('tab-1', 'x').then(() => 'accepted', error => error.message)"), /Invalid tab/);
     assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 999999, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
     assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
@@ -1071,7 +1071,7 @@ try {
 
     // Closing the panel keeps the tabs; Wingman still works in them, and the
     // panel stays closed because the user closed it.
-    await js("document.getElementById('browser-close').click()");
+    await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
     for (let i = 0; i < 80 && window.contentView.children.length !== 0; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(window.contentView.children.length, 0, 'no page is shown with the panel closed');
@@ -1283,7 +1283,7 @@ try {
     assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`wingman-browser-pages-${process.pid}-`)).length, 1);
     for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
     await until("!!document.querySelector('#browser-panel .browser-empty')");
-    await js("document.getElementById('browser-close').click()");
+    await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
     await js(`window.edith.chats.setMode(${JSON.stringify(browserChat)}, 'auto')`);
 
@@ -1351,7 +1351,7 @@ try {
     // of its own: it has the user's sign-in but not their tabs, its tab does
     // not open the panel and closes when it ends, and nobody can take over
     // for it. (The scheduler's own spawnJobProcess with the desktop's serve.)
-    await js("document.getElementById('browser-close').click()");
+    await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('browser-panel')");
     const { spawnJobProcess } = await import('../src/scheduler.js');
     const { browserRunServer } = await import('../src/browser/run-channel.js');
@@ -1493,7 +1493,9 @@ try {
     assert.ok(existsSync(workbookPath), 'the workbook is where write_document was told to save it');
     // The panel opened on the newest one, as a native page over its stage.
     await until("!!document.getElementById('artifact-panel')");
-    assert.equal(await js("document.getElementById('artifact-pick').selectedOptions[0].textContent"), 'Supplier report');
+    assert.equal(await js("document.querySelector('#files-list [aria-pressed=true]')?.textContent"), 'Supplier report');
+    assert.equal(await js("document.getElementById('panel-files').getAttribute('aria-pressed')"), 'true', 'the panel is on Files');
+    assert.equal(await js("document.querySelector('#artifact-panel .panel-scope').textContent"), 'Documents this chat made');
     assert.equal(await viewCount(1), 1, 'the artifact is a view in the window');
     const stage = await js("(({ left, top, width, height }) => ({ x: Math.round(left), y: Math.round(top), width: Math.floor(width), height: Math.floor(height) }))(document.getElementById('artifact-stage').getBoundingClientRect())");
     assert.deepEqual(window.contentView.children[0].getBounds(), stage, 'the page covers exactly the stage');
@@ -1539,7 +1541,7 @@ try {
     await until("!document.querySelector('.artifact-link')");
 
     // The workbook write_document saved: a preview built from the file.
-    await js("(pick => { pick.value = 'a2'; pick.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('artifact-pick'))");
+    await js("document.querySelector('#files-list [data-artifact-id=a2]').click()");
     await pageUntil("document.querySelectorAll('.tabs label').length === 2");
     assert.deepEqual(await pageJs("[...document.querySelectorAll('.sheet:first-child tbody tr')].map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent).join('|'))"),
       ['Supplier|Q1|Q2', 'Northwind|1200|1500', 'Fabrikam|800|760.5']);
@@ -1549,7 +1551,7 @@ try {
     await pageShot('artifact-page-xlsx');
 
     // The presentation: its slides, drawn from the file.
-    await js("(pick => { pick.value = 'a3'; pick.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('artifact-pick'))");
+    await js("document.querySelector('#files-list [data-artifact-id=a3]').click()");
     await pageUntil("document.querySelectorAll('.slide').length === 3");
     assert.match(await pageJs("document.querySelector('.slide').textContent"), /Supplier reviewSmoke test/);
     assert.match(await pageJs("document.querySelectorAll('.slide')[1].textContent"), /Spend is up 13%.*Northwind leads.*<img src=x onerror=alert\(1\)>/);
@@ -1587,15 +1589,15 @@ try {
     await until(idle);
     await pageUntil("document.body.textContent.includes('content-not-shown-in-approval')");
     await js(`window.edith.chats.setMode(${JSON.stringify(chat)}, 'auto')`);
-    // The browser comes in front when asked for, and the artifact returns when it closes.
+    // The header's Browser switches the panel to the browser, and its switch back to Files.
     await js("document.getElementById('browser-toggle').click()");
     await until("!!document.getElementById('browser-panel') && !document.getElementById('artifact-panel')");
     assert.equal(await viewCount(0), 0, 'the artifact page is gone with its panel');
-    await js("document.getElementById('browser-close').click()");
+    await js("document.getElementById('panel-files').click()");
     await until("!!document.getElementById('artifact-panel') && !document.getElementById('browser-panel')");
     assert.equal(await viewCount(1), 1);
     // Closing the panel removes the page; the header button brings it back.
-    await js("document.getElementById('artifact-close').click()");
+    await js("document.getElementById('panel-close').click()");
     await until("!document.getElementById('artifact-panel')");
     assert.equal(await viewCount(0), 0, 'no page is shown with the panel closed');
     assert.equal(await js("document.getElementById('artifact-toggle').getAttribute('aria-pressed')"), 'false');
@@ -1793,9 +1795,16 @@ try {
   const browserTabs = 'window.edith.browser.state().then(view => view.tabs.map(tab => tab.id).join())';
   const blankTab = await js("window.edith.browser.open('')");
   await until(`${browserTabs}.then(ids => ids === ${JSON.stringify(blankTab)})`);
+  // The panel stays open and shows the tabs of the chat in view (#809).
+  await js("document.getElementById('browser-toggle').click()");
+  await until("document.querySelectorAll('#browser-panel .browser-tab').length === 1");
+  assert.equal(await js("document.querySelector('#browser-panel .panel-scope').textContent"), "This chat's browser · 1 tab");
   await js(`${chatItem(firstChat)}.querySelector('.chat-open').click()`);
   await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(firstChat)}`);
   await until(`${browserTabs}.then(ids => ids === '')`);
+  await until("!!document.querySelector('#browser-panel .browser-empty') && document.querySelector('#browser-panel .panel-scope').textContent === \"This chat's browser\"");
+  await js("document.getElementById('panel-close').click()");
+  await until("!document.getElementById('browser-panel')");
   assert.match(await js(`window.edith.browser.close(${JSON.stringify(blankTab)}).then(() => 'closed', error => error.message)`), /not open in this chat/);
   await js(`${chatItem(secondChat)}.querySelector('.chat-open').click()`);
   await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(secondChat)}`);
@@ -1959,7 +1968,7 @@ try {
   await openPlace('memory');
   assert.equal(await js("document.getElementById('nav-memory').getAttribute('aria-current')"), 'page');
   assert.equal(await js("document.getElementById('place-back')?.textContent"), 'Back to chat');
-  assert.equal(await js("[...document.querySelectorAll('#workspace-tabs .workspace-tab')].some(tab => !/^(chat:|browser$|artifact:)/.test(tab.dataset.tabKey))"), false, 'a place is never a tab');
+  assert.equal(await js("!!document.querySelector('#workspace-tabs, .workspace-tab')"), false, 'there is no tab strip');
   // The suggested memory comes first; the remembered ones follow, newest first.
   const memoryRows = "[...document.querySelectorAll('main[aria-label=Memory] > .rows > .row')]";
   await until(`${memoryRows}[0]?.querySelector('.row-title')?.textContent.includes('Prefers short') && !!document.querySelector('section[aria-label="Suggested memories"]')`);
@@ -2292,55 +2301,66 @@ try {
   await checkChatConveniences(settledChat);
   await checkBrowser();
   await checkArtifacts();
-  // A place opens in the main area and is never a tab: visiting every place
-  // adds none, the next place replaces the last, and Ctrl+W, Escape or Back
-  // to chat return to the chat in view. Chats are tabs: closing a chat's tab
-  // only hides it, and the sidebar opens it again.
-  const tabKeys = () => js("[...document.querySelectorAll('#workspace-tabs .workspace-tab')].map(tab => tab.dataset.tabKey)");
-  const frontTab = "document.querySelector('#workspace-tabs .workspace-tab.selected')?.dataset.tabKey";
+  // A place opens in the main area: visiting every place shows one at a
+  // time, the next place replaces the last, and Ctrl+W, Escape or Back to
+  // chat return to the chat in view. There is no tab strip (#754).
   const shownPlace = "document.querySelector('.place')?.dataset.place";
-  const tabbedChat = await selectedChat();
-  await until(`${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)}`);
-  const tabsBefore = await tabKeys();
+  const chatInView = `!${shownPlace} && !!document.getElementById('conversation')`;
+  const shownChat = await selectedChat();
+  assert.equal(await js("!!document.querySelector('#workspace-tabs, .workspace-tab')"), false, 'no tab strip');
   const places = await js("[...document.querySelectorAll('#places .place-row, .sidebar-foot .place-row, .bots-group .side-link')].map(row => row.id)");
   for (const id of places) {
     await js(`document.getElementById(${JSON.stringify(id)}).click()`);
     await until(`!!${shownPlace} && document.getElementById(${JSON.stringify(id)}).getAttribute('aria-current') === 'page'`);
     assert.equal(await js("document.querySelectorAll('.place').length"), 1, `${id} replaces the place before it`);
   }
-  assert.deepEqual(await tabKeys(), tabsBefore, 'visiting every place leaves no extra tab');
-  assert.equal(await js(frontTab), undefined, 'no tab is in front while a place shows');
-  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }))");
-  await until(`!${shownPlace} && ${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)} && !!document.getElementById('conversation')`);
-  assert.deepEqual(await tabKeys(), tabsBefore, 'Ctrl+W on a place went back and closed no tab');
+  const key = (init) => js(`window.dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify({ bubbles: true, cancelable: true, ...init })}))`);
+  await key({ key: 'w', ctrlKey: true });
+  await until(chatInView);
+  assert.equal(await selectedChat(), shownChat, 'Ctrl+W on a place went back to the chat in view');
   await js("document.getElementById('nav-history').click()");
   await until(`${shownPlace} === 'history'`);
   await js("document.body.focus(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
-  await until(`!${shownPlace} && ${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)}`);
+  await until(chatInView);
   // Ctrl+, and Ctrl+/ still open Settings and the shortcuts in Help.
-  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true, cancelable: true }))");
+  await key({ key: ',', ctrlKey: true });
   await until(`${shownPlace} === 'settings'`);
-  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', ctrlKey: true, bubbles: true, cancelable: true }))");
+  await key({ key: '/', ctrlKey: true });
   await until(`${shownPlace} === 'help'`);
   await js("document.getElementById('place-back').click()");
-  await until(`!${shownPlace} && ${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)} && document.activeElement?.id === 'input'`);
-  await js(`document.querySelector('[data-tab-key=${JSON.stringify(`chat:${tabbedChat}`)}] .workspace-tab-close').click()`);
-  await until(`!document.querySelector('[data-tab-key=${JSON.stringify(`chat:${tabbedChat}`)}]')`);
-  assert.ok(await js(`!!${chatItem(tabbedChat)}`), 'the chat stays open in the sidebar');
-  await js(`${chatItem(tabbedChat)}.querySelector('.chat-open').click()`);
-  await until(`${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)} && !!document.getElementById('conversation')`);
-  await shot('tabs');
+  await until(`${chatInView} && document.activeElement?.id === 'input'`);
+  // Ctrl+W with the panel open closes it; with nothing to close it does nothing.
+  await js("document.getElementById('browser-toggle').click()");
+  await until("!!document.getElementById('browser-panel')");
+  await key({ key: 'w', ctrlKey: true });
+  await until("!document.getElementById('browser-panel')");
+  await key({ key: 'w', ctrlKey: true });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(await selectedChat(), shownChat, 'Ctrl+W without a place or panel does nothing');
+  assert.equal(await js(chatInView), true);
+  // Ctrl+Tab and Ctrl+1..9 walk the sidebar's chats in its order.
+  const order = await js("[...document.querySelectorAll('#attention-list .chat-item, #chats-list .chat-item')].map(item => item.dataset.chatId)");
+  if (order.length >= 2) {
+    const next = order[(order.indexOf(shownChat) + 1) % order.length];
+    await key({ key: 'Tab', code: 'Tab', ctrlKey: true });
+    await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(next)}`);
+    await key({ key: '1', code: 'Digit1', ctrlKey: true });
+    await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(order[0])}`);
+    await js(`${chatItem(shownChat)}.querySelector('.chat-open').click()`);
+    await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(shownChat)} && !!document.getElementById('conversation')`);
+  }
+  await shot('no-tab-strip');
   window.setSize(520, 650);
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
   assert.equal(await js("document.getElementById('composer').getBoundingClientRect().bottom < innerHeight"), true);
   await shot('narrow');
-  // The sidebar collapses, and a button at the start of the tab strip brings it back.
+  // The sidebar collapses, and a button at the start of the chat's header brings it back.
   await js("document.querySelector('.sidebar-top .icon-button').click()");
   await until("!document.querySelector('#sidebar') || getComputedStyle(document.querySelector('#sidebar')).display === 'none'");
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
   await shot('narrow-collapsed');
-  await js("document.querySelector('.workspace-bar .show-sidebar').click()");
+  await js("document.querySelector('.chat-header .show-sidebar').click()");
   await until("getComputedStyle(document.querySelector('#sidebar')).display !== 'none'");
   await checkCrashLoop();
   assert.deepEqual(errors, []);

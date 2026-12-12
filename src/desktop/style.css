@@ -134,31 +134,10 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 /* Shell: sidebar | main pane | activity drawer */
 .app-shell { display: flex; width: 100%; height: 100dvh; overflow: hidden; }
 .main-pane { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
-/* The workspace: the strip of open tabs (chats, pages, the browser and
-   documents) over the tab in front and, when there is room, the browser or
-   a document beside it. */
+/* The workspace: the chat (or a place) and, when it is open, the right
+   panel with the chat's browser or its files beside it (#754). */
 .workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .workspace-body { flex: 1; min-height: 0; display: flex; }
-.workspace-bar { flex: none; display: flex; align-items: flex-end; gap: 4px; min-height: 42px; padding: 6px 8px 0 10px; background: var(--rail); border-bottom: 1px solid var(--line); }
-.workspace-bar > .icon-button { flex: none; margin-bottom: 4px; }
-.workspace-tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; scrollbar-width: none; }
-.workspace-tabs::-webkit-scrollbar { display: none; }
-.workspace-tab { position: relative; flex: 0 1 200px; min-width: 96px; display: flex; align-items: center; height: 34px; margin-bottom: -1px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; color: var(--faint); }
-.workspace-tab:hover:not(.selected) { background: var(--hover); color: var(--muted); }
-.workspace-tab.selected { background: var(--ground); border-color: var(--line); color: var(--ink); }
-.workspace-tab.beside { color: var(--muted); }
-.workspace-tab.beside::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px; border-radius: 1px; background: var(--line-strong); }
-.workspace-tab-open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 2px 0 10px; font-size: 12px; text-align: left; }
-.workspace-tab-open:focus-visible { outline-offset: -2px; }
-.workspace-tab-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.workspace-tab-mark { position: relative; flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; }
-.workspace-tab-mark .browser-agent-dot { position: absolute; right: -2px; bottom: -1px; width: 7px; height: 7px; flex-basis: 7px; box-shadow: 0 0 0 2px var(--ground); }
-.workspace-tab-alert { border-radius: 50%; background: var(--attention); color: var(--on-primary); font-size: 11px; font-weight: 700; line-height: 1; }
-.workspace-tab.tone-attention .workspace-tab-title { color: var(--attention); }
-.workspace-tab-beside { flex: none; display: inline-grid; place-items: center; color: var(--faint); }
-.workspace-tab-close { flex: none; width: 24px; height: 24px; margin-right: 4px; font-size: 15px; color: var(--faint); opacity: 0; }
-.workspace-tab:hover .workspace-tab-close, .workspace-tab.selected .workspace-tab-close, .workspace-tab-close:focus-visible { opacity: 1; }
-.workspace-new { width: 30px; height: 30px; }
 .workspace-empty { gap: 12px; align-content: center; }
 .workspace-empty .page-note { margin: 0; }
 .sidebar-scrim { display: none; }
@@ -672,7 +651,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 /* Pages: history, memory, schedule, skills, settings */
 /* A place in the main area, in the chat's stead, with Back to chat. */
 .place { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.place-back { position: absolute; top: 10px; left: 14px; z-index: 2; gap: 6px; padding: 0 10px 0 6px; background: var(--ground); color: var(--ink); font-weight: 600; }
+.place-nav { position: absolute; top: 10px; left: 14px; z-index: 2; display: flex; align-items: center; gap: 6px; }
+.place-back { gap: 6px; padding: 0 10px 0 6px; background: var(--ground); color: var(--ink); font-weight: 600; }
 .settings-intro { margin: -8px 0 18px; color: var(--muted); }
 .page { flex: 1; min-height: 0; overflow: auto; padding: 44px max(32px, calc((100% - 820px) / 2)) 72px; container-type: inline-size; }
 .page-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 14px 20px; margin-bottom: 30px; }
@@ -1084,9 +1064,8 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .drawer { position: fixed; right: 0; top: 0; bottom: 0; z-index: 9; box-shadow: -20px 0 50px var(--shadow); }
 }
 @media (max-width: 760px) {
-  .workspace-bar { padding: 4px 6px 0; }
-  .workspace-tab { flex-basis: 150px; min-width: 72px; }
-  .workspace-tab-close { opacity: 1; }
+  .panel-head { padding-left: 6px; }
+  .panel-scope { display: none; }
   .sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: min(292px, 86vw); box-shadow: 20px 0 50px var(--shadow); }
   .sidebar-scrim { display: block; position: fixed; inset: 0; z-index: 5; background: var(--scrim); }
   .chat-header { padding: 6px 8px 6px 10px; gap: 4px; }
@@ -1118,6 +1097,17 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-open:not(.browser-solo) .chat-header { padding-left: 18px; gap: 6px; }
 .browser-open:not(.browser-solo) .model-trigger { max-width: 150px; }
 .nav-icon[aria-pressed=true], #browser-toggle[aria-pressed=true] { background: var(--raised); color: var(--ink); }
+/* The panel's head (board M1): the switch between the chat's Browser and its
+   Files, whose they are, then expand and close; "Chat" with the whole place. */
+.panel-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 6px 8px 2px 12px; }
+.panel-switch { flex: none; display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--raised); }
+.panel-switch button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 7px; color: var(--muted); font-size: 13px; }
+.panel-switch button:hover { color: var(--ink); }
+.panel-switch button[aria-pressed=true] { background: var(--ground); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px var(--shadow); }
+.panel-count { color: var(--faint); font-weight: 500; }
+.panel-scope { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: 12px; }
+.panel-head-actions { flex: none; display: flex; align-items: center; gap: 2px; }
+.panel-chat { flex: none; gap: 6px; padding: 0 10px 0 6px; color: var(--ink); font-weight: 600; }
 /* The tab strip (direction C, #848): Wingman's tabs with its count, then the
    user's after a line. Close shows on the shown tab and on hover. */
 .browser-head { flex: none; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 8px 0 10px; }
@@ -1322,7 +1312,12 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .artifact-head .artifact-kind { width: 32px; height: 32px; }
 .artifact-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .artifact-title { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.artifact-pick { width: 100%; max-width: 340px; min-height: 28px; padding: 2px 8px; border-color: var(--line); background: var(--panel); font-size: 13.5px; font-weight: 600; }
+/* The chat's documents, one row under the panel's head. */
+.files-list { flex: none; display: flex; gap: 4px; padding: 4px 10px 2px; overflow-x: auto; scrollbar-width: thin; }
+.files-item { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 220px; height: 30px; padding: 0 10px; border-radius: var(--radius); color: var(--muted); font-size: 13px; }
+.files-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files-item:hover { background: var(--hover); color: var(--ink); }
+.files-item[aria-pressed=true] { background: var(--raised); color: var(--ink); font-weight: 600; }
 .artifact-detail { font-size: 11.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .artifact-note { flex: none; padding: 5px 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .artifact-problem { color: var(--pomegranate); }
@@ -1332,9 +1327,8 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 @media (forced-colors: active) {
   .artifact-card { border: 1px solid CanvasText; }
   .browser-panel { border-left: 1px solid CanvasText; }
-  .browser-tab.selected, .workspace-tab.selected { border: 1px solid CanvasText; border-bottom: 0; }
-  .workspace-bar { border-bottom: 1px solid CanvasText; }
-  .workspace-tab-close { opacity: 1; }
+  .browser-tab.selected { border: 1px solid CanvasText; border-bottom: 0; }
+  .panel-switch button[aria-pressed=true], .files-item[aria-pressed=true] { border: 1px solid CanvasText; }
 }
 /* Launch splash: the mark settles in over Wingman's glow, the name surfaces
    beneath it, then it all fades into the app. */

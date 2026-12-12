@@ -361,6 +361,29 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   const present = (tab) => Boolean(tab.unloaded) || !tab.view.webContents.isDestroyed();
   const tabsIn = (scope) => [...tabs.values()].filter((tab) => tab.scope === scope && present(tab));
 
+  // What a tab waits on the user for, or null: a client certificate to
+  // choose, a hand-off to hand back, or a page's dialog to answer.
+  function waitsFor(tab) {
+    if (tab.certificateRequests.length) return "certificate";
+    if (tab.handoff?.waiting) return "handoff";
+    if (!tab.unloaded && !tab.view.webContents.isDestroyed() && tab.driver?.pendingDialog()) return "dialog";
+    return null;
+  }
+
+  // The chats whose browser waits on the user (#809), each once with what
+  // its first waiting tab needs: [{ chat, kind }]. The sidebar marks them
+  // "Needs you"; the panel itself stays with the chat in view. A run's tabs
+  // are never in a panel, so they are not listed.
+  function waitingChats() {
+    const found = new Map();
+    for (const tab of tabs.values()) {
+      if (tab.run || !tab.scope.startsWith("chat:") || found.has(tab.scope) || !present(tab)) continue;
+      const kind = waitsFor(tab);
+      if (kind) found.set(tab.scope, kind);
+    }
+    return [...found].map(([scope, kind]) => ({ chat: scope.slice(5), kind }));
+  }
+
   // What the Browser panel shows: the tabs of the chat in view.
   function view() {
     const scope = viewScope();
@@ -371,6 +394,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       maxAgentTabs: maxChatTabs,
       // The chat's own downloads, as its tabs, newest first.
       downloads: downloads.filter((entry) => entry.scope === scope).map(({ id, name, state, received, total, host, byAgent }) => ({ id, name, state, received, total, host, byAgent })),
+      // Every chat whose browser waits on the user, the one in view included.
+      waiting: waitingChats(),
     };
   }
 

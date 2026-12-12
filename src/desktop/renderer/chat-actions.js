@@ -20,7 +20,7 @@ const DONE_NOTICE_MS = 10_000;
 // storeRef: the chat store, current. layout: useWorkspaceLayout's; pages:
 // usePageRequests'. Only their stable functions are used.
 export function useChatHandlers({ storeRef, dispatch, report, layout, pages, reloadBots, setProviders }) {
-  const { showChat, openPage, closeChatTab, closeSidebarIfNarrow } = layout;
+  const { showChat, openPage, closeSidebarIfNarrow } = layout;
   const { navigate, compose, showBots, showMemory } = pages;
   const drafts = useRef(new Map());
   const scrolls = useRef(new Map());
@@ -53,11 +53,10 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     return () => clearTimeout(timer);
   }, [doneNotice]);
   // Done (settled true) moves the chat to History and Wingman shows a new
-  // chat; false brings it back. Its tab closes (closeChatTab). From the
+  // chat, which the main process picks; false brings it back. From the
   // sidebar's menu and the chat's header.
   const settle = useCallback((chatId, settled) => {
     const summary = storeRef.current.list.find(item => item.id === chatId);
-    if (settled) closeChatTab(chatId);
     api.chats.settle(chatId, settled)
       .then(() => setDoneNotice(settled ? { chatId, title: chatTitle(summary) } : null))
       .catch(error => report(error, chatId));
@@ -207,9 +206,9 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     runBot, manageBot, closeChat,
     toggleActivity: () => dispatch({ type: 'drawer' }),
     toggleBrowser: layout.toggleBrowser,
-    // An artifact card: the document in its tab.
+    // An artifact card: the document in the Files panel.
     openArtifact: layout.showArtifact,
-    // The header's Artifacts button (toggleArtifacts in workspace-layout.js).
+    // The header's Files button (toggleArtifacts in workspace-layout.js).
     toggleArtifacts: layout.toggleArtifacts,
     saveDraft: (chatId, value) => drafts.current.set(chatId, value),
     saveScroll: (chatId, value) => scrolls.current.set(chatId, value),
