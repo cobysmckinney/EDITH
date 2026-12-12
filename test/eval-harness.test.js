@@ -198,11 +198,11 @@ test("a run's process refuses to start Wingman outside its fixture", async () =>
 test("a run's environment has the fixture's home and only the chosen provider", () => {
   const fixture = { root: "/tmp/f", home: "/tmp/f/home", dataDir: "/tmp/f/home/.edith", workspace: "/tmp/f/workspace" };
   const base = { PATH: "/bin", HOME: "/home/me", USERPROFILE: "C:\\Users\\me", API_KEY: "sk-mine", Api_Url: "https://mine", MODEL: "mine",
-    WINGMAN_HOME: "/home/me/.wingman", EDITH_LOG: "0", EDITH_CLAUDE_PATH: "C:\\claude.exe", NODE_TEST_CONTEXT: "child", GRAPH_TENANT: "t" };
+    WINGMAN_HOME: "/home/me/.wingman", EDITH_LOG: "0", WINGMAN_LOG: "0", EDITH_CLAUDE_PATH: "C:\\claude.exe", WINGMAN_CLAUDE_PATH: "C:\\claude.exe", NODE_TEST_CONTEXT: "child", GRAPH_TENANT: "t" };
   const env = runEnvironment(fixture, { env: { MODEL_RUNTIME: "claude", MODEL: "claude-x", TOOL_MODE: "bridge", CLAUDE_CONFIG_DIR: "/home/me/.claude" } },
     { base, settingNames: ["API_KEY", "API_URL", "MODEL", "GRAPH_TENANT"] });
-  assert.deepEqual(env, { PATH: "/bin", EDITH_CLAUDE_PATH: "C:\\claude.exe", HOME: "/tmp/f/home", USERPROFILE: "/tmp/f/home",
-    WINGMAN_HOME: "/tmp/f/home/.edith", WINGMAN_EVAL_ROOT: "/tmp/f", EDITH_LOG: "1",
+  assert.deepEqual(env, { PATH: "/bin", EDITH_CLAUDE_PATH: "C:\\claude.exe", WINGMAN_CLAUDE_PATH: "C:\\claude.exe", HOME: "/tmp/f/home", USERPROFILE: "/tmp/f/home",
+    WINGMAN_HOME: "/tmp/f/home/.edith", WINGMAN_EVAL_ROOT: "/tmp/f", WINGMAN_LOG: "1",
     MODEL_RUNTIME: "claude", MODEL: "claude-x", TOOL_MODE: "bridge", CLAUDE_CONFIG_DIR: "/home/me/.claude" });
 });
 

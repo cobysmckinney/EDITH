@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isInside } from "./lib/paths.js";
+import { readEnv } from "../src/env-names.js";
 import { approvalAnswer, validateTask } from "./lib/tasks.js";
 import { checkVerdicts, countsFromEvents, lintReply } from "./lib/record.js";
 
@@ -58,9 +59,10 @@ let activeAgent = null;
 let stopRequested = false;
 
 async function runTask({ taskFile, taskId, verbose = false }) {
-  checkIsolation(process.env.WINGMAN_EVAL_ROOT);
+  const root = readEnv(process.env, "EVAL_ROOT");
+  checkIsolation(root);
   const { DATA_DIR } = await import("../src/data-dir.js");
-  if (!isInside(process.env.WINGMAN_EVAL_ROOT, DATA_DIR)) throw new Error("Wingman's data folder is outside the fixture; nothing was started.");
+  if (!isInside(root, DATA_DIR)) throw new Error("Wingman's data folder is outside the fixture; nothing was started.");
   const task = validateTask((await import(pathToFileURL(taskFile).href)).default, taskId);
 
   const [{ createAgent }, { diagnosticEvents }, { readRecentEvents, flushEventLog }, { isSuccess }] = await Promise.all([

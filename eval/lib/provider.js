@@ -11,12 +11,14 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { SCRIPTED_MODEL } from "./scripted-model.js";
+import { envNames } from "../../src/env-names.js";
 
 // Environment names a run must not inherit from the shell `npm run eval`
 // was started in: they would choose another provider, key or data folder.
 // The settings registry names the rest (src/settings-registry.js `env`).
 const ALWAYS_CLEARED = /^(?:EDITH_|WINGMAN_)/i;
-const KEPT = new Set(["EDITH_CLAUDE_PATH"]);
+// Where Claude Code is (WINGMAN_CLAUDE_PATH or EDITH_CLAUDE_PATH, src/env-names.js).
+const KEPT = new Set(envNames("CLAUDE_PATH"));
 // Set for the run itself; NODE_TEST_CONTEXT (a test runner's) would turn
 // the run's event log off.
 const RUN_OWN = new Set(["HOME", "USERPROFILE", "NODE_TEST_CONTEXT", "CLAUDE_CONFIG_DIR", "CODEX_HOME"]);
@@ -80,7 +82,7 @@ export function runEnvironment(fixture, provider, { base = process.env, settingN
     WINGMAN_HOME: fixture.dataDir,
     WINGMAN_EVAL_ROOT: fixture.root,
     // The run's counts are read from its own event log, in the fixture.
-    EDITH_LOG: "1",
+    WINGMAN_LOG: "1",
     ...provider.env,
   };
 }
