@@ -1449,6 +1449,17 @@ try {
   }
   assert.equal(await js("!!document.querySelector('.tour-layer')"), false, 'Done closes the tour');
   assert.equal(await js("!!document.querySelector('#sidebar [role=menu]')"), false, 'the sidebar has no menu');
+  // The fixture provider's model list was never listed, so the model picker
+  // stays and can list it (#749). It lists one model: once the providers are
+  // read again (after the next run) the picker goes, checked further down.
+  await until("!!document.querySelector('#composer .model-picker .model-trigger')");
+  await js("document.querySelector('#composer .model-picker .model-trigger').click()");
+  await until("[...document.querySelectorAll('.model-menu button')].some(button => button.textContent === 'Show all models')");
+  await js("[...document.querySelectorAll('.model-menu button')].find(button => button.textContent === 'Show all models').click()");
+  await until("!!document.querySelector('.model-menu') && ![...document.querySelectorAll('.model-menu button')].some(button => button.textContent === 'Show all models') && !document.querySelector('.model-menu .spinner')");
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await until("!document.querySelector('.model-menu')");
+  assert.equal(await js(`window.edith.providers().then(view => view.providers.find(provider => provider.id === ${JSON.stringify(fixtureProvider)})?.modelCount)`), 1, 'the listed catalog is counted');
   // Artifacts: documents Wingman creates as files, their cards in the reply
   // and the panel that shows them in a page with no network and no bridge.
   async function checkArtifacts() {
@@ -1681,8 +1692,10 @@ try {
   assert.equal(await js("document.getElementById('activity').hidden"), true);
   await shot('conversation');
 
-  // With one model to choose there is no model picker beside Send (#749).
-  assert.equal(await js("!!document.querySelector('#composer .model-picker')"), false, 'no picker with one model');
+  // With one model in the provider's full list there is no model picker
+  // beside Send (#749): the list was loaded above, and the runs since have
+  // read the providers again.
+  await until("!!document.getElementById('input') && !document.querySelector('#composer .model-picker')");
 
   // Sessions: pin, clear the chat, resume from History, rename, delete.
   await chooseInMenu('keep-conversation');

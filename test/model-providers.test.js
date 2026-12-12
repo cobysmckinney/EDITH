@@ -108,6 +108,17 @@ test('local runtime config starts without API credentials and switching back res
   }
 });
 
+test("the view counts a provider's models once its catalog is listed, and not before (#749)", () => {
+  const countOf = () => providers.providersView(providers.readProviders(), "model-a").providers[0].modelCount;
+  assert.equal(countOf(), null, "a catalog never listed is unknown");
+  providers.setProviderCatalog("default", ["model-a"]);
+  assert.equal(countOf(), 1, "one listed model, the one in use");
+  providers.setProviderCatalog("default", ["model-b"]);
+  assert.equal(countOf(), 2, "the model in use counts beside a catalog that does not list it");
+  providers.setProviderCatalog("default", ["model-a", "model-b", "model-c"]);
+  assert.equal(countOf(), 3);
+});
+
 test("balancing settings and catalogs persist, and views show the serving providers without keys", async () => {
   const { requestPlan } = await import("../src/load-balancer.js");
   const env = { ...process.env };

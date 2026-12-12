@@ -33,7 +33,7 @@ Help (at the foot of the sidebar, or `/help` and `/docs`) shows the commands, th
 
 The composer stays at the bottom. Enter sends, Shift+Enter adds a line. Type `/` for the [commands](commands.md), everyday ones first, each with what it takes; typing narrows them ("/sch", or a word from a description), arrows select, Tab or Enter inserts. Up in an empty message box brings back the message you sent before in that chat; Down goes forward.
 
-The model picker beside Send switches provider and model for the next message (it is hidden while there is only one model to choose): it lists each provider's recent models, loads a provider's full list on request, and accepts a typed model ID. Each chat keeps its own provider and model.
+The model picker beside Send switches provider and model for the next message (it is hidden only when there is one provider and its full model list, once loaded, has one model; a provider whose list was never loaded keeps it): it lists each provider's recent models, loads a provider's full list on request, and accepts a typed model ID. Each chat keeps its own provider and model.
 
 Attach files with the paperclip's Attach files…, by dropping them on the composer, or by pasting an image. Text files up to 20,000 characters are included in the message; images are shown to the model with it; every file is copied to `~/.edith/attachments` (day folders older than 90 days are removed).
 
