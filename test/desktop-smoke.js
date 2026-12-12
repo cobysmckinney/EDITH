@@ -105,6 +105,8 @@ const say = (response, text) => sse(response, { choices: [{ index: 0, delta: { c
 let screenshotSeen = false;
 // A tab of the user's that the scheduled run must not see.
 let smokeOtherTab = 't1';
+// The tab the user takes over while Wingman reads it ("Pause check", #848).
+let smokePauseTab = 't1';
 // The file the "Write the summary file" reply creates: an absolute path.
 let summaryPath = '';
 function browserScript(messages, response, site) {
@@ -113,7 +115,14 @@ function browserScript(messages, response, site) {
   const tabOf = id => /"tab":\s*"(t\d+)"/.exec(results.get(id) ?? '')?.[1];
   const refOf = (id, label) => new RegExp(`\\[(e\\d+)\\] ${label}`).exec(results.get(id) ?? '')?.[1];
   // The newest request this script answers (Wingman adds messages of its own after it).
-  const lastUser = users.findLast(text => /Hand the browser to me|Portal run check|Use the browser/.test(text)) ?? '';
+  const lastUser = users.findLast(text => /Hand the browser to me|Portal run check|Pause check|Use the browser/.test(text)) ?? '';
+  // A read in a tab the user has taken over: it waits for the hand-back
+  // (#848). The note handed back while the chat was idle came with the message.
+  if (lastUser.includes('Pause check')) {
+    if (!results.has('call_pause_read')) return toolCall(response, 'call_pause_read', 'browser', { operation: 'read', tab: smokePauseTab });
+    const read = results.get('call_pause_read');
+    return say(response, `Pause check: first note sent: ${lastUser.includes('Use the blue folder')}; second note in result: ${/"note":\s*"Second note"/.test(read)}.`);
+  }
   // Wingman hands a tab to the user for a sign-in and waits for it back.
   if (lastUser.includes('Hand the browser to me')) {
     if (!results.has('call_ho_open')) return toolCall(response, 'call_ho_open', 'browser', { operation: 'open', url: `${site}/site/login` });
@@ -690,7 +699,7 @@ try {
       throw new Error('The browser run did not finish.');
     };
     assert.equal(window.contentView.children.length, 0, 'no page is shown before the panel opens');
-    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [] });
+    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [], paused: [] });
     assert.match(await js("window.edith.browser.navigate('tab-1', 'x').then(() => 'accepted', error => error.message)"), /Invalid tab/);
     assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 999999, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
     assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
@@ -1346,6 +1355,38 @@ try {
     assert.match(handedBack.text ?? '', /Signed in as Ada/, 'the read ran after the hand-back');
     await until("!document.getElementById('browser-hand-back-strip') && document.getElementById('browser-status')?.dataset.kind !== 'yours'");
     assert.equal(JSON.stringify((await import('../src/diagnostics.js')).diagnosticEvents()).includes('order list next'), false, 'the note never reaches diagnostics');
+
+    // Owner decisions 2026-12-12 (#848): a note handed back while nothing of
+    // Wingman's waits in the tab is the user's message in the tab's chat,
+    // queued while the chat is idle and sent with their next message (it
+    // starts no turn by itself); while the user has a working chat's tab,
+    // its status line and sidebar row say Paused.
+    await until(idle);
+    const quotedTab = JSON.stringify(handedTab);
+    assert.equal(await js(`window.edith.browser.takeOver(${quotedTab})`), true);
+    assert.equal(await js(`window.edith.browser.handBack(${quotedTab}, 'Use the blue folder')`), true);
+    await until("document.querySelector('.queued-follow-up .queued-note')?.textContent === 'Use the blue folder'");
+    assert.match(await js("document.querySelector('.queued-follow-up .queued-label').textContent"), /reads this with your next message$/);
+    assert.equal(await js(idle), true, 'the note starts no turn');
+    await shot('browser-hand-back-note-queued');
+    smokePauseTab = handedTab;
+    assert.equal(await js(`window.edith.browser.takeOver(${quotedTab})`), true);
+    await js("document.getElementById('input').focus()");
+    await send('Pause check');
+    await until("!document.querySelector('.queued-follow-up')");
+    await until(`${stateOf(handedTab)}.then(tab => tab?.takenOver?.waiting === true)`);
+    const pausedLine = "lastTurn().querySelector('.live-status span:not(.spinner):not(.live-time)')?.textContent";
+    await until(`${pausedLine} === 'Paused: you have the browser'`);
+    await until(`${chatItem(browserChat)}?.querySelector('.chat-sub')?.textContent.startsWith('Paused: you have the browser')`);
+    await shot('browser-paused-chat');
+    assert.equal(await js(`window.edith.browser.handBack(${quotedTab}, 'Second note')`), true);
+    await until(`(${answerText}).includes('Pause check')`);
+    assert.equal(await js(answerText), 'Pause check: first note sent: true; second note in result: true.');
+    await until(idle);
+    assert.equal(await js("!!document.querySelector('.queued-follow-up')"), false, 'the note a read waited for is not posted as well');
+    assert.notEqual(await js(`${chatItem(browserChat)}?.querySelector('.chat-sub')?.textContent ?? ''`), 'Paused: you have the browser');
+    const diagnosticsNow = JSON.stringify((await import('../src/diagnostics.js')).diagnosticEvents());
+    assert.equal(diagnosticsNow.includes('blue folder') || diagnosticsNow.includes('Second note'), false, 'the notes never reach diagnostics');
 
     // A scheduled run the desktop app starts works in this browser, in a tab
     // of its own: it has the user's sign-in but not their tabs, its tab does
