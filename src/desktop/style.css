@@ -1121,6 +1121,14 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-status.working, .browser-status.agent-link { color: var(--working); }
 .browser-status .browser-agent-dot { flex-basis: 7px; width: 7px; height: 7px; }
 .browser-status-clock { font-variant-numeric: tabular-nums; }
+.browser-status .small-button { flex: none; height: 24px; margin-left: auto; padding: 0 10px; font-size: 12px; }
+/* The user took the tab over: the line turns grey, with Hand back. */
+.browser-status.yours { background: var(--raised); color: var(--ink); }
+.browser-status.yours > svg { flex: none; }
+/* Hand back with a note: a strip in the line's place, never over the page. */
+.browser-hand-back { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 10px 8px 12px; border-top: 1px solid var(--line); background: var(--raised); font-size: 13px; }
+.browser-hand-back-label { flex: none; font-weight: 600; color: var(--ink); }
+.browser-hand-back input { flex: 1 1 220px; min-width: 0; min-height: 30px; padding: 4px 10px; font-size: 13px; }
 .browser-status-lead { flex: none; color: var(--faint); }
 .browser-status-lead.agent { color: var(--working); font-weight: 600; }
 .browser-status-host { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600; }
