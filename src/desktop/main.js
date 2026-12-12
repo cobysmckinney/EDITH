@@ -1086,8 +1086,6 @@ function installTrayHost(scheduler) {
   trayIcon = createTrayIcon({ electron: { Tray, Menu, nativeImage }, iconPath: appIcon, open: bringWindowForward,
     notify: ({ title, body }) => raiseNotification({ title, body, chatId: null }),
     menu: () => trayMenuTemplate({ paused: schedulingPaused(), open: bringWindowForward, togglePause, quit: () => { quitFromTray().catch(() => {}); } }) });
-  onQuit(() => trayIcon.destroy());
-  onQuit(() => { releaseResident?.(); releaseResident = null; });
   function togglePause() {
     try { saveConfig({ SCHEDULER_ENABLED: schedulingPaused() ? '1' : '0' }); }
     catch (error) { recordDiagnostic('desktop_tray_failed', { phase: 'desktop', error }); }
@@ -1126,7 +1124,7 @@ function installTrayHost(scheduler) {
   });
   const checking = setInterval(() => hostCheck.check(), HOST_CHECK_MS);
   checking.unref?.();
-  onQuit(() => clearInterval(checking));
+  onQuit(() => { clearInterval(checking); trayIcon.destroy(); releaseResident?.(); releaseResident = null; });
   if (STARTED_HIDDEN) enterTray();
 }
 
