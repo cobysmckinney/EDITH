@@ -21,10 +21,33 @@ import { activeVersionEntry, registerRunningVersion } from "./update/versions.js
 const PACKAGE_ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 export async function run(argv = process.argv) {
-  return launchRelease(argv, { packageRoot: PACKAGE_ROOT, start: async (args, hooks) => {
-    const { runCli } = await import("./cli.js");
-    return runCli(args, hooks);
-  } });
+  return launchRelease(argv, { packageRoot: PACKAGE_ROOT, report: reportFallback, showNotice: showFallbackNotice, relaunch: relaunchDesktop,
+    start: async (args, hooks) => {
+      const { runCli } = await import("./cli.js");
+      return runCli(args, hooks);
+    } });
+}
+
+// For the boot guard, from this release's own modules, which may be the
+// ones that failed: each is best effort.
+async function reportFallback({ reason, role, source, attempts, error, fromVersion }) {
+  const [{ recordDiagnostic }, { reportIncident }] = await Promise.all([import("./diagnostics.js"), import("./incidents.js")]);
+  recordDiagnostic("update_rollback", { kind: reason, mode: role, outcome: source, attempt: attempts ?? undefined, error });
+  reportIncident("update_rollback", { error: error ?? new Error(`${reason}: ${fromVersion}`), phase: role ?? "start" });
+}
+
+// A text file opened for the user, as a launch failure is shown.
+async function showFallbackNotice(heading, detail) {
+  const { showDetachedFailure } = await import("./desktop/launch.js");
+  if (!showDetachedFailure(new Error(detail), { heading })) throw new Error("The notice could not be shown.");
+}
+
+// Starts the desktop app again (the same launcher and mode) and ends this
+// process; the new one runs the fallback.
+async function relaunchDesktop() {
+  const { app } = await import("electron");
+  app.relaunch();
+  app.exit(0);
 }
 
 async function launch(argv) {

@@ -291,31 +291,24 @@ async function handOver(target, argv, { install, from, role, log }) {
   return release.run(role === "update" ? updateArgumentsEveryReleaseKnows(argv) : argv);
 }
 
-// What happened, through this release's diagnostics when they still load.
-async function reportFallback(decision, { error, attempts, source }) {
+// What happened, through report(event) (src/main.js passes this release's
+// diagnostics, when they still load). Never throws.
+async function reportFallback(decision, { error, attempts, source }, report) {
   try {
-    const { recordDiagnostic } = await import("../diagnostics.js");
-    recordDiagnostic("update_rollback", { kind: decision.reason, mode: decision.role, outcome: source, attempt: attempts ?? undefined, error });
-  } catch { /* diagnostics did not load */ }
-  try {
-    const { reportIncident } = await import("../incidents.js");
-    reportIncident("update_rollback", { error: error ?? new Error(`${decision.reason}: ${saidVersion(decision.from.version)}`), phase: decision.role ?? "start" });
-  } catch { /* diagnostics did not load */ }
+    await report?.({ reason: decision.reason, role: decision.role, source, attempts, error,
+      fromVersion: saidVersion(decision.from.version) });
+  } catch { /* reporting is best effort */ }
 }
 
 // A release that shows no notice of its own (one from before the guard)
-// still gets one, once, from here: a text file opened for the user.
+// still gets one, once, through showNotice(heading, detail).
 async function noticeForOlderTarget(decision, target, { dataDir, showNotice }) {
-  if (existsSync(join(target.directory, "src", "update", "boot-guard.js"))) return;
+  if (!showNotice || existsSync(join(target.directory, "src", "update", "boot-guard.js"))) return;
   const from = saidVersion(decision.from.version), to = saidVersion(target.version);
   const heading = `${from} did not start, so you are on ${to}.`;
   const detail = `${to} keeps starting until a newer release is installed. If it offers to restart into ${from}, that can be ignored.`;
   try {
-    if (showNotice) await showNotice(heading, detail);
-    else {
-      const { showDetachedFailure } = await import("../desktop/launch.js");
-      showDetachedFailure(new Error(detail), { heading });
-    }
+    await showNotice(heading, detail);
     markFallbackNoticed({ dataDir });
   } catch { /* the notice is best effort */ }
 }
@@ -331,9 +324,14 @@ function decide(target, { install, commit, packageRoot, reason, role, dataDir, n
 // fails to start (see the top of this file). packageRoot: this release's
 // folder. hooks.onStartFailure(error) is for a start that fails inside the
 // desktop runtime's main process: it resolves true when the app should be
-// started again, which then runs the fallback.
+// started again, which then runs the fallback. What needs the rest of the
+// release comes in as functions, so this module imports nothing else (the
+// installer and the desktop import it too): report(event) records the
+// fallback, showNotice(heading, detail) tells the user when the target
+// cannot, relaunch() starts the desktop app again (without it, the fallback
+// runs in this process).
 export async function launchRelease(argv, { packageRoot, start, dataDir = dataDirectory(), now = () => new Date(), isAlive = alive,
-  pid = process.pid, parentPid = process.ppid, log = (line) => console.error(line), relaunch = relaunchElectron, showNotice = null,
+  pid = process.pid, parentPid = process.ppid, log = (line) => console.error(line), report = null, relaunch = null, showNotice = null,
   inElectronMain = process.type === "browser" } = {}) {
   const install = installRoot(packageRoot), commit = releaseCommitOf(packageRoot), role = launchRole(argv);
   if (globalThis[HANDED_OVER] || !commit) return start(argv, {});
@@ -341,7 +339,7 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
   const fallBack = async (target, reason, { error = null, attempts = null } = {}) => {
     const decision = decide(target, { ...context, reason, now: now() });
     log(`Wingman: ${saidVersion(decision.from.version)} did not start, so ${saidVersion(target.version)} runs instead.`);
-    await reportFallback(decision, { error, attempts, source: target.source });
+    await reportFallback(decision, { error, attempts, source: target.source }, report);
     if (role === "desktop") await noticeForOlderTarget(decision, target, { dataDir, showNotice });
     return decision;
   };
@@ -385,7 +383,7 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
       return handOver(target, argv, { ...context, from: commit });
     }
     await fallBack(target, "start_failed", { error });
-    if (inElectronMain) return relaunch();
+    if (inElectronMain && relaunch) return relaunch();
     return handOver(target, argv, { ...context, from: commit });
   }
   if (role === "update" && process.exitCode === 1) {
@@ -397,12 +395,4 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
     }
   }
   return result;
-}
-
-// Starts the desktop app again (the same launcher and mode) and ends this
-// process; the new one runs the fallback.
-async function relaunchElectron() {
-  const { app } = await import("electron");
-  app.relaunch();
-  app.exit(0);
 }
