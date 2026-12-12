@@ -138,7 +138,8 @@ const RUNTIME_STARTS = {
   'src/update/install-release.js': 'release installs: process.execPath; a release\'s runtime goes to the runtime folder given',
   'src/update/updater.js': 'npm ci for a release: EDITH_NODE',
 };
-const STARTS_RUNTIME = /ELECTRON_RUN_AS_NODE|asNodeEnvironment\(|utilityProcess\.fork|resolveElectronExecutable\(|preparedDesktopRuntime\(|EDITH_NODE|isElectronExecutable\(|\.commandLine\.appendSwitch|child_process['"]\)?\.fork|\bfork\(/;
+// The NODE variable is read and set by either name (src/env-names.js, #855).
+const STARTS_RUNTIME = /ELECTRON_RUN_AS_NODE|asNodeEnvironment\(|utilityProcess\.fork|resolveElectronExecutable\(|preparedDesktopRuntime\(|(?:EDITH|WINGMAN)_NODE|(?:envPair|readEnv|setEnv|envSource)\([^)]*["']NODE["']|isElectronExecutable\(|\.commandLine\.appendSwitch|child_process['"]\)?\.fork|\bfork\(/;
 
 function sourceFiles(directory, pattern, skip = () => false) {
   const found = [];
