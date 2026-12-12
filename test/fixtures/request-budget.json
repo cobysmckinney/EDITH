@@ -5,7 +5,8 @@
     "To see what a difference is made of, run the test with REQUEST_BUDGET_DUMP=<folder>: every measured request is written there.",
     "Scenario (test/fixtures/request-budget-run.js): the real agent in a throwaway HOME, without AGENTS.md or memories, and a scripted model. Turn 1 reads a 40,000-character file (round 1), searches it (round 2, after that result) and answers (round 3); turn 2 is a follow-up answered at once.",
     "chars: characters sent (native: tool schemas + messages; bridge: messages; runtime-claude and runtime-codex: the runtime's instructions + transcript). tools: the native tool schemas. context: the client context block. tail: the turn context block (time, plan, notes, workflows). shared_prefix: characters identical to the previous request's, the most a prompt cache can serve. per_tool: each native tool schema in the first request.",
-    "Folders, times and the architecture are normalized, and Windows is measured with Windows PowerShell 5.1's text. budgets, prefix_targets and baseline_6_4_0 are edited by hand; the update rewrites families only."
+    "Folders, times and the architecture are normalized, and Windows is measured with Windows PowerShell 5.1's text. The workspace's name is padded so the read file's path has the same length on every machine: turn 2 shortens that result by cutting its raw text, path included. budgets, prefix_targets and baseline_6_4_0 are edited by hand; the update rewrites families only.",
+    "prefix_targets: shared_prefix / chars. Round 2 adds the 40,000-character result, which no earlier request holds, so its share is about round 1 / (round 1 + that result) even when the whole of round 1 is reused: its target follows the size of the always-sent part, not cache health. A request that breaks the prefix early falls far below any of these."
   ],
   "budgets": {
     "terminal.native.turn1_round1.chars": 41000,
@@ -17,7 +18,7 @@
     "*.*.*.tail": 6600
   },
   "prefix_targets": {
-    "*.native.turn1_round2": 0.45,
+    "*.native.turn1_round2": 0.4,
     "*.native.turn1_round3": 0.95,
     "*.native.turn2_round1": 0.9
   },
@@ -373,11 +374,11 @@
             ]
           },
           "turn2_round1": {
-            "chars": 39487,
+            "chars": 39334,
             "tools": 23035,
             "context": 3386,
             "tail": 229,
-            "shared_prefix": 37518,
+            "shared_prefix": 37365,
             "volatile_before_conversation": [
               "approval_mode"
             ]
@@ -408,10 +409,10 @@
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 41251,
+            "chars": 41097,
             "context": 17021,
             "tail": 415,
-            "shared_prefix": 2305,
+            "shared_prefix": 2151,
             "volatile_before_conversation": []
           }
         },
@@ -440,10 +441,10 @@
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 41497,
+            "chars": 41343,
             "context": 17021,
             "tail": 415,
-            "shared_prefix": 2551,
+            "shared_prefix": 2397,
             "volatile_before_conversation": []
           }
         },
@@ -472,10 +473,10 @@
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 41497,
+            "chars": 41343,
             "context": 17021,
             "tail": 415,
-            "shared_prefix": 2551,
+            "shared_prefix": 2397,
             "volatile_before_conversation": []
           }
         }
@@ -545,11 +546,11 @@
             ]
           },
           "turn2_round1": {
-            "chars": 40000,
+            "chars": 39847,
             "tools": 23146,
             "context": 3500,
             "tail": 229,
-            "shared_prefix": 38031,
+            "shared_prefix": 37878,
             "volatile_before_conversation": [
               "approval_mode"
             ]
@@ -580,10 +581,10 @@
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 41766,
+            "chars": 41612,
             "context": 17122,
             "tail": 415,
-            "shared_prefix": 2305,
+            "shared_prefix": 2151,
             "volatile_before_conversation": []
           }
         },
@@ -612,10 +613,10 @@
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 42012,
+            "chars": 41858,
             "context": 17122,
             "tail": 415,
-            "shared_prefix": 2551,
+            "shared_prefix": 2397,
             "volatile_before_conversation": []
           }
         },
@@ -644,10 +645,10 @@
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 42012,
+            "chars": 41858,
             "context": 17122,
             "tail": 415,
-            "shared_prefix": 2551,
+            "shared_prefix": 2397,
             "volatile_before_conversation": []
           }
         }
@@ -718,11 +719,11 @@
             ]
           },
           "turn2_round1": {
-            "chars": 35714,
+            "chars": 35561,
             "tools": 21914,
             "context": 3013,
             "tail": 229,
-            "shared_prefix": 33745,
+            "shared_prefix": 33592,
             "volatile_before_conversation": [
               "approval_mode"
             ]
@@ -753,10 +754,10 @@
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 37462,
+            "chars": 37308,
             "context": 16564,
             "tail": 415,
-            "shared_prefix": 2305,
+            "shared_prefix": 2151,
             "volatile_before_conversation": []
           }
         },
@@ -785,10 +786,10 @@
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 37708,
+            "chars": 37554,
             "context": 16564,
             "tail": 415,
-            "shared_prefix": 2551,
+            "shared_prefix": 2397,
             "volatile_before_conversation": []
           }
         },
@@ -817,10 +818,10 @@
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 37708,
+            "chars": 37554,
             "context": 16564,
             "tail": 415,
-            "shared_prefix": 2551,
+            "shared_prefix": 2397,
             "volatile_before_conversation": []
           }
         }
@@ -889,11 +890,11 @@
             ]
           },
           "turn2_round1": {
-            "chars": 36227,
+            "chars": 36074,
             "tools": 22025,
             "context": 3127,
             "tail": 229,
-            "shared_prefix": 34258,
+            "shared_prefix": 34105,
             "volatile_before_conversation": [
               "approval_mode"
             ]
@@ -924,10 +925,10 @@
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 37977,
+            "chars": 37823,
             "context": 16665,
             "tail": 415,
-            "shared_prefix": 2305,
+            "shared_prefix": 2151,
             "volatile_before_conversation": []
           }
         },
@@ -956,10 +957,10 @@
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 38223,
+            "chars": 38069,
             "context": 16665,
             "tail": 415,
-            "shared_prefix": 2551,
+            "shared_prefix": 2397,
             "volatile_before_conversation": []
           }
         },
@@ -988,10 +989,10 @@
             "volatile_before_conversation": []
           },
           "turn2_round1": {
-            "chars": 38223,
+            "chars": 38069,
             "context": 16665,
             "tail": 415,
-            "shared_prefix": 2551,
+            "shared_prefix": 2397,
             "volatile_before_conversation": []
           }
         }

@@ -16,9 +16,23 @@ if (!["terminal", "desktop"].includes(surface)) throw new Error(`Unknown surface
 if (platform !== process.platform) Object.defineProperty(process, "platform", { value: platform });
 if (surface === "desktop") Object.defineProperty(process, "versions", { value: { ...process.versions, electron: "44.4.5" } });
 
-const fixture = mkdtempSync(join(tmpdir(), "wingman-budget-"));
+// The 40,000-character file the scenario reads.
+const BIG_FILE = "report.txt";
+// The file's absolute path is in its read result, and turn 2 sends that
+// result shortened by cutting its raw text at a fixed length, so a shorter
+// temporary folder would keep more of the file. The workspace's name is
+// padded so the path, as JSON, has the same length on every machine and in
+// either family (separators differ: "\\" is two characters in JSON, "/"
+// one).
+const PATH_CHARS = 240;
+const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "wingman-budget-")));
 const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
+const padding = PATH_CHARS - JSON.stringify(join(fixture, "w", BIG_FILE)).length;
+if (padding < 0) {
+  rmSync(fixture, { recursive: true, force: true });
+  throw new Error(`The temporary folder ${fixture} is too long for the request budget scenario.`);
+}
+const workspace = join(fixture, `w${"_".repeat(padding)}`);
 mkdirSync(home);
 mkdirSync(workspace);
 // Only what the scenario needs: no saved settings, keys, AGENTS.md or
@@ -39,8 +53,6 @@ for (const key of Object.keys(process.env)) {
 Object.assign(process.env, { API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", EDITH_LOG: "0" });
 process.chdir(workspace);
 
-// The 40,000-character file the scenario reads.
-const BIG_FILE = "report.txt";
 writeFileSync(join(workspace, BIG_FILE), Array.from({ length: 800 }, (_, line) => `Line ${String(line).padStart(4, "0")}: ${"lorem ipsum ".repeat(3)}dolor`.padEnd(49, ".")).join("\n") + "\n");
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../../src/constants.js");
