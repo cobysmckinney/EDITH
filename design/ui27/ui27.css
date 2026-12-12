@@ -1,0 +1,351 @@
+/* Wingman 27 mockups: what the boards add on top of the real
+   src/desktop/style.css (linked first by every board). Two parts:
+   1. Board chrome: titles, captions and numbered notes. Not part of the UI.
+   2. The proposed UI pieces (classes start with u-). They use only the
+      tokens style.css defines: no new colours, no new decoration.
+   Nothing here ships. */
+
+/* Theme override for viewing a board by hand (the board's switch sets
+   data-theme). Screenshots use the system setting, like the app. These are
+   the token values of style.css, copied. */
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --ground: #000; --rail: #000; --panel: #0c0c0e; --raised: #18181b; --control: #18181b; --hover: #1c1c20;
+  --line: #212125; --line-strong: #323238; --ink: #fafafa; --muted: #a1a1aa; --faint: #85858f;
+  --primary: #fafafa; --primary-hover: #e4e4e7; --on-primary: #000;
+  --success: #5fd39b; --success-tint: #0d2018; --attention: #ffbe6b; --attention-tint: #1f160a;
+  --danger: #ff8a80; --danger-tint: #2a1110; --focus: #b39bff; --working: #b39bff; --working-tint: #17122b;
+  --well: #0a0a0b; --shadow: #000000b3; --scrim: #000000a6; --code-tint: #ffffff0f; --glow-strength: .7;
+}
+:root[data-theme=light] {
+  color-scheme: light;
+  --ground: #fff; --rail: #fff; --panel: #fff; --raised: #f4f4f5; --control: #f4f4f5; --hover: #f0f0f2;
+  --line: #e7e7ea; --line-strong: #d4d4d8; --ink: #0a0a0a; --muted: #52525b; --faint: #6b6b74;
+  --primary: #0a0a0a; --primary-hover: #27272a; --on-primary: #fff;
+  --success: #178a52; --success-tint: #e8f6ee; --attention: #a8590a; --attention-tint: #fff4e5;
+  --danger: #c2352b; --danger-tint: #fdecea; --focus: #6d4ae0; --working: #6d4ae0; --working-tint: #f1edfd;
+  --well: #fafafa; --shadow: #0000001f; --scrim: #0000004d; --code-tint: #0a0a0a0d; --glow-strength: .6;
+}
+
+/* ---------- 1. Board chrome ---------- */
+html, body { height: auto; }
+body.board { padding: 0 0 48px; background: var(--ground); }
+.board-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; padding: 28px 24px 18px; border-bottom: 1px solid var(--line); }
+.board-head h1 { font: 600 26px/1.15 var(--display); letter-spacing: -.025em; }
+.board-kicker { margin-bottom: 6px; color: var(--faint); font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.board-lead { max-width: 60em; margin-top: 8px; color: var(--muted); font-size: 14px; }
+.board-switch { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--radius); background: var(--raised); font-size: 12px; }
+.board-switch button { height: 26px; padding: 0 10px; border-radius: 5px; color: var(--muted); }
+.board-switch button[aria-pressed=true] { background: var(--ground); color: var(--ink); font-weight: 600; }
+.board-nav { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; font-size: 12px; }
+.board-nav a { color: var(--muted); }
+.scene { margin-top: 34px; }
+.scene-caption { display: flex; align-items: baseline; gap: 12px; padding: 0 24px 10px; }
+.scene-letter { flex: none; display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 13px; background: var(--ink); color: var(--ground); font-size: 13px; font-weight: 700; }
+.scene-caption h2 { font-size: 16px; font-weight: 650; }
+.scene-caption p { margin-top: 2px; color: var(--muted); font-size: 13px; }
+/* The window: a real-width app, clipped to its own box. The transform makes
+   it the containing block of the app's fixed-position parts (the narrow
+   sidebar, dialogs), so they stay inside this frame. */
+.scene-frame { position: relative; margin: 0 24px; border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; transform: translateZ(0); }
+.scene-frame > .app-shell { height: var(--scene-height, 760px); }
+.scene-notes { margin: 12px 24px 0; padding: 0 0 0 4px; list-style: none; display: grid; gap: 6px; max-width: 70em; color: var(--muted); font-size: 13px; }
+.scene-notes li { display: flex; gap: 10px; align-items: baseline; }
+.scene-notes .callout { position: static; flex: none; }
+.callout { position: absolute; z-index: 30; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--focus); color: #fff; font: 700 11px/1 var(--sans); box-shadow: 0 0 0 2px var(--ground); pointer-events: none; }
+.has-callout { position: relative; }
+.scene-strip { display: grid; gap: 16px; margin: 0 24px; }
+.scene-strip.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.scene-strip.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.scene-tile { min-width: 0; border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; transform: translateZ(0); background: var(--ground); }
+.scene-tile-label { padding: 8px 12px; border-bottom: 1px solid var(--line); color: var(--faint); font-size: 12px; font-weight: 600; }
+.scene-tile-body { position: relative; padding: 16px; }
+.board-q { margin: 34px 24px 0; padding: 16px 18px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); max-width: 70em; }
+.board-q h2 { font-size: 15px; font-weight: 650; margin-bottom: 8px; }
+.board-q ol { margin: 0; padding-left: 20px; color: var(--muted); font-size: 13px; display: grid; gap: 6px; }
+.board-q strong { color: var(--ink); }
+@media (max-width: 760px) {
+  .board-head { padding: 18px 12px 14px; }
+  .scene-caption { padding: 0 12px 8px; }
+  .scene-frame { margin: 0; border-left: 0; border-right: 0; border-radius: 0; }
+  .scene-notes, .board-q { margin-left: 12px; margin-right: 12px; }
+  .scene-strip { margin: 0 12px; }
+  .scene-strip.cols-2, .scene-strip.cols-3 { grid-template-columns: 1fr; }
+}
+/* Board index */
+.board-list { list-style: none; margin: 24px; padding: 0; display: grid; gap: 8px; max-width: 900px; }
+.board-list a { display: flex; gap: 14px; align-items: baseline; padding: 12px 14px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+.board-list a:hover { border-color: var(--line-strong); }
+.board-list b { flex: none; width: 40px; font-variant-numeric: tabular-nums; }
+.board-list span { color: var(--muted); font-size: 13px; }
+
+/* ---------- 2. Proposed UI ---------- */
+
+/* Sidebar: search, New chat, then Needs you / Chats / Bots, then places,
+   then Help, Settings and the update line. */
+.u-search { display: flex; align-items: center; gap: 8px; height: 36px; margin: 0 14px 8px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--faint); font-size: 13px; text-align: left; width: calc(100% - 28px); }
+.u-search:hover { border-color: var(--faint); color: var(--muted); }
+.u-search-label { flex: 1; }
+.u-kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--faint); font: 12px var(--sans); }
+.sidebar .side-group:first-child { margin-top: 6px; }
+.u-pinmark { flex: none; display: inline-flex; color: var(--faint); margin-left: 4px; }
+.chat-title .u-pinmark { vertical-align: -2px; }
+.u-row-mark { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; color: var(--attention); font-size: 12px; font-weight: 600; }
+.chat-sub { font-size: 12px; }
+.u-places { flex: none; display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; border-top: 1px solid var(--line); }
+.u-place { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 12px; border-radius: var(--radius); color: var(--muted); font-size: 13px; text-align: left; width: 100%; }
+.u-place svg { flex: none; color: var(--faint); }
+.u-place:hover { background: var(--hover); color: var(--ink); }
+.u-place[aria-current=page] { background: var(--raised); color: var(--ink); font-weight: 600; }
+.u-place[aria-current=page] svg { color: var(--ink); }
+.u-place .u-place-count { margin-left: auto; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.u-foot { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 6px 10px 12px; border-top: 1px solid var(--line); }
+.u-foot-row { display: flex; gap: 2px; }
+.u-foot-row .u-place { flex: 1; }
+
+/* The update line (#736, board M7): one quiet row at the foot. */
+.u-update { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; border-radius: var(--radius); background: var(--raised); font-size: 13px; color: var(--ink); }
+.u-update-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.u-update-text small { color: var(--faint); font-size: 12px; }
+.u-update .small-button { height: 28px; flex: none; }
+.u-update-dismiss { width: 24px !important; height: 24px !important; font-size: 15px; color: var(--faint); }
+.u-update.u-insist { background: var(--attention-tint); box-shadow: inset 0 0 0 1px var(--attention); }
+.u-update.u-insist .u-update-text small { color: var(--attention); }
+.u-update.u-working .u-update-text small { color: var(--muted); }
+.u-meter { height: 4px; margin-top: 5px; border-radius: 2px; background: var(--line-strong); overflow: hidden; }
+.u-meter > span { display: block; height: 100%; background: var(--ink); border-radius: inherit; }
+
+/* The conversation, scrolled to its end (the app's #conversation, by class). */
+.u-conv { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; padding: 24px 32px 24px; }
+.u-conv > .conversation-inner { width: 100%; }
+.u-msgs { display: flex; flex-direction: column; gap: 30px; }
+@media (max-width: 760px) { .u-conv { padding: 14px 14px 12px; } }
+
+/* Chat header: title, status, Done, Browser, Files, the chat's menu, Stop. */
+.u-hbtn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: var(--radius); color: var(--muted); font-size: 13px; white-space: nowrap; }
+.u-hbtn:hover { background: var(--hover); color: var(--ink); }
+.u-hbtn[aria-pressed=true] { background: var(--raised); color: var(--ink); font-weight: 600; }
+.u-hbtn .u-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--raised); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 18px; text-align: center; }
+.u-hbtn[aria-pressed=true] .u-count { background: var(--ground); color: var(--ink); }
+.u-done-button { gap: 5px; }
+/* Beside the panel the chat column is narrow: Browser and Files keep their
+   icons and accessible names, the status pill goes (the sidebar row shows it),
+   so the title keeps its room. In the app this is a container query on the
+   chat column (#747), not a window breakpoint. */
+.browser-open:not(.browser-solo) .u-hbtn .u-hlabel, .browser-open:not(.browser-solo) .chat-heading .status-pill { display: none; }
+.browser-open:not(.browser-solo) .u-hbtn { padding: 0 8px; }
+.chat-tools { position: relative; }
+.chat-tools .u-menu { top: calc(100% + 4px); right: 0; }
+
+/* Menus: labelled rows, an optional line that explains each one. */
+.u-menu { position: absolute; z-index: 12; display: flex; flex-direction: column; gap: 1px; min-width: 230px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); box-shadow: 0 16px 40px var(--shadow); text-align: left; }
+.u-menu-item { display: flex; align-items: flex-start; gap: 10px; padding: 7px 10px; border-radius: 6px; color: var(--ink); font-size: 13px; text-align: left; }
+.u-menu-item svg { flex: none; margin-top: 1px; color: var(--muted); }
+.u-menu-item:hover, .u-menu-item.u-hover { background: var(--hover); }
+.u-menu-item > span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.u-menu-item small { color: var(--faint); font-size: 12px; line-height: 1.4; }
+.u-menu-item .u-check { flex: none; color: var(--ink); }
+.u-menu-item.u-danger { color: var(--danger); }
+.u-menu-item.u-danger svg { color: var(--danger); }
+.u-menu-item[aria-disabled=true] { color: var(--faint); }
+.u-menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
+.u-menu-head { padding: 6px 10px 2px; color: var(--faint); font-size: 12px; font-weight: 600; }
+.u-menu-item > .toggle-track { flex: 0 0 38px; margin-top: 1px; }
+
+/* Composer: the message, then attach, microphone, the mode chip and the
+   model; Send on the right. */
+.u-composer { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 4px; padding: 8px 10px 8px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); box-shadow: 0 1px 2px var(--shadow), 0 8px 28px -12px var(--shadow); }
+.u-composer.u-focused { border-color: var(--line-strong); }
+.u-input-row { display: flex; align-items: flex-end; gap: 8px; }
+.u-input { flex: 1; min-width: 0; min-height: 40px; padding: 9px 0; color: var(--faint); line-height: 1.5; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.u-input.u-typed { color: var(--ink); white-space: normal; }
+.u-tools { position: relative; display: flex; align-items: center; gap: 4px; margin-left: -6px; min-width: 0; }
+.u-tools .icon-button { width: 32px; height: 32px; }
+.u-tools .icon-button[aria-expanded=true] { background: var(--raised); color: var(--ink); }
+.u-tools-spacer { flex: 1; }
+.u-chip { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px 0 10px; border-radius: 14px; color: var(--ink); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.u-chip:hover, .u-chip[aria-expanded=true] { background: var(--hover); }
+.u-chip svg { color: var(--faint); }
+.u-chip.u-quiet { color: var(--muted); font-weight: 500; }
+.u-chip.u-plan { color: var(--attention); }
+.u-chip-icon { display: inline-flex; color: var(--muted); }
+.u-folder-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; height: 28px; padding: 0 2px 0 9px; border-radius: 14px; background: var(--raised); color: var(--ink); font-size: 12.5px; }
+.u-folder-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.u-folder-chip .icon-button { width: 22px; height: 22px; font-size: 15px; }
+.u-tools .u-menu { bottom: calc(100% + 8px); }
+.u-waiting-note { display: flex; align-items: center; gap: 8px; padding: 0 4px 8px; color: var(--attention); font-size: 13px; font-weight: 600; }
+.u-composer.u-answer .u-input { color: var(--faint); }
+.u-composer.u-answer { border-color: var(--attention-tint); }
+
+/* The right panel: the chat's browser or its documents, with a two-part
+   switch. It belongs to the chat in view. */
+.u-panel-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 50px; padding: 8px 8px 6px 12px; }
+.u-switch { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--raised); }
+.u-switch button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 7px; color: var(--muted); font-size: 13px; }
+.u-switch button[aria-pressed=true] { background: var(--ground); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px var(--shadow); }
+.u-switch .u-count { color: var(--faint); font-weight: 500; }
+.u-scope { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: 12px; }
+.u-scope strong { color: var(--muted); font-weight: 600; }
+.u-back-chat { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px 0 6px; border-radius: var(--radius); color: var(--ink); font-size: 13px; font-weight: 600; }
+.u-back-chat:hover { background: var(--hover); }
+.browser-panel .browser-head { padding-top: 0; min-height: 38px; }
+.u-unloaded .browser-tab-title { font-style: italic; color: var(--faint); }
+.u-doc-list { flex: none; display: flex; gap: 6px; padding: 0 12px 8px; overflow: hidden; }
+.u-doc-tab { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; height: 30px; padding: 0 10px; border-radius: var(--radius); color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.u-doc-tab[aria-pressed=true] { background: var(--ground); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
+.u-doc-tab span { overflow: hidden; text-overflow: ellipsis; }
+
+/* A web page, drawn as the site would draw it: its own colours, not
+   Wingman's (pages keep their look in either theme). */
+.u-web { width: 100%; height: 100%; overflow: hidden; background: #fff; color: #1f2328; font: 14px/1.5 'Segoe UI', system-ui, sans-serif; text-align: left; }
+.u-web-bar { display: flex; align-items: center; gap: 18px; padding: 14px 24px; border-bottom: 1px solid #e5e7eb; font-size: 13px; color: #4b5563; }
+.u-web-bar b { margin-right: auto; color: #111827; font-size: 16px; }
+.u-web-body { padding: 22px 24px; }
+.u-web h3 { margin: 0 0 6px; font-size: 22px; color: #111827; }
+.u-web p { margin: 0 0 14px; color: #4b5563; }
+.u-web-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+.u-web-card { padding: 14px; border: 1px solid #e5e7eb; border-radius: 8px; }
+.u-web-card b { display: block; color: #111827; }
+.u-web-card i { display: block; margin: 6px 0; font-style: normal; font-size: 22px; color: #111827; }
+.u-web-card span { color: #6b7280; font-size: 12px; }
+.u-web-field { margin: 10px 0; }
+.u-web-field label { display: block; margin-bottom: 4px; font-size: 12px; color: #374151; }
+.u-web-field div { height: 34px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; }
+.u-web-button { display: inline-block; margin-top: 6px; padding: 8px 16px; border-radius: 6px; background: #1d4ed8; color: #fff; font-size: 13px; }
+.u-web-hl { outline: 2px solid #f59e0b; outline-offset: 2px; }
+.u-web-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.u-web-table td, .u-web-table th { padding: 7px 8px; border-bottom: 1px solid #e5e7eb; text-align: left; }
+/* A document preview (Files), drawn as the preview page draws it. */
+.u-docpage { width: min(92%, 620px); margin: 18px auto; padding: 36px 40px; background: #fff; color: #1f2328; box-shadow: 0 2px 10px #0000001f; font: 13px/1.6 'Segoe UI', system-ui, sans-serif; text-align: left; }
+.u-docpage h3 { margin: 0 0 4px; font-size: 20px; color: #111827; }
+.u-docpage h4 { margin: 16px 0 4px; font-size: 14px; color: #111827; }
+.u-docpage p { margin: 0 0 10px; color: #374151; }
+.u-docpage table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.u-docpage td, .u-docpage th { padding: 5px 6px; border-bottom: 1px solid #e5e7eb; text-align: left; }
+.browser-stage, .u-stage { align-items: start; place-items: stretch; overflow: hidden; }
+.u-stage { flex: 1; min-height: 0; display: grid; background: var(--well); overflow: auto; }
+
+/* Pages open in the main area and replace each other: a Back to chat row. */
+.u-page-back { position: absolute; top: 12px; left: 16px; z-index: 2; }
+.u-page-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* Approvals (#751, board M3): What, Where, Undo, Why. */
+.u-effect { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 14px 0 0; font-size: 14px; }
+.u-effect dt { color: var(--faint); font-size: 13px; padding-top: 1px; }
+.u-effect dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.u-effect dd small { display: block; color: var(--faint); font-size: 12px; }
+.u-effect .u-why { color: var(--muted); font-style: italic; }
+.u-undo-no { color: var(--danger); font-weight: 600; }
+.u-undo-yes { color: var(--success); }
+.u-exact { margin-top: 14px; }
+.u-exact-label { color: var(--faint); font-size: 12px; font-weight: 600; }
+.u-exact pre { margin: 4px 0 0; padding: 10px 12px; border-radius: var(--radius); background: var(--well); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.55 var(--mono); }
+.u-details { margin-top: 12px; color: var(--muted); font-size: 13px; }
+.u-details summary { cursor: pointer; }
+.u-details[open] summary { margin-bottom: 8px; }
+.u-scope-line { margin-top: 12px; color: var(--muted); font-size: 13px; }
+
+/* Settings (#756, board M6): a rail in two groups; a locked row. */
+.u-rail-sep { margin: 14px 10px 6px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--faint); font-size: 12px; font-weight: 600; }
+@container (max-width: 700px) { .u-rail-sep { display: flex; align-items: center; margin: 0 6px; padding: 0 0 0 12px; border-top: 0; border-left: 1px solid var(--line); white-space: nowrap; } }
+.u-lock { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
+.u-locked .toggle-copy strong, .u-locked .u-radio-cards { opacity: .8; }
+.u-radio-cards { display: grid; gap: 8px; }
+.u-radio-card { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--ground); text-align: left; }
+.u-radio-card.selected { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.u-radio { flex: 0 0 16px; height: 16px; margin-top: 2px; border: 1.5px solid var(--line-strong); border-radius: 50%; }
+.u-radio-card.selected .u-radio { border-color: var(--ink); background: var(--ink); box-shadow: inset 0 0 0 3px var(--ground); }
+.u-radio-card strong { display: block; font-size: 14px; }
+.u-radio-card small { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; }
+.u-steps { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--radius); background: var(--raised); }
+.u-steps button { height: 28px; padding: 0 10px; border-radius: 5px; color: var(--muted); font-size: 12.5px; }
+.u-steps button[aria-pressed=true] { background: var(--ground); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px var(--shadow); }
+
+/* First run (board M5). */
+.u-setup { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 32px 20px; }
+.u-setup-card { width: min(560px, 100%); }
+.u-setup-card h1 { margin: 16px 0 10px; font: 600 34px/1.1 var(--display); letter-spacing: -.03em; }
+.u-setup-card .lead { color: var(--muted); font-size: 15px; }
+.u-setup-steps { display: flex; gap: 6px; margin-top: 26px; }
+.u-setup-steps span { width: 22px; height: 4px; border-radius: 2px; background: var(--line-strong); }
+.u-setup-steps span.on { background: var(--ink); }
+.u-setup-list { margin: 22px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.u-setup-list li { display: flex; gap: 12px; align-items: flex-start; color: var(--ink); }
+.u-setup-list svg { flex: none; margin-top: 2px; color: var(--muted); }
+.u-setup-list small { display: block; color: var(--muted); font-size: 13px; }
+.u-setup-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 26px; }
+.u-notice { margin-top: 20px; padding: 12px 14px; border-left: 3px solid var(--line-strong); background: var(--panel); color: var(--muted); font-size: 13px; }
+.u-notice strong { display: block; color: var(--ink); margin-bottom: 2px; }
+.u-connected { display: flex; gap: 12px; align-items: center; margin-top: 22px; padding: 14px 16px; border-radius: var(--radius); background: var(--success-tint); color: var(--ink); }
+.u-connected svg { color: var(--success); flex: none; }
+.u-connected small { display: block; color: var(--muted); font-size: 13px; }
+.u-presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 14px; }
+.u-preset { height: 34px; padding: 0 13px; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--ink); font-size: 13px; }
+.u-preset[aria-pressed=true] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); font-weight: 600; }
+.u-copy-box { margin-top: 14px; padding: 12px 14px; border-radius: var(--radius); background: var(--well); border: 1px solid var(--line); font-size: 13px; color: var(--ink); white-space: pre-wrap; }
+
+/* What's new card (#736) and help cards (board M10). */
+.u-whatsnew { position: relative; margin: 22px 0 8px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.u-whatsnew h2 { font-size: 15px; font-weight: 650; }
+.u-whatsnew ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 13.5px; display: grid; gap: 3px; }
+.u-whatsnew .icon-button { position: absolute; top: 8px; right: 8px; font-size: 17px; }
+.u-whatsnew-foot { display: flex; gap: 8px; margin-top: 10px; }
+.u-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.u-card { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); text-align: left; }
+.u-card:hover { border-color: var(--line-strong); }
+.u-card svg { color: var(--muted); margin-bottom: 4px; }
+.u-card strong { font-size: 14px; }
+.u-card small { color: var(--muted); font-size: 13px; }
+.u-link-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.u-link-list a, .u-link-list button { display: flex; justify-content: space-between; gap: 12px; padding: 9px 12px; border-radius: var(--radius); color: var(--ink); font-size: 13.5px; text-decoration: none; width: 100%; text-align: left; }
+.u-link-list a:hover, .u-link-list button:hover { background: var(--hover); }
+.u-link-list small { color: var(--faint); font-size: 12px; }
+
+/* Command palette (board M8, deferred). */
+.u-palette { position: absolute; z-index: 25; left: 50%; top: 70px; transform: translateX(-50%); width: min(620px, calc(100% - 24px)); border: 1px solid var(--line-strong); border-radius: 12px; background: var(--raised); box-shadow: 0 25px 80px var(--shadow); overflow: hidden; }
+.u-palette-input { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); color: var(--ink); font-size: 15px; }
+.u-palette-input svg { color: var(--faint); }
+.u-palette-list { padding: 6px; max-height: 420px; overflow: hidden; }
+.u-palette-list .u-menu-head { padding-top: 8px; }
+.u-palette-list .u-menu-item { width: 100%; }
+.u-palette-list mark { background: var(--attention-tint); color: var(--ink); border-radius: 3px; }
+.u-palette-foot { display: flex; gap: 14px; padding: 8px 14px; border-top: 1px solid var(--line); color: var(--faint); font-size: 12px; }
+.u-scrim { position: absolute; inset: 0; z-index: 24; background: var(--scrim); }
+
+/* Bots page (board M9). */
+.u-bot-kind { color: var(--faint); font-size: 12px; font-weight: 500; }
+.u-upcoming { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.u-upcoming li { display: grid; grid-template-columns: 96px 1fr auto; gap: 14px; align-items: center; padding: 10px 14px; border-radius: var(--radius); background: var(--panel); font-size: 13.5px; }
+.u-upcoming time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.u-upcoming small { color: var(--faint); font-size: 12px; }
+.u-day { margin: 16px 0 6px; color: var(--faint); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+
+/* Type scale specimen (board M11). */
+.u-scale { display: grid; gap: 10px; }
+.u-scale-row { display: grid; grid-template-columns: 110px 1fr; gap: 12px; align-items: baseline; }
+.u-scale-row code { color: var(--faint); font: 12px var(--mono); }
+.u-contrast { width: 100%; border-collapse: collapse; font-size: 13px; }
+.u-contrast td, .u-contrast th { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.u-contrast th { color: var(--faint); font-weight: 600; font-size: 12px; }
+
+/* Toast with Undo (Done, board M2). */
+.u-toast { position: absolute; z-index: 15; left: 50%; bottom: 120px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border-radius: 10px; background: var(--ink); color: var(--ground); font-size: 13px; box-shadow: 0 12px 30px var(--shadow); white-space: nowrap; }
+.u-toast button { height: 28px; padding: 0 10px; border-radius: 6px; color: var(--ground); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.u-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 auto 14px; max-width: var(--column); padding: 10px 14px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.u-banner span { flex: 1; }
+
+/* Monochrome accent (B2 question 13): working text in ink, links underlined in ink. */
+.u-mono { --working: var(--ink); --working-tint: var(--raised); --focus: var(--ink); }
+.u-mono .message-content a, .u-mono .settings-link { color: var(--ink); }
+
+@media (max-width: 760px) {
+  .u-hbtn .u-hlabel { display: none; }
+  .u-hbtn { padding: 0 8px; }
+  .u-panel-head { padding-left: 6px; }
+  .u-scope { display: none; }
+  .u-toast { bottom: 110px; }
+}
+
+/* M1 F: the app's global .tone-attention fill also lands on a waiting tab today
+   (orange tab, orange title). The board shows the intended look. */
+.workspace-tab.tone-attention:not(.selected) { background: transparent; color: var(--faint); }
