@@ -1,0 +1,5 @@
+Invoice INV-101
+Customer: Harbor Bakery
+Issued: 2026-10-02
+Amount: 640.00 EUR
+Status: paid

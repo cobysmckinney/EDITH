@@ -1,0 +1,4 @@
+2026-11-08 02:00:01 start nightly backup of /srv/photos
+2026-11-08 02:00:03 step prepare ok (4128 files)
+2026-11-08 02:07:41 step compress FAILED: write /var/tmp/photos.tar.zst: No space left on device
+2026-11-08 02:07:41 finished with errors (1 step failed)

@@ -22,7 +22,10 @@ site/demo/recorded.json linguist-generated -diff
 # What each build was made from (scripts/build-inputs.js).
 src/desktop/dist-inputs.json linguist-generated -diff
 site/demo-inputs.json linguist-generated -diff
-# Not part of a release (git archive leaves them out; scripts/release-ftp.js
+# Not part of a release (git archive leaves them out; scripts/release-build.js
 # and scripts/bundle.js build from it). Installed copies never run the tests,
 # and some quote malicious commands that network filters refuse to deliver.
 /test export-ignore
+# The design boards and their screenshots (about 25 MB of mock-ups and PNGs)
+# are for people working on Wingman; nothing in an installed copy reads them.
+/design export-ignore

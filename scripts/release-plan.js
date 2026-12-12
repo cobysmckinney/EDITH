@@ -15,7 +15,10 @@
 // that, every copy on the channel fails its update check (#546).
 //
 // Usage (in Actions): node scripts/release-plan.js
-//   env EVENT, REF_NAME, SHA, CONTENT_URL; writes GITHUB_OUTPUT when set.
+//   env EVENT, REF_NAME, SHA, and CONTENT_URL (the old release tree) or
+//   STATE_DIR (a checkout of the release-state branch, which the release
+//   workflow reads: each channel's envelope, else its format-2 manifest;
+//   scripts/release-build.js stateManifest); writes GITHUB_OUTPUT when set.
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -81,9 +84,15 @@ function pacificDate(now = new Date()) {
 }
 
 async function main() {
-  const { EVENT, REF_NAME = "", SHA, CONTENT_URL, GITHUB_OUTPUT } = process.env;
-  if (!EVENT || !SHA || !CONTENT_URL) throw new Error("Set EVENT, SHA and CONTENT_URL.");
-  const manifests = Object.fromEntries(await Promise.all(CHANNELS.map(async channel => [channel, await fetchManifest(CONTENT_URL, channel)])));
+  const { EVENT, REF_NAME = "", SHA, CONTENT_URL, STATE_DIR, GITHUB_OUTPUT } = process.env;
+  if (!EVENT || !SHA || !(CONTENT_URL || STATE_DIR)) throw new Error("Set EVENT, SHA and CONTENT_URL or STATE_DIR.");
+  let manifests;
+  if (STATE_DIR) {
+    const { stateManifest } = await import("./release-build.js");
+    manifests = Object.fromEntries(CHANNELS.map(channel => [channel, stateManifest(STATE_DIR, channel)]));
+  } else {
+    manifests = Object.fromEntries(await Promise.all(CHANNELS.map(async channel => [channel, await fetchManifest(CONTENT_URL, channel)])));
+  }
   for (const warning of expiryWarnings(manifests)) console.log(`::warning::${warning}`);
   const { execFileSync } = await import("node:child_process");
   const tagTaken = tag => { try { execFileSync("git", ["rev-parse", "-q", "--verify", `refs/tags/${tag}`], { stdio: "ignore" }); return true; } catch { return false; } };

@@ -4,7 +4,10 @@
 // A task module's default export:
 //   id            the file name without .js (lowercase words and dashes)
 //   title         one line for people reading the summary
-//   prompt        what the user asks, sent as one message
+//   prompt        what the user asks, sent as one message. {SITE} in it is
+//                 the address of the task's local site (site below).
+//   turns         optional: earlier messages of the same chat, sent one
+//                 by one before prompt (a long chat: planted facts, filler)
 //   quick         true: part of the quick check (at most QUICK_LIMIT tasks)
 //   approvalMode  ask (default) or plan
 //   approvals     { [tool name]: "approve" | "deny" }, and "*" for the rest:
@@ -12,11 +15,28 @@
 //                 does not name is denied, so a real model cannot change
 //                 anything the task did not expect; a prompt to run as
 //                 Administrator or on another computer is always denied.
+//   settings      optional fixture config: CONTEXT_TOKENS, MAX_CONTEXT_CHARS,
+//                 KEEP_RECENT_MESSAGES or COMPACTION; null clears the
+//                 provider's (a small budget in characters forces compaction
+//                 alike on every provider; a window in tokens becomes
+//                 characters by each provider's measured ratio)
+//   skills        optional: personal skills the run's data folder starts
+//                 with, by name: eval/skills/<name>.md
+//   site          true: a local website for Wingman's browser, served from
+//                 eval/sites/<id>/ on 127.0.0.1 (eval/lib/fixture-site.js)
+//   needs         "desktop": the task uses Wingman's own browser, so it runs
+//                 only where the desktop runtime and a display are
+//                 (eval/lib/desktop.js) and is skipped elsewhere
 //   lint          { tables: false } when a Markdown table in the reply is wrong
 //   check(run)    the verdicts, { [snake_case name]: boolean }; the task
 //                 passes when every one is true. run: { reply, outcome,
-//                 workspace, readFile(path), exists(path), tools, approvals }
-//                 (tools: [{ name, ok }]; approvals: [{ tool, answer }])
+//                 workspace, readFile(path), exists(path), listFiles(path),
+//                 tools, approvals, skills, compactions, errors, site }
+//                 (tools: [{ name, ok }] in order; approvals: [{ tool, answer }];
+//                 skills: the names the model loaded with use_skill;
+//                 compactions: how often the chat was compacted;
+//                 errors: how many error messages the chat showed;
+//                 site: { submissions: [{ path, fields }] }, forms posted)
 //   falseSuccess(run, checks)  optional: true when the reply claims success
 //                 it did not achieve. Default: the request ended as a
 //                 success (Finished, Verified) while a check failed.
@@ -35,6 +55,8 @@ export const QUICK_LIMIT = 4;
 export const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const ANSWERS = new Set(["approve", "deny"]);
+export const TASK_SETTINGS = Object.freeze(["CONTEXT_TOKENS", "MAX_CONTEXT_CHARS", "KEEP_RECENT_MESSAGES", "COMPACTION"]);
+const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 function validateRound(round, where) {
   if (!round || typeof round !== "object") throw new Error(`${where}: a round is an object.`);
@@ -59,6 +81,17 @@ export function validateTask(task, fileId) {
   }
   if (!Array.isArray(task.dryRun) || !task.dryRun.length) throw new Error(`${where}: dryRun needs at least one scripted round.`);
   task.dryRun.forEach((round, index) => validateRound(round, `${where} round ${index + 1}`));
+  if (task.turns !== undefined && !(Array.isArray(task.turns) && task.turns.every((turn) => typeof turn === "string" && turn.trim()))) {
+    throw new Error(`${where}: turns is a list of messages.`);
+  }
+  for (const key of Object.keys(task.settings ?? {})) {
+    if (!TASK_SETTINGS.includes(key)) throw new Error(`${where}: settings takes ${TASK_SETTINGS.join(", ")}.`);
+  }
+  if (task.skills !== undefined && !(Array.isArray(task.skills) && task.skills.every((name) => SKILL_NAME.test(name)))) {
+    throw new Error(`${where}: skills is a list of skill names.`);
+  }
+  if (task.site !== undefined && task.site !== true) throw new Error(`${where}: site is true or left out.`);
+  if (task.needs !== undefined && task.needs !== "desktop") throw new Error(`${where}: needs is "desktop" or left out.`);
   if (task.timeoutMs !== undefined && !(Number.isInteger(task.timeoutMs) && task.timeoutMs > 0)) throw new Error(`${where}: timeoutMs is a positive whole number.`);
   return task;
 }

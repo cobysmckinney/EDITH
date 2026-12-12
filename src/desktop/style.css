@@ -1060,16 +1060,27 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-open:not(.browser-solo) .chat-header { padding-left: 18px; gap: 6px; }
 .browser-open:not(.browser-solo) .model-trigger { max-width: 150px; }
 .nav-icon[aria-pressed=true], #browser-toggle[aria-pressed=true] { background: var(--raised); color: var(--ink); }
-.browser-head { flex: none; display: flex; align-items: flex-end; gap: 6px; min-height: 44px; padding: 8px 8px 0 10px; }
+/* The tab strip (direction C, #848): Wingman's tabs with its count, then the
+   user's after a line. Close shows on the shown tab and on hover. */
+.browser-head { flex: none; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 8px 0 10px; }
 .browser-tabs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; overflow: hidden; }
-.browser-tab { flex: 0 1 190px; min-width: 56px; display: flex; align-items: center; height: 34px; border-radius: var(--radius) var(--radius) 0 0; color: var(--faint); }
-.browser-tab.selected { background: var(--ground); color: var(--ink); }
-.browser-tab:hover:not(.selected) { background: var(--hover); color: var(--muted); }
-.browser-tab-open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 2px 0 10px; font-size: 12px; text-align: left; }
-.browser-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-tab { flex: 0 1 170px; min-width: 56px; display: flex; align-items: center; height: 30px; border-radius: var(--radius); color: var(--muted); }
+.browser-tab.selected { background: var(--raised); color: var(--ink); }
+.browser-tab:hover:not(.selected) { background: var(--hover); color: var(--ink); }
+.browser-tab:not(.selected):not(:hover):not(:focus-within) .browser-tab-close { visibility: hidden; }
+.browser-tab-open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 2px 0 8px; font-size: 12px; text-align: left; }
+.browser-tab-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-tab-open .browser-agent-dot { flex-basis: 7px; width: 7px; height: 7px; }
+/* A site's letter, in place of a favicon. */
+.browser-site-letter { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; background: var(--raised); color: var(--muted); font: 700 10px/1 var(--sans); }
+.browser-tab.selected .browser-site-letter { background: var(--line); color: var(--ink); }
+.browser-tab.unloaded .browser-site-letter { opacity: .55; }
+.browser-tab-group { flex: none; display: inline-flex; align-items: center; gap: 4px; margin: 0 4px 0 2px; color: var(--faint); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.browser-tab-sep { flex: none; width: 1px; height: 18px; margin: 0 4px; background: var(--line-strong); }
+@media (max-width: 760px) { .browser-tab-sep + .browser-tab-group { display: none; } }
 /* A tab whose page was unloaded to save memory: its title in italics. */
 .browser-tab.unloaded .browser-tab-title { font-style: italic; }
-/* "+n": the tabs the strip has no room for, in a native list. */
+/* "+n": the tabs the strip has no room for, in the Library. */
 .browser-more-tabs { flex: none; height: 26px; min-width: 32px; padding: 0 8px; border-radius: 13px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .browser-more-tabs:hover { background: var(--hover); color: var(--ink); }
 .browser-tab-close { width: 24px; height: 24px; margin-right: 3px; font-size: 15px; color: var(--faint); }
@@ -1090,6 +1101,18 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-security { position: absolute; left: 11px; display: inline-flex; color: var(--faint); pointer-events: none; }
 .browser-security.secure { color: var(--success); }
 .browser-security + input { padding-left: 30px; }
+/* An http page: "Not secure" in words beside the address. */
+.browser-security.insecure { gap: 4px; color: var(--danger); font-size: 12px; font-weight: 600; }
+.browser-security.insecure + input { padding-left: 96px; }
+/* At rest the address shows the site plainly: the host, then the rest
+   faintly. The field keeps the whole address (to copy or edit); it is drawn
+   in the field's place until the field has the keyboard. */
+.browser-address.at-rest input { color: transparent; }
+.browser-address-rest { position: absolute; inset: 0 13px 0 13px; display: flex; align-items: center; overflow: hidden; white-space: nowrap; color: var(--faint); font-size: 13px; pointer-events: none; }
+.browser-address-host { color: var(--ink); }
+.browser-security + input + .browser-address-rest { left: 31px; }
+.browser-security.insecure + input + .browser-address-rest { left: 97px; }
+.browser-address.zoomed .browser-address-rest { right: 63px; }
 .browser-more { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .browser-more p { flex: 1 1 260px; }
 /* Bookmarks: the star in the toolbar, and the list of saved pages under it
@@ -1110,8 +1133,18 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 /* The line under the page: the link under the pointer (the user's or
    Wingman's), what Wingman is doing, loading, downloads, zoom. Always there
    while a tab is shown, so the page never jumps. */
-.browser-status { flex: none; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px 0 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.browser-status { flex: none; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 12px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
 .browser-status.working, .browser-status.agent-link { color: var(--working); }
+.browser-status .browser-agent-dot { flex-basis: 7px; width: 7px; height: 7px; }
+.browser-status-clock { font-variant-numeric: tabular-nums; }
+.browser-status .small-button { flex: none; height: 24px; margin-left: auto; padding: 0 10px; font-size: 12px; }
+/* The user took the tab over: the line turns grey, with Hand back. */
+.browser-status.yours { background: var(--raised); color: var(--ink); }
+.browser-status.yours > svg { flex: none; }
+/* Hand back with a note: a strip in the line's place, never over the page. */
+.browser-hand-back { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 10px 8px 12px; border-top: 1px solid var(--line); background: var(--raised); font-size: 13px; }
+.browser-hand-back-label { flex: none; font-weight: 600; color: var(--ink); }
+.browser-hand-back input { flex: 1 1 220px; min-width: 0; min-height: 30px; padding: 4px 10px; font-size: 13px; }
 .browser-status-lead { flex: none; color: var(--faint); }
 .browser-status-lead.agent { color: var(--working); font-weight: 600; }
 .browser-status-host { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600; }
@@ -1171,6 +1204,36 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; background: var(--ground); color: var(--faint); text-align: center; }
 .browser-empty h2 { font-family: var(--display); font-size: 24px; font-weight: 600; letter-spacing: -.025em; color: var(--ink); }
 .browser-empty p { max-width: 34em; color: var(--muted); }
+/* The Library, and the address bar's suggestions: in the page's place while
+   open (the page is out of view), never over it. */
+.browser-library { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--ground); color: var(--ink); text-align: left; }
+.browser-lib-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px; }
+.browser-lib-head h3 { flex: 1; font-size: 15px; font-weight: 600; }
+.browser-lib-head .search-field { height: 32px; min-width: 0; }
+.browser-lib-tabs { flex: none; display: flex; gap: 2px; padding: 0 12px 8px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.browser-lib-tabs button { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: var(--radius); color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.browser-lib-tabs button:hover { background: var(--hover); color: var(--ink); }
+.browser-lib-tabs button[aria-pressed="true"] { background: var(--raised); color: var(--ink); font-weight: 600; }
+.browser-lib-count { color: var(--faint); font-weight: 500; }
+.browser-lib-body { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 4px 8px 8px; list-style: none; }
+.browser-lib-foot { flex: none; padding: 7px 14px; border-top: 1px solid var(--line); color: var(--faint); font-size: 12px; }
+.browser-group { padding: 10px 8px 3px; color: var(--faint); font-size: 11.5px; font-weight: 600; }
+.browser-rows { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.browser-row { display: flex; align-items: center; gap: 6px; min-height: 36px; border-radius: 6px; color: var(--ink); font-size: 13px; }
+.browser-row:hover, .browser-row.selected { background: var(--hover); }
+.browser-suggestions .browser-row { gap: 10px; padding: 4px 8px; cursor: default; }
+.browser-row-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 4px 8px; text-align: left; }
+.browser-row > svg, .browser-row-open > svg { flex: none; color: var(--muted); }
+.browser-row:hover .browser-site-letter, .browser-row.selected .browser-site-letter { background: var(--line); color: var(--ink); }
+.browser-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.browser-row-text > span, .browser-row-text > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-row-text small { color: var(--faint); font-size: 12px; }
+.browser-row-end { flex: none; display: inline-flex; align-items: center; gap: 6px; padding-right: 6px; color: var(--faint); font-size: 12px; }
+.browser-row-time { flex: none; min-width: 40px; white-space: nowrap; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.browser-row-close { width: 26px; height: 26px; }
+.browser-library .browser-bookmark-chips { padding: 6px 4px 2px; }
+.browser-library .browser-bookmarks-foot { margin-top: 8px; padding: 8px 4px 0; }
+.browser-library .browser-download-list { padding-top: 4px; }
 /* This chat's downloads, in the drawer under the toolbar. */
 .browser-download-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .browser-download { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--radius); color: var(--faint); }

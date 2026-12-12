@@ -4,7 +4,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { ensureElectronArchive } from '../scripts/bundle.js';
-import { assertRuntimePublished, isZipFile, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, SOURCE_ARCHIVE_TIME, sourceArchive, uploadArgs, zipDirectory } from '../scripts/release-ftp.js';
+import { assertRuntimePublished, isZipFile, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, SOURCE_ARCHIVE_TIME, sourceArchive, zipDirectory } from '../scripts/release-build.js';
+import { uploadArgs } from '../scripts/release-ftp.js';
 import { dosDateTime, zipFiles } from '../scripts/zip.js';
 import { checkReleaseTree, extractZip } from '../src/update/updater.js';
 import { tmpdir } from 'node:os';
@@ -139,13 +140,16 @@ test("a release does not depend on the clone's line endings", () => {
 });
 
 // Installed copies never run the tests, and network filters refuse to deliver
-// the ones that quote malicious commands (test/command-safety.test.js).
-test('a release holds every tracked file except the tests', () => {
+// the ones that quote malicious commands (test/command-safety.test.js). The
+// design boards (design/, mostly screenshots) are not read by an installed
+// copy either: shipped, they made the source archive about ten times larger.
+test('a release holds every tracked file except the tests and the design boards', () => {
   const tracked = execFileSync('git', ['ls-tree', '-r', '--name-only', '-z', 'HEAD'], { encoding: 'utf8', maxBuffer: 100_000_000 }).split('\0').filter(Boolean);
   const released = releaseFiles().map(file => file.path);
+  const left = (path) => path.startsWith('test/') || path.startsWith('design/');
   assert.ok(tracked.some(path => path.startsWith('test/')), 'the tests are tracked');
-  assert.deepEqual(released.filter(path => path.startsWith('test/')), []);
-  assert.deepEqual([...released].sort(), tracked.filter(path => !path.startsWith('test/')).sort());
+  assert.deepEqual(released.filter(left), []);
+  assert.deepEqual([...released].sort(), tracked.filter(path => !left(path)).sort());
   assert.ok(released.includes('src/main.js') && released.includes('package-lock.json'));
 });
 
@@ -175,7 +179,7 @@ test('a dependencies archive is used only when it is a zip', t => {
   assert.equal(isZipFile(tar), false);
   assert.equal(isZipFile(short), false);
   assert.equal(isZipFile(join(directory, 'missing.zip')), false);
-  const script = readFileSync(new URL('../scripts/release-ftp.js', import.meta.url), 'utf8');
+  const script = readFileSync(new URL('../scripts/release-build.js', import.meta.url), 'utf8');
   assert.match(script, /const building = join\(modulesCache, `building-\$\{name\}`\);/, 'the name it is built under ends in .zip');
   assert.match(script, /zipDirectory\(work, "node_modules", building,[^\n]*\n\s*if \(!isZipFile\(building\)\) throw/);
   assert.equal(script.includes('`${cached}.part`'), false);
@@ -221,7 +225,7 @@ test('the source archive holds every release file, byte for byte, and the same t
   assert.ok(sourceArchive(releaseFiles()).bytes.equals(archive.bytes), 'building the same tree again gives byte-identical bytes');
   const { time, date } = dosDateTime(SOURCE_ARCHIVE_TIME);
   assert.deepEqual([archive.bytes.readUInt16LE(10), archive.bytes.readUInt16LE(12)], [time, date], 'the first entry carries the constant time');
-  const script = readFileSync(new URL('../scripts/release-ftp.js', import.meta.url), 'utf8');
+  const script = readFileSync(new URL('../scripts/release-build.js', import.meta.url), 'utf8');
   assert.equal(script.includes('sourceArchive(files, '), false, 'nothing passes a release time to the archive');
   const directory = mkdtempSync(join(tmpdir(), 'edith-source-archive-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

@@ -39,10 +39,18 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The pull request's merge commit and its first parent, the base:
+          # what the release-note check compares.
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
+      # A warning only: a change people notice should add a release-note
+      # fragment (docs/releases/unreleased/, scripts/release-notes.js).
+      - name: Release note
+        run: node scripts/release-notes.js pr-check HEAD^1 HEAD
       - run: npm ci
       - run: npm test
       # Builds src/desktop/dist and site/public/demo, both from the renderer.

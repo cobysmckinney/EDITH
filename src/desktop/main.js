@@ -48,7 +48,7 @@ import { createConnectionsController } from './connections.js';
 import { createProvidersController, settingsGuards } from './providers-controller.js';
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
-import { createBrowserManager, MAX_FIND_CHARS } from './browser-view.js';
+import { createBrowserManager, MAX_FIND_CHARS, MAX_HAND_BACK_NOTE_CHARS } from './browser-view.js';
 import { hardenRendererProcesses } from './page-hardening.js';
 import { isTabId } from '../browser/operations.js';
 import { checkCertificateAnswer } from '../browser/client-certificates.js';
@@ -811,6 +811,20 @@ function installBrowserHandlers() {
     if (typeof done !== 'boolean') throw new Error('Invalid hand-off answer.');
     return browser.user.handoff(tab(id), done);
   });
+  // Take over and hand back (#848): the note is plain text for Wingman.
+  handle('browser:take-over', id => browser.user.takeOver(tab(id)));
+  handle('browser:hand-back', (id, note = '') => {
+    if (typeof note !== 'string' || note.length > MAX_HAND_BACK_NOTE_CHARS) throw new Error('Invalid note.');
+    return browser.user.handBack(tab(id), note);
+  });
+  // Wingman's own list of visited pages and the chat's timeline (#848): for
+  // the Library and the address bar's suggestions.
+  handle('browser:history', (query = '', limit = 50) => {
+    if (typeof query !== 'string' || query.length > 200 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error('Invalid history request.');
+    return browser.user.history({ query, limit });
+  });
+  handle('browser:history-clear', () => browser.user.clearHistory());
+  handle('browser:timeline', () => browser.user.timeline());
   handle('browser:clear-data', () => browser.user.clearData());
   const download = id => {
     if (typeof id !== 'string' || !/^d[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid download.');

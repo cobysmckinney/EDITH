@@ -1,0 +1,29 @@
+[
+  {
+    "keywords": [
+      "riverside",
+      "bulk"
+    ],
+    "title": "Bulk waste pickup - Riverside Council",
+    "url": "https://www.riverside-council.example/waste/bulk-pickup",
+    "snippet": "Large household items are collected from the curb on the first Tuesday of each month."
+  },
+  {
+    "keywords": [
+      "mattress",
+      "riverside"
+    ],
+    "title": "Mattresses no longer collected at the curb from November - Riverside Herald",
+    "url": "https://news.riverside-herald.example/2026/10/bulk-pickup-changes",
+    "snippet": "From 1 November 2026, the monthly bulk pickup will no longer take mattresses."
+  },
+  {
+    "keywords": [
+      "eastfield",
+      "depot"
+    ],
+    "title": "Opening hours - Eastfield Recycling Depot",
+    "url": "https://eastfield-depot.example/opening-hours",
+    "snippet": "Open Wednesday to Saturday. Mattresses accepted."
+  }
+]

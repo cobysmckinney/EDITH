@@ -81,7 +81,8 @@ test('desktop launcher uses a local Electron executable without importing the do
 test('the committed Electron manifest names an HTTPS download with its size and SHA-256', () => {
   const manifest = readRuntimeManifest(defaultManifestPath);
   assert.equal(manifest.version, '44.4.5');
-  assert.equal(manifest.url, `https://agent.ascii.computer/content/electron/signed-${manifest.sha256.slice(0, 12)}/${manifest.archive}`);
+  // Its GitHub Release (owner decision E; .github/workflows/release-assets.yml).
+  assert.equal(manifest.url, `https://github.com/cobysmckinney/EDITH/releases/download/runtime-electron-v${manifest.version}-signed-${manifest.sha256.slice(0, 12)}/${manifest.archive}`);
   assert.match(manifest.sha256, /^[a-f0-9]{64}$/);
   // Built from Electron's official archive (scripts/sign-electron.js).
   assert.equal(manifest.source.size, 158184819);

@@ -44,6 +44,8 @@ import { shortcutFor } from "./shortcuts.js";
 import { fillApprovalText, typedText } from "../browser/fill-form.js";
 import { pageMenuTemplate } from "../browser/page-menu.js";
 import { createBookmarkStore, bookmarkMatches, MAX_LISTED_BOOKMARKS } from "../browser/bookmarks.js";
+import { activityOf, targetName } from "../browser/activity.js";
+import { createVisitStore, visitUrl, MAX_LISTED_VISITS } from "../browser/visits.js";
 import { writeOutputFile } from "../output-files.js";
 import { notExecuted, outcomeUnknown } from "../tool-results.js";
 
@@ -88,6 +90,13 @@ const BLANK = "about:blank";
 // The longest show with wait holds a tab for the user (#234).
 const HANDOFF_LIMIT_MS = 10 * 60 * 1000;
 const HANDOFF_DEFAULT_REASON = "Take over this tab, then hand it back.";
+// The longest note the user gives Wingman when handing a tab back (#848).
+export const MAX_HAND_BACK_NOTE_CHARS = 500;
+// What a chat's timeline in the Library keeps (its newest entries), in memory only.
+const MAX_TIMELINE = 60;
+// Notes handed back while Wingman was not working in the tab, kept for its
+// next browser result in that chat.
+const MAX_PENDING_NOTES = 5;
 // Sites may copy to the clipboard and go fullscreen; nothing else (camera,
 // microphone, location, notifications, ...) without a way to ask the user.
 const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
@@ -119,9 +128,10 @@ function validBounds(bounds) {
 // onHandoff() when Wingman hands a tab to the user and waits (to get their attention),
 // bookmarks (the pages saved for later: src/browser/bookmarks.js),
 // chatWorking(chatId) whether a chat has a task running or waits on the user
-// (its tabs are then never unloaded), maxChatTabs and maxLoadedTabs (#810).
+// (its tabs are then never unloaded), maxChatTabs and maxLoadedTabs (#810),
+// visits (Wingman's own list of visited pages: src/browser/visits.js, #848).
 export function createBrowserManager({ profilePath, send = () => {}, screenshots = createScreenshotStore(), onHandoff = () => {}, handoffLimitMs = HANDOFF_LIMIT_MS,
-  bookmarks = createBookmarkStore(), chatWorking = () => false, maxChatTabs = MAX_CHAT_TABS, maxLoadedTabs = MAX_LOADED_TABS } = {}) {
+  bookmarks = createBookmarkStore(), chatWorking = () => false, maxChatTabs = MAX_CHAT_TABS, maxLoadedTabs = MAX_LOADED_TABS, visits = createVisitStore() } = {}) {
   const tabs = new Map();
   const downloads = [];
   // The downloads still in progress, by id: what Cancel stops.
@@ -224,11 +234,17 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (tab.unloaded) {
       return { id: tab.id, title: tab.unloaded.title, url: tab.unloaded.url, loading: true, canGoBack: false, canGoForward: false, agent: false, crashed: false,
         bookmark: bookmarks.find(tab.unloaded.url)?.id ?? null, dialog: null, failed: null, certificate: null, handoff: null,
-        byAgent: tab.owner === "agent", unloaded: true, link: null, zoom: 100, loadStage: null };
+        byAgent: tab.owner === "agent", unloaded: true, link: null, zoom: 100, loadStage: null, activity: null, takenOver: null, ...tabRecord(tab) };
     }
     const contents = tab.view.webContents;
     const history = contents.navigationHistory;
+    const agent = Date.now() - tab.agentAt < AGENT_ACTIVE_MS;
     return {
+      ...tabRecord(tab),
+      // What Wingman is doing here, for the line under the page: the
+      // operation and its control's name (activityOf), shown while Wingman is
+      // shown working here.
+      activity: agent && tab.activity ? { ...tab.activity } : null,
       // A tab opened for an address is loading from the start, not a blank
       // page waiting for one (the panel puts the keyboard in a blank tab's address bar).
       id: tab.id, title: String(contents.getTitle() || "").slice(0, 200), url: contents.getURL(), loading: tab.opening || contents.isLoadingMainFrame(),
@@ -246,7 +262,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       // How far a load has come: "start", "response", "dom", or null when none runs.
       loadStage: tab.loadStage ?? null,
       // Wingman acted in this tab moments ago.
-      agent: Date.now() - tab.agentAt < AGENT_ACTIVE_MS,
+      agent,
       crashed: tab.crashed === true,
       // The id of this page's bookmark, or null when it is not saved.
       bookmark: bookmarks.find(contents.getURL())?.id ?? null,
@@ -258,8 +274,17 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       certificate: certificateView(tab),
       // Wingman handed this tab to the user: { reason, waiting } (waiting: it
       // holds its work until they hand it back), or null.
-      handoff: tab.handoff ? { reason: tab.handoff.reason, waiting: tab.handoff.waiting } : null,
+      handoff: tab.handoff ? { reason: tab.handoff.reason, waiting: tab.handoff.waiting, ...(tab.handoff.since ? { since: tab.handoff.since } : {}) } : null,
+      // The user took this tab over: { since, waiting } (waiting: an
+      // operation of Wingman's waits for them to hand it back), or null.
+      takenOver: tab.takenOver ? { since: tab.takenOver.since, waiting: tab.takenOver.waiting > 0 } : null,
     };
+  }
+
+  // A tab's own record, for its tooltip: when it was opened, and the last
+  // operation Wingman ran there and when ({ operation, at }), or null.
+  function tabRecord(tab) {
+    return { openedAt: tab.openedAt, lastAction: tab.lastAction ? { ...tab.lastAction } : null };
   }
 
   // --- Client certificates (src/browser/client-certificates.js) -------------
@@ -342,6 +367,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return {
       tabs: tabsIn(scope).map(tabView),
       activeTabId: activeIn(scope),
+      // The tabs Wingman may open in a chat: its tabs on the strip count toward it.
+      maxAgentTabs: maxChatTabs,
       // The chat's own downloads, as its tabs, newest first.
       downloads: downloads.filter((entry) => entry.scope === scope).map(({ id, name, state, received, total, host, byAgent }) => ({ id, name, state, received, total, host, byAgent })),
     };
@@ -355,6 +382,43 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   function publishSoon() {
     if (stateTimer || disposed) return;
     stateTimer = setTimeout(publish, 80);
+  }
+
+  // --- Visited pages and each chat's timeline (#848) --------------------------
+
+  // Each chat's browsing in time order, for the Library's "This chat": pages
+  // loaded and tabs closed, by the user or by Wingman. In memory
+  // only; it goes with the chat (endChat) and with browsing data.
+  const timelines = new Map();
+  // Who a tab's page change is by: Wingman while its action there runs or
+  // has just run, else the user.
+  const doneBy = (tab) => (tab.agentRunning > 0 || agentCaused(tab) ? "agent" : "user");
+  function remember(tab, kind, by, page = {}) {
+    if (tab.run || !tab.scope.startsWith("chat:")) return;
+    const url = visitUrl(page.url);
+    if (kind === "visited" && !url) return;
+    const entries = timelines.get(tab.scope) ?? [];
+    entries.push({ at: Date.now(), kind, by, tab: tab.id, url: url ?? "", title: String(page.title ?? "").slice(0, 200) });
+    timelines.set(tab.scope, entries.slice(-MAX_TIMELINE));
+  }
+  // A chat's tab loaded a page: on Wingman's visited list and the chat's
+  // timeline. A run's browsing is neither.
+  function visited(tab, url) {
+    if (tab.run || !tab.scope.startsWith("chat:")) return;
+    const by = doneBy(tab);
+    visits.record({ url, title: "", by, chat: tab.scope.slice(5) });
+    remember(tab, "visited", by, { url });
+  }
+  // The page's title arrived: the list and the timeline name the page.
+  function retitled(tab) {
+    if (tab.run || !tab.scope.startsWith("chat:") || tab.view.webContents.isDestroyed()) return;
+    const contents = tab.view.webContents;
+    const url = visitUrl(contents.getURL());
+    const title = contents.getTitle();
+    if (!url || !title) return;
+    visits.retitle(url, title);
+    const last = timelines.get(tab.scope)?.findLast((entry) => entry.tab === tab.id && entry.kind === "visited");
+    if (last?.url === url) last.title = String(title).slice(0, 200);
   }
 
   // --- Bookmarks (src/browser/bookmarks.js) ---------------------------------
@@ -442,7 +506,13 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       loads: 0, certificateRequests: [],
       // When the user or Wingman last used it, for unloading (#810); and
       // { url, title } while it is unloaded.
-      usedAt: Date.now(), unloaded: null };
+      usedAt: Date.now(), unloaded: null,
+      // For the panel: when it opened, what Wingman is doing there (activityOf)
+      // and the last operation it ran there ({ operation, at }).
+      openedAt: Date.now(), activity: null, lastAction: null,
+      // The user took the tab over (#848): { since, release(outcome, note) }
+      // while Wingman's operations there wait, or null.
+      takenOver: null };
     connect(tab, viewInstance, { fromPage });
     tabs.set(tab.id, tab);
     // A run's tab never becomes the panel's: nobody asked to watch it.
@@ -542,12 +612,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.on("found-in-page", (_event, result) => foundInPage(tab, result));
     // The user's right-click in the page they are looking at.
     contents.on("context-menu", (_event, params) => showPageMenu(tab, params));
-    contents.on("did-navigate", (_event, _url, status) => {
+    contents.on("did-navigate", (_event, url, status) => {
       tab.loads++; tab.lastStatus = status; tab.crashed = false;
+      visited(tab, url);
       if (tab.loadStage) tab.loadStage = "response";
       publishSoon();
     });
-    for (const name of ["did-navigate-in-page", "page-title-updated"]) contents.on(name, publishSoon);
+    contents.on("did-navigate-in-page", publishSoon);
+    contents.on("page-title-updated", () => { retitled(tab); publishSoon(); });
     contents.on("render-process-gone", (_event, details) => {
       if (details.reason === "clean-exit") return;
       tab.crashed = true;
@@ -584,7 +656,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   function unloadable(tab) {
     if (tab.unloaded || tab.run || tab.view.webContents.isDestroyed() || tab.scope === viewScope()) return false;
     if (tab.scope.startsWith("chat:") && chatWorking(tab.scope.slice(5))) return false;
-    return !tab.agentRunning && !tab.connecting && !tab.handoff && !tab.certificateRequests.length && !tab.driver.pendingDialog() && !downloading(tab);
+    return !tab.agentRunning && !tab.connecting && !tab.handoff && !tab.takenOver && !tab.certificateRequests.length && !tab.driver.pendingDialog() && !downloading(tab);
   }
 
   // Makes room for one more loaded page: unloads the least recently used
@@ -668,10 +740,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       return true;
     }
     if (command && key === "w") { closeTab(tab.id); return true; }
-    // New tab, the tab closed last, find in page, the next or previous tab:
-    // the panel (in the app's own page) carries them out.
+    // New tab, the tab closed last, find in page, the next or previous tab,
+    // the Library: the panel (in the app's own page) carries them out.
     const browserAction = !command ? null : input.shift && key === "t" ? "reopen" : !input.shift && key === "t" ? "new-tab"
-      : !input.shift && key === "f" ? "find" : !input.shift && key === "d" ? "bookmark" : key === "pagedown" ? "next-tab" : key === "pageup" ? "previous-tab" : null;
+      : !input.shift && key === "f" ? "find" : !input.shift && key === "d" ? "bookmark" : key === "pagedown" ? "next-tab" : key === "pageup" ? "previous-tab"
+        : input.shift && key === "p" ? "take-over" : !input.shift && key === "h" ? "library" : null;
     if (browserAction) {
       if (mainUsable()) mainWindow.webContents.focus();
       send({ type: "browser-shortcut", action: browserAction });
@@ -734,6 +807,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (!tabs.delete(tab.id)) return;
     detachView(tab);
     tab.handoff?.answer?.("closed");
+    endTakeOver(tab, "closed");
     if (!tab.unloaded) tab.driver.dispose();
     // Its scope's panel falls back to the newest tab of that scope (a run's has none).
     if (activeIn(tab.scope) === tab.id) {
@@ -753,9 +827,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
 
   // remember: the user can open its page again (reopen).
-  function closeTab(id, { remember = true } = {}) {
+  // by: who closed it, "user" or "agent", for the chat's timeline.
+  function closeTab(id, { remember: reopenable = true, by = "user" } = {}) {
     const tab = requireTab(id);
-    if (remember) rememberClosed(tab);
+    if (reopenable) rememberClosed(tab);
+    if (reopenable) {
+      const url = tab.unloaded?.url || tab.loadError?.url || safeCall(() => tab.view.webContents.getURL());
+      remember(tab, "closed", by, { url, title: tab.unloaded?.title || safeCall(() => tab.view.webContents.getTitle()) });
+    }
     detachView(tab);
     if (!tab.unloaded) tab.view.webContents.close({ waitForBeforeUnload: false });
     forget(tab);
@@ -965,6 +1044,28 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       else { tab.handoff = null; publish(); }
       return true;
     },
+    // The user takes a tab over (#848): Wingman's operations there wait until
+    // they hand it back. False when it is already theirs (taken over, or
+    // handed to them by Wingman and not handed back).
+    takeOver(id) {
+      const tab = userTab(id);
+      if (tab.takenOver || tab.handoff?.waiting) return false;
+      tab.takenOver = { since: Date.now(), waiting: 0, waiters: new Set() };
+      recordDiagnostic("browser_take_over", { kind: "taken" });
+      publish();
+      return true;
+    },
+    // The user hands a tab they took over back, with an optional note for
+    // Wingman. The note goes to the operation waiting there, or else with
+    // Wingman's next browser result in this chat; never to diagnostics.
+    // False when the tab was not taken over.
+    handBack(id, note = "") {
+      const text = handBackNote(note);
+      const tab = userTab(id, { wake: false });
+      if (!tab.takenOver) return false;
+      endTakeOver(tab, "handed_back", text);
+      return true;
+    },
     // Where the panel shows the active tab (in the main window's content
     // area), or null while the panel is closed or covered.
     setBounds(bounds) {
@@ -973,11 +1074,35 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       placeAll();
       return true;
     },
-    // Signs out of every site: cookies, site storage and cache.
+    // Wingman's list of visited pages, newest first, with every word of
+    // query: [{ url, title, at, by, here }] (here: in the chat in view). For
+    // the Library and the address bar only; the model is never given it.
+    history({ query = "", limit = MAX_LISTED_VISITS } = {}) {
+      if (typeof query !== "string" || query.length > 200 || !Number.isSafeInteger(limit) || limit < 1) throw new Error("Invalid history request.");
+      return visits.list({ query, limit, chat: chatInView ?? "" });
+    },
+    // Forgets the visited pages (the list and the chats' timelines), and nothing else.
+    async clearHistory() {
+      timelines.clear();
+      await visits.clear();
+      recordDiagnostic("browser_history_cleared");
+      return true;
+    },
+    // The chat in view's browsing, newest first: [{ at, kind ("visited" or
+    // "closed"), by ("user", "agent"), tab, url, title, open
+    // (the tab is still open) }].
+    timeline() {
+      const scope = viewScope();
+      return (timelines.get(scope) ?? []).map((entry) => ({ ...entry, open: tabs.get(entry.tab)?.scope === scope && present(tabs.get(entry.tab)) })).reverse();
+    },
+    // Signs out of every site: cookies, site storage and cache; and forgets
+    // Wingman's list of visited pages.
     async clearData() {
       const active = profile();
       await active.clearStorageData();
       await active.clearCache();
+      timelines.clear();
+      await visits.clear();
       for (const tab of tabs.values()) if (!tab.unloaded && !tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
       return true;
     },
@@ -1099,7 +1224,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
         return true;
       }
       function answer(value) { if (end(value)) resolve(value); }
-      tab.handoff = { reason: reason ?? HANDOFF_DEFAULT_REASON, waiting: true, answer };
+      // since: when it began waiting, for the line under the page.
+      tab.handoff = { reason: reason ?? HANDOFF_DEFAULT_REASON, waiting: true, answer, since: Date.now() };
       signal?.addEventListener("abort", onAbort, { once: true });
       publish();
       try { onHandoff(); } catch { /* attention only */ }
@@ -1118,6 +1244,25 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return result;
   }
 
+  // Wingman starts an operation in a tab: the line under the page says what,
+  // and names the control it acts on once the page has said which (the same
+  // description an approval shows). Never the text typed or a field's value.
+  function startActivity(tab, operation, args) {
+    const activity = activityOf(operation, args);
+    if (!activity) return;
+    tab.activity = activity;
+    if (typeof args.ref !== "string") return;
+    tab.ready.then(() => (tab.unloaded || tab.view.webContents.isDestroyed() ? null : tab.driver.describeRef(args.ref))).then((described) => {
+      const name = targetName(described);
+      if (name && tab.activity === activity && !disposed) { activity.target = name; publishSoon(); }
+    }, () => { /* the page moved on: the line names no control */ });
+  }
+
+  // The operation ended: the tab's record keeps it, for its tooltip.
+  function endActivity(tab, operation) {
+    if (activityOf(operation)) tab.lastAction = { operation, at: Date.now() };
+  }
+
   function markAgent(tab) {
     tab.agentAt = Date.now();
     publishSoon();
@@ -1133,14 +1278,96 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return { ...result, page_requests_refused: notes };
   }
 
+  // --- Take over and hand back (#848) ----------------------------------------
+
+  // Notes handed back with no operation waiting, per scope: [{ tab, note }],
+  // oldest first, each given with one later browser result of that scope.
+  const pendingNotes = new Map();
+
+  // Ends a take-over: every operation waiting there learns how (outcome
+  // "handed_back", "closed", "window_closed"), and a note nobody waited for
+  // is kept for Wingman's next result in the tab's chat.
+  function endTakeOver(tab, outcome, note = "") {
+    const takeOver = tab.takenOver;
+    if (!takeOver) return;
+    tab.takenOver = null;
+    recordDiagnostic("browser_take_over", { kind: outcome, count: takeOver.waiters.size });
+    if (takeOver.waiters.size) for (const waiter of takeOver.waiters) waiter(outcome, note);
+    else if (note && outcome === "handed_back" && !tab.run) {
+      const notes = pendingNotes.get(tab.scope) ?? [];
+      notes.push({ tab: tab.id, note });
+      pendingNotes.set(tab.scope, notes.slice(-MAX_PENDING_NOTES));
+    }
+    if (!disposed) publish();
+  }
+
+  // A note as Wingman is given it: one plain paragraph, at most MAX_HAND_BACK_NOTE_CHARS.
+  function handBackNote(note) {
+    if (note === null || note === undefined) return "";
+    if (typeof note !== "string" || note.length > MAX_HAND_BACK_NOTE_CHARS) throw new Error("Invalid note.");
+    return note.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, " ").replace(/\s+/g, " ").trim();
+  }
+
+  // Waits while the user has the tab taken over, until they hand it back
+  // (or the time limit, the tab closing, the window closing, or a Stop).
+  // Resolves null when the tab was not taken over, { paused_ms, note } when
+  // it was handed back, or { refused } with a result for Wingman.
+  async function whileTakenOver(tab, signal) {
+    const takeOver = tab.takenOver;
+    if (!takeOver) return null;
+    const started = Date.now();
+    takeOver.waiting++;
+    publish();
+    let waiter, timer, onAbort;
+    try {
+      const [outcome, note] = await new Promise((resolve, reject) => {
+        waiter = (value, text) => resolve([value, text]);
+        takeOver.waiters.add(waiter);
+        timer = setTimeout(() => resolve(["timed_out", ""]), handoffLimitMs);
+        onAbort = () => reject(signal.reason);
+        signal?.addEventListener("abort", onAbort, { once: true });
+        if (signal?.aborted) onAbort();
+      });
+      if (outcome === "handed_back") return { paused_ms: Date.now() - started, ...(note ? { note } : {}) };
+      if (outcome === "closed") return { refused: notExecuted("The user closed the tab.", { tab: tab.id, tab_closed: true }) };
+      if (outcome === "window_closed") return { refused: notExecuted("The user had taken over this tab when Wingman's window closed. Nothing was done.", { tab: tab.id }) };
+      return { refused: notExecuted(`The user has taken over this tab and did not hand it back within ${Math.round(handoffLimitMs / 60_000)} minutes. Nothing was done.`, { tab: tab.id }) };
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      takeOver.waiters.delete(waiter);
+      takeOver.waiting--;
+      if (!disposed) publish();
+    }
+  }
+
+  // What the user handed back, for Wingman's result: the note of the
+  // operation that waited (paused), and else a note left in this scope.
+  function withHandBack(result, paused, scope) {
+    if (paused) return { ...result, taken_over: { by: "the user", handed_back: true, ...paused } };
+    const notes = pendingNotes.get(scope);
+    if (!notes?.length) return result;
+    const { tab, note } = notes.shift();
+    if (!notes.length) pendingNotes.delete(scope);
+    return { ...result, taken_over: { by: "the user", tab, handed_back: true, note } };
+  }
+
   // One operation at a time per tab, in the order asked. acts: the operation
   // can change the page, so what the page opens meanwhile is Wingman's doing.
+  // While the user has the tab taken over, the operation waits for them.
   function inTab(tab, signal, work, { acts = false } = {}) {
     const run = tab.queue.then(async () => {
       signal?.throwIfAborted();
+      const paused = await whileTakenOver(tab, signal);
+      if (paused?.refused) return paused.refused;
       tab.agentRunning++;
       if (acts) tab.acting++;
-      try { return withRefusedRequests(tab, await work()); }
+      try { return withHandBack(withRefusedRequests(tab, await work()), paused, null); }
+      catch (error) {
+        // Failed after the user handed the tab back: the note still reaches Wingman (run).
+        if (paused && error && typeof error === "object") error.handedBack = paused;
+        throw error;
+      }
       finally {
         tab.agentRunning--;
         if (acts) { tab.acting--; tab.actedAt = Date.now(); }
@@ -1218,7 +1445,13 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // assigned by the host, never taken from the call's arguments; with
   // neither, the caller has the tabs of no chat. unattended: nobody is
   // watching the caller.
-  async function runForAgent(operation, args, { signal, run = null, chat = null, unattended = false } = {}) {
+  async function runForAgent(operation, args, context = {}) {
+    const result = await agentOperation(operation, args, context);
+    // A note the user handed back while Wingman was not working in the tab.
+    return withHandBack(result, null, scopeKey(context));
+  }
+
+  async function agentOperation(operation, args, { signal, run = null, chat = null, unattended = false } = {}) {
     if (disposed) return notExecuted("Wingman's browser is closed.");
     const scope = scopeKey({ run, chat });
     // tabs: all the chat's tabs; opened_by_wingman: those max_tabs limits.
@@ -1235,6 +1468,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (agentOpened(scope) >= maxChatTabs) return notExecuted(`${atTabLimit(scope)} Close one Wingman opened (close_tab) or navigate one of these, then try again. Nothing was opened.`, { tabs: agentTabs(scope).map(describeTab) });
       // A run's tab opens out of the way: nobody asked to watch it.
       const tab = createTab({ owner: "agent", scope, run, activate: !run, opening: true });
+      startActivity(tab, operation, args);
       markAgent(tab);
       // The user sees what Wingman opened (unless they closed the panel),
       // when it is the chat they are looking at.
@@ -1246,6 +1480,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
         if (tabs.has(tab.id) && !tab.view.webContents.isDestroyed()) closeTab(tab.id);
         throw error;
       }
+      endActivity(tab, operation);
       return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}), ...downloadsSince(knownDownloads, tab, known), ...certificateWait(tab, unattended) };
     }
     const tab = agentTab(args.tab, scope, { wake: operation !== "close_tab" });
@@ -1253,10 +1488,15 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (tab.handoff?.waiting) return notExecuted("The user has this tab: it was handed to them and they have not handed it back yet. Nothing was done.", { tab: tab.id });
     // A reason shown without waiting stays until Wingman works in the tab again.
     if (tab.handoff) { tab.handoff = null; publish(); }
+    if (operation === "close_tab" || operation === "show") {
+      const paused = await whileTakenOver(tab, signal);
+      if (paused?.refused) return paused.refused;
+      if (paused) return withHandBack(await agentOperation(operation, args, { signal, run, chat, unattended }), paused, null);
+    }
     if (operation === "close_tab") {
       // A tab the user opened may hold their unsaved work.
       if (tab.owner !== "agent") return notExecuted("The user opened this tab, so Wingman does not close it. Ask the user to close it, or leave it open.");
-      closeTab(tab.id);
+      closeTab(tab.id, { by: "agent" });
       return { ok: true, closed: tab.id, tabs: agentTabs(scope).map(describeTab) };
     }
     if (operation === "show") {
@@ -1267,13 +1507,16 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (tab.crashed) {
       if (operation !== "reload" && operation !== "navigate") return notExecuted("This tab's page crashed. Reload it (operation reload) or navigate somewhere, then continue.");
     }
+    startActivity(tab, operation, args);
     markAgent(tab);
     const known = new Set(tabs.keys());
     const { tab: _tab, ...rest } = args;
     const waitsForDownload = operation === "wait_for" && rest.download === true;
     const work = waitsForDownload ? () => waitForDownload(tab, rest, signal)
       : tabOperations[operation] ? () => tabOperations[operation](tab, rest, signal) : () => tab.driver.run(operation, rest, signal);
-    const result = await inTab(tab, signal, work, { acts: browserOperationEffect(operation) === "mutating" });
+    let result;
+    try { result = await inTab(tab, signal, work, { acts: browserOperationEffect(operation) === "mutating" }); }
+    finally { endActivity(tab, operation); }
     markAgent(tab);
     const opened = agentTabs(scope).filter((other) => !known.has(other.id)).map(describeTab);
     return {
@@ -1335,14 +1578,19 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     try { return await runForAgent(operation, args, context); }
     catch (error) {
       if (context.signal?.aborted) throw error;
-      // A refusal happened before anything was sent to the page.
-      if (error instanceof PageRefusal) return notExecuted(error.message);
-      // It failed once input was on its way to the page (#482).
-      if (error?.sentToPage && browserOperationEffect(operation) === "mutating") {
-        return outcomeUnknown(`${error.message} The action was being sent, so it is not known whether the page received it; check the page before repeating it.`);
-      }
-      return { error: error.message };
+      return withHandBack(failure(operation, error), error?.handedBack ?? null, scopeKey(context));
     }
+  }
+
+  // An operation that threw, as Wingman's result.
+  function failure(operation, error) {
+    // A refusal happened before anything was sent to the page.
+    if (error instanceof PageRefusal) return notExecuted(error.message);
+    // It failed once input was on its way to the page (#482).
+    if (error?.sentToPage && browserOperationEffect(operation) === "mutating") {
+      return outcomeUnknown(`${error.message} The action was being sent, so it is not known whether the page received it; check the page before repeating it.`);
+    }
+    return { error: error.message };
   }
 
   app.on("select-client-certificate", onCertificateRequest);
@@ -1374,6 +1622,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       for (const tab of [...tabs.values()]) if (tab.scope === scope && present(tab)) closeTab(tab.id, { remember: false });
       for (let index = closedTabs.length - 1; index >= 0; index--) if (closedTabs[index].scope === scope) closedTabs.splice(index, 1);
       activeTabs.delete(scope);
+      timelines.delete(scope);
     },
     // The window closed while chats keep working in this process
     // (src/desktop/background.js). Nobody can see, hear or stop a page now:
@@ -1384,6 +1633,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       windowless = true;
       for (const tab of [...tabs.values()]) {
         tab.handoff?.answer?.("window_closed");
+        endTakeOver(tab, "window_closed");
         if (!present(tab)) continue;
         if (tab.owner !== "agent" && !tab.agentAt) closeTab(tab.id);
         else if (!tab.unloaded) tab.view.webContents.setAudioMuted(true);
@@ -1396,12 +1646,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       app.removeListener("select-client-certificate", onCertificateRequest);
       for (const tab of [...tabs.values()]) {
         tab.handoff?.answer?.("closed");
+        endTakeOver(tab, "closed");
         if (!tab.unloaded) tab.driver.dispose();
         try { if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false }); } catch { /* already gone */ }
       }
       tabs.clear();
       if (holder && !holder.isDestroyed()) holder.destroy();
       holder = null;
+      visits.flush();
       screenshots.dispose();
     },
   };

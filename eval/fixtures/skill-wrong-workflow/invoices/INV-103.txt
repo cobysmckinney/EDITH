@@ -1,0 +1,5 @@
+Invoice INV-103
+Customer: Marlow & Sons
+Issued: 2026-10-15
+Amount: 980.00 EUR
+Status: overdue

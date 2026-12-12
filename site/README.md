@@ -19,7 +19,11 @@ Deploying the site and publishing a release are separate steps: see
 release key and the release script are in
 [docs/maintaining.md](../docs/maintaining.md#releases). The app's default
 update address is `https://agent.ascii.computer/content/`
-(`src/update/updater.js`); `WINGMAN_UPDATE_URL` still overrides it.
+(`src/update/updater.js`); `WINGMAN_UPDATE_URL` still overrides it. From
+27.1, the app and `install.mjs` first read the format-3 envelope
+`/releases/<channel>.json`, with the files on GitHub Releases, and fall back
+to `/content/` while there is none (`src/update/release-envelope.js`;
+[docs/maintaining.md](../docs/maintaining.md#publishing)).
 
 ## The page
 
@@ -35,6 +39,35 @@ web fonts. The one colour is the soft gradient glow behind the demo frame and
 the install command; buttons are solid ink. The colours are the custom
 properties at the top of `styles.css`. The logo is `favicon.svg`, the
 small-size variant of `src/desktop/icons/wingman.svg`.
+
+## After the cut-over: GitHub Pages and GitHub Releases
+
+Everything from "The host" to "Publishing by hand" describes the release
+server and the web host, which publish until the cut-over (phase P5 of
+[the GitHub Releases plan](../docs/github-releases-plan.md)). Afterwards:
+
+- **The site** is deployed by `.github/workflows/pages.yml` to GitHub Pages:
+  `site/public` from `master`, plus `releases/<channel>.json` (the format-3
+  envelopes) and the `/content/` bridge for copies up to 6.4, both taken
+  from the `release-state` branch (`scripts/release-pages.js`). It runs on a
+  push to `master` that changes `site/`, daily, and after every release or
+  management action. Pages sets no security headers and serves the
+  installers by their extension's type (plan, 4.4).
+- **Releases** are made by `.github/workflows/release.yml` (nightly beta from
+  `next`; stable from `master` by hand, after the owner approves) and are
+  GitHub Releases: `v<version>` and `nightly-YYYYMMDD[-<sha7>]`, each with the
+  source archive, `SHA256SUMS`, the signed format-2 manifest and the format-3
+  envelope. Dependencies archives are in `deps-<fingerprint:12>` releases,
+  uploaded once per lockfile. See
+  [Releases on GitHub](../docs/maintaining.md#releases-on-github-after-the-cut-over).
+- **Taking a release back**: `.github/workflows/release-manage.yml` with
+  `pause` or `rollback` (the same rules as below), and `bridge-target` to
+  choose what `/content/` serves to copies up to 6.4. The beta manifest there
+  stays what the old host serves (owner decision H) and is only renewed.
+  `/content/` stays at least 6 months after 27.1.0 (owner decision F).
+- Until the cut-over every run of these workflows is a dry run: it builds,
+  signs, drafts and tests, then deletes its drafts, and Pages builds the site
+  without deploying it.
 
 ## The host
 
@@ -98,7 +131,7 @@ way round.
 
 ## Deploying the site
 
-The site follows `master`: a release the release server publishes from
+Until the cut-over (then: [GitHub Pages](#after-the-cut-over-github-pages-and-github-releases)), the site follows `master`: a release the release server publishes from
 master's own commit deploys the site from it too (below). To deploy the site
 without a release, for example after a change to the landing page, run this
 on the release server:
@@ -141,7 +174,7 @@ as `edith-release`, or on the host owned by `edith-release`.
 
 ## Publishing a release
 
-A release is the signed upload of one commit to one channel (the branches
+Until the cut-over ([after it](#after-the-cut-over-github-pages-and-github-releases)), a release is the signed upload of one commit to one channel (the branches
 are in [docs/maintaining.md](../docs/maintaining.md#branches)):
 
 - **stable**: what installers and the app get by default, from `master`.
@@ -213,11 +246,16 @@ release.
 
 A stable release, start to finish:
 
-1. Merge `next` into `master`. Nothing is bumped: the upload stamps the
+1. On `next`, assemble the release notes (`node scripts/release-notes.js
+   assemble`), edit `docs/releases/<X.Y>.md` for people who use Wingman, and
+   commit it with the deleted fragments
+   ([Release notes](../docs/maintaining.md#release-notes)). The upload
+   refuses a stable without it.
+2. Merge `next` into `master`. Nothing is bumped: the upload stamps the
    version (add `--fix` for a fix).
-2. On the Windows computer with the signing tools, upload it with `--sign`
+3. On the Windows computer with the signing tools, upload it with `--sign`
    ([Publishing by hand](#publishing-by-hand)).
-3. On the release server: `sudo wingman-release stable`. It sees that stable
+4. On the release server: `sudo wingman-release stable`. It sees that stable
    serves master's commit, so it builds nothing: it deploys the website,
    installs the release from the live server and records `v<version>`.
 

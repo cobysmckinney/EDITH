@@ -1,7 +1,7 @@
 // What the Browser panel shows, apart from React: labels, the page area's
 // bounds, and whether the panel fits beside the chat.
 
-export const EMPTY_BROWSER_VIEW = Object.freeze({ tabs: [], activeTabId: null, downloads: [] });
+export const EMPTY_BROWSER_VIEW = Object.freeze({ tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8 });
 // Below this much room for chat and browser together, the browser (or a
 // document) opens in front instead of beside the chat.
 export const SIDE_BY_SIDE_MIN_WIDTH = 900;
@@ -74,13 +74,108 @@ export function browserViewOf(view) {
     byAgent: tab.byAgent === true, unloaded: tab.unloaded === true, link: linkOf(tab.link),
     zoom: Number.isFinite(tab.zoom) && tab.zoom > 0 ? Math.round(tab.zoom) : 100,
     loadStage: LOAD_STAGES.includes(tab.loadStage) ? tab.loadStage : null,
+    activity: activityOf(tab.activity), lastAction: lastActionOf(tab.lastAction), openedAt: timeOf(tab.openedAt),
+    takenOver: takenOverOf(tab.takenOver),
   }));
   const downloads = (Array.isArray(view.downloads) ? view.downloads : []).filter(item => item && typeof item.id === 'string').map(item => ({
     id: item.id, name: String(item.name ?? ''), state: String(item.state ?? ''), received: Number(item.received) || 0, total: Number(item.total) || 0,
     host: String(item.host ?? ''), byAgent: item.byAgent === true,
   }));
   const activeTabId = tabs.some(tab => tab.id === view.activeTabId) ? view.activeTabId : tabs[0]?.id ?? null;
-  return { tabs, activeTabId, downloads };
+  const maxAgentTabs = Number.isSafeInteger(view.maxAgentTabs) && view.maxAgentTabs > 0 ? view.maxAgentTabs : 8;
+  return { tabs, activeTabId, downloads, maxAgentTabs };
+}
+
+// The operations the activity line names (src/browser/activity.js).
+const ACTIVITY_OPERATIONS = new Set(['open', 'navigate', 'back', 'forward', 'reload', 'snapshot', 'read', 'screenshot', 'click', 'hover',
+  'type', 'press', 'select', 'fill', 'scroll', 'upload', 'wait_for', 'dialog']);
+const plain = (value, max) => String(value ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+const text = (value, max) => (typeof value === 'string' ? plain(value, max) : '');
+// A time in milliseconds since 1970, or null.
+const timeOf = value => (Number.isSafeInteger(value) && value > 0 ? value : null);
+
+// What Wingman is doing in a tab: { operation, target, host, count, key,
+// download }, or null. target is a control's name (from the page).
+function activityOf(activity) {
+  if (!activity || !ACTIVITY_OPERATIONS.has(activity.operation)) return null;
+  return {
+    operation: activity.operation, target: text(activity.target, 80), host: text(activity.host, 253),
+    count: Number.isSafeInteger(activity.count) && activity.count > 0 ? activity.count : 0, key: text(activity.key, 40), download: activity.download === true,
+  };
+}
+
+// The user took the tab over: { since, waiting } (waiting: an operation of
+// Wingman's waits for it to be handed back), or null.
+function takenOverOf(takenOver) {
+  if (!takenOver || !timeOf(takenOver.since)) return null;
+  return { since: takenOver.since, waiting: takenOver.waiting === true };
+}
+
+// The longest note a hand-back carries (src/desktop/browser-view.js).
+export const MAX_HAND_BACK_NOTE_CHARS = 500;
+
+// Whether the user can take the tab over now: Wingman works there, and the
+// tab is not theirs already (taken over, or handed to them by Wingman).
+export function canTakeOver(tab) {
+  return Boolean(tab) && tab.agent && !tab.takenOver && !tab.handoff?.waiting && !tab.unloaded;
+}
+
+// The last operation Wingman ran in a tab and when: { operation, at }, or null.
+function lastActionOf(action) {
+  if (!action || !ACTIVITY_OPERATIONS.has(action.operation) || !timeOf(action.at)) return null;
+  return { operation: action.operation, at: action.at };
+}
+
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+const named = (target, otherwise) => (target ? `"${target}"` : otherwise);
+
+// The activity line's words for what Wingman is doing: "Wingman is reading
+// this page", 'Wingman is clicking "Save"'.
+export function activityText(activity) {
+  if (!activity) return 'Wingman is working in this tab. You can still click and type.';
+  const { operation, target, host, count, key, download } = activity;
+  const doing = {
+    open: `opening ${host || 'a page'}`, navigate: `going to ${host || 'a page'}`, back: 'going back a page', forward: 'going forward a page',
+    reload: 'reloading the page', snapshot: 'reading this page', read: 'reading this page', screenshot: 'looking at this page',
+    click: `clicking ${named(target, 'on the page')}`, hover: `pointing at ${named(target, 'the page')}`,
+    type: `typing into ${named(target, 'the page')}`, press: `pressing ${key || 'a key'}`, select: `choosing in ${named(target, 'a list')}`,
+    fill: `filling in ${count ? plural(count, 'field') : 'a form'}`, scroll: 'scrolling the page', upload: `attaching ${count ? plural(count, 'file') : 'a file'}`,
+    wait_for: download ? 'waiting for a download' : 'waiting for the page', dialog: "answering the page's dialog",
+  }[operation];
+  return `Wingman is ${doing}`;
+}
+
+// What Wingman did, in the past tense, for a tab's tooltip.
+const DONE = { open: 'opened it', navigate: 'went to a page', back: 'went back', forward: 'went forward', reload: 'reloaded it', snapshot: 'read it', read: 'read it',
+  screenshot: 'looked at it', click: 'clicked', hover: 'pointed', type: 'typed', press: 'pressed a key', select: 'chose an option', fill: 'filled in a form',
+  scroll: 'scrolled', upload: 'attached files', wait_for: 'waited', dialog: "answered the page's dialog" };
+
+// A time of day as the user's clock shows it ("10:03").
+export function clockTime(at) {
+  return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+// A tab's tooltip: its name, its site, who opened it and when, what Wingman
+// last did there, and whether it reloads when opened.
+export function tabTooltip(tab, label) {
+  const host = hostOf(tab.url);
+  const opened = tab.byAgent ? `Opened by Wingman${tab.openedAt ? ` at ${clockTime(tab.openedAt)}` : ''}` : '';
+  const last = tab.lastAction ? `Wingman ${DONE[tab.lastAction.operation]} at ${clockTime(tab.lastAction.at)}` : '';
+  return [label, host && host !== label ? host : '', opened, last, tab.unloaded ? 'reloads when opened' : '', tab.agent ? 'Wingman is working here' : '']
+    .filter(Boolean).join(' · ');
+}
+
+// How long Wingman has waited for the user, as "1:05".
+export function waitedFor(since, now = Date.now()) {
+  const seconds = Math.max(0, Math.floor((now - since) / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+// A site's letter, in place of a favicon (which would mean a request in the
+// shared profile): the host's first letter without "www.".
+export function siteLetter(url) {
+  const host = hostOf(url).replace(/^www\./, '');
+  return host ? host[0].toUpperCase() : '';
 }
 
 const LOAD_STAGES = ['start', 'response', 'dom'];
@@ -109,16 +204,22 @@ export function addressParts(url) {
 // here, a load, a download of this chat's, the page's zoom. null: nothing.
 // Returns { kind, ... }: link { url, host, rest, other } (other: the link
 // leaves the shown page's site), agent-link { url, host, rest }, working,
-// loading { host }, download { download }, zoom { percent }.
+// yours { since, waiting, link } (the user took the tab over),
+// waiting { since } (Wingman handed the tab to the user and waits),
+// working { activity }, loading { host }, download { download }, zoom { percent }.
 export function statusOf(tab, downloads = []) {
   if (!tab) return null;
   const site = hostOf(tab.url);
+  // Taken over: the line stays the user's, with Hand back; the link under
+  // their pointer is shown in it.
+  if (tab.takenOver) return { kind: 'yours', ...tab.takenOver, link: tab.link && !tab.link.agent ? { url: tab.link.url, ...addressParts(tab.link.url) } : null };
   if (tab.link) {
     const parts = addressParts(tab.link.url);
     if (tab.link.agent) return { kind: 'agent-link', url: tab.link.url, ...parts };
     return { kind: 'link', url: tab.link.url, ...parts, other: Boolean(site) && parts.host !== site };
   }
-  if (tab.agent && !tab.handoff?.waiting) return { kind: 'working' };
+  if (tab.handoff?.waiting) return { kind: 'waiting', since: tab.handoff.since };
+  if (tab.agent) return { kind: 'working', activity: tab.activity };
   if (tab.loading && !tab.failed) return { kind: 'loading', host: hostOf(tab.url) };
   const active = downloads.find(download => download.state === 'progressing');
   if (active) return { kind: 'download', download: active };
@@ -126,21 +227,31 @@ export function statusOf(tab, downloads = []) {
   return null;
 }
 
-// The tabs the strip shows in `room` places, in their order, and how many
-// it has no room for. The shown tab is always among them: it takes the last
-// place when it would not otherwise fit. room: at least 1.
-export function visibleTabs(tabs, activeTabId, room) {
+// The strip's two groups (#848): the tabs Wingman opened, then the user's,
+// each in its order, with the ones there is room for in `room` places, and
+// how many tabs have no room. The shown tab always has a place; then loaded
+// tabs, Wingman's first, then unloaded ones; and while the user has tabs, one
+// of theirs keeps a place so their group stays in view. room: at least 1.
+export function groupedTabs(tabs, activeTabId, room) {
+  const wingman = tabs.filter(tab => tab.byAgent);
+  const yours = tabs.filter(tab => !tab.byAgent);
   const places = Math.max(1, Math.floor(room) || 1);
-  if (tabs.length <= places) return { shown: tabs, hidden: 0 };
-  let shown = tabs.slice(0, places);
-  const active = tabs.find(tab => tab.id === activeTabId);
-  if (active && !shown.includes(active)) shown = [...shown.slice(0, places - 1), active];
-  return { shown, hidden: tabs.length - shown.length };
+  if (tabs.length <= places) return { wingman, yours, hidden: 0 };
+  const ordered = [...wingman, ...yours];
+  const active = ordered.find(tab => tab.id === activeTabId) ?? null;
+  const rest = ordered.filter(tab => tab !== active);
+  let chosen = [active, ...rest.filter(tab => !tab.unloaded), ...rest.filter(tab => tab.unloaded)].filter(Boolean).slice(0, places);
+  const ownTab = active && !active.byAgent ? active : yours.find(tab => !tab.unloaded) ?? yours[0];
+  if (ownTab && places > 1 && !chosen.includes(ownTab)) chosen = [...chosen.slice(0, places - 1), ownTab];
+  const kept = new Set(chosen);
+  return { wingman: wingman.filter(tab => kept.has(tab)), yours: yours.filter(tab => kept.has(tab)), hidden: tabs.length - kept.size };
 }
-// The narrowest a tab gets before the strip lists the rest under "+n", and
-// the room the "+n" and new-tab buttons take.
+// The narrowest a tab gets before the strip lists the rest under "+n", the
+// room the "+n" and new-tab buttons take, and the room of the groups' labels
+// (Wingman's with its count, and "Yours" after a line).
 export const MIN_TAB_WIDTH = 96;
 export const TAB_STRIP_BUTTONS_WIDTH = 76;
+export const TAB_GROUP_LABELS_WIDTH = Object.freeze({ wingman: 48, yours: 56 });
 
 // For a site that could not be found: an address the user probably meant,
 // from this chat's tabs and the bookmarks (a host one or two letters off),
@@ -238,7 +349,8 @@ function dialogOf(dialog) {
 // plain text) and whether it waits for them to hand the tab back. Or null.
 function handoffOf(handoff) {
   if (!handoff || typeof handoff.reason !== 'string') return null;
-  return { reason: handoff.reason.slice(0, 200), waiting: handoff.waiting === true };
+  const since = handoff.waiting === true ? timeOf(handoff.since) : null;
+  return { reason: handoff.reason.slice(0, 200), waiting: handoff.waiting === true, ...(since ? { since } : {}) };
 }
 
 // A site's request for a client certificate waiting for the user's choice,
@@ -352,4 +464,90 @@ export function downloadDetail(download) {
 export function downloadPercent(download) {
   if (!(download.total > 0)) return null;
   return Math.min(100, Math.floor((download.received / download.total) * 100));
+}
+
+// --- The Library and the address bar's suggestions (#848) ----------------------
+
+// The Library's sections, in their order: this chat's tabs and timeline, the
+// bookmarks, Wingman's list of visited pages, this chat's downloads.
+export const LIBRARY_SECTIONS = Object.freeze([['chat', 'This chat'], ['bookmarks', 'Bookmarks'], ['history', 'History'], ['downloads', 'Downloads']]);
+const isoTime = value => (typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null);
+const webAddress = value => (typeof value === 'string' && /^https?:\/\//.test(value) && hostOf(value) ? value.slice(0, 4096) : '');
+
+// Visited pages as the panel lists them: [{ url, title, at, byAgent, here }].
+export function visitsOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter(item => item && webAddress(item.url) && isoTime(item.at)).slice(0, 200).map(item => ({
+    url: item.url, title: text(item.title, 200) || hostOf(item.url), at: item.at, byAgent: item.by === 'agent', here: item.here === true,
+  }));
+}
+
+// A chat's timeline as the panel lists it, newest first: [{ at, kind, byAgent, tab, url, title, open }].
+export function timelineOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter(item => item && ['visited', 'closed'].includes(item.kind) && timeOf(item.at)).slice(0, 60).map(item => ({
+    at: item.at, kind: item.kind, byAgent: item.by === 'agent', tab: typeof item.tab === 'string' ? item.tab : '',
+    url: webAddress(item.url), title: text(item.title, 200), open: item.open === true,
+  }));
+}
+
+// One timeline entry in words: "Wingman opened Fabrikam pricing", "You closed G2 reviews".
+export function timelineText(entry) {
+  const who = entry.byAgent ? 'Wingman' : 'You';
+  const page = entry.title || hostOf(entry.url) || 'a page';
+  return entry.kind === 'closed' ? `${who} closed ${page}` : `${who} opened ${page}`;
+}
+
+// The day a time falls on, for History's groups: "Today", "Yesterday", or the date.
+export function dayLabel(at, now = Date.now()) {
+  const day = new Date(at); const today = new Date(now);
+  const start = date => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const days = Math.round((start(today) - start(day)) / 86_400_000);
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  return day.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+}
+
+// Items grouped by the day of their time (newest first): [{ day, items }].
+export function byDay(items, now = Date.now()) {
+  const groups = [];
+  for (const item of items) {
+    const day = dayLabel(item.at, now);
+    if (groups.at(-1)?.day === day) groups.at(-1).items.push(item); else groups.push({ day, items: [item] });
+  }
+  return groups;
+}
+
+// Whether every word of the text is in one of the fields.
+function matchesWords(fields, words) {
+  const all = fields.join('\n').toLowerCase();
+  return words.every(word => all.includes(word));
+}
+
+// The suggestions for what is typed in the address bar, in the order the
+// panel shows them: this chat's tabs, bookmarks, visited pages (none that is
+// already a tab or a bookmark), searching the web, and asking Wingman (which
+// only puts the text in the message box). Each row: { kind, key, ... }.
+export function suggestionRows(typed, { tabs = [], bookmarks = [], visits = [] } = {}) {
+  const query = String(typed ?? '').trim();
+  if (!query) return [];
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = tabs.filter(tab => tab.url && tab.url !== 'about:blank' && matchesWords([tabLabel(tab), tab.url], words)).slice(0, 4)
+    .map(tab => ({ kind: 'tab', key: `tab:${tab.id}`, id: tab.id, title: tabLabel(tab), url: tab.url, byAgent: tab.byAgent }));
+  const saved = filterBookmarks(bookmarks, query).slice(0, 4)
+    .map(bookmark => ({ kind: 'bookmark', key: `bookmark:${bookmark.id}`, id: bookmark.id, title: bookmark.title, url: bookmark.url, note: bookmark.note, byAgent: bookmark.byAgent }));
+  const known = new Set([...shown, ...saved].map(row => row.url));
+  const visited = visits.filter(visit => !known.has(visit.url) && matchesWords([visit.title, visit.url], words)).slice(0, 5)
+    .map(visit => ({ kind: 'visited', key: `visited:${visit.url}`, title: visit.title, url: visit.url, at: visit.at, here: visit.here }));
+  return [...shown, ...saved, ...visited, { kind: 'search', key: 'search', text: query }, { kind: 'ask', key: 'ask', text: query }];
+}
+
+// The suggestion groups' headings, by row kind.
+export const SUGGESTION_GROUPS = Object.freeze({ tab: "This chat's tabs", bookmark: 'Bookmarks', visited: 'Visited', search: 'More', ask: 'More' });
+
+// An address at rest in the bar: the host, shown plainly, and the rest.
+export function addressAtRest(url) {
+  if (!/^https?:\/\//.test(url)) return null;
+  const { host, rest } = addressParts(url);
+  return host ? { host, rest } : null;
 }

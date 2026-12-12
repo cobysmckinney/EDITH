@@ -464,6 +464,22 @@ try {
     mkdirSync(screenshotDirectory, { recursive: true });
     writeFileSync(join(screenshotDirectory, `${setupMode ? 'setup-' : ''}${name}.png`), (await window.webContents.capturePage()).toPNG());
   };
+  // A scene at 1280 and 480 px wide, in the light and the dark theme, as
+  // the design boards show it (#848). The window gets its size back after.
+  // prepare(): sets the scene up again after each resize (a resize may move
+  // the keyboard, which closes the address bar's suggestions).
+  const shotAcross = async (name, prepare = null) => {
+    if (!screenshotDirectory) return;
+    const [width, height] = window.getSize();
+    for (const size of [1280, 480]) {
+      window.setSize(size, 800);
+      if (prepare) await prepare();
+      for (const theme of ['light', 'dark']) { nativeTheme.themeSource = theme; await shot(`${name}-${theme}-${size}`); }
+    }
+    nativeTheme.themeSource = 'system';
+    window.setSize(width, height);
+    await new Promise(resolve => setTimeout(resolve, 400));
+  };
   const send = async text => {
     await fill('#input', text);
     await js("document.getElementById('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
@@ -653,7 +669,7 @@ try {
       throw new Error('The browser run did not finish.');
     };
     assert.equal(window.contentView.children.length, 0, 'no page is shown before the panel opens');
-    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [] });
+    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8 });
     assert.match(await js("window.edith.browser.navigate('tab-1', 'x').then(() => 'accepted', error => error.message)"), /Invalid tab/);
     assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 999999, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
     assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
@@ -762,16 +778,69 @@ try {
     assert.equal((await js('window.edith.browser.bookmarks()'))[0].folder, 'Suppliers');
     const storedBookmark = JSON.parse(readFileSync(join(fixture, '.edith', 'bookmarks.json'), 'utf8'));
     assert.deepEqual([storedBookmark.version, storedBookmark.bookmarks[0].folder], [1, 'Suppliers'], 'a folder is a field of the version 6.4 reads');
-    await js("document.getElementById('browser-bookmarks-toggle').click()");
-    await until("document.querySelector('#browser-bookmarks .browser-bookmark-title')?.textContent === 'Smoke portal'");
-    assert.equal(await js("document.querySelector('#browser-bookmarks .browser-bookmark-detail').textContent"), new URL(site).host);
-    const listedStage = () => js("(() => { const rect = document.getElementById('browser-stage').getBoundingClientRect(); return { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.floor(rect.width), height: Math.floor(rect.height) }; })()");
-    for (let i = 0; i < 80 && window.contentView.children[0].getBounds().y !== (await listedStage()).y; i++) await new Promise(resolve => setTimeout(resolve, 25));
-    assert.deepEqual(window.contentView.children[0].getBounds(), await listedStage(), 'the page sits under the bookmarks list');
-    assert.ok((await listedStage()).y > stage.y, 'the list takes its room from the page');
-    await shot('browser-bookmarks');
-    await js("document.getElementById('browser-bookmarks-toggle').click()");
-    await until("!document.getElementById('browser-bookmarks')");
+    // The Library (#848) takes the page's place while it is open: the page
+    // is out of view, nothing is drawn over it. It opens on This chat.
+    const sectionShown = () => js("document.querySelector('#browser-library .browser-lib-tabs [aria-pressed=true]')?.dataset.section ?? null");
+    const pageShown = async shown => {
+      for (let i = 0; i < 80 && window.contentView.children.length !== (shown ? 1 : 0); i++) await pause();
+      assert.equal(window.contentView.children.length, shown ? 1 : 0, shown ? 'the page is back in view' : 'the page is out of view');
+    };
+    await js("document.getElementById('browser-library-toggle').click()");
+    await until("!!document.getElementById('browser-library')");
+    assert.equal(await sectionShown(), 'chat');
+    await pageShown(false);
+    await js("document.querySelector('#browser-library [data-section=bookmarks]').click()");
+    await until("document.querySelector('#browser-library .browser-bookmark-title')?.textContent === 'Smoke portal'");
+    assert.equal(await js("document.querySelector('#browser-library .browser-bookmark-detail').textContent"), new URL(site).host);
+    await shotAcross('browser-library-bookmarks');
+    // History: Wingman's own list of the pages visited, by day, saying
+    // which chat; kept in ~/.edith/browser-visits.json, not in the profile.
+    await js("document.querySelector('#browser-library [data-section=history]').click()");
+    await until("[...document.querySelectorAll('#browser-library .browser-row-title')].some(node => node.textContent === 'Smoke portal')");
+    assert.match(await js("[...document.querySelectorAll('#browser-library .browser-row')].find(row => row.querySelector('.browser-row-title').textContent === 'Smoke portal').querySelector('small').textContent"),
+      new RegExp(`^${new URL(site).host.replace(/[.]/g, '[.]')} · .* · in this chat$`));
+    for (let i = 0; i < 160 && !existsSync(join(fixture, '.edith', 'browser-visits.json')); i++) await pause();
+    const savedVisits = JSON.parse(readFileSync(join(fixture, '.edith', 'browser-visits.json'), 'utf8'));
+    assert.ok(savedVisits.visits.some(visit => visit.url === `${site}/site/form` && visit.title === 'Smoke portal'), 'the visit is in its own file');
+    await shotAcross('browser-library-history');
+    // Escape (or "Page") brings the page back.
+    await js("document.querySelector('#browser-library input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+    await until("!document.getElementById('browser-library')");
+    await pageShown(true);
+
+    // Typing in the address bar searches the Library in the page's place:
+    // this chat's other tabs, bookmarks, visited pages, the web, and asking
+    // Wingman, which only puts the text in the message box (#848).
+    const addressKey = key => js(`document.getElementById('browser-address').dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))`);
+    const typeSmoke = async () => {
+      await js("document.getElementById('browser-address').focus()");
+      await fill('#browser-address', 'smoke');
+      await until("!!document.querySelector('#browser-suggest [role=option]')");
+    };
+    await typeSmoke();
+    const groups = await js("[...document.querySelectorAll('#browser-suggest .browser-group')].map(node => node.textContent)");
+    assert.equal(groups[0], 'Bookmarks', JSON.stringify(groups));
+    assert.equal(groups.at(-1), 'More');
+    assert.deepEqual((await js("[...document.querySelectorAll('#browser-suggest [role=option] .browser-row-title')].map(node => node.textContent)")).slice(-2), ['Search the web for "smoke"', 'Ask Wingman: "smoke"']);
+    await pageShown(false);
+    await shotAcross('browser-suggestions', typeSmoke);
+    await typeSmoke();
+    await addressKey('ArrowDown');
+    await until("document.getElementById('browser-address').getAttribute('aria-activedescendant') === 'browser-suggestion-0'");
+    assert.equal(await js("document.getElementById('browser-suggestion-0').getAttribute('aria-selected')"), 'true');
+    await addressKey('Escape');
+    await until("!document.getElementById('browser-suggest')");
+    await pageShown(true);
+    assert.equal(await js("document.getElementById('browser-address').value"), `${site}/site/form`, 'Escape puts the address back');
+    await js("document.getElementById('browser-address').focus()");
+    await fill('#browser-address', 'compare the order totals');
+    await until("[...document.querySelectorAll('#browser-suggest [role=option]')].at(-1)?.textContent.startsWith('Ask Wingman')");
+    await js("[...document.querySelectorAll('#browser-suggest [role=option]')].at(-1).click()");
+    await until("document.getElementById('input')?.value === 'compare the order totals'");
+    assert.equal(await js("document.activeElement?.id === 'browser-address'"), false, 'the address bar lets go');
+    await until(`document.getElementById('browser-address').value === ${JSON.stringify(`${site}/site/form`)}`);
+    await pageShown(true);
+    await fill('#input', '');
 
     // A page's own dialog is answered in the panel, not in a native window,
     // and the page waits for the answer.
@@ -905,13 +974,22 @@ try {
       assert.equal(strip.shown + strip.more, 11, `every tab is on the strip or under +n: ${JSON.stringify(strip)}`);
       assert.equal(strip.selected, extraTabs.at(-1), 'the shown tab stays on the strip');
       await shot('browser-many-tabs');
+      // Right-click on "+n" lists every tab in a native menu...
       builtMenus.length = 0;
-      await js("document.getElementById('browser-more-tabs').click()");
+      await js("document.getElementById('browser-more-tabs').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))");
       for (let i = 0; i < 80 && !builtMenus.length; i++) await pause();
       assert.equal(builtMenus[0]?.length, 11, 'the list has every tab of the chat');
       assert.equal(builtMenus[0].filter(item => item.checked).length, 1, 'the shown one is checked');
-      builtMenus[0][0].click();
-      await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke portal'");
+      // ...and a click opens the Library on This chat: every tab, then the
+      // chat's timeline of pages opened and tabs closed (#848).
+      await js("document.getElementById('browser-more-tabs').click()");
+      await until("document.querySelector('#browser-library .browser-lib-tabs [aria-pressed=true]')?.dataset.section === 'chat'");
+      assert.equal(await js("document.querySelectorAll('#browser-library .browser-rows:not(#browser-timeline) > .browser-row').length"), 11, 'This chat lists every tab');
+      assert.equal(await js("document.querySelectorAll('#browser-library .browser-rows:not(#browser-timeline) > .browser-row.selected').length"), 1, 'the shown one is marked');
+      assert.ok(await js("[...document.querySelectorAll('#browser-timeline .browser-row-title')].some(node => node.textContent === 'You opened Smoke invoices')"), 'the timeline lists the pages opened');
+      await shotAcross('browser-library-chat');
+      await js("document.querySelector('#browser-library .browser-row-open').click()");
+      await until("!document.getElementById('browser-library') && document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke portal'");
       for (const id of extraTabs) await js(`window.edith.browser.close(${JSON.stringify(id)})`);
       await until("!document.getElementById('browser-more-tabs') && document.querySelectorAll('.browser-tab').length === 1");
     } finally { Menu.buildFromTemplate = buildMenu; }
@@ -960,6 +1038,15 @@ try {
     const steps = await js("[...lastTurn().querySelectorAll('.step')].map(step => step.textContent).join(' | ')");
     for (const label of ['Opening page', 'Reading page', 'Typing on page', 'Clicking on page', 'Looking at page', 'Saving bookmark']) assert.ok(steps.includes(label), `step ${label}`);
     await shot('browser-run');
+    // The tabs in two groups (#848): Wingman's, with the 8 it may open, then
+    // the user's. A tab's tooltip says who opened it and what Wingman did there.
+    const agentTabId = (await browserState()).tabs.find(tab => tab.byAgent).id;
+    assert.equal(await js("document.getElementById('browser-group-wingman')?.textContent"), "Wingman's tabs: 1/8");
+    assert.equal(await js("document.querySelector('#browser-group-wingman + .browser-tab')?.dataset.tabId"), agentTabId, "Wingman's tab comes first");
+    assert.equal(await js("document.querySelector('#browser-group-yours')?.textContent"), 'Yours');
+    assert.equal(await js("document.querySelector('#browser-group-yours + .browser-tab .browser-tab-title')?.textContent"), 'Smoke portal');
+    assert.match(await js(`document.querySelector('[data-tab-id=${agentTabId}] .browser-tab-open').title`), /Opened by Wingman at .* · Wingman \w+/);
+    await shotAcross('browser-groups');
 
     // Closing the panel keeps the tabs; Wingman still works in them, and the
     // panel stays closed because the user closed it.
@@ -1016,7 +1103,9 @@ try {
     const pickFile = dialog.showOpenDialog;
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [exported] });
     try {
-      await js("document.getElementById('browser-bookmarks-toggle').click()");
+      await js("document.getElementById('browser-library-toggle').click()");
+      await until("!!document.querySelector('#browser-library [data-section=bookmarks]')");
+      await js("document.querySelector('#browser-library [data-section=bookmarks]').click()");
       await until("!!document.getElementById('browser-bookmarks-import')");
       await js("document.getElementById('browser-bookmarks-import').click()");
       await until("document.querySelector('.browser-bookmarks-foot [role=status]')?.textContent === 'Imported 1 bookmark. 1 link is not a web address and was left out.'");
@@ -1025,8 +1114,8 @@ try {
     assert.deepEqual(imported.map(({ url, title, folder, by }) => ({ url, title, folder, by })), [{ url: `${site}/site/fill`, title: 'Profile form', folder: 'Suppliers', by: 'user' }]);
     await shot('browser-bookmarks-imported');
     await js(`window.edith.browser.removeBookmark(${JSON.stringify(imported[0].id)})`);
-    await js("document.getElementById('browser-bookmarks-toggle').click()");
-    await until("!document.getElementById('browser-bookmarks')");
+    await js("document.getElementById('browser-library-page').click()");
+    await until("!document.getElementById('browser-library')");
 
     // A page asks for a new tab, a file chooser and printing. No window of
     // the system's opens for a page: what Wingman's own action asked for is
@@ -1036,6 +1125,12 @@ try {
     const edith = (operation, args = {}) => browserHost().run(operation, args, { chat: browserChat });
     const usersTab = await js(`window.edith.browser.open(${JSON.stringify(`${site}/site/windows`)})`);
     await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke windows'");
+    // The line under the page says what Wingman is doing in the shown tab (#848).
+    const waitingForDownload = edith('wait_for', { tab: usersTab, download: true, timeout_ms: 2500 });
+    await until("document.querySelector('#browser-status .browser-status-text')?.textContent === 'Wingman is waiting for a download'");
+    assert.equal(await js("document.getElementById('browser-status').dataset.kind"), 'working');
+    await shotAcross('browser-activity');
+    assert.equal((await waitingForDownload).satisfied, false);
     // Where Wingman's pointer rests is the tab's link too, marked as Wingman's
     // (#847). Checked after a hover: a click that opens a tab moves the page's
     // pointer state on, so the line may already be gone after it.
@@ -1123,21 +1218,23 @@ try {
     const slowDone = await edith('wait_for', { tab: profile.tab, download: true });
     assert.deepEqual([slowDone.satisfied, slowDone.download.state], [true, 'completed']);
     assert.equal(readFileSync(slowDone.download.path, 'utf8'), 'first part last part');
-    // This chat's downloads are listed under the toolbar, with Cancel while
-    // one runs (#847).
+    // This chat's downloads are listed in the Library, with Cancel while
+    // one runs (#847, #848); the Library's button says one is running.
     await edith('click', { tab: profile.tab, ref: refIn(invoices.page.content, 'link "slow.bin"') });
-    await until("!!document.getElementById('browser-downloads-toggle')");
-    await js("document.getElementById('browser-downloads-toggle').click()");
-    await until("!!document.querySelector('#browser-downloads .browser-download.progressing .browser-download-cancel')");
-    assert.deepEqual((await js("[...document.querySelectorAll('#browser-downloads .browser-download-name')].map(node => node.textContent)")).slice(0, 3),
+    await until("document.getElementById('browser-library-toggle').classList.contains('browser-downloading')");
+    await js("document.getElementById('browser-library-toggle').click()");
+    await until("!!document.querySelector('#browser-library [data-section=downloads]')");
+    await js("document.querySelector('#browser-library [data-section=downloads]').click()");
+    await until("!!document.querySelector('#browser-library .browser-download.progressing .browser-download-cancel')");
+    assert.deepEqual((await js("[...document.querySelectorAll('#browser-library .browser-download-name')].map(node => node.textContent)")).slice(0, 3),
       ['slow (1).bin', 'slow.bin', 'report.csv'], "this chat's downloads, newest first");
-    await shot('browser-downloads');
-    await js("document.querySelector('#browser-downloads .browser-download.progressing .browser-download-cancel').click()");
-    await until("!document.querySelector('#browser-downloads .browser-download.progressing') && !!document.querySelector('#browser-downloads .browser-download.cancelled')");
+    await shotAcross('browser-library-downloads');
+    await js("document.querySelector('#browser-library .browser-download.progressing .browser-download-cancel').click()");
+    await until("!document.querySelector('#browser-library .browser-download.progressing') && !!document.querySelector('#browser-library .browser-download.cancelled')");
     assert.equal((await browserState()).downloads[0].state, 'cancelled');
     finishSlowDownload();
-    await js("document.getElementById('browser-downloads-toggle').click()");
-    await until("!document.getElementById('browser-downloads')");
+    await js("document.getElementById('browser-library-page').click()");
+    await until("!document.getElementById('browser-library')");
 
     // Another site's frame is in the outline, and its refs type and click
     // where the frame is; a list the page draws itself is chosen in with
@@ -1201,6 +1298,33 @@ try {
     assert.equal(await js(answerText), `Handed back: true; navigated: true; now ${signedIn}.`);
     assert.equal(await js(`window.edith.browser.handoff(${JSON.stringify(handedTab)}, true)`), false, 'nothing waits there any more');
     await until(idle);
+
+    // Take over and hand back (#848): while Wingman works in a tab the line
+    // under the page has Take over; Wingman's next operation there waits until
+    // the user hands the tab back, and the note they write reaches it.
+    const stateOf = id => `window.edith.browser.state().then(state => state.tabs.find(tab => tab.id === ${JSON.stringify(id)}))`;
+    const working = edith('wait_for', { tab: handedTab, download: true, timeout_ms: 4000 });
+    await until("!!document.getElementById('browser-take-over')");
+    await shot('browser-take-over-button');
+    await js("document.getElementById('browser-take-over').click()");
+    await until("document.getElementById('browser-status')?.dataset.kind === 'yours'");
+    assert.equal((await working).satisfied, false, 'the operation already running finishes');
+    assert.equal(await js(`window.edith.browser.takeOver(${JSON.stringify(handedTab)})`), false, 'taken over once');
+    const pausedRead = edith('read', { tab: handedTab });
+    await until(`${stateOf(handedTab)}.then(tab => tab?.takenOver?.waiting === true)`);
+    await until("document.querySelector('#browser-status .browser-status-text')?.textContent === 'You have this tab. Wingman is waiting for you to hand it back.'");
+    await shotAcross('browser-taken-over');
+    await until("document.getElementById('browser-status')?.dataset.kind === 'yours'");
+    await js("document.getElementById('browser-hand-back').click()");
+    await until("document.activeElement?.id === 'browser-hand-back-note'");
+    await fill('#browser-hand-back-note', 'Read the order list next');
+    await shot('browser-hand-back');
+    await js("document.getElementById('browser-hand-back-strip').requestSubmit()");
+    const handedBack = await pausedRead;
+    assert.deepEqual([handedBack.taken_over?.handed_back, handedBack.taken_over?.note], [true, 'Read the order list next'], JSON.stringify(handedBack).slice(0, 300));
+    assert.match(handedBack.text ?? '', /Signed in as Ada/, 'the read ran after the hand-back');
+    await until("!document.getElementById('browser-hand-back-strip') && document.getElementById('browser-status')?.dataset.kind !== 'yours'");
+    assert.equal(JSON.stringify((await import('../src/diagnostics.js')).diagnosticEvents()).includes('order list next'), false, 'the note never reaches diagnostics');
 
     // A scheduled run the desktop app starts works in this browser, in a tab
     // of its own: it has the user's sign-in but not their tabs, its tab does

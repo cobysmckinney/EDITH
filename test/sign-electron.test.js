@@ -39,7 +39,8 @@ test('the committed runtime is a signed build of the official archive', () => {
   assert.ok(manifest.signedFiles.includes('electron.exe'));
   assert.equal(manifest.source.url, officialArchiveUrl(manifest.version, manifest.archive));
   assert.match(manifest.source.sha256, /^[a-f0-9]{64}$/);
-  assert.ok(manifest.url.includes(`/${signedFolder(manifest.sha256)}/`));
+  // The runtime release (decision E): runtime-electron-v<version>-signed-<sha256, 12>.
+  assert.ok(manifest.url.endsWith(`/runtime-electron-v${manifest.version}-${signedFolder(manifest.sha256)}/${manifest.archive}`));
 });
 
 test('programs and libraries are found in every folder', (t) => {

@@ -1,0 +1,525 @@
+name: Release
+
+# Builds, signs and publishes a Wingman release on GitHub Releases
+# (docs/github-releases-plan.md, 3.2): a nightly beta from next every night,
+# and stable from master by hand.
+#   gh workflow run release.yml                          beta from next (a dry run until the cut-over)
+#   gh workflow run release.yml -f channel=stable        stable from master: waits for the owner
+#   gh workflow run release.yml -f channel=stable -f fix=true    the live stable's next fix
+#
+# Jobs, in order:
+#   plan           what the release-state branch serves, the version and tag
+#   approve        stable only: the stable-approval environment waits for the owner
+#   test-*         npm test on Linux and Windows
+#   build          Windows, environment signing: stage the release, sign its
+#                  PowerShell scripts with Artifact Signing (OIDC, no secret),
+#                  seal it (scripts/release-build.js). Native binaries are not
+#                  signed (owner decision G).
+#   sign-manifest  Linux, environment release, no npm ci: the format-2 manifest
+#                  and the format-3 envelope (scripts/release-sign.js)
+#   draft          the draft GitHub release, and a draft deps-<fingerprint>
+#                  release for a new dependencies archive
+#   candidate-*    install the candidate from this runner (scripts/release-candidate.js)
+#                  on Linux and Windows; on Windows also its signatures, and
+#                  the bridge test: a copy the old release tree installed
+#                  updates to the candidate with its own update code
+#   publish        publish the drafts, check the assets, record the release in
+#                  release-state, deploy the website       (not in a dry run)
+#   live-check     the website serves the release, and it installs from there (not in a dry run)
+#   discard        a dry run deletes its drafts
+#
+# Until the cut-over (P5) every run is a dry run: FORCE_DRY_RUN below. P5
+# changes that one line to 'false'.
+on:
+  schedule:
+    # 03:17 Pacific standard time, 02:17 in summer.
+    - cron: '17 11 * * *'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'beta (from next) or stable (from master)'
+        type: choice
+        options:
+          - beta
+          - stable
+        default: beta
+      fix:
+        description: 'stable only: the live stable line''s next fix'
+        type: boolean
+        default: false
+      dry_run:
+        description: 'Build, sign, draft and test, then delete the drafts; publish nothing'
+        type: boolean
+        default: true
+
+env:
+  # The cut-over (P5) sets this to 'false'. Until then nothing is published.
+  FORCE_DRY_RUN: 'true'
+
+permissions:
+  contents: read
+
+# One release build at a time; the jobs that publish also take the shared
+# "release" group (with release-manage.yml and pages.yml).
+concurrency:
+  group: release-build
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      dry_run: ${{ steps.mode.outputs.dry_run }}
+      channel: ${{ steps.mode.outputs.channel }}
+      sha: ${{ steps.plan.outputs.sha }}
+      tag: ${{ steps.plan.outputs.tag }}
+      publish: ${{ steps.plan.outputs.publish }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - id: mode
+        name: Dry run and channel
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: |
+          if [ "$FORCE_DRY_RUN" = true ] || [ "$INPUT_DRY_RUN" = true ]; then echo "dry_run=true"; else echo "dry_run=false"; fi >> "$GITHUB_OUTPUT"
+          case "${INPUT_CHANNEL:-beta}" in
+            beta|stable) echo "channel=${INPUT_CHANNEL:-beta}" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::channel must be beta or stable."; exit 1 ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Stable comes only from master, beta from next.
+          ref: ${{ steps.mode.outputs.channel == 'stable' && 'master' || 'next' }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: release-state
+          path: state
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - id: plan
+        name: Version, tag and whether to publish
+        env:
+          CHANNEL: ${{ steps.mode.outputs.channel }}
+          FIX: ${{ inputs.fix && '--fix' || '' }}
+        run: |
+          SHA=$(git rev-parse HEAD)
+          if [ "$CHANNEL" = stable ]; then
+            VERSION=$(node scripts/release-build.js --print-version --channel stable --state state $FIX)
+            EVENT=push REF_NAME="v$VERSION" STATE_DIR=state SHA="$SHA" node scripts/release-plan.js
+          else
+            [ -z "$FIX" ] || { echo "::error::fix is for stable only."; exit 1; }
+            VERSION=$(node scripts/release-build.js --print-version --channel beta --state state)
+            EVENT=schedule STATE_DIR=state SHA="$SHA" node scripts/release-plan.js
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  approve:
+    name: Approve stable
+    needs: plan
+    if: needs.plan.outputs.channel == 'stable' && needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: stable-approval
+    steps:
+      - env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: echo "Stable $VERSION ($SHA) approved."
+
+  test-linux:
+    name: Tests (ubuntu-latest)
+    needs: [plan, approve]
+    if: ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.approve.result != 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  test-windows:
+    name: Tests (windows-2025)
+    needs: [plan, approve]
+    if: ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.approve.result != 'failure' }}
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  build:
+    name: Build and sign (windows-2025)
+    needs: [plan, test-linux, test-windows]
+    if: ${{ !cancelled() && needs.test-linux.result == 'success' && needs.test-windows.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    environment: signing
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          # Release notes read the commits since the channel's last release.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: release-state
+          path: release/state
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      # Usually not needed: a dependencies archive a GitHub release already
+      # holds for this lockfile is reused.
+      - name: Restore the dependencies archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: release/cache/modules
+          key: release-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: release-modules-${{ runner.os }}-${{ runner.arch }}-
+      - name: Stage the release
+        run: node scripts/release-build.js --stage --channel "$CHANNEL" --tag "$TAG" --platform win32-x64 --state release/state --expect-version "$VERSION"
+      - name: Sign in to Azure (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          # The signer may hold only its role on the certificate profile.
+          allow-no-subscriptions: true
+      # Both channels are signed (#734). If the action cannot sign .ps1, the
+      # fallback is scripts/code-signing.js with SignTool and the Artifact
+      # Signing dlib on this signed-in Azure CLI session.
+      - name: Sign the PowerShell scripts (Artifact Signing)
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files-catalog: ${{ github.workspace }}\release\build\to-sign.txt
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+      - name: Seal the release (every script must carry a valid signature)
+        run: node scripts/release-build.js --seal --sign
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sealed
+          path: |
+            release/build/release/
+            release/build/deps/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The release key is only here: no npm ci, no action but GitHub's own.
+  sign-manifest:
+    name: Sign the manifests
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-sealed
+          path: release/build
+      - name: Sign the format-2 manifest and the format-3 envelope
+        env:
+          EDITH_RELEASE_KEY_PEM: ${{ secrets.EDITH_RELEASE_KEY_PEM }}
+        run: node scripts/release-sign.js --dir release/build/release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-signed
+          path: |
+            release/build/release/
+            release/build/deps/
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    name: Draft the GitHub release
+    needs: [plan, sign-manifest]
+    if: ${{ !cancelled() && needs.sign-manifest.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      SHA: ${{ needs.plan.outputs.sha }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-signed
+          path: release/build
+      - name: Upload the draft release
+        run: |
+          SINCE=$(node -e "console.log(JSON.parse(require('fs').readFileSync('release/build/release/unsigned.json','utf8')).previousCommit ?? '')")
+          TITLE=$(node scripts/release-version.js title "$VERSION" "$CHANNEL" "$(git log -1 --format=%cs HEAD)" "$(git rev-parse --short HEAD)")
+          node scripts/release-github.js body --channel "$CHANNEL" --version "$VERSION" --since "$SINCE" > "$RUNNER_TEMP/body.md"
+          node scripts/release-github.js draft --release release/build/release --deps release/build/deps --target "$SHA" \
+            --title "$TITLE" --body-file "$RUNNER_TEMP/body.md" --repo "$REPO"
+
+  candidate-linux:
+    name: Install the candidate (ubuntu-latest)
+    needs: [plan, draft]
+    if: ${{ !cancelled() && needs.draft.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+      SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      # The bytes uploaded to the draft (the draft job checked GitHub holds
+      # them, by size and SHA-256).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-signed
+          path: release/build
+      - name: Install from the candidate, as the website's installer does
+        run: |
+          node scripts/release-candidate.js serve --release release/build/release --deps release/build/deps --base-file "$RUNNER_TEMP/base" > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for i in $(seq 1 30); do [ -s "$RUNNER_TEMP/base" ] && break; sleep 1; done
+          node site/public/install.mjs --dir "$RUNNER_TEMP/candidate" --channel "$CHANNEL" --base "$(cat "$RUNNER_TEMP/base")"
+          node scripts/verify-install.js --dir "$RUNNER_TEMP/candidate" --commit "$SHA"
+
+  candidate-windows:
+    name: Install the candidate and the bridge test (windows-2025)
+    needs: [plan, draft]
+    if: ${{ !cancelled() && needs.draft.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+      SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          # The bridge test takes the bridge target's own installer from history.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: release-state
+          path: release/state
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-signed
+          path: release/build
+      - name: Serve the candidate
+        run: |
+          node scripts/release-candidate.js serve --release release/build/release --deps release/build/deps --base-file "$RUNNER_TEMP/base" > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for i in $(seq 1 30); do [ -s "$RUNNER_TEMP/base" ] && break; sleep 1; done
+          echo "BASE=$(cat "$RUNNER_TEMP/base")" >> "$GITHUB_ENV"
+      - name: Install from the candidate, as the website's installer does
+        run: node site/public/install.mjs --dir "$RUNNER_TEMP/candidate" --channel "$CHANNEL" --base "$BASE"
+      - name: Restore the desktop runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~\AppData\Local\edith-electron
+          key: edith-electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/desktop/electron-runtime.json') }}
+      - name: Start the installed copy (desktop runtime included)
+        run: node scripts/verify-install.js --dir "$RUNNER_TEMP/candidate" --commit "$SHA" --desktop
+      - name: Check the shipped scripts' signatures
+        run: node scripts/release-candidate.js check-signatures --dir "$RUNNER_TEMP/candidate"
+      # #826: a copy the old release tree installed (what /content/ serves
+      # this channel today) updates to the candidate with its own update code.
+      - name: Bridge test
+        run: node scripts/release-candidate.js bridge-test --state release/state --channel "$CHANNEL" --base "$BASE" --commit "$SHA" --work "$RUNNER_TEMP/bridge"
+
+  publish:
+    name: Publish ${{ needs.plan.outputs.channel }}
+    needs: [plan, draft, candidate-linux, candidate-windows]
+    if: ${{ !cancelled() && needs.plan.outputs.dry_run != 'true' && needs.candidate-linux.result == 'success' && needs.candidate-windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: release-state
+          path: release/state
+          ssh-key: ${{ secrets.RELEASE_STATE_DEPLOY_KEY }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-signed
+          path: release/build
+      # The manifest is always last (#725): assets public and checked first.
+      - name: Publish the release
+        run: node scripts/release-github.js publish --release release/build/release --repo "$REPO"
+      - name: Check every asset at its public address
+        run: node scripts/release-github.js check --release release/build/release
+      - name: Record the release in release-state
+        run: |
+          node scripts/release-state.js publish --state release/state --release release/build/release
+          cd release/state
+          git config user.name "wingman-release"
+          git config user.email "wingman-release@users.noreply.github.com"
+          git add -A
+          git commit -m "Publish $TAG to $CHANNEL"
+          git push origin HEAD:release-state
+
+  deploy-site:
+    name: Deploy the website
+    needs: [plan, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - run: gh workflow run pages.yml --repo "$REPO" --ref master -f dry_run=false
+
+  live-check:
+    name: Check the live release
+    needs: [plan, deploy-site]
+    if: ${{ !cancelled() && needs.deploy-site.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+      SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      # Pages' CDN keeps a page for about 10 minutes.
+      - name: Wait until the website names the release
+        run: |
+          for i in $(seq 1 30); do
+            named=$(curl -fsS "https://agent.ascii.computer/releases/$CHANNEL.json" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(JSON.parse(s).manifest).commit)}catch{console.log('')}})" || true)
+            case "$SHA" in "$named"*) [ -n "$named" ] && { echo "releases/$CHANNEL.json names $named"; exit 0; } ;; esac
+            sleep 30
+          done
+          echo "::error::https://agent.ascii.computer/releases/$CHANNEL.json does not name $SHA after 15 minutes."; exit 1
+      - name: Install from the live website
+        run: |
+          node site/public/install.mjs --dir "$RUNNER_TEMP/live" --channel "$CHANNEL"
+          node scripts/verify-install.js --dir "$RUNNER_TEMP/live" --commit "$SHA"
+
+  discard:
+    name: Delete the dry run's drafts
+    needs: [plan, draft, candidate-linux, candidate-windows]
+    if: ${{ always() && needs.plan.outputs.dry_run == 'true' && needs.draft.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-signed
+          path: release/build
+      - run: node scripts/release-github.js discard --release release/build/release --repo "$REPO"

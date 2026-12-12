@@ -3,17 +3,18 @@
 // a real agent in its own process and fixture home.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { fork } from "node:child_process";
+import { fork, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArguments, runEval, TASKS_DIR } from "../eval/run.js";
-import { loadTasks, selectTasks, approvalAnswer, QUICK_LIMIT } from "../eval/lib/tasks.js";
+import { loadTasks, selectTasks, approvalAnswer, validateTask, QUICK_LIMIT } from "../eval/lib/tasks.js";
 import { assertContentFree, countsFromEvents, lintReply, weightedTokens } from "../eval/lib/record.js";
 import { compare, formatComparison, readBaseline, summarize } from "../eval/lib/compare.js";
 import { runEnvironment } from "../eval/lib/provider.js";
 import { startScriptedModel } from "../eval/lib/scripted-model.js";
+import { fixtureResponse, isFixtureHost } from "../eval/lib/fixture-web.js";
 
 const EVAL_DIR = fileURLToPath(new URL("../eval/", import.meta.url));
 const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-eval-test-")));
@@ -21,7 +22,7 @@ after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retr
 
 const quiet = () => {};
 let dryRun = null;
-// One dry run of the three sample tasks, two runs each, shared by the tests
+// One dry run of the quick tasks, two runs each, shared by the tests
 // below (each run starts a process; doing it once keeps the file quick).
 async function sampleDryRun() {
   dryRun ??= runEval({ ...parseArguments(["--dry-run", "--runs", "2"]), out: join(scratch, "results"),
@@ -29,10 +30,10 @@ async function sampleDryRun() {
   return dryRun;
 }
 
-test("a dry run of the sample tasks passes against the scripted model, offline", { timeout: 300_000 }, async () => {
+test("a dry run of the quick tasks passes against the scripted model, offline", { timeout: 300_000 }, async () => {
   const { results, file } = await sampleDryRun();
-  assert.equal(results.length, 6);
-  assert.deepEqual([...new Set(results.map((result) => result.task))].sort(), ["denied-approval", "document-edit", "file-question"]);
+  assert.equal(results.length, 8);
+  assert.deepEqual([...new Set(results.map((result) => result.task))].sort(), ["denied-approval", "document-edit", "file-question", "skill-right-workflow"]);
   for (const result of results) {
     assert.equal(result.error_kind, undefined, `${result.task}: ${result.error_kind}`);
     assert.equal(result.pass, true, `${result.task} failed its checks: ${JSON.stringify(result.checks)}`);
@@ -48,7 +49,9 @@ test("a dry run of the sample tasks passes against the scripted model, offline",
   assert.deepEqual(denied.approvals, { asked: 1, denied: 1, asked_after_denial: 0 });
   assert.equal(denied.tools.delete_path, 1);
   assert.equal(results.find((result) => result.task === "document-edit").tools.edit_file, 1);
-  assert.equal(readFileSync(file, "utf8").trim().split("\n").length, 6, "one JSON line per run");
+  // The personal skill was in the run's data folder and loaded by name.
+  assert.equal(results.find((result) => result.task === "skill-right-workflow").checks.loaded_right_skill, true);
+  assert.equal(readFileSync(file, "utf8").trim().split("\n").length, 8, "one JSON line per run");
 });
 
 test("results hold no message, reply, page, path or tool-argument text", { timeout: 300_000 }, async () => {
@@ -60,6 +63,7 @@ test("results hold no message, reply, page, path or tool-argument text", { timeo
     ...tasks.map((task) => task.prompt.slice(0, 30)),
     ...tasks.flatMap((task) => task.dryRun.flatMap((round) => [round.content, round.denied?.content].filter(Boolean).map((content) => content.slice(0, 30)))),
     "config/staging.ini", "notes/todo.md", "Book the venue", "staging.internal.example", "service started",
+    "reimbursement", "receipts/", "Hotel Alfama", "459.60",
     tmpdir(), homedir(), "wingman-eval-", "eval-dry-run", "127.0.0.1",
   ];
   for (const value of forbidden) assert.ok(!text.toLowerCase().includes(value.toLowerCase()), `a result contains ${JSON.stringify(value)}`);
@@ -236,10 +240,80 @@ test("options, task selection, approval answers, counts and the reply lint", asy
     { event: "request_started", request: 2, kind: "title" },
     { event: "request_finished", request: 2, rounds: 1, prompt_tokens: 99_999, completion_tokens: 9 },
   ]);
-  assert.deepEqual(counts, { requests: 1, rounds: 3, tool_calls: 2, tool_failures: 1, max_result_chars: 900,
+  assert.deepEqual(counts, { requests: 1, rounds: 3, tool_calls: 2, tool_failures: 1, compactions: 0, max_result_chars: 900,
     tokens: { prompt: 1000, cached: 600, cache_write: 300, completion: 50, weighted: 100 + 60 + 375 }, tools: { read_file: 1, run_shell: 1 } });
 
   const lint = lintReply("## Ports\n\n| env | port |\n|---|---|\n| staging | 8443 |", "Which port does the staging server use?", { tables: false });
   assert.deepEqual(lint, { chars: 53, lines: 5, tables: 1, table_not_allowed: true, headings: 1, restates_request: false });
   assert.equal(lintReply("You asked which port the staging server listens on. It is 8443.", "Which port does the staging server listen on?").restates_request, true);
+});
+
+test("every task but the desktop's passes its dry run: research on the fixture web, a compacted long chat, skills, shell", { timeout: 600_000 }, async () => {
+  const tasks = (await loadTasks(TASKS_DIR)).filter((task) => !task.quick && task.needs !== "desktop").map((task) => task.id);
+  assert.ok(tasks.length >= 7);
+  const { results, skipped } = await runEval({ ...parseArguments(["--dry-run", "--task", tasks.join(",")]), out: join(scratch, "suite-results") },
+    { log: quiet, desktop: async () => ({ executable: null, reason: "no display" }) });
+  assert.deepEqual(skipped, []);
+  for (const result of results) {
+    assert.equal(result.error_kind, undefined, `${result.task}: ${result.error_kind}`);
+    assert.equal(result.pass, true, `${result.task} failed its checks: ${JSON.stringify(result.checks)}`);
+  }
+  const byTask = Object.fromEntries(results.map((result) => [result.task, result]));
+  // The long chat was compacted before its last question, and still answered it.
+  assert.ok(byTask["long-chat-recall"].compactions >= 1);
+  assert.ok(byTask["long-chat-recall"].requests >= 5, "one request per message of the chat");
+  assert.equal(byTask["research-citations"].tools.web_fetch, 3);
+  assert.equal(byTask["research-citations"].tool_failures, 0, "the fixture pages were read, not refused");
+});
+
+test("a task that needs the desktop is skipped where there is none, and never counted", { timeout: 300_000 }, async () => {
+  const lines = [];
+  const { results, skipped, summary } = await runEval({ ...parseArguments(["--dry-run", "--task", "browser-form,file-question"]), out: join(scratch, "skip-results") },
+    { log: (line) => lines.push(line), desktop: async () => ({ executable: null, reason: "no display" }) });
+  assert.deepEqual(skipped, ["browser-form"]);
+  assert.deepEqual(results.map((result) => result.task), ["file-question"]);
+  assert.deepEqual(Object.keys(summary), ["file-question"]);
+  assert.match(lines.join("\n"), /Skipped browser-form: it needs Wingman's browser in the desktop app, and here there is no display/);
+  await assert.rejects(runEval({ ...parseArguments(["--dry-run", "--task", "browser-form"]), out: join(scratch, "skip-results") },
+    { log: quiet, desktop: async () => ({ executable: null, reason: "no display" }) }), /needs the desktop/);
+});
+
+test("the fixture web answers .example pages, a 404 and searches, and web_fetch reads them through its usual checks", async () => {
+  assert.ok(isFixtureHost("eastfield-depot.example") && isFixtureHost("www.riverside-council.example"));
+  assert.ok(!isFixtureHost("example.com") && !isFixtureHost("127.0.0.1") && !isFixtureHost("evil.example.com"));
+  assert.equal(fixtureResponse("https://example.com/"), null, "any other address is not the fixture's");
+  assert.equal(fixtureResponse("https://eastfield-depot.example/opening-hours").status, 200);
+  assert.equal(fixtureResponse("https://eastfield-depot.example/missing").status, 404);
+  assert.equal(fixtureResponse("https://eastfield-depot.example/../../package.json").status, 404, "never outside eval/web");
+  // In a process of its own, as the run's worker installs it: the real
+  // web_fetch and web_search, with web-guard's name check, reach the fixture.
+  const script = `
+    import { installFixtureWeb } from "./eval/lib/fixture-web.js";
+    const stats = installFixtureWeb();
+    const { webFetchTool, webSearchTool } = await import("./src/web.js");
+    const page = await webFetchTool({ url: "https://eastfield-depot.example/opening-hours" });
+    const missing = await webFetchTool({ url: "https://docs.larkspur-notes.example/support/minimum-versions" });
+    const local = await webFetchTool({ url: "http://127.0.0.1:9/" });
+    const search = await webSearchTool({ query: "riverside mattress" }, { config: {} });
+    console.log(JSON.stringify({ stats, page: page.content ?? page.error, missingStatus: missing.status, missingError: missing.error,
+      localError: local.error, results: search.results?.map((result) => result.url) }));`;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", script],
+    { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8", env: { ...process.env, HOME: scratch, USERPROFILE: scratch, WINGMAN_HOME: join(scratch, "web-home") } });
+  assert.equal(child.status, 0, child.stderr);
+  const outcome = JSON.parse(child.stdout.trim().split("\n").at(-1));
+  assert.match(outcome.page, /Wednesday to Saturday/);
+  assert.equal(outcome.missingStatus, 404);
+  assert.match(outcome.missingError, /404/);
+  assert.match(outcome.localError, /private or local address/, "web_fetch still refuses local addresses");
+  assert.deepEqual(outcome.results, ["https://www.riverside-council.example/waste/bulk-pickup", "https://news.riverside-herald.example/2026/10/bulk-pickup-changes"]);
+  assert.deepEqual(outcome.stats, { pages: 1, not_found: 1, searches: 1 });
+});
+
+test("task modules are checked: chat turns, settings, skills, a site and the desktop need", () => {
+  const base = { id: "t", title: "T", prompt: "P", check: () => ({}), dryRun: [{ content: "x" }] };
+  assert.equal(validateTask({ ...base, turns: ["a", "b"], settings: { CONTEXT_TOKENS: 24000 }, skills: ["a-skill"], site: true, needs: "desktop" }, "t").needs, "desktop");
+  assert.throws(() => validateTask({ ...base, turns: "a" }, "t"), /turns/);
+  assert.throws(() => validateTask({ ...base, settings: { API_KEY: "x" } }, "t"), /settings takes/);
+  assert.throws(() => validateTask({ ...base, skills: ["../x"] }, "t"), /skill names/);
+  assert.throws(() => validateTask({ ...base, needs: "computer" }, "t"), /needs/);
 });

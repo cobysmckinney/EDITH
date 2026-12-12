@@ -1,0 +1,1 @@
+While Wingman works in a tab of its browser, the line under the page has Take over (Ctrl+Shift+P): Wingman pauses in that tab, and its next steps there wait for you. When you are done, Hand back lets it continue, with a note for Wingman if you like, such as "Book the afternoon instead". Wingman gets the note with its next step in the browser; it never goes into diagnostics.
