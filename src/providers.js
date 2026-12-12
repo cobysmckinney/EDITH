@@ -1,5 +1,6 @@
-// Saved model providers: API endpoints and local sign-in runtimes, with tool mode
-// and recently used models. The active provider is also written to the
+// Saved model providers: API endpoints and local sign-in runtimes, with tool mode,
+// recently used models and, when the person chose one, a model profile
+// (`profile`, src/model-profiles.js; absent: detected from the address). The active provider is also written to the
 // config file (MODEL_RUNTIME, API_URL, API_KEY, MODEL, TOOL_MODE), which the rest of Wingman
 // and scheduled runs read, so providers.json only adds the choices.
 // Keys stay in the main process; views sent to a UI never include them.
@@ -12,6 +13,7 @@ import { keyStore } from "./key-store.js";
 import { DEFAULT_TOOL_MODE, sameAddress } from "./provider-presets.js";
 
 import { runtimeKind } from "./model-runtimes/common.js";
+import { isProfileId, profileChoices, profileView } from "./model-profiles.js";
 import { modelKey, validWindowTokens, MIN_WINDOW_TOKENS, MAX_WINDOW_TOKENS } from "./context-window.js";
 
 const MAX_PROVIDERS = 20;
@@ -93,6 +95,13 @@ export function isProviderDisabled(provider, now = Date.now()) {
   return Boolean(provider?.disabledUntil) && Date.parse(provider.disabledUntil) > now;
 }
 
+// The model profile chosen for a provider of this kind, as saved: only a
+// choice among several (a sign-in runtime has one), else nothing. Releases
+// up to 6.4 ignore the field (#826).
+function chosenProfile(profile, kind) {
+  return isProfileId(profile) && profileChoices(kind).length > 1 && profileChoices(kind).includes(profile) ? { profile } : {};
+}
+
 function validProvider(entry) {
   if (!entry || typeof entry !== "object" || typeof entry.id !== "string" || !PROVIDER_ID.test(entry.id)) return null;
   try {
@@ -105,7 +114,7 @@ function validProvider(entry) {
       id: entry.id, kind, name: cleanName(entry.name, apiUrl), apiUrl,
       apiKey: typeof entry.apiKey === "string" ? entry.apiKey : "",
       toolMode: normalizeToolMode(entry.toolMode ?? DEFAULT_TOOL_MODE), models: cleanModels(entry.models),
-      catalog: cleanCatalog(entry.catalog), windows: cleanWindows(entry.windows), ...disabledFields(entry),
+      catalog: cleanCatalog(entry.catalog), windows: cleanWindows(entry.windows), ...chosenProfile(entry.profile, kind), ...disabledFields(entry),
     };
   } catch { return null; }
 }
@@ -287,7 +296,8 @@ export function providersView(state = readProviders(), currentModel = process.en
     // The active provider is off for the day; requests go to these instead.
     activeDisabled: isProviderDisabled(activeProvider),
     balance: { enabled: state.balance?.enabled === true, providers: routes.map(({ id, name, model }) => ({ id, name, model })) },
-    providers: state.providers.map(({ apiKey, catalog, ...provider }) => ({ ...provider, keyConfigured: Boolean(apiKey), catalogSize: catalog?.length ?? 0 })),
+    providers: state.providers.map(({ apiKey, catalog, ...provider }) => ({ ...provider, keyConfigured: Boolean(apiKey), catalogSize: catalog?.length ?? 0,
+      modelProfile: profileView(provider) })),
   };
 }
 
@@ -319,9 +329,19 @@ function editedProvider(fields, state) {
     // A catalog belongs to one endpoint; a changed endpoint lists models again.
     catalog: existing?.kind === kind && existing.apiUrl === apiUrl ? existing.catalog : [],
     windows: editedWindows(fields, existing, kind, apiUrl),
+    ...editedProfile(fields, existing, kind),
     // A usage limit belongs to the account: a new endpoint or key clears it.
     ...(existing?.kind === kind && existing.apiUrl === apiUrl && existing.apiKey === apiKey ? disabledFields(existing) : {}),
   };
+}
+
+// The model profile a saved edit keeps: the form's choice when it sent one
+// ("" for the detected profile), else the saved one while the kind stays.
+function editedProfile(fields, existing, kind) {
+  if (typeof fields.profile !== "string") return existing?.kind === kind ? chosenProfile(existing.profile, kind) : {};
+  const value = fields.profile.trim();
+  if (value && !profileChoices(kind).includes(value)) throw new Error("Choose a model profile this kind of provider can use.");
+  return chosenProfile(value, kind);
 }
 
 // The windows a saved edit keeps: the server's (same address), with the

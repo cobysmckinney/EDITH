@@ -2,10 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Field, ConfirmButton, Toggle, SettingsGroup, MODE_LABEL, providerOff, offUntilLabel } from './ui.jsx';
 import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForUrl, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
+import { profileView } from '../../model-profiles.js';
 
 const api = window.edith;
 const FIRST_PRESET = PROVIDER_PRESETS[0];
-const BLANK = { kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, resource: '', apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '' };
+const BLANK = { kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, resource: '', apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '', profile: '' };
 const SHOWN_MODELS = 200;
 
 // The form's values for a saved provider, or a new one.
@@ -14,7 +15,7 @@ function initialValues(provider) {
   const model = provider.models[0] ?? '';
   const service = (provider.kind ?? 'api') === 'api' ? presetForUrl(provider.apiUrl) : OTHER_PRESET;
   return { ...BLANK, ...provider, service, resource: resourceOf(findPreset(service), provider.apiUrl),
-    apiKey: '', model, contextTokens: windowOf(provider, model) };
+    apiKey: '', model, contextTokens: windowOf(provider, model), profile: provider.profile ?? '' };
 }
 
 function windowOf(provider, model) {
@@ -67,7 +68,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
     setCheck(null); setModels(null); setModeChosen(false);
   };
   const chooseKind = kind => {
-    setValues(previous => ({ ...previous, kind, model: '', apiKey: '', contextTokens: '', toolMode: kind === 'api' ? (findPreset(previous.service)?.toolMode ?? DEFAULT_TOOL_MODE) : 'bridge' }));
+    setValues(previous => ({ ...previous, kind, model: '', apiKey: '', contextTokens: '', profile: '', toolMode: kind === 'api' ? (findPreset(previous.service)?.toolMode ?? DEFAULT_TOOL_MODE) : 'bridge' }));
     setCheck(null); setModels(null); setModeChosen(false);
   };
   // A keyless local server is sent a placeholder; a saved key is kept by
@@ -113,7 +114,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
         toolMode = (await runCheck(values.model.trim()))?.toolMode ?? toolMode;
       }
       const fields = { kind: values.kind, name: values.name || preset?.name || '', apiUrl: values.apiUrl, apiKey: keyToSend(), toolMode, model: values.model.trim() };
-      if (values.kind === 'api') fields.contextTokens = values.contextTokens.trim();
+      if (values.kind === 'api') { fields.contextTokens = values.contextTokens.trim(); fields.profile = values.profile; }
       if (provider) fields.id = provider.id;
       if (!fields.model) delete fields.model;
       const view = await api.saveProvider(fields);
@@ -123,6 +124,9 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
     finally { setSaving(false); }
   };
   const checking = Boolean(check?.running);
+  // The model profile (src/model-profiles.js): detected from the address
+  // as typed, unless one is chosen.
+  const profiles = profileView({ kind: values.kind, apiUrl: values.apiUrl, profile: values.profile || null });
   const nativeNote = check?.nativeTools === 'pass' ? 'The check found native tool calls work.' : check?.nativeTools === 'fail' ? 'The check found native tool calls do not get through.' : '';
   return <form className="editor" onSubmit={submit} aria-label={provider ? `Edit ${provider.name}` : 'Add a provider'}>
     <h2>{provider ? `Edit ${provider.name}` : 'Add a provider'}</h2>
@@ -175,6 +179,12 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
       </Field>
       <Field label="Context window" hint="Tokens this model takes. Blank: what the server reports, else 32,000 assumed.">
         <input inputMode="numeric" value={values.contextTokens} onChange={event => change('contextTokens', event.target.value)} placeholder="Detected" aria-label="Context window in tokens" />
+      </Field>
+      <Field label="Model profile" hint={`${profiles.description} It decides how Wingman lays out requests for this provider.`}>
+        <select id="provider-profile" value={values.profile} onChange={event => change('profile', event.target.value)}>
+          <option value="">Detected: {profiles.detectedLabel}</option>
+          {profiles.choices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+        </select>
       </Field>
       </>}
     </div>
@@ -247,6 +257,7 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
               {provider.id === view.active && <span className="tag tag-sage">In use</span>}
               {provider.id !== view.active && view.balance?.providers.some(entry => entry.id === provider.id) && <span className="tag tag-brass">Balancing</span>}
               <span className="tag">{MODE_LABEL[provider.toolMode]}</span>
+              {provider.modelProfile && <span className="tag" title={`Model profile${provider.modelProfile.chosen ? ', chosen in Edit' : ', detected'}: ${provider.modelProfile.description}`}>{provider.modelProfile.label}</span>}
               {(!provider.kind || provider.kind === 'api') && !provider.keyConfigured && <span className="tag tag-rose">No key</span>}
               {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit. Wingman uses it again the next day.">Usage limit, off {offUntilLabel(provider)}</span>}
             </div>

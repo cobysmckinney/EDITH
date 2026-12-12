@@ -25,6 +25,8 @@ Choose a service to fill in its address; first-run setup in the terminal takes t
 
 Requests to every service go through the same `openai` SDK client.
 
+Each provider has a model profile, which decides how Wingman lays out its requests: **Cloud API** (OpenAI, Azure OpenAI, OpenRouter, Anthropic), **API gateway** (an address Wingman does not know; each request is kept self-contained), **Local server** (this computer or your network, such as Ollama, LM Studio or an Open WebUI on the LAN), and the **Claude Code** and **Codex** sign-ins. Wingman detects it from the service and address, and the provider list shows it. If it is wrong, for example for an Open WebUI server reached by a domain name, choose another under Model profile when editing the provider. In this release every profile sends the same requests as before; later releases use it to make requests cheaper per provider.
+
 Switching provider in a chat's model picker or in Settings writes its endpoint, key, model and tool mode to `~/.edith/config`, so the terminal and scheduled runs use the same choice. A gateway that needs the text bridge keeps it when you switch back to it.
 
 A saved key is only sent to the address it was saved for. Editing a provider with the key left blank keeps the key while the address (scheme, host, port and path) stays the same; any other address asks for its key again. `/settings` and first-run setup in the terminal follow the same rule.

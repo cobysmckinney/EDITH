@@ -906,7 +906,11 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .settings-card > .tour-row { margin-top: 0; }
 .update-ready-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 12px 8px 16px; border-bottom: 1px solid var(--line); background: var(--success-tint); color: var(--ink); font-size: 13px; }
 .update-ready-bar > span { flex: 1 1 240px; }
-.update-ready-bar.is-fallback { background: var(--attention-tint); }
+.update-ready-bar.is-fallback, .update-ready-bar.is-admin { background: var(--attention-tint); }
+.update-ready-bar .outline-button svg { vertical-align: -2px; }
+.update-bar-progress { width: 120px; accent-color: var(--attention); }
+.nav-icon.has-dot { position: relative; }
+.nav-dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--attention); }
 .background-banner { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; padding: 12px 14px; border-radius: var(--radius); background: var(--success-tint); color: var(--ink); font-size: 13px; }
 .provider-row { display: flex; align-items: center; gap: 14px; }
 .provider-row .row-title { flex-wrap: wrap; }

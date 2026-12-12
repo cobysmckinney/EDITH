@@ -13,7 +13,8 @@ import { Splash } from './Splash.jsx';
 import { ErrorBoundary } from './ErrorBoundary.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
-import { UpdateReadyBar, FallbackBar } from './UpdateBars.jsx';
+import { UpdateBar, FallbackBar } from './UpdateBars.jsx';
+import { settingsDot } from './updates-view.js';
 import { startupTour } from './tour-steps.js';
 import { useStableCallback, NavigationContext } from './ui.jsx';
 import { createStore, awaitingUserNotice, waitingOnUser } from './chat-store.js';
@@ -192,7 +193,7 @@ export function App() {
       collapsed={collapsed} onToggle={layout.toggleSidebar} onNewChat={handlers.newChat} onSelect={select} browserOpen={browserShown} onToggleBrowser={layout.toggleBrowser}
       revealMore={Boolean(tour) && page === 'chat' && tourReveal === MORE_MENU}
       onRename={handlers.rename} onClose={handlers.closeChat} onSettle={handlers.settle} onClearSettled={handlers.clearSettled} onNavigate={navigate}
-      onOpenBot={handlers.openBot} onRunBot={handlers.runBot} onManageBot={handlers.manageBot} onNewBot={handlers.newBot} />
+      onOpenBot={handlers.openBot} onRunBot={handlers.runBot} onManageBot={handlers.manageBot} onNewBot={handlers.newBot} settingsDot={settingsDot(store.updateStatus)} />
     </ErrorBoundary>
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={layout.hideSidebar} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="workspace">
@@ -204,7 +205,7 @@ export function App() {
         <div className="main-pane">
           {/* Solo hides this pane: the side pane shows the toast then (ToastBar). */}
           {toast && !browserSolo && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={dismissToast} aria-label="Dismiss">×</button></div>}
-          <UpdateReadyBar view={store.updateStatus} onError={report} />
+          <UpdateBar view={store.updateStatus} onStatus={receiveUpdateStatus} onError={report} />
           <FallbackBar view={store.updateStatus} onError={report} />
           {page === 'chat' && (chat
             ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}

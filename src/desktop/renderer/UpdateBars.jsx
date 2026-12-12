@@ -1,20 +1,40 @@
 import React, { useState } from 'react';
-import { fallbackHeadline, releaseName } from './updates-view.js';
+import { fallbackHeadline, updateBar } from './updates-view.js';
+import { Icon } from './Icons.jsx';
 
 const api = window.edith;
 
-// A downloaded update, ready to start. Restarting keeps working chats going
-// in the background; they open in the new window when their tasks end.
-export function UpdateReadyBar({ view, onError }) {
+// The update bar (updates-view.js updateBar): a downloaded update ready to
+// start, one that needs an administrator to install it, or that install
+// under way. Restarting keeps working chats going in the background; they
+// open in the new window when their tasks end. The sidebar's update line
+// replaces it in a later release (#736).
+export function UpdateBar({ view, onStatus, onError }) {
   const [hidden, setHidden] = useState('');
-  const [restarting, setRestarting] = useState(false);
-  const ready = view?.ready;
-  if (!ready || hidden === ready.commit) return null;
-  const restart = () => { setRestarting(true); api.updates.restart().catch(error => { setRestarting(false); onError(error); }); };
+  const [busy, setBusy] = useState(false);
+  const bar = updateBar(view);
+  if (!bar || hidden === bar.key) return null;
+  const restart = () => { setBusy(true); api.updates.restart().catch(error => { setBusy(false); onError(error); }); };
+  // Windows asks first; the view follows the install's progress.
+  const install = () => { setBusy(true); api.updates.install().then(onStatus, onError).finally(() => setBusy(false)); };
+  const later = <button type="button" className="icon-button" onClick={() => setHidden(bar.key)} aria-label="Later">×</button>;
+  if (bar.state === 'installing') {
+    return <div className="update-ready-bar is-admin" role="status">
+      <span><strong>{bar.title}</strong> {bar.detail}</span>
+      {bar.percent !== null && <progress className="update-bar-progress" max="100" value={bar.percent} aria-label="Update progress" />}
+    </div>;
+  }
+  if (bar.state === 'needs-admin') {
+    return <div className="update-ready-bar is-admin" role="status">
+      <span><strong>{bar.title}</strong> {bar.detail}</span>
+      <button type="button" className="outline-button small-button" onClick={install} disabled={busy}><Icon name="shield" size={14} /> Install…</button>
+      {later}
+    </div>;
+  }
   return <div className="update-ready-bar" role="status">
-    <span><strong>{releaseName(ready)} is ready.</strong> Restart to use it; running tasks keep going and open here when they finish.</span>
-    <button type="button" className="primary-button small-button" onClick={restart} disabled={restarting}>{restarting ? 'Restarting…' : 'Restart to update'}</button>
-    <button type="button" className="icon-button" onClick={() => setHidden(ready.commit)} aria-label="Later">×</button>
+    <span><strong>{bar.title}</strong> {bar.detail}</span>
+    <button type="button" className="primary-button small-button" onClick={restart} disabled={busy}>{busy ? 'Restarting…' : 'Restart to update'}</button>
+    {later}
   </div>;
 }
 
