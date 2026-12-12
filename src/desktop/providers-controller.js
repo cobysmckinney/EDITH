@@ -20,8 +20,9 @@ import { checkProviderFields } from "../provider-check.js";
 import { saveConfig as saveConfigFile } from "../config.js";
 import { PROVIDER_ID_PATTERN } from "./ids.js";
 
-// contextTokens: the chosen model's context window ('' clears it).
-const PROVIDER_FIELDS = new Set(["id", "name", "kind", "apiUrl", "apiKey", "toolMode", "model", "contextTokens"]);
+// contextTokens: the chosen model's context window ('' clears it);
+// profile: the model profile chosen for it ('' for the detected one).
+const PROVIDER_FIELDS = new Set(["id", "name", "kind", "apiUrl", "apiKey", "toolMode", "model", "contextTokens", "profile"]);
 
 const checkProviderId = (id) => {
   if (typeof id !== "string" || !PROVIDER_ID_PATTERN.test(id)) throw new Error("Invalid provider.");
@@ -93,7 +94,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
   // (src/provider-check.js). The key stays here; a newer check ends an older one.
   let providerCheck = null;
   async function check(fields) {
-    if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.keys(fields).some((key) => !PROVIDER_FIELDS.has(key) || key === "toolMode" || key === "contextTokens") ||
+    if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.keys(fields).some((key) => !PROVIDER_FIELDS.has(key) || key === "toolMode" || key === "contextTokens" || key === "profile") ||
         Object.values(fields).some((value) => typeof value !== "string" || value.length > 4096)) throw new Error("Invalid provider.");
     if (fields.id) checkProviderId(fields.id);
     providerCheck?.abort(new DOMException("A newer connection check started.", "AbortError"));
