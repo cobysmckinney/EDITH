@@ -210,13 +210,22 @@ that protect the folder by name match every name it has had or will have.
   writes under the file's lock (updateAsync in the desktop's main process, so
   another process's lock never holds up the window). Never read, change and
   write a store's file by hand, and call replaceStoreFile only inside the
-  layer (test/store-layer.test.js lists the modules still to move). A damaged
-  file is never overwritten: it is set aside as <file>.unreadable-<time>,
-  config-class stores are restored from <file>.bak, and it is reported as
-  `store_unreadable` with the store's name only.
+  layer (test/store-layer.test.js checks). A damaged file is never
+  overwritten: it is set aside as <file>.unreadable-<time> (a conversation
+  moves to sessions/unreadable), config-class stores are restored from
+  <file>.bak, and it is reported as `store_unreadable` with the store's name
+  only. The user sees a quiet notice where it matters: History counts the
+  conversations that could not be read, and the Schedule and Bots pages say
+  when schedule.json was set aside.
   Channel switches: a beta user who switches back to stable runs older code
   on newer data. Writers keep top-level fields they do not know, format
   changes are additive, and a breaking change uses a new file name.
+  The scheduler lock and the background scheduler's claim are held on
+  leases (src/core/lease.js): a named pipe or unix socket that is held for
+  as long as it is connectable, so a killed holder frees it at once. The
+  lock files stay, written as 6.4 reads them, so 6.4 and this release never
+  both hold the lock (test/scheduler-lease.test.js). Use leases nowhere
+  else yet (#825).
 - Updates install side by side under <install>/versions (src/update/versions.js);
   never modify files a running Wingman uses. Chats still working when the window
   closes finish in that process (src/desktop/background.js) and reopen in the

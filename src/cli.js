@@ -139,7 +139,7 @@ async function runSchedulerDaemon(options = []) {
   // The switch was turned off since this entry was written: nothing to run.
   if (signIn && !daemon.backgroundWanted()) { log("Run when Wingman is closed is off; exiting."); return; }
   // The claim is kept fresh from here on, so other processes see this one running.
-  const releaseDaemon = daemon.holdDaemon();
+  const releaseDaemon = await daemon.holdDaemon();
   if (!releaseDaemon) {
     log(`Another Wingman background scheduler (pid ${daemon.runningDaemon()?.pid}) is already running; exiting.`);
     return;

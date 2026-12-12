@@ -499,15 +499,15 @@ test("the star's editor and an import go through the one bookmark list", { skip 
   try {
     const id = browser.user.open("https://contoso.example/pricing");
     await settle(); await settle();
-    const saved = browser.user.addBookmark(id);
+    const saved = await browser.user.addBookmark(id);
     assert.equal(saved.folder, "");
-    const edited = browser.user.updateBookmark(saved.id, { title: "Contoso pricing", folder: "CRM shortlist", note: "Prices per seat" });
+    const edited = await browser.user.updateBookmark(saved.id, { title: "Contoso pricing", folder: "CRM shortlist", note: "Prices per seat" });
     assert.deepEqual([edited.title, edited.folder, edited.note], ["Contoso pricing", "CRM shortlist", "Prices per seat"]);
     assert.equal(events.at(-2).type, "browser-bookmarks");
     // Wingman sees the folder in its list.
     const listed = await browser.run("bookmarks", {}, {});
     assert.equal(listed.bookmarks[0].folder, "CRM shortlist");
-    assert.throws(() => browser.user.updateBookmark("b99", { title: "x" }), /no longer saved/);
+    await assert.rejects(() => browser.user.updateBookmark("b99", { title: "x" }), /no longer saved/);
     // Import: the user chooses a file in Wingman's file window.
     chosenFile = null;
     assert.equal(await browser.user.importBookmarks(), null, "no file chosen");

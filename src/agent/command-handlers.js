@@ -21,7 +21,7 @@ import { buildRequestMessages } from "../protocol.js";
 import { collectDebugPack, saveDebugPack, listDebugPacks } from "../debug.js";
 import { formatUsage, usageReport, USAGE_PERIODS } from "../usage.js";
 import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
-import { readJobs, findJob, setJobEnabled, queueJobRun, isBotJob, describeJob } from "../schedule.js";
+import { readJobs, findJob, setJobEnabled, queueJobRun, isBotJob, describeJob, scheduleFileNotice } from "../schedule.js";
 import { deleteBot } from "../bots.js";
 import { schedulerStatus, removeScheduledJob } from "../scheduler.js";
 import { storeAttachmentFromPath, MAX_ATTACHMENTS } from "../attachments.js";
@@ -123,6 +123,14 @@ export function installCommandHandlers(ctx) {
       : "No scheduler is running; tasks run while Wingman is open or `npm start scheduler` runs.";
   }
 
+  // A damaged schedule.json that was set aside (#778): one line before the list.
+  function scheduleFileText() {
+    let notice = null;
+    try { notice = scheduleFileNotice(); } catch { /* nothing to say */ }
+    return notice ? "The scheduled tasks file could not be read, so Wingman carried on from its last good copy. " +
+      `The damaged file is kept as ${notice.kept} in ${DATA_DIR_LABEL}.\n\n` : "";
+  }
+
   function scheduleListText() {
     const runner = schedulerRunnerText(schedulerStatus());
     let jobs;
@@ -130,7 +138,7 @@ export function installCommandHandlers(ctx) {
     catch (err) { return `Scheduled tasks could not be read: ${err.message}\n\n${runner}`; }
     const listing = jobs.length ? jobs.map(describeJob).join("\n\n")
       : "No scheduled tasks. Ask Wingman to schedule one, e.g. \"every weekday at 8, summarize my unread email\".";
-    return `${listing}\n\n${runner}\n/schedule pause|resume|run|remove <id>`;
+    return `${scheduleFileText()}${listing}\n\n${runner}\n/schedule pause|resume|run|remove <id>`;
   }
 
   // A bot is a scheduled job with a notebook, a chat queue and run records

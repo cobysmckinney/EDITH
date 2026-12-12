@@ -4,7 +4,7 @@ import { Markdown } from './Markdown.jsx';
 import { PageHeader, Field, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
 import { scheduleLoadError, jobErrorText, isHealthJob, healthSummaryText, healthTagClass, healthChangeLines, healthOptionsText, newResultsText, canBecomeBot,
   describeSchedule, scheduleFrom, DEFAULT_WHEN, whenFromSchedule, filterJobs, NETWORK_WAIT_LABEL } from './schedule-view.js';
-import { RunItem, WhenFields, SchedulerLine } from './ScheduleParts.jsx';
+import { RunItem, WhenFields, SchedulerLine, ScheduleFileNotice } from './ScheduleParts.jsx';
 import { runTone } from './bots-view.js';
 import { outcomeTagClass, RUNNING_TAG, PAUSED_TAG } from './outcome-tags.js';
 
@@ -113,6 +113,7 @@ export const SchedulePage = memo(function SchedulePage({ refresh, onError, onCha
     {editing && <TaskEditor key={editing === 'new' ? 'new' : editing.id} job={editing === 'new' ? null : editing} onSave={save} onCancel={() => setEditing(null)} />}
     {error && <p className="load-error">{error}</p>}
     {loadError && <p className="load-error" role="alert">{loadError}</p>}
+    {data && <ScheduleFileNotice notice={data.scheduler?.fileNotice} />}
     {jobs.length > 0 && <div className="page-toolbar">
       <SearchField value={query} onChange={setQuery} placeholder="Search tasks" label="Search scheduled tasks" />
     </div>}

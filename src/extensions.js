@@ -1,5 +1,5 @@
 import { validateToolSchema } from "./tool-schema.js";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { SKILLS_DIR, TOOLS_DIR, MAX_SKILLS_CHARS, TOOL_NAME_PATTERN } from "./constants.js";
@@ -8,6 +8,7 @@ import { ensureExtensionDirs, normalizeGuidance } from "./config.js";
 import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
 import { parseLearnedSkill } from "./learning/skill-file.js";
+import { readSkillText } from "./learning/skill-store.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
 
 // Skills that ship with Wingman. Always active; no install step.
@@ -46,7 +47,10 @@ async function importToolModule(fullPath) {
 const skillFileCache = new Map();
 
 function loadSkillFile(name, filename, fullPath) {
-  const content = readFileSync(fullPath, "utf8");
+  // Through the store layer: a damaged file is set aside and its last good
+  // copy put back (#778); with none to put back it is reported below.
+  const content = readSkillText(fullPath);
+  if (content === null) throw new Error("The file could not be read; it was set aside beside the skill.");
   // Learned skills carry provenance and usage counts in front matter;
   // only the procedure itself reaches the model.
   const learned = parseLearnedSkill(content);

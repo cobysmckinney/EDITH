@@ -6,6 +6,8 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { renameWithRetry } from "./store-file.js";
+import { defineStore } from "./core/store.js";
+import { DATA_DIR_LABEL } from "./data-dir.js";
 import { Worker } from "node:worker_threads";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -476,14 +478,41 @@ export function pruneScheduledSessions(jobId, keep) {
   } finally { forgetIndexed(removed); }
 }
 
+// A session file that cannot be read (empty, cut short, garbage: not a JSON
+// object) is damaged. The store layer (src/core/store.js, kind "session")
+// moves it to sessions/unreadable, all of them kept, and reports
+// store_unreadable with the store's name only; History counts them
+// (unreadableSessionCount). A readable file of another version or shape is
+// not damaged (a newer release may have written it): it is left in place
+// and only skipped, as before. Sessions are up to MAX_SESSION_BYTES, so they
+// are set aside, never copied.
+function parseSessionFile(text) {
+  const payload = JSON.parse(text);
+  if (!record(payload)) throw new Error("Not a session file.");
+  return payload;
+}
+
+const sessionStore = (file) => defineStore({ name: "session", path: file, kind: "session", parse: parseSessionFile, empty: () => null });
+
+export const UNREADABLE_SESSIONS_DIR = join(SESSION_DIR, "unreadable");
+
+// How many session files were set aside as unreadable, and where people
+// find them.
+export function unreadableSessions() {
+  let count = 0;
+  try { count = readdirSync(UNREADABLE_SESSIONS_DIR, { withFileTypes: true }).filter((entry) => entry.isFile()).length; }
+  catch { /* none set aside */ }
+  return { count, folder: `${DATA_DIR_LABEL}/sessions/unreadable` };
+}
+
 function readPayload(id) {
   const file = sessionPath(id);
   const stats = lstatSync(file);
   if (!stats.isFile() || stats.size > MAX_SESSION_BYTES) throw new Error("Session must be a regular file within the size limit.");
-  const text = readFileSync(file, "utf8");
-  if (Buffer.byteLength(text, "utf8") > MAX_SESSION_BYTES) throw new Error("Session file grew beyond the size limit.");
-  const payload = JSON.parse(text);
-  if (!record(payload) || payload.version !== 1) throw new Error("Unsupported session version.");
+  const { value: payload, incident } = sessionStore(file).check();
+  if (incident) throw Object.assign(new Error("This conversation could not be read; it was moved to sessions/unreadable."), { code: "ESESSIONUNREADABLE" });
+  if (payload === null) throw Object.assign(new Error("Session not found."), { code: "ENOENT" });
+  if (payload.version !== 1) throw new Error("Unsupported session version.");
   const validated = serializeSession({ ...payload, workspace: payload.workspace ?? "", conversationId: payload.conversationId || id });
   return { ...validated, savedAt: typeof payload.savedAt === "string" ? payload.savedAt : stats.mtime.toISOString(),
     recovery: payload.recovery === true, owner: Object.hasOwn(payload, "owner") ? payload.owner : { unknown: true },
@@ -577,7 +606,7 @@ function sessionMetadata(name) {
     const id = name.slice(0, -5);
     const session = loadSession(id);
     metadata = listedMetadata(id, session, session.messages.length);
-  } catch { /* Corrupt/oversize files never prevent discovery of valid sessions. */ }
+  } catch { /* A damaged file was moved to sessions/unreadable (counted there); others of another version or size are skipped. */ }
   const stored = storedInListing(metadata);
   if (stored || cached?.stored) storedListingStale = true;
   metadataCache.set(name, { key, metadata, stored });
@@ -726,6 +755,7 @@ export function historyStorage() {
   const sessions = listSessions();
   const conversations = groupSessionsByConversation(sessions).filter((group) => !group.scheduled);
   return {
+    unreadable: unreadableSessions(),
     conversations: conversations.length, kept: conversations.filter((group) => group.kept).length,
     bytes: sessions.reduce((total, entry) => total + sessionFileBytes(entry.id), 0),
     limits: { conversations: HISTORY_MAX_CONVERSATIONS, bytes: HISTORY_MAX_BYTES },

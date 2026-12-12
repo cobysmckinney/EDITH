@@ -2,9 +2,9 @@
 // ~/.edith/memory with a small front matter header. The index (names and
 // one-line descriptions) goes into every request; full text is read on
 // demand with memory_search.
-import { readdirSync, readFileSync, statSync, mkdirSync, rmSync, chmodSync } from "node:fs";
+import { readdirSync, statSync, mkdirSync, chmodSync } from "node:fs";
 import { join } from "node:path";
-import { replaceStoreFile } from "./store-file.js";
+import { defineStore } from "./core/store.js";
 import { MEMORY_DIR, SESSION_ID_PATTERN as CONVERSATION_PATTERN } from "./constants.js";
 import { tokenize, rankDocuments } from "./search-terms.js";
 import { oneLine } from "./plain-text.js";
@@ -58,6 +58,22 @@ export function parseMemory(text, fallbackName = "") {
   };
 }
 
+// A memory's file as the store layer reads it: its text, unchanged. A file
+// that is not a memory any more (control characters: garbage; a front matter
+// block that starts but never ends: cut short) is damaged. Empty is damaged
+// too (the layer's rule): no memory is ever written empty. A damaged file is
+// set aside as <name>.md.unreadable-<time> and its last good copy,
+// <name>.md.bak, put back; 6.4 lists only *.md, so neither shows up there.
+// Text without a front matter block is a hand-written memory, not damage.
+const GARBAGE = /[\x00-\x08\x0b\x0e-\x1f]/;
+function checkMemoryText(text) {
+  if (GARBAGE.test(text)) throw new Error("The memory file holds control characters.");
+  if (/^---\r?\n/.test(text) && !/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.test(text)) throw new Error("The memory file's header is cut short.");
+  return text;
+}
+
+const memoryStore = (name) => defineStore({ name: "memory", path: join(MEMORY_DIR, `${name}.md`), parse: checkMemoryText, format: (text) => text, empty: () => null });
+
 function formatMemory(memory) {
   const metadata = ['provenance', 'project', 'application', 'observed_at', 'status', 'replaces', 'replaced_by', 'learned_from']
     .filter(key => memory[key] !== undefined).map(key => `${key}: ${memory[key]}\n`).join('');
@@ -96,7 +112,10 @@ function parsedMemories() {
   if (parsedCache.key === key) return parsedCache.records;
   const records = [];
   for (const { name, path } of files) {
-    try { records.push({ ...parseMemory(readFileSync(path, "utf8"), name), name, path }); } catch {}
+    try {
+      const text = memoryStore(name).read();
+      if (text !== null) records.push({ ...parseMemory(text, name), name, path });
+    } catch {}
   }
   parsedCache = { key, records };
   return records;
@@ -177,7 +196,7 @@ export function saveMemory({ name, description, type = "fact", content, provenan
 function writeMemoryFile(memory, failure) {
   const path = join(MEMORY_DIR, `${memory.name}.md`);
   try {
-    replaceStoreFile(path, formatMemory(memory));
+    memoryStore(memory.name).replace(formatMemory(memory));
   } catch {
     throw new Error(failure);
   } finally {
@@ -198,7 +217,7 @@ export function deleteMemory(name) {
   const previous = memories.find((entry) => entry.name === memory.replaces && entry.replaced_by === name);
   const successor = memories.find((entry) => entry.name === memory.replaced_by && entry.replaces === name);
   if (previous && successor) writeMemoryFile({ ...successor, replaces: previous.name }, 'Memory storage failed; nothing was deleted.');
-  try { rmSync(memory.path); } finally { invalidateMemoryCache(); }
+  try { memoryStore(memory.name).remove(); } finally { invalidateMemoryCache(); }
   const reactivated = previous && !successor && readMemory(previous.name)?.status === 'active' ? previous.name : undefined;
   return { ...memory, reactivated };
 }

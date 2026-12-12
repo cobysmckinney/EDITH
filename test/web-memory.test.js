@@ -327,7 +327,8 @@ test("memories save, update, search and delete as private Markdown files", () =>
   assert.match(memoryIndexText(), /- dentist \(reference\): Dentist contact/);
   assert.equal(memoryDeleteTool({ name: "dentist" }).action, "memory_deleted");
   assert.match(memoryDeleteTool({ name: "dentist" }).error, /No memory/);
-  assert.deepEqual(readdirSync(join(home, ".edith", "memory")), ["prefers-short-replies.md"]);
+  // Each memory keeps its last good copy (#778); a deleted one takes its copy with it.
+  assert.deepEqual(readdirSync(join(home, ".edith", "memory")).sort(), ["prefers-short-replies.md", "prefers-short-replies.md.bak"]);
 });
 
 test("memory refuses credentials and malformed names", () => {

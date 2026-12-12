@@ -2,7 +2,7 @@ import React, { useEffect, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { PageHeader, Field, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
-import { RunItem, WhenFields, SchedulerLine, NotebookDiff } from './ScheduleParts.jsx';
+import { RunItem, WhenFields, SchedulerLine, NotebookDiff, ScheduleFileNotice } from './ScheduleParts.jsx';
 import { scheduleLoadError, DEFAULT_WHEN, scheduleFrom, whenFromSchedule, describeSchedule } from './schedule-view.js';
 import { botStatus, botScheduleText, filterBots, waitingReportsText, notebookAuthorText, diffCountText } from './bots-view.js';
 
@@ -164,6 +164,7 @@ export const BotsPage = memo(function BotsPage({ refresh, focus, onChanged, onEr
     {editing && <BotEditor key={editing === 'new' ? 'new' : editing.id} bot={editing === 'new' ? null : editing} limits={data?.limits} onSave={save} onCancel={() => setEditing(null)} />}
     {error && <p className="load-error">{error}</p>}
     {loadError && <p className="load-error" role="alert">{loadError}</p>}
+    {data && <ScheduleFileNotice notice={data.scheduler?.fileNotice} />}
     {bots.length > 0 && <div className="page-toolbar">
       <SearchField value={query} onChange={setQuery} placeholder="Search bots" label="Search bots" />
     </div>}

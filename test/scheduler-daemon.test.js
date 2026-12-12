@@ -161,7 +161,7 @@ const { claimDaemon } = await import(moduleUrl);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 writeFileSync(ready, "");
 while (!existsSync(go)) await pause(1);
-writeFileSync(out, String(claimDaemon(claimPath)));
+writeFileSync(out, String(await claimDaemon(claimPath)));
 // Stays alive, holding what it won, until every claimant has answered.
 while (!existsSync(done)) await pause(10);
 `;
@@ -203,15 +203,15 @@ test("of several daemons claiming at the same moment exactly one wins, every tim
   }
 });
 
-test("the claim is created only when no live daemon holds it, and a dead holder's is taken over", () => {
+test("the claim is created only when no live daemon holds it, and a dead holder's is taken over", async () => {
   const claimPath = join(fixture, "takeover.lock");
   writeFileSync(claimPath, JSON.stringify({ pid: process.ppid, beat_ms: daemon.DAEMON_BEAT_MS }));
-  assert.equal(daemon.claimDaemon(claimPath), false);
+  assert.equal(await daemon.claimDaemon(claimPath), false);
   writeFileSync(claimPath, JSON.stringify({ pid: 2147483646 }));
-  assert.equal(daemon.claimDaemon(claimPath), true);
-  assert.equal(daemon.claimDaemon(claimPath), true, "this process's own claim stays its own");
+  assert.equal(await daemon.claimDaemon(claimPath), true);
+  assert.equal(await daemon.claimDaemon(claimPath), true, "this process's own claim stays its own");
   assert.equal(JSON.parse(readFileSync(claimPath, "utf8")).pid, process.pid);
-  daemon.releaseDaemon(claimPath);
+  await daemon.releaseDaemon(claimPath);
   assert.equal(existsSync(claimPath), false);
   assert.equal(existsSync(`${claimPath}.lock`), false, "the store lock is not left behind");
 });

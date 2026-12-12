@@ -374,22 +374,25 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     publish();
   }
 
-  // Saves a page for later; null when its address is not one a bookmark keeps.
-  function saveBookmark(page, by) {
-    const saved = bookmarks.save({ ...page, by });
+  // Saves a page for later; resolves null when its address is not one a
+  // bookmark keeps. This is the desktop's main process: the bookmark file's
+  // lock is waited for without holding up the window (saveAsync, removeAsync,
+  // updateAsync, importManyAsync).
+  async function saveBookmark(page, by) {
+    const saved = await bookmarks.saveAsync({ ...page, by });
     if (saved) bookmarksChanged(saved.updated ? "updated" : "saved", by);
     return saved;
   }
 
-  function removeBookmark(id, by) {
-    const removed = bookmarks.remove(id);
+  async function removeBookmark(id, by) {
+    const removed = await bookmarks.removeAsync(id);
     if (removed) bookmarksChanged("removed", by);
     return removed;
   }
 
   // The browser tool's bookmark operations. They are the user's list, the
   // same for a chat and a run; a tab is still only the caller's own.
-  function bookmarkOperation(operation, args, scope) {
+  async function bookmarkOperation(operation, args, scope) {
     if (operation === "bookmarks") {
       const all = bookmarks.list();
       const matching = args.query === undefined ? all : all.filter((bookmark) => bookmarkMatches(bookmark, args.query));
@@ -397,16 +400,16 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
         ...(matching.length > MAX_LISTED_BOOKMARKS ? { note: `Showing the newest ${MAX_LISTED_BOOKMARKS} of ${matching.length}; narrow them with query.` } : {}) };
     }
     // A full list, or a file that cannot be written: the list is as it was.
-    const unchanged = (work) => { try { return work(); } catch (error) { throw new PageRefusal(`${error.message} The bookmarks were not changed.`); } };
+    const unchanged = async (work) => { try { return await work(); } catch (error) { throw new PageRefusal(`${error.message} The bookmarks were not changed.`); } };
     if (operation === "remove_bookmark") {
-      const removed = unchanged(() => removeBookmark(args.bookmark_id, "agent"));
+      const removed = await unchanged(() => removeBookmark(args.bookmark_id, "agent"));
       if (!removed) throw new PageRefusal(`There is no bookmark ${args.bookmark_id}. Use operation bookmarks to list them.`);
       return { ok: true, removed: agentBookmark(removed) };
     }
     // The page's whole address: a result's is shortened for the model.
     const contents = args.tab === undefined ? null : agentTab(args.tab, scope).view.webContents;
     const page = contents ? { url: contents.getURL(), title: contents.getTitle() } : { url: args.url };
-    const saved = unchanged(() => saveBookmark({ url: page.url, title: args.title ?? page.title, note: args.note }, "agent"));
+    const saved = await unchanged(() => saveBookmark({ url: page.url, title: args.title ?? page.title, note: args.note }, "agent"));
     if (!saved) throw new PageRefusal(args.tab === undefined ? "That address cannot be bookmarked." : "This tab has no web page to bookmark.");
     return { ok: true, bookmark: agentBookmark(saved.bookmark), ...(saved.updated ? { already_saved: true } : {}),
       note: "The user sees it under Bookmarks in the Browser panel." };
@@ -997,16 +1000,16 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     // The pages saved for later, newest first.
     bookmarks: () => bookmarks.list().map(bookmarkView),
     // Saves the page a tab shows. Resolves the bookmark.
-    addBookmark(id) {
+    async addBookmark(id) {
       const contents = userTab(id).view.webContents;
-      const saved = saveBookmark({ url: contents.getURL(), title: contents.getTitle() }, "user");
+      const saved = await saveBookmark({ url: contents.getURL(), title: contents.getTitle() }, "user");
       if (!saved) throw new Error("This page cannot be bookmarked.");
       return bookmarkView(saved.bookmark);
     },
     // The user's edit of a bookmark (the star's editor): { title, note,
     // folder }, each optional. Resolves the bookmark.
-    updateBookmark(id, fields) {
-      const updated = bookmarks.update(id, fields);
+    async updateBookmark(id, fields) {
+      const updated = await bookmarks.updateAsync(id, fields);
       if (!updated) throw new Error("That bookmark is no longer saved.");
       bookmarksChanged("updated", "user");
       return bookmarkView(updated);
@@ -1024,12 +1027,12 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (statSync(path).size > MAX_IMPORT_BYTES) throw new Error(`That file is larger than ${MAX_IMPORT_BYTES / 1024 / 1024} MB, so it is not an exported bookmarks file.`);
       const text = readFileSync(path, "utf8");
       if (!looksLikeBookmarksFile(text)) throw new Error("That file is not an exported bookmarks file. Export your bookmarks as HTML from the other browser, then import that file.");
-      const counts = bookmarks.importMany(parseBookmarksHtml(text), { by: "user" });
+      const counts = await bookmarks.importManyAsync(parseBookmarksHtml(text), { by: "user" });
       if (counts.added) bookmarksChanged("imported", "user");
       return counts;
     },
     // False when that bookmark is no longer saved.
-    removeBookmark: (id) => Boolean(removeBookmark(id, "user")),
+    removeBookmark: async (id) => Boolean(await removeBookmark(id, "user")),
     // Opens a bookmark: in the shown tab while it is a blank one of the
     // user's, else in a new tab. Resolves the tab id.
     openBookmark(id) {
