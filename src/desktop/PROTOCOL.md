@@ -279,7 +279,7 @@ and cannot call any of this.
 | `reloadFresh(tabId)` | `true` | Reloads without the browser's cache (Shift with Reload, Ctrl+Shift+R or Shift+F5 in a page). |
 | `zoom(tabId, direction)` | percent | Zooms the page `'in'`, `'out'` or `'reset'` (to 100 %), in the steps other browsers use (25 % to 500 %). Chromium keeps the level per site in the browser's profile while Wingman runs, so every tab of that site follows; it is not kept after Wingman quits. Ctrl+= / Ctrl+- / Ctrl+0 (and Ctrl with the mouse wheel) in a page zoom the page, not Wingman's text. |
 | `historyMenu(tabId, direction)` | number | Opens a native menu of the tab's pages before (`'back'`) or after (`'forward'`) the shown one, nearest first, at most 15; choosing one goes there. Resolves how many it lists (`0`: no menu opened). |
-| `tabMenu()` | number | Opens a native menu of every tab of the chat in view (title, host, `· Wingman` for Wingman's, "(reloads when opened)" for an unloaded one), the shown one checked; choosing one shows it. For the tabs the strip has no room for. |
+| `tabMenu()` | number | Opens a native menu of every tab of the chat in view (title, host, `· Wingman` for Wingman's, "(reloads when opened)" for an unloaded one), the shown one checked; choosing one shows it. The panel opens it on a right-click of "+n" (a click opens the Library). |
 | `reopen()` | tab id or `null` | Opens the tab closed last again (the last 10 closed are remembered while Wingman runs). `null` when none is left. |
 | `find(tabId, text, forward = true, next = false)` | `true` | Find in page (at most 200 characters, case ignored). `next` moves to the next (`forward`) or previous match of the same text; otherwise a new search starts. Matches arrive as `browser-find` events. |
 | `stopFind(tabId)` | `true` | Ends find in page, keeping the match selected. |
@@ -289,7 +289,10 @@ and cannot call any of this.
 | `handoff(tabId, done)` | boolean | Hands back a tab Wingman handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
 | `takeOver(tabId)` | boolean | Take over (#848): Wingman pauses in the tab; its next operations there (and `close_tab`, `show`) wait until `handBack`, the hand-off limit (10 minutes, then they report that nothing was done), the tab closing or Stop. Its other tabs go on. `false` when the tab is already the user's or a hand-off waits there. |
 | `handBack(tabId, note = '')` | boolean | Ends a take-over. `note`: optional, one plain line of at most 500 characters, for Wingman: the operation that waited gets it in its result's `taken_over` (`{ by, handed_back, paused_ms, note? }`); when none waited, it comes once with Wingman's next browser result in that chat. It never reaches diagnostics. `false` when the tab is not taken over. |
-| `clearData()` | `true` | Clears the browser's cookies, site data and cache, then reloads the tabs. |
+| `clearData()` | `true` | Clears the browser's cookies, site data and cache, and Wingman's list of visited pages and the chats' timelines, then reloads the tabs. |
+| `history(query = '', limit = 50)` | `Visit[]` | Wingman's own list of the pages visited in its browser (#848, `src/browser/visits.js`, `~/.edith/browser-visits.json`), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats' tabs (not a run's), never from the profile's stored site data; kept 90 days. For the Library and the address bar's suggestions only: the browser tool cannot read it and diagnostics never get it. |
+| `clearHistory()` | `true` | Forgets the visited pages and the chats' timelines, nothing else. |
+| `timeline()` | `TimelineEntry[]` | The chat in view's browsing, newest first (at most 60, in memory only; it goes with the chat and with `clearData`/`clearHistory`). |
 | `showDownload(downloadId)` | `true` | Shows a finished download in its folder. The renderer never sees or sends a path. |
 | `cancelDownload(downloadId)` | boolean | Stops a download of this chat's that is still in progress. `false` when it had already ended. |
 | `bookmarks()` | `Bookmark[]` | The pages saved for later (`src/browser/bookmarks.js`, `~/.edith/bookmarks.json`), newest first, at most 500. Same payload as the `browser-bookmarks` event. |
@@ -334,6 +337,15 @@ Tab = { id, title, url, loading, canGoBack, canGoForward,
                     // reason is model text (at most 200 characters): render it as text.
                     // waiting: Wingman holds its work (show with wait) until handoff() or
                     // 10 minutes; otherwise it is a notice that goes when Wingman acts there.
+Visit = { url,      // a web address without user name, password or #fragment
+          title,    // the page's title (one plain line, page text: render it as text), or ''
+          at,       // when, an ISO time
+          by,       // who browsed there: 'user' or 'agent'
+          here }    // it was in the chat in view
+TimelineEntry = { at, // milliseconds
+                  kind,  // 'visited' (a page loaded in a tab) or 'closed' (a tab closed)
+                  by, tab, url, title,
+                  open }  // the tab is still open
 Bookmark = { id, url, title, note,   // note: one line on why it was saved, or ''
              folder,                 // one level of folders: a name, or '' for none
              by }                    // who saved it: 'user' (the panel) or 'agent' (the browser tool)

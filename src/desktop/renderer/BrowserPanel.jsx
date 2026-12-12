@@ -466,7 +466,9 @@ function useFetched(fetch, deps, { delay = 0, initial = [] } = {}) {
   const [again, setAgain] = useState(0);
   useEffect(() => {
     const current = latest.current.start();
-    const timer = setTimeout(() => { fetch().then(result => { if (current()) setValue(result); }, () => { /* the list stays as it was */ }); }, delay);
+    const timer = setTimeout(() => {
+      Promise.resolve().then(fetch).then(result => { if (current()) setValue(result); }, () => { /* the list stays as it was */ });
+    }, delay);
     return () => clearTimeout(timer);
   }, [...deps, again]);
   return [value, () => setAgain(count => count + 1)];
