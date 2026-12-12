@@ -171,11 +171,12 @@ if (( remove )); then
   exit 0
 fi
 
-node=$(find_node) || fail 'Node.js 22.13+ was not found. Install it or set EDITH_NODE to node.exe.'
+# Node.js is never installed for you: install it yourself, then run this again.
+node=$(find_node) || fail 'Wingman needs Node.js 24 or newer, which was not found.' 'Install the LTS release from https://nodejs.org (or set EDITH_NODE to node), then run this again.'
 [[ -x $node ]] || fail "Node.js is not executable: $node"
 version=$("$node" -p 'process.versions.node') || fail "Could not run $node"
-IFS=. read -r major minor _ <<< "$version"
-(( major > 22 || (major == 22 && minor >= 13) )) || fail "Wingman needs Node.js 22.13 or newer; found $version."
+IFS=. read -r major _ <<< "$version"
+(( major >= 24 )) || fail "Wingman needs Node.js 24 or newer; found $version." 'Install the LTS release from https://nodejs.org, then run this again.'
 if [[ -z $nested ]]; then
   heading 'Creating shortcuts that run Wingman from this folder with Node.js' "$repo"
   step "Node.js $version" "$node"

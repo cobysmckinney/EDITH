@@ -4,7 +4,26 @@ Wingman talks to models through the official `openai` JavaScript SDK, so it work
 
 ## Adding a provider
 
-Several endpoints can be saved, each with its own name, API key, tool mode and recent models: Settings, Models, Add a provider. Every provider needs a key; for a local server that needs none, enter any placeholder. Existing configurations (`API_URL`, `API_KEY`, `MODEL` in `~/.edith/config`) appear as one provider until another is added.
+Several endpoints can be saved, each with its own name, API key, tool mode and recent models: Settings, Models, Add a provider. Existing configurations (`API_URL`, `API_KEY`, `MODEL` in `~/.edith/config`) appear as one provider until another is added.
+
+Choose a service to fill in its address; first-run setup in the terminal takes the same names in place of a base URL:
+
+| Service | Address | Key |
+| --- | --- | --- |
+| OpenAI (`openai`) | `https://api.openai.com/v1` | From platform.openai.com, API keys. |
+| OpenRouter (`openrouter`) | `https://openrouter.ai/api/v1` | From openrouter.ai, Keys. |
+| Azure OpenAI (`azure`) | `https://<resource>.openai.azure.com/openai/v1` | The resource's Keys and Endpoint page in the Azure portal. |
+| Azure OpenAI (Government) (`azure-government`) | `https://<resource>.openai.azure.us/openai/v1` | The resource's Keys and Endpoint page in the Azure Government portal. |
+| Anthropic (`anthropic`) | `https://api.anthropic.com/v1` | From the Claude Console (platform.claude.com), API keys. |
+| Ollama (`ollama`) | `http://localhost:11434/v1` | None. |
+| LM Studio (`lmstudio`) | `http://localhost:1234/v1` | None. |
+
+- **Azure OpenAI** asks for the resource's name and builds the address of its v1 API from it. The model ID is the name of a deployment in that resource, not the model's own name. Choose the Government service for a resource in Azure Government (`openai.azure.us`).
+- **Anthropic** is reached through its OpenAI-compatible endpoint, which takes native tool calls.
+- **Ollama and LM Studio** run on this computer and need no key: leave it blank and Wingman sends a placeholder. They start in the text bridge; when one is added with a model, Wingman first checks whether native tool calls get through and uses native mode if they do (unless you chose a tool mode yourself).
+- **Other (OpenAI-compatible)** takes any address and key. For a server there that needs no key, enter any placeholder.
+
+Requests to every service go through the same `openai` SDK client.
 
 Switching provider in a chat's model picker or in Settings writes its endpoint, key, model and tool mode to `~/.edith/config`, so the terminal and scheduled runs use the same choice. A gateway that needs the text bridge keeps it when you switch back to it.
 

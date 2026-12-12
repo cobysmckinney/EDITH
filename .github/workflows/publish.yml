@@ -60,7 +60,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - id: plan
         name: Pick the commit, tag and channel
         env:
@@ -86,7 +86,7 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
       - run: npm ci
       - run: npm test
@@ -116,7 +116,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Check the tag
         run: |
@@ -204,7 +204,7 @@ jobs:
           ref: ${{ env.SHA }}
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - name: Install the published release from the live server
         run: node site/public/install.mjs --dir "$RUNNER_TEMP/edith-verify" --channel "$CHANNEL" --base "$CONTENT_URL"
       - name: Start the installed copy

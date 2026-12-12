@@ -14,7 +14,7 @@
 # copy keeps the channel it follows. Remove it (it asks first, and keeps your
 # data in ~/.edith) with: edith uninstall
 #
-# It needs Node.js 22.13 or newer, then downloads install.mjs from this site
+# It needs Node.js 24 or newer, then downloads install.mjs from this site
 # and runs it: it checks the release's Ed25519 signature and every file's
 # SHA-256 before anything is installed (read it at
 # https://agent.ascii.computer/install.mjs). On Windows use PowerShell:
@@ -96,10 +96,10 @@ main() {
     IFS=. read -r major minor _ <<< "${version:-0.0.0}"
   fi
   # Node.js is never installed for you: install it yourself, then run this again.
-  if [[ -z $node ]] || (( major < 22 || (major == 22 && minor < 13) )); then
-    local hint='Install the LTS release from https://nodejs.org'
+  if [[ -z $node ]] || (( major < 24 )); then
+    local hint='Install the LTS release (24 or newer) from https://nodejs.org'
     [[ $os == macos ]] && command -v brew >/dev/null 2>&1 && hint='Run: brew install node'
-    fail "Node.js 22.13 or newer is needed${version:+ (found $version)}." "$hint, then run this again."
+    fail "Wingman needs Node.js 24 or newer${version:+ (found $version)}." "$hint, then run this again."
   fi
   step "Node.js $version" "$node"
   command -v curl >/dev/null 2>&1 || fail 'curl is needed.'

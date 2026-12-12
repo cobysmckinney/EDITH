@@ -558,11 +558,28 @@ test("install.ps1 installs under Program Files as an administrator, running only
 // or installed, and the launcher it writes is what is checked.
 const unixOnly = { skip: !["linux", "darwin"].includes(process.platform) && "install.sh runs on macOS and Linux" };
 
-test("install.sh writes absolute paths into the edith command when given relative folders", unixOnly, (t) => {
+// #816: Node.js 24 is the minimum. Node.js is never installed for you: the
+// script names the version needed and where to get it, and downloads nothing.
+test("install.sh stops on Node.js 22 and says which version is needed", unixOnly, (t) => {
   const directory = folder(t);
   const stubs = join(directory, "stubs");
   mkdirSync(stubs);
   writeFileSync(join(stubs, "node"), "#!/usr/bin/env bash\nif [[ ${1:-} == -p ]]; then echo 22.13.0; fi\nexit 0\n", { mode: 0o755 });
+  writeFileSync(join(stubs, "curl"), `#!/usr/bin/env bash\necho called > "${join(directory, "curl-called")}"\nexit 1\n`, { mode: 0o755 });
+  const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
+    env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, EDITH_INSTALL_DIR: join(directory, "edith"), EDITH_BIN_DIR: join(directory, "bin") } });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout + result.stderr, /Wingman needs Node\.js 24 or newer \(found 22\.13\.0\)\./);
+  assert.match(result.stdout + result.stderr, /https:\/\/nodejs\.org|brew install node/);
+  assert.equal(existsSync(join(directory, "curl-called")), false, "nothing is downloaded");
+  assert.equal(existsSync(join(directory, "bin", "edith")), false);
+});
+
+test("install.sh writes absolute paths into the edith command when given relative folders", unixOnly, (t) => {
+  const directory = folder(t);
+  const stubs = join(directory, "stubs");
+  mkdirSync(stubs);
+  writeFileSync(join(stubs, "node"), "#!/usr/bin/env bash\nif [[ ${1:-} == -p ]]; then echo 24.11.0; fi\nexit 0\n", { mode: 0o755 });
   writeFileSync(join(stubs, "curl"), "#!/usr/bin/env bash\nwhile (( $# )); do if [[ $1 == -o ]]; then : > \"$2\"; fi; shift; done\n", { mode: 0o755 });
   const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
     env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, EDITH_INSTALL_DIR: "./edith", EDITH_BIN_DIR: "bin" } });

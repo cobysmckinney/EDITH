@@ -318,7 +318,7 @@ function runInstallSh(t, env = {}, installDirectory = (directory) => join(direct
   const directory = folder(t);
   const stubs = join(directory, "stubs");
   mkdirSync(stubs);
-  writeFileSync(join(stubs, "node"), `#!/usr/bin/env bash\nif [[ \${1:-} == -p ]]; then echo 22.13.0; exit 0; fi\nshift\necho "$*" >> "${directory}/arguments"\nexit \${STUB_EXIT:-0}\n`, { mode: 0o755 });
+  writeFileSync(join(stubs, "node"), `#!/usr/bin/env bash\nif [[ \${1:-} == -p ]]; then echo 24.11.0; exit 0; fi\nshift\necho "$*" >> "${directory}/arguments"\nexit \${STUB_EXIT:-0}\n`, { mode: 0o755 });
   writeFileSync(join(stubs, "curl"), "#!/usr/bin/env bash\nwhile (( $# )); do if [[ $1 == -o ]]; then : > \"$2\"; fi; shift; done\n", { mode: 0o755 });
   mkdirSync(join(directory, "edith", "src"), { recursive: true });
   writeFileSync(join(directory, "edith", "src", "main.js"), "// installed");

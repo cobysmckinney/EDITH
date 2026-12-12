@@ -79,7 +79,7 @@ function addProvider(fields) {
 // ------------------------------------------------------------- presets --
 
 test("service presets name a base URL, a starting tool mode and where to get a key", () => {
-  assert.deepEqual(PROVIDER_PRESETS.map((preset) => preset.id), ["openai", "openrouter", "ollama", "lmstudio"]);
+  assert.deepEqual(PROVIDER_PRESETS.map((preset) => preset.id), ["openai", "openrouter", "azure", "azure-government", "anthropic", "ollama", "lmstudio"]);
   for (const preset of PROVIDER_PRESETS) {
     assert.match(preset.apiUrl, /^https?:\/\/[^/]+.*\/v1$/);
     assert.ok(["native", "bridge"].includes(preset.toolMode));
@@ -91,6 +91,68 @@ test("service presets name a base URL, a starting tool mode and where to get a k
   assert.equal(presetForUrl("https://gateway.example/v1"), OTHER_PRESET);
   assert.equal(findPreset("ollama").keyless, true);
   assert.equal(DEFAULT_TOOL_MODE, "bridge");
+  assert.equal(findPreset("anthropic").apiUrl, "https://api.anthropic.com/v1");
+  assert.equal(presetForUrl("https://api.anthropic.com/v1/"), "anthropic");
+});
+
+// #812: Azure OpenAI, commercial and Government, reached by resource name.
+test("Azure presets build the address from the resource name and recognise it again", async () => {
+  const { hasResource, presetAddress, resourceOf } = await import("../src/provider-presets.js");
+  const azure = findPreset("azure"), government = findPreset("azure-government");
+  assert.equal(hasResource(azure), true);
+  assert.equal(hasResource(findPreset("openai")), false);
+  assert.equal(presetAddress(azure, "contoso-ai"), "https://contoso-ai.openai.azure.com/openai/v1");
+  assert.equal(presetAddress(government, " Contoso-AI "), "https://contoso-ai.openai.azure.us/openai/v1");
+  assert.equal(presetAddress(findPreset("openai"), "ignored"), "https://api.openai.com/v1");
+  // Not a resource name: no address.
+  for (const name of ["", "a", "-lead", "trail-", "has.dot", "has space", "x".repeat(65), "evil.com/x?"]) assert.equal(presetAddress(azure, name), "", name);
+  assert.equal(presetAddress(azure, "x".repeat(64)).length > 0, true);
+  // A saved address finds its preset and resource again, Government apart from commercial.
+  assert.equal(presetForUrl("https://contoso-ai.openai.azure.us/openai/v1/"), "azure-government");
+  assert.equal(presetForUrl("https://CONTOSO-AI.openai.azure.com/openai/v1"), "azure");
+  assert.equal(resourceOf(government, "https://contoso-ai.openai.azure.us/openai/v1"), "contoso-ai");
+  assert.equal(resourceOf(azure, "https://contoso-ai.openai.azure.us/openai/v1"), "");
+  // Another path, host, port or scheme is not the preset.
+  for (const url of ["https://contoso-ai.openai.azure.com/openai/deployments/gpt/v1", "https://a.b.openai.azure.com/openai/v1",
+    "https://contoso-ai.openai.azure.com:8443/openai/v1", "http://contoso-ai.openai.azure.com/openai/v1", "https://openai.azure.com.evil.test/openai/v1",
+    "https://contoso-ai.openai.azure.com/openai/v1?x=1", "not a url"]) {
+    assert.equal(presetForUrl(url), OTHER_PRESET, url);
+  }
+  // The form and terminal setup both use the resource name.
+  const form = readFileSync(new URL("../src/desktop/renderer/ProvidersSettings.jsx", import.meta.url), "utf8");
+  assert.match(form, /hasResource\(preset\) && <div className="wide"><Field label="Resource name"/);
+  assert.match(form, /presetAddress\(findPreset\(previous\.service\), resource\)/);
+  assert.match(readFileSync(new URL("../src/agent/setup.js", import.meta.url), "utf8"), /hasResource\(preset\) \? await askResourceAddress\(ui, preset\)/);
+});
+
+// #812: a local server being added starts in native mode when the check passes.
+test("adding a local server runs the tool check first unless a check or the person already chose", async () => {
+  const { needsToolCheck } = await import("../src/provider-presets.js");
+  const ollama = findPreset("ollama");
+  assert.equal(ollama.toolMode, "bridge", "until a check passes");
+  assert.equal(needsToolCheck({ preset: ollama, provider: null, model: " llama3 ", check: null, modeChosen: false }), true);
+  // A check of this model already chose a mode; one of another model did not.
+  assert.equal(needsToolCheck({ preset: ollama, provider: null, model: "llama3", check: { model: "llama3", toolMode: "native" } }), false);
+  assert.equal(needsToolCheck({ preset: ollama, provider: null, model: "llama3", check: { model: "qwen3", toolMode: "native" } }), true);
+  assert.equal(needsToolCheck({ preset: ollama, provider: null, model: "llama3", check: { model: "llama3", toolMode: null } }), true);
+  // Not for: a chosen mode, no model, an edit, a cloud service, Other.
+  assert.equal(needsToolCheck({ preset: ollama, provider: null, model: "llama3", modeChosen: true }), false);
+  assert.equal(needsToolCheck({ preset: ollama, provider: null, model: " " }), false);
+  assert.equal(needsToolCheck({ preset: ollama, provider: { id: "p1" }, model: "llama3" }), false);
+  assert.equal(needsToolCheck({ preset: findPreset("openai"), provider: null, model: "gpt" }), false);
+  assert.equal(needsToolCheck({ preset: null, provider: null, model: "gpt" }), false);
+
+  // The form saves with the check's mode: native when it passes, the bridge when it fails.
+  const form = readFileSync(new URL("../src/desktop/renderer/ProvidersSettings.jsx", import.meta.url), "utf8");
+  assert.match(form, /needsToolCheck\(\{ preset, provider, model: values\.model, check, modeChosen \}\)\) \{\s*toolMode = \(await runCheck\(values\.model\.trim\(\)\)\)\?\.toolMode \?\? toolMode;/);
+  assert.match(form, /apiKey: keyToSend\(\), toolMode, model:/);
+  // What that check (the form's api.checkProvider) answers for a local server.
+  const checked = (nativeOk) => checkProviderFields({ kind: "api", apiUrl: ollama.apiUrl, apiKey: PLACEHOLDER_KEY, model: "llama3" }, {
+    listModels: async () => ["llama3"],
+    callModel: async (_history, _onText, _signal, options) => (!nativeOk ? final("I have no tools.") : options.toolChoice === "none" ? final("Listed.") : listingCall()),
+  });
+  assert.equal((await checked(true)).toolMode, "native");
+  assert.equal((await checked(false)).toolMode, "bridge");
 });
 
 test("desktop and terminal agree on the tool mode when no check ran", () => {

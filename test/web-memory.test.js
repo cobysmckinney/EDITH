@@ -244,6 +244,42 @@ test("DuckDuckGo results unwrap redirect links and web_search reports the provid
   assert.match(missingKey.error, /SEARCH_API_KEY/);
 });
 
+// #805: a rate-limited search is reported as blocked, not as "No results".
+test("a DuckDuckGo bot check or refusal is reported as blocked; an empty result page is still No results", async () => {
+  const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+  const answer = (body, status = 200) => async () => new Response(body, { status, headers: { "content-type": "text/html; charset=UTF-8" } });
+
+  // The bot check, with a 2xx status as DuckDuckGo often sends it.
+  for (const status of [200, 202]) {
+    await withFetch(answer(fixture("duckduckgo-challenge.html"), status), async () => {
+      const result = await webSearchTool({ query: "example" }, { config: {} });
+      assert.equal(result.blocked, true, `HTTP ${status}`);
+      assert.equal(result.provider, "duckduckgo");
+      assert.match(result.error, /bot check/);
+      assert.match(result.error, status === 200 ? /^(?!.*HTTP)/ : /\(HTTP 202\)/);
+      assert.match(result.error, /Settings, Web search/);
+      assert.doesNotMatch(JSON.stringify(result), /No results/);
+    });
+  }
+
+  // Any other status: blocked, with the status in the note.
+  await withFetch(answer("Too many requests", 429), async () => {
+    const result = await webSearchTool({ query: "example" }, { config: {} });
+    assert.equal(result.blocked, true);
+    assert.match(result.error, /HTTP 429/);
+    assert.match(result.error, /Settings, Web search/);
+  });
+
+  // A real empty result page.
+  await withFetch(answer(fixture("duckduckgo-empty.html")), async () => {
+    const result = await webSearchTool({ query: "zqxjkvwpq" }, { config: {} });
+    assert.equal(result.blocked, undefined);
+    assert.equal(result.error, undefined);
+    assert.equal(result.count, 0);
+    assert.equal(result.note, "No results. Try different wording.");
+  });
+});
+
 test("web_search sends the saved key only to the provider it was entered for (#640)", async () => {
   const requests = [];
   const answer = async (url, init) => { requests.push([new URL(url).host, init.headers]); return new Response(JSON.stringify({ results: [] }), { headers: { "content-type": "application/json" } }); };
