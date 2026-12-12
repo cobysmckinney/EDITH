@@ -876,7 +876,7 @@ try {
     // told to Wingman, and the user's own click on a file field gets Wingman's
     // file window. Wingman works here in a tab the user opened.
     const { browserHost } = await import('../src/browser/host.js');
-    const edith = (operation, args = {}) => browserHost().run(operation, args, {});
+    const edith = (operation, args = {}) => browserHost().run(operation, args, { chat: browserChat });
     const pause = () => new Promise(resolve => setTimeout(resolve, 25));
     const usersTab = await js(`window.edith.browser.open(${JSON.stringify(`${site}/site/windows`)})`);
     await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke windows'");
@@ -931,7 +931,7 @@ try {
     const formFields = [{ ref: refIn(profile.page.content, 'textbox "Full name"'), text: 'Grace Hopper' }, { ref: refIn(profile.page.content, 'textbox "Password"'), text: 'hunter22' },
       { ref: refIn(profile.page.content, 'combobox "Country"'), options: ['Canada'] }, { ref: refIn(profile.page.content, 'checkbox "Subscribe"'), checked: true }];
     const fillCall = { tab: profile.tab, fields: formFields, submit_ref: refIn(profile.page.content, 'button "Save"') };
-    const fillPrompt = await browserHost().describe('fill', fillCall);
+    const fillPrompt = await browserHost().describe('fill', fillCall, { chat: browserChat });
     assert.match(fillPrompt, /^Fill in 4 fields:\n1\. Set .*"Full name".* to "Grace Hopper"\n2\. Set .*"Password".* to 8 characters, not shown \(a password\)\n3\. Choose "Canada" in .*\n4\. Check .*"Subscribe".*\nThen click .*"Save"\nPage: Smoke profile/);
     assert.equal(fillPrompt.includes('hunter22'), false, 'the approval never shows a password');
     const filled = await edith('fill', fillCall);
@@ -1467,6 +1467,22 @@ try {
   assert.match(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(firstChat)}).then(() => 'changed', error => error.message)`), /Finish or stop the current task in this chat/);
   await shot('per-chat-model');
   assert.equal(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
+
+  // Each chat has its own browser (#808): a tab the user opens belongs to the
+  // chat in view, the panel's tabs follow the chat shown, and the panel
+  // cannot act on another chat's tab by its id.
+  const browserTabs = 'window.edith.browser.state().then(view => view.tabs.map(tab => tab.id).join())';
+  const blankTab = await js("window.edith.browser.open('')");
+  await until(`${browserTabs}.then(ids => ids === ${JSON.stringify(blankTab)})`);
+  await js(`${chatItem(firstChat)}.querySelector('.chat-open').click()`);
+  await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(firstChat)}`);
+  await until(`${browserTabs}.then(ids => ids === '')`);
+  assert.match(await js(`window.edith.browser.close(${JSON.stringify(blankTab)}).then(() => 'closed', error => error.message)`), /not open in this chat/);
+  await js(`${chatItem(secondChat)}.querySelector('.chat-open').click()`);
+  await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(secondChat)}`);
+  await until(`${browserTabs}.then(ids => ids === ${JSON.stringify(blankTab)})`);
+  await js(`window.edith.browser.close(${JSON.stringify(blankTab)})`);
+  await until(`${browserTabs}.then(ids => ids === '')`);
 
   // A risky approval waits inline in the second chat while the first works.
   await send('Run the risky command');

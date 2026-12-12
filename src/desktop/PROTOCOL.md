@@ -273,7 +273,7 @@ and cannot call any of this.
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `state()` | `BrowserView` | Same payload as the `browser-state` event. |
-| `open(address = '')` | tab id | A new tab, shown. Empty: a blank tab. `address` is a web address or text to search for (at most 4,096 characters). At most 12 tabs. |
+| `open(address = '')` | tab id | A new tab, shown. Empty: a blank tab. `address` is a web address or text to search for (at most 4,096 characters). It belongs to the chat in view. The user's tabs have no per-chat limit (Wingman's 8 per chat do not count them). |
 | `navigate(tabId, address)` | the URL opened | Only `http`, `https` and `about:blank` are ever loaded; anything else becomes a search. |
 | `back(tabId)` / `forward(tabId)` / `reload(tabId)` / `stop(tabId)` / `close(tabId)` / `activate(tabId)` | `true` | `activate` makes the tab the shown one. `reload` of a tab whose page did not load (`failed`) tries that address again. |
 | `reopen()` | tab id or `null` | Opens the tab closed last again (the last 10 closed are remembered while Wingman runs). `null` when none is left. |
@@ -310,8 +310,17 @@ Bookmark = { id, url, title, note,   // note: one line on why it was saved, or '
              by }                    // who saved it: 'user' (the panel) or 'agent' (the browser tool)
 ```
 
-Tabs a scheduled or bot run opened (`src/browser/run-channel.js`) are listed
-here like any other, opened without raising the panel and closed when the run
+The view and every method cover only the tabs of the chat in view: main
+decides which chat that is from the chat list (`chats:activate`, a chat
+settled or closed), and sends `browser-state` again when it changes. No
+browser call carries a chat; a tab id of another chat is refused (`That tab
+is not open in this chat.`). Each chat has its own `activeTabId`, and
+`reopen()` reopens only the chat in view's closed tabs. A tab of an idle chat
+out of view may be unloaded (#810); it loads again when its chat is viewed.
+A chat's tabs close when it is settled or closed.
+
+Tabs a scheduled or bot run opened (`src/browser/run-channel.js`) are never
+listed here: they open without raising the panel and close when the run
 ends. The chats' browser tool does not see them, and the run sees only them.
 
 Tab ids match `/^t[1-9][0-9]{0,5}$/`, download ids `/^d[1-9][0-9]{0,8}$/`,

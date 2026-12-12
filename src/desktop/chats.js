@@ -72,6 +72,8 @@ async function waitUntil(condition, ms, interval = 25) {
 //                                  reports(id) -> { runs, earlier }: run reports the bot's chat is owed
 //                                  post(run) -> { note, text }: a report as it is placed in the chat
 //                                  reported(id, started): the chat was given that run's report
+//   onChatEnd(chatId)              a chat was settled (Done) or closed: what it
+//                                  kept open for itself (its browser tabs) closes
 //   loadSession(id)                reads a saved session (src/sessions.js loadSession)
 //   conversations                  saved conversations, grouped as History groups them
 //                                  ({ id, ids }): history() those History lists
@@ -86,6 +88,7 @@ export function createChatManager(options) {
     onExitRequest = () => {},
     onSessionsChanged = () => {}, onStatus = () => {}, onRun = () => {}, replayLimits = REPLAY_LIMITS, now = Date.now, defaultSelection = () => null,
     background = null, backgroundPollMs = 1500, bots = null, loadSession = loadSavedSession, conversations = { history: () => [] },
+    onChatEnd = () => {},
   } = options;
   const chats = new Map();
   let activeChatId = null, configured = false, quitting = false, restored = false, lastStatusKey = "";
@@ -103,6 +106,8 @@ export function createChatManager(options) {
   // Content-free: an action name and counts of open and working chats.
   const recordChat = (action) => recordDiagnostic("desktop_chat", { action, count: chats.size, items: workingCount() });
   const othersWorking = (chat) => [...chats.values()].some((other) => other !== chat && isWorking(other));
+  // A chat ended: its listeners must not break the settle or close.
+  const endChat = (chat) => { try { onChatEnd(chat.id); } catch { /* best effort */ } };
 
   function get(chatId) {
     if (typeof chatId !== "string" || !CHAT_ID_PATTERN.test(chatId)) throw new Error("Invalid chat.");
@@ -268,6 +273,9 @@ export function createChatManager(options) {
     chat.ui = createUI((event) => forward(chat, event), requestExit);
     chat.agent = createAgent(chat.ui, {
       ...agentDependencies, processHooks: false, requestExit,
+      // The chat's own id: what the agent keeps per chat (its browser tabs)
+      // follows the chat, through /new and /resume.
+      chatId: id,
       otherWorkActive: () => othersWorking(chat), onSettingsChanged: () => syncSettings(chat),
     });
     if (botId && !botChat(botId)) bindBot(chat, botId);
@@ -554,6 +562,8 @@ export function createChatManager(options) {
     chat.settled = settled;
     chat.settledAt = settled ? now() : null;
     chat.unseen = false;
+    // Done: the tabs it opened close, and are not opened again if it is reopened.
+    if (settled) endChat(chat);
     if (settled && activeChatId === chat.id) showChat(chats.get(nextActiveChat(chat) ?? chat.id));
     recordChat(settled ? "settle" : "unsettle");
     persistList();
@@ -729,6 +739,7 @@ export function createChatManager(options) {
       await bounded(chat.agent.quit(), timeoutMs);
       discardStagedAttachments(chat.staged);
       chats.delete(chat.id);
+      endChat(chat);
       recordChat("close");
       if (activeChatId === chat.id) {
         // A chat opened while this one was closing.
@@ -904,6 +915,14 @@ export function createChatManager(options) {
     return orphaned.length;
   }
 
+  // Whether a chat has a task running, is waiting for the user or is still
+  // finishing in another process: what it has open is in use (its browser
+  // tabs are not unloaded). False for a chat that is not open.
+  function busy(chatId) {
+    const chat = typeof chatId === "string" ? chats.get(chatId) : null;
+    return Boolean(chat && (chat.background || chat.starting || isWorking(chat) || chat.ui.prompting));
+  }
+
   function anyWorking() {
     return [...chats.values()].some((chat) => isWorking(chat) || chat.ui.prompting);
   }
@@ -984,7 +1003,7 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
-    list, start, create, snapshot, whenStarted, activate, rename, keep, submit, settle, clearSettled, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory,
+    list, busy, start, create, snapshot, whenStarted, activate, rename, keep, submit, settle, clearSettled, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory,
     openSession, resumeInto, deleteConversation, chatWithSession, openBot, closeBot, forgetMissingBots,
     botRunFinished: reports.botRunFinished, deliverBotReports: reports.deliverBotReports, anyWorking, anyTaskRunning, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState,
     drain: handoffs.drain, runningTasks,

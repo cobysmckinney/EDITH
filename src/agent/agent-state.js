@@ -121,6 +121,11 @@ function createServices(ctx, ui, dependencies) {
     contextWindows: dependencies.contextWindows ?? (dependencies.executeLlmCall ? null : modelWindows),
     // Long-lived local runtime processes (Codex app-server), closed on quit.
     runtimeSessions: dependencies.runtimeSessions ?? createRuntimeSessions(),
+    // The desktop chat this agent serves, assigned by the host (null: no
+    // chat, as in the terminal or a scheduled run). It follows the chat, not
+    // the conversation (/new, /resume), and tools that keep state per chat
+    // (the browser's tabs) are told it with each call; no call can name another.
+    chatId: typeof dependencies.chatId === "string" && dependencies.chatId ? dependencies.chatId : null,
     recoveryOwner: randomUUID(),
     // Workflows the model loaded with use_skill for the current task.
     activeSkills: new Set(),
