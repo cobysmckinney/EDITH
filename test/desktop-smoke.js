@@ -1360,9 +1360,11 @@ try {
     smokeOtherTab = handedTab;
     const portalJob = addJob({ name: 'Portal run check', schedule: 'every 1h', prompt: 'Portal run check: read the account page of the supplier website.', workspace: fixture });
     // The run's process finds ~/.edith through its environment: the fixture's.
-    const homeVariables = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    // It works on its own: after first-run setup a new install asks first
+    // (#751), and an unattended run then refuses what would ask.
+    const homeVariables = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, CONFIRM_TOOLS: process.env.CONFIRM_TOOLS };
     let running;
-    process.env.HOME = fixture; process.env.USERPROFILE = fixture;
+    process.env.HOME = fixture; process.env.USERPROFILE = fixture; process.env.CONFIRM_TOOLS = '0';
     try { running = spawnJobProcess(portalJob, { serve: browserRunServer(browserHost), timeoutMs: 90_000 }); }
     finally { for (const [key, value] of Object.entries(homeVariables)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
     const portalRun = await running;
@@ -1858,6 +1860,9 @@ try {
   await shot('step-details');
 
   // A running step expands to its live output; the result replaces it.
+  // After first-run setup a new install asks first (#751): this command runs
+  // without a card, as it does in a configuration from an earlier release.
+  await js(`window.edith.chats.setMode(${JSON.stringify(secondChat)}, 'auto')`);
   await send('Stream live output');
   await until("!!document.querySelector('.turn-active .step-running .step-head:not([disabled])')");
   await js("document.querySelector('.turn-active .step-running .step-head').click()");
