@@ -752,6 +752,14 @@ function installBrowserHandlers() {
     if (typeof note !== 'string' || note.length > MAX_HAND_BACK_NOTE_CHARS) throw new Error('Invalid note.');
     return browser.user.handBack(tab(id), note);
   });
+  // Wingman's own list of visited pages and the chat's timeline (#848): for
+  // the Library and the address bar's suggestions.
+  handle('browser:history', (query = '', limit = 50) => {
+    if (typeof query !== 'string' || query.length > 200 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error('Invalid history request.');
+    return browser.user.history({ query, limit });
+  });
+  handle('browser:history-clear', () => browser.user.clearHistory());
+  handle('browser:timeline', () => browser.user.timeline());
   handle('browser:clear-data', () => browser.user.clearData());
   const download = id => {
     if (typeof id !== 'string' || !/^d[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid download.');

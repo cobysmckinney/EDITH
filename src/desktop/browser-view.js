@@ -45,6 +45,7 @@ import { fillApprovalText, typedText } from "../browser/fill-form.js";
 import { pageMenuTemplate } from "../browser/page-menu.js";
 import { createBookmarkStore, bookmarkMatches, MAX_LISTED_BOOKMARKS } from "../browser/bookmarks.js";
 import { activityOf, targetName } from "../browser/activity.js";
+import { createVisitStore, visitUrl, MAX_LISTED_VISITS } from "../browser/visits.js";
 import { writeOutputFile } from "../output-files.js";
 import { notExecuted, outcomeUnknown } from "../tool-results.js";
 
@@ -91,6 +92,8 @@ const HANDOFF_LIMIT_MS = 10 * 60 * 1000;
 const HANDOFF_DEFAULT_REASON = "Take over this tab, then hand it back.";
 // The longest note the user gives Wingman when handing a tab back (#848).
 export const MAX_HAND_BACK_NOTE_CHARS = 500;
+// What a chat's timeline in the Library keeps (its newest entries), in memory only.
+const MAX_TIMELINE = 60;
 // Notes handed back while Wingman was not working in the tab, kept for its
 // next browser result in that chat.
 const MAX_PENDING_NOTES = 5;
@@ -125,9 +128,10 @@ function validBounds(bounds) {
 // onHandoff() when Wingman hands a tab to the user and waits (to get their attention),
 // bookmarks (the pages saved for later: src/browser/bookmarks.js),
 // chatWorking(chatId) whether a chat has a task running or waits on the user
-// (its tabs are then never unloaded), maxChatTabs and maxLoadedTabs (#810).
+// (its tabs are then never unloaded), maxChatTabs and maxLoadedTabs (#810),
+// visits (Wingman's own list of visited pages: src/browser/visits.js, #848).
 export function createBrowserManager({ profilePath, send = () => {}, screenshots = createScreenshotStore(), onHandoff = () => {}, handoffLimitMs = HANDOFF_LIMIT_MS,
-  bookmarks = createBookmarkStore(), chatWorking = () => false, maxChatTabs = MAX_CHAT_TABS, maxLoadedTabs = MAX_LOADED_TABS } = {}) {
+  bookmarks = createBookmarkStore(), chatWorking = () => false, maxChatTabs = MAX_CHAT_TABS, maxLoadedTabs = MAX_LOADED_TABS, visits = createVisitStore() } = {}) {
   const tabs = new Map();
   const downloads = [];
   // The downloads still in progress, by id: what Cancel stops.
@@ -380,6 +384,43 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     stateTimer = setTimeout(publish, 80);
   }
 
+  // --- Visited pages and each chat's timeline (#848) --------------------------
+
+  // Each chat's browsing in time order, for the Library's "This chat": pages
+  // loaded and tabs closed, by the user or by Wingman. In memory
+  // only; it goes with the chat (endChat) and with browsing data.
+  const timelines = new Map();
+  // Who a tab's page change is by: Wingman while its action there runs or
+  // has just run, else the user.
+  const doneBy = (tab) => (tab.agentRunning > 0 || agentCaused(tab) ? "agent" : "user");
+  function remember(tab, kind, by, page = {}) {
+    if (tab.run || !tab.scope.startsWith("chat:")) return;
+    const url = visitUrl(page.url);
+    if (kind === "visited" && !url) return;
+    const entries = timelines.get(tab.scope) ?? [];
+    entries.push({ at: Date.now(), kind, by, tab: tab.id, url: url ?? "", title: String(page.title ?? "").slice(0, 200) });
+    timelines.set(tab.scope, entries.slice(-MAX_TIMELINE));
+  }
+  // A chat's tab loaded a page: on Wingman's visited list and the chat's
+  // timeline. A run's browsing is neither.
+  function visited(tab, url) {
+    if (tab.run || !tab.scope.startsWith("chat:")) return;
+    const by = doneBy(tab);
+    visits.record({ url, title: "", by, chat: tab.scope.slice(5) });
+    remember(tab, "visited", by, { url });
+  }
+  // The page's title arrived: the list and the timeline name the page.
+  function retitled(tab) {
+    if (tab.run || !tab.scope.startsWith("chat:") || tab.view.webContents.isDestroyed()) return;
+    const contents = tab.view.webContents;
+    const url = visitUrl(contents.getURL());
+    const title = contents.getTitle();
+    if (!url || !title) return;
+    visits.retitle(url, title);
+    const last = timelines.get(tab.scope)?.findLast((entry) => entry.tab === tab.id && entry.kind === "visited");
+    if (last?.url === url) last.title = String(title).slice(0, 200);
+  }
+
   // --- Bookmarks (src/browser/bookmarks.js) ---------------------------------
 
   // A bookmark as the panel lists it. by: who saved it, "user" or "agent";
@@ -568,12 +609,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.on("found-in-page", (_event, result) => foundInPage(tab, result));
     // The user's right-click in the page they are looking at.
     contents.on("context-menu", (_event, params) => showPageMenu(tab, params));
-    contents.on("did-navigate", (_event, _url, status) => {
+    contents.on("did-navigate", (_event, url, status) => {
       tab.loads++; tab.lastStatus = status; tab.crashed = false;
+      visited(tab, url);
       if (tab.loadStage) tab.loadStage = "response";
       publishSoon();
     });
-    for (const name of ["did-navigate-in-page", "page-title-updated"]) contents.on(name, publishSoon);
+    contents.on("did-navigate-in-page", publishSoon);
+    contents.on("page-title-updated", () => { retitled(tab); publishSoon(); });
     contents.on("render-process-gone", (_event, details) => {
       if (details.reason === "clean-exit") return;
       tab.crashed = true;
@@ -694,11 +737,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       return true;
     }
     if (command && key === "w") { closeTab(tab.id); return true; }
-    // New tab, the tab closed last, find in page, the next or previous tab:
-    // the panel (in the app's own page) carries them out.
+    // New tab, the tab closed last, find in page, the next or previous tab,
+    // the Library: the panel (in the app's own page) carries them out.
     const browserAction = !command ? null : input.shift && key === "t" ? "reopen" : !input.shift && key === "t" ? "new-tab"
       : !input.shift && key === "f" ? "find" : !input.shift && key === "d" ? "bookmark" : key === "pagedown" ? "next-tab" : key === "pageup" ? "previous-tab"
-        : input.shift && key === "p" ? "take-over" : null;
+        : input.shift && key === "p" ? "take-over" : !input.shift && key === "h" ? "library" : null;
     if (browserAction) {
       if (mainUsable()) mainWindow.webContents.focus();
       send({ type: "browser-shortcut", action: browserAction });
@@ -781,9 +824,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
 
   // remember: the user can open its page again (reopen).
-  function closeTab(id, { remember = true } = {}) {
+  // by: who closed it, "user" or "agent", for the chat's timeline.
+  function closeTab(id, { remember: reopenable = true, by = "user" } = {}) {
     const tab = requireTab(id);
-    if (remember) rememberClosed(tab);
+    if (reopenable) rememberClosed(tab);
+    if (reopenable) {
+      const url = tab.unloaded?.url || tab.loadError?.url || safeCall(() => tab.view.webContents.getURL());
+      remember(tab, "closed", by, { url, title: tab.unloaded?.title || safeCall(() => tab.view.webContents.getTitle()) });
+    }
     detachView(tab);
     if (!tab.unloaded) tab.view.webContents.close({ waitForBeforeUnload: false });
     forget(tab);
@@ -1023,11 +1071,35 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       placeAll();
       return true;
     },
-    // Signs out of every site: cookies, site storage and cache.
+    // Wingman's list of visited pages, newest first, with every word of
+    // query: [{ url, title, at, by, here }] (here: in the chat in view). For
+    // the Library and the address bar only; the model is never given it.
+    history({ query = "", limit = MAX_LISTED_VISITS } = {}) {
+      if (typeof query !== "string" || query.length > 200 || !Number.isSafeInteger(limit) || limit < 1) throw new Error("Invalid history request.");
+      return visits.list({ query, limit, chat: chatInView ?? "" });
+    },
+    // Forgets the visited pages (the list and the chats' timelines), and nothing else.
+    async clearHistory() {
+      timelines.clear();
+      await visits.clear();
+      recordDiagnostic("browser_history_cleared");
+      return true;
+    },
+    // The chat in view's browsing, newest first: [{ at, kind ("visited" or
+    // "closed"), by ("user", "agent"), tab, url, title, open
+    // (the tab is still open) }].
+    timeline() {
+      const scope = viewScope();
+      return (timelines.get(scope) ?? []).map((entry) => ({ ...entry, open: tabs.get(entry.tab)?.scope === scope && present(tabs.get(entry.tab)) })).reverse();
+    },
+    // Signs out of every site: cookies, site storage and cache; and forgets
+    // Wingman's list of visited pages.
     async clearData() {
       const active = profile();
       await active.clearStorageData();
       await active.clearCache();
+      timelines.clear();
+      await visits.clear();
       for (const tab of tabs.values()) if (!tab.unloaded && !tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
       return true;
     },
@@ -1421,7 +1493,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (operation === "close_tab") {
       // A tab the user opened may hold their unsaved work.
       if (tab.owner !== "agent") return notExecuted("The user opened this tab, so Wingman does not close it. Ask the user to close it, or leave it open.");
-      closeTab(tab.id);
+      closeTab(tab.id, { by: "agent" });
       return { ok: true, closed: tab.id, tabs: agentTabs(scope).map(describeTab) };
     }
     if (operation === "show") {
@@ -1547,6 +1619,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       for (const tab of [...tabs.values()]) if (tab.scope === scope && present(tab)) closeTab(tab.id, { remember: false });
       for (let index = closedTabs.length - 1; index >= 0; index--) if (closedTabs[index].scope === scope) closedTabs.splice(index, 1);
       activeTabs.delete(scope);
+      timelines.delete(scope);
     },
     // The window closed while chats keep working in this process
     // (src/desktop/background.js). Nobody can see, hear or stop a page now:
@@ -1577,6 +1650,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       tabs.clear();
       if (holder && !holder.isDestroyed()) holder.destroy();
       holder = null;
+      visits.flush();
       screenshots.dispose();
     },
   };
