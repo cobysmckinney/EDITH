@@ -20,11 +20,14 @@
 # fails stops the run; once the manifest is uploaded the release is live, and
 # the fix is a new release.
 #
-# Stable ships Authenticode-signed PowerShell scripts (--sign,
-# scripts/code-signing.js). A computer without the signing tools publishes
-# stable with `npm run release:ftp -- --channel stable --sign --upload ...`
-# where they are, and `wingman-release stable` then finds stable already
-# serves master: it deploys the website and records the release only.
+# Both channels ship Authenticode-signed PowerShell scripts (--sign): this
+# server signs them with jsign through Azure Artifact Signing and checks them
+# with osslsigncode (scripts/code-signing-jsign.js; setup-signing.sh installs
+# the tools). A stable needs its release notes, docs/releases/<X.Y>.md
+# (scripts/release-notes.js), which are also its GitHub release's body. A
+# stable uploaded from another computer (npm run release:ftp -- --channel
+# stable --sign --upload ...) is not built again: `wingman-release stable`
+# finds stable already serves master, deploys the website and records it.
 #
 # Settings: /etc/wingman-release/config (shell variables, below). Secrets in
 # /etc/wingman-release/, readable only by the service account:
@@ -32,6 +35,10 @@
 #   ftp-password      the edith-release upload password
 #   github-token      fine-grained token: this repository, Contents read/write
 #   site-key          SSH key whose only use on the web host is edith-site-update
+#   azure-signing.json, azure-signing-cert.pem
+#                     the service principal that signs (AZURE_ variables; see
+#                     Code signing in docs/maintaining.md) and its certificate
+#   signing/metadata.json   the Artifact Signing account and certificate profile
 set -euo pipefail
 
 CONFIG_DIR=${WINGMAN_RELEASE_CONFIG:-/etc/wingman-release}
@@ -40,6 +47,8 @@ REPO=cobysmckinney/EDITH
 CONTENT_URL=https://agent.ascii.computer/content/
 UPLOAD_URL=ftp://agent.ascii.computer:2121/content/
 SITE_URL=https://agent.ascii.computer/
+SIGNING_DIR=$CONFIG_DIR/signing
+SIGNING_IDENTITY=$CONFIG_DIR/azure-signing.json
 FTP_USER=edith-release
 SITE_HOST=
 PLATFORMS=win32-x64
@@ -147,11 +156,47 @@ serving() {
   done
 }
 
-# Before the tests, so a stable this computer cannot sign stops at once.
+# Before the tests, so a release this computer cannot sign stops at once.
+# A commit from before the release server could sign knows only SignTool.
 require_signing() {
   local missing
-  missing=$(cd "$CHECKOUT" && node --input-type=module -e 'import { signingSetup } from "./scripts/code-signing.js"; console.log(signingSetup().missing ?? "");')
-  [ -z "$missing" ] || fail "stable ships signed PowerShell scripts, and this computer cannot sign them ($missing). Publish it where the signing tools are (npm run release:ftp -- --channel stable --sign --upload $UPLOAD_URL), then run wingman-release stable again: it deploys the website and records the release."
+  missing=$(cd "$CHECKOUT" && node --input-type=module -e 'import * as signing from "./scripts/code-signing.js"; console.log(((signing.scriptSigningSetup ?? signing.signingSetup)()).missing ?? "");')
+  [ -z "$missing" ] || fail "releases ship signed PowerShell scripts, and this computer cannot sign them for $(short HEAD) ($missing). See Signing on the release server in docs/maintaining.md."
+}
+
+# Before the tests: a stable is published with its release notes.
+require_release_notes() {
+  local path
+  path=$(cd "$CHECKOUT" && node scripts/release-notes.js path) || fail "$(short HEAD) has no scripts/release-notes.js to find its release notes with."
+  [ -s "$CHECKOUT/$path" ] || fail "stable $(version_at HEAD) needs its release notes in $path. Run node scripts/release-notes.js assemble on next, edit the file, and merge it with the release."
+}
+
+# The stable's release notes file, for its GitHub release (fails without one).
+stable_notes_file() {
+  local path
+  path=$(cd "$CHECKOUT" && node scripts/release-notes.js path 2>/dev/null) && [ -s "$CHECKOUT/$path" ] && printf '%s' "$CHECKOUT/$path"
+}
+
+# The signing tools and identity, with next's code: sign a throwaway script
+# (one signature) and check it as a release would.
+check_signing() {
+  step "Code signing"
+  checkout origin/next
+  (cd "$CHECKOUT" && node --input-type=module -e '
+    import { mkdtempSync, rmSync } from "node:fs";
+    import { tmpdir } from "node:os";
+    import { join } from "node:path";
+    import { scriptSigningEnvironment, scriptSigningSetup, signingIdentity, signingIdentityWarning, signScripts } from "./scripts/code-signing.js";
+    const setup = scriptSigningSetup();
+    if (setup.missing) { console.error("  cannot sign: " + setup.missing); process.exit(1); }
+    const cache = mkdtempSync(join(tmpdir(), "wingman-sign-check-"));
+    try {
+      const probe = [{ path: "check.ps1", content: Buffer.from("Write-Output \"wingman-release check\"\r\n") }];
+      signScripts(probe, setup, { cacheDirectory: cache, env: await scriptSigningEnvironment(setup) });
+      console.log("  signed and verified a test script with " + setup.jsign.join(" "));
+    } finally { rmSync(cache, { recursive: true, force: true }); }
+    const warning = signingIdentityWarning(signingIdentity());
+    if (warning) console.log("  " + warning);')
 }
 
 # upload <channel> [--sign]
@@ -191,13 +236,15 @@ deploy_site() {
 }
 
 record() {
-  local tag=$1 channel=$2 sha version
+  local tag=$1 channel=$2 sha version notes=(--generate-notes) file
   sha=$(git -C "$CHECKOUT" rev-parse HEAD)
   version=$(version_at HEAD)
   step "Record $tag on GitHub"
   if github release view "$tag" -R "$REPO" >/dev/null 2>&1; then say "Release $tag already exists."; return; fi
   if [ "$channel" = stable ]; then
-    github release create "$tag" -R "$REPO" --target "$sha" --title "Wingman $version" --generate-notes --latest
+    # Its body is the stable's release notes file, when the commit has one.
+    if file=$(stable_notes_file); then notes=(--notes-file "$file"); fi
+    github release create "$tag" -R "$REPO" --target "$sha" --title "Wingman $version" "${notes[@]}" --latest
   else
     github release create "$tag" -R "$REPO" --target "$sha" --prerelease --generate-notes \
       --title "Wingman $version nightly $(git -C "$CHECKOUT" log -1 --format=%cs HEAD) ($(git -C "$CHECKOUT" rev-parse --short HEAD))"
@@ -234,6 +281,7 @@ publish_stable() {
   else
     say "Publishing $tag ($(short HEAD)) to stable"
     require_signing
+    require_release_notes
     run_tests
     upload stable --sign
   fi
@@ -265,8 +313,9 @@ publish_beta() {
   tag=$(nightly_tag "$sha")
   checkout "$sha"
   say "Publishing $tag ($(short HEAD)) to beta"
+  require_signing
   run_tests
-  upload beta
+  upload beta --sign
   # The website follows master: deploy it only for master's own commit.
   if [ "$sha" = "$(git -C "$CHECKOUT" rev-parse origin/master)" ]; then deploy_site "$sha"; verify_install beta site
   else verify_install beta; fi
@@ -291,6 +340,7 @@ check() {
   github api "repos/$REPO" --jq '"  " + .full_name + ": push " + (.permissions.push|tostring)'
   step "Web host"
   ssh -i "$(secret site-key)" -o IdentitiesOnly=yes -o BatchMode=yes "$SITE_HOST" check
+  check_signing
   say ""
   say "Ready."
 }
@@ -331,6 +381,8 @@ main() {
   as_service_user "$@"
   cd "$STATE_DIR"
   export HOME=$STATE_DIR npm_config_update_notifier=false
+  # Where scripts/code-signing.js finds the signing tools and identity.
+  export EDITH_SIGNING_DIR=$SIGNING_DIR WINGMAN_SIGNING_IDENTITY=$SIGNING_IDENTITY
   local command=$1; shift
   case $command in
     stable) [ $# -eq 0 ] || usage; logged stable publish_stable ;;

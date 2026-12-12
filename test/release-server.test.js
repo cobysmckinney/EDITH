@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,17 +29,26 @@ test("a release is tested, uploaded and checked live before the site and GitHub 
 });
 
 // docs/maintaining.md, "Branches": the nightly is cut from next and stable
-// comes from master with its PowerShell scripts signed.
-test("beta is cut from next, and stable is never rebuilt unsigned", () => {
+// comes from master; both ship their PowerShell scripts signed (#734).
+test("beta is cut from next, and neither channel is built unsigned", () => {
   const script = read("wingman-release");
   assert.match(script, /nightly\) [^\n]*publish_beta origin\/next nightly/);
   assert.match(script, /beta\) [^\n]*publish_beta "\$\{1:-origin\/next\}"/);
   assert.match(body(script, "fetch"), /refs\/heads\/master:[^\n]*refs\/heads\/next:/);
   assert.match(body(script, "publish_beta"), /on_branch "\$sha" next \|\| on_branch "\$sha" master \|\| fail/);
+  const beta = body(script, "publish_beta");
+  assert.match(beta, /upload beta --sign/);
+  assert.ok(beta.indexOf("require_signing") > 0 && beta.indexOf("require_signing") < beta.indexOf("run_tests"), "a beta this computer cannot sign stops before the tests");
   const stable = body(script, "publish_stable");
   assert.match(stable, /rev-parse origin\/master/);
   assert.match(stable, /upload stable --sign/);
   assert.ok(stable.indexOf("require_signing") > 0 && stable.indexOf("require_signing") < stable.indexOf("run_tests"), "a stable this computer cannot sign stops before the tests");
+  assert.ok(stable.indexOf("require_release_notes") > 0 && stable.indexOf("require_release_notes") < stable.indexOf("run_tests"), "a stable without its release notes stops before the tests");
+  // The commit's own signing code decides, and one from before jsign still answers.
+  assert.match(body(script, "require_signing"), /signing\.scriptSigningSetup \?\? signing\.signingSetup/);
+  assert.match(body(script, "main"), /export EDITH_SIGNING_DIR=\$SIGNING_DIR WINGMAN_SIGNING_IDENTITY=\$SIGNING_IDENTITY/);
+  assert.match(script, /\nSIGNING_DIR=\$CONFIG_DIR\/signing\nSIGNING_IDENTITY=\$CONFIG_DIR\/azure-signing\.json\n/);
+  assert.match(body(script, "check"), /check_signing/);
   // Published with --sign from another computer: nothing is built again.
   const served = stable.indexOf('if [ "$(live_field stable commit)" = "$(short HEAD)" ]; then');
   const otherwise = stable.indexOf("\n  else\n", served);
@@ -112,7 +121,7 @@ test("a commit the live stable release is not older than is not published to bet
     `node() { '${process.execPath}' "$@"; }`,
     "require_secrets() { :; }; fetch() { :; }; checkout() { :; }; serving() { :; }",
     "live_field() { case \"$1.$2\" in stable.commit) say \"$STABLE_COMMIT\";; stable.releasedAt) say \"$STABLE_DATE\";; esac; }",
-    "run_tests() { say tests; }; upload() { say \"upload $*\"; }; deploy_site() { say site; }; verify_install() { say \"verify $*\"; }; record() { say \"record $2\"; }",
+    "require_signing() { :; }; run_tests() { say tests; }; upload() { say \"upload $*\"; }; deploy_site() { say site; }; verify_install() { say \"verify $*\"; }; record() { say \"record $2\"; }",
     ...["short", "remote_tag", "released_tags", "on_branch"].map((name) => oneLine(script, name)),
     ...["resolve_ref", "stable_overtakes", "nightly_tag", "publish_beta"].map((name) => `${body(script, name)}\n}`),
     'publish_beta "$@"',
@@ -136,7 +145,7 @@ test("a commit the live stable release is not older than is not published to bet
     const published = beta(stable, "next");
     assert.equal(published.status, 0, `${why}: ${published.stderr}`);
     // master is this commit here, so the website is deployed too.
-    assert.match(published.stdout, /tests\nupload beta\nsite\nverify beta site\nrecord beta\n$/, why);
+    assert.match(published.stdout, /tests\nupload beta --sign\nsite\nverify beta site\nrecord beta\n$/, why);
   }
 });
 
@@ -169,6 +178,40 @@ test("wingman-release without a command lists its commands", { skip: process.pla
     assert.equal(lines.at(-1), "");
     assert.doesNotMatch(result.stdout, /README|signing key/);
   } finally { rmSync(none, { recursive: true, force: true }); }
+});
+
+// #730: a stable's GitHub release body is its release notes file, and a
+// stable whose commit has none stops before the tests.
+test("a stable's GitHub release is its release notes file", { skip: process.platform === "win32" }, (t) => {
+  const script = read("wingman-release");
+  const checkout = mkdtempSync(join(tmpdir(), "wingman-release-test-"));
+  t.after(() => rmSync(checkout, { recursive: true, force: true }));
+  const harness = (steps) => [
+    "set -euo pipefail",
+    `CHECKOUT='${checkout}'; REPO=owner/repo`,
+    "say() { printf '%s\\n' \"$*\"; }; step() { :; }; fail() { say \"$*\" >&2; exit 1; }",
+    "git() { echo 0123456789abcdef; }; version_at() { echo 27.1.0; }; short() { echo 0123456789ab; }",
+    "node() { [ \"$1 $2\" = 'scripts/release-notes.js path' ] && echo docs/releases/27.1.md; }",
+    "github() { if [ \"$1 $2\" = 'release view' ]; then return 1; fi; printf '%s\\n' \"$@\"; }",
+    ...["stable_notes_file", "require_release_notes", "record"].map((name) => `${body(script, name)}\n}`),
+    steps,
+  ].join("\n");
+  const run = (steps) => spawnSync("bash", ["-c", harness(steps)], { encoding: "utf8" });
+
+  const missing = run("require_release_notes; say tested");
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /stable 27\.1\.0 needs its release notes in docs\/releases\/27\.1\.md/);
+  const without = run("record v27.1.0 stable");
+  assert.match(without.stdout, /--generate-notes\n--latest/, "a stable recorded from a commit without the file");
+
+  mkdirSync(join(checkout, "docs", "releases"), { recursive: true });
+  writeFileSync(join(checkout, "docs", "releases", "27.1.md"), "# Wingman 27.1\n\n- A change.\n");
+  assert.equal(run("require_release_notes; say tested").stdout, "tested\n");
+  const recorded = run("record v27.1.0 stable");
+  assert.equal(recorded.status, 0, recorded.stderr);
+  assert.ok(recorded.stdout.includes(`--notes-file\n${checkout}/docs/releases/27.1.md\n--latest`), recorded.stdout);
+  assert.doesNotMatch(recorded.stdout, /--generate-notes/);
+  assert.match(run("record nightly-20270101 beta").stdout, /--generate-notes/, "a beta's release keeps GitHub's generated notes");
 });
 
 // Runs the command's own `logged` and `verify_install` around stand-in steps.

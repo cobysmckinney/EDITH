@@ -2,7 +2,7 @@
 # Sets up (or updates) a Debian 13 release server for wingman-release. Run as
 # root from a checkout: sudo scripts/release-server/setup.sh
 # Re-running it updates the command and the timer; it never touches secrets.
-# Afterwards put the four secrets in /etc/wingman-release/ (see the header of
+# Afterwards put the secrets in /etc/wingman-release/ (see the header of
 # wingman-release), set SITE_HOST in /etc/wingman-release/config, and run
 # `sudo wingman-release check`.
 set -euo pipefail
@@ -45,6 +45,10 @@ SITE_HOST=
 PLATFORMS=win32-x64
 EOF
 chmod 640 /etc/wingman-release/config; chown root:wingman /etc/wingman-release/config
+
+# What the PowerShell scripts are signed with: Java and jsign, osslsigncode,
+# Microsoft's root certificate (/etc/wingman-release/signing).
+bash "$here/setup-signing.sh" /etc/wingman-release/signing
 
 install -m 755 "$here/wingman-release" /usr/local/bin/wingman-release
 install -m 644 "$here/wingman-release-nightly.service" "$here/wingman-release-nightly.timer" /etc/systemd/system/
