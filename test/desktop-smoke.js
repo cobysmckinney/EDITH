@@ -1469,17 +1469,6 @@ try {
   }
   assert.equal(await js("!!document.querySelector('.tour-layer')"), false, 'Done closes the tour');
   assert.equal(await js("!!document.querySelector('#sidebar [role=menu]')"), false, 'the sidebar has no menu');
-  // The fixture provider's model list was never listed, so the model picker
-  // stays and can list it (#749). It lists one model: once the providers are
-  // read again (after the next run) the picker goes, checked further down.
-  await until("!!document.querySelector('#composer .model-picker .model-trigger')");
-  await js("document.querySelector('#composer .model-picker .model-trigger').click()");
-  await until("[...document.querySelectorAll('.model-menu button')].some(button => button.textContent === 'Show all models')");
-  await js("[...document.querySelectorAll('.model-menu button')].find(button => button.textContent === 'Show all models').click()");
-  await until("!!document.querySelector('.model-menu') && ![...document.querySelectorAll('.model-menu button')].some(button => button.textContent === 'Show all models') && !document.querySelector('.model-menu .spinner')");
-  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
-  await until("!document.querySelector('.model-menu')");
-  assert.equal(await js(`window.edith.providers().then(view => view.providers.find(provider => provider.id === ${JSON.stringify(fixtureProvider)})?.modelCount)`), 1, 'the listed catalog is counted');
   // Artifacts: documents Wingman creates as files, their cards in the reply
   // and the panel that shows them in a page with no network and no bridge.
   async function checkArtifacts() {
@@ -1653,6 +1642,17 @@ try {
   assert.ok(sawBots, 'the tour points at Bots');
   await until("window.edith.tour.status().then(view => view.seenVersion === view.version)");
   await until("document.activeElement?.id === 'input'");
+  // The fixture provider's model list was never listed, so the model picker
+  // stays and can list it (#749). It lists one model: once the providers are
+  // read again (after the next run) the picker goes, checked further down.
+  await until("!!document.querySelector('#composer .model-picker .model-trigger')");
+  await js("document.querySelector('#composer .model-picker .model-trigger').click()");
+  await until("[...document.querySelectorAll('.model-menu button')].some(button => button.textContent === 'Show all models')");
+  await js("[...document.querySelectorAll('.model-menu button')].find(button => button.textContent === 'Show all models').click()");
+  await until("!!document.querySelector('.model-menu') && ![...document.querySelectorAll('.model-menu button')].some(button => button.textContent === 'Show all models') && !document.querySelector('.model-menu .spinner')");
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await until("!document.querySelector('.model-menu')");
+  assert.equal(await js(`window.edith.providers().then(view => view.providers.find(provider => provider.id === ${JSON.stringify(fixtureProvider)})?.modelCount)`), 1, 'the listed catalog is counted');
   await js("document.getElementById('new-chat').click()");
   assert.equal(await js('typeof window.require'), 'undefined');
   assert.equal(await js('typeof window.process'), 'undefined');
@@ -2102,6 +2102,8 @@ try {
   await js("document.getElementById('nav-bots').click()");
   await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-sub')?.textContent.startsWith('Bot · learns from each run · Weekdays at')`);
   assert.equal(await js(`document.querySelectorAll('${botsPage} .rows > .row').length`), 3, 'still listed once');
+  await js(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-head').click()`);
+  await until(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
   await until("!!document.querySelector('#bots-list .bot-item[data-bot-id=f1f1f1f1]') && !document.querySelector('#bots-list [data-task-id]')");
   assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.id === 'f1f1f1f1').kind, 'bot');
   // A bot's row opens the chat with that bot: its bar and intro, and no row
