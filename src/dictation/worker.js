@@ -18,9 +18,9 @@ const onMessage = handler => (port ? port.on("message", event => handler(event.d
 
 let recognizer = null;
 let loaded = null;
-// EDITH_DICTATION_ENGINE: a module with the same OfflineRecognizer API, so
+// WINGMAN_TEST_DICTATION_ENGINE: a module with the same OfflineRecognizer API, so
 // tests can run this process without the native addon or a model.
-const engine = () => require(process.env.EDITH_DICTATION_ENGINE || "sherpa-onnx-node");
+const engine = () => require(process.env.WINGMAN_TEST_DICTATION_ENGINE || "sherpa-onnx-node");
 
 async function recognizerFor({ paths, sampleRate, threads }) {
   const key = JSON.stringify({ paths, sampleRate, threads });

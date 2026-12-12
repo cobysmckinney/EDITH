@@ -280,7 +280,7 @@ test("screenshots go to a folder of this process's own and leave with it", () =>
   const first = store.save(Buffer.from("one"), "png");
   const folder = dirname(first);
   assert.equal(dirname(folder), directory);
-  assert.match(basename(folder), new RegExp(`^edith-browser-pages-${process.pid}-[A-Za-z0-9]{6}$`), "a new folder under a name nobody could prepare");
+  assert.match(basename(folder), new RegExp(`^wingman-browser-pages-${process.pid}-[A-Za-z0-9]{6}$`), "a new folder under a name nobody could prepare");
   assert.equal(readFileSync(first, "utf8"), "one");
   if (process.platform !== "win32") {
     assert.equal(statSync(folder).mode & 0o777, 0o700);
@@ -292,8 +292,8 @@ test("screenshots go to a folder of this process's own and leave with it", () =>
   assert.deepEqual(paths.map((path) => existsSync(path)), [false, false, true, true, true]);
   assert.ok(paths.every((path) => dirname(path) === folder));
   // What a process that is gone left there is removed on request; this process's own stays.
-  const left = join(directory, "edith-browser-pages-999999999-AbC123");
-  mkdirSync(left);
+  // Under either name: releases before 27.1 wrote edith-browser-pages-.
+  for (const name of ["edith-browser-pages-999999999-AbC123", "wingman-browser-pages-999999998-AbC123"]) mkdirSync(join(directory, name));
   store.prune();
   assert.deepEqual(readdirSync(directory), [basename(folder)]);
   // Closing the browser removes them all; a later screenshot starts a new folder.
@@ -314,8 +314,10 @@ test("screenshots a process left behind are removed by the next one", () => {
   const directory = emptyFolder("stale");
   const LIVE = 4242, GONE = 4343, SELF = 4444;
   const alive = (pid) => pid === LIVE;
-  const folderOf = (pid, suffix = "AbC123") => { const path = join(directory, `edith-browser-pages-${pid}-${suffix}`); mkdirSync(path); writeFileSync(join(path, "page-1.png"), "x"); return path; };
+  const folderOf = (pid, suffix = "AbC123", prefix = "wingman") => { const path = join(directory, `${prefix}-browser-pages-${pid}-${suffix}`); mkdirSync(path); writeFileSync(join(path, "page-1.png"), "x"); return path; };
   const live = folderOf(LIVE), gone = folderOf(GONE), earlierSelf = folderOf(SELF);
+  // What a release before 27.1 left, under its name: removed alike, unless its process runs.
+  const goneEarlier = folderOf(GONE, "XyZ789", "edith"), liveEarlier = folderOf(LIVE, "XyZ789", "edith");
   // Not ours to remove: other names, and a file that only looks like one of the folders.
   const others = ["edith-browser-tool-AbC123", "edith-browser-pages-4343-toolong1", "edith-browser-pages-x-AbC123"].map((name) => { mkdirSync(join(directory, name)); return join(directory, name); });
   const lookalike = join(directory, "edith-browser-pages-4343-File12");
@@ -329,6 +331,7 @@ test("screenshots a process left behind are removed by the next one", () => {
   const own = dirname(store.save(Buffer.from("own"), "png"));
   store.prune({ pid: SELF, alive });
   assert.deepEqual([live, gone, earlierSelf, own].map((path) => existsSync(path)), [true, false, false, true], "this store's own folder stays");
+  assert.deepEqual([goneEarlier, liveEarlier].map((path) => existsSync(path)), [false, true]);
   store.dispose();
   assert.ok([...others, lookalike].every((path) => existsSync(path)));
   assert.deepEqual(readdirSync(legacy).sort(), ["notes.txt", `page-${LIVE}-1.png`], "pictures of processes that are gone are removed; the rest stays");

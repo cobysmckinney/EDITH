@@ -759,7 +759,7 @@ export function buildRunCommand(scriptPath, paramsPath) {
 export function writeParamsFile(values) {
   const body = JSON.stringify(values);
   if (Buffer.byteLength(body) > MAX_PARAMS_JSON_BYTES) throw new Error("Parameter values are larger than 1 MB.");
-  const path = join(tmpdir(), `edith-script-params-${randomBytes(8).toString("hex")}.json`);
+  const path = join(tmpdir(), `wingman-script-params-${randomBytes(8).toString("hex")}.json`);
   writeFileSync(path, body, { mode: 0o600, flag: "wx" });
   return { path, cleanup: () => { try { unlinkSync(path); } catch { /* already gone */ } } };
 }

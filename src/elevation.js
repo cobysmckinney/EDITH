@@ -148,7 +148,7 @@ function buildHelperLoader({ pipeName, token, serverPid }) {
     "$edithPipe.Flush()",
     "$edithReader = New-Object System.IO.StreamReader($edithPipe, $edithUtf8)",
     "$edithBoot = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($edithReader.ReadLine())) | ConvertFrom-Json",
-    "$env:EDITH_PS_CONFIG = [string]$edithBoot.config",
+    "$env:WINGMAN_PS_CONFIG = [string]$edithBoot.config",
     "Invoke-Expression ([string]$edithBoot.script)",
   ].join("\n");
 }
@@ -321,8 +321,8 @@ async function launchElevatedHost({ config, token, pipeName, signal }) {
   // Resolved once: the program launched is the program verified.
   const host = powerShellHost();
   if (!host.installed) throw new ElevationError("failed", `Windows could not start the elevated session: PowerShell was not found at ${host.path}.`);
-  const outName = `edith-out-${process.pid}-${randomBytes(16).toString("hex")}`;
-  const errName = `edith-err-${process.pid}-${randomBytes(16).toString("hex")}`;
+  const outName = `wingman-out-${process.pid}-${randomBytes(16).toString("hex")}`;
+  const errName = `wingman-err-${process.pid}-${randomBytes(16).toString("hex")}`;
   const out = await listenForOutput(outName);
   const err = await listenForOutput(errName).catch((error) => { out.close(); throw error; });
   const closePipes = () => { out.close(); err.close(); };

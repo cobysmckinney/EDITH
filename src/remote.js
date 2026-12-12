@@ -402,7 +402,7 @@ export function createWinRmTransport({ sessionFor, credentialDir } = {}) {
   return async function runWinRm({ hosts, command, data, timeoutMs, parallel, signal, state }) {
     const session = sessionFor?.(state);
     if (!session) return hosts.map((host) => ({ host: host.name, error: "WinRM needs Wingman running on Windows." }));
-    const directory = mkdtempSync(join(tmpdir(), "edith-remote-"));
+    const directory = mkdtempSync(join(tmpdir(), "wingman-remote-"));
     try {
       const spec = { hosts: hosts.map((host) => winRmHostSpec(host, { credentialDir })), command, ...(data ? { data } : {}), timeout_ms: timeoutMs, parallel, open_timeout_ms: OPEN_TIMEOUT_MS, result_dir: directory };
       const budget = winRmRunBudget(hosts.length, parallel, timeoutMs);
@@ -691,7 +691,7 @@ param($__edithData)
 $ErrorActionPreference = 'Stop'
 ${PS_JSON_READER}
 $__d = ConvertFrom-EdithJson $__edithData
-$__dir = Join-Path ([System.IO.Path]::GetTempPath()) ('edith-' + [guid]::NewGuid().ToString('N'))
+$__dir = Join-Path ([System.IO.Path]::GetTempPath()) ('wingman-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $__dir -Force | Out-Null
 try {
   foreach ($__f in @($__d.files.PSObject.Properties)) {

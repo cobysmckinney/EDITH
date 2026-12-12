@@ -108,22 +108,22 @@ jobs:
       - name: Prepare the desktop runtime
         run: node src/desktop/launch.js --check --every-percent
       # The smoke test saves a picture of the window at each stage in
-      # EDITH_DESKTOP_SCREENSHOT_DIR; they are uploaded when it fails.
+      # WINGMAN_TEST_SCREENSHOT_DIR; they are uploaded when it fails.
       - name: Desktop smoke test
         env:
-          EDITH_DESKTOP_SCREENSHOT_DIR: ${{ runner.temp }}\edith-desktop-screenshots
+          WINGMAN_TEST_SCREENSHOT_DIR: ${{ runner.temp }}\wingman-desktop-screenshots
         run: npm run test:desktop
       # The same app from a home with no configuration: first-run setup.
       - name: Desktop smoke test (first-run setup)
         env:
-          EDITH_DESKTOP_SCREENSHOT_DIR: ${{ runner.temp }}\edith-desktop-screenshots
+          WINGMAN_TEST_SCREENSHOT_DIR: ${{ runner.temp }}\wingman-desktop-screenshots
         run: npm run test:desktop -- --setup
       - name: Upload the screenshots
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: desktop-smoke-screenshots
-          path: ${{ runner.temp }}\edith-desktop-screenshots
+          path: ${{ runner.temp }}\wingman-desktop-screenshots
           if-no-files-found: ignore
           retention-days: 7
 

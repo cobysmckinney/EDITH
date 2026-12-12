@@ -241,7 +241,7 @@ export function zipDirectory(parent, name, archive, exclude = []) {
 // The fingerprint of HEAD's lockfile (lockFingerprint: its version left out).
 function modulesFingerprint(files) {
   const lock = files.find((file) => file.path === "package-lock.json");
-  const work = mkdtempSync(join(tmpdir(), "edith-lock-"));
+  const work = mkdtempSync(join(tmpdir(), "wingman-lock-"));
   try {
     writeFileSync(join(work, "package-lock.json"), lock.content);
     return lockFingerprint(join(work, "package-lock.json"));
@@ -252,7 +252,7 @@ function modulesFingerprint(files) {
 function buildModules(files, fingerprint, platform) {
   const lock = files.find((file) => file.path === "package-lock.json");
   const manifest = files.find((file) => file.path === "package.json");
-  const work = mkdtempSync(join(tmpdir(), "edith-modules-"));
+  const work = mkdtempSync(join(tmpdir(), "wingman-modules-"));
   try {
     writeFileSync(join(work, "package-lock.json"), lock.content);
     writeFileSync(join(work, "package.json"), manifest.content);

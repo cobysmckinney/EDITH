@@ -52,7 +52,7 @@ export function checkInstalledCommit(release, expected) {
 // Imports the installed copy's main modules in a separate Node.js process
 // with an empty home folder, so nothing of this machine's Wingman is read.
 export function loadInstalledCopy(directory, { run = spawnSync, node = process.execPath } = {}) {
-  const home = mkdtempSync(join(tmpdir(), "edith-verify-home-"));
+  const home = mkdtempSync(join(tmpdir(), "wingman-verify-home-"));
   const urls = LOAD_CHECK_MODULES.map((file) => pathToFileURL(join(directory, file)).href);
   const script = `for (const url of ${JSON.stringify(urls)}) await import(url); console.log("loaded");`;
   try {
