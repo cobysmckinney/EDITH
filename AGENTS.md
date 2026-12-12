@@ -19,7 +19,7 @@ the release file names. Everything people read says Wingman.
 - Do not claim something was tested unless it was actually tested.
 
 ## Project
-- Node.js 22+
+- Node.js 24+ (on Windows, the Node inside the pinned desktop runtime)
 - ES modules
 - Use the official `openai` SDK for model requests and discovery. Keep credentials
   in the Node/Electron main process. Preserve cancellation and validation of

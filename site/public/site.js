@@ -5,9 +5,9 @@ const COMMANDS = {
   windows: { prompt: 'PS>', command: 'irm https://agent.ascii.computer/install.ps1 | iex',
     note: 'Run in PowerShell. Needs nothing else installed. Wingman goes in Program Files, so Windows asks for an administrator once.' },
   macos: { prompt: '$', command: 'curl -fsSL https://agent.ascii.computer/install.sh | bash',
-    note: 'Run in Terminal. Needs Node.js 22.13 or newer. Adds the edith command for the terminal interface.' },
+    note: 'Run in Terminal. Needs Node.js 24 or newer. Adds the edith command for the terminal interface.' },
   linux: { prompt: '$', command: 'curl -fsSL https://agent.ascii.computer/install.sh | bash',
-    note: 'Run in a terminal. Needs Node.js 22.13 or newer. Adds the edith command for the terminal interface.' },
+    note: 'Run in a terminal. Needs Node.js 24 or newer. Adds the edith command for the terminal interface.' },
 };
 
 function detectOs() {

@@ -304,7 +304,7 @@ A stable release is uploaded this way, from the Windows computer that has
 the signing tools; publish a beta from your own computer only when neither
 of the others can. You need:
 
-- Node.js 22.13+, git and curl. On Windows the dependencies are built for
+- Node.js 24+, git and curl. On Windows the dependencies are built for
   Windows by default. Elsewhere, pass `--platform win32-x64` so Windows
   installs get prebuilt dependencies;
 - for stable, the signing tools (see
@@ -345,7 +345,7 @@ installers changed.
 
 ## The installers
 
-`install.sh` (macOS, Linux) finds Node.js 22.13 or newer and stops with
+`install.sh` (macOS, Linux) finds Node.js 24 or newer and stops with
 instructions if it is missing. `install.ps1` (Windows) needs no Node.js: it
 first gets Wingman's desktop runtime in PowerShell (an unpacked copy whose
 electron.exe still has its recorded SHA-256, or the archive downloaded to the

@@ -69,6 +69,21 @@ test('installer creates a Node.js shortcut for the desktop app and removes it ag
   for (const dir of dirs) assert.ok(!existsSync(join(dir, name)));
 });
 
+// #816: Node.js 24 is the minimum. It is never installed for you: the
+// installer names the version needed and where to get it, and stops.
+test('install-edith.sh stops on Node.js 22 and says which version is needed', { skip: !supported }, (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'edith shortcut '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const old = join(root, 'node');
+  writeFileSync(old, '#!/usr/bin/env bash\nif [[ ${1:-} == -p ]]; then echo 22.13.0; fi\nexit 0\n', { mode: 0o755 });
+  const dirs = [join(root, 'menu')];
+  const result = run(['--no-deps'], dirs, { EDITH_NODE: old.replaceAll('\\', '/') });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stderr, /Wingman needs Node\.js 24 or newer; found 22\.13\.0\./);
+  assert.match(result.stderr, /https:\/\/nodejs\.org/);
+  assert.equal(existsSync(dirs[0]), false, 'no shortcut is created');
+});
+
 // A menu entry starts without the installing shell's environment.
 test('the Linux menu entry carries the Electron the installer was given', { skip: !(bash && process.platform === 'linux') }, (t) => {
   const root = mkdtempSync(join(tmpdir(), 'edith shortcut '));

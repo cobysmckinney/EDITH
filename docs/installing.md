@@ -1,6 +1,6 @@
 # Installing and updating
 
-Wingman runs from source. There is no packaged installer or .exe: the desktop app is the pinned Electron runtime. On Windows that runtime also contains the Node.js Wingman runs on, so Windows needs no Node.js at all: the shortcuts start the runtime's `electron.exe` with `src\main.js desktop`, and the `edith` command runs `src\main.js` with it as Node. On macOS and Linux Wingman runs on Node.js 22.13 or newer, started by `node src/main.js`. Neither installer nor Wingman ever installs Node.js for you.
+Wingman runs from source. There is no packaged installer or .exe: the desktop app is the pinned Electron runtime. On Windows that runtime also contains the Node.js Wingman runs on, so Windows needs no Node.js at all: the shortcuts start the runtime's `electron.exe` with `src\main.js desktop`, and the `edith` command runs `src\main.js` with it as Node. On macOS and Linux Wingman runs on Node.js 24 or newer, started by `node src/main.js`. Neither installer nor Wingman ever installs Node.js for you.
 
 ## Installing from the website
 

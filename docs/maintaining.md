@@ -4,7 +4,7 @@ For people who change Wingman itself. [AGENTS.md](../AGENTS.md) is the rulebook:
 
 ## Working from a checkout
 
-Node.js 22.13 or newer. Run `npm ci` once, then:
+Node.js 24 or newer. Run `npm ci` once, then:
 
 | Command | What it does |
 | --- | --- |
@@ -131,7 +131,7 @@ npm run release:vendored
 
 writes `release/vendored/EDITH-<version>-vendored-<commit>.zip` from the last commit and prints its SHA-256. The zip holds the tracked source and the Electron archive once (as `vendor/electron/<archive>`); it leaves out .git and node_modules. The archive is downloaded into `release/cache/electron` and verified against `src/desktop/electron-runtime.json`; a verified cached copy is reused. Uncommitted changes to tracked files stop the build, so the zip always matches a commit.
 
-On the destination (for example after copying the zip through OneDrive), compare `Get-FileHash` with the printed SHA-256, expand the zip, then run `scripts/install-edith.cmd` from an administrator prompt, with the folder under Program Files (or `scripts/install-edith.cmd -PerUser` anywhere, without an administrator; or `npm ci` and `npm start desktop`). The first desktop launch verifies the bundled Electron archive against `src/desktop/electron-runtime.json`; no Electron download happens. Node.js 22.13+ and npm registry access are still needed there. `npm ci --omit=dev` is enough to run the shipped UI; it skips the renderer build tools.
+On the destination (for example after copying the zip through OneDrive), compare `Get-FileHash` with the printed SHA-256, expand the zip, then run `scripts/install-edith.cmd` from an administrator prompt, with the folder under Program Files (or `scripts/install-edith.cmd -PerUser` anywhere, without an administrator; or `npm ci` and `npm start desktop`). The first desktop launch verifies the bundled Electron archive against `src/desktop/electron-runtime.json`; no Electron download happens. Node.js 24+ and npm registry access are still needed there. `npm ci --omit=dev` is enough to run the shipped UI; it skips the renderer build tools.
 
 The workflow in `.github/workflows/releases.yml` (named "Release"; run it by hand or push a `vendored-v*` tag) builds the same zip as a workflow artifact. It does not publish anything: real releases are the "Publish" workflow.
 
