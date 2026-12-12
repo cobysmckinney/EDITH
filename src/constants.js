@@ -46,6 +46,9 @@ export const DOCS_DIR = join(PACKAGE_ROOT, "docs");
 
 export const MAX_GUIDANCE_CHARS = 64_000;
 export const MAX_SKILLS_CHARS = 40_000;
+// Full workflow text sent in one request's turn context (#785): one workflow
+// at a time, so keyword-selected workflows cannot add 10k+ to every round.
+export const MAX_WORKFLOW_CHARS = 6_000;
 export const CHAT_TIMEOUT_MS = 300_000;
 export const DEFAULT_SHELL_TIMEOUT_MS = 60_000;
 export const MAX_SHELL_TIMEOUT_MS = 300_000;

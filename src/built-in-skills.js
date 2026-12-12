@@ -37,12 +37,16 @@ const triggers = {
   "inbox-triage": /\b(?:inbox|mailbox|e-?mail|unread (?:messages|threads)|draft repl(?:y|ies)|message threads?)\b/i,
   "data-entry": /\b(?:enter|import|transfer|copy|upload|fill)\b[\s\S]{0,100}\b(?:rows?|records?|csv|spreadsheet|forms?|fields?)\b|\bdata entry\b/i,
   "weekly-review": /\bweekly (?:review|reset|planning)\b|\bplan (?:out )?(?:my|next|the) week\b|\breview (?:my|last|this|the past) week\b/i,
-  "troubleshooting": /\b(?:troubleshoot|diagnos\w*|debug|fix|repair)\b|\bnot working\b/i,
+  // A symptom counts, not the word alone: "my laptop is slow", not "a slow-paced trip".
+  "troubleshooting": /\b(?:troubleshoot|diagnos\w*|debug|fix|repair|crash(?:es|ed|ing)?|freez(?:es|ing)|frozen)\b|\bnot working\b|\b(?:is|are|was|runs?|running|gets?|getting|got|seems?|feels?|so|too|very|really)(?: [\w'’]+){0,3} slow(?:er)?\b(?!-)|\bslow(?:s|ed|ing)? (?:down|to (?:start|load|open|boot|respond))\b|\b(?:won['’]?t|will not) (?:start|open|load|boot|connect|work|launch|print|sync|install|turn on|run|respond|update|save|charge)\b/i,
 };
-const GRAPHICAL_TASK = /\b(?:computer|screen|desktop|windows?|browser|web pages?|website|gui|click|app(?:lication)?|outlook|gmail)\b/i;
+// "app" followed by a file extension is a file name (app.js), not an app.
+// "Windows" is the operating system (a Windows update error is a shell task);
+// a Windows app or window is caught by "app" or "window" itself.
+const GRAPHICAL_TASK = /\b(?:computer|screen|desktop|window|browser|web pages?|website|gui|click|app(?:lication)?(?!\.[a-z0-9]{1,8}\b)|outlook|gmail)\b/i;
 // The same cues without the web ones. With Wingman's own browser a website task
 // loads the browser tools (that feature's requiredGroups) instead of this skill.
-const DESKTOP_TASK = /\b(?:computer|screen|desktop|windows?|gui|click|app(?:lication)?|outlook)\b/i;
+const DESKTOP_TASK = /\b(?:computer|screen|desktop|window|gui|click|app(?:lication)?(?!\.[a-z0-9]{1,8}\b)|outlook)\b/i;
 const SOURCE_REQUEST = /\b(?:sources?|citations?|documentation|references?)\b/i;
 const CONTINUATION = /^(?:(?:please|now)\s+)*(?:continue\b|keep going\b|next\s+(?:batch|ticket|thread|message|row|record|item)s?\b|do the next\b|same (?:workflow|task|process)\b|proceed with (?:those|the next)\b)/i;
 
