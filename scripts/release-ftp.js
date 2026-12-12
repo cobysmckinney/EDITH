@@ -15,9 +15,14 @@
 //               every native dependency is a prebuilt optional package, so a Linux
 //               computer builds the same win32-x64 set Windows does.
 //   --sign / --no-sign    require / skip Authenticode signatures on the shipped
-//                         PowerShell scripts (scripts/code-signing.js). Without
-//                         either, they are signed when this computer has the
-//                         signing tools, and the run says so when it has not.
+//                         PowerShell scripts (scripts/code-signing.js: SignTool
+//                         on Windows, jsign elsewhere). Without either, they are
+//                         signed when this computer has the signing tools, and
+//                         the run says so when it has not.
+//   Release notes (scripts/release-notes.js): a stable's are its
+//   docs/releases/<X.Y>.md, and a stable without one is refused; a beta's
+//   are the release-note fragments added since the channel's last release,
+//   then the commit subjects people would read.
 //   EDITH_RELEASE_KEY     private key file (default ~/.edith-release/edith-release-key.pem)
 //   EDITH_FTP_USER / EDITH_FTP_PASSWORD   the upload account (sent to curl on stdin;
 //                         uploads require TLS, explicit FTPS)
@@ -39,7 +44,8 @@ import { CHANNEL_FORMAT, MAX_NOTES_CHARS, parseChannelManifest } from "../src/up
 import { lockFingerprint, updateBaseUrl } from "../src/update/updater.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
-import { needsSignature, signingIdentity, signingIdentityWarning, signingSetup, signScripts } from "./code-signing.js";
+import { needsSignature, scriptSigningEnvironment, scriptSigningSetup, signingIdentity, signingIdentityWarning, signScripts } from "./code-signing.js";
+import { channelNotes, stableNotes } from "./release-notes.js";
 import { zipFiles } from "./zip.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -103,7 +109,7 @@ export function signingMode(argv = process.argv) {
 }
 
 // The release's files with its PowerShell scripts signed, as the mode asks.
-export function signReleaseScripts(files, mode, { setup = signingSetup, sign = signScripts, identity = signingIdentity, log = console.log } = {}) {
+export async function signReleaseScripts(files, mode, { setup = scriptSigningSetup, environment = scriptSigningEnvironment, sign = signScripts, identity = signingIdentity, log = console.log } = {}) {
   const count = files.filter((file) => needsSignature(file.path)).length;
   if (mode === "off" || !count) {
     if (count) log(`Not signing ${count} PowerShell scripts (--no-sign).`);
@@ -117,27 +123,15 @@ export function signReleaseScripts(files, mode, { setup = signingSetup, sign = s
   }
   const warning = signingIdentityWarning(identity());
   if (warning) log(warning);
-  const result = sign(files, tools, { cacheDirectory: signedScriptsCache });
-  log(`Signed ${result.signed} PowerShell scripts with Artifact Signing (${result.reused} signature${result.reused === 1 ? "" : "s"} reused from release/cache/signed).`);
+  const env = await environment(tools);
+  const result = sign(files, tools, { cacheDirectory: signedScriptsCache, env });
+  log(`Signed ${result.signed} PowerShell scripts with Artifact Signing${tools.backend === "jsign" ? " (jsign)" : ""} (${result.reused} signature${result.reused === 1 ? "" : "s"} reused from release/cache/signed).`);
   return result.files;
 }
 
-// Release notes: every commit subject since the channel's previous release,
-// else the last commit's.
-export function releaseNotes(previousCommit, limit = MAX_NOTES_CHARS) {
-  let subjects = [];
-  if (previousCommit && spawnSync("git", ["merge-base", "--is-ancestor", previousCommit, "HEAD"], { cwd: root }).status === 0) {
-    subjects = git("log", "--no-merges", "--format=%s", `${previousCommit}..HEAD`).split("\n").filter(Boolean);
-  }
-  if (!subjects.length) subjects = [git("log", "-1", "--format=%s", "HEAD")];
-  const lines = [];
-  for (const [index, subject] of subjects.entries()) {
-    const line = `- ${subject}`;
-    const rest = subjects.length - index;
-    if ([...lines, line].join("\n").length > limit - 40) { lines.push(`- …and ${rest} more`); break; }
-    lines.push(line);
-  }
-  return subjects.length === 1 ? subjects[0].slice(0, limit) : lines.join("\n");
+// The channel's release notes for HEAD (scripts/release-notes.js).
+export function releaseNotes(channel, version, previousCommit) {
+  return channelNotes({ channel, version, previousCommit, git, limit: MAX_NOTES_CHARS });
 }
 
 // The channel's manifest as currently published: null only when the server
@@ -351,8 +345,10 @@ async function buildRelease(channel, platforms, signing, { head } = {}) {
   await assertRuntimePublished(committedElectronManifest(), { head });
   const privateKey = readPrivateKey();
   const stamp = releaseStamp();
+  // Before anything is built: a stable without its notes file is refused.
+  if (channel === "stable") stableNotes(stamp.version, git, MAX_NOTES_CHARS);
   rmSync(outputDirectory, { recursive: true, force: true });
-  const files = signReleaseScripts(releaseFiles(), signing);
+  const files = await signReleaseScripts(releaseFiles(), signing);
   for (const file of files) {
     const path = join(outputDirectory, "objects", sha256(file.content));
     if (!existsSync(path)) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, file.content); }
@@ -377,7 +373,7 @@ async function buildRelease(channel, platforms, signing, { head } = {}) {
     // name "EDITH": what every installed copy checks for (Wingman was called EDITH before 5.5).
     format: CHANNEL_FORMAT, name: "EDITH", channel, ...stamp,
     expires: new Date(Math.max(Date.now(), Date.parse(releasedAt)) + MANIFEST_LIFETIME_MS).toISOString(),
-    notes: releaseNotes(previous[channel]?.commit),
+    notes: releaseNotes(channel, stamp.version, previous[channel]?.commit),
     files: files.map((file) => [file.path, sha256(file.content), file.content.length]),
     source: { file: source.file, size: source.size, sha256: source.sha256 },
     modules: { fingerprint, builds },

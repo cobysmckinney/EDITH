@@ -157,7 +157,7 @@ test('an identity whose credential ends within 30 days is announced', () => {
   assert.equal(signingIdentityWarning({ ...identity, expires: null }), '');
 });
 
-test('release signing mode: --sign requires, --no-sign skips, otherwise when available', () => {
+test('release signing mode: --sign requires, --no-sign skips, otherwise when available', async () => {
   assert.equal(signingMode(['node', 'x']), 'auto');
   assert.equal(signingMode(['node', 'x', '--sign']), 'required');
   assert.equal(signingMode(['node', 'x', '--no-sign']), 'off');
@@ -165,17 +165,18 @@ test('release signing mode: --sign requires, --no-sign skips, otherwise when ava
   const input = files();
   const missing = () => ({ missing: 'no tools' });
   const logs = [];
-  assert.equal(signReleaseScripts(input, 'auto', { setup: missing, log: (line) => logs.push(line) }), input);
+  assert.equal(await signReleaseScripts(input, 'auto', { setup: missing, log: (line) => logs.push(line) }), input);
   assert.match(logs[0], /2 PowerShell scripts ship unsigned: no tools/);
-  assert.throws(() => signReleaseScripts(input, 'required', { setup: missing, log: () => {} }), /--sign: cannot sign/);
+  await assert.rejects(signReleaseScripts(input, 'required', { setup: missing, log: () => {} }), /--sign: cannot sign/);
   let called = false;
-  assert.equal(signReleaseScripts(input, 'off', { setup: () => { called = true; return SETUP; }, log: () => {} }), input);
+  assert.equal(await signReleaseScripts(input, 'off', { setup: () => { called = true; return SETUP; }, log: () => {} }), input);
   assert.equal(called, false);
   const said = [];
-  const signed = signReleaseScripts(input, 'required', { setup: () => SETUP, log: (line) => said.push(line),
+  const signed = await signReleaseScripts(input, 'required', { setup: () => SETUP, log: (line) => said.push(line),
+    environment: async () => ({ PREPARED: '1' }),
     identity: () => ({ path: 'C:\\k\\azure-signing.json', variables: {}, expires: '2020-01-01T00:00:00Z' }),
-    sign: (list) => ({ files: list.map((file) => ({ ...file, signed: true })), signed: 2, reused: 0 }) });
-  assert.ok(signed.every((file) => file.signed));
+    sign: (list, tools, options) => ({ files: list.map((file) => ({ ...file, signed: options.env.PREPARED })), signed: 2, reused: 0 }) });
+  assert.ok(signed.every((file) => file.signed === '1'), 'signing runs in the environment prepared for the tools');
   assert.match(said[0], /signing identity's credential ended on 2020-01-01/);
   assert.match(said[1], /Signed 2 PowerShell scripts/);
 });
