@@ -148,14 +148,14 @@ Every process start must run the approved electron.exe. This is the checklist th
 | Installers (`scripts/install-edith.ps1`, `site/public/install.ps1`) | Unpack the pinned archive under `Program Files\Wingman\electron\<folder>`; the shortcuts and `edith.cmd` they write run that file. |
 | Desktop launch (`src/desktop/launch.js`, `electron-launcher.js`) | `preparedDesktopRuntime` and `resolveElectronExecutable` look under Program Files before the per-user cache. The launcher runs the desktop in the process it was started in, or starts itself again with `process.execPath`. |
 | Shortcuts, taskbar pin, `.cmd` launchers, `edith` (`src/desktop/app-identity.js`) | Pointed at the runtime the desktop runs on (`process.execPath`). |
-| Sign-in entry (`src/desktop/autostart.js`) | `EDITH_NODE`, the runtime the desktop runs on. |
+| Sign-in entry (`src/desktop/autostart.js`) | `EDITH_NODE`, the runtime the desktop runs on. On Windows the entry runs `desktop --hidden` in that same electron.exe (the tray host, `src/desktop/tray-host.js`); its restart into an update uses the same `relaunchCommand` as Restart to update. |
 | Update path (`src/desktop/updates.js`, `src/update/updater.js`, `src/update/install-release.js`) | The elevated update runs `EDITH_NODE` only from under Program Files. `npm ci` and release installs run `EDITH_NODE` or `process.execPath`. A release's runtime is prepared under Program Files for a machine install. |
 | Scheduler, jobs, model app servers (`src/cli.js`, `src/scheduler.js`, `src/model-runtimes/common.js`) | `process.execPath` with `ELECTRON_RUN_AS_NODE`. |
 | Dictation (`src/desktop/main.js` utility process, `src/dictation/transcriber.js`) | `utilityProcess.fork` and `child_process.fork` run the same executable. |
 | PDF printing (`src/artifacts/pdf-runtime.js`) | `resolveElectronExecutable`. |
 | Data import command (`src/data-transfer.js`) | Shows a command that runs `EDITH_NODE`. |
 
-Planned starts (the SYSTEM update task, #729; autostart and the tray host, #776) must run the same `Program Files\Wingman\electron\<folder>\electron.exe`, never one of their own.
+Planned starts (the SYSTEM update task, #729) must run the same `Program Files\Wingman\electron\<folder>\electron.exe`, never one of their own.
 
 ### Signed desktop runtime
 
