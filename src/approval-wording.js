@@ -10,6 +10,16 @@
 // as Wingman's. A model that wants an approval can write a reassuring
 // sentence, so the reason never becomes the headline or part of the effect.
 
+// The approval modes as people read them (#751), one name everywhere: the
+// composer, Settings, the terminals. Stored values stay ask, auto and plan,
+// and /ask, /auto and /plan keep working.
+export const MODE_NAMES = Object.freeze({
+  ask: Object.freeze({ label: "Asks first", description: "Wingman asks before it changes anything." }),
+  auto: Object.freeze({ label: "Works on its own", description: "Changes run without asking. Risky and Administrator actions still ask." }),
+  plan: Object.freeze({ label: "Plans first", description: "Wingman only reads, then shows a plan for you to approve." }),
+});
+export const modeName = (mode) => MODE_NAMES[mode]?.label ?? "";
+
 // The lines' labels, in the order they are shown.
 export const EFFECT_LABELS = Object.freeze({ what: "What", where: "Where", undo: "Undo", why: "Why" });
 export const REASON_NOTE = "Wingman's own explanation";

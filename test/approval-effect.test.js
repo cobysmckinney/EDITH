@@ -189,6 +189,35 @@ test("a tool without a builder has no effect and keeps today's description", () 
   assert.equal(view.description, "Running some_custom_tool");
 });
 
+// ---- new installs start in Asks first (#751) ----------------------------------
+
+test("a configuration Wingman creates starts new chats in Asks first; an existing one keeps its mode", async () => {
+  const { saveConfig, readTunables } = await import("../src/config.js");
+  const { readFileSync } = await import("node:fs");
+  delete process.env.CONFIRM_TOOLS;
+  const lines = () => readFileSync(CONFIG_PATH, "utf8").split("\n").filter(Boolean);
+
+  // An upgrade: the file was written by an earlier release, without the key.
+  saveConfig({ MODEL: "another" });
+  assert.equal(lines().includes("CONFIRM_TOOLS=1"), false, "nothing is added to an existing configuration");
+  assert.equal(readTunables().tunables.confirmTools, false, "it stays in Works on its own");
+  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=0\n`);
+  saveConfig({ MODEL: "another" });
+  assert.equal(readTunables().tunables.confirmTools, false);
+  writeFileSync(CONFIG_PATH, "");
+  saveConfig({ MODEL: "another" });
+  assert.deepEqual(lines(), ["MODEL=another"], "an emptied file is not a new install");
+
+  // A new install: no file yet.
+  rmSync(CONFIG_PATH);
+  saveConfig({ API_URL: "https://fixture.invalid/v1", MODEL: "fixture" });
+  assert.deepEqual(lines(), ["CONFIRM_TOOLS=1", "API_URL=https://fixture.invalid/v1", "MODEL=fixture"]);
+  assert.equal(readTunables().tunables.confirmTools, true, "Asks first");
+  rmSync(CONFIG_PATH);
+  saveConfig({ CONFIRM_TOOLS: "0", MODEL: "fixture" });
+  assert.deepEqual(lines(), ["CONFIRM_TOOLS=0", "MODEL=fixture"], "a choice made while creating it is kept");
+});
+
 // ---- the same lines everywhere -------------------------------------------------
 
 test("the desktop card and both terminals show the same What, Where, Undo and Why", async () => {

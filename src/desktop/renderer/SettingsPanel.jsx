@@ -13,6 +13,7 @@ import { LEARNING_MODE_LABELS } from './learning-view.js';
 import { SETTINGS_TABS } from './settings-tabs.js';
 import { backgroundSwitchText } from './schedule-view.js';
 import { byteLabel } from './text-format.js';
+import { MODE_NAMES } from '../../approval-wording.js';
 
 const api = window.edith;
 
@@ -73,11 +74,21 @@ function BackgroundToggle() {
   </>;
 }
 
+// The mode a new chat starts in, by the composer's names (CONFIRM_TOOLS: on is
+// Asks first). Plans first is chosen per chat, in its message box.
+function NewChatMode({ confirmTools, commit }) {
+  const mode = confirmTools ? 'ask' : 'auto';
+  return <SettingRow label="New chats start in" description={`${MODE_NAMES[mode].description} Each chat can change it from the message box, where Plans first is too.`}>
+    <select id="new-chat-mode" value={mode} onChange={event => commit({ confirmTools: event.target.value === 'ask' })} aria-label="New chats start in">
+      {['ask', 'auto'].map(id => <option key={id} value={id}>{MODE_NAMES[id].label}</option>)}
+    </select>
+  </SettingRow>;
+}
+
 function GeneralSettings({ values, commit, onEditGuidance }) {
   return <>
     <SettingsGroup title="Safety" description="Rules for individual tools are under Permissions.">
-      <Toggle label="Confirm actions" description="Ask before anything that changes files, runs commands or uses the computer."
-        checked={values.confirmTools} onChange={value => commit({ confirmTools: value })} />
+      <NewChatMode confirmTools={values.confirmTools} commit={commit} />
       <Toggle label="Session recovery" description="Save checkpoints so interrupted work can be resumed."
         checked={values.recoveryEnabled} onChange={value => commit({ recoveryEnabled: value })} />
     </SettingsGroup>
@@ -264,7 +275,7 @@ function Permissions({ onError }) {
     {ordered.length > 0 && <p className="rule-section-head">Allow and ask: checked from the top, the first match decides</p>}
     {ordered.map((entry, position) => row(entry, position, ordered))}
     {others.map((entry, position) => row(entry, position, others))}
-    {data && !rules.length && !adding && <p className="settings-empty">No rules yet. Without rules, Confirm actions (General) decides.</p>}
+    {data && !rules.length && !adding && <p className="settings-empty">No rules yet. Without rules, each chat's mode decides: Asks first, Works on its own or Plans first.</p>}
     {data?.warnings.map(warning => <p key={warning} className="form-error">{warning}</p>)}
   </SettingsGroup>;
 }

@@ -442,6 +442,14 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .approval-effect .approval-why small { font-style: normal; }
 .approval-effect .undo-no { color: var(--danger); font-weight: 600; }
 .approval-effect .undo-yes { color: var(--success); }
+/* The exact command: in view for risky and Administrator actions, under Details otherwise. */
+.approval-exact { margin-top: 14px; }
+.approval-exact-label { color: var(--faint); font-size: 12px; font-weight: 600; }
+.approval-exact .prompt-details, .approval-more .prompt-details { margin-top: 4px; }
+.approval-more { margin-top: 12px; color: var(--muted); font-size: 13px; }
+.approval-more summary { cursor: pointer; }
+.approval-more[open] summary { margin-bottom: 8px; }
+.approval-more p { margin-top: 8px; }
 /* What Always allow saves, stated before the click. */
 .always-scope { margin-top: 12px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .always-scope strong { color: var(--ink); font-weight: 600; }
