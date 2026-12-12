@@ -135,6 +135,14 @@ test('Claude SDK disables runtime tools, uses stream completion and normalizes u
   const result = await claudeReply(input, options(), mock);
   assert.equal(result.text, 'Done'); assert.equal(result.usage.prompt_tokens, 5); assert(mock.closed);
 });
+
+// #784: cache writes are reported on their own, not only folded into the input.
+test('Claude usage reports cache reads and cache writes separately', async () => {
+  const written = { ...success('Done'), usage: { input_tokens: 2, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 7 } };
+  const result = await claudeReply(input, options(), fakeClaude([delta('Done'), written]));
+  assert.equal(result.usage.prompt_tokens, 9);
+  assert.deepEqual(result.usage.prompt_tokens_details, { cached_tokens: 0, cache_write_tokens: 7 });
+});
 for (const [name, events] of [['truncated', [delta('Partial')]], ['mismatched', [delta('Partial'), success('Other')]],
   ['failed', [{ type: 'result', subtype: 'error_max_turns', is_error: true }]],
   ['output limit', [{ ...success('Partial'), stop_reason: 'max_tokens' }]]]) {

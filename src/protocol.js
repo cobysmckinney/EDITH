@@ -1,6 +1,7 @@
 import { validateSchemaValue } from "./tool-schema.js";
 import { validateComputerOperation, validateComputerExpectation } from "./computer/operations.js";
-import { MAX_TOOL_CALLS, MAX_SKILLS_CHARS, SHELL_DESCRIPTION, SHELL_SYNTAX_NOTE } from "./constants.js";
+import { MAX_TOOL_CALLS, MAX_WORKFLOW_CHARS, SHELL_DESCRIPTION, SHELL_SYNTAX_NOTE } from "./constants.js";
+import { COMPUTER_SKILL_NAME } from "./computer-skill.js";
 import { formatTaskNotes } from "./task-notes.js";
 import { TOOL_DEFINITIONS, isReadOnlyTool } from "./tool-definitions.js";
 import { buildSkillsPromptContext } from "./extensions.js";
@@ -227,6 +228,31 @@ function formatPlan(plan) {
   return plan.map((item) => `${marks[item.status] ?? "[ ]"} ${item.text}`).join("\n");
 }
 
+// A selected workflow that does not fit this step's workflow budget. One that
+// could never fit is a personal file the model can read once instead.
+function workflowOmittedNote(skill, chars) {
+  if (chars > MAX_WORKFLOW_CHARS && !skill.builtIn && skill.path && skill.path !== "<built-in>") {
+    return `[Workflow ${skill.name} is too long to include in every step; read it once from ${skill.path} with read_file if this task needs it.]`;
+  }
+  return `[Workflow ${skill.name} omitted to stay within the workflow budget; load it with use_skill if this task needs it instead.]`;
+}
+
+const workflowSection = (skill) => `### Skill: ${skill.name}\n${skill.content}`;
+
+// Selected workflows in order, each with whether its full text fits the
+// request's workflow budget (MAX_WORKFLOW_CHARS, #785). The computer-use
+// skill is outside the budget until Cua is removed (#828).
+function budgetWorkflows(workflows) {
+  let used = 0;
+  return workflows.map((skill) => {
+    const chars = workflowSection(skill).length;
+    if (skill.name === COMPUTER_SKILL_NAME) return { skill, chars, included: true };
+    const included = used + chars <= MAX_WORKFLOW_CHARS;
+    if (included) used += chars;
+    return { skill, chars, included };
+  });
+}
+
 // Everything that changes from step to step. It goes at the end of the
 // request so the long, stable prefix before it can be served from a
 // provider's prompt cache.
@@ -242,15 +268,8 @@ export function buildTurnContext({ now = new Date(), currentMessage = null, plan
   if (taskNotes.length) lines.push("", "NOTES (kept with task_notes; they survive compaction)", formatTaskNotes(taskNotes));
   if (workflows.length) {
     lines.push("", "ACTIVE WORKFLOWS (follow these for the current task)");
-    let used = 0;
-    for (const skill of workflows) {
-      const section = `### Skill: ${skill.name}\n${skill.content}`;
-      if (used + section.length > MAX_SKILLS_CHARS) {
-        lines.push(`[Workflow ${skill.name} omitted to stay within the skill budget; ask the user before relying on it.]`);
-        continue;
-      }
-      used += section.length;
-      lines.push(section);
+    for (const { skill, chars, included } of budgetWorkflows(workflows)) {
+      lines.push(included ? workflowSection(skill) : workflowOmittedNote(skill, chars));
     }
   }
   return lines.join("\n");
@@ -368,10 +387,14 @@ export function buildRequestMessages({
   const offeredNames = new Set((toolDefinitions ?? []).map((tool) => tool.function?.name));
   const ownBrowser = hasOwnBrowser((name) => offeredNames.has(name));
   const routed = skillsForConversation(skills, requests, { computerUsed, activeNames: turnState.activeSkills ?? [], ownBrowser });
-  const workflows = routed.filter((skill) => skill.selected);
+  // Workflows the model loaded with use_skill come first, the latest first:
+  // they get the workflow budget before keyword-selected ones.
+  const loaded = turnState.activeSkills ?? [];
+  const loadOrder = (skill) => loaded.lastIndexOf(skill.name);
+  const workflows = routed.filter((skill) => skill.selected).sort((a, b) => loadOrder(b) - loadOrder(a));
   // Lets the caller record which skills were sent in full (keyword trigger,
   // name or an earlier use_skill), e.g. for skill usage statistics.
-  turnState.onSelectedSkills?.(workflows.map((skill) => skill.name));
+  turnState.onSelectedSkills?.(budgetWorkflows(workflows).filter((entry) => entry.included).map((entry) => entry.skill.name));
   const context = buildRuntimeContext(mode, guidance, enabled, skillIndex(skills), toolDefinitions, extraCategories, turnState.toolGroups ?? [], { subagent });
   const turnContext = buildTurnContext({
     now: turnState.now, currentMessage: history[currentUserIndex] ?? null, plan: turnState.plan ?? [], taskNotes: turnState.taskNotes ?? [],

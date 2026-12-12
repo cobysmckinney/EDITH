@@ -102,8 +102,9 @@ test("the default static prompt is much smaller than with every tool", needsHeal
   };
   const lean = size([]);
   const full = size(toolsets.TOOL_GROUPS.map((group) => group.id));
-  // Each on-demand group costs the default prompt one catalog line.
-  assert.ok(lean < 41_000, `default prompt ${lean} chars`);
+  // Each on-demand group costs the default prompt one catalog line. The
+  // default prompt's own size is checked, per surface and protocol, by
+  // test/request-budget.test.js.
   assert.ok(full - lean > 15_000, `grouped tools add ${full - lean} chars`);
 });
 

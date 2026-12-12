@@ -1,6 +1,6 @@
 import React, { memo, useState } from 'react';
 import { PageHeader, Empty, useLoader, formatTokens, SettingsLink } from './ui.jsx';
-import { formatCost } from './activity-view.js';
+import { cachedPercent, formatCost } from './activity-view.js';
 
 const api = window.edith;
 const PERIODS = [['24h', '24 hours'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days']];
@@ -35,6 +35,13 @@ function StatTiles({ report }) {
   </dl>;
 }
 
+// The share of a bucket's input read from a prompt cache ("0% cached" is
+// worth showing: input that is never cached costs the most).
+function cacheShareText(bucket, prefix = '') {
+  const percent = cachedPercent(bucket);
+  return percent === null ? '' : `${prefix}${percent}% cached (${formatTokens(bucket.cached)})`;
+}
+
 // Tokens per hour or day, one series. Each bar has a hover/focus tooltip
 // with its breakdown; the axis shows the period's peak and a few dates.
 function UsageChart({ report }) {
@@ -49,7 +56,7 @@ function UsageChart({ report }) {
       {report.series.map((bucket, index) => {
         const total = values[index];
         return <button key={bucket.start} type="button" className={`usage-bar${hover === index ? ' active' : ''}`}
-          aria-label={`${bucketLabel(bucket.start, report.unit, true)}: ${formatTokens(total)} tokens`}
+          aria-label={`${bucketLabel(bucket.start, report.unit, true)}: ${formatTokens(total)} tokens${cacheShareText(bucket, ', ')}`}
           onMouseEnter={() => setHover(index)} onFocus={() => setHover(index)} onBlur={() => setHover(null)}>
           <span style={{ height: peak ? `${Math.max(total ? 2 : 0, (total / peak) * 100)}%` : 0 }} />
         </button>;
@@ -59,7 +66,7 @@ function UsageChart({ report }) {
         <strong>{bucketLabel(shown.start, report.unit, true)}</strong>
         <span>{formatTokens(shown.input + shown.output)} tokens</span>
         <span>{formatTokens(shown.input)} in · {formatTokens(shown.output)} out</span>
-        {shown.cached > 0 && <span>{formatTokens(shown.cached)} cached</span>}
+        {shown.input > 0 && <span>{cacheShareText(shown)}</span>}
         <span>{shown.requests} {shown.requests === 1 ? 'request' : 'requests'}</span>
       </div>}
     </div>

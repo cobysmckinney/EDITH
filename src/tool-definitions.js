@@ -60,6 +60,12 @@ export function isReadOnlyTool(name, definitions = TOOL_DEFINITIONS, args) {
   return getToolEffect(name, definitions, args) === "read-only";
 }
 
+// isReadOnlyTool bound to one toolset: (name, args) => boolean. Context
+// management takes it to word the notes of shortened results.
+export function readOnlyCheck(definitions = TOOL_DEFINITIONS) {
+  return (name, args) => isReadOnlyTool(name, definitions, args);
+}
+
 export function providerToolDefinitions(definitions = TOOL_DEFINITIONS) {
   return definitions.map(({ type, function: fn }) => ({ type, function: fn }));
 }

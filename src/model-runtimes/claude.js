@@ -108,10 +108,14 @@ export async function claudeReply(input, { model, signal, onText, onReasoning, t
         if (!text) { text = event.result; onText(text); }
         const usage = event.usage;
         const cached = usage?.cache_read_input_tokens ?? 0;
+        const written = usage?.cache_creation_input_tokens ?? 0;
+        // prompt_tokens stays the whole input (fresh, read from the cache and
+        // written to it); reads and writes are also reported on their own, so
+        // "nothing cached" and "written every round, never read" differ.
         result = { text, usage: usage ? {
-          prompt_tokens: (usage.input_tokens ?? 0) + cached + (usage.cache_creation_input_tokens ?? 0),
+          prompt_tokens: (usage.input_tokens ?? 0) + cached + written,
           completion_tokens: usage.output_tokens ?? 0,
-          prompt_tokens_details: { cached_tokens: cached },
+          prompt_tokens_details: { cached_tokens: cached, cache_write_tokens: written },
         } : null };
       }
     }
