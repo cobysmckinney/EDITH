@@ -24,6 +24,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { signRelease, verifyRelease } from "../src/update/signing.js";
 import { parseChannelManifest, sameCommit } from "../src/update/release.js";
+import { parseReleaseManifest } from "../src/update/release-envelope.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // A manifest older than this is refused by clients; publishing or renewing renews it.
@@ -45,6 +46,22 @@ export function openSigned(bytes, signature, channel, publicKeys) {
   if (!verifyRelease(bytes, signature, publicKeys)) throw new Error(`channels/${channel}.json is not signed by the release key.`);
   const manifest = parseChannelManifest(bytes, channel);
   return { raw: JSON.parse(bytes.toString("utf8")), manifest, bytes, signature: String(signature).trim() };
+}
+
+// The same for a format-3 manifest (the one inside a release envelope,
+// src/update/release-envelope.js): its bytes are compact JSON as signed.
+export function openRelease(bytes, signature, channel, publicKeys) {
+  if (!verifyRelease(bytes, signature, publicKeys)) throw new Error(`releases/${channel}.json is not signed by the release key.`);
+  const manifest = parseReleaseManifest(bytes, channel);
+  return { raw: JSON.parse(bytes.toString("utf8")), manifest, bytes, signature: String(signature).trim() };
+}
+
+// Signs a format-3 manifest object and opens it again as a client would.
+export function signReleaseManifest(value, channel, privateKey, publicKeys) {
+  const bytes = Buffer.from(JSON.stringify(value), "utf8");
+  const signature = signRelease(bytes, privateKey);
+  if (!verifyRelease(bytes, signature, publicKeys)) throw new Error("The release key does not match the public key in src/update/release-key.js.");
+  return openRelease(bytes, signature, channel, publicKeys);
 }
 
 // Signs a manifest and opens it again as a client would: a key the app does
@@ -113,13 +130,14 @@ export function keepManifest(directory, channel, signed, action, now = Date.now(
 }
 
 // The kept manifests of a channel, oldest first, each { action, file, ...opened }.
-// One that the release key did not sign stops the read.
-export function readHistory(directory, channel, publicKeys) {
+// One that the release key did not sign stops the read. open: openSigned
+// (format 2) or openRelease (format 3).
+export function readHistory(directory, channel, publicKeys, { open = openSigned } = {}) {
   const folder = join(directory, channel);
   return historyEntries(folder).map((entry) => {
     const bytes = readFileSync(join(folder, entry.file));
     const signature = readFileSync(join(folder, `${entry.file}.sig`), "utf8");
-    try { return { action: entry.action, file: entry.file, ...openSigned(bytes, signature, channel, publicKeys) }; }
+    try { return { action: entry.action, file: entry.file, ...open(bytes, signature, channel, publicKeys) }; }
     catch (error) { throw new Error(`The kept manifest ${join(folder, entry.file)} cannot be used: ${error.message}`); }
   });
 }

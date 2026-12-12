@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { followingLine, main, pacificDay, releaseTitle, stampVersion } from "../scripts/release-version.js";
-import { releaseVersion } from "../scripts/release-ftp.js";
+import { releaseVersion } from "../scripts/release-build.js";
 
 // Noon Pacific on a day (20:00 UTC in winter, 19:00 in summer: both the same day).
 const noon = (day) => Date.parse(`${day}T20:00:00Z`);
@@ -89,7 +89,7 @@ test("--expect-version (a tag) must be what the stamp gives, as a line's release
     /The tag names 27\.1\.2, but stable would be 27\.2\.0 or 27\.1\.1/);
 });
 
-test("release-ftp stamps from package.json and the live manifests, and --fix is stable only", () => {
+test("release-build stamps from package.json and the live manifests, and --fix is stable only", () => {
   const previous = { stable: { version: "27.1.0" }, beta: { version: "27.2.0-beta.20270414" } };
   const context = { packageVersion: "27.2.0-beta", known: [], now: noon("2027-04-15") };
   assert.equal(releaseVersion("beta", previous, {}, context).version, "27.2.0-beta.20270415");
@@ -135,13 +135,13 @@ test("the command line prints the stamp, or why it is refused, for a workflow to
 });
 
 test("the version goes into the manifest only: no release step edits package.json or commits", () => {
-  for (const file of ["../scripts/release-version.js", "../scripts/release-ftp.js"]) {
+  for (const file of ["../scripts/release-version.js", "../scripts/release-build.js"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
-    // (release-ftp.js writes a copy into a scratch folder to build dependencies.)
+    // (release-build.js writes a copy into a scratch folder to build dependencies.)
     assert.equal(/writeFileSync\((?!join\(work, )[^)]*package/.test(source), false, `${file} writes the checkout's package.json`);
     assert.equal(/npm version|"commit",|"push"/.test(source), false, `${file} bumps or commits`);
   }
-  const ftp = readFileSync(new URL("../scripts/release-ftp.js", import.meta.url), "utf8");
+  const ftp = readFileSync(new URL("../scripts/release-build.js", import.meta.url), "utf8");
   assert.equal((ftp.match(/versioned\.version/g) ?? []).length, 3, "the stamped version is logged and put in the release stamp, nothing else");
   assert.match(ftp, /const stamp = \{ \.\.\.releaseStamp\(\), version: versioned\.version \};/);
   assert.equal((ftp.match(/stamp\.version/g) ?? []).length, 1, "and the release stamp's version goes only into the manifest");
