@@ -178,6 +178,11 @@ that protect the folder by name match every name it has had or will have.
   from the Windows computer with the signing tools, and `wingman-release
   stable` then deploys the site and records it. The Publish workflow is a
   manual fallback only.
+  Stored versions have three parts (`YY.Q.N`, stamped by the release
+  scripts, scripts/release-version.js); never type or commit a release
+  version. People see "Wingman 27.1"; read, show and compare versions
+  through src/update/version-scheme.js. Inside a channel releases are
+  ordered by publish time (`releasedAt`), never by version.
 - Updates install side by side under <install>/versions (src/update/versions.js);
   never modify files a running Wingman uses. Chats still working when the window
   closes finish in that process (src/desktop/background.js) and reopen in the

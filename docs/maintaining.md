@@ -46,12 +46,30 @@ Releases are distributed from https://agent.ascii.computer/content/, one tree fo
 ### Branches
 
 - `next` is the default branch. Pull requests go to it once the suite and the desktop smoke test pass, including changes still waiting to be tried on real hardware. The nightly beta is cut from it.
-- `master` holds only what is released as stable. A stable release merges `next` into `master`, sets the version and is tagged `v<version>` there. The website deploys from `master`.
+- `master` holds only what is released as stable. A stable release merges `next` into `master` and is tagged `v<version>` there; the release server stamps the version, so nothing on `master` is bumped. The website deploys from `master`.
+- `package.json` on `next` names the coming line (`27.2.0-beta` while 27.2 is being made). After a line's first stable release, a pull request to `next` moves it to the following line (`node scripts/release-version.js next-line 27.1.0` prints `27.2.0-beta`).
 - A fix for stable is made on `master`, released, and merged into `next` straight away.
 
 ### Versions
 
-Move `package.json` and `package-lock.json` together: `npm version --no-git-tag-version <x.y.z>`. The updater ignores the lockfile's version field, but the two should not disagree.
+From 27.1 a version names a year and a quarter: Wingman 27.1 is the release line of the first quarter of 2027. Stored versions (package.json, the signed manifest, release.json, tags) always have three parts and are valid semver, because every installed 6.x copy, the website installer and the tour store reject anything else. People see two parts. `src/update/version-scheme.js` parses, shows and compares them; the website installer has a checked copy.
+
+| Release | Stored | Shown | Git tag |
+| --- | --- | --- | --- |
+| A line's first release | `27.1.0` | Wingman 27.1 | `v27.1.0` |
+| Its first and second fix | `27.1.1`, `27.1.2` | Wingman 27.1.1, Wingman 27.1.2 | `v27.1.1`, `v27.1.2` |
+| Nightly beta toward 27.2, 15 April | `27.2.0-beta.20270415` | Wingman 27.2 beta (Apr 15) | `nightly-20270415` |
+| A second beta build that day | `27.2.0-beta.20270415.2` | Wingman 27.2 beta (Apr 15) | `nightly-20270415-<sha>` |
+| A checkout of next | `27.2.0-beta` in package.json | Wingman 27.2 dev (abc1234) | none |
+| After 27.4 | `28.1.0` | Wingman 28.1 | `v28.1.0` |
+| Releases before 27 | `6.4.0` | Wingman 6.4.0 | `v6.4.0` |
+
+- A fix keeps its line's `YY.Q`, even when it is published in a later quarter. A `.0` shows two parts; a fix shows three. There is never a `27.0`.
+- Settings, Updates shows everything on one line (`27.1.2 · stable · ebf3893fa462`); `--version` prints the shown and the stored version and the commit.
+- Versions are stamped by `scripts/release-version.js`, which `scripts/release-ftp.js` runs and a release workflow can call (`node scripts/release-version.js stamp --channel stable|beta [--fix] --live-stable <v> --live-beta <v>` prints the version or the reason it is refused): a stable is the first release of the line `package.json` names, `--fix` the live stable's next fix, a beta `package.json`'s version with the Pacific date. Never type or commit a release version. The stamp goes into the manifest only, so a stable built from a tested nightly's tree ships the same source archive. A version that does not fit, is not above what its channel serves, or (for a beta) is not above the live stable is refused; `--override-version <v>` publishes another one deliberately, `--expect-version <v>` refuses any other (a tag names it).
+- Before 27 (`package.json` `6.4.0`, no `-beta`), a beta or stable keeps `package.json`'s version, as before stamping, and a fix while stable is 6.x is `6.4.1`.
+- Inside a channel, copies take the later published release (`releasedAt`), so a rollback reaches them. Between channels a copy from 27 on runs the higher of two calendar versions (`preferredRelease`), so a stable fix published after a nightly does not pull beta copies back to stable; 6.x copies, and any choice involving a version from before 27, go by publish time.
+- Tour steps announce a feature with `since` set to its line's first release, in three parts (`'27.2.0'`; a test checks). Nightlies toward that line show it already.
 
 ### The release key
 
