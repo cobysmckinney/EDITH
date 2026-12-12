@@ -33,13 +33,14 @@ const readLock = (path) => JSON.parse(readFileSync(path, "utf8"));
 // for the lock once, writes whether it won to `out`, and keeps what it won
 // until `done` exists or it is killed.
 const CONTENDER = `
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 const [moduleUrl, lockPath, owner, ready, go, done, out] = process.argv.slice(2);
 const { acquireSchedulerLock } = await import(moduleUrl);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 writeFileSync(ready, "");
 while (go !== "-" && !existsSync(go)) await pause(1);
-writeFileSync(out, String(await acquireSchedulerLock(lockPath, owner, "background", ${BEAT_MS})));
+writeFileSync(out + ".tmp", String(await acquireSchedulerLock(lockPath, owner, "background", ${BEAT_MS})));
+renameSync(out + ".tmp", out);
 while (!existsSync(done)) await pause(10);
 `;
 const script = join(fixture, "contender.mjs");
