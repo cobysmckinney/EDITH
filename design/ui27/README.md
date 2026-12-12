@@ -50,6 +50,9 @@ into `icons.js`; run it if those icons change.
 
 The 480 px screenshots sit beside these with `-480` in the name.
 
+Three directions for a quality-of-life upgrade of the Browser panel, built
+on M12, are in [browser/](browser/README.md), with their research.
+
 ## Questions for the owner, with recommendations
 
 B2's open questions 1 to 13 (tracker #825, B2 notes, section 3), where each

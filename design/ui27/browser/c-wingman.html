@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C · Wingman-first · Browser QoL mockups</title>
+<link rel="stylesheet" href="../../../src/desktop/style.css">
+<link rel="stylesheet" href="../ui27.css">
+<link rel="stylesheet" href="browser.css">
+<script src="../icons.js"></script>
+<script src="../kit.js"></script>
+<script src="bkit.js"></script>
+</head>
+<body>
+<script>
+const { icon, pointer, site, address, BOOKMARKS, CRM_TABS, MANY_TABS, PAGE, tile, panel, board, callout, esc } = B;
+const { windowFrame, chat, user, reply } = K;
+
+// ---------- Direction C's pieces ----------
+// Tabs in two groups: Wingman's (with its budget) and yours. What does not
+// fit is in the Library's "This chat".
+function tabs(list, { shown = 3, c = 0 } = {}) {
+  const tab = t => `<div class="browser-tab${t.selected ? ' selected' : ''}${t.unloaded ? ' u-unloaded' : ''}" title="${esc(t.title)} · ${esc(t.host)}">
+      <button type="button" class="browser-tab-open">${t.alert ? '<span class="browser-tab-alert">!</span>' : t.loading ? '<span class="spinner"></span>' : site(t.host)}<span class="browser-tab-title">${esc(t.title)}</span>${t.agent ? '<span class="browser-agent-dot"></span>' : ''}</button>
+      <button type="button" class="icon-button browser-tab-close" aria-label="Close tab">×</button></div>`;
+  const wing = list.filter(t => t.by === 'agent');
+  const mine = list.filter(t => t.by !== 'agent');
+  // The shown tab, then loaded ones, keeping at least one of yours in view.
+  const selected = list.find(t => t.selected);
+  const loaded = t => t !== selected && !t.unloaded;
+  let visible = [selected, ...wing.filter(loaded), ...mine.filter(loaded)].filter(Boolean).slice(0, shown);
+  const yours = selected?.by !== 'agent' ? selected : mine.find(loaded);
+  if (yours && !visible.includes(yours)) visible = [...visible.slice(0, shown - 1), yours];
+  const showW = wing.filter(t => visible.includes(t));
+  const showM = mine.filter(t => visible.includes(t));
+  const more = list.length - showW.length - showM.length;
+  return `<header class="b-tabs has-callout">${wing.length ? `<span class="b-tab-group" title="Tabs Wingman opened: ${wing.length} of the 8 it may have">${icon('bot', 13)} ${wing.length}/8</span>${showW.map(tab).join('')}` : ''}
+    ${mine.length ? `<span class="b-tab-sep"></span><span class="b-tab-group">Yours</span>${showM.map(tab).join('')}` : ''}
+    ${more > 0 ? `<button type="button" class="b-more-tabs" title="All of this chat's tabs, in the Library">+${more}</button>` : ''}
+    <button type="button" class="icon-button" aria-label="New tab" title="New tab (Ctrl+T)">${icon('plus', 15)}</button>${callout(c, 'top:2px;right:6px')}</header>`;
+}
+// The toolbar: Back, Forward, Reload; the address (typing searches the
+// Library); the star; the Library.
+function toolbar(o = {}) {
+  const { url = 'https://contoso.example/pricing', focus = false, typed = null, starred = false, zoom = '', insecure = false, loading = false, library = false, c = {} } = o;
+  const a = address(url);
+  const text = focus
+    ? `<span class="b-text">${typed !== null ? esc(typed) : ''}<span class="b-caret"></span></span>`
+    : `<span class="b-text"><span class="b-host">${esc(a.host)}</span><span class="b-path">${esc(a.path)}</span></span>`;
+  return `<div class="b-toolbar has-callout">
+    <button type="button" class="icon-button b-back-hold" aria-label="Back" title="Back (Alt+Left). Hold for this tab's history">${icon('back', 16)}</button>
+    <button type="button" class="icon-button" aria-label="Forward" disabled>${icon('arrow', 16)}</button>
+    <button type="button" class="icon-button" aria-label="${loading ? 'Stop' : 'Reload'}">${icon(loading ? 'stop' : 'reload', 16)}</button>
+    <div class="b-addr${focus ? ' b-focus' : ''} has-callout">${focus ? icon('search', 14) : insecure ? `<span class="b-notsecure">${icon('warn', 13)}Not secure</span>` : `<span class="b-site-button" title="Connection and site controls">${icon('tune', 15)}</span>`}${text}
+      ${!focus && zoom ? `<span class="b-chip">${icon('zoom', 13)}${zoom}</span>` : ''}
+      ${!focus ? `<button type="button" class="icon-button${starred ? ' b-star-on' : ''}" aria-label="Bookmark" title="Bookmark this page (Ctrl+D)">${icon('star', 15)}</button>` : ''}${callout(c.addr, 'top:-10px;left:40%')}</div>
+    <button type="button" class="icon-button${library ? ' b-pressed' : ''}" aria-label="Library" title="Library: this chat's pages, bookmarks, history, downloads (Ctrl+H)">${icon('library', 16)}</button>
+    <button type="button" class="icon-button" aria-label="More">${icon('more', 16)}</button>${callout(c.tools, 'top:-6px;right:4px')}</div>`;
+}
+// The activity line under the page: what Wingman is doing in this tab, or
+// where the link under your pointer goes, or what just finished.
+function activity({ mode = 'idle', text = '', right = '', c = 0 } = {}) {
+  const lead = mode === 'working' ? '<span class="browser-agent-dot"></span>' : mode === 'yours' ? icon('pause', 13) : '';
+  return `<div class="b-status b-activity${mode === 'working' ? ' b-working' : mode === 'yours' ? ' b-yours' : ''} has-callout">${lead}<span class="b-status-text">${text}</span>${right}${callout(c, 'top:-10px;left:40%')}</div>`;
+}
+const takeOver = '<button type="button" class="outline-button small-button" title="Pause Wingman in this tab and take it (Ctrl+Shift+P)">Take over</button>';
+const hostPath = (host, path) => `<span class="b-host">${esc(host)}</span><span class="b-path">${esc(path)}</span>`;
+// The Library: in place of the page while open (the page is out of view,
+// not covered: nothing is drawn over the native page).
+function library({ on = 'This chat', search = '', body = '', c = 0 } = {}) {
+  const sections = [['This chat', 9], ['Bookmarks', 7], ['History', ''], ['Downloads', 3]];
+  return `<div class="b-library has-callout"><div class="b-lib-head"><div class="b-input${search !== null ? ' b-focus' : ''}" style="flex:1">${icon('search', 14)}&nbsp;&nbsp;${search ? esc(search) : '<span class="b-muted">Search this chat\'s pages, bookmarks and history</span>'}${search !== null ? '<span class="b-caret"></span>' : ''}</div><button class="text-button small-button" title="Back to the page (Esc)">${icon('back', 14)} Page</button></div>
+    <div class="b-lib-tabs">${sections.map(([name, count]) => `<button type="button" aria-pressed="${name === on}">${name}${count ? ` <span class="u-count">${count}</span>` : ''}</button>`).join('')}</div>
+    <div class="b-lib-body">${body}</div>${callout(c, 'top:6px;left:6px')}</div>`;
+}
+const row = (lead, title, sub, end = '', on = false) => `<div class="b-row${on ? ' b-on' : ''}">${lead}<span class="b-row-text"><span>${title}</span>${sub ? `<small>${sub}</small>` : ''}</span>${end ? `<span class="b-row-end">${end}</span>` : ''}</div>`;
+const working = (text, extra = '') => activity({ mode: 'working', text, right: extra + takeOver });
+
+// ---------- The chats, from M12 ----------
+const crmRow = { id: 'crm', title: 'Compare the three CRM vendors', sub: 'Reading contoso.example', status: 'working' };
+const others = [
+  { id: 'trip', title: 'Trip report for March', sub: 'Pinned · Tuesday', status: 'idle', pinned: true },
+  { id: 'room', title: 'Book the training room', sub: 'Working in its browser', status: 'working' },
+  { id: 'invoices', title: 'Rename the invoices', sub: 'Finished · 2 h ago', status: 'done' },
+];
+const crmChat = () => chat({
+  header: { browser: true, stop: true, done: false, pill: { label: 'Working', tone: 'working' } },
+  messages: user('Compare the three CRM vendors on our shortlist: price per seat, where they host data, and contract length.')
+    + reply({ live: { steps: [{ action: 'Opened', target: 'fabrikam.example/pricing' }, { action: 'Read', target: 'Fabrikam CRM pricing' }, { action: 'Opened', target: 'contoso.example/pricing', state: 'running' }], status: 'Reading Contoso Relate pricing', time: '0:41' } }),
+  composer: { placeholder: 'Add to the task…' },
+});
+const crmStill = () => panel({ body: PAGE.pricing(), rows: tabs(CRM_TABS) + toolbar({}), foot: activity({ text: '' }) });
+const roomTabs = extra => [{ title: 'Room booking · B-214', host: 'facilities.example', by: 'agent', selected: true, ...extra }];
+const room = (o) => panel({ scope: 'This chat\'s browser · <strong>1 tab</strong>', ...o });
+
+board({
+  id: 'C',
+  title: 'Wingman-first: one Library and an activity line',
+  lead: 'A classic toolbar, but the browser is organised around the chat and the agent: tabs grouped into Wingman\'s and yours, one Library for this chat\'s pages (with what Wingman did on them), bookmarks, history and downloads, and an activity line under the page that says what Wingman is doing, where your link goes, and has Take over.',
+  facts: { title: 'How C handles the native page', items: [
+    '<strong>Nothing over the page.</strong> The Library takes the page\'s place while open (the page is out of view, as today when something covers it, but on purpose and labelled); the star\'s editor and the hand-back note are strips that push the page; menus are native.',
+    '<strong>The activity line</strong> (32 px, always there) carries link addresses, Wingman\'s current action with Take over, loading and finished downloads.',
+    'Cheapest on overlays; the cost is in the Library\'s data (Wingman\'s visit list and its actions per tab) and in Take over (a pause in the tool\'s dispatch).',
+    'No new Electron.',
+  ] },
+  scenes: [
+    {
+      title: 'At rest, while Wingman reads',
+      lead: 'The CRM chat\'s tabs are Wingman\'s three and one of yours. The line under the page says what Wingman is doing in this tab, with Take over.',
+      height: 780, narrowHeight: 760,
+      html: () => windowFrame({
+        sidebar: { needs: [], chats: [others[0], crmRow, others[1], others[2]], selected: 'crm' },
+        main: crmChat(),
+        panel: panel({ body: PAGE.pricing(), rows: tabs(CRM_TABS, { c: 1 }) + toolbar({ c: { addr: 2, tools: 3 } }),
+          foot: activity({ mode: 'working', text: 'Wingman is reading this page', right: takeOver, c: 4 }) }),
+      }),
+      notes: [
+        'Two groups: Wingman\'s tabs with its budget ("3/8", the 8 Wingman may open, M12 question 3), then yours. Each with a site letter. Close shows on the selected tab and on hover.',
+        'The address shows the site plainly, as in A. Typing in it searches the Library (scene 4).',
+        'The Library button (Ctrl+H): this chat\'s pages, bookmarks, history and downloads in one place. No bookmarks bar.',
+        'The activity line replaces today\'s purple bar above the page, so the page no longer jumps each time Wingman acts. Take over is there whenever Wingman works in this tab.',
+      ],
+    },
+    {
+      title: 'Bookmarks: an editor strip, and the Library',
+      lead: 'The star saves and opens an editor strip under the toolbar. Bookmarks live in the Library, where the note is what Wingman reads.',
+      tiles: [
+        tile('Star pressed: saved, edit in a strip', () => panel({ body: PAGE.pricing(), rows: tabs(CRM_TABS) + toolbar({ starred: true }) + `<div class="b-editstrip has-callout">
+            <div class="b-head">${icon('star', 14)} Bookmark saved<small>Shared with Wingman and all your chats</small></div>
+            <div class="b-field"><label>Name</label><div class="b-input b-focus">Contoso Relate pricing<span class="b-caret"></span></div></div>
+            <div class="b-field"><label>Folder</label><div class="b-input" style="justify-content:space-between">CRM shortlist ${icon('chevronDown', 14)}</div></div>
+            <div class="b-field b-wide"><label>Note for Wingman</label><div class="b-input b-faint">When to use this site, or what to know about it</div></div>
+            <div class="b-actions"><button class="text-button small-button b-left">Remove</button><button class="primary-button small-button">Done</button></div>${callout(1, 'top:4px;right:8px')}</div>`,
+          foot: activity({ text: '' }) }), 520),
+        tile('The Library: Bookmarks', () => panel({ body: library({ on: 'Bookmarks', search: null, c: 2,
+            body: `<div class="b-scopes" style="padding:4px 8px 2px"><button aria-pressed="true">All</button><button>Work</button><button>Travel</button><button>CRM shortlist</button><button>Saved by Wingman</button></div>
+              ${BOOKMARKS.slice(0, 5).map((b, i) => row(site(address(b.url).host), esc(b.title), `${esc(address(b.url).host)}${b.note ? ` · ${esc(b.note)}` : ''}`, `${b.by === 'agent' ? '<span class="b-tag b-agent">Wingman</span>' : ''}${icon('pencil', 14)}`, i === 1)).join('')}
+              <div class="b-pop-foot" style="border:0"><span>Import from Chrome, Edge or a file…</span></div>` }),
+          rows: tabs(CRM_TABS) + toolbar({ library: true }), foot: activity({ text: '' }) }), 520),
+      ],
+      notes: [
+        'A strip, not a popover: it pushes the page down once, on your click, and nothing is drawn over the page. Folder and a note labelled for what it is: Wingman reads it when it looks for a site (the browser tool\'s <code>bookmarks</code>).',
+        'The Library takes the page\'s place (Esc or "Page" returns). Folders as chips across the top, "Saved by Wingman" as a filter, the host beside each title, edit in place. Import as in A.',
+      ],
+    },
+    {
+      title: 'Hovering a link, and a tab',
+      lead: 'The activity line shows where the link under your pointer goes; while you point at a link it takes the line, and Wingman\'s status returns when you leave it.',
+      tiles: [
+        tile('Pointer on a link', () => panel({ body: PAGE.links('residency') + pointer('196px', '214px'), rows: tabs(CRM_TABS) + toolbar({}),
+          foot: activity({ text: `Link → ${hostPath('contoso.example', '/legal/data-residency')}`, right: '<span class="b-muted">Ctrl+click opens a tab</span>', c: 1 }) })),
+        tile('Pointer on a tab: what Wingman did there', () => panel({ body: PAGE.pricing() + `<div class="b-ostip" style="top:4px;left:40px;white-space:pre-line;line-height:1.45">Fabrikam CRM pricing · fabrikam.example
+Opened by Wingman at 10:02 · read at 10:03</div>` + callout(2, 'top:-6px;left:30px'), rows: tabs(CRM_TABS) + toolbar({}), foot: activity({ mode: 'working', text: 'Wingman is reading this page', right: takeOver }) })),
+      ],
+      notes: [
+        'The same line as Wingman\'s status, so there is one place to look under the page. Host in bold, path cut in the middle; "Opens fabrikam.example" for another site. Electron\'s <code>update-target-url</code>.',
+        'A tab\'s tooltip (the system\'s, above the page) says who opened it and what Wingman last did there, from the tab\'s own record of Wingman\'s actions.',
+      ],
+    },
+    {
+      title: 'Typing an address searches the Library',
+      lead: 'The results take the page\'s place, as the Library does: this chat\'s tabs, bookmarks, visited pages, the web, and last, asking Wingman.',
+      tiles: [
+        tile('Typing "fab"', () => panel({ body: library({ on: 'This chat', search: 'fab', c: 1,
+            body: `<div class="b-group">This chat's tabs</div>${row(site('fabrikam.example'), '<mark>Fab</mark>rikam CRM pricing', '<mark>fab</mark>rikam.example/pricing · Wingman read it at 10:03', `Switch ${icon('arrowRight', 13)}`, true)}
+              <div class="b-group">Bookmarks</div>${row(site('fabrikam.example'), '<mark>Fab</mark>rikam CRM security', '<mark>fab</mark>rikam.example · SOC 2 report is behind a form', '<span class="b-tag b-agent">Wingman</span>')}
+              <div class="b-group">Visited</div>${row(icon('history', 15), '<mark>Fab</mark>rikam price calculator', '<mark>fab</mark>rikam.example/calculator · yesterday, in Trip report for March')}
+              <div class="b-group">More</div>${row(icon('search', 15), 'Search the web for "fab"', '')}${row(K.logo(16), 'Ask Wingman: "fab"', 'Goes to the chat as your message')}` }),
+          rows: tabs(CRM_TABS) + toolbar({ focus: true, typed: 'fab' }), foot: activity({ text: '↑ ↓ choose · Enter opens · Esc returns to the page' }) }), 520),
+        tile('An HTTP site, and its controls', () => panel({ body: `<div class="u-web"><div class="u-web-bar"><b>Lakeside Catering</b><span>Menus</span><span>Order</span></div><div class="u-web-body"><h3>Lunch for 24</h3><p>Order by 10:00 for same-day delivery.</p></div></div>`,
+          rows: tabs([{ title: 'Lakeside Catering', host: 'lakeside.example', selected: true }, ...CRM_TABS.slice(0, 2).map(t => ({ ...t, selected: false, agent: false }))]) + toolbar({ url: 'http://lakeside.example/order', insecure: true }) + `<div class="b-editstrip has-callout" style="grid-template-columns:1fr">
+            <div class="b-head" style="color:var(--danger)">${icon('warn', 14)} lakeside.example is not secure</div>
+            <p class="b-help" style="padding:0">This page is not encrypted. Do not type passwords or card numbers here; Wingman will not fill them in on this site. This site may copy to the clipboard and go full screen, nothing else.</p>
+            <div class="b-actions"><button class="text-button small-button b-left">Sign out of this site</button><button class="outline-button small-button">Close</button></div>${callout(2, 'top:4px;right:8px')}</div>`,
+          foot: activity({ text: '' }) }), 520),
+      ],
+      notes: [
+        'Visited pages say which chat they were in. Search the web, then "Ask Wingman", which only puts the text in the chat\'s message box; it never types into a page. Results take the page\'s place, so nothing is drawn over it.',
+        '"Not secure" in the address for HTTP; its controls open as a strip, like the star\'s editor. Nothing for HTTPS (no padlock).',
+      ],
+    },
+    {
+      title: 'Find in page, and when it finds nothing',
+      lead: 'Today\'s find bar, with match case. When the page has no match, Wingman can look for it on the site.',
+      tiles: [
+        tile('Ctrl+F: "hosted"', () => panel({ body: `<div class="u-web"><div class="u-web-bar"><b>Contoso Relate</b><span>Product</span><span>Pricing</span><span>Security</span></div>
+            <div class="u-web-body"><h3>Simple pricing for growing teams</h3><p>Billed monthly. All data <span class="b-hit b-current">hosted</span> in Frankfurt, Germany.</p><p>Enterprise plans can be <span class="b-hit">hosted</span> in the EU or the US. Backups are <span class="b-hit">hosted</span> in a second EU region.</p></div></div>`,
+          rows: tabs(CRM_TABS) + toolbar({}) + `<div class="browser-find has-callout"><input type="text" value="hosted" aria-label="Find in page"><span class="b-chip">Aa</span><span class="browser-find-status">1 of 3</span><button class="icon-button browser-find-previous">${icon('chevron', 16)}</button><button class="icon-button">${icon('chevron', 16)}</button><button class="icon-button">×</button>${callout(1, 'top:-4px;left:270px')}</div>`,
+          foot: activity({ text: '' }) })),
+        tile('"SOC 2": no match, at 125 %', () => panel({ body: `<div style="zoom:1.25;height:100%">${PAGE.pricing()}</div>`,
+          rows: tabs(CRM_TABS) + toolbar({ zoom: '125 %' }) + `<div class="browser-find has-callout"><input type="text" value="SOC 2" aria-label="Find in page"><span class="b-chip">Aa</span><span class="browser-find-status">No matches</span><button class="outline-button small-button" style="height:28px">Ask Wingman to find it on this site</button><button class="icon-button">×</button>${callout(2, 'top:-4px;left:270px')}</div>`,
+          foot: activity({ text: 'Zoom 125 % for contoso.example', right: '<button class="text-button">Reset</button>' }) })),
+      ],
+      notes: [
+        'As in A: Enter, Shift+Enter, Escape, match case, text kept per tab.',
+        '"Ask Wingman to find it on this site" puts a request in the chat ("Find SOC 2 on contoso.example"); you see it and can change it before Wingman acts. Zoom per site as in A, its level in the address and the line.',
+      ],
+    },
+    {
+      title: 'All of this chat\'s tabs, and what happened in them',
+      lead: '"+6" opens the Library on This chat: open tabs by group, unloaded ones, closed ones, and a timeline of the pages visited, by you and by Wingman.',
+      tiles: [
+        tile('The Library: This chat', () => panel({ scope: 'This chat\'s browser · <strong>9 tabs</strong>', body: library({ on: 'This chat', search: null, c: 1,
+            body: `<div class="b-group">Wingman · 7 of 8</div>${MANY_TABS.filter(t => t.by === 'agent').slice(0, 3).map(t => row(site(t.host), t.unloaded ? `<i>${esc(t.title)}</i>` : esc(t.title), `${esc(t.host)}${t.unloaded ? ' · unloaded, reloads when opened' : ''}`, t.selected ? 'shown' : '×', t.selected)).join('')}<div class="b-row"><span class="b-row-text"><small>4 more of Wingman's tabs</small></span></div>
+              <div class="b-group">Yours · 2</div>${MANY_TABS.filter(t => t.by !== 'agent').map(t => row(site(t.host), t.unloaded ? `<i>${esc(t.title)}</i>` : esc(t.title), `${esc(t.host)}${t.unloaded ? ' · unloaded' : ''}`, '×')).join('')}
+              <div class="b-group">Timeline</div>${row('<span class="b-muted" style="width:38px;font-size:12px">10:06</span>', 'Wingman closed Fabrikam CRM login', 'fabrikam.example/login · after reading the price list', '<span class="b-muted">Reopen</span>')}${row('<span class="b-muted" style="width:38px;font-size:12px">10:04</span>', 'You opened G2 reviews: CRM', 'g2.example')}` }),
+          rows: tabs(MANY_TABS, { shown: 3 }) + toolbar({ library: true }), foot: activity({ mode: 'working', text: 'Wingman is reading Contoso security', right: takeOver }) }), 640),
+        tile('An unloaded tab opened: it reloads', () => panel({ scope: 'This chat\'s browser · <strong>9 tabs</strong>', body: '',
+          rows: tabs([{ title: 'Analyst note 2026', host: 'analyst.example', selected: true, loading: true }, ...MANY_TABS.filter(t => !t.selected)], { shown: 3 }) + toolbar({ url: 'https://analyst.example/notes/crm-2026', loading: true }) + `<div class="b-progress has-callout"><span style="width:35%"></span>${callout(2, 'top:-2px;left:36%')}</div>`,
+          foot: activity({ text: `Reloading ${hostPath('analyst.example', '')} · it was unloaded to save memory` }) }), 640),
+      ],
+      notes: [
+        'Grouped by who opened them, with Wingman\'s budget. The timeline is the chat\'s browsing (Wingman\'s visit list and the browser tool\'s actions, both already known to Wingman) in time order, so you can see where Wingman went and reopen what it closed.',
+        'Unloaded tabs keep their place and reload when opened; the hairline moves in stages, as in A.',
+      ],
+    },
+    {
+      title: 'Downloads',
+      lead: 'Finished downloads appear in the activity line; all of them are in the Library.',
+      tiles: [
+        tile('The Library: Downloads', () => panel({ body: library({ on: 'Downloads', search: null, c: 1,
+            body: `<div class="b-dl">${icon('file', 18)}<span class="b-row-text"><span>Security whitepaper.pdf</span><small>1.1 of 2.4 MB · contoso.example</small><span class="u-meter"><span style="width:46%"></span></span></span><button class="icon-button">${icon('pause', 14)}</button><button class="icon-button">×</button></div>
+              <div class="b-dl">${icon('table', 18)}<span class="b-row-text"><span>Subprocessor list.xlsx</span><small>48 KB · contoso.example · Wingman saved it for this chat and read it</small></span><button class="text-button">Show in folder</button></div>
+              <div class="b-dl">${icon('file', 18)}<span class="b-row-text"><span style="color:var(--faint)">Fabrikam pricing.pdf</span><small>Cancelled · fabrikam.example</small></span><button class="text-button">Retry</button></div>` }),
+          rows: tabs(CRM_TABS) + toolbar({ url: 'https://contoso.example/security', library: true }), foot: activity({ text: `${icon('download', 13)} Downloading Security whitepaper.pdf · 46 %` }) })),
+        tile('Finished', () => panel({ body: PAGE.resources(), rows: tabs(CRM_TABS) + toolbar({ url: 'https://contoso.example/security' }),
+          foot: activity({ text: `${icon('check', 13)} <b style="color:var(--ink)">Security whitepaper.pdf</b> saved to Downloads`, right: '<button class="text-button">Show in folder</button>', c: 2 }) })),
+      ],
+      notes: [
+        'Pause, cancel, retry, the source host, and for Wingman\'s downloads what it did with them (it reads documents it downloads, today\'s <code>extract_document</code>).',
+        'The activity line shows progress and the result for 8 seconds; Wingman\'s status returns after.',
+      ],
+    },
+    {
+      title: 'Error pages',
+      lead: 'The panel\'s own pages, as in A, with the Library\'s guesses, and what Wingman does about it in its tabs.',
+      tiles: [
+        tile('A typo in the address', () => panel({ body: `<div class="browser-failed b-failed" role="alert">${icon('globe', 28)}<h2>This site can't be found</h2><p class="b-failed-host">contsoo.example</p><p>Check the address for a typo.</p>
+            <p>Did you mean <a class="settings-link" style="text-decoration:underline">contoso.example</a>? It is open in this chat.</p><div class="b-failed-actions"><button class="outline-button small-button">Go back</button><button class="primary-button small-button">Try again</button></div></div>`,
+          rows: tabs(CRM_TABS) + toolbar({ url: 'https://contsoo.example/pricing' }), foot: activity({ text: '' }) })),
+        tile('A bad certificate in Wingman\'s tab', () => panel({ body: `<div class="browser-failed b-failed b-danger" role="alert">${icon('warn', 28)}<h2>This site's connection isn't secure</h2><p class="b-failed-host">portal.northwind.example</p><p>Its security certificate isn't valid, so the page was not opened.</p><div class="b-failed-actions"><button class="outline-button small-button">Go back</button><button class="outline-button small-button">Try again</button></div></div>`,
+          rows: tabs([{ title: 'portal.northwind.example', host: 'northwind.example', by: 'agent', selected: true }, ...CRM_TABS.filter(t => !t.selected)]) + toolbar({ url: 'https://portal.northwind.example/login' }),
+          foot: activity({ mode: 'working', text: 'Wingman stopped on this site and told you in the chat', right: '' }) })),
+      ],
+      notes: [
+        '"Did you mean" from this chat\'s tabs, bookmarks and visited pages.',
+        'No "Continue anyway" (unchanged). The activity line says what Wingman did.',
+      ],
+    },
+    {
+      title: 'Wingman drives the page, and the hand-offs both ways',
+      lead: 'The activity line says what Wingman is doing and where its click leads. Take over pauses it in this tab; Hand back resumes, with a note if you like.',
+      tiles: [
+        tile('Wingman is clicking', () => room({ body: PAGE.rooms(), rows: tabs(roomTabs({ agent: true })) + toolbar({ url: 'https://facilities.example/rooms/b-214' }),
+          foot: working(`Clicking "Book 08:00 – 12:00" → ${hostPath('facilities.example', '/bookings/new')}`), callouts: {} }) + '' ),
+        tile('Wingman needs you (today\'s hand-off, unchanged)', () => room({ body: PAGE.signin(), rows: tabs(roomTabs({ alert: true })) + toolbar({ url: 'https://facilities.example/login' })
+          + `<div class="browser-handoff"><p class="browser-handoff-text"><strong>Wingman needs you:</strong> Sign in with your work account. I will continue with the booking after that.</p><div class="browser-handoff-actions"><button class="outline-button small-button">I can't do this</button><button class="primary-button small-button">Done, continue</button></div></div>`,
+          foot: activity({ text: 'Wingman is waiting for you · 1:05' }) })),
+        tile('You took over: Wingman is paused here', () => room({ body: PAGE.rooms(), rows: tabs(roomTabs({})) + toolbar({ url: 'https://facilities.example/rooms/b-214' }),
+          foot: activity({ mode: 'yours', text: 'You have this tab. Wingman is paused here and waits.', right: '<button class="primary-button small-button">Hand back</button>', c: 3 }) })),
+        tile('Hand back, with a word for Wingman', () => room({ body: PAGE.rooms(), rows: tabs(roomTabs({})) + toolbar({ url: 'https://facilities.example/rooms/b-214' }),
+          foot: `<div class="b-handback has-callout"><span style="font-weight:600">Hand back to Wingman</span><div class="b-input b-focus">Book the afternoon instead, the morning is taken<span class="b-caret"></span></div><button class="text-button small-button">Keep it</button><button class="primary-button small-button">Hand back</button>${callout(4, 'top:-10px;left:40%')}</div>` })),
+      ],
+      notes: [
+        'The action and its target come from the browser tool\'s operation; the address from Wingman\'s own pointer (the same hover event as yours). No glow, no tint, nothing drawn in the page.',
+        'Wingman\'s hand-off stays the bar above the page, unchanged; the activity line counts the wait.',
+        'Take over (or Ctrl+Shift+P in the panel) pauses Wingman\'s browser actions in this tab; the chat shows "Paused: you have the browser". The line turns grey with Hand back.',
+        'Hand back takes an optional note, which reaches Wingman as your message in the chat. A strip that pushes the page, never a box over it.',
+      ],
+    },
+  ],
+  questions: [
+    { q: 'Group tabs into Wingman\'s and yours?', rec: 'yes in this direction: the 8-tab budget is Wingman\'s, and the user sees at a glance which tabs Wingman may close.' },
+    { q: 'Show Wingman\'s browsing timeline in the Library (pages it opened, read and closed in this chat)?', rec: 'yes: it is the chat\'s own record, already known to Wingman; it answers "where did it go?" without reading the chat.' },
+    { q: '"Ask Wingman" as the last row when typing in the address?', rec: 'yes, only putting the text in the message box. If it ever starts a task by itself, drop it.' },
+    { q: 'Replace the purple bar above the page with the activity line under it?', rec: 'yes: the page stops jumping each time Wingman acts, and Take over sits next to what Wingman is doing.' },
+  ],
+});
+</script>
+</body>
+</html>
