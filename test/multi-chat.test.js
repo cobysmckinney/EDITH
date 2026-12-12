@@ -209,6 +209,20 @@ test("the working-chat limit is enforced and global settings wait for every chat
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
+test("a chat whose first task is still running is already in the saved list, with its recovery record (#774)", async () => {
+  let saved = null;
+  const store = { load: () => saved && structuredClone(saved), save: (data) => { saved = structuredClone(data); } };
+  const gate = deferred();
+  const { manager, first } = await managerWith(async (messages, signal) => { await abortable(gate.promise, signal); return final("reply"); }, { store });
+  assert.equal(saved, null, "nothing has changed yet");
+  const run = manager.submit(first, "a long first task").done;
+  await until(() => manager.get(first).agent.busy && saved !== null, "first task saved");
+  assert.deepEqual(saved.chats.map((chat) => [chat.id, chat.sessionId]), [[first, manager.get(first).agent.recoveryId]]);
+  gate.resolve();
+  await run;
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
 test("closing a working chat stops only it, and the open-chat list is restored on restart", async () => {
   let saved = null;
   const store = { load: () => saved && structuredClone(saved), save: (data) => { saved = structuredClone(data); } };

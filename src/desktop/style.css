@@ -922,6 +922,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .update-bar-progress { width: 120px; accent-color: var(--attention); }
 .place-row.has-dot { position: relative; }
 .nav-dot { position: absolute; top: 7px; left: 23px; width: 7px; height: 7px; border-radius: 50%; background: var(--attention); }
+.update-ready-bar.is-notice { background: var(--raised); }
 .background-banner { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; padding: 12px 14px; border-radius: var(--radius); background: var(--success-tint); color: var(--ink); font-size: 13px; }
 .provider-row { display: flex; align-items: center; gap: 14px; }
 .provider-row .row-title { flex-wrap: wrap; }

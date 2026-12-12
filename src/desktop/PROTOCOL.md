@@ -534,6 +534,23 @@ after setup, when the shown chat is ready and no question is waiting.
 Settings, Updates replays the tour or the newest release's "What's new".
 To announce a feature, add a step whose `since` is the release version.
 
+### Unclean exit (`window.edith.uncleanExit`)
+
+When the run before this one ended without a clean quit (killed, crashed
+hard, or the computer lost power), the boot guard's launch record says so
+(`src/update/boot-guard.js`); the main process reports it once as a
+`previous_run_unclean` incident pack (`src/desktop/unclean-exit.js`) and
+keeps a notice for the window until it is closed.
+
+| Method | Resolves to | Notes |
+| --- | --- | --- |
+| `notice()` | `{ at, pack, restored }` or `null` | `at`: when the last run was last known to be alive (ISO time); `pack`: the name of the incident pack (or of the newest pack when it could not be saved), for `debugPack(pack, 'contents')`, or `null`; `restored`: chats were open and opened again. |
+| `dismiss()` | `true` | Closes the notice for the rest of this run. |
+
+Show "Wingman closed unexpectedly at <time>." (and "Your chats were
+restored." when `restored`) once, with Details opening the pack. There is no
+report action: nothing is sent anywhere.
+
 ### Connections (`window.edith.connections`)
 
 Settings, Connections: the Microsoft 365 sign-in (`src/desktop/connections.js`

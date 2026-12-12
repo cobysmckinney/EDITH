@@ -20,6 +20,8 @@ export const CHANGES_DIR = join(CONFIG_DIR, "changes");
 export const SCRATCH_DIR = join(CONFIG_DIR, "scratch");
 export const LOG_DIR = join(CONFIG_DIR, "logs");
 export const DEBUG_DIR = join(CONFIG_DIR, "debug");
+// The desktop's local crash dumps (src/crash-dumps.js). Never uploaded.
+export const CRASH_DIR = join(CONFIG_DIR, "crashes");
 export const MEMORY_DIR = join(CONFIG_DIR, "memory");
 export const ATTACHMENTS_DIR = join(CONFIG_DIR, "attachments");
 export const DOWNLOADS_DIR = join(CONFIG_DIR, "downloads");

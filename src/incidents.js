@@ -26,9 +26,11 @@ export function onIncidentSaved(callback) {
 }
 
 // Kinds are short identifiers ("request_failed", "tool_exception", ...).
+// previousRun: what the launch record kept of a run that ended without a
+// clean quit (previous_run_unclean; src/debug.js keeps only its facts).
 // Returns the saved path, or null when throttled, disabled or failed.
 // Never throws: reporting a failure must not cause another one.
-export function reportIncident(kind, { error, phase } = {}) {
+export function reportIncident(kind, { error, phase, previousRun } = {}) {
   const safeKind = /^[a-z0-9_]{1,40}$/.test(kind) ? kind : "other";
   recordDiagnostic("incident", { kind: safeKind, phase, error });
   if (!eventLogEnabled() || !underDailyCap()) return null;
@@ -36,7 +38,7 @@ export function reportIncident(kind, { error, phase } = {}) {
   if (now - (lastSaved.get(safeKind) ?? 0) < THROTTLE_MS) return null;
   lastSaved.set(safeKind, now);
   try {
-    const path = saveDebugPack(buildDebugPack({ incident: { kind: safeKind, phase, error } }));
+    const path = saveDebugPack(buildDebugPack({ incident: { kind: safeKind, phase, error, previousRun } }));
     saved++;
     try { listener(path, safeKind); } catch {}
     return path;

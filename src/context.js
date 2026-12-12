@@ -7,6 +7,9 @@ export const HOST_RESULT_PREFIX = "WINGMAN HOST RESULT";
 export const SUMMARY_PREFIX = "WINGMAN CONVERSATION SUMMARY";
 export const PROTOCOL_ERROR_PREFIX = "WINGMAN HOST PROTOCOL ERROR";
 export const CLIENT_NOTE_PREFIX = "WINGMAN CLIENT NOTE";
+// How a recovery checkpoint's result for an operation still in flight
+// begins (src/agent/recovery.js): whether it ran is unknown.
+export const RECOVERY_BOUNDARY = "Recovery boundary:";
 
 // Before the rename to Wingman these markers began with EDITH, and
 // conversations saved then still hold them. Every check of a marker goes
