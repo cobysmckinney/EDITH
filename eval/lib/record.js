@@ -32,11 +32,11 @@ export function weightedTokens({ prompt = 0, cached = 0, cacheWrite = 0 } = {}) 
 
 // The request's own counts, from the diagnostics events the engine recorded
 // for it (src/telemetry.js): request_started and request_finished of each
-// user turn, and tool_finished for the tools it ran. Background requests
-// (a title, a learning review) are left out.
+// user turn, tool_finished for the tools it ran and context_compacted for
+// each compaction. Background requests (a title, a learning review) are left out.
 export function countsFromEvents(events) {
   const turns = new Set(events.filter((event) => event.event === "request_started" && event.kind === "turn").map((event) => event.request));
-  const counts = { requests: 0, rounds: 0, tool_calls: 0, tool_failures: 0, max_result_chars: 0,
+  const counts = { requests: 0, rounds: 0, tool_calls: 0, tool_failures: 0, compactions: 0, max_result_chars: 0,
     tokens: { prompt: 0, cached: 0, cache_write: 0, completion: 0, weighted: 0 }, tools: {} };
   for (const event of events) {
     if (!turns.has(event.request)) continue;
@@ -48,6 +48,8 @@ export function countsFromEvents(events) {
       counts.tokens.cached += finite(event.cached_tokens);
       counts.tokens.cache_write += finite(event.cache_write_tokens);
       counts.tokens.completion += finite(event.completion_tokens);
+    } else if (event.event === "context_compacted") {
+      counts.compactions++;
     } else if (event.event === "tool_finished" && typeof event.tool === "string" && NAME.test(event.tool)) {
       counts.tool_calls++;
       if (event.ok === false) counts.tool_failures++;

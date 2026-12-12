@@ -27,6 +27,9 @@ that protect the folder by name match every name it has had or will have.
 - Verify syntax after changes.
 - Do not claim something was tested unless it was actually tested.
 - A user-visible change adds a release-note fragment (docs/releases/unreleased/).
+- A change to what the model reads (src/protocol.js, tool descriptions, skills, src/context.js,
+  src/agent/request-builder.js, src/model-runtimes/) pastes the eval smoke delta and the request-budget
+  diff in its pull request; the full suite runs before each release (docs/maintaining.md, Evals).
 
 ## Project
 - Node.js 24+ (on Windows, the Node inside the pinned desktop runtime)

@@ -1,0 +1,10 @@
+From: BrightSmile Dental <reception@brightsmile.example>
+Date: 2026-12-02
+Subject: Your check-up appointment
+
+Dear patient,
+
+Your check-up is booked for 2026-12-15 at 09:30 with Dr. Okafor.
+Please reply to confirm the appointment, or to ask for another time.
+
+BrightSmile Dental reception
