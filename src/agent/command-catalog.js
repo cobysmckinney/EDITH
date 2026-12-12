@@ -151,7 +151,9 @@ export const COMMANDS = [
     "A stale lock from a scheduler that exited uncleanly is reclaimed automatically,\n" +
     "unless a task process it started is still running; stop that process first.\n" +
     "An interrupted task is marked interrupted and never re-run automatically.\n" +
-    "/schedule lists, pauses, resumes, runs or removes jobs." },
+    "/schedule lists, pauses, resumes, runs or removes jobs. In the desktop app,
+" +
+    "/schedule alone opens Upcoming on the Bots page; /schedule list prints the jobs." },
   { name: "/usage", description: "Show token usage and cost", help:
     "Token counts (and cost estimates when PRICE_* is set) for the last request,\n" +
     `this conversation, today and recent days. Totals are kept in ${DATA_DIR_LABEL}/usage.json.` },
