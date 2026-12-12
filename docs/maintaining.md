@@ -13,7 +13,7 @@ Node.js 22.13 or newer. Run `npm ci` once, then:
 | `npm start scheduler` | The headless scheduler. |
 | `npm run debug` | Save a debug pack (`node src/main.js debug`). |
 | `npm test` | The test suite. |
-| `npm run test:desktop` | The desktop smoke test: the real Electron window with an isolated home and a local fake provider (`test/desktop-smoke.js`). `-- --setup` starts without configuration and goes through first-run setup. |
+| `npm run test:desktop` | The desktop smoke test: the real Electron window with an isolated home and a local fake provider (`test/desktop-smoke.js`). `-- --setup` starts without configuration and goes through first-run setup. Its checks use the page's own focus, so it passes with another window in front; `-- --os-focus` (CI) also checks what needs the operating system's focus (the system clipboard, typing into a page), and `-- --window-in-front` puts a window of its own in front of the app's to check that. |
 | `npm run build` | Rebuild the renderer (`build:desktop`) and the website's demo (`build:site`). |
 | `npm run docs:build` | Rebuild the generated parts of `docs/`. |
 | `npm run site:record` | Record the demo's runs again (Windows). |
