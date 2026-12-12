@@ -517,7 +517,17 @@ const STATUS_VIEW = {
 
 // What the sidebar shows for one chat: a label, a tone for its icon, and
 // whether it waits on the user.
+// A chat whose browser waits on the user (withBrowserWaits) says for what.
+const BROWSER_WAIT_LABEL = {
+  handoff: 'Needs you in its browser',
+  certificate: 'Choose a certificate in its browser',
+  dialog: 'A page in its browser asks you',
+};
+
 export function chatStatusView(summary) {
+  if (BROWSER_WAIT_LABEL[summary?.browserWait] && summary.status !== 'awaiting_approval') {
+    return { status: 'awaiting_approval', tone: 'attention', label: BROWSER_WAIT_LABEL[summary.browserWait] };
+  }
   const status = STATUS_VIEW[summary?.status] ? summary.status : 'idle';
   const view = { status, ...STATUS_VIEW[status] };
   if (status === 'awaiting_approval' && summary.promptKind && summary.promptKind !== 'confirm') view.label = 'Needs your answer';
@@ -679,11 +689,23 @@ export function approvalView(prompt) {
 // then a problem, then a finished result not looked at yet.
 // What waits on the user: an approval or answer, then a problem. A result
 // not yet read (done) is not waiting: it shows its check in Chats.
+// A chat whose browser waits on the user (a hand-off, a page's dialog, a
+// certificate to choose: withBrowserWaits) waits like an approval.
 const ATTENTION_ORDER = { awaiting_approval: 0, error: 1 };
-const needsAttention = (summary) => Object.hasOwn(ATTENTION_ORDER, summary.status);
+const needsAttention = (summary) => Object.hasOwn(ATTENTION_ORDER, summary.status) || Boolean(summary.browserWait);
+const urgency = (summary) => (summary.browserWait ? 0 : ATTENTION_ORDER[summary.status]);
 // Newest first.
 const byNewest = (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
-const byUrgency = (a, b) => (ATTENTION_ORDER[a.status] - ATTENTION_ORDER[b.status]) || byNewest(a, b);
+const byUrgency = (a, b) => (urgency(a) - urgency(b)) || byNewest(a, b);
+
+// The chats' summaries with what each one's browser waits on the user for
+// (browserWait), from the browser's state (browser-panel-view.js:
+// [{ chat, kind }]). The list itself when no browser waits.
+export function withBrowserWaits(list, waiting) {
+  if (!Array.isArray(waiting) || !waiting.length) return list;
+  const kinds = new Map(waiting.map(item => [item.chat, item.kind]));
+  return list.map(summary => (kinds.has(summary.id) ? { ...summary, browserWait: kinds.get(summary.id) } : summary));
+}
 
 // How many open chats wait on the user (the sidebar's Needs you, and bots'
 // chats that wait), for the "Show sidebar" buttons.
