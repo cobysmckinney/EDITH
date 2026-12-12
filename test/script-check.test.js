@@ -4,20 +4,17 @@
 // installed, else Windows PowerShell 5.1) and skip elsewhere; tests that
 // depend on the host's edition check scriptHost(). The PowerShell 7 worker
 // tests also run wherever a pwsh is on PATH.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-script-check-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
+// HOME and the workspace are set before src/ is imported; after the tests
+// the harness runs the teardowns below, restores the environment and
+// removes the folder with retries (a child can still hold it on Windows).
+const harness = fixtureHome("script-check", { workspace: true });
+const { root: fixture, home, workspace } = harness;
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
@@ -43,12 +40,8 @@ beforeEach(() => {
   configureScriptCheck({ gateTimeoutMs: defaults.gateTimeoutMs, startGateTimeoutMs: defaults.startGateTimeoutMs, platform: defaults.platform,
     edition: defaults.edition, label: defaults.label });
 });
-after(() => {
+harness.teardown(() => {
   disposeScriptCheck();
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 const marker = join(workspace, "marker.txt");
@@ -519,6 +512,9 @@ test("the worker describes a module's command without importing (running) the mo
   ].join("\r\n"));
   const savedModulePath = process.env.PSModulePath;
   process.env.PSModulePath = `${modules};${savedModulePath}`;
+  // A worker an earlier test started has already looked up commands with the
+  // old module path, and PowerShell keeps what it found: start a new one.
+  disposeScriptCheck();
   try {
     const parsed = await parsePowerShell("Invoke-WingmanProbe -X 1; iwp; Get-WingmanProbe; Get-ChildItem; Set-Content x y; whoami", { resolveTypes: true, readOnly: true, timeoutMs: 60_000 });
     assert.equal(parsed.ok, true);
@@ -538,6 +534,9 @@ test("the worker describes a module's command without importing (running) the mo
     assert.equal(existsSync(marker), false, "the module's code never ran");
   } finally {
     process.env.PSModulePath = savedModulePath;
+    disposeScriptCheck();
+    // The next test finds a worker ready, as it would have without this one.
+    await parsePowerShell("Get-Date", { timeoutMs: 60_000 });
   }
 });
 

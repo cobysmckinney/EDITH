@@ -2,6 +2,11 @@
 // configuration and a local fake provider; never touches the user's credentials.
 // --setup starts without configuration and goes through first-run setup.
 // Screenshots: set EDITH_DESKTOP_SCREENSHOT_DIR, or pass --screenshots.
+// Focus: checks use the page's own focus (document.activeElement), so the
+// run passes with another window in front, such as another session's smoke
+// test. --os-focus (CI) also checks what needs the operating system's focus:
+// the system clipboard and typing into a page. --window-in-front puts a
+// window of its own in front of the app's, to check that the run passes so.
 import { app, BrowserWindow, clipboard, dialog, nativeTheme, webContents } from 'electron';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
@@ -277,6 +282,9 @@ function fakeProvider(request, response, body) {
 
 async function runSmoke() {
 const setupMode = process.argv.includes('--setup');
+const osFocus = process.argv.includes('--os-focus');
+const windowInFront = process.argv.includes('--window-in-front');
+if (osFocus && windowInFront) throw new Error('--os-focus and --window-in-front contradict each other.');
 const fixture = mkdtempSync(join(os.tmpdir(), 'edith-desktop-smoke-'));
 const originalHome = os.homedir;
 os.homedir = () => fixture;
@@ -365,6 +373,28 @@ try {
   for (let i = 0; !BrowserWindow.getAllWindows().length && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 25));
   const window = BrowserWindow.getAllWindows()[0];
   if (window.webContents.isLoading()) await new Promise(resolve => window.webContents.once('did-finish-load', resolve));
+  // A window other windows cover is hidden to its page (Chromium tracks what
+  // is covered): it draws nothing, and a resize never reaches it, so the
+  // layout checks would wait forever. Without --os-focus another window may
+  // be in front, so the page keeps drawing; CI keeps the app's own setting.
+  if (!osFocus) window.webContents.setBackgroundThrottling(false);
+  // --window-in-front: an empty window of the smoke test's own over the app's,
+  // as another program would be, for the whole run. It loads nothing.
+  // stayBehind() waits until it is in front, before the checks that would notice.
+  let frontWindow = null;
+  const stayBehind = async () => {
+    if (!frontWindow) return;
+    frontWindow.focus();
+    for (let i = 0; i < 80 && window.isFocused(); i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(window.isFocused(), false, "with --window-in-front the app's window is not the focused one");
+  };
+  if (windowInFront) {
+    frontWindow = new BrowserWindow({ width: 480, height: 360, title: 'In front of Wingman', webPreferences: { sandbox: true, contextIsolation: true } });
+    // The app focuses its own window at times (the find bar, a page's
+    // dialog); another program in front would keep the front, so this does.
+    window.on('focus', () => setImmediate(() => { if (!frontWindow.isDestroyed()) frontWindow.focus(); }));
+    await stayBehind();
+  }
   const errors = [];
   window.webContents.on('console-message', (_event, level, message) => { if (level >= 3) errors.push(message); });
   const js = code => window.webContents.executeJavaScript(code);
@@ -395,6 +425,28 @@ try {
     for (let i = 0; i < tries; i++) { if (await js(code)) return; await new Promise(resolve => setTimeout(resolve, 25)); }
     throw new Error(`Timed out: ${code}`);
   }
+  // What a click copies. With --os-focus: the system clipboard, which a page
+  // writes only while its window has the operating system's focus; the
+  // user's clipboard is put back afterwards, and its contents are never
+  // printed. Otherwise: what the page hands navigator.clipboard, stood in for
+  // in the page, so the check does not depend on which window is in front.
+  async function watchClipboard(body) {
+    if (!osFocus) {
+      await js("window.smokeCopied = ''; navigator.clipboard.writeText = async text => { window.smokeCopied = String(text); }; true");
+      try { return await body(() => js('window.smokeCopied')); }
+      finally { await js('delete navigator.clipboard.writeText; delete window.smokeCopied; true'); }
+    }
+    const saved = clipboard.readText();
+    try {
+      clipboard.writeText('');
+      window.focus(); window.webContents.focus();
+      return await body(async () => clipboard.readText());
+    } finally { if (typeof saved === 'string') clipboard.writeText(saved); }
+  }
+  const copiedBecomes = async (copied, check) => {
+    for (let i = 0; i < 40; i++) { if (check(await copied())) return true; await new Promise(resolve => setTimeout(resolve, 50)); }
+    return false;
+  };
   // The sections without an icon of their own open from the More menu.
   const openMoreMenu = async () => {
     if (!(await js("!!document.getElementById('nav-menu')"))) await js("document.getElementById('nav-more').click()");
@@ -529,24 +581,17 @@ try {
     await shot('reply-files');
     rmSync(written, { force: true });
     assert.equal(await js(`window.edith.chats.clearDirectory(${JSON.stringify(chatId)})`), null);
-    // The user's clipboard is restored afterwards, and its contents are never printed.
-    const savedClipboard = await clipboard.readText();
-    const clipboardBecomes = async (check) => {
-      for (let i = 0; i < 40; i++) { if (check(await clipboard.readText())) return true; await new Promise(resolve => setTimeout(resolve, 50)); }
-      return false;
-    };
-    try {
-      await clipboard.writeText('');
-      window.focus(); window.webContents.focus();
+    await stayBehind();
+    await watchClipboard(async copied => {
       await window.webContents.executeJavaScript("lastTurn().querySelector('.message-actions button').click()", true);
       // The answer (after the file step the fixture model sends its usual
       // reply) copies as its Markdown source, not the rendered text.
       const lines = text => text.replace(/\r\n/g, '\n');
-      assert.ok(await clipboardBecomes(text => lines(text).startsWith('## Ready\n\nA **clean** reply with [the docs](https://example.com/docs)')), 'a reply copies as its Markdown');
+      assert.ok(await copiedBecomes(copied, text => lines(text).startsWith('## Ready\n\nA **clean** reply with [the docs](https://example.com/docs)')), 'a reply copies as its Markdown');
       await window.webContents.executeJavaScript("document.getElementById('copy-conversation').click()", true);
-      assert.ok(await clipboardBecomes(text => lines(text).includes('### You\n\nWrite the summary file\n\n### Wingman\n\n## Ready\n\nA **clean** reply')),
+      assert.ok(await copiedBecomes(copied, text => lines(text).includes('### You\n\nWrite the summary file\n\n### Wingman\n\n## Ready\n\nA **clean** reply')),
         'the conversation copies as Markdown, without the work steps');
-    } finally { if (typeof savedClipboard === 'string') await clipboard.writeText(savedClipboard); }
+    });
     // Show in folder takes only an id this chat recorded.
     assert.match(await js(`window.edith.chats.revealFile(${JSON.stringify(chatId)}, 987654).then(() => 'revealed', error => error.message)`), /not one this chat recorded/);
     assert.equal(await js("!!document.getElementById('folder-open')"), true, 'the folder bar opens its folder');
@@ -652,9 +697,14 @@ try {
     assert.equal(await js("document.getElementById('browser-address').value"), `${site}/site/form`);
     // Its profile is Wingman's own folder, and the user's typing reaches the page.
     assert.equal(existsSync(join(fixture, '.edith', 'browser')), true, 'the browser profile lives in ~/.edith/browser');
+    // A key reaches the page only while its window has the operating
+    // system's focus (--os-focus); otherwise text is put into the field the
+    // page has focused, as an input method would.
+    await stayBehind();
     await page.executeJavaScript("document.getElementById('name').focus(); document.getElementById('name').value = ''");
-    page.focus();
-    page.sendInputEvent({ type: 'char', keyCode: 'Z' });
+    assert.equal(await page.executeJavaScript("document.activeElement?.id"), 'name', 'the shown page focuses its field');
+    if (osFocus) { window.focus(); page.focus(); page.sendInputEvent({ type: 'char', keyCode: 'Z' }); }
+    else page.insertText('Z');
     for (let i = 0; i < 80 && await page.executeJavaScript("document.getElementById('name').value") !== 'Z'; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(await page.executeJavaScript("document.getElementById('name').value"), 'Z', 'typing in the shown page works');
     await page.executeJavaScript("document.getElementById('name').value = 'Old name'");
@@ -748,7 +798,8 @@ try {
 
     // Find in page: Ctrl+F in the page opens the bar under the toolbar, which
     // counts the matches; Escape closes it.
-    page.focus();
+    await stayBehind();
+    if (osFocus) page.focus();
     page.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] });
     await until("!!document.querySelector('.browser-find input') && document.activeElement === document.querySelector('.browser-find input')");
     await fill('.browser-find input', 'order');
@@ -912,6 +963,7 @@ try {
       const chosen = () => ownPage.executeJavaScript("document.getElementById('out')?.textContent ?? ''");
       for (let i = 0; i < 200 && await ownPage.executeJavaScript('document.readyState') !== 'complete'; i++) await pause();
       // A click lands only once the page is drawn: click until the field has its file.
+      await stayBehind();
       for (let attempt = 0; attempt < 8 && await chosen() !== 'Chose chosen-report.txt'; attempt++) {
         ownPage.sendInputEvent({ type: 'mouseDown', x: 60, y: 75, button: 'left', clickCount: 1 });
         ownPage.sendInputEvent({ type: 'mouseUp', x: 60, y: 75, button: 'left', clickCount: 1 });
@@ -1339,21 +1391,13 @@ try {
   assert.equal(await js("[...document.querySelectorAll('#messages a')].map(a => a.getAttribute('href')).join(' ')"), 'https://example.com/docs');
   assert.equal(await js("document.querySelectorAll('#messages a[href^=javascript]').length"), 0);
   assert.equal(await js("document.querySelectorAll('#messages pre .copy-code').length"), 1);
-  // The copy button writes the code to the clipboard. The user's clipboard is
-  // restored afterwards, and its contents are never printed.
-  const savedClipboard = await clipboard.readText();
-  try {
-    await clipboard.writeText('');
-    window.focus(); window.webContents.focus();
+  // The copy button copies the code.
+  await stayBehind();
+  await watchClipboard(async copied => {
     await window.webContents.executeJavaScript("document.querySelector('#messages pre .copy-code').click()", true);
     await until("document.querySelector('#messages pre .copy-code').textContent === 'Copied'");
-    let copied = false;
-    for (let i = 0; i < 40 && !copied; i++) {
-      copied = (await clipboard.readText()).trimEnd() === 'const ready = true;';
-      if (!copied) await new Promise(resolve => setTimeout(resolve, 50));
-    }
-    assert.ok(copied, 'the copy button did not put the code block on the clipboard');
-  } finally { if (typeof savedClipboard === 'string') await clipboard.writeText(savedClipboard); }
+    assert.ok(await copiedBecomes(copied, text => text.trimEnd() === 'const ready = true;'), 'the copy button did not put the code block on the clipboard');
+  });
   assert.equal(await js("document.getElementById('activity').hidden"), true);
   await shot('conversation');
 
@@ -1823,7 +1867,13 @@ try {
   await until("!!document.querySelector('main[aria-label=Usage] .usage-tile')");
   assert.equal(await js("document.querySelectorAll('main[aria-label=Usage] .usage-bar').length"), 7);
   assert.equal(await js("document.querySelector('main[aria-label=Usage] .usage-models td')?.textContent"), 'fixture');
-  await js("[...document.querySelectorAll('main[aria-label=Usage] .usage-bar')].at(-1).focus()");
+  // focus() moves the page's focus, but the focus event fires only while the
+  // window has the operating system's focus: without it, send the event.
+  await js(`(() => {
+    const bar = [...document.querySelectorAll('main[aria-label=Usage] .usage-bar')].at(-1);
+    bar.focus();
+    if (!document.hasFocus()) bar.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+  })()`);
   await until("!!document.querySelector('main[aria-label=Usage] .usage-tooltip')");
   await shot('usage');
   await js("[...document.querySelectorAll('main[aria-label=Usage] .segmented button')].find(button => button.textContent === '24 hours').click()");
