@@ -6,6 +6,15 @@ variables, window.edith, the `edith` command, the AppUserModelID
 EDITH.Desktop, the "EDITH" message role, the signed manifest's name and
 the release file names. Everything people read says Wingman.
 
+Stored formats and exchanged names: a reader that accepts a new name lands
+before anything writes it, and every release must run on data the next
+release wrote. Until 27.1.0 ships, whatever new code writes must stay
+readable by 6.4 or be kept where 6.4 does not look (#826).
+The data folder comes only from src/data-dir.js (CONFIG_DIR in
+src/constants.js): code never builds `~/.edith` itself, and text that names
+the folder uses DATA_DIR_LABEL (test/wingman-names.test.js checks). Checks
+that protect the folder by name match every name it has had or will have.
+
 ## Code
 - Prefer small functions with one responsibility.
 - Use descriptive names.
