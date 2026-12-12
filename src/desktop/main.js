@@ -789,7 +789,12 @@ function installBrowserHandlers() {
     // Wingman handed a tab to the user and waits: get their attention.
     onHandoff: () => { if (window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true); },
     // A chat at work keeps its tabs loaded (#810).
-    chatWorking: chatId => chats.busy(chatId) });
+    chatWorking: chatId => chats.busy(chatId),
+    // A tab handed back with a note nothing waited for (#848): the note is
+    // the user's message in the tab's own chat. Never logged.
+    onHandBackNote: ({ chat, note }) => {
+      chats.handBackNote(chat, note).catch(() => recordDiagnostic('browser_take_over', { kind: 'note_not_posted' }));
+    } });
   browser.attachWindow(window);
   browser.showChat(chats.list().activeChatId);
   setBrowserHost({ run: browser.run, describe: browser.describe, pageSite: browser.pageSite, endRun: browser.endRun });
