@@ -48,7 +48,8 @@ export async function startDesktop(argv, { runtime, execPath = process.execPath,
     await importMain();
     return 'here';
   }
-  startAsNode([argv[1], 'desktop', '--detach'], { spawnChild, execPath, env });
+  // Its options go along (--hidden: the sign-in entry starts it in the tray).
+  startAsNode([argv[1], 'desktop', '--detach', ...argv.slice(3).filter(arg => arg !== '--detach')], { spawnChild, execPath, env });
   return 'handed-over';
 }
 

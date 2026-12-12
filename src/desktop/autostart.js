@@ -1,18 +1,25 @@
-// "Run scheduled tasks and bots when Wingman is closed": a per-user sign-in
-// entry that starts the background scheduler (src/scheduler-daemon.js,
-// `node src/main.js scheduler --sign-in`) hidden. Off by default. It is one
-// more shortcut, like the ones the installers create: it runs the install
-// folder's launcher with the program that runs it (EDITH_NODE: on Windows the
-// desktop runtime, elsewhere this computer's Node.js), so it keeps working
-// across updates (the launcher starts the active release) and installs nothing.
+// The sign-in entry: "Start Wingman in the tray at sign-in" on Windows and
+// macOS, "Run scheduled tasks and bots when Wingman is closed" on Linux. Off
+// by default. On Windows and macOS it starts the desktop with no window
+// (`src/main.js desktop --hidden`): Wingman waits in the tray and runs the
+// scheduler there (src/desktop/tray-host.js, #776). On Linux it starts the
+// background scheduler (src/scheduler-daemon.js, `node src/main.js scheduler
+// --sign-in`) hidden. It is one more shortcut, like the ones the installers
+// create: it runs the install folder's launcher with the program that runs it
+// (EDITH_NODE: on Windows the pinned desktop runtime, elsewhere this
+// computer's Node.js), so it keeps working across updates (the launcher
+// starts the active release) and installs nothing.
 //
 //   Windows  a value under HKCU\Software\Microsoft\Windows\CurrentVersion\Run
-//            (written with reg.exe, which Constrained Language Mode allows);
-//            it starts the scheduler with --detach, so no window stays open.
+//            (written with reg.exe, which Constrained Language Mode allows).
 //            Task Manager's Startup apps can switch it off too; that shows.
 //   Linux    an XDG autostart entry, ~/.config/autostart/edith-scheduler.desktop
 //   macOS    a LaunchAgent, ~/Library/LaunchAgents/<label>.plist (from the
 //            next sign-in; Wingman does not load it into launchd itself)
+//
+// An entry an older release wrote (`scheduler --detach --sign-in` on Windows,
+// `scheduler --sign-in` on macOS) is rewritten at startup while the switch is
+// on (repair), as one under the name from before 5.5 is moved.
 //
 // The renderer sends only a boolean; every path and command is built here.
 import { execFile, spawn } from "node:child_process";
@@ -22,6 +29,7 @@ import { homedir } from "node:os";
 import { writeWholeFile } from "../core/store.js";
 import { asNodeEnvironment } from "../launcher-executable.js";
 import { backgroundWanted, setBackgroundWanted, runningDaemon } from "../scheduler-daemon.js";
+import { HIDDEN_FLAG, hasTray, trayPlace } from "./tray-host.js";
 
 export const ENTRY_NAME = "Wingman scheduler";
 // The Run value's name before the rename to Wingman (5.5). Found under it,
@@ -32,10 +40,15 @@ const APPROVED_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\E
 const LAUNCH_AGENT_LABEL = "computer.ascii.edith.scheduler";
 const NO_NODE = "Start Wingman from its shortcut to use this; Wingman then knows which program starts it.";
 
-// The command the entry runs: [executable, ...arguments].
+// The command the entry runs: [executable, ...arguments]. Where there is a
+// tray, the desktop starts hidden in it: on Windows in the runtime's own
+// process (src/desktop/electron-launcher.js), on macOS from Node.js, which
+// starts the runtime and exits (--detach). Elsewhere the background scheduler.
 export function signInCommand({ node, root, platform = process.platform }) {
   const joinPath = platform === "win32" ? win32.join : posix.join;
-  return [node, joinPath(root, "src", "main.js"), "scheduler", ...(platform === "win32" ? ["--detach"] : []), "--sign-in"];
+  const launcher = joinPath(root, "src", "main.js");
+  if (hasTray(platform)) return [node, launcher, "desktop", ...(platform === "darwin" ? ["--detach"] : []), HIDDEN_FLAG];
+  return [node, launcher, "scheduler", "--sign-in"];
 }
 
 // --- Windows: the Run key ------------------------------------------------------
@@ -160,7 +173,7 @@ function linuxEntry({ home, env }) {
 
 const xml = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-export function launchAgentText(command, home) {
+export function launchAgentText(command, home, { interactive = false } = {}) {
   return ['<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
     '<plist version="1.0">', "<dict>",
@@ -168,7 +181,7 @@ export function launchAgentText(command, home) {
     "  <key>ProgramArguments</key>", "  <array>", ...command.map((part) => `    <string>${xml(part)}</string>`), "  </array>",
     "  <key>WorkingDirectory</key>", `  <string>${xml(home)}</string>`,
     "  <key>RunAtLoad</key>", "  <true/>",
-    "  <key>ProcessType</key>", "  <string>Background</string>",
+    "  <key>ProcessType</key>", `  <string>${interactive ? "Interactive" : "Background"}</string>`,
     "</dict>", "</plist>", ""].join("\n");
 }
 
@@ -182,7 +195,8 @@ function macEntry({ home }) {
       const parts = [...(/<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text)?.[1] ?? "").matchAll(/<string>([\s\S]*?)<\/string>/g)].map((match) => match[1]);
       return { command: parts.join("\n"), switchedOffElsewhere: false };
     },
-    async write(command) { writeFileAtomically(path, launchAgentText(command, home)); },
+    // The desktop in the menu bar is an app the user sees, not a background job.
+    async write(command) { writeFileAtomically(path, launchAgentText(command, home, { interactive: command.includes(HIDDEN_FLAG) })); },
     // A LaunchAgent file has no switch of its own to keep.
     async rewrite(command) { await this.write(command); },
     async remove() { rmSync(path, { force: true }); },
@@ -200,14 +214,18 @@ export function createSignInStart({ platform = process.platform, node = process.
   const entry = platform === "win32" ? windowsEntry({ reg, name: entryName }) : platform === "linux" ? linuxEntry({ home, env }) : platform === "darwin" ? macEntry({ home }) : null;
   const command = node && root ? signInCommand({ node, root, platform }) : null;
 
-  // { supported, enabled, reason?, current?, switchedOffElsewhere?, running }
+  // { supported, enabled, reason?, current?, switchedOffElsewhere?, running, tray }
   // enabled: the entry exists. current: it runs this install's launcher with
-  // this Node.js. running: a background scheduler is running now.
+  // this Node.js. running: a background scheduler is running now (on Windows
+  // and macOS, Wingman in the tray). tray: where the entry starts Wingman
+  // ("the notification area", "the menu bar"), or null where it starts the
+  // background scheduler (Linux).
   async function status() {
     const running = Boolean(runningDaemon());
-    if (!entry) return { supported: false, enabled: false, reason: "Not available on this operating system.", running };
+    const tray = hasTray(platform) ? trayPlace(platform) : null;
+    if (!entry) return { supported: false, enabled: false, reason: "Not available on this operating system.", running, tray };
     const found = await entry.read();
-    const base = { supported: Boolean(command), enabled: Boolean(found), running,
+    const base = { supported: Boolean(command), enabled: Boolean(found), running, tray,
       ...(found ? { current: Boolean(command) && found.command === entry.expected(command), switchedOffElsewhere: found.switchedOffElsewhere } : {}) };
     return command ? base : { ...base, reason: NO_NODE };
   }
@@ -230,9 +248,11 @@ export function createSignInStart({ platform = process.platform, node = process.
 
   // The window is closing with the switch on: start the background scheduler
   // now rather than at the next sign-in. It takes over the scheduler lock once
-  // this window lets it go. Nothing starts when one is already running.
+  // this window lets it go. Nothing starts when one is already running, or
+  // where the entry starts the desktop: there Wingman stays in the tray
+  // itself while it has work (src/desktop/tray-host.js).
   function startNow() {
-    if (!command || !backgroundWanted() || runningDaemon()) return false;
+    if (!command || hasTray(platform) || !backgroundWanted() || runningDaemon()) return false;
     const [executable, ...args] = command;
     // The desktop runtime starts it as Node at once (the Run value cannot set the variable).
     const child = spawnProcess(executable, args, { detached: true, stdio: "ignore", windowsHide: true, cwd: home, env: asNodeEnvironment(executable) });

@@ -13,6 +13,7 @@ import { downloadRelease } from '../update/updater.js';
 import { POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, powerShellHost, windowsSystemTool } from '../windows-system.js';
 import { asNodeEnvironment } from '../launcher-executable.js';
 import { updateDownloads } from './updates.js';
+import { HIDDEN_FLAG } from './tray-host.js';
 
 const require = createRequire(import.meta.url);
 const projectDirectory = fileURLToPath(new URL('../../', import.meta.url));
@@ -680,9 +681,11 @@ function existingDirectory(read) {
 // stands in when it is gone. Detached: the launcher exits once the window
 // starts. The desktop runtime (Windows) runs the launcher as Node, which
 // starts the active release's runtime, whichever release that is.
-export function relaunchCommand({ node, root, cwd = () => process.cwd(), env = process.env }) {
+// hidden: the new one starts in the tray with no window (the hidden host's
+// restart into an update, src/desktop/tray-host.js).
+export function relaunchCommand({ node, root, hidden = false, cwd = () => process.cwd(), env = process.env }) {
   const options = { detached: true, stdio: 'ignore', windowsHide: true, cwd: existingDirectory(cwd) ?? homedir() };
-  return [node, [join(root, 'src', 'main.js'), 'desktop', DETACH_FLAG],
+  return [node, [join(root, 'src', 'main.js'), 'desktop', DETACH_FLAG, ...(hidden ? [HIDDEN_FLAG] : [])],
     node && asNodeEnvironment(node, env).ELECTRON_RUN_AS_NODE ? { ...options, env: asNodeEnvironment(node, env) } : options];
 }
 

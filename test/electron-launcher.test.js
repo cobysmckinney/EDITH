@@ -137,6 +137,18 @@ test('"Restart to update" with the runtime runs the launcher as Node, which star
   assert.deepEqual(args, [join("C:", "Wingman", "src", "main.js"), "desktop", "--detach"]);
   assert.equal(options.env.ELECTRON_RUN_AS_NODE, "1");
   assert.equal(options.env.PATH, "x");
+  // From the tray, the new release starts hidden in it too (#776), on the same runtime.
+  const [hiddenFile, hiddenArgs] = relaunchCommand({ node: electron, root: join("C:", "Wingman"), hidden: true, cwd: () => tmpdir(), env: { PATH: "x" } });
+  assert.equal(hiddenFile, electron);
+  assert.deepEqual(hiddenArgs, [join("C:", "Wingman", "src", "main.js"), "desktop", "--detach", "--hidden"]);
+});
+
+test("the sign-in entry's --hidden goes along when the desktop is left to another runtime", async () => {
+  const spawned = [];
+  const result = await startDesktop([electron, launcher, "desktop", "--hidden"], { runtime: join("C:", "other", "electron.exe"), execPath: electron,
+    env: { PATH: "x" }, importMain: async () => assert.fail("not here"), spawnChild: recordingSpawn(spawned) });
+  assert.equal(result, "handed-over");
+  assert.deepEqual(spawned[0].args, [launcher, "desktop", "--detach", "--hidden"]);
 });
 
 test("the terminal reads the console's own input where the runtime's stdin is not a TTY", () => {
