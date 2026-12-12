@@ -3,13 +3,18 @@
 // news-only ones); after an update, the steps whose `since` is newer than the
 // release whose tour was last seen show as "What's new".
 //
-// To announce a feature in a release: add a step with `since` set to that
-// release's version (package.json). `target` is a CSS selector; a step whose
+// To announce a feature in a release: add a step with `since` set to the
+// first release of its line, in three parts: '27.2.0' for Wingman 27.2
+// (src/update/version-scheme.js; a test checks the form). Nightlies toward
+// it (27.2.0-beta.20270415) show the step already, since the suffix is
+// ignored. `target` is a CSS selector; a step whose
 // target is missing (or has no `target`) shows as a centred card. `area` says
 // where the target lives, so the app can open or close the sidebar for it.
 // `reveal: 'more'` holds the sidebar's More menu open for a target inside it
 // (the sections that are not pinned in nav-view.js).
 // `newsOnly` steps appear only in "What's new", not in the full tour.
+
+import { versionLine } from '../../update/version-scheme.js';
 
 export const BASELINE = '1.0.0';
 
@@ -96,7 +101,9 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-const majorMinor = version => String(version).split(/[-+]/)[0].split('.').slice(0, 2).join('.');
+// "27.1" for 27.1.0, a fix 27.1.2 and a nightly 27.1.0-beta.20270301 alike
+// (versionLine); "6.4" for 6.4.0.
+const majorMinor = version => versionLine(version) ?? String(version).split(/[-+]/)[0].split('.').slice(0, 2).join('.');
 
 function welcomeStep() {
   return { id: 'welcome', title: 'Welcome to Wingman',

@@ -121,7 +121,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     return {
       phase: state.phase, available: state.available, needsAdmin: state.available ? state.needsAdmin : null, blocker, progress: state.progress, error: state.error, checkedAt: state.checkedAt,
       channel: readActive(root).channel, channels: CHANNELS,
-      current: { version: current.version, commit: current.commit, releasedAt: current.releasedAt, checkout: current.checkout },
+      current: { version: current.version, commit: current.commit, releasedAt: current.releasedAt, checkout: current.checkout, channel: current.channel ?? null },
       latest: latest && { version: latest.version, commit: latest.commit, releasedAt: latest.releasedAt, channel: latest.channel, notes: latest.notes ?? "" },
       ready: ready && { version: ready.version, commit: ready.commit, releasedAt: ready.releasedAt },
       fallback: fallbackView(),

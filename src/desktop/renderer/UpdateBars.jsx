@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { fallbackHeadline } from './updates-view.js';
+import { fallbackHeadline, releaseName } from './updates-view.js';
 
 const api = window.edith;
 
@@ -12,7 +12,7 @@ export function UpdateReadyBar({ view, onError }) {
   if (!ready || hidden === ready.commit) return null;
   const restart = () => { setRestarting(true); api.updates.restart().catch(error => { setRestarting(false); onError(error); }); };
   return <div className="update-ready-bar" role="status">
-    <span><strong>Wingman {ready.version} is ready.</strong> Restart to use it; running tasks keep going and open here when they finish.</span>
+    <span><strong>{releaseName(ready)} is ready.</strong> Restart to use it; running tasks keep going and open here when they finish.</span>
     <button type="button" className="primary-button small-button" onClick={restart} disabled={restarting}>{restarting ? 'Restarting…' : 'Restart to update'}</button>
     <button type="button" className="icon-button" onClick={() => setHidden(ready.commit)} aria-label="Later">×</button>
   </div>;

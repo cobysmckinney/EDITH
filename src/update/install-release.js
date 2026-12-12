@@ -13,8 +13,8 @@
 // node_modules yet when this runs (test/installer-update.test.js checks).
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { currentRelease, isNewer } from "./release.js";
-import { activateVersion, addModules, channelRoot, latestForChannel, lockFingerprint, pruneVersions, selectChannel, stageVersion,
+import { currentRelease } from "./release.js";
+import { activateVersion, addModules, channelRoot, isUpdate, latestForChannel, lockFingerprint, pruneVersions, selectChannel, stageVersion,
   writeReleaseFiles, writeReleaseStamp, installModules } from "./updater.js";
 import { lockStaging, readActive, writeActive, CHANNELS } from "./versions.js";
 import { downloadBuffer, retrieve } from "./transport.js";
@@ -137,7 +137,7 @@ async function updateInstalled(root, channel, common) {
     const followed = channel ?? readActive(root).channel;
     const latest = await latestForChannel(followed, common);
     const current = currentRelease(channelRoot(root, followed));
-    if (!isNewer(latest, current)) {
+    if (!isUpdate(latest, current)) {
       selectChannel(root, followed);
       return { status: "up-to-date", directory: root, channel: followed, version: current.version ?? latest.version, commit: current.commit };
     }

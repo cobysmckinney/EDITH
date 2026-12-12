@@ -8,8 +8,10 @@
 //                                    here with npm ci (installs then need no npm)
 //   channels/<channel>.json(.sig)    the signed channel manifest (format 2)
 //
-// Usage: node scripts/release-ftp.js [--channel stable|beta] [--platform win32-x64[,linux-x64...]]
+// Usage: node scripts/release-ftp.js [--channel stable|beta] [--fix] [--platform win32-x64[,linux-x64...]]
 //                                   [--upload ftp://agent.ascii.computer:2121/content/] [--sign | --no-sign]
+//                                   [--override-version <v> | --expect-version <v>]
+//        node scripts/release-ftp.js --print-version [--channel stable|beta] [--fix]
 //        node scripts/release-ftp.js --renew stable[,beta] [--within <days>] [--upload <url>]
 //        node scripts/release-ftp.js --pause|--rollback <channel> [--to <commit>] [--force] [--upload <url>]
 //        node scripts/release-ftp.js --check-rename --upload <url>
@@ -17,6 +19,15 @@
 //               computer's). Another platform's is installed with npm ci --os/--cpu:
 //               every native dependency is a prebuilt optional package, so a Linux
 //               computer builds the same win32-x64 set Windows does.
+//   --fix       a stable fix: the live stable's line with the next fix number
+//               (27.1.0 gives 27.1.1); without it a stable is the first
+//               release of the line package.json names (27.1.0-beta gives 27.1.0)
+//   The version is stamped here, never typed (scripts/release-version.js:
+//   betas 27.2.0-beta.<Pacific YYYYMMDD>[.k]), and goes into the manifest
+//   only; a version that breaks a guard there is refused.
+//   --override-version <v>  publish exactly <v>, past the guards
+//   --expect-version <v>    refuse unless the stamp is <v> (a tag names it)
+//   --print-version         print the version a release would get, and stop
 //   --sign / --no-sign    require / skip Authenticode signatures on the shipped
 //                         PowerShell scripts (scripts/code-signing.js). Without
 //                         either, they are signed when this computer has the
@@ -62,6 +73,7 @@ import { needsSignature, signingIdentity, signingIdentityWarning, signingSetup, 
 import { assertFilesPublished, expiresFrom, keepManifest, liveManifest, readHistory, renewChannels, signManifest, withdrawRelease } from "./release-manifests.js";
 import { checkRename, goLive, uploadCredentials, uploadFile } from "./release-upload.js";
 import { zipFiles } from "./zip.js";
+import { stampForChannel } from "./release-version.js";
 
 export { uploadArgs, uploadCredentials, uploadFile } from "./release-upload.js";
 
@@ -378,19 +390,41 @@ export async function modulesBuilds(previous, fingerprint, platforms, { build, l
   return { builds, local };
 }
 
-async function buildRelease(channel, platforms, signing, { head } = {}) {
+// Every beta version this computer has published or seen live, so a second
+// build of a day gets the next number. Unreadable kept manifests are skipped.
+function keptBetaVersions() {
+  try { return readHistory(historyDirectory, "beta").map((entry) => entry.raw?.version).filter(Boolean); }
+  catch { return []; }
+}
+
+// The version a release of channel gets (stampVersion), from package.json at
+// HEAD and what the channels serve now (previous: { stable, beta }).
+// versioning: { fix, override, expect }.
+export function releaseVersion(channel, previous, { fix = false, override = null, expect = null } = {}, { packageVersion = releaseStamp().version, known = keptBetaVersions(), now = Date.now() } = {}) {
+  return stampForChannel(channel, { fix, packageVersion, liveStable: previous.stable?.version ?? null, liveBeta: previous.beta?.version ?? null,
+    known, now, override, expect });
+}
+
+// { stable, beta }: the manifests the channels serve now (null when none).
+const publishedChannels = async (log = console.log) => Object.fromEntries(await Promise.all(CHANNELS.map(async (name) => [name, await publishedManifest(name, { log })])));
+
+async function buildRelease(channel, platforms, signing, { head, versioning = {} } = {}) {
   assertCommittedTree();
   await assertRuntimePublished(committedElectronManifest(), { head });
   const privateKey = readPrivateKey();
-  const stamp = releaseStamp();
+  // Before anything is built: a version the guards refuse stops the run, and
+  // a published dependencies archive for this lockfile is reused.
+  const previous = await publishedChannels();
+  const versioned = releaseVersion(channel, previous, versioning);
+  if (versioned.override) console.log(`Publishing ${versioned.version} as given (--override-version): the version guards were not checked.`);
+  else if (versioned.legacy && channel === "beta") console.log(`package.json names ${versioned.version}, not a coming line such as 27.1.0-beta: the beta keeps that version.`);
+  const stamp = { ...releaseStamp(), version: versioned.version };
   rmSync(outputDirectory, { recursive: true, force: true });
   const files = signReleaseScripts(releaseFiles(), signing);
   for (const file of files) {
     const path = join(outputDirectory, "objects", sha256(file.content));
     if (!existsSync(path)) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, file.content); }
   }
-  // Before the dependencies: a published archive for this lockfile is reused.
-  const previous = Object.fromEntries(await Promise.all(CHANNELS.map(async (name) => [name, await publishedManifest(name)])));
   const fingerprint = modulesFingerprint(files);
   const { builds, local } = await modulesBuilds(Object.values(previous), fingerprint, platforms, {
     ...(head ? { head } : {}),
@@ -496,13 +530,25 @@ function checkRenameMain() {
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
 
+// { fix, override, expect } from the command line.
+function versioningArgs() {
+  const override = argument("--override-version"), expect = argument("--expect-version");
+  if (override !== null && expect !== null) throw new Error("Pass --override-version or --expect-version, not both.");
+  return { fix: process.argv.includes("--fix"), override, expect };
+}
+
 async function releaseMain() {
   const channel = argument("--channel") ?? "stable";
   if (!CHANNELS.includes(channel)) throw new Error("--channel must be stable or beta.");
+  if (process.argv.includes("--print-version")) {
+    // Only the version on stdout, for a script to read.
+    console.log(releaseVersion(channel, await publishedChannels(console.error), versioningArgs()).version);
+    return;
+  }
   const platforms = parsePlatforms(argument("--platform") ?? undefined);
   const target = argument("--upload");
   const credentials = target === null ? null : uploadCredentials();
-  const { manifest, signed, uploads } = await buildRelease(channel, platforms, signingMode());
+  const { manifest, signed, uploads } = await buildRelease(channel, platforms, signingMode(), { versioning: versioningArgs() });
   const size = manifest.files.reduce((sum, [, , bytes]) => sum + bytes, 0);
   console.log(`Release ${manifest.version} (${manifest.commit}) on ${channel}: ${manifest.files.length} files, ${(size / 1_000_000).toFixed(1)} MB (${manifest.source.file}, ${(manifest.source.size / 1_000_000).toFixed(1)} MB), signed.`);
   console.log(`New on the server: ${uploads.length} files, then the manifest. Files in ${outputDirectory}.`);

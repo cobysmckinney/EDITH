@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 import { PACKAGE_ROOT } from "./constants.js";
 import { currentRelease } from "./update/release.js";
+import { displayVersion } from "./update/version-scheme.js";
 import { installRoot, readActive } from "./update/versions.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
 
@@ -44,9 +45,16 @@ function copyLines(release, packageRoot) {
   return lines;
 }
 
+// "Wingman 27.1 (27.1.0)": the name people see, then the stored version
+// (src/update/version-scheme.js); "Wingman 6.4.0" before 27.
+function versionLine(release) {
+  const shown = displayVersion(release.version, release);
+  return shown === release.version ? `Wingman ${shown}` : `Wingman ${shown} (${release.version})`;
+}
+
 // The lines `--version` prints for the copy at packageRoot (the release the
 // launcher started, which in an updated install is not the install folder).
 export function versionText(packageRoot = PACKAGE_ROOT) {
   const release = currentRelease(packageRoot);
-  return [`Wingman ${release.version}`, commitLine(release), ...copyLines(release, packageRoot), `Node.js:  ${process.version}`].join("\n");
+  return [versionLine(release), commitLine(release), ...copyLines(release, packageRoot), `Node.js:  ${process.version}`].join("\n");
 }

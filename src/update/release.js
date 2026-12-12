@@ -19,16 +19,19 @@ function gitValue(root, args) {
   catch { return ""; }
 }
 
-// { version, commit, releasedAt, checkout } for the copy at root.
+// { version, commit, releasedAt, checkout, channel } for the copy at root:
+// channel is the one an installed release was published to (release.json),
+// null for a checkout or a copy whose release.json does not say.
 export function currentRelease(root) {
   const version = readJson(join(root, "package.json"))?.version ?? "0.0.0";
   const stamped = readJson(join(root, "release.json"));
   if (stamped && COMMIT.test(stamped.commit ?? "") && !Number.isNaN(Date.parse(stamped.releasedAt))) {
-    return { version: stamped.version ?? version, commit: stamped.commit, releasedAt: stamped.releasedAt, checkout: false };
+    const channel = ["stable", "beta"].includes(stamped.channel) ? stamped.channel : null;
+    return { version: stamped.version ?? version, commit: stamped.commit, releasedAt: stamped.releasedAt, checkout: false, channel };
   }
   const checkout = existsSync(join(root, ".git"));
   return {
-    version, checkout,
+    version, checkout, channel: null,
     commit: checkout ? gitValue(root, ["rev-parse", "--short", "HEAD"]) || null : null,
     releasedAt: checkout ? gitValue(root, ["log", "-1", "--format=%cI"]) || null : null,
   };

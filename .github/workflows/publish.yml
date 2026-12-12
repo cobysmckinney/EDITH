@@ -9,8 +9,11 @@ name: Publish
 #   gh workflow run publish.yml                 beta: cut nightly-YYYYMMDD from
 #                                               next, unless either channel
 #                                               already serves that commit
-#   gh workflow run publish.yml -f tag=v6.2.0   stable: an existing tag v<version>
-#                                               on master, matching package.json.
+#   gh workflow run publish.yml -f tag=v27.1.0  stable: an existing tag v<version>
+#                                               on master, naming the version the
+#                                               release scripts stamp (the line's
+#                                               first release or the next fix;
+#                                               scripts/release-version.js).
 #                                               It is published with --sign where
 #                                               the signing tools are, and the run
 #                                               then only records it.
@@ -126,10 +129,6 @@ jobs:
           else
             git merge-base --is-ancestor "$SHA" origin/next || git merge-base --is-ancestor "$SHA" origin/master || { echo "::error::$TAG ($SHA) is on neither next nor master."; exit 1; }
           fi
-          if [ "$CHANNEL" = stable ]; then
-            version=$(node -p "require('./package.json').version")
-            [ "$TAG" = "v$version" ] || { echo "::error::Tag $TAG does not match package.json version $version (expected v$version)."; exit 1; }
-          fi
           echo "Publishing $TAG ($(git rev-parse --short HEAD)) to $CHANNEL"
 
       # Usually not needed: the release script reuses the archive a published
@@ -159,7 +158,8 @@ jobs:
           EDITH_FTP_PASSWORD: ${{ secrets.EDITH_FTP_PASSWORD }}
         # Stable requires signed PowerShell scripts, so it fails here until the
         # runner has a signing identity (stable is published from the desktop).
-        run: npm run release:ftp -- --channel "$CHANNEL" --upload "$UPLOAD_URL" $([ "$CHANNEL" = stable ] && echo --sign)
+        # A stable's version is stamped, and must be the one its tag names.
+        run: npm run release:ftp -- --channel "$CHANNEL" --upload "$UPLOAD_URL" $([ "$CHANNEL" = stable ] && echo --sign --expect-version "${TAG#v}")
 
       - name: Remove the signing key
         if: always()
@@ -232,9 +232,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then echo "Release $TAG already exists."; exit 0; fi
-          version=$(node -p "require('./package.json').version")
+          # The version the channel's signed manifest names (it is stamped, not in package.json).
+          version=$(curl -fsS "https://agent.ascii.computer/content/channels/$CHANNEL.json" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).version))")
+          title=$(node scripts/release-version.js title "$version" "$CHANNEL" "$(git log -1 --format=%cs HEAD)" "$(git rev-parse --short HEAD)")
           if [ "$CHANNEL" = stable ]; then
-            gh release create "$TAG" --verify-tag --title "Wingman $version" --generate-notes --latest
+            gh release create "$TAG" --verify-tag --title "$title" --generate-notes --latest
           else
-            gh release create "$TAG" --target "$SHA" --title "Wingman $version nightly $(git log -1 --format=%cs HEAD) ($(git rev-parse --short HEAD))" --generate-notes --prerelease
+            gh release create "$TAG" --target "$SHA" --title "$title" --generate-notes --prerelease
           fi

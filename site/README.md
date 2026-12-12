@@ -145,8 +145,10 @@ A release is the signed upload of one commit to one channel (the branches
 are in [docs/maintaining.md](../docs/maintaining.md#branches)):
 
 - **stable**: what installers and the app get by default, from `master`.
-  Merge `next` into `master` and set the version first
-  (`npm version --no-git-tag-version <x.y.z>`, committed and merged). Its
+  Merge `next` into `master` first. The version is stamped, never set by
+  hand ([Versions](../docs/maintaining.md#versions)): a stable is the first
+  release of the line `package.json` names, `--fix` the live stable's next
+  fix. Its
   PowerShell scripts are Authenticode-signed (`--sign`), which only a
   Windows computer with the signing tools can do (see
   [Code signing](../docs/maintaining.md#code-signing)).
@@ -203,14 +205,16 @@ one only in its expiry and signature, so no copy downloads anything.
 
 A release's date is when it is signed, so a nightly is always newer than the
 live stable release, and `next` needs no merge of `master` to be released
-after a stable. Beta copies run whichever of beta and stable was released
-later, so for a few hours after a stable release (until the next nightly)
-they run that stable release.
+after a stable. Beta copies from 27 on run the higher version of beta and
+stable when both are calendar versions (a nightly toward 27.2 stays above a
+27.1 fix); 6.x copies run whichever was released later, so for a few hours
+after a stable release (until the next nightly) they run that stable
+release.
 
 A stable release, start to finish:
 
-1. Merge `next` into `master` with the version set
-   (`npm version --no-git-tag-version 6.2.0`).
+1. Merge `next` into `master`. Nothing is bumped: the upload stamps the
+   version (add `--fix` for a fix).
 2. On the Windows computer with the signing tools, upload it with `--sign`
    ([Publishing by hand](#publishing-by-hand)).
 3. On the release server: `sudo wingman-release stable`. It sees that stable
@@ -306,10 +310,11 @@ release on GitHub:
 - **beta**: `gh workflow run publish.yml` cuts `nightly-YYYYMMDD` from
   `next`, unless either channel already serves that commit.
   `-f tag=nightly-YYYYMMDD` publishes an existing tag on `next` or `master`.
-- **stable**: tag the version bump on master and push the tag
-  (`git tag v6.2.0 && git push origin v6.2.0`). Then run
-  `gh workflow run publish.yml -f tag=v6.2.0`. A tag that is not on master,
-  or that does not match the version, fails the run. The runner cannot sign
+- **stable**: tag master with the version the release stamps and push the
+  tag (`git tag v27.1.0 && git push origin v27.1.0`). Then run
+  `gh workflow run publish.yml -f tag=v27.1.0`. A tag that is not on master,
+  or that names another version than the stamp (`--expect-version`), fails
+  the run. The runner cannot sign
   the PowerShell scripts, so stable is uploaded from the desktop with
   `--sign` first; the run then only records the release, because it sees
   `channels/stable.json` already names the commit.
@@ -370,7 +375,9 @@ npm run release:ftp -- --channel stable --sign --platform win32-x64 --upload ftp
 Remove-Item Env:EDITH_FTP_PASSWORD
 ```
 
-Use `--channel beta` (from `next`, without `--sign`) for a beta. Without `--upload` it only builds and signs
+Add `--fix` for a fix release. `--print-version` prints the version it would
+stamp and stops; `node scripts/release-version.js stamp` gives the same
+answer from versions passed to it (see [Versions](../docs/maintaining.md#versions)). Use `--channel beta` (from `next`, without `--sign`) for a beta. Without `--upload` it only builds and signs
 into `release/ftp/edith/` and lists what it would send, which is a safe
 rehearsal. Then check the release:
 

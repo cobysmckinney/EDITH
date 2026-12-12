@@ -194,6 +194,11 @@ that protect the folder by name match every name it has had or will have.
   from the Windows computer with the signing tools, and `wingman-release
   stable` then deploys the site and records it. The Publish workflow is a
   manual fallback only.
+  Stored versions have three parts (`YY.Q.N`, stamped by the release
+  scripts, scripts/release-version.js); never type or commit a release
+  version. People see "Wingman 27.1"; read, show and compare versions
+  through src/update/version-scheme.js. Inside a channel releases are
+  ordered by publish time (`releasedAt`), never by version.
 - The small files Wingman keeps in ~/.edith are stores (src/core/store.js):
   define one with defineStore and change it with update(), which reads and
   writes under the file's lock (updateAsync in the desktop's main process, so
