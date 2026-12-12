@@ -188,7 +188,9 @@ function releaseLock(lockPath) {
 // by a process that has exited is taken over. Throws an error with code
 // ELOCKED when a live process keeps the lock for longer than waitMs.
 // `work` must be synchronous and must not lock the same path again.
-export function withStoreLock(path, work, { waitMs = 2_000 } = {}) {
+// Five seconds, as the asynchronous waiter: on a slow or busy machine several
+// processes saving one file in a row can keep one waiting past two seconds.
+export function withStoreLock(path, work, { waitMs = 5_000 } = {}) {
   const lockPath = `${path}.lock`;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   waitForLock(lockPath, path, waitMs);
