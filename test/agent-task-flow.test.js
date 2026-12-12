@@ -3,7 +3,7 @@
 // a plain message (#222), and the request's time budget (#224).
 import test, { after, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -577,18 +577,20 @@ test("an open ask_user does not stop the clock while a subagent beside it keeps 
   assert.deepEqual(endRuns(ui), ["Needs attention"]);
 });
 
-test("a config that cannot be read when a request starts fails that request and leaves the chat ready (#390)", async () => {
+test("a config that cannot be read when a request starts is set aside, its last good copy used and the problem shown (#390, #773)", async () => {
   const ui = mockUi();
   let rounds = 0;
   const { agent } = await agentWith(async () => { rounds++; return final("Answered."); }, { ui });
   writeFileSync(CONFIG_PATH, baseConfig + "oops-no-equals\n");
   await agent.submit("Hello");
-  assert.equal(rounds, 0);
+  assert.equal(rounds, 1, "the request runs on the last good copy");
   assert.equal(agent.busy, false);
-  assert(ui.events.some((event) => event[0] === "notice" && event[1] === "Request error" && /oops-no-equals|config/i.test(String(event[2]))));
+  assert(ui.events.some((event) => event[0] === "activity" && /Configuration warning: .*could not be read \(Invalid configuration at .*:\d+\. Expected KEY=value\.\).*config\.unreadable-/.test(String(event[1]))),
+    "the hand edit's problem and where the file is kept are shown");
+  assert.doesNotMatch(readFileSync(CONFIG_PATH, "utf8"), /oops-no-equals/, "the good copy is back in place");
   config();
   await agent.submit("Hello again");
-  assert.equal(rounds, 1);
+  assert.equal(rounds, 2);
   assert(!ui.events.some((event) => event[0] === "message" && event[1] === "Busy"));
   assert.equal(endRuns(ui).at(-1), "Finished");
 });

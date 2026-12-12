@@ -1,8 +1,11 @@
 // Writing the small JSON stores in ~/.edith that several Wingman processes
 // change (the desktop, a terminal session and the scheduler run at once):
-//   replaceStoreFile  a whole file replaced in one step, nothing left behind;
-//   withStoreLock     a read-change-write that one process does at a time.
-// Everything here is synchronous, like the stores that use it.
+//   replaceStoreFile    a whole file replaced in one step, nothing left behind;
+//   withStoreLock       a read-change-write that one process does at a time;
+//   withStoreLockAsync  the same for the desktop's main process: waiting for
+//                       another process's lock never holds up its event loop.
+// These are the building blocks of the store layer (src/core/store.js),
+// which is what a store uses: it adds the policy for a damaged file.
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -64,6 +67,13 @@ export function replaceStoreFile(path, text, { mode = 0o600, directoryMode = 0o7
 // A JSON state file written whole the same way, two-space indented.
 export function replaceJsonStoreFile(path, value) {
   replaceStoreFile(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+// A JSON file's value, or `fallback` when it is missing or cannot be parsed:
+// for small records whose loss only means starting over (a lock's owner, a
+// process's record). A store whose content matters uses src/core/store.js.
+export function readJsonOr(path, fallback) {
+  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return fallback; }
 }
 
 // Waiting for a lock: a holder is done within milliseconds, so a waiter first
@@ -129,24 +139,47 @@ function lockObstacle(lockPath, refused, waiter) {
   return waiter.unexplained > UNEXPLAINED_REFUSALS ? refused : null;
 }
 
-function waitForLock(lockPath, path, waitMs) {
+function newWaiter() {
   const began = Date.now();
-  const waiter = { unexplained: 0, checked: 0, spinning: began };
-  for (;;) {
-    const refused = createLockFile(lockPath);
-    if (!refused) return;
-    const time = Date.now();
-    if (refused.code === "EEXIST") waiter.unexplained = 0;
-    if (refused.code !== "EEXIST" || time - waiter.checked >= OWNER_CHECK_MS) {
-      waiter.checked = time;
-      const obstacle = lockObstacle(lockPath, refused, waiter);
-      if (obstacle) throw obstacle;
-    }
-    if (time - began >= waitMs) {
-      throw Object.assign(new Error(`${path} is being changed by another Wingman process. Try again in a moment.`), { code: "ELOCKED" });
-    }
-    if (time - waiter.spinning >= LOCK_SPIN_MS) { pauseSync(LOCK_REST_MS); waiter.spinning = Date.now(); }
+  return { began, unexplained: 0, checked: 0, spinning: began };
+}
+
+// One try at the lock: true when this process now holds it, false to try
+// again. Throws when waiting should stop.
+function tryLock(lockPath, path, waitMs, waiter) {
+  const refused = createLockFile(lockPath);
+  if (!refused) return true;
+  const time = Date.now();
+  if (refused.code === "EEXIST") waiter.unexplained = 0;
+  if (refused.code !== "EEXIST" || time - waiter.checked >= OWNER_CHECK_MS) {
+    waiter.checked = time;
+    const obstacle = lockObstacle(lockPath, refused, waiter);
+    if (obstacle) throw obstacle;
   }
+  if (time - waiter.began >= waitMs) {
+    throw Object.assign(new Error(`${path} is being changed by another Wingman process. Try again in a moment.`), { code: "ELOCKED" });
+  }
+  return false;
+}
+
+function waitForLock(lockPath, path, waitMs) {
+  const waiter = newWaiter();
+  while (!tryLock(lockPath, path, waitMs, waiter)) {
+    if (Date.now() - waiter.spinning >= LOCK_SPIN_MS) { pauseSync(LOCK_REST_MS); waiter.spinning = Date.now(); }
+  }
+}
+
+// Between tries the asynchronous waiter gives the event loop back.
+const ASYNC_LOCK_REST_MS = 4;
+const rest = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+async function waitForLockAsync(lockPath, path, waitMs) {
+  const waiter = newWaiter();
+  while (!tryLock(lockPath, path, waitMs, waiter)) await rest(ASYNC_LOCK_REST_MS);
+}
+
+function releaseLock(lockPath) {
+  try { retryWhileBusy(() => unlinkSync(lockPath)); } catch { /* taken over as this process's own next time */ }
 }
 
 // Runs `work` while this process holds the lock file `<path>.lock`, and
@@ -160,7 +193,18 @@ export function withStoreLock(path, work, { waitMs = 2_000 } = {}) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   waitForLock(lockPath, path, waitMs);
   try { return work(); }
-  finally {
-    try { retryWhileBusy(() => unlinkSync(lockPath)); } catch { /* taken over as this process's own next time */ }
-  }
+  finally { releaseLock(lockPath); }
+}
+
+// withStoreLock for the desktop's main process: while another process holds
+// the lock, the wait yields to the event loop between tries, so the window
+// stays responsive. `work` is still synchronous, so this process never holds
+// a lock across an await (lockAbandoned relies on that). A longer wait costs
+// nothing here, hence the default.
+export async function withStoreLockAsync(path, work, { waitMs = 5_000 } = {}) {
+  const lockPath = `${path}.lock`;
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  await waitForLockAsync(lockPath, path, waitMs);
+  try { return work(); }
+  finally { releaseLock(lockPath); }
 }

@@ -40,7 +40,7 @@ Type `/` in the message box for the commands, and open Help (under More, or `/he
 
 ## Where your data lives
 
-Everything Wingman keeps for you is in `~/.edith` (`%USERPROFILE%\.edith` on Windows): configuration, saved conversations, memories, skills, schedules and bots, and its browser profile. Updates never touch it, and uninstalling keeps it unless you ask. Conversations are saved as private plain text, and API keys typed into Wingman are saved in `~/.edith/config` in plain text. The full list is in [Where Wingman keeps things](docs/files.md); moving it to another computer is `node src/main.js export <folder>` (see [Installing and updating](docs/installing.md#moving-to-another-computer)).
+Everything Wingman keeps for you is in `~/.edith` (`%USERPROFILE%\.edith` on Windows): configuration, saved conversations, memories, skills, schedules and bots, and its browser profile. Updates never touch it, and uninstalling keeps it unless you ask. Conversations are saved as private plain text, and API keys typed into Wingman are kept in the system's protected store (DPAPI on Windows, the Keychain on macOS, the Secret Service on Linux), with a plain-text copy in `~/.edith` for now so an older version can still use them (see [Saved API keys](docs/configuration.md#saved-api-keys)). The full list is in [Where Wingman keeps things](docs/files.md); moving it to another computer is `node src/main.js export <folder>` (see [Installing and updating](docs/installing.md#moving-to-another-computer)).
 
 ## When something goes wrong
 

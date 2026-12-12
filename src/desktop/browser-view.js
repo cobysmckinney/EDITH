@@ -33,6 +33,7 @@ import { createPageDriver, PageRefusal } from "./browser-driver.js";
 import { isWebUrl, isTabId, browserOperationEffect, MAX_WAIT_MS } from "../browser/operations.js";
 import { pageRequestNotes } from "../browser/page-requests.js";
 import { refuseBluetoothChoice, refuseDevicePermissions } from "../browser/devices.js";
+import { hardenedPagePreferences } from "./page-hardening.js";
 import { createScreenshotStore } from "../browser/screenshots.js";
 import { claimProfile, refreshProfileClaim, releaseProfile, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../browser/profile-owner.js";
 import { browserUserAgent, addressToUrl, safeFileName, uniquePath, downloadPathTaken, trimDownloads } from "../browser/addresses.js";
@@ -82,9 +83,10 @@ const DOWNLOAD_POLL_MS = 250;
 const BOOKMARK_OPERATIONS = new Set(["bookmarks", "bookmark", "remove_bookmark"]);
 // Every tab's page, whoever opened it. disableDialogs: no native message
 // boxes; page dialogs are held by the driver (src/browser/page-dialogs.js)
-// and answered in the panel or by Wingman.
+// and answered in the panel or by Wingman. Web features Wingman does not use
+// are off (src/desktop/page-hardening.js).
 const TAB_PREFERENCES = Object.freeze({ sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,
-  backgroundThrottling: false, disableDialogs: true });
+  backgroundThrottling: false, disableDialogs: true, ...hardenedPagePreferences() });
 
 // Whose a tab is: a run's ("run:<id>"), a chat's ("chat:<id>"), or "" for a
 // caller that is neither (no desktop chat names it). A run never sees a

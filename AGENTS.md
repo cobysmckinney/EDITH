@@ -100,6 +100,22 @@ that protect the folder by name match every name it has had or will have.
   syntax); Wingman never installs PowerShell 7.
 - Electron is the desktop UI runtime. `npm start desktop` opens the app;
   `npm start` opens the terminal interface. Both share the same agent and tools.
+- The desktop runtime is pinned and approved (#827): application whitelisting
+  on the owner's managed computers allows only the signed Electron 44.4.5
+  that src/desktop/electron-runtime.json names, at
+  Program Files\Wingman\electron\win32-x64-v44.4.5-8ea7670d94e5\electron.exe.
+  The folder name holds the archive's SHA-256, so re-signing or repacking
+  the same version moves it. Never change the pin (version, archive hash,
+  install path), upgrade, re-sign or repack Electron unless the owner has
+  arranged approval of the new runtime first; test/electron-pin.test.js
+  fails until then. Every process start (shortcuts, the sign-in entry, the
+  update path, scheduled and utility processes) runs that electron.exe: the
+  one the desktop runs on, found Program Files first (src/desktop/launch.js).
+  A new one goes on the checklist in docs/maintaining.md. Treat upgrades of
+  the native modules (sherpa-onnx, @napi-rs/canvas,
+  napi-windows-process-start-time) the same way
+  until whitelisting is known not to cover them. Its Chromium ages, so pages
+  go without features Wingman does not use (src/desktop/page-hardening.js).
 - The React renderer is built with Vite into `src/desktop/dist` (fixed file
   names; Electron loads the built files directly); commit updated build output
   with renderer changes. `npm run build` rebuilds it and the site demo
@@ -178,6 +194,18 @@ that protect the folder by name match every name it has had or will have.
   from the Windows computer with the signing tools, and `wingman-release
   stable` then deploys the site and records it. The Publish workflow is a
   manual fallback only.
+- The small files Wingman keeps in ~/.edith are stores (src/core/store.js):
+  define one with defineStore and change it with update(), which reads and
+  writes under the file's lock (updateAsync in the desktop's main process, so
+  another process's lock never holds up the window). Never read, change and
+  write a store's file by hand, and call replaceStoreFile only inside the
+  layer (test/store-layer.test.js lists the modules still to move). A damaged
+  file is never overwritten: it is set aside as <file>.unreadable-<time>,
+  config-class stores are restored from <file>.bak, and it is reported as
+  `store_unreadable` with the store's name only.
+  Channel switches: a beta user who switches back to stable runs older code
+  on newer data. Writers keep top-level fields they do not know, format
+  changes are additive, and a breaking change uses a new file name.
 - Updates install side by side under <install>/versions (src/update/versions.js);
   never modify files a running Wingman uses. Chats still working when the window
   closes finish in that process (src/desktop/background.js) and reopen in the

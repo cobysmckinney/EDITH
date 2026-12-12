@@ -2,30 +2,21 @@
 // shows a UAC prompt: configureElevationForTests injects a launcher that
 // starts the helper NOT elevated with the same command line, loader, pipes
 // and protocol, and the "helper is elevated" check is skipped only then.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { connect } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
-const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-elevation-")));
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home);
-// With USERPROFILE pointing here, Windows PowerShell resolves its local app
-// data under it; when that folder is missing it writes its module analysis
-// cache relative to the current directory instead (e.g. src/Microsoft).
-mkdirSync(join(home, "AppData", "Local"), { recursive: true });
-mkdirSync(workspace);
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-process.env.HOME = home;
-process.env.USERPROFILE = home;
-process.chdir(workspace);
+// HOME and the workspace are set before src/ is imported; after the tests
+// the harness runs the teardowns below, restores the environment and
+// removes the folder with retries (a child can still hold it on Windows).
+const harness = fixtureHome("elevation", { workspace: true });
+const { root: fixture, home, workspace } = harness;
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
@@ -80,14 +71,10 @@ beforeEach(() => {
   setScreenLocked(false, "test");
 });
 
-after(async () => {
+harness.teardown(async () => {
   await Promise.allSettled(states.map((state) => disposeElevationState(state)));
   resetElevationForTests();
   resetScreenLockState();
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
 });
 
 function isAlive(pid) {

@@ -239,5 +239,6 @@ test("an approvals.json warning is shown once per session, not on every call", a
   const { agent, ui } = await agentWith(async () => (++requests <= 3 ? calls(`reader_${requests}`) : final()),
     [1, 2, 3].map((index) => custom(`reader_${index}`, () => ({ content: `${index}` }), "read-only")));
   await agent.submit("read three things");
-  assert.equal(ui.events.filter((event) => event[0] === "activity" && /approvals\.json must contain/.test(String(event[1]))).length, 1);
+  // Rules that are not a list make a damaged file (src/core/store.js): set aside, and said once.
+  assert.equal(ui.events.filter((event) => event[0] === "activity" && /approvals\.json could not be read .*kept as approvals\.json\.unreadable-/.test(String(event[1]))).length, 1);
 });

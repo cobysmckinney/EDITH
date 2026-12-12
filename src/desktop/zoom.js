@@ -2,7 +2,7 @@
 // level (factor 1.2^level), stepped, bounded and remembered across launches.
 // Pure apart from the small store; the main process applies it.
 import { readFileSync } from "node:fs";
-import { replaceStoreFile } from "../store-file.js";
+import { writeWholeFile } from "../core/store.js";
 
 export const ZOOM_STEP = 0.5;
 export const MIN_ZOOM_LEVEL = -2;
@@ -41,7 +41,7 @@ export function createZoomStore(path) {
     level: () => level,
     save(value) {
       level = normalZoomLevel(value);
-      try { replaceStoreFile(path, `${JSON.stringify({ zoomLevel: level })}\n`); } catch { /* applies until Wingman restarts */ }
+      try { writeWholeFile(path, `${JSON.stringify({ zoomLevel: level })}\n`); } catch { /* applies until Wingman restarts */ }
       return level;
     },
   };

@@ -73,6 +73,19 @@ When Wingman needs you in a tab (a sign-in, a CAPTCHA, a code) it shows the tab 
 
 The browser exists only in the desktop app. Scheduled tasks and bots the open desktop app runs use it too, in tabs of their own that close when the run ends; runs started by the terminal or the scheduler daemon do not have it. What the tool can do is in [Tools](tools.md#browser).
 
+### Browser hardening
+
+Wingman's browser is the Chromium inside Wingman's desktop runtime. That is Electron 44.4.5 with Chromium 152, which stays as it is on computers that allow only that approved build (see [Maintaining](maintaining.md#the-pinned-desktop-runtime)), so it falls behind Chromium's security fixes. It is meant for the work you do with Wingman. For sites you do not trust, use an up-to-date browser when you have one.
+
+To leave a page less to attack, Wingman's browser tabs and artifact pages go without web features Wingman does not use (`src/desktop/page-hardening.js`). Measured on Electron 44.4.5 (Chromium 152) on Windows 11, from a page on a local test server:
+
+| Option | Measured | Taken |
+| --- | --- | --- |
+| Sandbox and site isolation | Both on already: each page's renderer and a cross-site frame's own process report sandboxed, and the cross-site frame runs in a separate process. Every renderer is now sandboxed whatever its settings (`app.enableSandbox`). Nothing turns site isolation off, and a test checks that no code does. | Yes (kept, enforced) |
+| WebUSB, WebHID, Web Serial, Web Bluetooth, WebXR | Turned off per page (`disableBlinkFeatures`): `navigator.usb`, `.hid`, `.serial`, `.bluetooth` and `.xr` are gone. Device requests were already refused. | Yes |
+| WebGPU | Cannot be turned off per page: `navigator.gpu` stays with `disableBlinkFeatures` or `--disable-blink-features`. Without Chromium's WebGPU service (`--disable-features=WebGPUService`, set as the desktop starts) `requestAdapter()` finds no adapter, so sites fall back to WebGL, which still works. This applies to the whole app; Wingman's own window does not use WebGPU. | Yes |
+| JavaScript without the JIT (`--js-flags=--jitless`) | Applies to every renderer, Wingman's own window included; Electron cannot set it per page. Median of three runs: recursive fib(27) 4 → 29 ms, a 20-million-step loop 90 → 665 ms, regular expressions 115 → 630 ms, sorting 300,000 numbers 171 → 310 ms. JSON parsing and building 20,000 DOM nodes were unchanged. `WebAssembly` is undefined, which many sites need. | No |
+
 ## Artifacts
 
 Artifacts are documents Wingman makes for you as real files and shows beside the chat: an HTML page, a PDF, a PowerPoint presentation, or an Excel workbook. Ask for a report, a one-pager or a slide deck; the reply that made one shows a card for it, and the document opens in its own tab, beside the chat when there is room (the document icon in the chat header, which appears once a chat has artifacts and counts them). A workbook Wingman saves with `write_document` opens there too.

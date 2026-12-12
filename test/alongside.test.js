@@ -1,20 +1,17 @@
 // Command-safety approval integration, headless refusal, approval display
 // and the base guidance.
-import test, { after, beforeEach } from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-alongside-"));
-const originalCwd = process.cwd();
-const originalEnv = { ...process.env };
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
-for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+// HOME and the workspace are set before src/ is imported; the fixture quits
+// the agents and removes the folder (with retries: a PowerShell child can
+// still hold it for a moment on Windows) after the tests.
+const fixture = fixtureHome("alongside", { workspace: true, env: {
+  API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" } });
+const { workspace } = fixture;
 const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
@@ -28,12 +25,6 @@ const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => { writeFileSync(CONFIG_PATH, baseConfig); rmSync(APPROVALS_PATH, { force: true }); });
-after(() => {
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
-});
 
 // A risky command that is harmless if it ever ran: a recursive delete of a
 // folder that does not exist. "Marker" is created to prove execution.
@@ -65,11 +56,12 @@ function scripted(...replies) {
 }
 async function runShell(command, ui = mockUi(), deps = {}) {
   rmSync(marker, { force: true });
-  const agent = createAgent(ui, { executeLlmCall: scripted(callsWith("run_shell", { command }), final()), loadCustomTools: async () => [], ...deps });
+  const agent = fixture.quitAfter(createAgent(ui, { executeLlmCall: scripted(callsWith("run_shell", { command }), final()), loadCustomTools: async () => [], ...deps }));
   await agent.start();
   await agent.submit("do it");
   const results = agent.conversation.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
-  agent.quit();
+  // Waits for its shell session to end, so no PowerShell outlives the test.
+  await agent.quit();
   return { ui, result: results[0] };
 }
 

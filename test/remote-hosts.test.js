@@ -13,6 +13,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { removeTree } from "./helpers/fixture-home.js";
 
 const windows = process.platform === "win32";
 const root = mkdtempSync(join(tmpdir(), "edith-remote-hosts-"));
@@ -51,7 +52,7 @@ const sessions = [];
 after(async () => {
   await Promise.allSettled(sessions.map((session) => session.dispose()));
   disposeScriptCheck();
-  rmSync(root, { recursive: true, force: true });
+  removeTree(root);
 });
 
 const winHost = (name, extra = {}) => hosts.normalizeHost({ name, address: `${name}.corp.example`, ...extra });

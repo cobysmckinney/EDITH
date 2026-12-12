@@ -9,6 +9,7 @@ import { collectDebugPack, listDebugPacks, saveDebugPack, savedDebugPackText, se
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
 import { keepRunningOnUncaughtErrors } from './uncaught-errors.js';
 import { startScheduler, sendRunNotification, spawnJobProcess } from '../scheduler.js';
+import { providerReachable } from '../provider-reachable.js';
 import * as data from './data.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
 import * as learning from './learning-data.js';
@@ -46,6 +47,7 @@ import { createProvidersController, settingsGuards } from './providers-controlle
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
 import { createBrowserManager, MAX_FIND_CHARS } from './browser-view.js';
+import { hardenRendererProcesses } from './page-hardening.js';
 import { isTabId } from '../browser/operations.js';
 import { checkCertificateAnswer } from '../browser/client-certificates.js';
 import { setBrowserHost, browserHost } from '../browser/host.js';
@@ -183,6 +185,9 @@ app.on('second-instance', () => {
 });
 
 installCrashReporting();
+// Less for a page to attack on the pinned, older Chromium (#827). Before
+// Electron is ready, as these modules load (src/main.js).
+hardenRendererProcesses(app, { record: outcome => recordDiagnostic('page_hardening', { outcome }) });
 // Without this, Electron answers an uncaught error with a modal box that
 // stops the main process until someone dismisses it (#342).
 keepRunningOnUncaughtErrors();
@@ -1071,7 +1076,8 @@ app.whenReady().then(async () => {
   chats = createChats();
   // A run this app starts may use its browser (src/browser/run-channel.js).
   const runJob = (job, options) => spawnJobProcess(job, { ...options, serve: browserRunServer(browserHost) });
-  const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', runJob, onEvent: ({ type, job, result, removed }) => {
+  // A run that needs the model waits for the network after sleep (#777).
+  const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', runJob, networkReady: providerReachable, onEvent: ({ type, job, result, removed }) => {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
     sendEvent({ type: 'schedule-changed' });
     if (type === 'finished') sendSessions();
@@ -1083,6 +1089,10 @@ app.whenReady().then(async () => {
     }
   } });
   onQuit(() => scheduler.stop());
+  // Waking from sleep: a run waiting for the network counts its wait from now.
+  const schedulerResumed = () => scheduler.resumed();
+  powerMonitor.on('resume', schedulerResumed);
+  onQuit(() => powerMonitor.removeListener('resume', schedulerResumed));
   // With "Run when Wingman is closed" on, the background scheduler takes over
   // when this window goes; an entry left pointing elsewhere is fixed now.
   const handOverScheduler = () => { try { signInStart.startNow(); } catch (error) { recordDiagnostic('background_scheduler_start_failed', { phase: 'desktop', error }); } };

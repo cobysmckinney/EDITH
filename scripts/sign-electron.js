@@ -4,7 +4,7 @@
 // (scripts/code-signing.js), so policies that allow only signed programs
 // (Smart App Control, App Control, AppLocker publisher rules) run it.
 //
-// Usage: node scripts/sign-electron.js [--upload ftp://agent.ascii.computer:2121/content/]
+// Usage: node scripts/sign-electron.js [--upload ftp://agent.ascii.computer:2121/content/] [--new-approval]
 //   Reads src/desktop/electron-runtime.json; its "source" names the official
 //   archive (until the first signed build, the manifest's own archive is the
 //   official one). Downloads and verifies that archive, signs, repacks, checks
@@ -15,6 +15,13 @@
 //   over HTTPS to check it. Commit the manifest after the upload. When the
 //   manifest already names a signed build that is in release/electron/,
 //   --upload sends that one instead of signing again.
+//
+// Signing again moves electron.exe (#827): installs unpack each build into a
+// folder named after its archive's SHA-256, and on the owner's managed
+// computers application whitelisting allows only the approved electron.exe
+// at its path. So while the manifest names a signed build, building another
+// needs --new-approval: pass it only once the owner has arranged approval of
+// the new runtime (AGENTS.md; docs/maintaining.md).
 // The archive keeps the official file name, which the manifest requires (and
 // installed copies check new releases' manifests with that rule); the folder
 // tells builds apart, and installs unpack each one into its own folder.
@@ -44,6 +51,17 @@ export function officialSource(manifest) {
 }
 
 export const signedFolder = (sha256) => `signed-${sha256.slice(0, 12)}`;
+
+export const NEW_APPROVAL_FLAG = "--new-approval";
+
+// Throws unless building a signed runtime from this manifest is allowed:
+// it names no signed build yet, or the new one is approved (see above).
+export function checkSigningAllowed(manifest, argv = process.argv) {
+  if (!manifest.signedFiles || argv.includes(NEW_APPROVAL_FLAG)) return;
+  throw new Error(`src/desktop/electron-runtime.json already names the approved signed runtime (Electron ${manifest.version}, ${signedFolder(manifest.sha256)}). ` +
+    "Signing again would change its SHA-256 and the folder electron.exe is installed in, which application whitelisting does not allow. " +
+    `Pass ${NEW_APPROVAL_FLAG} only once a new runtime is approved (AGENTS.md, docs/maintaining.md).`);
+}
 
 // The manifest for a signed build: same runtime, new archive bytes, and the
 // official archive and signed files it came from.
@@ -153,6 +171,7 @@ async function main() {
     console.log(`Uploaded and checked. Commit ${relative(root, defaultManifestPath)}.`);
     return;
   }
+  checkSigningAllowed(current);
   const setup = signingSetup();
   if (setup.missing) throw new Error(`Cannot sign: ${setup.missing}.`);
   const work = mkdtempSync(join(tmpdir(), "edith-electron-sign-"));

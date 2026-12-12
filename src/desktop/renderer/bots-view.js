@@ -3,6 +3,7 @@ import { outcomeTone } from '../../outcomes.js';
 import { outcomeTagClass, toneTagClass, RUNNING_TAG, PAUSED_TAG } from './outcome-tags.js';
 import { filterByWords } from './search-view.js';
 import { diffCounts } from './learning-view.js';
+import { NETWORK_WAIT_LABEL } from './schedule-view.js';
 
 // The tone of a run outcome: good, warn, bad or stopped (src/outcomes.js).
 export const runTone = outcome => outcomeTone(outcome);
@@ -12,6 +13,7 @@ export function botStatus(bot) {
   if (!bot || typeof bot !== 'object') return null;
   if (bot.lastStatus === 'running') return { label: 'Running', className: RUNNING_TAG };
   if (!bot.enabled) return { label: 'Paused', className: PAUSED_TAG };
+  if (bot.waitingForNetwork) return { label: NETWORK_WAIT_LABEL, className: RUNNING_TAG };
   const tone = bot.lastStatus ? runTone(bot.lastStatus) : 'good';
   if (tone === 'bad') {
     const error = typeof bot.lastError === 'string' && bot.lastError.trim() ? bot.lastError.trim() : '';

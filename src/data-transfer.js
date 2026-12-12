@@ -20,7 +20,9 @@ import { installRoot } from "./update/versions.js";
 import { psQuote } from "./powershell-quote.js";
 import { isElectronExecutable } from "./launcher-executable.js";
 import { canonicalPath } from "./paths.js";
-import { settingDefinition } from "./settings-registry.js";
+import { SETTINGS, settingDefinition } from "./settings-registry.js";
+import { keyStore } from "./key-store.js";
+import { sameAddress } from "./provider-presets.js";
 import { listProcesses, recordedEdithProcesses, scannedEdithProcesses, runtimeCacheDirectory } from "./update/uninstall.js";
 import { DATA_DIR_LABEL, dataDir, dataDirLabel } from "./data-dir.js";
 
@@ -64,8 +66,35 @@ function stripProviderKeys(text) {
   return { text: `${JSON.stringify(saved, null, 2)}\n`, removed };
 }
 
+// An export that asks for keys gets them in plain text, from the file or,
+// where the file no longer holds them, from the protected store
+// (src/key-store.js; read here, never written to the export's own store).
+function configWithKeys(text, store) {
+  const values = {};
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
+    if (match && !line.trim().startsWith("#")) values[match[1]] = match[2].trim();
+  }
+  const secrets = SETTINGS.filter((entry) => entry.type === "secret").map((entry) => entry.key);
+  const { values: keys } = store.resolve(secrets.map((key) => ({ name: `config:${key}`, fileValue: values[key] ?? "",
+    binding: key === "API_KEY" ? values.API_URL ?? "" : null })), { sameBinding: sameAddress });
+  const added = secrets.filter((key) => !values[key] && keys.get(`config:${key}`)).map((key) => `${key}=${keys.get(`config:${key}`)}`);
+  return added.length ? `${text.replace(/\s*$/, "")}\n${added.join("\n")}\n` : text;
+}
+
+function providersWithKeys(text, store) {
+  const saved = JSON.parse(text);
+  const providers = (Array.isArray(saved?.providers) ? saved.providers : [])
+    .filter((provider) => provider && typeof provider.id === "string" && typeof provider.apiUrl === "string" && (provider.kind ?? "api") === "api");
+  const { values } = store.resolve(providers.map((provider) => ({ name: `provider:${provider.id}`, fileValue: typeof provider.apiKey === "string" ? provider.apiKey : "",
+    binding: provider.apiUrl })), { sameBinding: sameAddress });
+  for (const provider of providers) if (!provider.apiKey && values.get(`provider:${provider.id}`)) provider.apiKey = values.get(`provider:${provider.id}`);
+  return `${JSON.stringify(saved, null, 2)}\n`;
+}
+
 // What moves, in ~/.edith. `keys` marks a file whose secrets are removed
-// unless the user asks for them.
+// unless the user asks for them; `withKeys` puts back the ones held in the
+// protected store when they are asked for.
 export const CATEGORIES = Object.freeze([
   { id: "memory", path: "memory", label: "Memories" },
   { id: "skills", path: "skills", label: "Skills, with their history" },
@@ -82,8 +111,8 @@ export const CATEGORIES = Object.freeze([
   { id: "hosts", path: "hosts.json", label: "Remote host inventory (no credentials)" },
   { id: "bookmarks", path: "bookmarks.json", label: "Browser bookmarks" },
   { id: "notes", path: "notes.md", label: "Notes" },
-  { id: "config", path: "config", label: "Settings", keys: stripConfigKeys },
-  { id: "providers", path: "providers.json", label: "Model providers", keys: stripProviderKeys },
+  { id: "config", path: "config", label: "Settings", keys: stripConfigKeys, withKeys: configWithKeys },
+  { id: "providers", path: "providers.json", label: "Model providers", keys: stripProviderKeys, withKeys: providersWithKeys },
 ].map(Object.freeze));
 
 // Said with every export and import: what is not in an export, and why.
@@ -179,6 +208,11 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
       const { text, removed } = stripped;
       writeFileSync(to, text, { mode: 0o600 });
       removedKeys.push(...removed.map((name) => `${category.label}: ${name}`));
+    } else if (category.withKeys) {
+      let text;
+      try { text = category.withKeys(readFileSync(from, "utf8"), keyStore({ directory: join(source, "keys") })); }
+      catch { removedKeys.push(`${category.label}: not exported (the file could not be read)`); continue; }
+      writeFileSync(to, text, { mode: 0o600 });
     } else copyTree(from, to);
     included.push({ id: category.id, path: category.path, files: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0) });
   }

@@ -4,8 +4,9 @@ Everything Wingman stores for you is in `~/.edith` (on Windows, `%USERPROFILE%\.
 
 | Path | What it holds |
 | --- | --- |
-| `config` | Your configuration, `KEY=value` lines; see [Configuration](configuration.md). API keys typed into Wingman are saved here in plain text. |
-| `providers.json` | Saved model providers and their keys. Owner-only; never sent to the window or put in debug packs. |
+| `config` | Your configuration, `KEY=value` lines; see [Configuration](configuration.md). API keys typed into Wingman are kept in the protected store, with a plain-text copy here for now (see [Saved API keys](configuration.md#saved-api-keys)). |
+| `providers.json` | Saved model providers, with a plain-text copy of their keys for now. Owner-only; never sent to the window or put in debug packs. |
+| `keys/` | Saved API keys in the protected store on Windows (DPAPI), and `index.json`, which lists them without the keys; see [Saved API keys](configuration.md#saved-api-keys). |
 | `approvals.json` | Optional approval rules; see [Approvals and modes](approvals.md#approval-rules). |
 | `sessions/` | Saved conversations and recovery checkpoints, private plain text; see [Context and recovery](context-and-recovery.md). |
 | `index/` | The History listing and the `session_search` index. |

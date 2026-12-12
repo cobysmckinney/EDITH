@@ -3,22 +3,19 @@
 // HKCU:\Software\Wingman-Test-<random> keys. Firewall rules, services and
 // scheduled tasks are never created or changed: their generated programs run
 // against stand-in cmdlets, and the real system is only read.
-import test, { after, before } from "node:test";
+import test, { before } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { fixtureHome } from "./helpers/fixture-home.js";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-change-snapshots-"));
-const home = join(fixture, "home");
-const workspace = join(fixture, "workspace");
-mkdirSync(home); mkdirSync(workspace);
-const originalEnv = { ...process.env };
-const originalCwd = process.cwd();
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.chdir(workspace);
+// HOME and the workspace are set before src/ is imported; after the tests
+// the harness runs the teardowns below, restores the environment and
+// removes the folder with retries (a child can still hold it on Windows).
+const harness = fixtureHome("change-snapshots", { workspace: true });
+const { root: fixture, home, workspace } = harness;
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../src/constants.js");
@@ -45,12 +42,8 @@ before(() => {
   writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
 });
 
-after(() => {
+harness.teardown(() => {
   if (windows) for (const key of testKeys) run(`Remove-Item -LiteralPath '${key}' -Recurse -Force -ErrorAction SilentlyContinue`);
-  process.chdir(originalCwd);
-  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
-  Object.assign(process.env, originalEnv);
-  rmSync(fixture, { recursive: true, force: true });
 });
 
 async function planned(plan) {

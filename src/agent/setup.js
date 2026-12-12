@@ -7,6 +7,7 @@ import { fetchAvailableModels } from "../api.js";
 import { sameEndpoint } from "../providers.js";
 import { checkProvider } from "../provider-check.js";
 import { explainRequestFailure } from "../request-failure.js";
+import { keySavedNote } from "../key-store.js";
 import { PROVIDER_PRESETS, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForUrl, hasResource, presetAddress } from "../provider-presets.js";
 
 const DEFAULT_API_URL = "https://api.openai.com/v1";
@@ -113,7 +114,7 @@ async function setupApiRuntime(ui, saved, { check }) {
   const environmentKey = keyKept ? process.env.API_KEY?.trim() || "" : "";
   const keyless = findPreset(presetForUrl(config.API_URL))?.keyless === true;
   config.API_KEY = environmentKey || (keyKept && saved.API_KEY) || await promptConfigValue(ui, "API_KEY",
-    keyless ? "API key (this local server needs none: press Enter)" : "API key (masked here; saved in plaintext on disk)", {
+    keyless ? "API key (this local server needs none: press Enter)" : `API key (masked here; ${keySavedNote()})`, {
       secret: true, askOptions: { title: "Wingman Setup (2/3)" }, ...(keyless ? { fallback: PLACEHOLDER_KEY } : { emptyMessage: "API key cannot be empty." }),
     });
   process.env.API_KEY = config.API_KEY;

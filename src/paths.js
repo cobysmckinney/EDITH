@@ -156,10 +156,11 @@ const privateFiles = () => [CONFIG_PATH, PROVIDERS_PATH, LEGACY_NOTES_PATH, join
   join(CONFIG_DIR, "graph", "token.bin"), join(CONFIG_DIR, "graph", "account.json")];
 
 // Folders private in full: saved sessions, the Microsoft 365 sign-in folder
-// (its temporaries and anything the store adds later), and the embedded
+// (its temporaries and anything the store adds later), saved API keys
+// (src/key-store.js: keys/, encrypted keys and their index), and the embedded
 // browser's profile (src/desktop/main.js), whose cookies, Local Storage and
 // saved form data are signed-in sessions on the user's sites.
-const privateFolders = () => [SESSION_DIR, join(CONFIG_DIR, "graph"), BROWSER_PROFILE_DIR];
+const privateFolders = () => [SESSION_DIR, join(CONFIG_DIR, "graph"), join(CONFIG_DIR, "keys"), BROWSER_PROFILE_DIR];
 
 // A private file is written through a temporary file beside it, which holds
 // the same content until it is renamed: "providers.json.<id>.tmp" and

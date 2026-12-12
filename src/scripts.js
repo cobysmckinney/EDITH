@@ -37,7 +37,8 @@ import { runShellTool } from "./shell.js";
 import { psQuote } from "./powershell-quote.js";
 import { PS_JSON_READER } from "./powershell-json.js";
 import { psReplyStatement, readReply } from "./powershell-reply.js";
-import { replaceStoreFile } from "./store-file.js";
+import { defineStore, writeWholeFile } from "./core/store.js";
+import { isRecord } from "./is-record.js";
 
 export { SCRIPTS_DIR };
 const SCRIPTS_ARCHIVE_DIR = join(SCRIPTS_DIR, ".archive");
@@ -88,19 +89,22 @@ function fileHash(path) { try { return sha256(readText(path)); } catch { return 
 
 // Writes through a temporary file and a rename, so readers never see half a
 // file; a failed write leaves no temporary file behind.
-const writeAtomic = replaceStoreFile;
+const writeScriptText = (path, text) => writeWholeFile(path, BOM + text);
 
-const writeScriptText = (path, text) => writeAtomic(path, BOM + text);
-const writeMeta = (name, meta) => writeAtomic(scriptFiles(name).meta, `${JSON.stringify(meta, null, 2)}\n`);
+// A script's meta.json through the store layer (src/core/store.js): changed
+// under its lock, and a damaged one (not an object with a whole-number
+// version) is set aside and restored from its last good copy.
+function parseMeta(text) {
+  const meta = JSON.parse(text);
+  if (!isRecord(meta) || !Number.isInteger(meta.version)) throw new Error("Not a script's metadata.");
+  return meta;
+}
+
+const metaStore = (name) => defineStore({ name: "script-meta", path: scriptFiles(name).meta, parse: parseMeta, empty: () => null });
 
 export function readScriptMeta(name) {
-  const files = scriptFiles(name);
-  let meta;
-  try { meta = JSON.parse(readFileSync(files.meta, "utf8")); } catch (error) {
-    if (error.code === "ENOENT") throw new Error(`No saved script named ${name}. Use script_list to see saved scripts.`);
-    throw new Error(`The metadata of script ${name} could not be read: ${error.message}`);
-  }
-  if (!meta || typeof meta !== "object" || !Number.isInteger(meta.version)) throw new Error(`The metadata of script ${name} is invalid.`);
+  const meta = metaStore(name).read();
+  if (!meta) throw new Error(`No saved script named ${name}. Use script_list to see saved scripts.`);
   // The folder is the script's identity. meta.json's own `name` is kept only
   // for its capitalisation: a copied folder, or a meta.json without a name,
   // is the script its folder says it is.
@@ -472,7 +476,10 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
       ...(file ? { imported_from: file.path } : {}), ...versionDetails,
     }])].slice(-MAX_VERSION_RECORDS),
   };
-  writeMeta(name, meta);
+  // Runs recorded while the script was checked are kept, and so are fields
+  // this version does not know.
+  metaStore(name).update((current) => ({ ...current, ...meta,
+    ...(current ? { runs: current.runs ?? meta.runs, failures: current.failures ?? meta.failures, last_run: current.last_run ?? meta.last_run } : {}) }));
   return {
     action: "script_saved", name, version, unchanged, ...(restored ? { restored: true } : {}), path: files.script,
     ...(file ? { imported_from: file.path, source: { bytes: file.bytes, lines: file.lines, encoding: file.encoding } } : {}),
@@ -816,13 +823,12 @@ export async function scriptRiskFindings(text, meta = {}, { signal, cwd = worksp
 
 // Records one run in meta.json (runs, failures, last_run).
 export function recordScriptRun(name, { ok, exit, at = new Date().toISOString(), version, duration_ms: durationMs, host } = {}) {
-  const meta = readScriptMeta(name);
-  meta.runs = (meta.runs ?? 0) + 1;
-  if (!ok) meta.failures = (meta.failures ?? 0) + 1;
-  meta.last_run = { at, exit: typeof exit === "number" ? exit : null, ok: Boolean(ok), version: version ?? meta.version,
-    ...(typeof durationMs === "number" ? { duration_ms: durationMs } : {}), ...(host ? { host } : {}) };
-  writeMeta(name, meta);
-  return meta;
+  return metaStore(name).update((meta) => {
+    if (!meta) throw new Error(`No saved script named ${name}. Use script_list to see saved scripts.`);
+    return { ...meta, runs: (meta.runs ?? 0) + 1, failures: (meta.failures ?? 0) + (ok ? 0 : 1),
+      last_run: { at, exit: typeof exit === "number" ? exit : null, ok: Boolean(ok), version: version ?? meta.version,
+        ...(typeof durationMs === "number" ? { duration_ms: durationMs } : {}), ...(host ? { host } : {}) } };
+  });
 }
 
 // ---------------------------------------------------------------------------

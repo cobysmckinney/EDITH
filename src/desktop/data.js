@@ -3,10 +3,10 @@
 // write validates its input here; the renderer is never trusted.
 import { isRecord as record } from '../is-record.js';
 import { readdirSync, readFileSync } from 'node:fs';
-import { replaceStoreFile } from '../store-file.js';
+import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
 import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
-import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, updateJob } from '../schedule.js';
+import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, updateJob, isWaitingForNetwork } from '../schedule.js';
 import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';
 import { recentRuns, botFromScheduledTask } from '../bots.js';
 import { schedulerStatus, removeScheduledJob } from '../scheduler.js';
@@ -128,7 +128,7 @@ function markResultsSeen(id) {
   const newest = runStarts(id).at(-1);
   if (!newest) return;
   const path = seenPath(id);
-  replaceStoreFile(path, `${newest}\n`);
+  writeWholeFile(path, `${newest}\n`);
 }
 
 function taskRuns(id) {
@@ -138,7 +138,7 @@ function taskRuns(id) {
 function jobView(job) {
   return {
     id: job.id, name: job.name, schedule: job.schedule, prompt: job.prompt, workspace: job.workspace,
-    enabled: job.enabled, nextRunAt: job.next_run_at, lastRunAt: job.last_run_at,
+    enabled: job.enabled, nextRunAt: job.next_run_at, lastRunAt: job.last_run_at, waitingForNetwork: isWaitingForNetwork(job),
     lastStatus: job.last_status, lastError: typeof job.last_error === 'string' ? job.last_error : null, lastSession: job.last_session ?? null, runs: job.runs ?? 0, lastReport: lastReport(job.id),
     recentRuns: taskRuns(job.id), newResults: newResultCount(job.id), createdAt: job.created_at ?? null,
     ...(job.kind ? directJobView(job) : {}),

@@ -24,7 +24,10 @@ const defaultArchiveDirectory = join(projectDirectory, 'vendor', 'electron');
 const EXECUTABLE_HASH_FILE = 'electron.exe.sha256';
 // Which electron.exe was last hashed and found to match (see executableStamp).
 const EXECUTABLE_STAMP_FILE = 'electron.exe.verified';
-const TESTED_ELECTRON_VERSION = '44.4.5';
+// The approved runtime (#827): on whitelisted machines only this signed
+// Electron may run, at the path its manifest gives it. It changes only with a
+// new approval (AGENTS.md; test/electron-pin.test.js).
+export const TESTED_ELECTRON_VERSION = '44.4.5';
 
 function resolveDefaultCacheDirectory(env = process.env, platform = process.platform) {
   if (platform === 'win32') {
@@ -199,8 +202,15 @@ export function machineRuntimeDirectory(env = process.env) {
   return programFiles ? join(programFiles, 'Wingman', 'electron') : null;
 }
 
+// The folder a runtime is unpacked into: its version and the first 12 of its
+// archive's SHA-256. Re-signing or repacking the same version moves it, and
+// whitelisting allows electron.exe by this path (#827).
+export function runtimeFolderName(manifest) {
+  return `win32-x64-v${manifest.version}-${manifest.sha256.slice(0, 12)}`;
+}
+
 function runtimeFolder(directory, manifest) {
-  return join(directory, `win32-x64-v${manifest.version}-${manifest.sha256.slice(0, 12)}`);
+  return join(directory, runtimeFolderName(manifest));
 }
 
 // What identifies the electron.exe that was hashed: the hash it had, its size

@@ -128,6 +128,10 @@ export function scheduleLoadError(view) {
 }
 
 // The reason a job's last run failed or was interrupted, if any.
+// The row tag of a run that waits for the provider to be reachable (the
+// scheduler's network wait, #777). A Run now never waits.
+export const NETWORK_WAIT_LABEL = 'Waiting for the network';
+
 export function jobErrorText(job) {
   if (!job || typeof job.lastStatus !== 'string' || job.lastStatus === 'running' || !isFailure(job.lastStatus)) return '';
   return text(job.lastError);

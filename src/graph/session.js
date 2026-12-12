@@ -83,7 +83,7 @@ export function createGraphSession({
   function status() {
     const stale = store.persistent && !writing && store.version() !== loadedVersion;
     const account = stale ? store.readAccount() : accountSummary(record);
-    return { signedIn: Boolean(account) && !(problem && !stale), account, problem: stale ? "" : problem, persistent: store.persistent, signingIn, renewedAt };
+    return { signedIn: Boolean(account) && !(problem && !stale), account, problem: stale ? "" : problem, persistent: store.persistent, ...(store.description ? { storage: store.description } : {}), signingIn, renewedAt };
   }
 
   // GCC High (USGov) and DoD (USGovDoD) share one sign-in host, so signing in

@@ -19,10 +19,10 @@
 // to another program once the process is gone. A record whose heartbeat stops
 // changing is therefore taken as dead even though its PID answers. A record
 // without a heartbeat (written by an older release) is judged by its PID alone.
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
-import { replaceStoreFile } from "../store-file.js";
+import { readJsonOr, writeWholeFile } from "../core/store.js";
 import { PROCESS_STARTED_AT, processAlive } from "../process-owner.js";
 import { CHAT_ID_PATTERN as CHAT_ID, SESSION_ID_PATTERN as SESSION_ID } from "./ids.js";
 
@@ -39,13 +39,12 @@ export const STALE_AFTER_MS = 60_000;
 // the time in between is not evidence that the writer is gone.
 const MIN_STALE_READS = 12;
 
+// Each file here is one process's own record, written whole.
 function writeAtomic(path, value) {
-  replaceStoreFile(path, JSON.stringify(value));
+  writeWholeFile(path, JSON.stringify(value));
 }
 
-function readJson(path) {
-  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
-}
+const readJson = (path) => readJsonOr(path, null);
 
 // The chat ids in a .stop or .taken file.
 function readChatIds(path) {

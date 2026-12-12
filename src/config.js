@@ -8,9 +8,12 @@ import {
   SKILLS_DIR, TOOLS_DIR, SUBAGENTS_DIR, MAX_GUIDANCE_CHARS,
   MAX_AGENTS_FILES, MAX_AGENTS_TOTAL_CHARS,
 } from "./constants.js";
-import { readSettings, readSetting, isOpenAiEndpoint } from "./settings-registry.js";
+import { readSettings, readSetting, isOpenAiEndpoint, SETTINGS } from "./settings-registry.js";
+import { keyStore, keySavedNote } from "./key-store.js";
+import { sameAddress } from "./provider-presets.js";
 import { agentsPathChain, workspaceAgentsPath } from "./paths.js";
-import { replaceStoreFile, retryWhileBusy } from "./store-file.js";
+import { retryWhileBusy } from "./store-file.js";
+import { defineStore } from "./core/store.js";
 import { atomicWriteFile } from "./file-writes.js";
 import { replaceableFile } from "./file-destination.js";
 import { workspaceDirectory } from "./workspace.js";
@@ -92,26 +95,88 @@ export function normalizeConfigValue(key, value) {
   return value.replace(/\/+$/, "");
 }
 
-export function readSavedConfig() {
-  try {
-    return parseConfig(readFileSync(CONFIG_PATH, "utf8"), CONFIG_PATH);
-  } catch (err) {
-    if (err.code !== "ENOENT") {
-      throw err;
-    }
-    return Object.create(null);
-  }
+// The config file through the store layer (src/core/store.js). Its value is
+// the file's text, which must parse: a file that does not (cut short, garbage,
+// a line that is not KEY=value) is set aside as config.unreadable-<time> and
+// its last good copy, config.bak, put back. An empty file is no settings, as
+// it always was: someone who empties it to remove a key does not get the key
+// back from config.bak. A symlinked config file is the file it points to, so
+// writes go through the link.
+const configStore = defineStore({
+  name: "config",
+  path: () => {
+    try { return lstatSync(CONFIG_PATH).isSymbolicLink() ? realpathSync(CONFIG_PATH) : CONFIG_PATH; }
+    catch { return CONFIG_PATH; }
+  },
+  parse: (text) => { parseConfig(text, CONFIG_PATH); return text; },
+  format: (text) => text,
+  empty: () => "",
+  allowEmpty: true,
+});
+
+// What was done about the last config file that could not be read, until
+// Wingman saves the config again: readTunables warns about it, so a typo in a
+// hand edit is still pointed out although the request goes ahead.
+let configDamage = null;
+
+// The file as written, without the keys kept in the protected store.
+function readConfigFile() {
+  const { value, incident, problem } = configStore.check();
+  if (incident) configDamage = { incident, problem };
+  return parseConfig(value, CONFIG_PATH);
 }
 
-function readConfigLines() {
-  try {
-    const lines = readFileSync(CONFIG_PATH, "utf8").split(/\r?\n/);
-    if (lines.at(-1) === "") lines.pop();
-    return lines;
-  } catch (err) {
-    if (err.code === "ENOENT") return [];
-    throw err;
+// The settings that hold a secret (API_KEY, SEARCH_API_KEY): kept in the
+// protected store (src/key-store.js) and read back here.
+const SECRET_KEYS = SETTINGS.filter((entry) => entry.type === "secret").map((entry) => entry.key);
+const secretName = (key) => `config:${key}`;
+// API_KEY belongs to the address it was saved for; the search key's owner is
+// recorded separately (SEARCH_KEY_PROVIDER, src/search-key.js).
+const secretBinding = (key, config) => (key === "API_KEY" ? String(config.API_URL ?? "") : null);
+
+// The saved configuration with its keys: a key found in the file is moved to
+// the protected store on this first read, and a key held only there is read
+// back (API_KEY only for the address it was saved for).
+export function readSavedConfig() {
+  const config = readConfigFile();
+  const store = keyStore();
+  if (!store.active) return config;
+  const items = SECRET_KEYS.map((key) => ({ name: secretName(key), fileValue: config[key] ?? "", binding: secretBinding(key, config) }));
+  const { values, strip } = store.resolve(items, { sameBinding: sameAddress });
+  for (const key of SECRET_KEYS) {
+    const value = values.get(secretName(key));
+    if (value) config[key] = value; else delete config[key];
   }
+  if (strip.size) removePlainKeys(SECRET_KEYS.filter((key) => strip.has(secretName(key))), config);
+  return config;
+}
+
+// Removes keys the store now holds from the file, each only while the file
+// still has the value that was stored (another process may have changed it).
+// Read and replaced under the file's lock, like every config write.
+function removePlainKeys(keys, stored) {
+  try {
+    configStore.update((text) => {
+      const now = parseConfig(text, CONFIG_PATH);
+      const gone = new Set(keys.filter((key) => now[key] && now[key] === stored[key]));
+      if (!gone.size) return undefined;
+      return configLines(text).filter((line) => !gone.has(configLineKey(line))).join("\n") + "\n";
+    });
+  } catch { /* moved on a later read */ }
+}
+
+function configDamageWarning() {
+  if (!configDamage) return null;
+  const { incident, problem } = configDamage;
+  const using = incident.outcome === "set_aside" ? "the defaults" : "its last good copy";
+  const kept = incident.kept ? ` Your file is kept as ${incident.kept} beside it: correct it there and copy it back.` : "";
+  return `${CONFIG_PATH} could not be read (${problem ?? "damaged"}), so Wingman uses ${using}.${kept}`;
+}
+
+function configLines(text) {
+  const lines = text.split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
 }
 
 function configLineKey(line) {
@@ -122,36 +187,48 @@ function configLineKey(line) {
 
 // Updates keys where they already appear (every occurrence, since the last
 // one wins on read), appends new keys, and keeps comments and ordering.
-// The file is replaced atomically and always ends up owner-only (0600).
+// The file is read and replaced under its lock, so two Wingman processes
+// saving settings at once both keep their change; it is replaced atomically
+// (a same-directory temporary file, flushed, then renamed) and always ends up
+// owner-only (0600).
 export function saveConfig(config) {
   for (const [key, value] of Object.entries(config)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || /[\r\n\0]/.test(String(value))) {
       throw new Error(`Configuration ${key} must be a single-line KEY=value entry.`);
     }
   }
-  readSavedConfig(); // Refuse to rewrite a file that does not parse.
+  const inFile = keptInFile(config, readConfigFile());
+  configDamage = null;
 
-  const written = new Set();
-  const lines = readConfigLines().map((line) => {
-    const key = configLineKey(line);
-    if (key === null || !Object.hasOwn(config, key)) return line;
-    written.add(key);
-    return `${key}=${config[key]}`;
+  // A key the protected store took leaves the file (every line of it).
+  configStore.update((text) => {
+    const written = new Set();
+    const lines = configLines(text).flatMap((line) => {
+      const key = configLineKey(line);
+      if (key === null || !Object.hasOwn(config, key)) return [line];
+      if (!inFile(key)) return [];
+      written.add(key);
+      return [`${key}=${config[key]}`];
+    });
+    for (const [key, value] of Object.entries(config)) {
+      if (!written.has(key) && inFile(key)) lines.push(`${key}=${value}`);
+    }
+    return lines.join("\n") + "\n";
   });
-  for (const [key, value] of Object.entries(config)) {
-    if (!written.has(key)) lines.push(`${key}=${value}`);
-  }
-
-  mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
-  // Write through a symlinked config file instead of replacing the link.
-  const target = existsSync(CONFIG_PATH) ? realpathSync(CONFIG_PATH) : CONFIG_PATH;
-  replaceFile(target, lines.join("\n") + "\n");
 }
 
-// Same-directory temp file, flushed, then renamed (src/store-file.js): readers
-// see the old or the new file, never a partial one. The result is 0600.
-function replaceFile(filePath, text) {
-  replaceStoreFile(filePath, text);
+// Puts the secrets among the changes into the protected store. Returns
+// whether a setting is (also) written to the file: every other setting is,
+// and a secret is while copies are kept for earlier releases or when the
+// store is missing or fails (src/key-store.js).
+function keptInFile(changes, saved) {
+  const secrets = SECRET_KEYS.filter((key) => Object.hasOwn(changes, key));
+  const store = secrets.length ? keyStore() : null;
+  if (!store?.active) return () => true;
+  const after = { ...saved, ...changes };
+  const items = secrets.map((key) => ({ name: secretName(key), value: String(changes[key] ?? ""), binding: secretBinding(key, after) }));
+  const plain = store.keep(items, { sameBinding: sameAddress });
+  return (key) => !secrets.includes(key) || plain.has(secretName(key));
 }
 
 export function normalizeGuidance(text) {
@@ -213,6 +290,8 @@ export { isOpenAiEndpoint };
 // key), whichever part of Wingman reads that key.
 export function readTunables(config = readSavedConfig()) {
   const { values, warnings } = readSettings(config, process.env);
+  const damage = configDamageWarning();
+  if (damage) warnings.unshift(damage);
   const tunables = {
     maxContextChars: values.MAX_CONTEXT_CHARS,
     keepRecentMessages: values.KEEP_RECENT_MESSAGES,
@@ -408,8 +487,7 @@ export function normalizeToolMode(value) {
 }
 
 // Values from the environment are used for this process only. Only answers the
-// user typed are written, so an API key kept in the environment never lands in
-// the plaintext config file.
+// user typed are written, so an API key kept in the environment is never saved.
 // Asks until the answer is a valid value for key. An empty answer uses
 // fallback when one is given; otherwise it shows emptyMessage (or the
 // validation error) and asks again.
@@ -436,7 +514,7 @@ export async function loadConfig(ui) {
   const kind = runtimeKind(process.env.MODEL_RUNTIME || saved.MODEL_RUNTIME || 'api');
   config.MODEL_RUNTIME = kind;
   const prompts = kind !== 'api' ? { MODEL: 'Model' } : {
-    API_KEY: "API key (masked here; saved in plaintext)",
+    API_KEY: `API key (masked here; ${keySavedNote()})`,
     API_URL: "API base URL (without /chat/completions)",
     MODEL: "Model",
   };

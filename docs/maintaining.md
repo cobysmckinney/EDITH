@@ -13,7 +13,7 @@ Node.js 24 or newer. Run `npm ci` once, then:
 | `npm start scheduler` | The headless scheduler. |
 | `npm run debug` | Save a debug pack (`node src/main.js debug`). |
 | `npm test` | The test suite. |
-| `npm run test:desktop` | The desktop smoke test: the real Electron window with an isolated home and a local fake provider (`test/desktop-smoke.js`). `-- --setup` starts without configuration and goes through first-run setup. |
+| `npm run test:desktop` | The desktop smoke test: the real Electron window with an isolated home and a local fake provider (`test/desktop-smoke.js`). `-- --setup` starts without configuration and goes through first-run setup. Its checks use the page's own focus, so it passes with another window in front; `-- --os-focus` (CI) also checks what needs the operating system's focus (the system clipboard, typing into a page), and `-- --window-in-front` puts a window of its own in front of the app's to check that. |
 | `npm run budget:update` | Record the request budget snapshot again (`test/fixtures/request-budget.json`) after a change that makes requests larger or smaller on purpose. |
 | `npm run build` | Rebuild the renderer (`build:desktop`) and the website's demo (`build:site`). |
 | `npm run docs:build` | Rebuild the generated parts of `docs/`. |
@@ -25,7 +25,7 @@ Node.js 24 or newer. Run `npm ci` once, then:
 
 ## Tests
 
-`npm test` runs Node's built-in test runner over `test/*.test.js`, including offline contract, translation and validation cases. Tests use temporary fixture homes and workspaces and mocked provider, UI and process adapters, never live credentials or providers. Windows-only cases run only on Windows; passing on Linux does not establish Windows or PowerShell behavior. On Windows, Wingman's PowerShell children are PowerShell 7 when it is installed and Windows PowerShell 5.1 otherwise (`powerShellHost`, `src/windows-system.js`); the installer tests run `install.ps1` and `install-edith.ps1` under every PowerShell the computer has (`test/powershells.js`), and `test/site.test.js` checks on any platform that those scripts stay ASCII and use nothing only one of Windows PowerShell 5.1 and PowerShell 7 has. `test/remote-hosts.test.js` and `test/changes.test.js` must be run whole, not filtered.
+`npm test` runs Node's built-in test runner over `test/*.test.js`, including offline contract, translation and validation cases. It runs them in two lanes at the same time (`scripts/run-tests.js`, each output line led by its lane): the files that start processes (PowerShell, elevation, installers, agents running commands), listed in `test/helpers/lanes.js`, run two at a time beside the rest, so no more than two of them starve each other on a small runner. `npm test -- --lane process` runs one lane, other options go to `node --test`, and `node --test "test/*.test.js"` still runs everything at once. A file that needs a home of its own can use `fixtureHome` (`test/helpers/fixture-home.js`): an isolated HOME and workspace, set before the file imports `src/`; after its tests, the agents it was given quit, its teardowns run, and the folder is removed with retries, because on Windows a child that has just exited can still hold a file in it (`EPERM`). A test that changes `PSModulePath` calls `disposeScriptCheck`, so the shared parse worker starts again with the new path. Tests use temporary fixture homes and workspaces and mocked provider, UI and process adapters, never live credentials or providers. Windows-only cases run only on Windows; passing on Linux does not establish Windows or PowerShell behavior. On Windows, Wingman's PowerShell children are PowerShell 7 when it is installed and Windows PowerShell 5.1 otherwise (`powerShellHost`, `src/windows-system.js`); the installer tests run `install.ps1` and `install-edith.ps1` under every PowerShell the computer has (`test/powershells.js`), and `test/site.test.js` checks on any platform that those scripts stay ASCII and use nothing only one of Windows PowerShell 5.1 and PowerShell 7 has. `test/remote-hosts.test.js` and `test/changes.test.js` must be run whole, not filtered.
 
 `test/request-budget.test.js` builds real requests of a scripted scenario (terminal and desktop; native, bridge, and the Claude Code and Codex runtimes) and compares their sizes, per section and per tool, and how much each shares with the one before, with `test/fixtures/request-budget.json`. Any difference fails the test, so a change to prompt text, tool schemas or request layout shows up as a snapshot diff: when it is intended, run `npm run budget:update` and commit the snapshot with the change. Run the test with `REQUEST_BUDGET_DUMP=<folder>` to see the requests it measured. The snapshot's budgets and prefix targets are edited by hand.
 
@@ -125,11 +125,45 @@ An `az login` session expires and has to be renewed in a browser on that compute
 
 `scripts/code-signing.js` gives those `AZURE_` variables to SignTool (`AZURE_CLIENT_SECRET` works in place of the certificate), unless the environment already sets `AZURE_CLIENT_ID`. The certificate file holds the private key, generated on that computer; only the public certificate is attached to the app registration. `expires` is the day the credential ends: a release warns from 30 days before. To renew, create a new certificate, attach it to the app registration (`az ad app credential reset --id <client id> --cert @<public certificate> --append`, in Azure Cloud Shell) and update the two files. Without the file, signing uses `az login` as before.
 
+### The pinned desktop runtime
+
+Windows runs Wingman on one Electron build: the signed Electron 44.4.5 (Chromium 152) that `src/desktop/electron-runtime.json` pins, unpacked at
+
+```
+Program Files\Wingman\electron\win32-x64-v44.4.5-8ea7670d94e5\electron.exe
+```
+
+Application whitelisting on the owner's managed computers allows exactly that file at exactly that path, and any change needs a new approval. The folder name holds the first 12 characters of the archive's SHA-256, so a new version moves electron.exe, and so does signing or repacking 44.4.5 again. Upgrades within 44 (#802) and to a newer major (#807) are therefore not planned. Rules:
+
+- Never change `electron-runtime.json`, the runtime's folder name or its place under `Program Files\Wingman\electron` unless the owner has arranged approval of the new runtime first. `test/electron-pin.test.js` fails on any change to them; update it together with the approval.
+- Never re-sign or repack Electron's files. `scripts/sign-electron.js` refuses while the manifest names a signed build, unless it is given `--new-approval`.
+- Treat upgrades of the other native modules (`sherpa-onnx-node`, `@napi-rs/canvas`, `napi-windows-process-start-time`) the same way until it is known that whitelisting does not cover DLLs and `.node` files. They work under it today.
+- Electron 44 reaches end of support on **2027-03-02** (`eolDate` in Electron's release schedule, https://releases.electronjs.org/schedule.json). Start the approval of a successor early, so it is ready when one is allowed. A release that moves to it must keep the approved runtime until every whitelisted machine allows the new one. The updater deletes runtimes that no kept release names (`pruneElectronRuntimes`).
+- The browser and artifact pages go without features Wingman does not use while Chromium ages (`src/desktop/page-hardening.js`; see [Desktop app](desktop.md#browser-hardening)).
+
+Every process start must run the approved electron.exe. This is the checklist that `test/electron-pin.test.js` keeps; a new file that starts the runtime fails it until it is added there and here:
+
+| Start | How it gets the approved electron.exe |
+| --- | --- |
+| Installers (`scripts/install-edith.ps1`, `site/public/install.ps1`) | Unpack the pinned archive under `Program Files\Wingman\electron\<folder>`; the shortcuts and `edith.cmd` they write run that file. |
+| Desktop launch (`src/desktop/launch.js`, `electron-launcher.js`) | `preparedDesktopRuntime` and `resolveElectronExecutable` look under Program Files before the per-user cache. The launcher runs the desktop in the process it was started in, or starts itself again with `process.execPath`. |
+| Shortcuts, taskbar pin, `.cmd` launchers, `edith` (`src/desktop/app-identity.js`) | Pointed at the runtime the desktop runs on (`process.execPath`). |
+| Sign-in entry (`src/desktop/autostart.js`) | `EDITH_NODE`, the runtime the desktop runs on. |
+| Update path (`src/desktop/updates.js`, `src/update/updater.js`, `src/update/install-release.js`) | The elevated update runs `EDITH_NODE` only from under Program Files. `npm ci` and release installs run `EDITH_NODE` or `process.execPath`. A release's runtime is prepared under Program Files for a machine install. |
+| Scheduler, jobs, model app servers (`src/cli.js`, `src/scheduler.js`, `src/model-runtimes/common.js`) | `process.execPath` with `ELECTRON_RUN_AS_NODE`. |
+| Dictation (`src/desktop/main.js` utility process, `src/dictation/transcriber.js`) | `utilityProcess.fork` and `child_process.fork` run the same executable. |
+| PDF printing (`src/artifacts/pdf-runtime.js`) | `resolveElectronExecutable`. |
+| Data import command (`src/data-transfer.js`) | Shows a command that runs `EDITH_NODE`. |
+
+Planned starts (the SYSTEM update task, #729; autostart and the tray host, #776) must run the same `Program Files\Wingman\electron\<folder>\electron.exe`, never one of their own.
+
 ### Signed desktop runtime
 
 ```
-node scripts/sign-electron.js [--upload ftp://agent.ascii.computer:2121/content/]
+node scripts/sign-electron.js [--upload ftp://agent.ascii.computer:2121/content/] [--new-approval]
 ```
+
+Read [The pinned desktop runtime](#the-pinned-desktop-runtime) first: a new signed build moves electron.exe, so the script refuses to build one while the manifest names a signed build, unless it is given `--new-approval`. Pass that flag only once the owner has arranged approval of the new runtime.
 
 builds the desktop runtime from Electron's official archive (`source` in `src/desktop/electron-runtime.json`; downloaded from GitHub into `release/cache/electron-official` and checked against that SHA-256). It signs every `.exe`, `.dll` and `.node` that SignTool does not already accept (the Microsoft-signed DLLs keep their signatures), checks that the signed electron.exe reports the pinned version, repacks the folder, and checks that the new archive unpacks to exactly the signed files. The archive keeps the official file name, which the manifest requires, in its own folder: `release/electron/signed-<sha256, 12>/`. `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD`) sends it to `electron/signed-<sha256, 12>/` under the upload address and downloads it back over HTTPS to check it. The script then rewrites the manifest (new `url`, `size`, `sha256`, the `source` and the `signedFiles`); commit it after the upload. Installs unpack each build into its own folder, so a copy that updates to it unpacks the signed runtime once. Signatures carry timestamps, so every build has different bytes: build once per Electron version.
 
