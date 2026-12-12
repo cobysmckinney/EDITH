@@ -195,6 +195,21 @@ Read [The pinned desktop runtime](#the-pinned-desktop-runtime) first: a new sign
 
 builds the desktop runtime from Electron's official archive (`source` in `src/desktop/electron-runtime.json`; downloaded from GitHub into `release/cache/electron-official` and checked against that SHA-256). It signs every `.exe`, `.dll` and `.node` that SignTool does not already accept (the Microsoft-signed DLLs keep their signatures), checks that the signed electron.exe reports the pinned version, repacks the folder, and checks that the new archive unpacks to exactly the signed files. The archive keeps the official file name, which the manifest requires, in its own folder: `release/electron/signed-<sha256, 12>/`. `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD`) sends it to `electron/signed-<sha256, 12>/` under the upload address and downloads it back over HTTPS to check it. The script then rewrites the manifest (new `url`, `size`, `sha256`, the `source` and the `signedFiles`); commit it after the upload. Installs unpack each build into its own folder, so a copy that updates to it unpacks the signed runtime once. Signatures carry timestamps, so every build has different bytes: build once per Electron version.
 
+### Fixed-asset releases
+
+Two GitHub Releases hold files that do not change from one Wingman release to the next ([the GitHub Releases plan](github-releases-plan.md), section 2.1):
+
+```
+runtime-electron-v44.4.5-signed-8ea7670d94e5   electron-v44.4.5-win32-x64.zip (src/desktop/electron-runtime.json)
+model-parakeet-unified-en-0.6b-int8           the four files of src/dictation/parakeet-model.json
+```
+
+```
+gh workflow run release-assets.yml -f which=both|runtime|model [-f dry_run=true]
+```
+
+runs `scripts/release-assets.js` on GitHub Actions with the workflow's own token (`contents: write` only). It downloads each file from `https://agent.ascii.computer/content/`, checks its size and SHA-256 against the pin, and uploads only once every file has matched: the bytes are never rebuilt, re-signed or repacked. Each release is created as a draft, filled, then published as a pre-release that is never "Latest", so nothing takes it for a Wingman release. Running it again is safe: a release whose assets match is left alone, a draft an interrupted run left is completed, and an asset that differs from its pin, or one the pin does not name, stops the run before anything changes. The tags follow the pins (`test/release-assets.test.js`): the runtime's carries the version and the first 12 characters of the archive's SHA-256, like its install folder, and the model's is `model-<id>`. A newly approved runtime gets a new release of its own; an existing one is never changed.
+
 ### Vendored bundle
 
 For carrying Wingman to a computer that cannot reach the website:
