@@ -22,10 +22,19 @@ import { isElectronExecutable } from "./launcher-executable.js";
 import { canonicalPath } from "./paths.js";
 import { settingDefinition } from "./settings-registry.js";
 import { listProcesses, recordedEdithProcesses, scannedEdithProcesses, runtimeCacheDirectory } from "./update/uninstall.js";
+import { DATA_DIR_LABEL, dataDir, dataDirLabel } from "./data-dir.js";
 
 export const MANIFEST_NAME = "edith-export.json";
 export const DATA_FOLDER = "edith-data";
 const FORMAT = "edith-export";
+// The names a later release writes. An export is read under either name, so
+// one written by another copy of Wingman, older or newer, still imports.
+const NEW_MANIFEST_NAME = "wingman-export.json";
+const NEW_DATA_FOLDER = "wingman-data";
+const NEW_FORMAT = "wingman-export";
+const MANIFEST_NAMES = [NEW_MANIFEST_NAME, MANIFEST_NAME];
+const DATA_FOLDERS = { [NEW_MANIFEST_NAME]: [NEW_DATA_FOLDER, DATA_FOLDER], [MANIFEST_NAME]: [DATA_FOLDER, NEW_DATA_FOLDER] };
+const FORMATS = [FORMAT, NEW_FORMAT];
 
 // A secret setting: one the settings registry marks secret (API_KEY,
 // SEARCH_API_KEY, ...), or a key it does not know whose name says it holds a
@@ -133,7 +142,7 @@ function copyTree(from, to) {
   for (const name of readdirSync(from)) copyTree(join(from, name), join(to, name));
 }
 
-const edithFolder = (home) => join(home, ".edith");
+const edithFolder = (home) => dataDir({ home });
 
 // Whether path is folder or inside it, compared as the file system sees them
 // (case on Windows, links, short names): ~/.edith-export is not inside ~/.edith.
@@ -183,14 +192,18 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
 // by id, so a manifest can never name a path of its own.
 export function readExport(folder) {
   const source = resolve(String(folder ?? ""));
+  const manifestName = MANIFEST_NAMES.find((name) => existsSync(join(source, name))) ?? MANIFEST_NAME;
   let manifest;
-  try { manifest = JSON.parse(readFileSync(join(source, MANIFEST_NAME), "utf8")); }
+  try { manifest = JSON.parse(readFileSync(join(source, manifestName), "utf8")); }
   catch { throw new Error(`${source} is not a Wingman export (it has no readable ${MANIFEST_NAME}).`); }
-  if (manifest?.format !== FORMAT || manifest.version !== 1 || !Array.isArray(manifest.categories)) throw new Error(`${source} holds an export this version of Wingman cannot read.`);
+  if (!FORMATS.includes(manifest?.format) || manifest.version !== 1 || !Array.isArray(manifest.categories)) throw new Error(`${source} holds an export this version of Wingman cannot read.`);
+  const folders = DATA_FOLDERS[manifestName];
+  const contentFolder = folders.find((name) => existsSync(join(source, name))) ?? folders[0];
   const ids = new Set(manifest.categories.map((entry) => entry?.id));
-  const categories = CATEGORIES.filter((category) => ids.has(category.id) && existsSync(join(source, DATA_FOLDER, category.path)));
-  return { folder: source, manifest, categories, keysIncluded: manifest.keys_included === true,
-    createdAt: typeof manifest.created_at === "string" ? manifest.created_at.slice(0, 40) : "", edith: typeof manifest.edith === "string" ? manifest.edith.slice(0, 40) : "" };
+  const categories = CATEGORIES.filter((category) => ids.has(category.id) && existsSync(join(source, contentFolder, category.path)));
+  const release = [manifest.wingman, manifest.edith].find((value) => typeof value === "string" && value);
+  return { folder: source, contentFolder, manifest, categories, keysIncluded: manifest.keys_included === true,
+    createdAt: typeof manifest.created_at === "string" ? manifest.created_at.slice(0, 40) : "", edith: release ? release.slice(0, 40) : "" };
 }
 
 // What importing would do here: each category with whether data is already there.
@@ -262,7 +275,7 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
     }
     for (const category of preview.categories) {
       copied.push(category);
-      copyTree(join(preview.folder, DATA_FOLDER, category.path), join(target, category.path));
+      copyTree(join(preview.folder, preview.contentFolder, category.path), join(target, category.path));
     }
   } catch (error) {
     const undone = undoImport(target, backup, copied, movedAside);
@@ -291,8 +304,8 @@ export const TRANSFER_USAGE = [
   "export copies your memories, skills, tools, subagents, scripts, conversations, schedule, bots,",
   "permission rules, usage totals, host inventory and settings into a new or empty folder.",
   "  --with-keys  also copy your API keys. They are saved there in plain text: keep the folder private.",
-  "import copies an export into ~/.edith on this computer. Close Wingman first.",
-  "  --replace    replace data Wingman already has here (it is moved aside into ~/.edith/import-backup-*)",
+  `import copies an export into ${DATA_DIR_LABEL} on this computer. Close Wingman first.`,
+  `  --replace    replace data Wingman already has here (it is moved aside into ${DATA_DIR_LABEL}/import-backup-*)`,
 ].join("\n");
 
 const formatSize = (bytes) => (bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
@@ -371,6 +384,7 @@ export function importPreviewForDesktop(folder, { home = homedir(), platform = p
   const replace = preview.categories.some((category) => category.conflict);
   const args = `import ${shellArgument(preview.folder, platform)}${replace ? " --replace" : ""}`;
   return { folder: preview.folder, createdAt: preview.createdAt, edith: preview.edith, keysIncluded: preview.keysIncluded,
+    dataFolder: dataDirLabel(edithFolder(home), { home }),
     categories: preview.categories.map(({ label, conflict }) => ({ label, conflict })),
     command: launcherCommand(main, args, { platform, program }), terminal: platform === "win32" ? "PowerShell" : "a terminal", notMoved: [...NOT_MOVED] };
 }
