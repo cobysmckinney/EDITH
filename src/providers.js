@@ -9,6 +9,7 @@ import { PROVIDERS_PATH } from "./constants.js";
 import { replaceStoreFile, withStoreLock } from "./store-file.js";
 import { readSavedConfig, normalizeConfigValue, normalizeToolMode } from "./config.js";
 import { isRecord } from "./is-record.js";
+import { keyStore } from "./key-store.js";
 import { DEFAULT_TOOL_MODE, sameAddress } from "./provider-presets.js";
 
 import { runtimeKind } from "./model-runtimes/common.js";
@@ -148,25 +149,70 @@ function storedEntries(stored) {
   return { shown, kept };
 }
 
-function providerState(stored, config) {
-  const providers = storedEntries(stored).shown;
+// Provider keys are kept in the protected store (src/key-store.js) under
+// "provider:<id>", each for the address it was saved for.
+const keyName = (provider) => `provider:${provider.id}`;
+const holdsKey = (provider) => (provider.kind ?? "api") === "api";
+
+// The providers with their keys: a key found in the file is moved to the
+// store, a key held only there is read back while the provider's address is
+// the one it was saved for. strip: whether the file still has keys the store
+// now holds (removed by the next write).
+function withStoredKeys(providers) {
+  const store = keyStore();
+  if (!store.active) return { providers, strip: false };
+  const items = providers.filter(holdsKey).map((provider) => ({ name: keyName(provider), fileValue: provider.apiKey, binding: provider.apiUrl }));
+  const { values, strip } = store.resolve(items, { sameBinding: sameEndpoint });
+  return { providers: providers.map((provider) => holdsKey(provider) ? { ...provider, apiKey: values.get(keyName(provider)) ?? "" } : provider), strip: strip.size > 0 };
+}
+
+// The providers as the file gets them, their keys put in the store: a key
+// the store took is left out while it keeps no copies for earlier releases.
+// The keys of providers that are gone, or no longer use one, are deleted. A
+// provider without a key in memory (one the store could not read just now,
+// or saved for another address) leaves its stored key alone. `kept`:
+// entries this version cannot read, whose ids keep their keys.
+function forFile(providers, kept) {
+  const store = keyStore();
+  if (!store.active) return providers;
+  const items = providers.filter((provider) => provider.apiKey || !holdsKey(provider))
+    .map((provider) => ({ name: keyName(provider), value: holdsKey(provider) ? provider.apiKey : "", binding: provider.apiUrl }));
+  const plain = store.keep(items, { sameBinding: sameEndpoint });
+  const ids = new Set([...providers, ...kept].map((entry) => String(entry?.id ?? "")));
+  store.prune("provider:", (name) => ids.has(name.slice("provider:".length)));
+  return providers.map((provider) => !provider.apiKey || plain.has(keyName(provider)) ? provider : { ...provider, apiKey: "" });
+}
+
+// { state, strip } (see withStoredKeys).
+function resolvedState(stored, config) {
+  const { providers, strip } = withStoredKeys(storedEntries(stored).shown);
   const balance = { enabled: stored?.balance?.enabled === true };
   if (!providers.length) {
     const fallback = providerFromConfig(config);
-    return { providers: fallback ? [fallback] : [], active: fallback?.id ?? "", balance };
+    return { state: { providers: fallback ? [fallback] : [], active: fallback?.id ?? "", balance }, strip };
   }
   const active = providers.some((provider) => provider.id === stored.active) ? stored.active : providers[0].id;
-  return { providers, active, balance };
+  return { state: { providers, active, balance }, strip };
+}
+
+function providerState(stored, config) {
+  return resolvedState(stored, config).state;
 }
 
 // Throws when providers.json exists but cannot be read (see readStoredProviders).
 export function readProviders(path = PROVIDERS_PATH, config = readSavedConfig()) {
-  return providerState(readStoredProviders(path), config);
+  const { state, strip } = resolvedState(readStoredProviders(path), config);
+  // Keys this read moved to the protected store leave the file (when it keeps no copies).
+  if (strip) {
+    try { changeProviders(path, (saved) => saved); } catch { /* moved on a later read */ }
+  }
+  return state;
 }
 
 // stored: the file as it was read, for the parts this version does not use.
 function writeProviders(state, path, stored) {
-  const saved = { ...stored, version: 1, providers: [...state.providers, ...storedEntries(stored).kept], active: state.active,
+  const { kept } = storedEntries(stored);
+  const saved = { ...stored, version: 1, providers: [...forFile(state.providers, kept), ...kept], active: state.active,
     balance: { enabled: state.balance?.enabled === true } };
   replaceStoreFile(path, `${JSON.stringify(saved, null, 2)}\n`);
   return state;

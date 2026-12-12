@@ -4,7 +4,19 @@ Most settings are in the desktop app's Settings. They are saved in `~/.edith/con
 
 Every key is defined once in `src/settings-registry.js` (its type, default and range). `/config` lists the settings that are set and where each comes from (the file or the environment), `/config all` lists every one, `/config <KEY>` explains one and `/config <KEY> <value>` checks and saves it (`/config <KEY> default` removes it). Secrets are never shown there and are set in Settings; the model connection is set with `/model` and Settings, Models. A key Wingman does not know (a typo such as `MAX_TOOL_ROUND`) and a value it cannot use are reported once in the chat, naming the likely intended key; the default is used instead.
 
-A key can also come from the environment (`API_URL`, `API_KEY`, `MODEL` and the others). A value from the environment is used for that process only: an `API_KEY` given that way is never written to the file. Keys typed at a prompt or in Settings are saved in the file in plain text. Saved providers, with their own keys, are in `~/.edith/providers.json` (see [Providers and models](providers.md)).
+A key can also come from the environment (`API_URL`, `API_KEY`, `MODEL` and the others). A value from the environment is used for that process only: an `API_KEY` given that way is never saved. Saved providers are in `~/.edith/providers.json` (see [Providers and models](providers.md)).
+
+## Saved API keys
+
+API keys typed at a prompt or in Settings (`API_KEY`, `SEARCH_API_KEY` and each saved provider's key) are kept in the system's protected store:
+
+- Windows: `~/.edith/keys`, one file per key encrypted with DPAPI for your Windows account (only that account on that computer can read it), in a folder only you can open.
+- macOS: the login Keychain, as `Wingman` items.
+- Linux: the desktop's keyring through the Secret Service (`secret-tool`, from libsecret), as `Wingman` items.
+
+Where there is no such store (Linux without `secret-tool`, for example), or it fails, keys stay in `~/.edith/config` and `providers.json` in plain text, as before. A key you type into one of those files by hand is moved into the store the next time Wingman reads it. `~/.edith/keys/index.json` says which keys are stored, for which address, without the keys themselves. Keys are read only in Wingman's own processes: never sent to the window, a tool result or a debug pack, and a saved key is still only sent to the address it was saved for.
+
+For now a plain-text copy of each key also stays in `config` and `providers.json`, so that an older Wingman (6.4), which an update can fall back to, still finds a working key. A later release removes those copies; an older Wingman started after that asks for the key again. `edith export --with-keys` writes keys in plain text, labelled as such.
 
 ## Environment variables
 
@@ -94,7 +106,7 @@ Base URL of the OpenAI-compatible endpoint, without the /chat/completions suffix
 
 ### API_KEY
 
-The endpoint's API key. A key set in the environment is used for that process only and never written here; a key typed at a prompt or in Settings is saved here in plain text.
+The endpoint's API key. A key set in the environment is used for that process only and never saved; a key typed at a prompt or in Settings is kept in the system's protected store (see Saved API keys above), or here in plain text where there is none.
 
 A saved key is only sent to the address it was saved for: change API_URL and Wingman asks for the key again.
 
@@ -322,7 +334,7 @@ Where web_search gets results: duckduckgo needs no key, brave and tavily need SE
 
 ### SEARCH_API_KEY
 
-The key for brave or tavily. It stays in this file and Wingman's main process, and goes only to the provider it was entered for (SEARCH_KEY_PROVIDER).
+The key for brave or tavily. It is kept like API_KEY (see Saved API keys above), is read only by Wingman's own processes, and goes only to the provider it was entered for (SEARCH_KEY_PROVIDER).
 
 *Default: none · Values: text · Changed in: Settings, Web search*
 

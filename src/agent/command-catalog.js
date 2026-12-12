@@ -2,6 +2,7 @@
 // /help and the agent's command table (src/agent/commands.js) all read it.
 // Pure data: no agent state, so UI modules can import it cheaply.
 import { CONFIG_PATH, LEGACY_NOTES_PATH } from "../constants.js";
+import { KEEP_PLAIN_COPIES } from "../key-store.js";
 import { SETTINGS, describeSettingRange, formatSettingValue } from "../settings-registry.js";
 
 // name: what the user types. aliases: other spellings with the same handler.
@@ -279,6 +280,9 @@ client operations as the user-operated local file/code environment available to 
 The old ${LEGACY_NOTES_PATH} file is preserved but no longer injected automatically.
 If it exists and AGENTS.md does not, Settings offers an import action.
 
-The API key is stored in plaintext in ${CONFIG_PATH}.`;
+API keys typed into Wingman are kept in the system's protected store where there
+is one (DPAPI on Windows, the Keychain on macOS, the Secret Service on Linux),
+otherwise in plain text in ${CONFIG_PATH} and providers.json.${KEEP_PLAIN_COPIES ? `
+For now a plain-text copy also stays in those files, so an older Wingman still works.` : ""}`;
 
 export const HELP_TEXT = `WINGMAN COMMANDS\n\n${COMMANDS.map(helpEntry).join("\n\n")}\n\n${HELP_REFERENCE}`;

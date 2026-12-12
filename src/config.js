@@ -8,7 +8,9 @@ import {
   SKILLS_DIR, TOOLS_DIR, SUBAGENTS_DIR, MAX_GUIDANCE_CHARS,
   MAX_AGENTS_FILES, MAX_AGENTS_TOTAL_CHARS,
 } from "./constants.js";
-import { readSettings, readSetting, isOpenAiEndpoint } from "./settings-registry.js";
+import { readSettings, readSetting, isOpenAiEndpoint, SETTINGS } from "./settings-registry.js";
+import { keyStore, keySavedNote } from "./key-store.js";
+import { sameAddress } from "./provider-presets.js";
 import { agentsPathChain, workspaceAgentsPath } from "./paths.js";
 import { replaceStoreFile, retryWhileBusy } from "./store-file.js";
 import { atomicWriteFile } from "./file-writes.js";
@@ -92,7 +94,8 @@ export function normalizeConfigValue(key, value) {
   return value.replace(/\/+$/, "");
 }
 
-export function readSavedConfig() {
+// The file as written, without the keys kept in the protected store.
+function readConfigFile() {
   try {
     return parseConfig(readFileSync(CONFIG_PATH, "utf8"), CONFIG_PATH);
   } catch (err) {
@@ -101,6 +104,41 @@ export function readSavedConfig() {
     }
     return Object.create(null);
   }
+}
+
+// The settings that hold a secret (API_KEY, SEARCH_API_KEY): kept in the
+// protected store (src/key-store.js) and read back here.
+const SECRET_KEYS = SETTINGS.filter((entry) => entry.type === "secret").map((entry) => entry.key);
+const secretName = (key) => `config:${key}`;
+// API_KEY belongs to the address it was saved for; the search key's owner is
+// recorded separately (SEARCH_KEY_PROVIDER, src/search-key.js).
+const secretBinding = (key, config) => (key === "API_KEY" ? String(config.API_URL ?? "") : null);
+
+// The saved configuration with its keys: a key found in the file is moved to
+// the protected store on this first read, and a key held only there is read
+// back (API_KEY only for the address it was saved for).
+export function readSavedConfig() {
+  const config = readConfigFile();
+  const store = keyStore();
+  if (!store.active) return config;
+  const items = SECRET_KEYS.map((key) => ({ name: secretName(key), fileValue: config[key] ?? "", binding: secretBinding(key, config) }));
+  const { values, strip } = store.resolve(items, { sameBinding: sameAddress });
+  for (const key of SECRET_KEYS) {
+    const value = values.get(secretName(key));
+    if (value) config[key] = value; else delete config[key];
+  }
+  if (strip.size) removePlainKeys(SECRET_KEYS.filter((key) => strip.has(secretName(key))), config);
+  return config;
+}
+
+// Removes keys the store now holds from the file, each only while the file
+// still has the value that was stored (another process may have changed it).
+function removePlainKeys(keys, stored) {
+  try {
+    const now = readConfigFile();
+    const gone = new Set(keys.filter((key) => now[key] && now[key] === stored[key]));
+    if (gone.size) writeConfigLines(readConfigLines().filter((line) => !gone.has(configLineKey(line))));
+  } catch { /* moved on a later read */ }
 }
 
 function readConfigLines() {
@@ -129,19 +167,39 @@ export function saveConfig(config) {
       throw new Error(`Configuration ${key} must be a single-line KEY=value entry.`);
     }
   }
-  readSavedConfig(); // Refuse to rewrite a file that does not parse.
+  const saved = readConfigFile(); // Refuse to rewrite a file that does not parse.
+  const inFile = keptInFile(config, saved);
 
+  // A key the protected store took leaves the file (every line of it).
   const written = new Set();
-  const lines = readConfigLines().map((line) => {
+  const lines = readConfigLines().flatMap((line) => {
     const key = configLineKey(line);
-    if (key === null || !Object.hasOwn(config, key)) return line;
+    if (key === null || !Object.hasOwn(config, key)) return [line];
+    if (!inFile(key)) return [];
     written.add(key);
-    return `${key}=${config[key]}`;
+    return [`${key}=${config[key]}`];
   });
   for (const [key, value] of Object.entries(config)) {
-    if (!written.has(key)) lines.push(`${key}=${value}`);
+    if (!written.has(key) && inFile(key)) lines.push(`${key}=${value}`);
   }
+  writeConfigLines(lines);
+}
 
+// Puts the secrets among the changes into the protected store. Returns
+// whether a setting is (also) written to the file: every other setting is,
+// and a secret is while copies are kept for earlier releases or when the
+// store is missing or fails (src/key-store.js).
+function keptInFile(changes, saved) {
+  const secrets = SECRET_KEYS.filter((key) => Object.hasOwn(changes, key));
+  const store = secrets.length ? keyStore() : null;
+  if (!store?.active) return () => true;
+  const after = { ...saved, ...changes };
+  const items = secrets.map((key) => ({ name: secretName(key), value: String(changes[key] ?? ""), binding: secretBinding(key, after) }));
+  const plain = store.keep(items, { sameBinding: sameAddress });
+  return (key) => !secrets.includes(key) || plain.has(secretName(key));
+}
+
+function writeConfigLines(lines) {
   mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
   // Write through a symlinked config file instead of replacing the link.
   const target = existsSync(CONFIG_PATH) ? realpathSync(CONFIG_PATH) : CONFIG_PATH;
@@ -408,8 +466,7 @@ export function normalizeToolMode(value) {
 }
 
 // Values from the environment are used for this process only. Only answers the
-// user typed are written, so an API key kept in the environment never lands in
-// the plaintext config file.
+// user typed are written, so an API key kept in the environment is never saved.
 // Asks until the answer is a valid value for key. An empty answer uses
 // fallback when one is given; otherwise it shows emptyMessage (or the
 // validation error) and asks again.
@@ -436,7 +493,7 @@ export async function loadConfig(ui) {
   const kind = runtimeKind(process.env.MODEL_RUNTIME || saved.MODEL_RUNTIME || 'api');
   config.MODEL_RUNTIME = kind;
   const prompts = kind !== 'api' ? { MODEL: 'Model' } : {
-    API_KEY: "API key (masked here; saved in plaintext)",
+    API_KEY: `API key (masked here; ${keySavedNote()})`,
     API_URL: "API base URL (without /chat/completions)",
     MODEL: "Model",
   };
