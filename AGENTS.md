@@ -24,13 +24,16 @@ the release file names. Everything people read says Wingman.
 - Use the official `openai` SDK for model requests and discovery. Keep credentials
   in the Node/Electron main process. Preserve cancellation and validation of
   complete tool replies; do not add a second HTTP/SSE client or retry budget.
-- The pinned Cua SDK is the sole graphical and clipboard backend on supported
-  platforms. It may use CDP for browser actions. Keep targets exact, validate
-  operations before dispatch, and report uncertain outcomes honestly.
+- Wingman does not control desktop apps: no graphical driver, no clicks or
+  keystrokes in other programs' windows, and no screenshots of the screen. Web
+  work goes to its own browser. The clipboard tools use Electron's clipboard
+  in the desktop app's main process (src/clipboard.js); a process without it
+  (the terminal, a scheduled run) leaves them out of its toolset. Validate
+  operations before dispatch and report uncertain outcomes honestly.
 - Wingman's own browser is embedded in the desktop app (src/desktop/browser-view.js,
   driven by src/desktop/browser-driver.js; the `browser` tool is the feature
   module src/features/browser.js, validated by src/browser/operations.js). Web
-  work goes there, not to the user's browser through Cua. The user watches and
+  work goes there, never to the user's own browser. The user watches and
   takes over in the Browser panel. Keep its pages locked down: sandboxed, no
   preload or IPC bridge, web URLs only, its own profile in ~/.edith/browser.
   Never read cookies or stored site data, never return a password field's
@@ -187,8 +190,8 @@ the release file names. Everything people read says Wingman.
   src/agent/host-posts.js; src/bots.js records which runs it was given), and
   History leaves out a bot's conversation and its runs' sessions while the bot
   exists. Runs still send their notification.
-- Built-in tools live in src/ (computer tool + Cua service in src/computer/);
-  user extensions live in ~/.edith/skills and ~/.edith/tools
+- Built-in tools live in src/; user extensions live in ~/.edith/skills and
+  ~/.edith/tools
 - `/learn <source>` (src/learning/from-source.js) has Wingman read a folder of
   SOPs, a document, a page or a described workflow and save skills from it. It
   is an ordinary turn of the one engine, not an importer: the chat shows what

@@ -14,7 +14,7 @@ Jobs run while Wingman is open (terminal or desktop). To run them while it is cl
 
 ### What a run can do
 
-Each run is a separate process in the job's workspace, with no one watching: approvals are denied, questions cannot be asked, and the computer and clipboard tools are unavailable unless the job allows them. Runs started by the open desktop app can use Wingman's browser, in tabs of their own; others cannot.
+Each run is a separate process in the job's workspace, with no one watching: approvals are denied, questions cannot be asked, and the clipboard tools are unavailable. Wingman does not control desktop apps: a task or bot from 6.4 or earlier that was allowed computer use is told so at the start of each run, and its report says plainly which steps needed a desktop app. Runs started by the open desktop app can use Wingman's browser, in tabs of their own; others cannot.
 
 The run is saved as a session titled "[Scheduled] <name>" (the newest 5 per job are kept), logged in `~/.edith/schedule-runs/<id>`, and announced with a desktop notification: the outcome and the opening of the report (at most 200 characters). While the desktop app runs the scheduler it raises them itself, and clicking one opens that bot's chat or that task's run. A run that ends without reporting (timed out, crashed, failed to start, or interrupted when its scheduler stopped) is logged and announced by the scheduler instead, with its outcome and what to check.
 
@@ -52,4 +52,4 @@ The review is told to keep only what should change future runs (corrections, pre
 
 ### How bots run
 
-Bots run through the scheduler, exactly like scheduled tasks (same process isolation, approvals denied, computer use only when allowed, notifications). Runs are saved as "[Bot] <name>" sessions (the newest five per bot) and logged in `~/.edith/schedule-runs/<id>`. An unattended run cannot create, change, run or delete bots, and may write only its own notebook. Subagents cannot manage bots. Bots are stored in `~/.edith/schedule.json` as jobs of kind "bot" and do not appear on the Schedule page.
+Bots run through the scheduler, exactly like scheduled tasks (same process isolation, approvals denied, no clipboard, notifications). Runs are saved as "[Bot] <name>" sessions (the newest five per bot) and logged in `~/.edith/schedule-runs/<id>`. An unattended run cannot create, change, run or delete bots, and may write only its own notebook. Subagents cannot manage bots. Bots are stored in `~/.edith/schedule.json` as jobs of kind "bot" and do not appear on the Schedule page.

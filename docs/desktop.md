@@ -31,7 +31,7 @@ Attach files with the paperclip, by dropping them on the composer, or by pasting
 
 The microphone in the composer dictates on this computer once you have downloaded the dictation model; audio and transcripts never leave the machine.
 
-Ask, Auto and Plan under the composer set the chat's [approval mode](approvals.md), also while a task runs. The Foreground switch beside them lets the computer tool bring apps to the front (see [Tools](tools.md#computer)).
+Ask, Auto and Plan under the composer set the chat's [approval mode](approvals.md), also while a task runs.
 
 ## Working in a folder
 

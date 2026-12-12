@@ -16,7 +16,6 @@ These are read from the environment only:
 | `EDITH_CODEX_PATH`, `EDITH_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when Wingman cannot find it. A path, not a shell command. |
 | `EDITH_NODE` | macOS, Linux and Git Bash: the node executable the shortcut scripts use, when node is not on PATH. (Windows runs on the desktop runtime's own Node.js; the desktop sets this for itself.) |
 | `EDITH_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
-| `EDITH_CUA_FOREGROUND` | `1` turns foreground control of the computer tool on at startup. |
 | `EDITH_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
 | `EDITH_UPDATE_URL` | Another update server (https:// or http://). |
 | `EDITH_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
@@ -152,7 +151,7 @@ Sent only when set, and forwarded to Codex and Claude Code where they support it
 
 ### CONFIRM_TOOLS
 
-What a chat without a chosen approval mode does: 0 runs changes without asking (auto), 1 asks before each operation that may change something (ask), including shell, computer, make_directory and custom tools not declared read-only. Only y approves. See [Approvals and modes](approvals.md).
+What a chat without a chosen approval mode does: 0 runs changes without asking (auto), 1 asks before each operation that may change something (ask), including shell, make_directory and custom tools not declared read-only. Only y approves. See [Approvals and modes](approvals.md).
 
 *Default: 0 · Values: 1 or 0 · Changed in: Settings, General*
 
