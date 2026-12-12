@@ -135,6 +135,8 @@ test("the browser's state names the chats with a tab the user has taken over, un
     browser.user.takeOver(first.tab);
     browser.user.takeOver(second.tab);
     assert.deepEqual(browser.view().paused, ["chat-a"], "each chat once, and only the one whose tab it is");
+    // Done by Wingman holds a taken-over chat as waiting on the user (src/desktop/main.js browserWaiting).
+    assert.deepEqual(browser.pausedChats(), ["chat-a"]);
     browser.showChat("chat-b");
     assert.deepEqual(browser.view().paused, ["chat-a"], "whichever chat is in view");
     browser.showChat("chat-a");
@@ -142,6 +144,7 @@ test("the browser's state names the chats with a tab the user has taken over, un
     assert.deepEqual(browser.view().paused, ["chat-a"], "one tab is still the user's");
     browser.user.handBack(second.tab);
     assert.deepEqual(browser.view().paused, []);
+    assert.deepEqual(browser.pausedChats(), []);
     const parsed = browserViewOf({ tabs: [], paused: ["chat-aaaaaaaaaaaa", "chat-aaaaaaaaaaaa", "not a chat", 7] });
     assert.deepEqual(parsed.paused, ["chat-aaaaaaaaaaaa"]);
     assert.deepEqual(browserViewOf({ tabs: [] }).paused, []);

@@ -1633,7 +1633,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   process.once("exit", () => screenshots.dispose());
 
   return {
-    user, run, describe, pageSite, view, waitingChats, showChat,
+    user, run, describe, pageSite, view, waitingChats, pausedChats, showChat,
     // The window whose Browser panel shows the active tab (null: none).
     attachWindow(window) {
       mainWindow = window;

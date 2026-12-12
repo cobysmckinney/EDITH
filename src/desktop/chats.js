@@ -87,7 +87,8 @@ async function waitUntil(condition, ms, interval = 25) {
 //                                  (Settings, General; ./chats/model-done.js)
 //   onScreen()                     whether the window is in front of the user
 //   browserWaiting()               ids of the chats whose browser waits on the user
-//                                  (a hand-off, a page dialog, a certificate)
+//                                  (a hand-off, a page dialog, a certificate, or
+//                                  a tab the user has taken over)
 //   loadSession(id)                reads a saved session (src/sessions.js loadSession)
 //   conversations                  saved conversations, grouped as History groups them
 //                                  ({ id, ids }): history() those History lists
@@ -720,6 +721,8 @@ export function createChatManager(options) {
     if (chat.closing || chat.opening || chat.settled || chat.botId || chat.background) return "gone";
     if (isWorking(chat) || chat.starting || chat.ui.prompting) return "busy";
     if (chat.unseen) return "unread";
+    // A hand-back note queued for the next message is the user's own words, not read yet.
+    if (chat.heldNotes.length) return "queued";
     if (!chat.agent?.ready || !chat.agent.conversation.length || chat.agent.kept) return "pinned";
     return "";
   }

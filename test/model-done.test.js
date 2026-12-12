@@ -160,6 +160,25 @@ test("a new message before the move cancels it", async () => {
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
+test("a browser hand-back note is the user's message: it cancels a pending Done and holds the chat while queued", async () => {
+  const { manager, events, first } = await managerWith();
+  await manager.submit(first, "finish it").done;
+  // The user took the tab over and handed it back with a note while the chat was idle.
+  assert.equal(await manager.handBackNote(first, "I signed in, carry on"), "next-message");
+  const second = await newChat(manager);
+  assert.equal(summaryOf(manager, first).settled, false, "the note cancelled the pending Done");
+  assert.equal(doneEvents(events).length, 0);
+
+  // A seen signal is held back while a note queued for the next message waits in the chat.
+  const { manager: other, first: chat } = await managerWith();
+  await other.submit(chat, "finish it").done;
+  other.get(chat).heldNotes = ["a note queued before the signal"];
+  await newChat(other);
+  assert.equal(summaryOf(other, chat).settled, false, "a queued note keeps the chat in Chats");
+  manager.activate(second);
+  for (const each of [manager, other]) await each.quitAll({ timeoutMs: 2000 });
+});
+
 test("never a pinned chat, one whose browser waits on the user, or with the setting off", async () => {
   const { manager, first } = await managerWith();
   await manager.submit(first, "finish it").done;
@@ -172,7 +191,7 @@ test("never a pinned chat, one whose browser waits on the user, or with the sett
   await browser.submit(browsing, "finish it").done;
   waiting = [browsing];
   await newChat(browser);
-  assert.equal(summaryOf(browser, browsing).settled, false, "its browser waits on the user");
+  assert.equal(summaryOf(browser, browsing).settled, false, "its browser waits on the user (a hand-off, or a tab the user took over)");
 
   let enabled = true;
   const { manager: setting, first: chat, offered } = await managerWith({ modelDone: () => enabled });

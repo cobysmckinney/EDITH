@@ -381,10 +381,11 @@ function createChats() {
     // A chat made Done (settled) or closed: its browser tabs close (#810).
     onChatEnd: chatId => browser?.endChat(chatId),
     // Done by Wingman (./chats/model-done.js): the setting, whether the
-    // window is on screen, and the chats whose browser waits on the user.
+    // window is on screen, and the chats whose browser waits on the user:
+    // a hand-off, a dialog or certificate, or a tab the user has taken over.
     modelDone: () => preferences.read().modelDone,
     onScreen: () => Boolean(window && !window.isDestroyed() && window.isVisible() && !window.isMinimized()),
-    browserWaiting: () => browser?.waitingChats().map(entry => entry.chat) ?? [],
+    browserWaiting: () => browser ? [...browser.waitingChats().map(entry => entry.chat), ...browser.pausedChats()] : [],
     onRun: event => attention.run(event),
     // A report placed in a bot's chat no longer waits: the bots view changed.
     bots: { ...bots.botChatDirectory, reported(id, started) { bots.botChatDirectory.reported(id, started); sendEvent({ type: 'schedule-changed' }); } },
