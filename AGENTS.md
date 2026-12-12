@@ -26,6 +26,7 @@ that protect the folder by name match every name it has had or will have.
 - Make targeted edits instead of rewriting whole files.
 - Verify syntax after changes.
 - Do not claim something was tested unless it was actually tested.
+- A user-visible change adds a release-note fragment (docs/releases/unreleased/).
 
 ## Project
 - Node.js 24+ (on Windows, the Node inside the pinned desktop runtime)
@@ -199,7 +200,9 @@ that protect the folder by name match every name it has had or will have.
   signed (`--sign`), which the release server cannot do: stable is uploaded
   from the Windows computer with the signing tools, and `wingman-release
   stable` then deploys the site and records it. The Publish workflow is a
-  manual fallback only.
+  manual fallback only. Release notes come from those fragments
+  (scripts/release-notes.js): a stable's are its committed
+  docs/releases/<X.Y>.md, and a stable without it is refused.
   Stored versions have three parts (`YY.Q.N`, stamped by the release
   scripts, scripts/release-version.js); never type or commit a release
   version. People see "Wingman 27.1"; read, show and compare versions
