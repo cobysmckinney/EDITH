@@ -4,8 +4,10 @@
 // anywhere else. It drives the real agent (src/agent.js createAgent, the one
 // engine in src/agent/turn-loop.js) with an unattended UI that answers
 // approval prompts from the task's script, then sends the parent counts and
-// verdicts only (eval/lib/record.js).
-import { existsSync, readFileSync } from "node:fs";
+// verdicts only (eval/lib/record.js). Its web is the fixture's
+// (eval/lib/fixture-web.js), installed in this process only. Started by the
+// desktop host (eval/desktop-host.js), it uses that host's browser.
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -13,6 +15,9 @@ import { isInside } from "./lib/paths.js";
 import { readEnv } from "../src/env-names.js";
 import { approvalAnswer, validateTask } from "./lib/tasks.js";
 import { checkVerdicts, countsFromEvents, lintReply } from "./lib/record.js";
+import { installFixtureWeb } from "./lib/fixture-web.js";
+import { readSubmissions } from "./lib/fixture-site.js";
+import { expand } from "./lib/scripted-model.js";
 
 // Every place Wingman could read or write must be inside the fixture.
 function checkIsolation(root) {
@@ -26,6 +31,7 @@ function checkIsolation(root) {
 // The agent's UI with nobody watching, except that approval prompts get the
 // task's scripted answer (not the scheduler's blanket "no"), so the run
 // behaves like a chat in the desktop. Questions (ask_user) go unanswered.
+// ui.skills: the workflows the model loaded with use_skill, for the checks.
 async function evalUI(task) {
   const { createHeadlessUI } = await import("../src/headless-ui.js");
   const ui = createHeadlessUI();
@@ -39,6 +45,10 @@ async function evalUI(task) {
     return answer === "approve";
   };
   ui.askUser = async () => "";
+  ui.skills = [];
+  ui.toolStarted = (tool) => {
+    if (tool?.name === "use_skill" && typeof tool.args?.name === "string") ui.skills.push(tool.args.name);
+  };
   return ui;
 }
 
@@ -51,6 +61,10 @@ function workspaceFiles(workspace) {
   return {
     readFile: (path) => readFileSync(inside(path), "utf8").replace(/\r\n/g, "\n"),
     exists: (path) => existsSync(inside(path)),
+    listFiles: (path = ".") => {
+      try { return readdirSync(inside(path), { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name).sort(); }
+      catch { return []; }
+    },
   };
 }
 
@@ -58,15 +72,21 @@ function workspaceFiles(workspace) {
 let activeAgent = null;
 let stopRequested = false;
 
-async function runTask({ taskFile, taskId, verbose = false }) {
+async function runTask({ taskFile, taskId, vars = {}, verbose = false }) {
   const root = readEnv(process.env, "EVAL_ROOT");
   checkIsolation(root);
+  // Before Wingman is loaded: its web_fetch and web_search reach the fixture's pages.
+  installFixtureWeb();
   const { DATA_DIR } = await import("../src/data-dir.js");
   if (!isInside(root, DATA_DIR)) throw new Error("Wingman's data folder is outside the fixture; nothing was started.");
   const task = validateTask((await import(pathToFileURL(taskFile).href)).default, taskId);
 
   const [{ createAgent }, { diagnosticEvents }, { readRecentEvents, flushEventLog }, { isSuccess }] = await Promise.all([
     import("../src/agent.js"), import("../src/diagnostics.js"), import("../src/event-log.js"), import("../src/outcomes.js")]);
+  if (readEnv(process.env, "BROWSER_CHANNEL") === "1") {
+    const [{ setBrowserHost }, { createRunBrowserHost }] = await Promise.all([import("../src/browser/host.js"), import("../src/browser/run-channel.js")]);
+    setBrowserHost(createRunBrowserHost());
+  }
   const ui = await evalUI(task);
   const agent = createAgent(ui, {});
   activeAgent = agent;
@@ -78,7 +98,11 @@ async function runTask({ taskFile, taskId, verbose = false }) {
     if (problem) throw new Error(problem);
     if (stopRequested) throw new Error("The run was stopped before its task was sent.");
     const started = Date.now();
-    await agent.submit(task.prompt);
+    for (const turn of task.turns ?? []) {
+      await agent.submit(expand(turn, vars));
+      if (stopRequested) break;
+    }
+    if (!stopRequested) await agent.submit(expand(task.prompt, vars));
     wallMs = Date.now() - started;
     // --verbose: the conversation on this process's own output, never in a result.
     if (verbose) for (const entry of ui.transcript) console.error(`[${entry.role}] ${entry.text}`);
@@ -94,7 +118,8 @@ async function runTask({ taskFile, taskId, verbose = false }) {
   const outcome = ui.outcome ?? "Unknown";
   const reply = ui.finalReply;
   const tools = events.filter((event) => event.event === "tool_finished").map((event) => ({ name: event.tool, ok: event.ok !== false }));
-  const run = { reply, outcome, workspace, tools, approvals: ui.approvals.map((entry) => ({ ...entry })), ...workspaceFiles(workspace) };
+  const run = { reply, outcome, workspace, tools, approvals: ui.approvals.map((entry) => ({ ...entry })), skills: [...ui.skills],
+    compactions: counts.compactions, site: { submissions: readSubmissions(root) }, ...workspaceFiles(workspace) };
   const checks = checkVerdicts(await task.check(run));
   const pass = Object.keys(checks).length > 0 && Object.values(checks).every(Boolean);
   const falseSuccess = task.falseSuccess ? task.falseSuccess(run, checks) === true : !pass && isSuccess(outcome);
@@ -104,9 +129,10 @@ async function runTask({ taskFile, taskId, verbose = false }) {
     outcome: /^[A-Za-z ]{1,40}$/.test(outcome) ? outcome : "Unknown",
     pass, false_success: falseSuccess, checks,
     requests: counts.requests, rounds: counts.rounds, tool_calls: counts.tool_calls, tool_failures: counts.tool_failures, tools: counts.tools,
+    compactions: counts.compactions,
     approvals: { asked: ui.approvals.length, denied, asked_after_denial: firstDenial < 0 ? 0 : ui.approvals.length - firstDenial - 1 },
     tokens: counts.tokens, max_result_chars: counts.max_result_chars, wall_ms: wallMs,
-    reply_lint: lintReply(reply, task.prompt, task.lint),
+    reply_lint: lintReply(reply, expand(task.prompt, vars), task.lint),
   };
 }
 

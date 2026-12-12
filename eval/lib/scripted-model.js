@@ -15,7 +15,7 @@ export const SCRIPTED_MODEL = "scripted-eval-model";
 
 const textOf = (content) => (typeof content === "string" ? content : JSON.stringify(content ?? ""));
 
-function expand(value, vars) {
+export function expand(value, vars) {
   if (typeof value === "string") return Object.entries(vars).reduce((text, [key, replacement]) => text.replaceAll(`{${key}}`, replacement), value);
   if (Array.isArray(value)) return value.map((item) => expand(item, vars));
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, expand(item, vars)]));
@@ -23,10 +23,11 @@ function expand(value, vars) {
 }
 
 // The round to play: chosen by how many assistant replies followed the
-// task's request. A request that is not the task's (a title, a learning
-// review) gets a short plain answer.
-export function scriptedRound(task, messages) {
-  const index = messages.findLastIndex((message) => message.role === "user" && textOf(message.content).includes(task.prompt));
+// task's request. A request that is not the task's (an earlier turn of its
+// chat, a title, a learning review) gets a short plain answer.
+export function scriptedRound(task, messages, vars = {}) {
+  const prompt = expand(task.prompt, vars);
+  const index = messages.findLastIndex((message) => message.role === "user" && textOf(message.content).includes(prompt));
   if (index < 0) return { round: { content: "Nothing to add." }, step: null };
   const after = messages.slice(index + 1);
   const step = after.filter((message) => message.role === "assistant").length;
@@ -52,7 +53,7 @@ function streamReply(response, round, { id, usage }) {
 }
 
 // Starts the server for one run of one task. vars: placeholder values
-// ({WORKSPACE}). Resolves { url, stats, close() }; stats counts requests,
+// ({WORKSPACE}, {SITE}). Resolves { url, stats, close() }; stats counts requests,
 // the ones the openai SDK sent, and task rounds played.
 export async function startScriptedModel(task, vars = {}) {
   const stats = { requests: 0, sdkRequests: 0, rounds: 0 };
@@ -79,7 +80,7 @@ export async function startScriptedModel(task, vars = {}) {
       }
       let messages = [];
       try { messages = JSON.parse(body).messages ?? []; } catch { /* answered as a background call */ }
-      const { round, step } = scriptedRound(task, messages);
+      const { round, step } = scriptedRound(task, messages, vars);
       const prompt = Math.ceil(body.length / 4);
       let usage = { prompt_tokens: prompt, completion_tokens: Math.ceil(JSON.stringify(round).length / 4) };
       if (step !== null) {

@@ -12,14 +12,21 @@
 // eval/results/ (not committed): counts and verdicts only, never a message,
 // reply, page, path or tool argument (eval/lib/record.js). Opt-in: a real
 // model is never used by `npm test` or CI; only --dry-run is.
-import { fork } from "node:child_process";
+//
+// A task that needs Wingman's own browser (needs: "desktop") runs in the
+// desktop runtime (eval/desktop-host.js) where it and a display are, and is
+// skipped elsewhere (eval/lib/desktop.js): skipped tasks are listed, never
+// counted as failures.
+import { fork, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_TIMEOUT_MS, loadTasks, selectTasks } from "./lib/tasks.js";
-import { createFixture } from "./lib/fixture.js";
+import { SKILLS_DIR, createFixture } from "./lib/fixture.js";
 import { SCRIPTED_SETTINGS, runEnvironment, savedProvider, scriptedProvider } from "./lib/provider.js";
 import { startScriptedModel } from "./lib/scripted-model.js";
+import { SITES_DIR, startFixtureSite } from "./lib/fixture-site.js";
+import { desktopEnvironment, desktopRuntime } from "./lib/desktop.js";
 import { RESULT_FORMAT, assertContentFree } from "./lib/record.js";
 import { baselineFrom, compare, formatComparison, readBaseline, summarize } from "./lib/compare.js";
 import { stopChildTree } from "../src/process-tree.js";
@@ -30,6 +37,7 @@ export const TASKS_DIR = join(EVAL_DIR, "tasks");
 export const FIXTURES_DIR = join(EVAL_DIR, "fixtures");
 export const RESULTS_DIR = join(EVAL_DIR, "results");
 const WORKER = join(EVAL_DIR, "worker.js");
+const DESKTOP_HOST = join(EVAL_DIR, "desktop-host.js");
 const DRY_RUN_TIMEOUT_MS = 120_000;
 const STOP_GRACE_MS = 30_000;
 // Result files kept in the results folder; older ones are removed.
@@ -95,17 +103,26 @@ function wingmanVersion() {
   return JSON.parse(readFileSync(join(REPO_DIR, "package.json"), "utf8")).version;
 }
 
+// The run's process: the worker itself, or for a task that needs the
+// desktop, the desktop runtime with eval/desktop-host.js, which starts the
+// worker and passes its messages on.
+function startRunProcess(task, fixture, env, { verbose, desktop }) {
+  const stdio = verbose ? ["ignore", "inherit", "inherit", "ipc"] : ["ignore", "ignore", "ignore", "ipc"];
+  // Its own process group elsewhere than Windows, so the tree can be ended.
+  const options = { cwd: fixture.workspace, detached: process.platform !== "win32", stdio };
+  if (task.needs === "desktop") return spawn(desktop, [DESKTOP_HOST], { ...options, env: desktopEnvironment(env) });
+  return fork(WORKER, [], { ...options, env });
+}
+
 // Runs the worker for one task in its fixture. Resolves the worker's
 // message: { type: "result", result } or { type: "error", error_kind }.
 // When its time is up the run is asked to stop (its request is cancelled,
 // as /stop does) and still reports its counts, marked as timed out; one that
 // has not reported STOP_GRACE_MS later is ended with everything it started
 // (a shell, Claude Code).
-function runWorker(task, fixture, env, { timeoutMs, verbose, tasksDir }) {
+function runWorker(task, fixture, env, { timeoutMs, verbose, tasksDir, vars = {}, desktop = null }) {
   return new Promise((resolveRun) => {
-    // Its own process group elsewhere than Windows, so the tree can be ended.
-    const child = fork(WORKER, [], { cwd: fixture.workspace, env, detached: process.platform !== "win32",
-      stdio: verbose ? ["ignore", "inherit", "inherit", "ipc"] : ["ignore", "ignore", "ignore", "ipc"] });
+    const child = startRunProcess(task, fixture, env, { verbose, desktop });
     let settled = false;
     let timedOut = false;
     let grace = null;
@@ -124,22 +141,27 @@ function runWorker(task, fixture, env, { timeoutMs, verbose, tasksDir }) {
         stopChildTree(child).finally(() => finish({ type: "error", error_kind: "timeout" }));
       }, STOP_GRACE_MS);
     }, timeoutMs);
-    child.on("message", finish);
+    child.on("message", (message) => { if (message?.type === "result" || message?.type === "error") finish(message); });
     child.on("error", () => finish({ type: "error", error_kind: "worker_failed" }));
     child.on("exit", (code) => finish({ type: "error", error_kind: timedOut ? "timeout" : code ? "worker_exit" : "no_result" }));
-    child.send({ taskFile: join(tasksDir, `${task.id}.js`), taskId: task.id, verbose });
+    child.send({ taskFile: join(tasksDir, `${task.id}.js`), taskId: task.id, vars, verbose });
   });
 }
 
 async function runOnce(task, runIndex, options, context) {
-  const fixture = createFixture(task.id, context.fixturesDir, { settings: options.dryRun ? SCRIPTED_SETTINGS : context.provider.settings });
-  const model = options.dryRun ? await startScriptedModel(task, { WORKSPACE: fixture.workspace }) : null;
-  const provider = model ? scriptedProvider(model.url) : context.provider;
+  const settings = { ...(options.dryRun ? SCRIPTED_SETTINGS : context.provider.settings), ...task.settings };
+  const fixture = createFixture(task.id, context.fixturesDir, { settings, skills: task.skills ?? [], skillsDir: context.skillsDir });
+  let site = null;
+  let model = null;
   const startedAt = new Date().toISOString();
   try {
+    site = task.site ? await startFixtureSite(task.id, fixture.root, { sitesDir: context.sitesDir }) : null;
+    const vars = site ? { SITE: site.url } : {};
+    model = options.dryRun ? await startScriptedModel(task, { WORKSPACE: fixture.workspace, ...vars }) : null;
+    const provider = model ? scriptedProvider(model.url) : context.provider;
     const env = runEnvironment(fixture, provider, { settingNames: context.settingNames });
     const timeoutMs = task.timeoutMs ?? (options.dryRun ? DRY_RUN_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
-    const message = await runWorker(task, fixture, env, { timeoutMs, verbose: options.verbose, tasksDir: context.tasksDir });
+    const message = await runWorker(task, fixture, env, { timeoutMs, verbose: options.verbose, tasksDir: context.tasksDir, vars, desktop: context.desktop });
     const base = { format: RESULT_FORMAT, task: task.id, run: runIndex, suite: options.suite, dry_run: options.dryRun,
       provider: provider.id, kind: provider.kind, model: provider.model, tool_mode: provider.toolMode,
       approval_mode: task.approvalMode ?? "ask", wingman: context.version, started_at: startedAt };
@@ -154,6 +176,7 @@ async function runOnce(task, runIndex, options, context) {
     return record;
   } finally {
     await model?.close();
+    await site?.close();
     try { fixture.remove(); } catch { /* a temporary folder; Windows may still hold a file */ }
   }
 }
@@ -177,14 +200,21 @@ function formatSummary(summary) {
   return [header, ...rows].map((row) => row.map((cell, column) => String(cell).padEnd(widths[column])).join("  ").trimEnd()).join("\n");
 }
 
-// The whole eval. log: where progress and the summary go; tasksDir and
-// fixturesDir: other tasks (the harness's own tests). Returns
-// { results, summary, file, comparison, baseline }.
-export async function runEval(options, { log = console.log, tasksDir = TASKS_DIR, fixturesDir = FIXTURES_DIR } = {}) {
-  const tasks = selectTasks(await loadTasks(tasksDir), options);
-  if (!tasks.length) throw new Error("No eval tasks selected.");
+// The whole eval. log: where progress and the summary go; tasksDir,
+// fixturesDir, skillsDir and sitesDir: other tasks (the harness's own
+// tests); desktop: the desktop runtime check (eval/lib/desktop.js).
+// Returns { results, summary, skipped, file, comparison, baseline }.
+export async function runEval(options, { log = console.log, tasksDir = TASKS_DIR, fixturesDir = FIXTURES_DIR, skillsDir = SKILLS_DIR,
+  sitesDir = SITES_DIR, desktop = desktopRuntime } = {}) {
+  const selected = selectTasks(await loadTasks(tasksDir), options);
+  if (!selected.length) throw new Error("No eval tasks selected.");
+  const runtime = selected.some((task) => task.needs === "desktop") ? await desktop() : { executable: null };
+  const skipped = selected.filter((task) => task.needs === "desktop" && !runtime.executable).map((task) => task.id);
+  for (const id of skipped) log(`Skipped ${id}: it needs Wingman's browser in the desktop app, and here there is ${runtime.reason ?? "no desktop"}.`);
+  const tasks = selected.filter((task) => !skipped.includes(task.id));
+  if (!tasks.length) throw new Error("Every selected eval task needs the desktop, which this computer cannot start.");
   const context = {
-    version: wingmanVersion(), tasksDir, fixturesDir,
+    version: wingmanVersion(), tasksDir, fixturesDir, skillsDir, sitesDir, desktop: runtime.executable,
     settingNames: await settingEnvironmentNames(),
     provider: options.dryRun ? null : await savedProvider({ providerId: options.providerId, model: options.model }),
   };
@@ -216,7 +246,7 @@ export async function runEval(options, { log = console.log, tasksDir = TASKS_DIR
     writeFileSync(options.writeBaseline, `${JSON.stringify(baseline, null, 2)}\n`);
     log(`Baseline saved: ${options.writeBaseline}`);
   }
-  return { results, summary, file, comparison, baseline };
+  return { results, summary, skipped, file, comparison, baseline };
 }
 
 async function main() {
