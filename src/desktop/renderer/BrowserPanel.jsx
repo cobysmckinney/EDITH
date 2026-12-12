@@ -4,7 +4,9 @@ import { ConfirmButton, SearchField } from './ui.jsx';
 import { useStage } from './use-stage.js';
 import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDetail, defaultCertificate, bookmarkDetail, filterBookmarks, canBookmark, BOOKMARK_FILTER_FROM,
   loadFailure, findStatus, neighborTab, groupedTabs, MIN_TAB_WIDTH, TAB_STRIP_BUTTONS_WIDTH, TAB_GROUP_LABELS_WIDTH, statusOf, LOAD_STAGE_WIDTH, bookmarkFolders, bookmarksIn,
-  importSummary, downloadDetail, downloadPercent, didYouMean, failureKind, activityText, tabTooltip, waitedFor, siteLetter, canTakeOver, MAX_HAND_BACK_NOTE_CHARS } from './browser-panel-view.js';
+  importSummary, downloadDetail, downloadPercent, didYouMean, failureKind, activityText, tabTooltip, waitedFor, siteLetter, canTakeOver, MAX_HAND_BACK_NOTE_CHARS,
+  LIBRARY_SECTIONS, visitsOf, timelineOf, timelineText, byDay, dayLabel, clockTime, suggestionRows, SUGGESTION_GROUPS, addressAtRest, addressParts } from './browser-panel-view.js';
+import { latestOnly } from './latest-only.js';
 import { mayTakeFocus, usePromptFocus } from './focus-policy.js';
 import { IS_MAC } from './app-shortcuts.js';
 
@@ -38,9 +40,9 @@ function Tab({ tab, selected, onError }) {
 
 // The tabs in two groups (#848): Wingman's, with how many of the tabs it may
 // open it has, then the user's. Without a tab of Wingman's the strip is one
-// plain row. "+n" lists the tabs it has no room for in a native menu (drawn
-// by the system, so it may cover the page).
-function TabStrip({ view, onError }) {
+// plain row. "+n" opens the Library on This chat, where every tab is
+// (right-click lists them in a native menu instead).
+function TabStrip({ view, onAllTabs, onError }) {
   const strip = useRef(null);
   const [width, setWidth] = useState(800);
   useLayoutEffect(() => {
@@ -65,7 +67,8 @@ function TabStrip({ view, onError }) {
     {grouped && yours.length > 0 && <><span className="browser-tab-sep" aria-hidden="true" /><span id="browser-group-yours" className="browser-tab-group">Yours</span></>}
     {yours.map(tab)}
     {hidden > 0 && <button type="button" id="browser-more-tabs" className="browser-more-tabs" aria-label={`All ${view.tabs.length} tabs of this chat (${hidden} not shown)`}
-      title={`All of this chat's tabs (${hidden} more)`} onClick={() => api.browser.tabMenu().catch(onError)}>+{hidden}</button>}
+      title={`All of this chat's tabs, in the Library (${hidden} more)`} onClick={onAllTabs}
+      onContextMenu={event => { event.preventDefault(); api.browser.tabMenu().catch(onError); }}>+{hidden}</button>}
     <button type="button" id="browser-new-tab" className="icon-button" aria-label="New tab" title={`New tab (${COMMAND}+T)`}
       onClick={() => api.browser.open('').catch(onError)}><Icon name="plus" size={15} /></button>
   </div>;
@@ -98,13 +101,20 @@ function HistoryButton({ tab, direction, onError }) {
 }
 
 // The address bar follows the shown tab, except while it is being edited.
-// It suggests the bookmarks as the user types.
-function AddressBar({ tab, bookmarks, focusRequest, onError }) {
+// At rest it shows the site plainly (the host, then the rest faintly).
+// What the user types is searched in the Library: onTyped(text) as it
+// changes, onTyped(null) when the bar is left. suggestions: the rows shown
+// in the page's place; choice: the one ↑ and ↓ chose (-1: none, Enter goes
+// to what was typed); onChoose(index), onPick(row). field: the input's ref.
+// reset: a count that grows when a suggestion was picked (the bar shows the
+// tab's address again).
+function AddressBar({ tab, field, focusRequest, reset = 0, suggestions = [], choice = -1, onTyped, onChoose, onPick, onError }) {
   const [text, setText] = useState(addressOf(tab));
   const [editing, setEditing] = useState(false);
-  const field = useRef(null);
   const url = tab?.url ?? '';
   useEffect(() => { if (!editing) setText(addressOf(tab)); }, [url, tab?.id, editing]);
+  useEffect(() => { if (reset) setText(addressOf(tab)); }, [reset]);
+  const leave = () => { onTyped(null); field.current?.blur(); };
   // Ctrl+L in a page asks for the address bar. Only a request made while the
   // bar is shown takes the keyboard: the app keeps the count, so the one the
   // bar mounts with is left over from an earlier showing of the panel.
@@ -123,25 +133,36 @@ function AddressBar({ tab, bookmarks, focusRequest, onError }) {
   }, [tab?.id]);
   const go = event => {
     event.preventDefault();
+    if (choice >= 0 && suggestions[choice]) { leave(); onPick(suggestions[choice]); return; }
     const address = text.trim();
     if (!address) return;
-    field.current?.blur();
+    leave();
     (tab ? api.browser.navigate(tab.id, address) : api.browser.open(address)).catch(onError);
   };
+  const onKeyDown = event => {
+    if (event.key === 'Escape') { event.preventDefault(); setText(addressOf(tab)); leave(); }
+    else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && suggestions.length) {
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      // From the field down into the list and around; up from the first row goes back to the field.
+      onChoose(choice + step < -1 ? suggestions.length - 1 : choice + step >= suggestions.length ? -1 : choice + step);
+    }
+  };
   const security = securityOf(url);
-  return <form className={`browser-address${tab && tab.zoom !== 100 && !editing ? ' zoomed' : ''}`} onSubmit={go} role="search">
+  const rest = !editing && !tab?.failed ? addressAtRest(url) : null;
+  return <form className={`browser-address${tab && tab.zoom !== 100 && !editing ? ' zoomed' : ''}${rest ? ' at-rest' : ''}`} onSubmit={go} role="search">
     {security !== 'none' && <span className={`browser-security ${security}`} title={security === 'secure' ? 'Secure connection (HTTPS)' : 'Not secure: this page is not encrypted'}>
-      <Icon name={security === 'secure' ? 'lock' : 'globe'} size={13} /><span className="sr-only">{security === 'secure' ? 'Secure connection' : 'Not secure'}</span>
+      <Icon name={security === 'secure' ? 'lock' : 'globe'} size={13} />{security === 'secure' ? <span className="sr-only">Secure connection</span> : <span className="browser-security-label">Not secure</span>}
     </span>}
-    <input ref={field} id="browser-address" type="text" inputMode="url" spellCheck={false} autoComplete="off" maxLength={4096} list="browser-suggestions"
+    <input ref={field} id="browser-address" type="text" inputMode="url" spellCheck={false} autoComplete="off" maxLength={4096}
+      role="combobox" aria-autocomplete="list" aria-expanded={suggestions.length > 0} aria-controls="browser-suggestions"
+      aria-activedescendant={choice >= 0 && suggestions[choice] ? `browser-suggestion-${choice}` : undefined}
       aria-label="Web address or search" placeholder="Search or enter an address" value={text}
-      onChange={event => setText(event.target.value)}
+      onChange={event => { setText(event.target.value); onTyped(event.target.value); }}
       onFocus={event => { setEditing(true); event.target.select(); }}
-      onBlur={() => setEditing(false)}
-      onKeyDown={event => { if (event.key === 'Escape') { setText(addressOf(tab)); event.currentTarget.blur(); } }} />
-    <datalist id="browser-suggestions">
-      {bookmarks.slice(0, 50).map(bookmark => <option key={bookmark.id} value={bookmark.url} label={bookmark.title} />)}
-    </datalist>
+      onBlur={() => { setEditing(false); onTyped(null); }}
+      onKeyDown={onKeyDown} />
+    {rest && <span className="browser-address-rest" aria-hidden="true"><span className="browser-address-host">{rest.host}</span>{rest.rest}</span>}
     {tab && tab.zoom !== 100 && !editing && <button type="button" id="browser-zoom" className="browser-zoom-chip"
       aria-label={`Zoom ${tab.zoom} percent. Reset to 100 percent`} title={`Zoom for this site. Press to reset (${COMMAND}+0)`}
       onClick={() => api.browser.zoom(tab.id, 'reset').catch(onError)}>{tab.zoom} %</button>}
@@ -339,8 +360,10 @@ function BookmarkEditor({ bookmark, folders, onClose, onError }) {
 // browser tool's bookmark). A title comes from a page or the model, so each
 // row also says where it leads. Chips narrow the list to a folder or to
 // Wingman's. onOpened() after one was opened; onEdit(id) opens the editor.
-function Bookmarks({ bookmarks, onOpened, onEdit, onError }) {
-  const [filter, setFilter] = useState('');
+// query: the Library's search, in place of the list's own field.
+function Bookmarks({ bookmarks, query, onOpened, onEdit, onError }) {
+  const [ownFilter, setFilter] = useState('');
+  const filter = query ?? ownFilter;
   const [chip, setChip] = useState('all');
   if (!bookmarks.length) return <p className="browser-bookmarks-note">No bookmarks yet. Press the star to save the page you are on, or ask Wingman to bookmark a site.</p>;
   const folders = bookmarkFolders(bookmarks);
@@ -348,7 +371,7 @@ function Bookmarks({ bookmarks, onOpened, onEdit, onError }) {
   const current = chips.some(([key]) => key === chip) ? chip : 'all';
   const shown = filterBookmarks(bookmarksIn(bookmarks, current), filter);
   return <>
-    {bookmarks.length >= BOOKMARK_FILTER_FROM && <SearchField value={filter} onChange={setFilter} label="Find a bookmark" placeholder="Find a bookmark" maxLength={200} />}
+    {query === undefined && bookmarks.length >= BOOKMARK_FILTER_FROM && <SearchField value={filter} onChange={setFilter} label="Find a bookmark" placeholder="Find a bookmark" maxLength={200} />}
     {chips.length > 1 && <div className="browser-bookmark-chips" role="group" aria-label="Folders">
       {chips.map(([key, label]) => <button key={key} type="button" className="chip" aria-pressed={key === current} onClick={() => setChip(key)}>{label}</button>)}
     </div>}
@@ -383,6 +406,158 @@ function ImportBookmarks({ onError }) {
     <button type="button" id="browser-bookmarks-import" className="text-button small-button" disabled={busy} onClick={run}
       title="Export your bookmarks as an HTML file from Chrome, Edge, Firefox or Safari, then choose that file">Import from a file…</button>
     {summary && <span className="browser-bookmarks-note" role="status">{summary}</span>}
+  </div>;
+}
+
+// One row of the Library or the suggestions: a lead (the site's letter or
+// an icon), a title with the line under it saying where it leads, and what
+// is at its end (a button of its own, beside the row's).
+function Row({ id, lead, title, detail, end, selected, option, onOpen, onHover, label }) {
+  const body = <>
+    {lead}
+    <span className="browser-row-text"><span className="browser-row-title">{title}</span>{detail && <small>{detail}</small>}</span>
+  </>;
+  if (option) {
+    // An address bar suggestion: the field keeps the keyboard (mousedown
+    // does not take it), the click picks.
+    return <li id={id} role="option" aria-selected={selected} className={`browser-row${selected ? ' selected' : ''}`}
+      onMouseDown={event => event.preventDefault()} onMouseEnter={onHover} onClick={onOpen}>{body}{end && <span className="browser-row-end">{end}</span>}</li>;
+  }
+  return <li className={`browser-row${selected ? ' selected' : ''}`}>
+    <button type="button" className="browser-row-open" title={label} onClick={onOpen}>{body}</button>
+    {end && <span className="browser-row-end">{end}</span>}
+  </li>;
+}
+
+const SiteLead = ({ url }) => <span className="browser-site-letter" aria-hidden="true">{siteLetter(url) || '·'}</span>;
+
+// What the address bar found for the text typed, in the page's place (the
+// page is out of view meanwhile): this chat's tabs, bookmarks, visited
+// pages, a web search, and asking Wingman, which only fills the message box.
+function Suggestions({ rows, choice, onChoose, onPick }) {
+  let heading = '';
+  return <div id="browser-suggest" className="browser-library browser-suggestions" role="region" aria-label="Suggestions">
+    <ul id="browser-suggestions" className="browser-lib-body" role="listbox" aria-label="Suggestions">
+      {rows.map((row, index) => {
+        const group = SUGGESTION_GROUPS[row.kind];
+        const head = group !== heading ? <li role="presentation" className="browser-group">{group}</li> : null;
+        heading = group;
+        const parts = row.url ? addressParts(row.url) : null;
+        const where = parts ? `${parts.host}${parts.rest}` : '';
+        const props = { id: `browser-suggestion-${index}`, option: true, selected: index === choice, onHover: () => onChoose(index), onOpen: () => onPick(row) };
+        let item;
+        if (row.kind === 'tab') item = <Row {...props} lead={<SiteLead url={row.url} />} title={row.title} detail={`${where}${row.byAgent ? ' · Wingman opened it' : ''}`} end={<>Switch <Icon name="arrow" size={13} /></>} />;
+        else if (row.kind === 'bookmark') item = <Row {...props} lead={<SiteLead url={row.url} />} title={row.title} detail={[hostOf(row.url), row.note].filter(Boolean).join(' · ')} end={row.byAgent ? <span className="tag">Wingman</span> : null} />;
+        else if (row.kind === 'visited') item = <Row {...props} lead={<Icon name="history" size={15} />} title={row.title} detail={`${where} · ${dayLabel(row.at).toLowerCase()}, ${row.here ? 'in this chat' : 'in another chat'}`} />;
+        else if (row.kind === 'search') item = <Row {...props} lead={<Icon name="search" size={15} />} title={`Search the web for "${row.text}"`} />;
+        else item = <Row {...props} lead={<Icon name="bot" size={15} />} title={`Ask Wingman: "${row.text}"`} detail="Goes to the message box. Nothing is sent until you send it." />;
+        return <React.Fragment key={row.key}>{head}{item}</React.Fragment>;
+      })}
+    </ul>
+    <p className="browser-lib-foot">↑ ↓ choose · Enter opens · Esc returns to the page</p>
+  </div>;
+}
+
+// Replies from the main process for the shown list, newest request only,
+// fetched again when deps change (after a short pause while typing).
+function useFetched(fetch, deps, { delay = 0, initial = [] } = {}) {
+  const [value, setValue] = useState(initial);
+  const latest = useRef(latestOnly());
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    const current = latest.current.start();
+    const timer = setTimeout(() => { fetch().then(result => { if (current()) setValue(result); }, () => { /* the list stays as it was */ }); }, delay);
+    return () => clearTimeout(timer);
+  }, [...deps, again]);
+  return [value, () => setAgain(count => count + 1)];
+}
+
+// The Library's This chat: the chat's tabs by group (Wingman's, with how
+// many of the tabs it may open it has, then the user's), then what was
+// browsed in this chat, newest first, by the user and by Wingman, with
+// Reopen for a tab that was closed.
+function LibraryChat({ view, query, onDone, onError }) {
+  const [timeline] = useFetched(() => api.browser.timeline().then(timelineOf), [view.tabs]);
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (...fields) => words.every(word => fields.join('\n').toLowerCase().includes(word));
+  const tabs = view.tabs.filter(tab => matches(tabLabel(tab), tab.url));
+  const wingman = tabs.filter(tab => tab.byAgent);
+  const yours = tabs.filter(tab => !tab.byAgent);
+  const agentCount = view.tabs.filter(tab => tab.byAgent).length;
+  const entries = timeline.filter(entry => matches(entry.title, entry.url));
+  const tabRow = tab => {
+    const shown = tab.id === view.activeTabId;
+    return <Row key={tab.id} lead={<SiteLead url={tab.url} />} selected={shown} label={tab.url}
+      title={tab.unloaded ? <i>{tabLabel(tab)}</i> : tabLabel(tab)}
+      detail={[hostOf(tab.url), tab.unloaded ? 'unloaded, reloads when opened' : '', tab.agent ? 'Wingman is working here' : ''].filter(Boolean).join(' · ')}
+      onOpen={() => api.browser.activate(tab.id).then(onDone, onError)}
+      end={shown ? 'shown' : <button type="button" className="icon-button browser-row-close" aria-label={`Close ${tabLabel(tab)}`} title="Close tab"
+        onClick={() => api.browser.close(tab.id).catch(onError)}>×</button>} />;
+  };
+  return <>
+    {wingman.length > 0 && <><h3 className="browser-group">Wingman · {agentCount} of {view.maxAgentTabs}</h3><ul className="browser-rows">{wingman.map(tabRow)}</ul></>}
+    {yours.length > 0 && <><h3 className="browser-group">{wingman.length ? `Yours · ${yours.length}` : `Tabs · ${yours.length}`}</h3><ul className="browser-rows">{yours.map(tabRow)}</ul></>}
+    {!tabs.length && <p className="browser-bookmarks-note">{view.tabs.length ? 'No tab matches.' : 'No tabs open in this chat.'}</p>}
+    {entries.length > 0 && <><h3 className="browser-group">Timeline</h3><ul className="browser-rows" id="browser-timeline">
+      {entries.map((entry, index) => <Row key={`${entry.at}:${index}`} lead={<span className="browser-row-time">{clockTime(entry.at)}</span>} label={entry.url}
+        title={timelineText(entry)} detail={hostOf(entry.url)}
+        onOpen={entry.url ? () => api.browser.open(entry.url).then(onDone, onError) : undefined}
+        end={entry.kind === 'closed' && entry.url && !entry.open ? <button type="button" className="text-button small-button browser-reopen"
+          onClick={() => api.browser.open(entry.url).then(onDone, onError)}>Reopen</button> : null} />)}
+    </ul></>}
+  </>;
+}
+
+// The Library's History: Wingman's own list of the pages visited in its
+// browser (not the profile's), by day, newest first; kept 90 days, never
+// given to the model. Clear history forgets it.
+function LibraryHistory({ query, onDone, onError }) {
+  const [visits, refresh] = useFetched(() => api.browser.history(query.trim(), 200).then(visitsOf), [query], { delay: query ? 150 : 0 });
+  const clear = () => api.browser.clearHistory().then(refresh, onError);
+  return <>
+    {visits.length ? byDay(visits).map(group => <React.Fragment key={group.day}>
+      <h3 className="browser-group">{group.day}</h3>
+      <ul className="browser-rows">{group.items.map(visit => <Row key={visit.url} lead={<SiteLead url={visit.url} />} label={visit.url} title={visit.title}
+        detail={[hostOf(visit.url), clockTime(visit.at), visit.here ? 'in this chat' : 'in another chat', visit.byAgent ? 'by Wingman' : ''].filter(Boolean).join(' · ')}
+        onOpen={() => api.browser.open(visit.url).then(onDone, onError)} />)}</ul>
+    </React.Fragment>)
+      : <p className="browser-bookmarks-note">{query.trim() ? 'No visited page matches.' : 'No visited pages yet.'}</p>}
+    <div className="browser-bookmarks-foot">
+      <span className="browser-bookmarks-note">Wingman's own list of the pages visited here, kept 90 days. It is never given to the model.</span>
+      <ConfirmButton confirmLabel="Forget every visited page?" onConfirm={clear}>Clear history</ConfirmButton>
+    </div>
+  </>;
+}
+
+// The Library, in the page's place while it is open (the page is out of
+// view; Escape or "Page" brings it back): this chat's pages, the bookmarks,
+// the history and this chat's downloads.
+function Library({ section, onSection, view, bookmarks, onEdit, onClose, onError }) {
+  const [query, setQuery] = useState('');
+  const search = useRef(null);
+  useEffect(() => { search.current?.focus(); }, []);
+  const counts = { chat: view.tabs.length, bookmarks: bookmarks.length, history: 0, downloads: view.downloads.length };
+  const placeholder = { chat: "Find in this chat's tabs and pages", bookmarks: 'Find a bookmark', history: 'Search the history', downloads: '' }[section];
+  return <div id="browser-library" className="browser-library" role="region" aria-label="Library"
+    onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } }}>
+    <div className="browser-lib-head">
+      {section !== 'downloads' ? <SearchField inputRef={search} value={query} onChange={setQuery} label={placeholder} placeholder={placeholder} maxLength={200} />
+        : <h3>This chat's downloads</h3>}
+      <button type="button" id="browser-library-page" className="text-button small-button" title="Back to the page (Escape)" onClick={onClose}><Icon name="back" size={14} /> Page</button>
+    </div>
+    <div className="browser-lib-tabs" role="group" aria-label="Library sections">
+      {LIBRARY_SECTIONS.map(([name, label]) => <button key={name} type="button" data-section={name} aria-pressed={name === section} onClick={() => { setQuery(''); onSection(name); }}>
+        {label}{counts[name] ? <span className="browser-lib-count">{counts[name]}</span> : null}</button>)}
+    </div>
+    <div className="browser-lib-body">
+      {section === 'chat' && <LibraryChat view={view} query={query} onDone={onClose} onError={onError} />}
+      {section === 'bookmarks' && <>
+        <Bookmarks bookmarks={bookmarks} query={query} onOpened={onClose} onEdit={onEdit} onError={onError} />
+        <ImportBookmarks onError={onError} />
+      </>}
+      {section === 'history' && <LibraryHistory query={query} onDone={onClose} onError={onError} />}
+      {section === 'downloads' && <DownloadList downloads={view.downloads} onError={onError} />}
+    </div>
   </div>;
 }
 
@@ -506,13 +681,25 @@ export function ToastBar({ text, onDismiss }) {
 // onShowChat(chatId) brings that chat back into view.
 // toast, onDismissToast: the window's toast while solo (ToastBar).
 // shortcut: { action, count }, a browser key pressed while a page had the
-// keyboard (new-tab, reopen, find, bookmark, next-tab, previous-tab);
+// keyboard (new-tab, reopen, find, bookmark, next-tab, previous-tab,
+// take-over, library);
 // findResult: the latest browser-find event ({ tab, active, matches }).
+// onAsk(text): "Ask Wingman" in the address bar's suggestions puts the text
+// in the chat's message box (it sends nothing).
 export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], solo, canSplit, wide, focusAddress, shortcut = null, findResult = null, waiting = null, toast = '',
-  onDismissToast, onShowChat, onWide, onClose, onError }) {
+  onDismissToast, onShowChat, onWide, onClose, onAsk, onError }) {
   const stage = useRef(null);
-  // What is open under the toolbar: 'bookmarks', 'downloads', 'more' (the options) or nothing.
+  // What is open under the toolbar: 'more' (the options) or nothing.
   const [drawer, setDrawer] = useState(null);
+  // The Library's section while it is open in the page's place, or null.
+  const [library, setLibrary] = useState(null);
+  // What is typed in the address bar (null: it is not being edited), and the
+  // suggestion ↑ and ↓ chose.
+  const [typed, setTyped] = useState(null);
+  const [choice, setChoice] = useState(-1);
+  const onTyped = value => { setTyped(value); setChoice(-1); };
+  const searching = typed?.trim() ?? '';
+  const [visits] = useFetched(() => (searching ? api.browser.history(searching, 20).then(visitsOf) : Promise.resolve([])), [searching], { delay: searching ? 120 : 0 });
   // The bookmark the star's editor shows (its id), or null.
   const [editing, setEditing] = useState(null);
   // The tab whose hand-back strip is open (its id), or null.
@@ -524,6 +711,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
   const tab = view.tabs.find(item => item.id === view.activeTabId) ?? null;
   const openFind = () => { setFinding(true); setFindRequest(value => value + 1); };
   const editBookmark = id => { setDrawer(null); setEditing(id); };
+  const toggleLibrary = (section = 'chat') => setLibrary(value => (value ? null : section));
   // The star, and Ctrl+D: saves the page and opens its editor; on a saved
   // page it opens (or, from the star, closes) the editor.
   const bookmarkPage = ({ toggle = false } = {}) => {
@@ -538,6 +726,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
     else if (action === 'reopen') api.browser.reopen().catch(onError);
     else if (action === 'find') { if (tab && !tab.failed) openFind(); }
     else if (action === 'bookmark') bookmarkPage();
+    else if (action === 'library') toggleLibrary();
     else if (action === 'take-over') {
       if (canTakeOver(tab)) api.browser.takeOver(tab.id).catch(onError);
       else if (tab?.takenOver) setHandingBack(tab.id);
@@ -568,12 +757,28 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
       return;
     }
     const action = key === 'f' && !event.shiftKey ? 'find' : key === 't' ? (event.shiftKey ? 'reopen' : 'new-tab') : key === 'd' && !event.shiftKey ? 'bookmark'
-      : key === 'pagedown' ? 'next-tab' : key === 'pageup' ? 'previous-tab' : key === 'p' && event.shiftKey ? 'take-over' : null;
+      : key === 'pagedown' ? 'next-tab' : key === 'pageup' ? 'previous-tab' : key === 'p' && event.shiftKey ? 'take-over' : key === 'h' && !event.shiftKey ? 'library' : null;
     if (!action) return;
     event.preventDefault();
     runShortcut(action);
   };
-  const covered = useStage(stage, Boolean(tab), api.browser.setBounds);
+  const rows = searching ? suggestionRows(searching, { tabs: view.tabs.filter(item => item.id !== tab?.id), bookmarks, visits }) : [];
+  // The suggestions, and the Library, take the page's place: it is out of view meanwhile.
+  const suggesting = rows.length > 0;
+  const covered = useStage(stage, Boolean(tab) && !suggesting && !library, api.browser.setBounds);
+  const addressField = useRef(null);
+  const [addressReset, setAddressReset] = useState(0);
+  const pick = row => {
+    onTyped(null);
+    addressField.current?.blur();
+    setAddressReset(count => count + 1);
+    if (row.kind === 'tab') api.browser.activate(row.id).catch(onError);
+    else if (row.kind === 'ask') onAsk?.(row.text);
+    else {
+      const address = row.kind === 'search' ? row.text : row.url;
+      (tab ? api.browser.navigate(tab.id, address) : api.browser.open(address)).catch(onError);
+    }
+  };
   const act = name => () => { if (tab) api.browser[name](tab.id).catch(onError); };
   const saved = Boolean(tab?.bookmark);
   // The bookmark in the editor; it closes when that bookmark is removed.
@@ -584,7 +789,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
   const suggestions = [...view.tabs.map(item => item.url), ...bookmarks.map(bookmark => bookmark.url)];
   return <section id="browser-panel" className="browser-panel" aria-label="Wingman's browser" onKeyDown={onPanelKey}>
     <header className="browser-head">
-      <TabStrip view={view} onError={onError} />
+      <TabStrip view={view} onAllTabs={() => setLibrary('chat')} onError={onError} />
       <div className="browser-head-actions">
         {canSplit && <button type="button" className="icon-button" onClick={onWide} aria-pressed={wide}
           aria-label={wide ? 'Show the chat beside the browser' : 'Give the browser the whole pane'} title={wide ? 'Show the chat beside the browser' : 'Hide the chat'}><Icon name="panel" size={16} /></button>}
@@ -599,28 +804,20 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
         title={tab?.loading ? 'Stop loading' : `Reload (${COMMAND}+R). Shift: without the cache`}
         onClick={event => (tab?.loading || !event.shiftKey ? act(tab?.loading ? 'stop' : 'reload')() : api.browser.reloadFresh(tab.id).catch(onError))}>
         <Icon name={tab?.loading ? 'stop' : 'reload'} size={16} /></button>
-      <AddressBar tab={tab} bookmarks={bookmarks} focusRequest={focusAddress} onError={onError} />
+      <AddressBar tab={tab} field={addressField} reset={addressReset} focusRequest={focusAddress} suggestions={rows} choice={choice} onTyped={onTyped} onChoose={setChoice} onPick={pick} onError={onError} />
       <button type="button" id="browser-find-toggle" className="icon-button" onClick={() => (finding ? setFinding(false) : openFind())} disabled={!tab || Boolean(tab.failed)}
         aria-pressed={finding} aria-label="Find in page" title={`Find in page (${COMMAND}+F)`}><Icon name="search" size={15} /></button>
       <button type="button" id="browser-bookmark" className="icon-button browser-star" onClick={() => bookmarkPage({ toggle: true })} disabled={!canBookmark(tab)} aria-pressed={saved}
         aria-expanded={Boolean(edited)} aria-controls="browser-bookmark-editor"
         aria-label={saved ? 'Edit this bookmark' : 'Bookmark this page'} title={saved ? `Bookmarked. Press to edit it (${COMMAND}+D)` : `Bookmark this page (${COMMAND}+D)`}><Icon name="star" size={16} /></button>
-      <button type="button" id="browser-bookmarks-toggle" className="icon-button" onClick={toggleDrawer('bookmarks')} aria-expanded={drawer === 'bookmarks'} aria-controls="browser-bookmarks" aria-label="Bookmarks" title="Bookmarks"><Icon name="bookmarks" size={16} /></button>
-      {view.downloads.length > 0 && <button type="button" id="browser-downloads-toggle" className={`icon-button${downloading ? ' browser-downloading' : ''}`} onClick={toggleDrawer('downloads')}
-        aria-expanded={drawer === 'downloads'} aria-controls="browser-downloads" aria-label={downloading ? 'Downloads (one is in progress)' : 'Downloads'} title="This chat's downloads"><Icon name="download" size={16} /></button>}
+      <button type="button" id="browser-library-toggle" className={`icon-button${downloading ? ' browser-downloading' : ''}`} onClick={() => toggleLibrary()} aria-pressed={Boolean(library)}
+        aria-label={downloading ? 'Library (a download is in progress)' : 'Library'} title={`Library: this chat's pages, bookmarks, history and downloads (${COMMAND}+H)`}><Icon name="library" size={16} /></button>
       <button type="button" className="icon-button" onClick={toggleDrawer('more')} aria-expanded={drawer === 'more'} aria-controls="browser-more" aria-label="Browser options" title="Browser options"><Icon name="settings" size={15} /></button>
       {tab?.loading && tab.loadStage && !tab.failed && <span className="browser-progress" aria-hidden="true"><span style={{ width: `${LOAD_STAGE_WIDTH[tab.loadStage]}%` }} /></span>}
     </div>
     {edited && <BookmarkEditor key={edited.id} bookmark={edited} folders={folders} onClose={() => setEditing(null)} onError={onError} />}
-    {drawer === 'bookmarks' && <div id="browser-bookmarks" className="browser-bookmarks" role="region" aria-label="Bookmarks">
-      <Bookmarks bookmarks={bookmarks} onOpened={() => setDrawer(null)} onEdit={editBookmark} onError={onError} />
-      <ImportBookmarks onError={onError} />
-    </div>}
-    {drawer === 'downloads' && <div id="browser-downloads" className="browser-bookmarks" role="region" aria-label="Downloads">
-      <DownloadList downloads={view.downloads} onError={onError} />
-    </div>}
     {drawer === 'more' && <div id="browser-more" className="browser-more">
-      <p>Sign-ins are kept in Wingman's own browser profile on this computer. Wingman works in these tabs with you: the model sees a page's content when Wingman reads that page, and is never given your cookies or what a password field holds. Clearing browsing data keeps your bookmarks.</p>
+      <p>Sign-ins are kept in Wingman's own browser profile on this computer. Wingman works in these tabs with you: the model sees a page's content when Wingman reads that page, and is never given your cookies or what a password field holds. Clearing browsing data keeps your bookmarks and forgets the pages visited (History).</p>
       <ConfirmButton confirmLabel="Sign out of every site?" onConfirm={() => api.browser.clearData().then(() => setDrawer(null), onError)}>Clear browsing data</ConfirmButton>
     </div>}
     {finding && tab && !tab.failed && <FindBar key={tab.id} tab={tab} result={findResult} request={findRequest} onClose={() => setFinding(false)} onError={onError} />}
@@ -629,7 +826,9 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
     {tab?.dialog && <PageDialog key={`${tab.id}:${tab.dialog.message}`} tab={tab} onError={onError} />}
     {tab?.certificate && <CertificatePrompt key={`${tab.id}:${tab.certificate.id}`} tab={tab} onError={onError} />}
     {tab?.handoff && <Handoff key={tab.id} tab={tab} onError={onError} />}
-    {tab
+    {suggesting ? <Suggestions rows={rows} choice={choice} onChoose={setChoice} onPick={pick} />
+      : library ? <Library section={library} onSection={setLibrary} view={view} bookmarks={bookmarks} onEdit={editBookmark} onClose={() => setLibrary(null)} onError={onError} />
+      : tab
       ? <div ref={stage} id="browser-stage" className="browser-stage">
         {tab.failed ? <LoadFailed tab={tab} suggestions={suggestions} onError={onError} />
           : <p className="browser-stage-note">{covered ? 'The page is hidden while something is open over it.' : tab.crashed ? 'This page stopped working. Reload it to continue.' : ''}</p>}
@@ -638,7 +837,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
         <Icon name="globe" size={30} />
         <h2>Wingman's browser</h2>
         <p>Open a site and sign in once; Wingman can then work there for you, and you can watch or take over at any time. Enter an address above, or ask Wingman to open a page.</p>
-        {bookmarks.length > 0 && drawer !== 'bookmarks' && <div className="browser-empty-bookmarks" role="region" aria-label="Bookmarks">
+        {bookmarks.length > 0 && <div className="browser-empty-bookmarks" role="region" aria-label="Bookmarks">
           <Bookmarks bookmarks={bookmarks} onOpened={() => {}} onEdit={editBookmark} onError={onError} />
         </div>}
       </div>}

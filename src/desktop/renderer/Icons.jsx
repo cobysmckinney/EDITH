@@ -43,6 +43,8 @@ const paths = {
   star: <path d="m12 4.5 2.3 4.8 5.2.7-3.8 3.7.9 5.3-4.6-2.5L7.4 19l.9-5.3L4.5 10l5.2-.7L12 4.5Z" />,
   bookmarks: <><path d="M9 7.5h9V20l-4.5-3L9 20V7.5Z" /><path d="M6 16V4h9" /></>,
   pin: <><path d="M9 4h6l-1 6 3 3H7l3-3-1-6Z" /><path d="M12 13v7" /></>,
+  library: <path d="M5 4v16M10 4v16M14.5 4.5l4.5 15" />,
+  history: <><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1" /><path d="M3.5 4.5v4h4" /><path d="M12 7.5V12l3 2" /></>,
 };
 
 export function Icon({ name, size = 18 }) {
