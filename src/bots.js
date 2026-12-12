@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { BOTS_DIR } from "./constants.js";
-import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, resumeSlot, sameSchedule, convertJobToBot, checkJobName, checkJobPrompt } from "./schedule.js";
+import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, resumeSlot, sameSchedule, convertJobToBot, checkJobName, checkJobPrompt, checkJobApprovalMode } from "./schedule.js";
 import { listRunStems, readRun as readRunRecord, runStartedOf, runStem } from "./run-records.js";
 import { removeScheduledJob } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
@@ -29,6 +29,7 @@ import { lineDiff } from "./learning/skill-file.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { defineStore, writeWholeFile } from "./core/store.js";
 import { clipLine } from "./plain-text.js";
+import { refusedStepsLine } from "./approval-wording.js";
 
 export const MAX_NOTEBOOK_CHARS = 8_000;
 export const MAX_MISSION_CHARS = 8_000;
@@ -109,21 +110,25 @@ function requireBot(id) {
   return bot;
 }
 
-export function createBot({ name, mission, schedule, workspace = workspaceDirectory() }) {
+// approvalMode: "auto" or "ask" for its unattended runs (src/schedule.js),
+// or undefined to follow CONFIRM_TOOLS.
+export function createBot({ name, mission, schedule, workspace = workspaceDirectory(), approvalMode }) {
   if (listBots().length >= MAX_BOTS) throw new Error(`At most ${MAX_BOTS} bots.`);
-  return addJob({ kind: "bot", name, schedule, prompt: mission, workspace });
+  return addJob({ kind: "bot", name, schedule, prompt: mission, workspace, approvalMode });
 }
 
 // A scheduled task becomes a bot ("Make this a bot"): the same job, so its
-// id, runs and their records carry over. Its chat is owed its newest run's
-// report, as a new bot's is. Returns the bot.
+// id, runs and their records carry over, and so does its approval mode.
+// Its chat is owed its newest run's report, as a new bot's is. Returns the
+// bot.
 export function botFromScheduledTask(id) {
   checkId(id);
   return convertJobToBot(id, { maxBots: MAX_BOTS });
 }
 
-// changes: { name?, mission?, schedule?, enabled? }. A
-// schedule of null/"" makes the bot on-demand.
+// changes: { name?, mission?, schedule?, enabled?, approvalMode? }. A
+// schedule of null/"" makes the bot on-demand. approvalMode comes from the
+// Bots page only: bot_update never changes it.
 export function updateBot(id, changes = {}, now = Date.now()) {
   requireBot(id);
   let updated = null;
@@ -133,6 +138,7 @@ export function updateBot(id, changes = {}, now = Date.now()) {
     if (changes.name !== undefined) next.name = checkJobName(changes.name, "name must not be empty.");
     if (changes.mission !== undefined) next.prompt = checkJobPrompt(changes.mission, { field: "mission", max: MAX_MISSION_CHARS });
     if (changes.enabled !== undefined) next.enabled = changes.enabled === true;
+    if (changes.approvalMode !== undefined) next.approval_mode = checkJobApprovalMode(changes.approvalMode);
     if (changes.schedule !== undefined) {
       const spec = isOnDemand(changes.schedule) ? null : parseSchedule(changes.schedule).spec;
       // The same schedule spelled another way stays as it was written.
@@ -480,17 +486,19 @@ export function markRunsReported(id, started) {
 
 // A run's report as it is placed in the bot's chat: { note, text }. text is
 // the message the user reads; note tells the model what that message is.
-// run: { started?, outcome, report }.
+// run: { started?, outcome, report, approval? }. A run that refused steps
+// says how many, and the mode it worked in (refusedStepsLine).
 export function runReportPost(run = {}) {
   const outcome = String(run.outcome ?? "Finished").replace(/\s+/g, " ").trim().slice(0, 40) || "Finished";
   const when = RUN_STARTED.test(run.started ?? "") ? new Date(run.started).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
   const body = String(run.report ?? "").trim().slice(0, RUN_REPORT_CHARS);
-  const notebook = Number.isSafeInteger(run.notebookVersion) && run.notebookVersion > 0
-    ? `\n\n_Notebook changed (version ${run.notebookVersion}). The bot's Recent runs on the Bots page show what changed._` : "";
+  const refused = refusedStepsLine(run.approval);
+  const footer = (refused ? `\n\n_${refused}_` : "") + (Number.isSafeInteger(run.notebookVersion) && run.notebookVersion > 0
+    ? `\n\n_Notebook changed (version ${run.notebookVersion}). The bot's Recent runs on the Bots page show what changed._` : "");
   return {
     note: `Your unattended run${when ? ` that started ${when}` : ""} ended: ${outcome}. Wingman placed the report it left in this chat, ` +
       "as your next message, for the user to read. Nothing was asked; do not reply to this note.",
-    text: `**Unattended run: ${outcome}**${when ? ` · ${when}` : ""}\n\n${body || "The run left no report."}${notebook}`,
+    text: `**Unattended run: ${outcome}**${when ? ` · ${when}` : ""}\n\n${body || "The run left no report."}${footer}`,
   };
 }
 

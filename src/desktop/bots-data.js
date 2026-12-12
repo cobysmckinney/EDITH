@@ -9,7 +9,7 @@ import {
 } from '../bots.js';
 import { isWaitingForNetwork } from '../schedule.js';
 import { listSessions } from '../sessions.js';
-import { schedulerView, shortText } from './data.js';
+import { schedulerView, shortText, jobModeView, editorApprovalMode } from './data.js';
 
 export const validBotId = isBotId;
 
@@ -56,7 +56,7 @@ function botView(bot) {
     id: bot.id, name: bot.name, mission: bot.prompt, schedule: bot.schedule ?? null, workspace: bot.workspace,
     enabled: bot.enabled, nextRunAt: bot.next_run_at, lastRunAt: bot.last_run_at, waitingForNetwork: isWaitingForNetwork(bot),
     lastStatus: bot.last_status, lastError: typeof bot.last_error === 'string' ? bot.last_error : null,
-    lastSession: bot.last_session ?? null, runs: bot.runs ?? 0, createdAt: bot.created_at ?? null,
+    lastSession: bot.last_session ?? null, runs: bot.runs ?? 0, createdAt: bot.created_at ?? null, ...jobModeView(bot),
     notebook: notebook.text, notebookUpdated: notebook.updated, notebookHasPrevious: notebook.hasPrevious,
     recentRuns: recentRuns(bot.id, 8), teachPrompt: botTeachPrompt(),
     // Run reports the bot's chat has not been given yet (it gets them when it opens).
@@ -83,7 +83,7 @@ function checkFields(fields) {
 
 export function createBotFromDesktop(fields, workspace) {
   checkFields(fields);
-  const bot = createBot({ name: fields.name, mission: fields.mission, schedule: fields.schedule, workspace });
+  const bot = createBot({ name: fields.name, mission: fields.mission, schedule: fields.schedule, workspace, approvalMode: editorApprovalMode(fields.approvalMode) });
   return { ...botsView(), created: bot.id };
 }
 
@@ -99,7 +99,7 @@ export function botActionFromDesktop(id, action, payload) {
   else if (action === 'remove') deleteBot(id);
   else if (action === 'edit') {
     checkFields(payload);
-    updateBot(id, { name: payload.name, mission: payload.mission, schedule: payload.schedule });
+    updateBot(id, { name: payload.name, mission: payload.mission, schedule: payload.schedule, approvalMode: editorApprovalMode(payload.approvalMode) });
   } else if (action === 'notebook') {
     if (!shortText(payload, MAX_NOTEBOOK_CHARS + 1_000)) throw new Error('Invalid notebook.');
     writeNotebook(id, payload, { by: 'user' });

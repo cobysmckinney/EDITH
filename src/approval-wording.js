@@ -20,6 +20,27 @@ export const MODE_NAMES = Object.freeze({
 });
 export const modeName = (mode) => MODE_NAMES[mode]?.label ?? "";
 
+// The modes a bot or scheduled task can run in, unattended: Plans first needs
+// someone to approve the plan, so a job is never in it. Stored on the job as
+// approval_mode (src/schedule.js). What each means for a run with nobody
+// watching, as the Bots page editor says it.
+export const JOB_APPROVAL_MODES = Object.freeze(["auto", "ask"]);
+export const UNATTENDED_MODE_NOTES = Object.freeze({
+  auto: "Runs carry out their steps on their own. Risky and Administrator actions are still skipped and reported.",
+  ask: "Nobody is there to approve, so steps that would ask are skipped and reported.",
+});
+
+// What a run record, the Bots page and a bot's chat say about an unattended
+// run that refused steps: the mode it worked in and how many it refused.
+// "" when it refused none. approval: { mode, refused } (src/run-records.js).
+export function refusedStepsLine(approval) {
+  const refused = Number.isSafeInteger(approval?.refused) && approval.refused > 0 ? approval.refused : 0;
+  if (!refused) return "";
+  const steps = refused === 1 ? "1 step that needed approval was" : `${refused} steps that needed approval were`;
+  const mode = modeName(approval.mode);
+  return `${steps} not run: nobody was there to approve.${mode ? ` This run worked in ${mode}.` : ""}`;
+}
+
 // The lines' labels, in the order they are shown.
 export const EFFECT_LABELS = Object.freeze({ what: "What", where: "Where", undo: "Undo", why: "Why" });
 export const REASON_NOTE = "Wingman's own explanation";

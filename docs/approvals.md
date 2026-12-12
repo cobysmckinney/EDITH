@@ -25,7 +25,7 @@ On the desktop card "Don't allow" has the focus for risky and Administrator acti
 
 In the terminal, only y (or Yes chosen with the arrow keys and Enter) approves; n or Esc denies, and No is chosen at first. The plain line-by-line terminal denies anything but y. `edit_file` approvals show a readable diff; every other tool shows its full arguments. Risky approvals list each finding and default to Deny.
 
-Unattended runs (bots and scheduled tasks) have no one to ask: anything that would ask is denied. See [Bots and scheduled tasks](bots-and-schedules.md).
+Unattended runs (bots and scheduled tasks) have no one to ask: anything that would ask is denied. Each bot and scheduled task has its own approval mode for its runs, Works on its own or Asks first (never Plans first), which takes the place of `CONFIRM_TOOLS` for them: in Works on its own a run carries out changes, and what always asks (risky commands, Administrator actions, Microsoft 365 writes that always ask, tools that always ask) is still refused, as are deny rules. See [Bots and scheduled tasks](bots-and-schedules.md#approval-mode).
 
 ## Approval rules
 
