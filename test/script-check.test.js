@@ -536,6 +536,8 @@ test("the worker describes a module's command without importing (running) the mo
   } finally {
     process.env.PSModulePath = savedModulePath;
     disposeScriptCheck();
+    // The next test finds a worker ready, as it would have without this one.
+    await parsePowerShell("Get-Date", { timeoutMs: 60_000 });
   }
 });
 

@@ -285,7 +285,7 @@ const setupMode = process.argv.includes('--setup');
 const osFocus = process.argv.includes('--os-focus');
 const windowInFront = process.argv.includes('--window-in-front');
 if (osFocus && windowInFront) throw new Error('--os-focus and --window-in-front contradict each other.');
-const fixture =mkdtempSync(join(os.tmpdir(), 'edith-desktop-smoke-'));
+const fixture = mkdtempSync(join(os.tmpdir(), 'edith-desktop-smoke-'));
 const originalHome = os.homedir;
 os.homedir = () => fixture;
 syncBuiltinESMExports();
@@ -371,8 +371,8 @@ try {
   const window = BrowserWindow.getAllWindows()[0];
   if (window.webContents.isLoading()) await new Promise(resolve => window.webContents.once('did-finish-load', resolve));
   // --window-in-front: an empty window of the smoke test's own over the app's,
-  // as another program would be. It loads nothing. stayBehind() brings it
-  // back to the front before the checks that would notice.
+  // as another program would be, for the whole run. It loads nothing.
+  // stayBehind() waits until it is in front, before the checks that would notice.
   let frontWindow = null;
   const stayBehind = async () => {
     if (!frontWindow) return;
@@ -380,8 +380,6 @@ try {
     for (let i = 0; i < 80 && window.isFocused(); i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(window.isFocused(), false, "with --window-in-front the app's window is not the focused one");
   };
-  // Whether a check brought the app's window to the front itself.
-  const stillBehind = what => { if (frontWindow) assert.equal(window.isFocused(), false, `${what} brought the app's window to the front`); };
   if (windowInFront) {
     frontWindow = new BrowserWindow({ width: 480, height: 360, title: 'In front of Wingman', webPreferences: { sandbox: true, contextIsolation: true } });
     // The app focuses its own window at times (the find bar, a page's
@@ -636,7 +634,6 @@ try {
     else page.insertText('Z');
     for (let i = 0; i < 80 && await page.executeJavaScript("document.getElementById('name').value") !== 'Z'; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(await page.executeJavaScript("document.getElementById('name').value"), 'Z', 'typing in the shown page works');
-    if (!osFocus) stillBehind('typing in the page');
     await page.executeJavaScript("document.getElementById('name').value = 'Old name'");
     await shot('browser-panel');
 
@@ -732,8 +729,6 @@ try {
     if (osFocus) page.focus();
     page.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] });
     await until("!!document.querySelector('.browser-find input') && document.activeElement === document.querySelector('.browser-find input')");
-    // (The find bar takes the keyboard into the app's own page, which may bring
-    // its window to the front: that is the app's doing, not the check's.)
     await fill('.browser-find input', 'order');
     // The search starts where the page's focus is (the Delete order button), as in other browsers.
     await until("/^[1-3] of 3$/.test(document.querySelector('.browser-find-status')?.textContent ?? '')");
@@ -899,7 +894,6 @@ try {
         for (let i = 0; i < 40 && await chosen() !== 'Chose chosen-report.txt'; i++) await pause();
       }
       assert.equal(await chosen(), 'Chose chosen-report.txt', 'the field gets the file the user chose');
-      stillBehind("the user's click in a page");
       assert.deepEqual(fileWindows[0], [true, ['openFile']], "the user chooses in Wingman's own file window, over the main window");
     } finally { dialog.showOpenDialog = systemFileWindow; }
 

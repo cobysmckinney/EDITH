@@ -1,11 +1,12 @@
 // The test files that start processes (PowerShell, elevation, installers,
 // agents running shell commands) run in their own lane, two files at a time,
-// after the other files (scripts/run-tests.js). On a 4-vCPU Windows runner,
+// beside the main lane (scripts/run-tests.js). On a 4-vCPU Windows runner,
 // several of them at once starve each other: a timeout fires, or a file a
 // child still holds stops the cleanup. A new file of that kind adds itself
 // here; every other file runs in the main lane, at the runner's default
 // concurrency. test/test-lanes.test.js checks that each name is a test file.
 export const PROCESS_LANE = Object.freeze([
+  "agent-runtime-windows.test.js",
   "agent-runtime.test.js",
   "alongside.test.js",
   "change-snapshots.test.js",
@@ -22,6 +23,7 @@ export const PROCESS_LANE = Object.freeze([
   "script-check.test.js",
   "shell-platform.test.js",
   "shell-session.test.js",
+  "shell.test.js",
   "site.test.js",
   "uninstall.test.js",
   "update-elevate.test.js",
