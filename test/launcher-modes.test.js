@@ -332,7 +332,7 @@ function installedCopyWithUpdate(t) {
     if (!existsSync(join(release, "node_modules"))) rmSync(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
   mkdirSync(join(root, "src", "update"), { recursive: true });
-  for (const file of ["main.js", "entry-point.js", join("update", "versions.js")]) cpSync(join(repo, "src", file), join(root, "src", file));
+  for (const file of ["main.js", "entry-point.js", join("update", "versions.js"), join("update", "boot-guard.js")]) cpSync(join(repo, "src", file), join(root, "src", file));
   writeFileSync(join(root, "src", "cli.js"), "export function runCli(argv) { console.log(`install folder ${argv[2]}`); }\n");
   writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module", version: "5.0.0" }));
   writeFileSync(join(root, "release.json"), JSON.stringify({ version: "5.0.0", commit: "1111111aaaaaa", releasedAt: "2026-11-01T10:00:00.000Z", channel: "stable" }));

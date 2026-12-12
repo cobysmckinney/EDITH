@@ -22,9 +22,9 @@ export const UP_TO_DATE = 3;
 // BUILTIN\Users, by SID so it works in any language.
 const USERS_SID = "*S-1-5-32-545";
 
-// The options this release knows. Releases up to 6.4 throw on any other,
-// so code that may start an older release's update passes only these
-// (src/update/boot-guard.js).
+// The options this release knows. Releases up to 6.4 throw on any other:
+// code that may start an older release's update passes only the ones every
+// release knows (EVERY_RELEASE_UPDATE_OPTIONS, src/update/boot-guard.js).
 export const UPDATE_OPTIONS = Object.freeze(["--channel", "--runtime-dir", "--keep"]);
 
 // An option a newer release added (a newer desktop or task may call this

@@ -431,6 +431,7 @@ test("the launcher starts the active release, and the install folder's copy when
   cpSync(new URL("../src/main.js", import.meta.url), join(root, "src", "main.js"));
   cpSync(new URL("../src/entry-point.js", import.meta.url), join(root, "src", "entry-point.js"));
   cpSync(new URL("../src/update/versions.js", import.meta.url), join(root, "src", "update", "versions.js"));
+  cpSync(new URL("../src/update/boot-guard.js", import.meta.url), join(root, "src", "update", "boot-guard.js"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module" }));
   writeFileSync(join(root, "src", "cli.js"), "export function runCli(argv) { console.log(`install folder ${argv[2]}`); }\n");
   const run = () => spawnSync(process.execPath, [join(root, "src", "main.js"), "desktop"], { encoding: "utf8" });
@@ -447,6 +448,19 @@ test("the launcher starts the active release, and the install folder's copy when
   const broken = run();
   assert.equal(broken.stdout.trim(), "install folder desktop");
   assert.match(broken.stderr, /could not load/);
+  // With a release before it on disk, that one runs instead of the install folder's copy.
+  const previousDir = join(root, "versions", "0123456789ab");
+  mkdirSync(join(previousDir, "src"), { recursive: true });
+  writeFileSync(join(previousDir, "package.json"), JSON.stringify({ type: "module" }));
+  writeFileSync(join(previousDir, "release.json"), JSON.stringify({ version: "5.1.0", commit: "0123456789ab", releasedAt: "2026-11-20T00:00:00Z" }));
+  writeFileSync(join(previousDir, "src", "main.js"), "export function run(argv) { console.log(`previous ${argv.slice(2).join(' ')}`); }\n");
+  writeFileSync(join(previousDir, ".complete"), "");
+  writeFileSync(join(root, "versions", "active.json"), JSON.stringify({ channel: "stable", stable: "abcdef123456", beta: null, previous: { stable: "0123456789ab" } }));
+  const fellBack = run();
+  assert.equal(fellBack.stdout.trim(), "previous desktop");
+  assert.match(fellBack.stderr, /could not load .*; starting Wingman 5\.1\.0\./);
+  const update = spawnSync(process.execPath, [join(root, "src", "main.js"), "update", "--channel", "stable", "--future-flag", "1"], { encoding: "utf8" });
+  assert.equal(update.stdout.trim(), "previous update --channel stable", "an older release gets only the update options it knows");
 });
 
 test("the Updates controller checks, downloads in the background, switches channels and restarts", async (t) => {
@@ -746,3 +760,4 @@ test("a manifest whose signature does not match is read once more before it is r
   setTimeout(() => stop.abort(new Error("cancelled")), 10);
   await assert.rejects(waiting, /cancelled/);
 });
+

@@ -99,6 +99,18 @@ test("in Electron's main process every mode ends with the app quitting or a wind
     importMain: async () => { throw new Error("broken release"); }, showFailure: (error) => shown.push(error.message) });
   assert.deepEqual(shown, ["broken release"]);
   assert.deepEqual(exits, [0, 1]);
+  // With a release to fall back to (the boot guard), the app starts again
+  // instead, in a fresh process that runs it; nothing is shown.
+  const relaunches = [], failures = [];
+  const restartable = { ...app, relaunch: () => relaunches.push(true) };
+  await runInElectronMain([electron, launcher, "desktop"], { app: restartable, runtime: electron, execPath: electron, env: {},
+    importMain: async () => { throw new Error("broken release"); }, showFailure: (error) => shown.push(error.message),
+    onStartFailure: async (error) => { failures.push(error.message); return true; } });
+  assert.deepEqual([failures, relaunches, shown, exits], [["broken release"], [true], ["broken release"], [0, 1, 0]]);
+  // Without one, the failure is shown as before.
+  await runInElectronMain([electron, launcher, "desktop"], { app: restartable, runtime: electron, execPath: electron, env: {},
+    importMain: async () => { throw new Error("still broken"); }, showFailure: (error) => shown.push(error.message), onStartFailure: async () => false });
+  assert.deepEqual([relaunches.length, shown.at(-1), exits.at(-1)], [1, "still broken", 1]);
 });
 
 test("the pinned runtime counts as ready only when unpacked and verified; EDITH_ELECTRON_PATH as it is", (t) => {

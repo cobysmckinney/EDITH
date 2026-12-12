@@ -617,8 +617,10 @@ const LAUNCH_FAILURE_PATH = join(LOG_DIR, 'desktop-launch-failed.txt');
 // Writes the explanation to a text file and opens it (Notepad on Windows),
 // so it stays on screen until the user closes it. Best effort: the console
 // line written by the caller stands when this cannot open anything.
-export function showDetachedFailure(error, { path = LAUNCH_FAILURE_PATH, platform = process.platform, spawnChild = spawn, now = new Date() } = {}) {
-  const lines = ['Wingman could not start.', '', String(error?.message ?? error), '', `(${now.toISOString()}) This file is ${path}`, ''];
+// heading: its first line (the boot guard's fallback notice has its own).
+export function showDetachedFailure(error, { path = LAUNCH_FAILURE_PATH, platform = process.platform, spawnChild = spawn, now = new Date(),
+  heading = 'Wingman could not start.' } = {}) {
+  const lines = [heading, '', String(error?.message ?? error), '', `(${now.toISOString()}) This file is ${path}`, ''];
   // Notepad needs Windows line ends, also in the message's own lines.
   const text = lines.join('\n').replace(/\r?\n/g, platform === 'win32' ? '\r\n' : '\n');
   try {
