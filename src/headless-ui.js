@@ -8,6 +8,8 @@ export function createHeadlessUI({ onActivity = () => {} } = {}) {
   let closed = false;
   let viewMode = "splash";
   let outcome = null;
+  // Steps the approval checks refused (nobody was there to ask), for the run record.
+  let refusedSteps = 0;
   const ui = {
     transcript,
     // No person is watching: risky shell commands are refused, not prompted.
@@ -16,6 +18,7 @@ export function createHeadlessUI({ onActivity = () => {} } = {}) {
     get viewMode() { return viewMode; },
     get outcome() { return outcome; },
     get prompting() { return false; },
+    get refusedSteps() { return refusedSteps; },
     // The last reply from Wingman in the most recent run.
     get finalReply() {
       const last = [...transcript].reverse().find((entry) => isReplyRole(entry.role) && entry.text.trim());
@@ -43,9 +46,10 @@ export function createHeadlessUI({ onActivity = () => {} } = {}) {
     reset() { viewMode = "splash"; },
     close() { closed = true; },
   };
-  for (const name of ["setMeta", "setState", "setPlan", "setUsage", "toolStarted", "toolProgress", "toolFinished", "follow", "focusInput",
+  for (const name of ["setMeta", "setState", "setPlan", "setUsage", "toolStarted", "toolProgress", "follow", "focusInput",
     "restoreInput", "cancelModal", "toggleActivity", "toggleCollapsed", "showStatus"]) {
     ui[name] = () => {};
   }
+  ui.toolFinished = (tool, result) => { if (result?.denied === true) refusedSteps += 1; };
   return ui;
 }

@@ -13,6 +13,7 @@ import { boundToolResult, toolOperationKey, toolResultFingerprint, awaitWithSign
 import { toolResultMessage } from "../protocol.js";
 import { toolStepSummary } from "../tool-presentation.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { modeName } from "../approval-wording.js";
 import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
 import { loadApprovalRules, decideApproval, addApprovalRuleAsync, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere, approvalEffect, modelReason } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
@@ -155,13 +156,17 @@ function subagentElevationDenial(tool, agent) {
 
 // Every other call that would ask (CONFIRM_TOOLS, an "ask" rule, a tool that
 // always shows what it will do first): nobody was asked, so nobody denied it.
-function headlessApprovalDenial(tool, source) {
+// jobMode: the approval mode the run's own task set (src/schedule.js), or
+// null when the run follows CONFIRM_TOOLS.
+function headlessApprovalDenial(tool, source, jobMode = null) {
   const settable = source === "default" || source === "rule";
-  const why = source === "default" ? "tool approval is on (CONFIRM_TOOLS)"
+  const ownMode = source === "default" && jobMode === "ask";
+  const why = ownMode ? `this task runs in ${modeName("ask")}` : source === "default" ? "tool approval is on (CONFIRM_TOOLS)"
     : source === "rule" ? `an approval rule in ${APPROVALS_PATH} says to ask first` : "it asks before every call";
   return {
     error: `Not executed: ${tool.name} needs the user's approval (${why}), and this unattended run has no one to approve it. `
       + "Nobody was asked. Do not retry or work around it. Tell the user so they can run it in an interactive Wingman chat"
+      + `${ownMode ? `, set this task to ${modeName("auto")} on the Bots page` : ""}`
       + `${settable ? `, or allow it for unattended runs with an allow rule in ${APPROVALS_PATH}` : ""}.`,
     denied: true, not_executed: true,
   };
@@ -241,7 +246,10 @@ export function installToolDispatch(ctx) {
       subagent: Boolean(turn.agent),
       // The desktop chat the call is for (src/agent/agent-state.js), or null.
       // A subagent's calls are its parent chat's.
-      chatId: ctx.chatId };
+      chatId: ctx.chatId,
+      // The chat's approval mode as the call runs (ask, auto or plan): a job
+      // created from the chat works in it, never in a freer one (src/schedule.js).
+      approvalMode: () => ctx.currentMode(tunables) };
     // A frame's own policy (a subagent's access, budget, desktop claim) is
     // checked before anything else, so a refused call never asks the user.
     const refused = turn.admit?.(tool);
@@ -299,7 +307,8 @@ export function installToolDispatch(ctx) {
     if (decision === "ask") {
       if (source === "always" && isHeadless()) return headlessAlwaysConfirmDenial(tool, elevated);
       if (risk && isHeadless()) return headlessRiskDenial(risk);
-      if (isHeadless()) return headlessApprovalDenial(tool, source);
+      // A scheduled run's own mode is its task's (src/scheduler.js sets it).
+      if (isHeadless()) return headlessApprovalDenial(tool, source, ctx.dependencies?.scheduledJob ? ctx.approvalMode : null);
       sink.setState(`Approval: ${tool.name}`, true);
       if (typeof ctx.ui.confirmTool !== "function") throw new Error("Tool approval UI is unavailable; nothing executed.");
       // The UI receives the risk twice: as tool.risk (folded into the
