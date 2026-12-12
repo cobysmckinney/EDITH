@@ -346,7 +346,7 @@ jobs:
           path: release/build
       - name: Install from the candidate, as the website's installer does
         run: |
-          node scripts/release-candidate.js serve --release release/build/release --deps release/build/deps --base-file "$RUNNER_TEMP/base" &
+          node scripts/release-candidate.js serve --release release/build/release --deps release/build/deps --base-file "$RUNNER_TEMP/base" > "$RUNNER_TEMP/serve.log" 2>&1 &
           for i in $(seq 1 30); do [ -s "$RUNNER_TEMP/base" ] && break; sleep 1; done
           node site/public/install.mjs --dir "$RUNNER_TEMP/candidate" --channel "$CHANNEL" --base "$(cat "$RUNNER_TEMP/base")"
           node scripts/verify-install.js --dir "$RUNNER_TEMP/candidate" --commit "$SHA"
@@ -367,6 +367,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
+          # The bridge test takes the bridge target's own installer from history.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -382,7 +384,7 @@ jobs:
           path: release/build
       - name: Serve the candidate
         run: |
-          node scripts/release-candidate.js serve --release release/build/release --deps release/build/deps --base-file "$RUNNER_TEMP/base" &
+          node scripts/release-candidate.js serve --release release/build/release --deps release/build/deps --base-file "$RUNNER_TEMP/base" > "$RUNNER_TEMP/serve.log" 2>&1 &
           for i in $(seq 1 30); do [ -s "$RUNNER_TEMP/base" ] && break; sleep 1; done
           echo "BASE=$(cat "$RUNNER_TEMP/base")" >> "$GITHUB_ENV"
       - name: Install from the candidate, as the website's installer does
@@ -399,9 +401,7 @@ jobs:
       # #826: a copy the old release tree installed (what /content/ serves
       # this channel today) updates to the candidate with its own update code.
       - name: Bridge test
-        run: |
-          git fetch --no-tags --quiet origin
-          node scripts/release-candidate.js bridge-test --state release/state --channel "$CHANNEL" --base "$BASE" --commit "$SHA" --work "$RUNNER_TEMP/bridge"
+        run: node scripts/release-candidate.js bridge-test --state release/state --channel "$CHANNEL" --base "$BASE" --commit "$SHA" --work "$RUNNER_TEMP/bridge"
 
   publish:
     name: Publish ${{ needs.plan.outputs.channel }}

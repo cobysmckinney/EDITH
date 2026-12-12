@@ -556,10 +556,12 @@ export function sealRelease({ out = BUILD_DIRECTORY, mode = "auto", verify = nul
   rmSync(release, { recursive: true, force: true });
   rmSync(deps, { recursive: true, force: true });
   mkdirSync(release, { recursive: true });
+  // Always there, so a workflow artifact of release/ and deps/ keeps both folders.
+  mkdirSync(deps, { recursive: true });
+  writeFileSync(join(deps, "README.txt"), "Dependencies archives this release built, for its deps-<fingerprint> release (none when a published one is reused).\n");
   writeFileSync(join(release, sourceAssetName(source.sha256)), source.bytes);
   for (const file of stage.built) {
     const build = Object.values(stage.builds).find((item) => item.file === file);
-    mkdirSync(deps, { recursive: true });
     copyFileSync(join(out, ...file.split("/")), join(deps, build.asset.split("/")[1]));
   }
   const unsigned = unsignedRelease(stage, files, source);

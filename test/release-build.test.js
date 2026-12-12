@@ -7,7 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateReleaseKeyPair } from "../src/update/signing.js";
@@ -18,7 +18,7 @@ import { downloadBuffer } from "../src/update/transport.js";
 import * as installer from "../site/public/install.mjs";
 import { assertSigned, depsAssetName, depsTag, sealRelease, signingCatalog, sourceAssetName } from "../scripts/release-build.js";
 import { checksums, datedManifest, readReleaseKey, signReleaseFolder, signUnsigned } from "../scripts/release-sign.js";
-import { candidateRoutes, checkActive, serveCandidate } from "../scripts/release-candidate.js";
+import { bridgeTest, candidateRoutes, checkActive, serveCandidate } from "../scripts/release-candidate.js";
 import { compareAssets, discardRelease, draftRelease, plannedAssets, publishRelease, readChecksums, releaseBody } from "../scripts/release-github.js";
 
 const keys = generateReleaseKeyPair();
@@ -93,6 +93,12 @@ test("--seal writes the source asset, the new dependencies archive and the unsig
     [stage.builds["linux-x64"].file]: stage.builds["linux-x64"].asset,
   });
   assert.equal(written.manifest.modules.builds["win32-x64"].asset, undefined, "the manifest keeps format 2's fields only");
+  // deps/ is always there, so the workflow artifact of release/ and deps/ keeps both folders.
+  rmSync(join(out, "modules"), { recursive: true });
+  const reused = JSON.parse(readFileSync(join(out, "stage.json"), "utf8"));
+  writeFileSync(join(out, "stage.json"), JSON.stringify({ ...reused, built: [] }));
+  assert.equal(sealRelease({ out, log: quiet }).unsigned.depsTag, undefined);
+  assert.ok(existsSync(join(out, "deps", "README.txt")));
 });
 
 test("--seal --sign refuses a script without a valid signature, naming it", (t) => {
@@ -251,4 +257,33 @@ test("the release body comes from release-notes.js when there is one, else from 
   const body = releaseBody({ channel: "beta", version: "1", since: null, notesBody: () => null, git: (...args) => { asked.push(args); return "First\nSecond"; } });
   assert.equal(body, "- First\n- Second\n");
   assert.deepEqual(asked, [["log", "--no-merges", "--format=%s", "-1", "HEAD"]]);
+});
+
+test("the bridge test installs a bridge target with its own installer, then updates it with its own code to the candidate", (t) => {
+  const folder = temporary(t, "wingman-bridge-");
+  const state = join(folder, "state");
+  mkdirSync(state);
+  writeFileSync(join(state, "bridge.json"), JSON.stringify({ targets: { stable: { commit: "ebf3893fa462" }, beta: { commit: "b96b4cdf92a0" } }, keep: [] }));
+  const calls = [];
+  const copy = join(folder, "work", "copy");
+  const run = (command, args, options) => {
+    calls.push([command, args, options.env?.EDITH_UPDATE_URL ?? null]);
+    if (command === "git") return { status: 0, stdout: "// 6.4's install.mjs" };
+    if (args[1] === "--dir") {
+      mkdirSync(join(copy, "versions"), { recursive: true });
+      writeFileSync(join(copy, "release.json"), JSON.stringify({ version: "6.4.0", commit: "ebf3893fa462" }));
+      return { status: 0 };
+    }
+    writeFileSync(join(copy, "versions", "active.json"), JSON.stringify({ channel: "beta", beta: COMMIT }));
+    return { status: 0 };
+  };
+  const base = "http://127.0.0.1:5000/";
+  assert.equal(bridgeTest({ state, channel: "beta", base, commit: COMMIT, work: join(folder, "work"), run, log: quiet }), COMMIT);
+  assert.deepEqual(calls[0], ["git", ["show", "b96b4cdf92a0:site/public/install.mjs"], null], "the beta target's own installer");
+  assert.deepEqual(calls[1][1].slice(1), ["--dir", copy, "--channel", "beta"], "from its own default address");
+  assert.deepEqual([calls[2][1].slice(1), calls[2][2]], [["update", "--channel", "beta"], base], "its own update, pointed at the candidate");
+  assert.equal(readFileSync(join(folder, "work", "bridge-install.mjs"), "utf8"), "// 6.4's install.mjs");
+  const stale = (command, args, options) => (command === "git" || args[1] === "--dir" ? run(command, args, options) : { status: 0 });
+  rmSync(join(copy, "versions", "active.json"));
+  assert.throws(() => bridgeTest({ state, channel: "stable", base, commit: COMMIT, work: join(folder, "work"), run: stale, log: quiet }), /no readable versions\/active\.json/);
 });
