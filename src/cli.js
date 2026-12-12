@@ -102,14 +102,21 @@ export function start() {
 // checks that the switch is still on.
 const SIGN_IN_CHECK_MS = 30_000;
 
-// --detach: starts the scheduler as a hidden process of its own and returns
-// (the sign-in entry on Windows uses it, so no console window stays open).
-// The same launcher is run again, so the active release is the one started.
+// --detach: starts the scheduler as a hidden process of its own (the sign-in
+// entry on Windows uses it, so no console window stays open), and starts it
+// again when it fails or is killed (superviseDaemon, src/scheduler-daemon.js).
+// This process is itself hidden: the sign-in entry and the desktop start it
+// so. The same launcher is run each time, so the active release is the one
+// started, an updated one after an update.
 async function detachScheduler(options) {
-  const [{ spawn }, { homedir }] = await Promise.all([import("node:child_process"), import("node:os")]);
-  const child = spawn(process.execPath, [process.argv[1], "scheduler", ...options.filter((option) => option === "--sign-in")],
+  const [{ spawn }, { homedir }, daemon] = await Promise.all([import("node:child_process"), import("node:os"), import("./scheduler-daemon.js")]);
+  installCrashReporting();
+  const signIn = options.includes("--sign-in");
+  const startChild = () => spawn(process.execPath, [process.argv[1], "scheduler", ...(signIn ? ["--sign-in"] : [])],
     { detached: true, stdio: "ignore", windowsHide: true, cwd: homedir(), env: asNodeEnvironment(process.execPath) });
-  child.unref();
+  // Not when the switch was turned off, or when another one took the place.
+  const restartWanted = () => (!signIn || daemon.backgroundWanted()) && !daemon.runningDaemon();
+  await daemon.superviseDaemon({ startChild, restartWanted });
 }
 
 // Headless scheduler: runs scheduled tasks until stopped. Started by the
@@ -121,6 +128,8 @@ async function runSchedulerDaemon(options = []) {
   const log = (text) => console.log(`${new Date().toISOString()}  ${text}`);
   const signIn = options.includes("--sign-in");
   const daemon = await import("./scheduler-daemon.js");
+  // An error nothing caught is recorded; the scheduler keeps running.
+  daemon.keepDaemonRunning({ log });
   // The switch was turned off since this entry was written: nothing to run.
   if (signIn && !daemon.backgroundWanted()) { log("Run when Wingman is closed is off; exiting."); return; }
   // The claim is kept fresh from here on, so other processes see this one running.
