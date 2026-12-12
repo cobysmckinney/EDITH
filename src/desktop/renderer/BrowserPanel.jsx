@@ -4,7 +4,7 @@ import { ConfirmButton, SearchField } from './ui.jsx';
 import { useStage } from './use-stage.js';
 import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDetail, defaultCertificate, bookmarkDetail, filterBookmarks, canBookmark, BOOKMARK_FILTER_FROM,
   loadFailure, findStatus, neighborTab, groupedTabs, MIN_TAB_WIDTH, TAB_STRIP_BUTTONS_WIDTH, TAB_GROUP_LABELS_WIDTH, statusOf, LOAD_STAGE_WIDTH, bookmarkFolders, bookmarksIn,
-  importSummary, downloadDetail, downloadPercent, didYouMean, failureKind, activityText, tabTooltip, waitedFor, siteLetter } from './browser-panel-view.js';
+  importSummary, downloadDetail, downloadPercent, didYouMean, failureKind, activityText, tabTooltip, waitedFor, siteLetter, canTakeOver, MAX_HAND_BACK_NOTE_CHARS } from './browser-panel-view.js';
 import { mayTakeFocus, usePromptFocus } from './focus-policy.js';
 import { IS_MAC } from './app-shortcuts.js';
 
@@ -390,12 +390,21 @@ function ImportBookmarks({ onError }) {
 // never jumps): the link under the pointer, the user's or Wingman's own, what
 // Wingman is doing, a load, a download, the page's zoom. Nothing is drawn
 // over the page itself.
-function StatusLine({ tab, downloads, onError }) {
+// While Wingman works in the tab it has Take over; while the user has the
+// tab, Hand back (onHandBack opens the strip for a note).
+function StatusLine({ tab, downloads, onHandBack, onError }) {
   const finished = useFinishedDownload(downloads);
   const status = statusOf(tab, downloads) ?? (finished ? { kind: 'download', download: finished } : null);
   const address = (host, rest) => <><span className="browser-status-host">{host}</span><span className="browser-status-path">{rest}</span></>;
   let body = null;
-  if (status?.kind === 'link') body = <><span className="browser-status-lead">{status.other ? 'Other site' : 'Link'} →</span>{address(status.host, status.rest)}</>;
+  if (status?.kind === 'yours') {
+    body = <>
+      <Icon name="pause" size={13} />
+      {status.link ? <><span className="browser-status-lead">{status.link.host !== hostOf(tab.url) ? 'Other site' : 'Link'} →</span>{address(status.link.host, status.link.rest)}</>
+        : <span className="browser-status-text">{status.waiting ? 'You have this tab. Wingman is waiting for you to hand it back.' : 'You have this tab. Wingman is paused here and waits.'}</span>}
+      <button type="button" id="browser-hand-back" className="primary-button small-button" title={`Let Wingman continue in this tab, with a note if you like (${COMMAND}+Shift+P)`} onClick={onHandBack}>Hand back</button>
+    </>;
+  } else if (status?.kind === 'link') body = <><span className="browser-status-lead">{status.other ? 'Other site' : 'Link'} →</span>{address(status.host, status.rest)}</>;
   else if (status?.kind === 'agent-link') body = <><span className="browser-agent-dot" aria-hidden="true" /><span className="browser-status-lead agent">Wingman →</span>{address(status.host, status.rest)}</>;
   else if (status?.kind === 'working') body = <><span className="browser-agent-dot" aria-hidden="true" /><span className="browser-status-text">{activityText(status.activity)}</span></>;
   else if (status?.kind === 'waiting') body = <span className="browser-status-text">Wingman is waiting for you{status.since ? <> · <WaitClock since={status.since} /></> : null}</span>;
@@ -413,7 +422,33 @@ function StatusLine({ tab, downloads, onError }) {
       <button type="button" className="text-button small-button" onClick={() => api.browser.zoom(tab.id, 'reset').catch(onError)}>Reset</button>
     </>;
   }
-  return <div id="browser-status" className={`browser-status${status ? ` ${status.kind}` : ''}`} data-kind={status?.kind ?? ''}>{body}</div>;
+  const takeOver = canTakeOver(tab) && (status?.kind === 'working' || status?.kind === 'agent-link');
+  return <div id="browser-status" className={`browser-status${status ? ` ${status.kind}` : ''}`} data-kind={status?.kind ?? ''}>
+    {body}
+    {takeOver && <button type="button" id="browser-take-over" className="outline-button small-button" title={`Pause Wingman in this tab and take it (${COMMAND}+Shift+P)`}
+      onClick={() => api.browser.takeOver(tab.id).catch(onError)}>Take over</button>}
+  </div>;
+}
+
+// Handing a taken-over tab back: a strip in the line's place (it pushes the
+// page; nothing is drawn over it), with a note Wingman gets with its next
+// step in the tab. Enter hands back, Escape keeps the tab.
+function HandBack({ tab, onClose, onError }) {
+  const [note, setNote] = useState('');
+  const field = useRef(null);
+  useEffect(() => { field.current?.focus(); }, []);
+  const handBack = event => {
+    event.preventDefault();
+    api.browser.handBack(tab.id, note.trim()).then(onClose, onError);
+  };
+  return <form id="browser-hand-back-strip" className="browser-hand-back" aria-label="Hand back to Wingman" onSubmit={handBack}
+    onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } }}>
+    <label htmlFor="browser-hand-back-note" className="browser-hand-back-label">Hand back to Wingman</label>
+    <input ref={field} id="browser-hand-back-note" type="text" maxLength={MAX_HAND_BACK_NOTE_CHARS} value={note} placeholder="A note for Wingman (optional)"
+      onChange={event => setNote(event.target.value)} />
+    <button type="button" className="text-button small-button" onClick={onClose}>Keep it</button>
+    <button type="submit" className="primary-button small-button">Hand back</button>
+  </form>;
 }
 
 // How long Wingman has waited, counting up each second.
@@ -480,6 +515,8 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
   const [drawer, setDrawer] = useState(null);
   // The bookmark the star's editor shows (its id), or null.
   const [editing, setEditing] = useState(null);
+  // The tab whose hand-back strip is open (its id), or null.
+  const [handingBack, setHandingBack] = useState(null);
   // Find in page: open or not, and how many times it was asked for (focus).
   const [finding, setFinding] = useState(false);
   const [findRequest, setFindRequest] = useState(0);
@@ -501,7 +538,10 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
     else if (action === 'reopen') api.browser.reopen().catch(onError);
     else if (action === 'find') { if (tab && !tab.failed) openFind(); }
     else if (action === 'bookmark') bookmarkPage();
-    else if (action === 'next-tab' || action === 'previous-tab') {
+    else if (action === 'take-over') {
+      if (canTakeOver(tab)) api.browser.takeOver(tab.id).catch(onError);
+      else if (tab?.takenOver) setHandingBack(tab.id);
+    } else if (action === 'next-tab' || action === 'previous-tab') {
       const next = neighborTab(view, action === 'next-tab' ? 1 : -1);
       if (next) api.browser.activate(next).catch(onError);
     }
@@ -528,7 +568,7 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
       return;
     }
     const action = key === 'f' && !event.shiftKey ? 'find' : key === 't' ? (event.shiftKey ? 'reopen' : 'new-tab') : key === 'd' && !event.shiftKey ? 'bookmark'
-      : key === 'pagedown' ? 'next-tab' : key === 'pageup' ? 'previous-tab' : null;
+      : key === 'pagedown' ? 'next-tab' : key === 'pageup' ? 'previous-tab' : key === 'p' && event.shiftKey ? 'take-over' : null;
     if (!action) return;
     event.preventDefault();
     runShortcut(action);
@@ -602,6 +642,8 @@ export const BrowserPanel = memo(function BrowserPanel({ view, bookmarks = [], s
           <Bookmarks bookmarks={bookmarks} onOpened={() => {}} onEdit={editBookmark} onError={onError} />
         </div>}
       </div>}
-    {tab && <StatusLine tab={tab} downloads={view.downloads} onError={onError} />}
+    {tab && (handingBack === tab.id && tab.takenOver
+      ? <HandBack key={tab.id} tab={tab} onClose={() => setHandingBack(null)} onError={onError} />
+      : <StatusLine tab={tab} downloads={view.downloads} onHandBack={() => setHandingBack(tab.id)} onError={onError} />)}
   </section>;
 });

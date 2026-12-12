@@ -287,6 +287,8 @@ and cannot call any of this.
 | `answerDialog(tabId, accept, text = null)` | boolean | Answers the tab's waiting page dialog: OK (`true`) or Cancel, with a prompt's text (at most 2,000 characters). `false` when none is waiting. |
 | `chooseCertificate(tabId, requestId, index = null)` | boolean | Answers a site's request for a client certificate (a smart card's, or one installed on this computer): `index` is the chosen one's place in the request's `choices`, `null` continues without a certificate. `false` when that request is no longer waiting. Only the user answers; the browser tool cannot. |
 | `handoff(tabId, done)` | boolean | Hands back a tab Wingman handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
+| `takeOver(tabId)` | boolean | Take over (#848): Wingman pauses in the tab; its next operations there (and `close_tab`, `show`) wait until `handBack`, the hand-off limit (10 minutes, then they report that nothing was done), the tab closing or Stop. Its other tabs go on. `false` when the tab is already the user's or a hand-off waits there. |
+| `handBack(tabId, note = '')` | boolean | Ends a take-over. `note`: optional, one plain line of at most 500 characters, for Wingman: the operation that waited gets it in its result's `taken_over` (`{ by, handed_back, paused_ms, note? }`); when none waited, it comes once with Wingman's next browser result in that chat. It never reaches diagnostics. `false` when the tab is not taken over. |
 | `clearData()` | `true` | Clears the browser's cookies, site data and cache, then reloads the tabs. |
 | `showDownload(downloadId)` | `true` | Shows a finished download in its folder. The renderer never sees or sends a path. |
 | `cancelDownload(downloadId)` | boolean | Stops a download of this chat's that is still in progress. `false` when it had already ended. |
@@ -325,6 +327,8 @@ Tab = { id, title, url, loading, canGoBack, canGoForward,
                     // pointer, while its action runs). A web address without credentials.
         zoom,       // the page's zoom in percent (100: none)
         loadStage,  // how far a load has come: 'start', 'response', 'dom', or null
+        takenOver,  // the user took the tab over (takeOver), or null: { since, waiting }
+                    // (waiting: an operation of Wingman's waits for handBack)
         handoff }   // Wingman handed this tab to the user, or null: { reason, waiting, since? }
                     // (since: when Wingman started waiting, in milliseconds).
                     // reason is model text (at most 200 characters): render it as text.

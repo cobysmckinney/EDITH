@@ -99,6 +99,10 @@ const browser = Object.freeze({
   // Hands back a tab Wingman handed to the user: done (true) or "I can't do
   // this" (false). Resolves false when no hand-off is waiting there.
   handoff: (tabId, done) => (typeof done === 'boolean' ? callTab('browser:handoff', tabId, done) : Promise.reject(new Error('Invalid hand-off answer.'))),
+  // The user takes a tab over: Wingman's operations there wait (#848).
+  takeOver: tabId => callTab('browser:take-over', tabId),
+  // The user hands it back, with an optional note for Wingman (at most 500 characters).
+  handBack: (tabId, note = '') => (typeof note === 'string' && note.length <= 500 ? callTab('browser:hand-back', tabId, note) : Promise.reject(new Error('Invalid note.'))),
   // Signs out of every site: clears the browser's cookies, site data and cache.
   clearData: () => invoke('browser:clear-data'),
   showDownload: id => (validDownload(id) ? invoke('browser:show-download', id) : Promise.reject(new Error('Invalid download.'))),

@@ -75,6 +75,7 @@ export function browserViewOf(view) {
     zoom: Number.isFinite(tab.zoom) && tab.zoom > 0 ? Math.round(tab.zoom) : 100,
     loadStage: LOAD_STAGES.includes(tab.loadStage) ? tab.loadStage : null,
     activity: activityOf(tab.activity), lastAction: lastActionOf(tab.lastAction), openedAt: timeOf(tab.openedAt),
+    takenOver: takenOverOf(tab.takenOver),
   }));
   const downloads = (Array.isArray(view.downloads) ? view.downloads : []).filter(item => item && typeof item.id === 'string').map(item => ({
     id: item.id, name: String(item.name ?? ''), state: String(item.state ?? ''), received: Number(item.received) || 0, total: Number(item.total) || 0,
@@ -101,6 +102,22 @@ function activityOf(activity) {
     operation: activity.operation, target: text(activity.target, 80), host: text(activity.host, 253),
     count: Number.isSafeInteger(activity.count) && activity.count > 0 ? activity.count : 0, key: text(activity.key, 40), download: activity.download === true,
   };
+}
+
+// The user took the tab over: { since, waiting } (waiting: an operation of
+// Wingman's waits for it to be handed back), or null.
+function takenOverOf(takenOver) {
+  if (!takenOver || !timeOf(takenOver.since)) return null;
+  return { since: takenOver.since, waiting: takenOver.waiting === true };
+}
+
+// The longest note a hand-back carries (src/desktop/browser-view.js).
+export const MAX_HAND_BACK_NOTE_CHARS = 500;
+
+// Whether the user can take the tab over now: Wingman works there, and the
+// tab is not theirs already (taken over, or handed to them by Wingman).
+export function canTakeOver(tab) {
+  return Boolean(tab) && tab.agent && !tab.takenOver && !tab.handoff?.waiting && !tab.unloaded;
 }
 
 // The last operation Wingman ran in a tab and when: { operation, at }, or null.
@@ -187,11 +204,15 @@ export function addressParts(url) {
 // here, a load, a download of this chat's, the page's zoom. null: nothing.
 // Returns { kind, ... }: link { url, host, rest, other } (other: the link
 // leaves the shown page's site), agent-link { url, host, rest }, working,
+// yours { since, waiting, link } (the user took the tab over),
 // waiting { since } (Wingman handed the tab to the user and waits),
 // working { activity }, loading { host }, download { download }, zoom { percent }.
 export function statusOf(tab, downloads = []) {
   if (!tab) return null;
   const site = hostOf(tab.url);
+  // Taken over: the line stays the user's, with Hand back; the link under
+  // their pointer is shown in it.
+  if (tab.takenOver) return { kind: 'yours', ...tab.takenOver, link: tab.link && !tab.link.agent ? { url: tab.link.url, ...addressParts(tab.link.url) } : null };
   if (tab.link) {
     const parts = addressParts(tab.link.url);
     if (tab.link.agent) return { kind: 'agent-link', url: tab.link.url, ...parts };
