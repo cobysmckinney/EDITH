@@ -155,13 +155,15 @@ test("a killed daemon process is restarted (real processes)", async () => {
 // --- Two started together: exactly one wins ---------------------------------
 
 const CLAIMANT = `
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 const [moduleUrl, claimPath, ready, go, done, out] = process.argv.slice(2);
 const { claimDaemon } = await import(moduleUrl);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 writeFileSync(ready, "");
 while (!existsSync(go)) await pause(1);
-writeFileSync(out, String(await claimDaemon(claimPath)));
+// Written whole, then renamed: the test reads it as soon as it exists.
+writeFileSync(out + ".tmp", String(await claimDaemon(claimPath)));
+renameSync(out + ".tmp", out);
 // Stays alive, holding what it won, until every claimant has answered.
 while (!existsSync(done)) await pause(10);
 `;
