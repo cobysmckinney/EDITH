@@ -20,7 +20,7 @@ import { isReplyRole } from "../ui-roles.js";
 import { appendTail } from "../desktop/step-progress.js";
 import {
   APPROVAL_ARM_DELAY_MS, TOO_SOON_TEXT, isWarningActivity, busyCommand, runViewCommand, runDetails, statusText,
-  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally,
+  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally, problemText,
 } from "../terminal-ui-shared.js";
 import * as editor from "./editor.js";
 
@@ -620,8 +620,8 @@ export function createTuiController({ now = Date.now } = {}) {
       viewMode = "splash";
     },
 
-    message(role, text) {
-      const entry = { role: String(role), text: String(text) };
+    message(role, text, options) {
+      const entry = { role: String(role), text: problemText(String(text), options) };
       if (/ERROR/i.test(entry.role)) recordDiagnostic("ui_error", { error: entry.text });
       entries.push(entry);
       if (entries.length > MAX_ENTRIES) entries.shift();

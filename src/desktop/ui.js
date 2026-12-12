@@ -154,8 +154,9 @@ export function createDesktopUI(send, onClose = () => {}) {
     },
     // The path behind a file id of a 'turn-files' event, or null.
     recordedFile: (id) => files.pathOf(id),
-    message(role, text) {
-      const entry = { id: ++serial, role: String(role), text: String(text) };
+    // options.retry: a failed chat turn that "Try again" can repeat (/continue).
+    message(role, text, options = {}) {
+      const entry = { id: ++serial, role: String(role), text: String(text), ...(options?.retry === true ? { retry: true } : {}) };
       if (/ERROR/.test(entry.role)) recordDiagnostic('ui_error', { error: entry.text });
       // A copy: append() grows the returned entry, and a stored 'message'
       // event (the replay buffer) must keep the text it was sent with, or a

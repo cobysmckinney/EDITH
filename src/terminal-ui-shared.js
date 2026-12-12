@@ -133,6 +133,14 @@ export function learnedText(notice = {}, clean = terminalText) {
   return `${compactLine(clean(notice.text ?? ""), 200)}${undo}`;
 }
 
+// What a failed chat turn adds in the terminal: the desktop's Try again and
+// Troubleshooting are these two commands (src/agent/request.js sets retry).
+export const RETRY_HINT = "/continue tries again. /docs troubleshooting says what to check.";
+export function problemText(text, options) {
+  return options?.retry === true ? `${text}
+${RETRY_HINT}` : text;
+}
+
 // The line that says the next message continues an unfinished task, or null.
 export function continuationText(value, clean = terminalText) {
   if (!value?.objective) return null;

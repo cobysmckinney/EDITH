@@ -308,6 +308,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .message-notice .message-content { padding-left: 33px; color: var(--muted); font-size: 13px; }
 .message-reply .message-content { padding-left: 33px; font-size: 14.5px; }
 .message-error .message-content { color: var(--danger); }
+/* A problem's next steps: Try again, Troubleshooting (#752). */
+.problem-actions { margin-top: 8px; padding-left: 33px; }
 /* Copy on a message or reply: shown while it is hovered or has focus. */
 .message-actions { display: flex; gap: 4px; margin-top: 4px; opacity: 0; transition: opacity .12s; }
 .message:hover > .message-actions, .turn:hover > .message-actions, .message-actions:focus-within { opacity: 1; }
@@ -1061,7 +1063,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .page { padding: 52px 16px 40px; }
   .welcome h1 { font-size: 42px; }
   .drawer { width: 100%; }
-  .turn .answer, .artifact-cards, .message-notice .message-content, .message-reply .message-content { padding-left: 0; }
+  .turn .answer, .artifact-cards, .message-notice .message-content, .message-reply .message-content, .problem-actions { padding-left: 0; }
   .work { margin-left: 0; }
   .step-summary { display: none; }
   .editor-grid, .rule-form { grid-template-columns: 1fr; }

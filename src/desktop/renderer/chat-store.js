@@ -123,7 +123,9 @@ function appendText(chat, id, text) {
 
 function addMessage(chat, event, now) {
   const source = event.entry && typeof event.entry === 'object' ? event.entry : {};
-  const entry = { id: source.id, role: String(source.role ?? 'SYSTEM'), text: String(source.text ?? ''), at: now };
+  const entry = { id: source.id, role: String(source.role ?? 'SYSTEM'), text: String(source.text ?? ''), at: now,
+    // A problem "Try again" can repeat (a failed chat turn; src/agent/request.js).
+    ...(source.retry === true && /ERROR/.test(String(source.role)) ? { retry: true } : {}) };
   if (chat.currentTurn && TURN_ROLES.has(entry.role)) return withGroups(chat, [...chat.entries, { ...entry, turnId: chat.currentTurn }]);
   if (/THINKING|TOOL/.test(entry.role)) return addActivity(chat, entry);
   return addOutsideRun(chat, entry);

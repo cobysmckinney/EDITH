@@ -165,3 +165,50 @@ test("the sidebar has Needs you, Chats and Bots, then labelled places, and a cha
   assert.match(onHistory, /<button type="button" id="nav-history" class="place-row" aria-current="page"/);
   assert.doesNotMatch(onHistory, /class="chat-open" aria-current="page"/);
 });
+
+// #752: a failed request says what to do next.
+const { Message } = await import("../src/desktop/renderer/Message.jsx");
+const { toastTimesOut } = await import("../src/desktop/renderer/window-store.js");
+const { createStore: newStore, receiveEvent: storeEvent, hydrate: hydrateChat } = await import("../src/desktop/renderer/chat-store.js");
+const { createDesktopUI } = await import("../src/desktop/ui.js");
+const { problemText, RETRY_HINT } = await import("../src/terminal-ui-shared.js");
+
+test("a failed task offers Try again and the troubleshooting topic; other problems only the topic", () => {
+  const failed = { id: 7, role: "ERROR", text: "The model did not answer in time.", retry: true };
+  const html = markup(Message, { entry: failed, onRetry: NOOP, onHelp: NOOP });
+  assert.match(html, /role="alert"/);
+  assert.match(html, /<button type="button" class="outline-button small-button problem-retry">Try again<\/button>/);
+  assert.match(html, /<button type="button" class="text-button small-button problem-help">Troubleshooting<\/button>/);
+  // Not the last message, or the chat is busy: no Try again (onRetry null).
+  assert.doesNotMatch(markup(Message, { entry: failed, onRetry: null, onHelp: NOOP }), /Try again/);
+  // A problem that cannot be repeated (an attachment refused, say) only links the help.
+  const plain = markup(Message, { entry: { id: 8, role: "ERROR", text: "That file is too large." }, onRetry: NOOP, onHelp: NOOP });
+  assert.doesNotMatch(plain, /Try again/);
+  assert.match(plain, /Troubleshooting/);
+  // A notice is not a problem: no actions at all.
+  assert.doesNotMatch(markup(Message, { entry: { id: 9, role: "SYSTEM", text: "Saved.", retry: true }, onRetry: NOOP, onHelp: NOOP }), /Try again|Troubleshooting/);
+});
+
+test("the retry flag travels from the main process to the message, only on a problem", () => {
+  const sent = [];
+  const ui = createDesktopUI((event) => sent.push(event));
+  ui.message("ERROR", "Request failed.", { retry: true });
+  ui.message("ERROR", "Another failure.");
+  ui.message("SYSTEM", "A notice.", { retry: true });
+  const entries = sent.filter((event) => event.type === "message").map((event) => event.entry);
+  assert.deepEqual(entries.map((entry) => entry.retry), [true, undefined, true]);
+  const chatId = "chat-retry0000000";
+  let store = storeEvent(newStore(), { type: "chats:status", chats: [{ id: chatId, title: "New chat", status: "idle", lastActivity: 0 }], activeChatId: chatId, maxWorking: 4, working: 0, awaitingApproval: 0 });
+  store = hydrateChat(store, chatId, { chatId, seq: 0, events: [], truncated: false });
+  entries.forEach((entry, index) => { store = storeEvent(store, { type: "message", chatId, seq: index + 1, entry }); });
+  assert.deepEqual(store.chats[chatId].entries.map((entry) => entry.retry === true), [true, false, false],
+    "only an ERROR keeps the flag in the window's store");
+});
+
+test("the terminals say the same next steps; error toasts stay, notices time out", () => {
+  assert.equal(problemText("Request failed.", { retry: true }), `Request failed.\n${RETRY_HINT}`);
+  assert.equal(problemText("Request failed."), "Request failed.");
+  assert.match(RETRY_HINT, /\/continue/);
+  assert.equal(toastTimesOut("error"), false);
+  assert.equal(toastTimesOut("info"), true);
+});

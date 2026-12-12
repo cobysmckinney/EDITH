@@ -47,10 +47,24 @@ function LearnedNotice({ entry, onAction }) {
   </article>;
 }
 
+// What a failed request offers: Try again (the chat's /continue, the same
+// request path with its own retries) when it can be repeated, and the Help
+// topic on what to check. onRetry is given only to the chat's last message
+// while the chat is idle.
+function ProblemActions({ entry, onRetry, onHelp }) {
+  const retry = entry.retry === true && onRetry;
+  if (!retry && !onHelp) return null;
+  return <div className="row-actions problem-actions">
+    {retry && <button type="button" className="outline-button small-button problem-retry" onClick={() => onRetry(entry)}>Try again</button>}
+    {onHelp && <button type="button" className="text-button small-button problem-help" onClick={() => onHelp('troubleshooting')}>Troubleshooting</button>}
+  </div>;
+}
+
 // A message outside a reply: the user's own, an error, or a notice.
 // Memoized so a streamed token re-renders only the message it belongs to.
 // author: who replies in this chat when it is not Wingman itself (a bot's name).
-export const Message = memo(function Message({ entry, onLearnedAction, author }) {
+// onRetry, onHelp: a problem's actions (ProblemActions).
+export const Message = memo(function Message({ entry, onLearnedAction, author, onRetry, onHelp }) {
   if (entry.role === 'LEARNED' && entry.learned) return <LearnedNotice entry={entry} onAction={onLearnedAction} />;
   if (entry.role === 'SESSION') return <SessionNote text={entry.text} />;
   const user = /YOU|HISTORY/.test(entry.role);
@@ -67,6 +81,7 @@ export const Message = memo(function Message({ entry, onLearnedAction, author })
   return <article className={`message ${reply ? 'message-reply' : 'message-notice'}${error ? ' message-error' : ''}`} role={error ? 'alert' : undefined}>
     <Author error={error} label={(reply && author) || ROLE_LABELS[entry.role] || entry.role} />
     <Markdown text={entry.text} />
+    {error && <ProblemActions entry={entry} onRetry={onRetry} onHelp={onHelp} />}
     {(reply || entry.role === 'RUN REPORT') && <MessageActions text={entry.text} />}
   </article>;
 });

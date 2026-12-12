@@ -10,7 +10,7 @@ import { outcomeTone } from "./outcomes.js";
 import { isReplyRole } from "./ui-roles.js";
 import {
   APPROVAL_ARM_DELAY_MS, TOO_SOON_TEXT, isWarningActivity, busyCommand, runViewCommand, runDetails, statusText,
-  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally,
+  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally, problemText,
 } from "./terminal-ui-shared.js";
 
 const ROLE_COLORS = {
@@ -405,8 +405,8 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       viewMode = "splash";
     },
 
-    message(role, text) {
-      const entry = { role: String(role), text: String(text) };
+    message(role, text, options) {
+      const entry = { role: String(role), text: problemText(String(text), options) };
       if (/ERROR/i.test(entry.role)) recordDiagnostic("ui_error", { error: entry.text });
       entries.push(entry);
       if (entries.length > 300) entries.shift();
