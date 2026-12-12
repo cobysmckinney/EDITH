@@ -19,7 +19,11 @@ Deploying the site and publishing a release are separate steps: see
 release key and the release script are in
 [docs/maintaining.md](../docs/maintaining.md#releases). The app's default
 update address is `https://agent.ascii.computer/content/`
-(`src/update/updater.js`); `WINGMAN_UPDATE_URL` still overrides it.
+(`src/update/updater.js`); `WINGMAN_UPDATE_URL` still overrides it. From
+27.1, the app and `install.mjs` first read the format-3 envelope
+`/releases/<channel>.json`, with the files on GitHub Releases, and fall back
+to `/content/` while there is none (`src/update/release-envelope.js`;
+[docs/maintaining.md](../docs/maintaining.md#publishing)).
 
 ## The page
 
