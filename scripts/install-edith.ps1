@@ -18,8 +18,14 @@ src\main.js desktop (#565). The script
      by the runtime as Node), so a security policy that blocks it is
      reported now, with the reason;
   4. creates Wingman shortcuts on the Desktop and in the Start Menu, and the
-     edith command (the terminal interface, a maintenance tool) in
-     %LOCALAPPDATA%\Microsoft\WindowsApps, which is on PATH.
+     wingman command (the terminal interface, a maintenance tool; edith, its
+     name before, too) in %LOCALAPPDATA%\Microsoft\WindowsApps, which is on
+     PATH.
+
+Settings, as environment variables (WINGMAN_X; the EDITH_X name each had
+before still works, and WINGMAN_X wins when both are set):
+  WINGMAN_ELECTRON_PATH   a desktop runtime to use as it is
+  WINGMAN_BIN_DIR         where the wingman and edith commands go
 
 It sets Wingman up for every user of the computer: the desktop runtime goes
 under "Program Files\Wingman\electron" (where organizations that only allow
@@ -45,7 +51,7 @@ shortcuts.
 What the script does without it; accepted so earlier commands keep working.
 
 .PARAMETER Remove
-Deletes the shortcuts and the edith command this script created. In an
+Deletes the shortcuts and the wingman and edith commands this script created. In an
 installed copy (one the website installed: it has release.json and no .git),
 runs src\main.js uninstall instead: it lists and asks, then also removes the
 desktop runtime it unpacked and the install folder. Your data is kept.
@@ -102,12 +108,22 @@ function Remove-PowerShell7ModulePaths([string]$ModulePath) {
   return $kept -join ';'
 }
 if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }
+# A setting from the environment: WINGMAN_<Name>, else EDITH_<Name>, the name
+# it had before (src\env-names.js reads them the same way).
+function Get-WingmanSetting([string]$Name) {
+  # The Env: drive, not [Environment]: Constrained Language Mode may refuse that.
+  foreach ($prefix in @('WINGMAN_', 'EDITH_')) {
+    $item = Get-Item -LiteralPath "Env:$prefix$Name" -ErrorAction SilentlyContinue
+    if ($item -and $item.Value) { return $item.Value }
+  }
+  return $null
+}
 # EDITH.lnk and EDITH.cmd: what versions before the rename to Wingman created.
 $ShortcutNames = @('Wingman.lnk', 'Wingman.cmd', 'EDITH.lnk', 'EDITH.cmd')
 # The website's install.ps1 sets this: it prints the heading and the closing
 # lines itself and has already shown the desktop runtime, so this script adds
 # only steps.
-$Nested = [bool]$env:EDITH_SETUP_NESTED
+$Nested = [bool](Get-WingmanSetting 'SETUP_NESTED')
 # For every user unless -PerUser. Run by the website's install.ps1, which has
 # already put the runtime where it belongs and runs this as the user, the
 # shortcuts are that user's.
@@ -213,7 +229,7 @@ function Stop-Setup([string]$Message, [string[]]$Reason = @()) {
 # percentage in that line becomes a progress bar. Throws when Windows will not
 # start the runtime.
 function Invoke-Node([string]$Label, [string]$Waiting, [string]$Program, [string[]]$Arguments, [string]$Directory, [switch]$Follow, [string]$Omit) {
-  $log = Join-Path $env:TEMP "edith-setup-$PID"
+  $log = Join-Path $env:TEMP "wingman-setup-$PID"
   $quoted = ($Arguments | ForEach-Object { "`"$_`"" }) -join ' '
   # Start-Process passes this process's environment on; it is put back at once.
   $previous = $env:ELECTRON_RUN_AS_NODE
@@ -505,11 +521,12 @@ function Assert-RuntimeSignature([string]$Exe) {
   return 'its publisher'
 }
 
-# The runtime that runs setup: -Runtime, else EDITH_ELECTRON_PATH (both taken
+# The runtime that runs setup: -Runtime, else WINGMAN_ELECTRON_PATH (both taken
 # as they are), else the pinned one, found unpacked or unpacked now and
 # checked. { Path, Detail }.
 function Get-DesktopRuntime([string]$Repo) {
-  foreach ($given in @(@('-Runtime', $Runtime), @('EDITH_ELECTRON_PATH', $env:EDITH_ELECTRON_PATH))) {
+  $electronPath = if ($env:WINGMAN_ELECTRON_PATH) { 'WINGMAN_ELECTRON_PATH' } else { 'EDITH_ELECTRON_PATH' }
+  foreach ($given in @(@('-Runtime', $Runtime), @($electronPath, (Get-WingmanSetting 'ELECTRON_PATH')))) {
     if (-not $given[1]) { continue }
     if (-not (Test-Path -LiteralPath $given[1] -PathType Leaf)) { Stop-Setup "$($given[0]) does not name a file: $($given[1])" }
     return @{ Path = (Resolve-Path -LiteralPath $given[1]).Path; Detail = "from $($given[0])" }
@@ -612,26 +629,31 @@ function New-EdithShortcut([string]$Folder, [string]$Executable, [string]$MainJs
   }
 }
 
-# The edith command: EDITH_BIN_DIR, else the per-user WindowsApps folder,
-# which Windows puts on every user's PATH. src\desktop\app-identity.js
-# writes the same text when an update moves Wingman to another runtime.
+# The wingman and edith commands: in WINGMAN_BIN_DIR, else the per-user
+# WindowsApps folder, which Windows puts on every user's PATH. edith is the
+# name every copy before 27.1 made, and it keeps working.
+# src\desktop\app-identity.js writes the same text when an update moves
+# Wingman to another runtime.
+$TerminalCommandNames = @('wingman', 'edith')
 $TerminalCommandMark = "rem Wingman's terminal interface, on the desktop runtime's own Node.js (scripts\install-edith.ps1)."
-function Get-TerminalCommandPath {
-  if ($env:EDITH_BIN_DIR) { return Join-Path $env:EDITH_BIN_DIR 'edith.cmd' }
-  if ($env:LOCALAPPDATA) { return Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\edith.cmd' }
+function Get-TerminalCommandPath([string]$Name) {
+  $binDir = Get-WingmanSetting 'BIN_DIR'
+  if ($binDir) { return Join-Path $binDir "$Name.cmd" }
+  if ($env:LOCALAPPDATA) { return Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\$Name.cmd" }
   return $null
 }
 
-# Writes the edith command: the runtime runs the launcher as Node, and the
-# console waits for it. Returns its path, or $null when there is none.
-function New-TerminalCommand([string]$Executable, [string]$MainJs) {
-  $path = Get-TerminalCommandPath
+# Writes one terminal command: the runtime runs the launcher as Node, and the
+# console waits for it. Returns its path, or $null when there is none. A
+# command of that name that is another program's is left as it is.
+function New-TerminalCommand([string]$Name, [string]$Executable, [string]$MainJs) {
+  $path = Get-TerminalCommandPath $Name
   if (-not $path) { return $null }
   $folder = Split-Path -Parent $path
-  if (-not $env:EDITH_BIN_DIR -and -not (Test-Path -LiteralPath $folder)) { return $null }
-  if ("$Executable$MainJs" -match '[^\x20-\x7E]') { Write-Caution 'edith command' 'not created: a .cmd file cannot hold the characters in these folder names'; return $null }
+  if (-not (Get-WingmanSetting 'BIN_DIR') -and -not (Test-Path -LiteralPath $folder)) { return $null }
+  if ("$Executable$MainJs" -match '[^\x20-\x7E]') { Write-Caution "$Name command" 'not created: a .cmd file cannot hold the characters in these folder names'; return $null }
   if ((Test-Path -LiteralPath $path) -and "$(Get-Content -LiteralPath $path -Raw -ErrorAction SilentlyContinue)" -notlike "*$TerminalCommandMark*") {
-    Write-Caution 'edith command' "not created: $path is another program's"
+    Write-Caution "$Name command" "not created: $path is another program's"
     return $null
   }
   New-Item -ItemType Directory -Force -Path $folder | Out-Null
@@ -658,11 +680,14 @@ function Remove-EdithShortcuts([string]$Root) {
       catch { Write-Failed 'Not removed' "$path  $(if (Test-Elevated) { $_.Exception.Message } else { 'run this from an administrator PowerShell' })"; $left++ }
     }
   }
-  # A test run with its own shortcut folders leaves the real command alone.
-  $command = if ($ShortcutDirectories -and -not $env:EDITH_BIN_DIR) { $null } else { Get-TerminalCommandPath }
+  # A test run with its own shortcut folders leaves the real commands alone.
+  # Each command goes only when it runs this copy.
   $mainJs = Join-Path $Root 'src\main.js'
-  if ($command -and (Test-Path -LiteralPath $command) -and "$(Get-Content -LiteralPath $command -Raw -ErrorAction SilentlyContinue)".ToLower().Contains("`"$mainJs`"".ToLower())) {
-    Remove-Item -LiteralPath $command -Force; Write-Done 'Removed' $command; $removed++
+  foreach ($name in $TerminalCommandNames) {
+    $command = if ($ShortcutDirectories -and -not (Get-WingmanSetting 'BIN_DIR')) { $null } else { Get-TerminalCommandPath $name }
+    if ($command -and (Test-Path -LiteralPath $command) -and "$(Get-Content -LiteralPath $command -Raw -ErrorAction SilentlyContinue)".ToLower().Contains("`"$mainJs`"".ToLower())) {
+      Remove-Item -LiteralPath $command -Force; Write-Done 'Removed' $command; $removed++
+    }
   }
   if (-not ($removed + $left)) { Write-Host '  No Wingman shortcuts were found.' -ForegroundColor DarkGray }
   if ($left) { exit 1 }
@@ -722,9 +747,15 @@ if ($ForAllUsers) { Assert-AdminOnlyFolders @((Split-Path -Parent $setupRuntime.
 $mainJs = Join-Path $root 'src\main.js'
 $iconPath = Join-Path $root 'src\desktop\icons\edith.ico'
 foreach ($folder in Get-ShortcutFolders) { Write-Done 'Shortcut' (New-EdithShortcut $folder $launcher $mainJs $iconPath) }
-$command = $null
-if (-not $ShortcutDirectories -or $env:EDITH_BIN_DIR) { $command = New-TerminalCommand $launcher $mainJs }
-if ($command) { Write-Done 'edith command' $command }
+$commands = @{}
+if (-not $ShortcutDirectories -or (Get-WingmanSetting 'BIN_DIR')) {
+  foreach ($name in $TerminalCommandNames) {
+    $made = New-TerminalCommand $name $launcher $mainJs
+    if ($made) { $commands[$name] = $made; Write-Done "$name command" $made }
+  }
+}
+# The name to tell people: wingman, else edith where only that one was made.
+$command = @($TerminalCommandNames | Where-Object { $commands.ContainsKey($_) }) | Select-Object -First 1
 
 if (-not $runtimeReady) {
   if (-not $Nested) {
@@ -741,7 +772,7 @@ if (-not $Nested) {
   Write-Closing 'Green' 'Wingman is ready.' @(
     'Open it with the Wingman shortcut on the Desktop or in the Start Menu.',
     "The shortcut runs: $launcher `"$mainJs`" desktop",
-    $(if ($command) { 'The terminal interface (a maintenance tool): edith' } else { "The terminal interface: set ELECTRON_RUN_AS_NODE=1, then run $launcher `"$mainJs`"" }),
+    $(if ($command) { "The terminal interface (a maintenance tool): $command" } else { "The terminal interface: set ELECTRON_RUN_AS_NODE=1, then run $launcher `"$mainJs`"" }),
     'Remove it later with: pwsh -ExecutionPolicy Bypass -File scripts\install-edith.ps1 -Remove',
     '(powershell in place of pwsh where PowerShell 7 is not installed)')
 }

@@ -417,7 +417,8 @@ function argument(argv, name) {
 async function main(argv = process.argv.slice(2)) {
   const directory = argument(argv, "--dir");
   if (!directory) throw new Error("Usage: node install.mjs --dir <folder> [--channel stable|beta] [--base <url>]");
-  const base = argument(argv, "--base") ?? process.env.EDITH_UPDATE_URL ?? DEFAULT_BASE;
+  // WINGMAN_UPDATE_URL, or EDITH_UPDATE_URL, the name it had before.
+  const base = argument(argv, "--base") ?? (process.env.WINGMAN_UPDATE_URL || process.env.EDITH_UPDATE_URL || DEFAULT_BASE);
   if (new URL(base).protocol !== "https:" && !argument(argv, "--base")) throw new Error("The release server must use HTTPS.");
   trustSystemCertificates();
   const report = createReporter();

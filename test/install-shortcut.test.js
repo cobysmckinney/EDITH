@@ -94,8 +94,11 @@ test('the Linux menu entry carries the Electron the installer was given', { skip
     assert.equal(created.status, 0, created.stderr);
     return readFileSync(join(dirs[0], 'edith.desktop'), 'utf8');
   };
-  assert.match(entry({ EDITH_ELECTRON_PATH: '/opt/my electron/electron 100%' }),
-    /^Exec=env "EDITH_ELECTRON_PATH=\/opt\/my electron\/electron 100%%" ".*node.*" ".*src\/main\.js" desktop$/m);
+  // The entry sets both names, so an older release's launcher finds it too (#762).
+  const both = /^Exec=env "WINGMAN_ELECTRON_PATH=\/opt\/my electron\/electron 100%%" "EDITH_ELECTRON_PATH=\/opt\/my electron\/electron 100%%" ".*node.*" ".*src\/main\.js" desktop$/m;
+  assert.match(entry({ EDITH_ELECTRON_PATH: '/opt/my electron/electron 100%' }), both);
+  assert.match(entry({ WINGMAN_ELECTRON_PATH: '/opt/my electron/electron 100%' }), both);
+  assert.match(entry({ WINGMAN_ELECTRON_PATH: '/opt/my electron/electron 100%', EDITH_ELECTRON_PATH: '/old' }), both);
   assert.match(entry({ EDITH_ELECTRON_PATH: '' }), /^Exec=".*node.*" ".*src\/main\.js" desktop$/m);
 });
 
@@ -149,12 +152,13 @@ const windowsOnly = { skip: process.platform !== 'win32' };
 
 for (const host of everyPowerShell()) {
 
-test(`the Windows installer creates and removes the shortcuts and the edith command, which start the desktop runtime (${host.image})`, windowsOnly, (t) => {
+test(`the Windows installer creates and removes the shortcuts and the wingman and edith commands, which start the desktop runtime (${host.image})`, windowsOnly, (t) => {
   const root = mkdtempSync(join(tmpdir(), 'edith ps1 shortcut '));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dirs = [join(root, 'desktop'), join(root, 'menu')];
   const bin = join(root, 'bin');
-  const created = runPowerShell(host, ['-PerUser', '-SkipRuntimeCheck', '-ShortcutDirectories', dirs.join(';')], { EDITH_BIN_DIR: bin });
+  // WINGMAN_BIN_DIR here, EDITH_BIN_DIR to remove them: both names are read (#762).
+  const created = runPowerShell(host, ['-PerUser', '-SkipRuntimeCheck', '-ShortcutDirectories', dirs.join(';')], { WINGMAN_BIN_DIR: bin });
   assert.equal(created.status, 0, created.stdout + created.stderr);
   for (const dir of dirs) assert.ok(existsSync(join(dir, 'Wingman.lnk')), `missing Wingman.lnk in ${dir}`);
   const link = readWindowsShortcut(join(dirs[0], 'Wingman.lnk'));
@@ -165,26 +169,53 @@ test(`the Windows installer creates and removes the shortcuts and the edith comm
   assert.equal(link.icon.toLowerCase(), `${icon('ico')},0`.toLowerCase(), "Wingman's icon, not Electron's");
   assert.ok(!link.cwd.toLowerCase().startsWith(fileURLToPath(new URL('..', import.meta.url)).toLowerCase().replace(/\$/, '')),
     'shortcut must not start inside the source tree');
-  // The edith command runs the launcher with the runtime as Node; the desktop writes the same text.
-  const command = readFileSync(join(bin, 'edith.cmd'), 'utf8');
-  assert.equal(command, terminalCommandText({ executable: process.execPath, launcherRoot: join(mainJs, '..', '..') }));
-  const ran = spawnSync('cmd.exe', ['/d', '/c', join(bin, 'edith.cmd'), '--version'], { encoding: 'utf8' });
-  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
-  assert.match(ran.stdout, /Wingman/);
+  // The commands run the launcher with the runtime as Node; the desktop writes the same text.
+  for (const name of ['wingman', 'edith']) {
+    const command = readFileSync(join(bin, `${name}.cmd`), 'utf8');
+    assert.equal(command, terminalCommandText({ executable: process.execPath, launcherRoot: join(mainJs, '..', '..') }));
+    const ran = spawnSync('cmd.exe', ['/d', '/c', join(bin, `${name}.cmd`), '--version'], { encoding: 'utf8' });
+    assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+    assert.match(ran.stdout, /Wingman/);
+  }
 
   // Redirected output: a heading, then one plain line per finished step.
   assert.match(created.stdout, /^ {2}W I N G M A N\r?\n {2}-{13}\r?\n/m);
   assert.match(created.stdout, /^ {2}\+ Desktop runtime {2}from -Runtime\r?$/m);
   assert.doesNotMatch(created.stdout, /Node\.js \d/, 'Node.js is not looked for');
   assert.equal(created.stdout.match(/^ {2}\+ Shortcut {2}.*Wingman\.lnk\r?$/gm)?.length, 2);
+  assert.match(created.stdout, /^ {2}\+ wingman command {2}.*wingman\.cmd\r?$/m);
   assert.match(created.stdout, /^ {2}\+ edith command {2}.*edith\.cmd\r?$/m);
+  assert.match(created.stdout, /The terminal interface \(a maintenance tool\): wingman/);
   assert.doesNotMatch(created.stdout, /[^\x09\x0A\x0D\x20-\x7E]/, 'no symbols or colour codes when output is not a console');
 
   const removed = runPowerShell(host, ['-Remove', '-ShortcutDirectories', dirs.join(';')], { EDITH_BIN_DIR: bin });
   assert.equal(removed.status, 0, removed.stdout + removed.stderr);
   for (const dir of dirs) assert.ok(!existsSync(join(dir, 'Wingman.lnk')));
   assert.ok(!existsSync(join(bin, 'edith.cmd')));
+  assert.ok(!existsSync(join(bin, 'wingman.cmd')));
   assert.equal(removed.stdout.match(/^ {2}\+ Removed {2}.*Wingman\.lnk\r?$/gm)?.length, 2);
+});
+
+test(`the Windows installer leaves another program's wingman command alone and still makes edith (${host.image})`, windowsOnly, (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'wingman ps1 command '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dirs = [join(root, 'desktop')];
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  const foreign = '@echo off\r\necho another program\r\n';
+  writeFileSync(join(bin, 'wingman.cmd'), foreign);
+  // Both names set: WINGMAN_BIN_DIR wins.
+  const created = runPowerShell(host, ['-PerUser', '-SkipRuntimeCheck', '-ShortcutDirectories', dirs.join(';')], { WINGMAN_BIN_DIR: bin, EDITH_BIN_DIR: join(root, 'elsewhere') });
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  assert.equal(readFileSync(join(bin, 'wingman.cmd'), 'utf8'), foreign);
+  assert.match(created.stdout, /wingman command {2}not created: .*wingman\.cmd is another program's/);
+  assert.ok(existsSync(join(bin, 'edith.cmd')));
+  assert.ok(!existsSync(join(root, 'elsewhere')));
+  assert.match(created.stdout, /The terminal interface \(a maintenance tool\): edith/);
+  const removed = runPowerShell(host, ['-Remove', '-ShortcutDirectories', dirs.join(';')], { WINGMAN_BIN_DIR: bin });
+  assert.equal(removed.status, 0, removed.stdout + removed.stderr);
+  assert.equal(readFileSync(join(bin, 'wingman.cmd'), 'utf8'), foreign, 'only a command that runs this copy is removed');
+  assert.ok(!existsSync(join(bin, 'edith.cmd')));
 });
 
 test(`the Windows installer says why the desktop runtime did not start, and still creates the shortcuts (${host.image})`, windowsOnly, (t) => {

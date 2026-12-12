@@ -2,17 +2,20 @@
 # Installs Wingman on macOS and Linux:
 #   curl -fsSL https://agent.ascii.computer/install.sh | bash
 # Options (environment variables):
-#   EDITH_CHANNEL=beta          stable (default) or beta
-#   EDITH_INSTALL_DIR=<folder>  default ~/Library/Application Support/Wingman (macOS)
+#   WINGMAN_CHANNEL=beta          stable (default) or beta
+#   WINGMAN_INSTALL_DIR=<folder>  default ~/Library/Application Support/Wingman (macOS)
 #                               or ${XDG_DATA_HOME:-~/.local/share}/wingman (Linux);
 #                               the EDITH / edith folder instead where a copy
 #                               installed before the rename to Wingman is
-#   EDITH_BIN_DIR=<folder>      where the `edith` command goes (default ~/.local/bin)
+#   WINGMAN_BIN_DIR=<folder>      where the `wingman` command goes (default ~/.local/bin),
+#                                 with `edith`, its name before, beside it
+# Each one may still be given by the EDITH_ name it had before (EDITH_CHANNEL,
+# ...); the WINGMAN_ one wins when both are set.
 #
 # Run it again to update: a newer release is downloaded beside the installed
-# one and starts the next time Wingman does. Without EDITH_CHANNEL an installed
+# one and starts the next time Wingman does. Without WINGMAN_CHANNEL an installed
 # copy keeps the channel it follows. Remove it (it asks first, and keeps your
-# data in ~/.edith) with: edith uninstall
+# data in ~/.edith) with: wingman uninstall
 #
 # It needs Node.js 24 or newer, then downloads install.mjs from this site
 # and runs it: it checks the release's Ed25519 signature and every file's
@@ -21,16 +24,20 @@
 #   irm https://agent.ascii.computer/install.ps1 | iex
 #
 # The desktop app's pinned runtime is built for Windows x64. Here Wingman runs
-# in the terminal (`edith`), or as the desktop app with an Electron you
-# provide: set EDITH_ELECTRON_PATH and run `edith desktop`.
+# in the terminal (`wingman`), or as the desktop app with an Electron you
+# provide: set WINGMAN_ELECTRON_PATH and run `wingman desktop`.
 set -euo pipefail
 
 # Everything runs from main, after the whole script has arrived: a cut-off
 # download cannot run half of it.
 main() {
   local site='https://agent.ascii.computer'
-  local channel=${EDITH_CHANNEL:-stable}
-  local bin_dir=${EDITH_BIN_DIR:-$HOME/.local/bin}
+  # A setting: WINGMAN_<name>, else EDITH_<name>, the name it had before.
+  setting() { local current="WINGMAN_$1" legacy="EDITH_$1"; printf '%s' "${!current:-${!legacy:-}}"; }
+  local chosen_channel chosen_directory chosen_bin electron
+  chosen_channel=$(setting CHANNEL) chosen_directory=$(setting INSTALL_DIR) chosen_bin=$(setting BIN_DIR) electron=$(setting ELECTRON_PATH)
+  local channel=${chosen_channel:-stable}
+  local bin_dir=${chosen_bin:-$HOME/.local/bin}
   local os directory node installer code
   # What a failure leaves: nothing installed, or an installed copy as it was.
   local existing='' nothing='Nothing was installed.'
@@ -68,18 +75,18 @@ main() {
     exit 1
   }
 
-  case $channel in stable|beta) ;; *) fail "EDITH_CHANNEL must be stable or beta, not '$channel'." ;; esac
+  case $channel in stable|beta) ;; *) fail "WINGMAN_CHANNEL must be stable or beta, not '$channel'." ;; esac
   # Wingman was called EDITH before 5.5: a copy installed under that name is
   # brought up to date where it is, not installed a second time.
   default_directory() { if [[ -f $1/src/main.js ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
   case $(uname -s) in
-    Darwin) os=macos; directory=${EDITH_INSTALL_DIR:-$(default_directory "$HOME/Library/Application Support/EDITH" "$HOME/Library/Application Support/Wingman")} ;;
-    Linux) os=linux; directory=${EDITH_INSTALL_DIR:-$(default_directory "${XDG_DATA_HOME:-$HOME/.local/share}/edith" "${XDG_DATA_HOME:-$HOME/.local/share}/wingman")} ;;
+    Darwin) os=macos; directory=${chosen_directory:-$(default_directory "$HOME/Library/Application Support/EDITH" "$HOME/Library/Application Support/Wingman")} ;;
+    Linux) os=linux; directory=${chosen_directory:-$(default_directory "${XDG_DATA_HOME:-$HOME/.local/share}/edith" "${XDG_DATA_HOME:-$HOME/.local/share}/wingman")} ;;
     MINGW*|MSYS*|CYGWIN*) fail 'On Windows, run this in PowerShell instead:' 'irm https://agent.ascii.computer/install.ps1 | iex' ;;
     *) fail "$(uname -s) is not supported. Wingman runs on Windows, macOS and Linux." ;;
   esac
-  # The edith command is run from any folder, so the paths written into it
-  # are absolute: a relative EDITH_INSTALL_DIR or EDITH_BIN_DIR means "from here".
+  # The commands are run from any folder, so the paths written into them
+  # are absolute: a relative WINGMAN_INSTALL_DIR or WINGMAN_BIN_DIR means "from here".
   case $directory in /*) ;; *) directory=$PWD/${directory#./} ;; esac
   case $bin_dir in /*) ;; *) bin_dir=$PWD/${bin_dir#./} ;; esac
   if [[ -f $directory/src/main.js ]]; then
@@ -105,15 +112,15 @@ main() {
   command -v curl >/dev/null 2>&1 || fail 'curl is needed.'
 
   # Not local: the trap runs when the script exits, after main has returned.
-  edith_install_work=$(mktemp -d "${TMPDIR:-/tmp}/edith-install.XXXXXX")
-  trap 'rm -rf "$edith_install_work"' EXIT
-  installer="$edith_install_work/install.mjs"
+  wingman_install_work=$(mktemp -d "${TMPDIR:-/tmp}/wingman-install.XXXXXX")
+  trap 'rm -rf "$wingman_install_work"' EXIT
+  installer="$wingman_install_work/install.mjs"
   # curl says what went wrong (-S) above the line that names the download.
   curl -fsSL --proto '=https' --tlsv1.2 "$site/install.mjs" -o "$installer" || fail "Could not download $site/install.mjs"
   # The channel is passed only when it was asked for: an installed copy
   # otherwise keeps the one it follows.
   local arguments=(--dir "$directory")
-  if [[ -n ${EDITH_CHANNEL:-} ]]; then arguments+=(--channel "$channel"); fi
+  if [[ -n $chosen_channel ]]; then arguments+=(--channel "$channel"); fi
   code=0
   "$node" "$installer" "${arguments[@]}" || code=$?
   # The download or its verification failed, and install.mjs has said why.
@@ -125,28 +132,42 @@ main() {
   if [[ -d $directory ]]; then directory=$(cd "$directory" && pwd -P); fi
 
   mkdir -p "$bin_dir"
-  local launcher="$bin_dir/edith"
-  {
-    printf '#!/usr/bin/env bash\n'
-    printf '# Starts Wingman (installed by https://agent.ascii.computer/install.sh).\n'
-    printf 'exec %q %q "$@"\n' "$node" "$directory/src/main.js"
-  } > "$launcher.tmp"
-  chmod 755 "$launcher.tmp"
-  mv -f "$launcher.tmp" "$launcher"
-  step 'The edith command' "$launcher"
+  # The wingman command, and edith, its name before, which keeps working.
+  # wingman is written only where there is none yet or it is one this
+  # script wrote: another program's command of that name stays.
+  local mark='# Starts Wingman (installed by https://agent.ascii.computer/install.sh).'
+  local name launcher command=''
+  for name in wingman edith; do
+    launcher="$bin_dir/$name"
+    if [[ $name == wingman && -e $launcher ]] && ! grep -qF "$mark" "$launcher" 2>/dev/null; then
+      printf '    %s is another program'"'"'s, so it was left as it is.\n' "$launcher"
+      continue
+    fi
+    {
+      printf '#!/usr/bin/env bash\n'
+      printf '%s\n' "$mark"
+      printf 'exec %q %q "$@"\n' "$node" "$directory/src/main.js"
+    } > "$launcher.tmp"
+    chmod 755 "$launcher.tmp"
+    mv -f "$launcher.tmp" "$launcher"
+    step "The $name command" "$launcher"
+    command=${command:-$name}
+  done
 
-  if [[ $os == linux && -n ${EDITH_ELECTRON_PATH:-} ]]; then
-    # The installed copy's setup prints its own step (EDITH_SETUP_NESTED: no heading).
-    EDITH_SETUP_NESTED=1 EDITH_NODE=$node bash "$directory/scripts/install-edith.sh" --no-deps ||
-      printf '    The applications-menu entry could not be created; `edith desktop` still works.\n'
+  if [[ $os == linux && -n $electron ]]; then
+    # The installed copy's setup prints its own step (SETUP_NESTED: no
+    # heading). Both names: the copy may be a release before 27.1.
+    WINGMAN_SETUP_NESTED=1 EDITH_SETUP_NESTED=1 WINGMAN_NODE=$node EDITH_NODE=$node \
+      WINGMAN_ELECTRON_PATH=$electron EDITH_ELECTRON_PATH=$electron bash "$directory/scripts/install-edith.sh" --no-deps ||
+      printf '    The applications-menu entry could not be created; `%s desktop` still works.\n' "$command"
   fi
 
-  local next=('Start it with: edith')
+  local next=("Start it with: $command")
   case ":$PATH:" in
     *":$bin_dir:"*) ;;
     *) next+=("Add $bin_dir to your PATH first, for example:" "  echo 'export PATH=\"$bin_dir:\$PATH\"' >> ~/.profile") ;;
   esac
-  next+=("The desktop app needs an Electron you provide on $os: set EDITH_ELECTRON_PATH, then run: edith desktop")
+  next+=("The desktop app needs an Electron you provide on $os: set WINGMAN_ELECTRON_PATH, then run: $command desktop")
   local outcome='Wingman is installed.'
   if [[ -n $existing && $code == 0 ]]; then outcome='Wingman is updated.'; fi
   if [[ -n $existing && $code == 3 ]]; then outcome='Wingman is installed. Nothing needed to change.'; fi

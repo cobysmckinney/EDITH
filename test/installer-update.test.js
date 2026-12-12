@@ -359,6 +359,32 @@ test("install.sh writes the edith command with the install folder's real path", 
   assert.ok(command.includes(` ${realpathSync(join(result.directory, "edith"))}/src/main.js "$@"`), command);
 });
 
+test("install.sh reads the WINGMAN_ settings and writes wingman beside edith; another program's wingman stays", unixOnly, (t) => {
+  // Only WINGMAN_ names: the harness's EDITH_ ones are cleared.
+  const renamed = (directory) => ({ EDITH_INSTALL_DIR: "", EDITH_BIN_DIR: "", WINGMAN_INSTALL_DIR: join(directory, "edith"), WINGMAN_BIN_DIR: join(directory, "wbin") });
+  const both = runInstallSh(t);
+  assert.equal(both.status, 0, both.stdout + both.stderr);
+  for (const name of ["wingman", "edith"]) assert.match(readFileSync(join(both.directory, "bin", name), "utf8"), /src\/main\.js "\$@"/);
+  assert.match(both.stdout, /Start it with: wingman/);
+
+  const directory = folder(t);
+  const stubs = join(directory, "stubs");
+  mkdirSync(stubs);
+  writeFileSync(join(stubs, "node"), `#!/usr/bin/env bash\nif [[ \${1:-} == -p ]]; then echo 24.11.0; exit 0; fi\nexit 0\n`, { mode: 0o755 });
+  writeFileSync(join(stubs, "curl"), "#!/usr/bin/env bash\nwhile (( $# )); do if [[ $1 == -o ]]; then : > \"$2\"; fi; shift; done\n", { mode: 0o755 });
+  mkdirSync(join(directory, "edith", "src"), { recursive: true });
+  writeFileSync(join(directory, "edith", "src", "main.js"), "// installed");
+  mkdirSync(join(directory, "wbin"));
+  writeFileSync(join(directory, "wbin", "wingman"), "#!/bin/sh\necho another program\n", { mode: 0o755 });
+  const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
+    env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, ...renamed(directory) } });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(readFileSync(join(directory, "wbin", "wingman"), "utf8"), "#!/bin/sh\necho another program\n");
+  assert.match(result.stdout, /wingman is another program's, so it was left as it is/);
+  assert.ok(existsSync(join(directory, "wbin", "edith")), "WINGMAN_BIN_DIR is where the commands go");
+  assert.match(result.stdout, /Start it with: edith/);
+});
+
 // install.ps1 in each PowerShell this computer has (test/powershells.js)
 // against a local stand-in for the site, whose install.mjs says what it was
 // given and exits with the given code.

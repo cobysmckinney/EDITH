@@ -4,7 +4,9 @@
 # no installer or .exe is produced: the shortcut runs the code in place.
 # On Windows x64 the first desktop launch downloads and verifies the pinned
 # Electron runtime (see vendor/electron/README.md); elsewhere set
-# EDITH_ELECTRON_PATH to an approved Electron executable.
+# WINGMAN_ELECTRON_PATH to an approved Electron executable. Every WINGMAN_X
+# setting may still be given by the EDITH_X name it had before; WINGMAN_X
+# wins when both are set.
 #
 # Windows (Git Bash): Desktop and Start Menu shortcuts (.lnk).
 # Linux:              an applications-menu entry (~/.local/share/applications).
@@ -26,8 +28,11 @@ if [[ -t 1 && ${TERM:-} != dumb ]]; then
       frames=($'\342\240\213' $'\342\240\231' $'\342\240\271' $'\342\240\270' $'\342\240\274' $'\342\240\264' $'\342\240\246' $'\342\240\247' $'\342\240\207' $'\342\240\217') ;;
   esac
 fi
+# A setting from the environment: WINGMAN_<name>, else EDITH_<name>, the name
+# it had before (src/env-names.js reads them the same way).
+setting() { local current="WINGMAN_$1" legacy="EDITH_$1"; printf '%s' "${!current:-${!legacy:-}}"; }
 # install.sh sets this: it prints the heading and the closing lines itself.
-nested=${EDITH_SETUP_NESTED:-}
+nested=$(setting SETUP_NESTED)
 
 heading() { printf '\n  %sW I N G M A N%s\n  %s%s%s\n  %s\n  %s%s%s\n\n' "$bold" "$reset" "$dim" "$rule" "$reset" "$1" "$dim" "$2" "$reset"; }
 step() { printf '  %s%s%s %s%s\n' "$green" "$ok" "$reset" "$1" "${2:+  $dim$2$reset}"; }
@@ -44,7 +49,7 @@ step_output=''
 run_step() {
   local label=$1 detail=$2 log pid frame=0 started=$SECONDS status=0
   shift 2
-  log=$(mktemp "${TMPDIR:-/tmp}/edith-setup.XXXXXX")
+  log=$(mktemp "${TMPDIR:-/tmp}/wingman-setup.XXXXXX")
   "$@" > "$log" 2>&1 &
   pid=$!
   if (( live )); then
@@ -68,12 +73,14 @@ Usage: bash scripts/install-edith.sh [--remove [--data]] [--no-deps]
 Creates shortcuts that run Wingman's desktop app with Node.js from this folder.
   --remove   Delete the shortcuts this script created. In an installed copy
              (release.json, no .git) this runs "node src/main.js uninstall",
-             which also removes the edith command and the install folder.
+             which also removes the wingman and edith commands and the
+             install folder.
   --data     With --remove in an installed copy: also delete ~/.edith.
   --no-deps  Don't run "npm ci" when node_modules is missing.
-Environment overrides (mainly for tests):
-  EDITH_NODE            Path to node (default: node on PATH, then the standard install folder)
-  EDITH_SHORTCUT_DIRS   Folders for the shortcut, separated by ";" (default: Desktop and Start Menu / applications)
+Environment overrides (mainly for tests; the EDITH_ names they had before still work):
+  WINGMAN_NODE            Path to node (default: node on PATH, then the standard install folder)
+  WINGMAN_SHORTCUT_DIRS   Folders for the shortcut, separated by ";" (default: Desktop and Start Menu / applications)
+  WINGMAN_ELECTRON_PATH   The Electron the Linux menu entry starts Wingman with
 EOF
 }
 
@@ -135,7 +142,8 @@ shortcut_name() { if [[ $platform == windows ]]; then printf 'Wingman.lnk'; else
 old_shortcut_name='EDITH.lnk'
 
 # ";" separates folders because ":" appears in Windows drive paths (C:\...).
-IFS=';' read -r -a shortcut_dirs <<< "${EDITH_SHORTCUT_DIRS:-$(default_dirs)}"
+shortcut_setting=$(setting SHORTCUT_DIRS)
+IFS=';' read -r -a shortcut_dirs <<< "${shortcut_setting:-$(default_dirs)}"
 if [[ $platform == windows ]]; then
   for i in "${!shortcut_dirs[@]}"; do
     [[ -n ${shortcut_dirs[$i]} ]] && shortcut_dirs[$i]=$(cygpath -u "${shortcut_dirs[$i]}")
@@ -143,7 +151,9 @@ if [[ $platform == windows ]]; then
 fi
 
 find_node() {
-  if [[ -n ${EDITH_NODE:-} ]]; then printf '%s' "$EDITH_NODE"; return; fi
+  local chosen
+  chosen=$(setting NODE)
+  if [[ -n $chosen ]]; then printf '%s' "$chosen"; return; fi
   if command -v node >/dev/null 2>&1; then command -v node; return; fi
   local candidate
   for candidate in "/c/Program Files/nodejs/node.exe" "${LOCALAPPDATA:-}/Programs/nodejs/node.exe"; do
@@ -154,8 +164,8 @@ find_node() {
 
 if (( remove )); then
   # An installed copy is removed whole; it asks first and keeps ~/.edith.
-  if [[ -f $repo/release.json && ! -e $repo/.git && -z ${EDITH_SHORTCUT_DIRS:-} ]]; then
-    node=$(find_node) || fail 'Node.js was not found. Set EDITH_NODE to node, or run: node src/main.js uninstall'
+  if [[ -f $repo/release.json && ! -e $repo/.git && -z $shortcut_setting ]]; then
+    node=$(find_node) || fail 'Node.js was not found. Set WINGMAN_NODE to node, or run: node src/main.js uninstall'
     cd -- "${HOME:?HOME must be set}"
     if (( data )); then exec "$node" "$repo/src/main.js" uninstall --data; fi
     exec "$node" "$repo/src/main.js" uninstall
@@ -172,7 +182,7 @@ if (( remove )); then
 fi
 
 # Node.js is never installed for you: install it yourself, then run this again.
-node=$(find_node) || fail 'Wingman needs Node.js 24 or newer, which was not found.' 'Install the LTS release from https://nodejs.org (or set EDITH_NODE to node), then run this again.'
+node=$(find_node) || fail 'Wingman needs Node.js 24 or newer, which was not found.' 'Install the LTS release from https://nodejs.org (or set WINGMAN_NODE to node), then run this again.'
 [[ -x $node ]] || fail "Node.js is not executable: $node"
 version=$("$node" -p 'process.versions.node') || fail "Could not run $node"
 IFS=. read -r major _ <<< "$version"
@@ -209,16 +219,16 @@ write_windows_shortcut() {
   # spaces never need PowerShell escaping. WindowStyle 7 keeps the Node
   # launcher's console minimized; with --detach it closes once the desktop
   # has started.
-  EDITH_LNK=$path_native EDITH_TARGET=$node_native EDITH_ARGS="\"$main_native\" desktop --detach" \
-  EDITH_CWD=$home_native EDITH_ICON="$icon_ico_native,0" \
+  WINGMAN_LNK=$path_native WINGMAN_TARGET=$node_native WINGMAN_ARGS="\"$main_native\" desktop --detach" \
+  WINGMAN_CWD=$home_native WINGMAN_ICON="$icon_ico_native,0" \
     run_powershell '
       $shell = New-Object -ComObject WScript.Shell
-      $link = $shell.CreateShortcut($env:EDITH_LNK)
-      $link.TargetPath = $env:EDITH_TARGET
-      $link.Arguments = $env:EDITH_ARGS
-      $link.WorkingDirectory = $env:EDITH_CWD
+      $link = $shell.CreateShortcut($env:WINGMAN_LNK)
+      $link.TargetPath = $env:WINGMAN_TARGET
+      $link.Arguments = $env:WINGMAN_ARGS
+      $link.WorkingDirectory = $env:WINGMAN_CWD
       $link.WindowStyle = 7
-      $link.IconLocation = $env:EDITH_ICON
+      $link.IconLocation = $env:WINGMAN_ICON
       $link.Description = "Wingman desktop (runs from source with Node.js)"
       $link.Save()' || fail "Could not create $1"
 }
@@ -236,14 +246,16 @@ desktop_quote() {
 }
 
 write_linux_entry() {
-  local tmp runtime='' value
-  for value in "$node" "$repo" "${EDITH_ELECTRON_PATH:-}"; do
+  local tmp runtime='' value electron
+  electron=$(setting ELECTRON_PATH)
+  for value in "$node" "$repo" "$electron"; do
     [[ $value != *[$'\n\r']* ]] || fail "A menu entry cannot hold a path with a line break in it: $value"
   done
-  tmp=$(mktemp "$(dirname -- "$1")/.edith.desktop.XXXXXX")
+  tmp=$(mktemp "$(dirname -- "$1")/.wingman-entry.XXXXXX")
   # A menu entry starts without the shell's environment, so the Electron this
-  # computer provides is written into the entry itself.
-  if [[ -n ${EDITH_ELECTRON_PATH:-} ]]; then runtime="env $(desktop_quote "EDITH_ELECTRON_PATH=$EDITH_ELECTRON_PATH") "; fi
+  # computer provides is written into the entry itself: under both names, so
+  # a release before 27.1 (which reads only EDITH_) starts with it too.
+  if [[ -n $electron ]]; then runtime="env $(desktop_quote "WINGMAN_ELECTRON_PATH=$electron") $(desktop_quote "EDITH_ELECTRON_PATH=$electron") "; fi
   cat > "$tmp" <<EOF
 [Desktop Entry]
 Type=Application
