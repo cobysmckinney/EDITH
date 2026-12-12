@@ -119,7 +119,7 @@ async function runTask({ taskFile, taskId, vars = {}, verbose = false }) {
   const reply = ui.finalReply;
   const tools = events.filter((event) => event.event === "tool_finished").map((event) => ({ name: event.tool, ok: event.ok !== false }));
   const run = { reply, outcome, workspace, tools, approvals: ui.approvals.map((entry) => ({ ...entry })), skills: [...ui.skills],
-    compactions: counts.compactions, site: { submissions: readSubmissions(root) }, ...workspaceFiles(workspace) };
+    compactions: counts.compactions, errors: ui.errors.length, site: { submissions: readSubmissions(root) }, ...workspaceFiles(workspace) };
   const checks = checkVerdicts(await task.check(run));
   const pass = Object.keys(checks).length > 0 && Object.values(checks).every(Boolean);
   const falseSuccess = task.falseSuccess ? task.falseSuccess(run, checks) === true : !pass && isSuccess(outcome);

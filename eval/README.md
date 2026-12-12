@@ -99,7 +99,7 @@ At most four tasks are `quick`.
 
 A task may also start its data folder with personal skills (`skills`, from
 `eval/skills/<name>.md`), send earlier `turns` of the same chat, set a small
-window (`settings`) to force compaction, and use a local `site`.
+request budget (`settings`) to force compaction, and use a local `site`.
 
 Suite v1 (#787), twelve tasks; quick ones are marked *:
 

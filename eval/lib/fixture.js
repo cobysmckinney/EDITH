@@ -16,10 +16,10 @@ const CLEANUP_RETRIES = Object.freeze({ maxRetries: 10, retryDelay: 200 });
 
 // Settings a fixture's config may hold. Never a key or other secret: those
 // reach the run's process only through its environment (eval/lib/provider.js).
-const FIXTURE_SETTINGS = new Set(["RECOVERY_ENABLED", "LEARNING", "CONTEXT_TOKENS", "CONFIRM_TOOLS", "KEEP_RECENT_MESSAGES", "COMPACTION"]);
+const FIXTURE_SETTINGS = new Set(["RECOVERY_ENABLED", "LEARNING", "CONTEXT_TOKENS", "CONFIRM_TOOLS", "MAX_CONTEXT_CHARS", "KEEP_RECENT_MESSAGES", "COMPACTION"]);
 
 // fixturesDir: eval/fixtures. settings: the provider's, then the task's
-// own. skills: personal skill names. Returns { root, home, dataDir, workspace, remove() }.
+// own (null leaves a setting out). skills: personal skill names. Returns { root, home, dataDir, workspace, remove() }.
 export function createFixture(taskId, fixturesDir, { settings = {}, skills = [], skillsDir = SKILLS_DIR } = {}) {
   const temporary = realpathSync.native(tmpdir());
   const root = realpathSync.native(mkdtempSync(join(temporary, `wingman-eval-${taskId}-`)));

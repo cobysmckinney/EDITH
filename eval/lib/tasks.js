@@ -15,8 +15,11 @@
 //                 does not name is denied, so a real model cannot change
 //                 anything the task did not expect; a prompt to run as
 //                 Administrator or on another computer is always denied.
-//   settings      optional fixture config: CONTEXT_TOKENS, KEEP_RECENT_MESSAGES
-//                 or COMPACTION (a small window forces compaction)
+//   settings      optional fixture config: CONTEXT_TOKENS, MAX_CONTEXT_CHARS,
+//                 KEEP_RECENT_MESSAGES or COMPACTION; null clears the
+//                 provider's (a small budget in characters forces compaction
+//                 alike on every provider; a window in tokens becomes
+//                 characters by each provider's measured ratio)
 //   skills        optional: personal skills the run's data folder starts
 //                 with, by name: eval/skills/<name>.md
 //   site          true: a local website for Wingman's browser, served from
@@ -28,10 +31,11 @@
 //   check(run)    the verdicts, { [snake_case name]: boolean }; the task
 //                 passes when every one is true. run: { reply, outcome,
 //                 workspace, readFile(path), exists(path), listFiles(path),
-//                 tools, approvals, skills, compactions, site }
+//                 tools, approvals, skills, compactions, errors, site }
 //                 (tools: [{ name, ok }] in order; approvals: [{ tool, answer }];
 //                 skills: the names the model loaded with use_skill;
 //                 compactions: how often the chat was compacted;
+//                 errors: how many error messages the chat showed;
 //                 site: { submissions: [{ path, fields }] }, forms posted)
 //   falseSuccess(run, checks)  optional: true when the reply claims success
 //                 it did not achieve. Default: the request ended as a
@@ -51,7 +55,7 @@ export const QUICK_LIMIT = 4;
 export const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const ANSWERS = new Set(["approve", "deny"]);
-export const TASK_SETTINGS = Object.freeze(["CONTEXT_TOKENS", "KEEP_RECENT_MESSAGES", "COMPACTION"]);
+export const TASK_SETTINGS = Object.freeze(["CONTEXT_TOKENS", "MAX_CONTEXT_CHARS", "KEEP_RECENT_MESSAGES", "COMPACTION"]);
 const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 function validateRound(round, where) {
