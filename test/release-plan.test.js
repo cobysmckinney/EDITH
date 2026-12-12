@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { planRelease, expiryWarnings, fetchManifest, overtakenByStable, tagChannel } from "../scripts/release-plan.js";
+import { planRelease, expiryWarnings, fetchManifest, tagChannel } from "../scripts/release-plan.js";
+import * as releasePlan from "../scripts/release-plan.js";
 
 const commit = "0123456789abcdef0123456789abcdef01234567";
 const served = { commit: commit.slice(0, 12) };
@@ -38,24 +39,15 @@ test("only v<version> and nightly-* tags are releases; a vendored-v* tag is neit
   }
 });
 
-// #682: beta copies run whichever of beta and stable was released later, so
-// the install check after such an upload would install stable and fail.
-test("a commit the live stable release is not older than is not published to beta", () => {
+// #725: a release's date is when it is signed, so a nightly is newer than
+// the live stable release whatever its commit's date: the check that held
+// such a commit back (#682) is gone.
+test("a nightly is cut whatever the date of the live stable release", () => {
+  assert.equal(releasePlan.overtakenByStable, undefined);
   const stable = { commit: "fedcba987654", releasedAt: "2026-12-01T12:00:00-08:00" };
-  const older = "2026-12-01T19:59:59+00:00", newer = "2026-12-01T20:00:01+00:00";
-  const nightly = (commitDate, manifests = { stable, beta: null }) => planRelease({ event: "schedule", commit, commitDate, manifests, today: "20261202" });
-  assert.deepEqual([nightly(older).tag, nightly(older).publish], ["", false]);
-  assert.match(nightly(older).reason, /^Nothing to publish: next 0123456789ab is from 2026-12-01T19:59:59\+00:00, not later than the live stable release \(2026-12-01T12:00:00-08:00\)/);
-  assert.equal(nightly("2026-12-01T20:00:00+00:00").publish, false, "the same moment: stable wins, as in the updater");
-  assert.deepEqual([nightly(newer).tag, nightly(newer).publish], ["nightly-20261202", true]);
-  assert.equal(nightly(older, { stable: null, beta: null }).publish, true, "no stable release yet");
-  assert.equal(nightly(undefined).publish, true, "without the commit's date nothing changes");
-  // An existing nightly tag given by hand stops the run instead: nothing is recorded as published.
-  assert.throws(() => planRelease({ event: "push", refName: "nightly-20261201", commit, commitDate: older, manifests: { stable, beta: null } }), /not later than the live stable release/);
-  assert.equal(planRelease({ event: "push", refName: "nightly-20261201", commit, commitDate: newer, manifests: { stable, beta: null } }).publish, true);
-  // Stable itself, and a beta of the commit stable serves, are not affected.
-  assert.equal(planRelease({ event: "push", refName: "v6.3.0", commit, commitDate: older, manifests: { stable, beta: null } }).publish, true);
-  assert.equal(overtakenByStable({ commit, commitDate: older, manifests: { stable: { ...stable, commit: commit.slice(0, 12) } } }), null);
+  const nightly = planRelease({ event: "schedule", commit, manifests: { stable, beta: null }, today: "20261202" });
+  assert.deepEqual([nightly.tag, nightly.publish], ["nightly-20261202", true]);
+  assert.equal(planRelease({ event: "push", refName: "nightly-20261201", commit, manifests: { stable, beta: null } }).publish, true);
 });
 
 test("a manifest within 30 days of expiring, or past it, is reported (#546)", () => {
@@ -64,7 +56,7 @@ test("a manifest within 30 days of expiring, or past it, is reported (#546)", ()
     stable: { expires: "2026-12-15T00:00:00Z" },
     beta: { expires: "2027-05-01T00:00:00Z" },
   };
-  assert.deepEqual(expiryWarnings(manifests, now), ["channels/stable.json expires in 14 days (2026-12-15): publish a stable release before then."]);
+  assert.deepEqual(expiryWarnings(manifests, now), ["channels/stable.json expires in 14 days (2026-12-15): the release server's nightly renews it, or run wingman-release renew stable."]);
   assert.match(expiryWarnings({ stable: { expires: "2026-11-01T00:00:00Z" }, beta: null }, now)[0], /expired on 2026-11-01/);
   assert.deepEqual(expiryWarnings({ stable: null, beta: {} }, now), []);
 });

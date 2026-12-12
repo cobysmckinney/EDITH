@@ -6,10 +6,21 @@
 #   wingman-release stable          publish master to stable (package.json's
 #                                   version must not be released yet)
 #   wingman-release beta [ref]      publish next (or a ref of next or master) to beta
-#   wingman-release nightly         beta from next, unless next is already
+#   wingman-release nightly         renew manifests within 45 days of expiry,
+#                                   then beta from next unless next is already
 #                                   released (the nightly timer runs this)
+#   wingman-release renew [channel] re-sign the live manifest(s) with a new
+#                                   expiry now (default both channels)
+#   wingman-release pause <channel> [commit] [--force]
+#                                   serve the release before the newest one
+#                                   again, as released then: nobody new takes
+#                                   the newest one, copies on it stay
+#   wingman-release rollback <channel> [commit] [--force]
+#                                   serve the release before the newest one
+#                                   again, as released now: copies on the
+#                                   newest one move back
 #   wingman-release site [ref]      deploy the website only (default master)
-#   wingman-release status          what is live, and the last runs
+#   wingman-release status          what is live, when it expires, the last runs
 #   wingman-release check           test the secrets and connections, publish nothing
 #
 # A release: fetch master and next, npm ci and npm test, build and sign with
@@ -17,8 +28,11 @@
 # live manifest names the commit, install it from the live server and start
 # it (install.mjs, scripts/verify-install.js), deploy the website when the
 # commit is master's, then create the tag and GitHub release. A step that
-# fails stops the run; once the manifest is uploaded the release is live, and
-# the fix is a new release.
+# fails stops the run; once the manifest is uploaded the release is live.
+# A release's date (releasedAt) is when it is signed, so a later release is
+# always newer to installed copies. A bad one is taken back with pause or
+# rollback, which re-sign a manifest kept in $STATE_DIR/manifests (every
+# manifest this server signs or reads live is kept there).
 #
 # Stable ships Authenticode-signed PowerShell scripts (--sign,
 # scripts/code-signing.js). A computer without the signing tools publishes
@@ -44,12 +58,14 @@ FTP_USER=edith-release
 SITE_HOST=
 PLATFORMS=win32-x64
 STATE_DIR=/var/lib/wingman-release
+RENEW_DAYS=45
 # shellcheck source=/dev/null
 [ -r "$CONFIG_DIR/config" ] && . "$CONFIG_DIR/config"
 
 CHECKOUT=$STATE_DIR/EDITH
 LOG_DIR=$STATE_DIR/logs
 HISTORY=$STATE_DIR/history
+MANIFESTS=$STATE_DIR/manifests
 
 say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
@@ -120,19 +136,6 @@ live_field() {
   curl -fsS "${CONTENT_URL}channels/$1.json" 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s)['$2']??'')}catch{console.log('')}})" || true
 }
 
-# Whether the live stable release is another commit and not older than this
-# one. Beta copies run whichever of beta and stable was released later (the
-# commit's date; latestForChannel in src/update/updater.js), so such a commit
-# would reach nobody as a beta, and the install check after the upload would
-# install stable and fail.
-stable_overtakes() {
-  local stable
-  stable=$(live_field stable commit)
-  [ -n "$stable" ] && [ "$stable" != "$(short "$1")" ] || return 1
-  node -e 'process.exit(Date.parse(process.argv[1]) >= Date.parse(process.argv[2]) ? 0 : 1)' \
-    "$(live_field stable releasedAt)" "$(git -C "$CHECKOUT" log -1 --format=%cI "$1")"
-}
-
 run_tests() {
   step "Install and test $(short HEAD)"
   (cd "$CHECKOUT" && npm ci --no-audit --no-fund --ignore-scripts && npm test)
@@ -162,7 +165,7 @@ upload() {
   # (Linux) dependencies only, leaving Windows installs without prebuilt ones.
   grep -q -- '"--platform"' "$CHECKOUT/scripts/release-ftp.js" || fail "this commit's scripts/release-ftp.js has no --platform; publish a commit that has it."
   (cd "$CHECKOUT" && EDITH_RELEASE_KEY=$(secret release-key.pem) EDITH_FTP_USER=$FTP_USER \
-    EDITH_FTP_PASSWORD=$(cat "$(secret ftp-password)") EDITH_UPDATE_URL=$CONTENT_URL \
+    EDITH_FTP_PASSWORD=$(cat "$(secret ftp-password)") EDITH_UPDATE_URL=$CONTENT_URL WINGMAN_RELEASE_MANIFESTS=$MANIFESTS \
     node scripts/release-ftp.js --channel "$channel" --platform "$PLATFORMS" --upload "$UPLOAD_URL" "$@")
   local published
   published=$(live_field "$channel" commit)
@@ -255,13 +258,6 @@ publish_beta() {
     say "next ($(git -C "$CHECKOUT" rev-parse --short "$sha")) is already released: $released"
     return 0
   fi
-  if stable_overtakes "$sha"; then
-    local overtaken
-    overtaken="$(short "$sha") is from $(git -C "$CHECKOUT" log -1 --format=%cI "$sha"), not later than the live stable release ($(live_field stable releasedAt)): beta copies already run stable, so it would reach nobody as a beta"
-    # The nightly has nothing to do until next has a newer commit.
-    if [ -n "$nightly" ]; then say "Nothing published: $overtaken."; return 0; fi
-    fail "$overtaken. Publish a newer commit (merge master into next first)."
-  fi
   tag=$(nightly_tag "$sha")
   checkout "$sha"
   say "Publishing $tag ($(short HEAD)) to beta"
@@ -271,6 +267,52 @@ publish_beta() {
   if [ "$sha" = "$(git -C "$CHECKOUT" rev-parse origin/master)" ]; then deploy_site "$sha"; verify_install beta site
   else verify_install beta; fi
   record "$tag" beta
+}
+
+# Renewing, pausing and rolling back change only a manifest, with next's
+# scripts/release-ftp.js (it needs no npm packages): next is where the
+# release tooling changes, and master has it from the next stable on.
+manifest_tool() {
+  fetch
+  checkout origin/next
+  grep -q -- '"--renew"' "$CHECKOUT/scripts/release-ftp.js" || fail "next's scripts/release-ftp.js cannot renew, pause or roll back manifests."
+}
+
+# release_manifests <arguments>: release-ftp.js with the key and the upload account.
+release_manifests() {
+  (cd "$CHECKOUT" && EDITH_RELEASE_KEY=$(secret release-key.pem) EDITH_FTP_USER=$FTP_USER \
+    EDITH_FTP_PASSWORD=$(cat "$(secret ftp-password)") EDITH_UPDATE_URL=$CONTENT_URL WINGMAN_RELEASE_MANIFESTS=$MANIFESTS \
+    node scripts/release-ftp.js "$@" --upload "$UPLOAD_URL")
+}
+
+# renew_manifests <channels> [days]: re-sign each live manifest with a new
+# expiry, or with days only those expiring within that many days.
+renew_manifests() {
+  local channels=$1 days=${2:-}
+  require_secrets release-key.pem ftp-password
+  step "Renew $channels${days:+ if it expires within $days days}"
+  manifest_tool
+  release_manifests --renew "$channels" ${days:+--within "$days"}
+}
+
+nightly() {
+  renew_manifests stable,beta "$RENEW_DAYS"
+  publish_beta origin/next nightly
+}
+
+# withdraw pause|rollback <channel> [commit] [--force]
+withdraw() {
+  local action=$1 channel=$2 arg
+  shift 2
+  local args=()
+  for arg in "$@"; do
+    if [ "$arg" = --force ]; then args+=(--force); else args+=(--to "$arg"); fi
+  done
+  require_secrets release-key.pem ftp-password
+  step "$action $channel"
+  manifest_tool
+  release_manifests "--$action" "$channel" "${args[@]}"
+  say "${CONTENT_URL}channels/$channel.json now names $(live_field "$channel" commit), released $(live_field "$channel" releasedAt)"
 }
 
 check() {
@@ -287,6 +329,9 @@ check() {
     console.log("  signs releases installed copies accept");')
   step "Upload account"
   printf 'user = "%s:%s"\n' "$FTP_USER" "$(cat "$(secret ftp-password)")" | curl -fsS --ssl-reqd -K - --list-only "${UPLOAD_URL}channels/" | sed 's/^/  /'
+  step "Atomic go-live"
+  manifest_tool
+  (cd "$CHECKOUT" && EDITH_FTP_USER=$FTP_USER EDITH_FTP_PASSWORD=$(cat "$(secret ftp-password)") node scripts/release-ftp.js --check-rename --upload "$UPLOAD_URL")
   step "GitHub"
   github api "repos/$REPO" --jq '"  " + .full_name + ": push " + (.permissions.push|tostring)'
   step "Web host"
@@ -295,11 +340,18 @@ check() {
   say "Ready."
 }
 
+# "2027-06-09, in 180 days" for an ISO date (and the days already past).
+expiry() {
+  node -e 'const t = Date.parse(process.argv[1]); if (Number.isNaN(t)) { console.log("unknown"); process.exit(0); }
+    const days = Math.floor((t - Date.now()) / 864e5), date = new Date(t).toISOString().slice(0, 10);
+    console.log(days < 0 ? date + ", EXPIRED " + -days + " days ago" : date + ", in " + days + " days");' "$1"
+}
+
 status() {
   local channel version
   for channel in stable beta; do
     version=$(live_field "$channel" version)
-    if [ -n "$version" ]; then printf '%-7s %s %s (released %s)\n' "$channel" "$version" "$(live_field "$channel" commit)" "$(live_field "$channel" releasedAt)"
+    if [ -n "$version" ]; then printf '%-7s %s %s (released %s; expires %s)\n' "$channel" "$version" "$(live_field "$channel" commit)" "$(live_field "$channel" releasedAt)" "$(expiry "$(live_field "$channel" expires)")"
     else printf '%-7s not published\n' "$channel"; fi
   done
   if [ -s "$HISTORY" ]; then printf '\nLast runs:\n'; tail -n 10 "$HISTORY"; fi
@@ -335,7 +387,11 @@ main() {
   case $command in
     stable) [ $# -eq 0 ] || usage; logged stable publish_stable ;;
     beta) [ $# -le 1 ] || usage; logged beta publish_beta "${1:-origin/next}" ;;
-    nightly) [ $# -eq 0 ] || usage; logged nightly publish_beta origin/next nightly ;;
+    nightly) [ $# -eq 0 ] || usage; logged nightly nightly ;;
+    renew) [ $# -le 1 ] || usage; case ${1:-stable,beta} in stable|beta|stable,beta) ;; *) usage ;; esac
+      logged renew renew_manifests "${1:-stable,beta}" ;;
+    pause|rollback) [ $# -ge 1 ] && [ $# -le 3 ] || usage; case $1 in stable|beta) ;; *) usage ;; esac
+      logged "$command" withdraw "$command" "$@" ;;
     site) [ $# -le 1 ] || usage; logged site deploy_site_ref "${1:-master}" ;;
     check) [ $# -eq 0 ] || usage; logged check check ;;
     status) [ $# -eq 0 ] || usage; status ;;
