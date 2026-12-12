@@ -1358,22 +1358,18 @@ try {
     const { addJob, removeJob } = await import('../src/schedule.js');
     const tabsBefore = (await browserState()).tabs.map(tab => tab.id);
     smokeOtherTab = handedTab;
-    const portalJob = addJob({ name: 'Portal run check', schedule: 'every 1h', prompt: 'Portal run check: read the account page of the supplier website.', workspace: fixture });
+    // The task works on its own (its own approval mode): after first-run
+    // setup a new install asks first (#751), which the job's mode replaces
+    // for its runs, so the run does not refuse what would ask.
+    const portalJob = addJob({ name: 'Portal run check', schedule: 'every 1h', prompt: 'Portal run check: read the account page of the supplier website.', workspace: fixture,
+      approvalMode: 'auto' });
     // The run's process finds ~/.edith through its environment: the fixture's.
     const homeVariables = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-    // It works on its own: after first-run setup a new install asks first
-    // (#751), and an unattended run then refuses what would ask. The run reads
-    // the configuration file, so it is set there for this run only.
-    const { CONFIG_PATH } = await import('../src/constants.js');
-    const { saveConfig } = await import('../src/config.js');
-    const asksFirst = existsSync(CONFIG_PATH) && /^CONFIRM_TOOLS=1\s*$/m.test(readFileSync(CONFIG_PATH, 'utf8'));
-    if (asksFirst) saveConfig({ CONFIRM_TOOLS: '0' });
     let running;
     process.env.HOME = fixture; process.env.USERPROFILE = fixture;
     try { running = spawnJobProcess(portalJob, { serve: browserRunServer(browserHost), timeoutMs: 90_000 }); }
     finally { for (const [key, value] of Object.entries(homeVariables)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
     const portalRun = await running;
-    if (asksFirst) saveConfig({ CONFIRM_TOOLS: '1' });
     removeJob(portalJob.id);
     assert.equal(portalRun.reply, 'Run report: Signed in as Ada; tabs 1; other tab hidden; show refused.', JSON.stringify(portalRun));
     assert.deepEqual((await browserState()).tabs.map(tab => tab.id), tabsBefore, "the run's tab closed when it ended; the other tabs are untouched");
@@ -2043,6 +2039,14 @@ try {
   // wait to be run; off, it is a scheduled task, which needs a schedule.
   await js(`[...document.querySelectorAll('${botsPage} .page-actions button')].at(-1).click()`);
   await until(`document.querySelector('${botsPage} .editor select')?.value === 'manual' && document.getElementById('bot-learns')?.checked === true`);
+  // Its unattended runs work on its own unless the user picks Asks first;
+  // the line under the choice says what that means with nobody watching.
+  const modeHint = "document.getElementById('bot-approval-mode').closest('label').querySelector('small').textContent";
+  assert.equal(await js("document.getElementById('bot-approval-mode').value"), 'auto');
+  assert.equal(await js("[...document.getElementById('bot-approval-mode').options].map(option => option.textContent).join('|')"), 'Works on its own|Asks first');
+  assert.match(await js(modeHint), /Risky and Administrator actions are still skipped and reported/);
+  await js("(() => { const select = document.getElementById('bot-approval-mode'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'ask'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  await until(`(${modeHint}).includes('steps that would ask are skipped and reported')`);
   await js("document.getElementById('bot-learns').click()");
   await until(`document.querySelector('${botsPage} .editor select')?.value === 'weekdays' && ![...document.querySelectorAll('${botsPage} .editor select option')].some(option => option.value === 'manual')`);
   assert.equal(await js(`document.querySelector('${botsPage} .editor button[type=submit]').textContent`), 'Schedule task');
@@ -2057,13 +2061,19 @@ try {
   await until(`!!${taskButton('Edit')}`);
   await js(`${taskButton('Edit')}.click()`);
   await until(`document.querySelector('${botsPage} .editor input')?.value === 'Morning inbox summary' && document.getElementById('bot-learns')?.checked === false`);
+  // A task saved before jobs had a mode shows what the Settings default
+  // makes it now; saving gives it the mode chosen, which it keeps as a bot.
+  assert.match(await js(modeHint), /Until you save, it follows the default in Settings\./);
+  await js("(() => { const select = document.getElementById('bot-approval-mode'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'ask'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  await until("document.getElementById('bot-approval-mode').value === 'ask'");
   await js("document.getElementById('bot-learns').click()");
   await until(`document.querySelector('${botsPage} .editor button[type=submit]')?.textContent === 'Save as a bot'`);
   await js(`document.querySelector('${botsPage} .editor button[type=submit]').click()`);
   await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-sub')?.textContent.startsWith('Bot · learns from each run · Weekdays at')`);
   assert.equal(await js(`document.querySelectorAll('${botsPage} .rows > .row').length`), 3, 'still listed once');
   await until("!!document.querySelector('#bots-list .bot-item[data-bot-id=f1f1f1f1]') && !document.querySelector('#bots-list [data-task-id]')");
-  assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.id === 'f1f1f1f1').kind, 'bot');
+  const madeBot = JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.id === 'f1f1f1f1');
+  assert.deepEqual([madeBot.kind, madeBot.approval_mode], ['bot', 'ask']);
   // A bot's row opens the chat with that bot: its bar and intro, and no row
   // among the other chats. Closing it goes back to the chat shown before.
   assert.ok(await js("[...document.querySelectorAll('main[aria-label=Bots] .row-actions button')].some(button => button.textContent.trim() === 'Chat')"));
