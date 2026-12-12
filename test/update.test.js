@@ -194,7 +194,7 @@ test("checking a channel verifies its manifest and picks the newer of beta and s
   server.files["channels/beta.json"] = channelRelease({ "src/main.js": "// old beta" }, { channel: "beta", commit: "beefbeef1234", releasedAt: "2026-11-20T10:00:00Z" }).bytes;
   server.files["channels/beta.json.sig"] = Buffer.from(signRelease(server.files["channels/beta.json"], keys.privateKey));
   assert.equal((await checkChannel(root, "beta", options)).latest.commit, "abcdef123456", "a newer stable reaches beta users too");
-  await assert.rejects(checkChannel(root, "stable", { ...options, publicKeys: RELEASE_PUBLIC_KEYS }), /not signed by the Wingman release key/);
+  await assert.rejects(checkChannel(root, "stable", { ...options, publicKeys: RELEASE_PUBLIC_KEYS, signatureRetryMs: 0 }), /not signed by the Wingman release key/);
   await assert.rejects(channelManifest("stable", { ...options, now: Date.parse("2027-06-01T00:00:00Z") }), /expired on 2027-05-01/);
   // A server with no channel manifest has no release.
   const empty = await releaseServer(t, {});
@@ -716,3 +716,33 @@ test("each channel remembers the release it ran before, which pruning keeps and 
   assert.deepEqual(readActive(root), { channel: "stable", stable: null, beta: null, previous: { stable: null, beta: null } }, "a damaged file reads as none");
 });
 
+test("a manifest whose signature does not match is read once more before it is refused", async () => {
+  const good = channelRelease({ "src/main.js": "// next" });
+  const stale = channelRelease({ "src/main.js": "// before" });
+  // Each read of the pair returns the next of `pairs`: [manifest, signature].
+  const serving = (pairs) => {
+    const reads = [];
+    let index = -1;
+    const download = async (url) => {
+      reads.push(url.split("/").pop());
+      if (!url.endsWith(".sig")) index++;
+      const [bytes, signature] = pairs[Math.min(index, pairs.length - 1)];
+      return url.endsWith(".sig") ? Buffer.from(signature) : bytes;
+    };
+    return { reads, download };
+  };
+  const options = { baseUrl: "https://updates.invalid/", publicKeys: [keys.publicKey], signatureRetryMs: 1 };
+  // The new manifest is up, but its signature is still the old one's.
+  const once = serving([[good.bytes, stale.signature], [good.bytes, good.signature]]);
+  assert.equal((await channelManifest("stable", { ...options, download: once.download })).commit, "abcdef123456");
+  assert.deepEqual(once.reads, ["stable.json", "stable.json.sig", "stable.json", "stable.json.sig"]);
+  const twice = serving([[good.bytes, stale.signature]]);
+  await assert.rejects(channelManifest("stable", { ...options, download: twice.download }),
+    /^Error: The release on the update server is not signed by the Wingman release key, so it was not used\./);
+  assert.equal(twice.reads.length, 4, "one retry, not a new retry budget");
+  // A cancelled check does not wait for the retry.
+  const stop = new AbortController();
+  const waiting = channelManifest("stable", { ...options, signatureRetryMs: 60_000, signal: stop.signal, download: serving([[good.bytes, stale.signature]]).download });
+  setTimeout(() => stop.abort(new Error("cancelled")), 10);
+  await assert.rejects(waiting, /cancelled/);
+});

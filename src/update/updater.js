@@ -179,23 +179,40 @@ export async function installModules(directory, node, run = spawn) {
 
 // --- Checking ---------------------------------------------------------------
 
-async function downloadSigned(url, { download, maxBytes, publicKeys, signal }) {
-  const bytes = await download(url, { maxBytes, signal });
-  const signature = await download(`${url}.sig`, { maxBytes: MAX_SIGNATURE_CHARS, signal });
-  if (!verifyRelease(bytes, signature.toString("utf8"), publicKeys)) {
-    throw new Error("The release on the update server is not signed by the Wingman release key, so it was not used. Ask whoever publishes Wingman to republish it.");
+// How long to wait before reading a manifest and its signature again when
+// they did not match: a publish replaces the two files one after the other.
+export const SIGNATURE_RETRY_MS = 3_000;
+
+const pause = (ms, signal) => new Promise((done, fail) => {
+  if (signal?.aborted) { fail(signal.reason); return; }
+  const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); done(); }, ms);
+  const stop = () => { clearTimeout(timer); fail(signal.reason); };
+  signal?.addEventListener("abort", stop, { once: true });
+});
+
+// The file at url when its signature (url.sig) verifies. A pair that does
+// not match is read once more, after retryMs, before it is refused.
+async function downloadSigned(url, { download, maxBytes, publicKeys, signal, retryMs = SIGNATURE_RETRY_MS }) {
+  for (let attempt = 1; ; attempt++) {
+    const bytes = await download(url, { maxBytes, signal });
+    const signature = await download(`${url}.sig`, { maxBytes: MAX_SIGNATURE_CHARS, signal });
+    if (verifyRelease(bytes, signature.toString("utf8"), publicKeys)) return bytes;
+    if (attempt >= 2) {
+      throw new Error("The release on the update server is not signed by the Wingman release key, so it was not used. Ask whoever publishes Wingman to republish it.");
+    }
+    await pause(retryMs, signal);
   }
-  return bytes;
 }
 
 // One channel's newest release, or null if the server has no manifest for
 // the channel. Throws when it has expired (error.expired), is malformed or is
 // not signed. Only channel manifests are read: they expire, so a server cannot
 // keep serving an old release forever.
-export async function channelManifest(channel, { baseUrl = updateBaseUrl(), download = downloadBuffer, publicKeys, signal, now = Date.now() } = {}) {
+export async function channelManifest(channel, { baseUrl = updateBaseUrl(), download = downloadBuffer, publicKeys, signal, now = Date.now(), signatureRetryMs } = {}) {
   let bytes;
   try {
-    bytes = await downloadSigned(`${baseUrl}channels/${channel}.json`, { download, maxBytes: MAX_CHANNEL_MANIFEST_BYTES, publicKeys, signal });
+    bytes = await downloadSigned(`${baseUrl}channels/${channel}.json`, { download, maxBytes: MAX_CHANNEL_MANIFEST_BYTES, publicKeys, signal,
+      ...(signatureRetryMs === undefined ? {} : { retryMs: signatureRetryMs }) });
   } catch (error) {
     if (error.notFound) return null;
     throw error;
