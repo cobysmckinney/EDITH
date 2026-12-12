@@ -96,7 +96,8 @@ function argument(name, argv = process.argv) {
 
 // [{ path, content }] for every file of the release: the regular files git
 // archive exports from HEAD. That is every
-// tracked file except those .gitattributes marks export-ignore (test/), with
+// tracked file except those .gitattributes marks export-ignore (test/ and
+// design/), with
 // its line-ending filters applied (.cmd files keep their CRLF endings).
 export function releaseFiles() {
   const result = spawnSync("git", ["archive", "--format=tar", "HEAD"], { cwd: root, maxBuffer: 2_000_000_000 });
