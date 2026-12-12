@@ -32,7 +32,12 @@
 //                         PowerShell scripts (scripts/code-signing.js). Without
 //                         either, they are signed when this computer has the
 //                         signing tools, and the run says so when it has not.
-//   EDITH_RELEASE_KEY     private key file (default ~/.edith-release/edith-release-key.pem)
+//   Release notes (scripts/release-notes.js): a stable's are its committed
+//   docs/releases/<X.Y>.md (<X.Y.Z>.md for a fix), and a stable without one is
+//   refused before anything is built; a beta's are the release-note fragments
+//   added since the channel's last release, then the commit subjects people
+//   would read.
+//   EDITH_RELEASE_KEY    private key file (default ~/.edith-release/edith-release-key.pem)
 //   EDITH_FTP_USER / EDITH_FTP_PASSWORD   the upload account (sent to curl on stdin;
 //                         uploads require TLS, explicit FTPS)
 //   EDITH_UPDATE_URL      where the published release is read back from (notes,
@@ -72,6 +77,7 @@ import { CHANNELS } from "../src/update/versions.js";
 import { needsSignature, signingIdentity, signingIdentityWarning, signingSetup, signScripts } from "./code-signing.js";
 import { assertFilesPublished, expiresFrom, keepManifest, liveManifest, readHistory, renewChannels, signManifest, withdrawRelease } from "./release-manifests.js";
 import { checkRename, goLive, uploadCredentials, uploadFile } from "./release-upload.js";
+import { channelNotes, stableNotes } from "./release-notes.js";
 import { zipFiles } from "./zip.js";
 import { stampForChannel } from "./release-version.js";
 
@@ -156,22 +162,11 @@ export function signReleaseScripts(files, mode, { setup = signingSetup, sign = s
   return result.files;
 }
 
-// Release notes: every commit subject since the channel's previous release,
-// else the last commit's.
-export function releaseNotes(previousCommit, limit = MAX_NOTES_CHARS) {
-  let subjects = [];
-  if (previousCommit && spawnSync("git", ["merge-base", "--is-ancestor", previousCommit, "HEAD"], { cwd: root }).status === 0) {
-    subjects = git("log", "--no-merges", "--format=%s", `${previousCommit}..HEAD`).split("\n").filter(Boolean);
-  }
-  if (!subjects.length) subjects = [git("log", "-1", "--format=%s", "HEAD")];
-  const lines = [];
-  for (const [index, subject] of subjects.entries()) {
-    const line = `- ${subject}`;
-    const rest = subjects.length - index;
-    if ([...lines, line].join("\n").length > limit - 40) { lines.push(`- …and ${rest} more`); break; }
-    lines.push(line);
-  }
-  return subjects.length === 1 ? subjects[0].slice(0, limit) : lines.join("\n");
+// The channel's release notes for HEAD (scripts/release-notes.js): a
+// stable's are its committed docs/releases/<X.Y>.md, a beta's the fragments
+// added since previousCommit, then the commit subjects people would read.
+export function releaseNotes(channel, version, previousCommit) {
+  return channelNotes({ channel, version, previousCommit, git, limit: MAX_NOTES_CHARS });
 }
 
 // The channel's manifest as currently published: null only when the server
@@ -419,6 +414,8 @@ async function buildRelease(channel, platforms, signing, { head, versioning = {}
   if (versioned.override) console.log(`Publishing ${versioned.version} as given (--override-version): the version guards were not checked.`);
   else if (versioned.legacy && channel === "beta") console.log(`package.json names ${versioned.version}, not a coming line such as 27.1.0-beta: the beta keeps that version.`);
   const stamp = { ...releaseStamp(), version: versioned.version };
+  // Before anything is built: a stable without its notes file is refused.
+  if (channel === "stable") stableNotes(stamp.version, git, MAX_NOTES_CHARS);
   rmSync(outputDirectory, { recursive: true, force: true });
   const files = signReleaseScripts(releaseFiles(), signing);
   for (const file of files) {
@@ -445,7 +442,7 @@ async function buildRelease(channel, platforms, signing, { head, versioning = {}
     // name "EDITH": what every installed copy checks for (Wingman was called EDITH before 5.5).
     format: CHANNEL_FORMAT, name: "EDITH", channel, version: stamp.version, commit: stamp.commit,
     releasedAt: new Date(now).toISOString(), expires: expiresFrom(now),
-    notes: releaseNotes(previous[channel]?.commit),
+    notes: releaseNotes(channel, stamp.version, previous[channel]?.commit),
     files: files.map((file) => [file.path, sha256(file.content), file.content.length]),
     source: { file: source.file, size: source.size, sha256: source.sha256 },
     modules: { fingerprint, builds },
