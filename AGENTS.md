@@ -98,6 +98,12 @@ that protect the folder by name match every name it has had or will have.
   PowerShell 7's module folders (powerShellChildEnv). Wingman's .ps1
   installers run in both 5.1 and 7 (test/site.test.js checks for 7-only
   syntax); Wingman never installs PowerShell 7.
+- `npm run eval` (eval/, see eval/README.md) runs the real engine on tasks
+  against a saved provider, each run in its own temporary home and
+  workspace, never the user's data folder. Its results (eval/results/, not
+  committed) and baselines (eval/baselines/) hold counts and verdicts only,
+  never conversation, file or page text, tool arguments or keys. `npm test`
+  and CI run only its offline `--dry-run`, never a real model.
 - Electron is the desktop UI runtime. `npm start desktop` opens the app;
   `npm start` opens the terminal interface. Both share the same agent and tools.
 - The desktop runtime is pinned and approved (#827): application whitelisting
