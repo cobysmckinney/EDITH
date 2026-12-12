@@ -396,7 +396,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
           onSide={question => actions.sideQuestion(chat.id, question)} sideOpen={sideId !== null} onCloseSide={closeSide}
           onStop={() => actions.stop(chat.id)} onError={report} draft={draft} attachRequest={attachRequest} inputRef={input}
           mode={chat.meta?.approvalMode} onMode={mode => actions.setMode(chat.id, mode)}
-          foreground={chat.meta?.foreground} onForeground={actions.setForeground} recipient={bot?.name} />
+          recipient={bot?.name} />
       </div>
     </footer>
   </section>;

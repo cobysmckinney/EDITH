@@ -1,7 +1,7 @@
 import React, { useEffect, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
-import { PageHeader, Field, Toggle, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
+import { PageHeader, Field, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
 import { RunItem, WhenFields, SchedulerLine, NotebookDiff } from './ScheduleParts.jsx';
 import { scheduleLoadError, DEFAULT_WHEN, scheduleFrom, whenFromSchedule, describeSchedule } from './schedule-view.js';
 import { botStatus, botScheduleText, filterBots, waitingReportsText, notebookAuthorText, diffCountText } from './bots-view.js';
@@ -37,7 +37,7 @@ function NotebookHistory({ bot, onAction, onClose }) {
 
 function BotEditor({ bot, limits, onSave, onCancel }) {
   const [form, setForm] = useState(() => ({
-    name: bot?.name ?? '', mission: bot?.mission ?? '', allowComputer: Boolean(bot?.allowComputer),
+    name: bot?.name ?? '', mission: bot?.mission ?? '',
     ...(bot ? whenFromSchedule(bot.schedule) : { ...DEFAULT_WHEN, kind: 'manual' }),
   }));
   const [error, setError] = useState('');
@@ -45,7 +45,7 @@ function BotEditor({ bot, limits, onSave, onCancel }) {
   const schedule = scheduleFrom(form);
   const submit = event => {
     event.preventDefault();
-    onSave({ name: form.name, mission: form.mission, schedule, allowComputer: form.allowComputer }).catch(problem => setError(problem.message));
+    onSave({ name: form.name, mission: form.mission, schedule }).catch(problem => setError(problem.message));
   };
   return <form className="editor" onSubmit={submit}>
     <h2>{bot ? `Edit ${bot.name}` : 'New bot'}</h2>
@@ -58,8 +58,6 @@ function BotEditor({ bot, limits, onSave, onCancel }) {
         <textarea rows={5} value={form.mission} onChange={event => change('mission', event.target.value)} maxLength={limits?.mission ?? 8000} required
           placeholder="Go through my unread email. Archive newsletters and receipts, flag anything from clients, and list what needs a reply today with who it's from." />
       </Field></div>
-      <div className="wide"><Toggle label="Allow computer use" checked={form.allowComputer} onChange={value => change('allowComputer', value)}
-        description="Lets runs use apps and signed-in websites on this computer. Leave off for web research and files." /></div>
     </div>
     <p className="page-note">{schedule ? `${describeSchedule(schedule)}, in this workspace.` : 'Runs only when you start it, from here or from a chat.'}</p>
     {error && <p className="form-error" role="alert">{error}</p>}
@@ -112,8 +110,7 @@ function BotRow({ bot, limits, focused, onAction, onNotebookAction, onEdit, onCh
   // focused: opened from the sidebar, so the row expands and comes into view.
   return <ExpandableRow focused={focused} data-bot-id={bot.id}
     title={<><span>{bot.name}</span>{status && <span className={status.className}>{status.label}</span>}
-      {waitingReportsText(bot) && <span className="tag tag-sage" title="Open the chat with this bot to read it">{waitingReportsText(bot)}</span>}
-      {bot.allowComputer && <span className="tag tag-brass">Computer</span>}</>}
+      {waitingReportsText(bot) && <span className="tag tag-sage" title="Open the chat with this bot to read it">{waitingReportsText(bot)}</span>}</>}
     sub={<>
       <div className="row-sub">{botScheduleText(bot, describeSchedule)} · {bot.runs === 1 ? '1 run' : `${bot.runs} runs`}{bot.notebook ? ' · has notebook' : ''}</div>
       {status?.error && <div className="row-error">{status.error}</div>}

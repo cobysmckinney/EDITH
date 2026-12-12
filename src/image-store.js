@@ -1,13 +1,12 @@
 // Images saved for one model request: page screenshots from Wingman's browser
-// (src/browser/screenshots.js) and screenshots from Cua (src/computer/cua.js).
-// They may show a signed-in page or the user's screen, so each store keeps
+// (src/browser/screenshots.js). They may show a signed-in page, so each store keeps
 // them in a folder of this process's own: made new under a random name
 // (nobody can prepare the folder, or a link inside it, beforehand), readable
 // by this user only, and removed when the store is disposed or the process
 // ends. What a process that was killed left behind is removed by the next
 // one. One retention rule for every store: the newest MAX_IMAGES, and no
 // more than MAX_IMAGE_BYTES_KEPT together.
-import { lstatSync, mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { processAlive } from "./process-owner.js";
@@ -41,6 +40,25 @@ export function pruneStaleImageFolders(kind, directory = tmpdir(), { keep = null
     try {
       const stats = lstatSync(path);
       if (stats.isDirectory() && ownedByThisUser(stats) && leftOver(owner, stats.mtimeMs, { pid, alive })) rmSync(path, { recursive: true, force: true });
+    } catch { /* another process may be removing it */ }
+  }
+}
+
+// Screenshot folders the computer tool of 6.4 and earlier (Cua) left behind:
+// edith-cua-screens-<pid>-<six> of a process that is gone, and the older
+// edith-cua-<six>, untouched for a day. Only real folders with exactly those
+// names are removed.
+const OLDER_CUA_FOLDER = /^edith-cua-[A-Za-z0-9]{6}$/;
+const OLDER_CUA_FOLDER_AGE_MS = 86_400_000;
+export function pruneRetiredCuaFolders(directory = tmpdir(), { now = Date.now(), pid = process.pid, alive = processAlive } = {}) {
+  pruneStaleImageFolders("cua-screens", directory, { pid, alive });
+  let names;
+  try { names = readdirSync(directory).filter((name) => OLDER_CUA_FOLDER.test(name)); } catch { return; }
+  for (const name of names) {
+    const path = join(directory, name);
+    try {
+      const stats = statSync(path);
+      if (stats.isDirectory() && now - stats.mtimeMs > OLDER_CUA_FOLDER_AGE_MS) rmSync(path, { recursive: true, force: true });
     } catch { /* another process may be removing it */ }
   }
 }

@@ -475,10 +475,10 @@ const types = (buffer) => buffer.view().events.map((event) => event.type);
 test("a trimmed snapshot still starts with the command list and the chat's meta (#34)", () => {
   const { buffer, push, say, view } = smallBuffer();
   push("initialize", { commands: COMMANDS });
-  push("meta", { meta: { approvalMode: "ask", foreground: false }, model: "first-model" });
+  push("meta", { meta: { approvalMode: "ask" }, model: "first-model" });
   push("state", { phase: "Ready", busy: false });
   say(10);
-  push("meta", { meta: { approvalMode: "auto", foreground: true }, model: "second-model" });
+  push("meta", { meta: { approvalMode: "auto" }, model: "second-model" });
   say(30);
   const snapshot = buffer.view();
   assert.equal(snapshot.truncated, true);
@@ -486,7 +486,7 @@ test("a trimmed snapshot still starts with the command list and the chat's meta 
   assert.ok(snapshot.events.every((event, index) => index === 0 || event.seq > snapshot.events[index - 1].seq), "still in order");
   const chat = view();
   assert.deepEqual(chat.commands, COMMANDS, "slash commands are known, so /new typed during a task is refused, not sent as a correction");
-  assert.deepEqual(chat.meta, { approvalMode: "auto", foreground: true }, "the latest meta: the mode and Foreground switches show");
+  assert.deepEqual(chat.meta, { approvalMode: "auto" }, "the latest meta: the mode switch shows");
   assert.equal(chat.model, "second-model");
   assert.equal(chat.phase, "Ready");
   assert.equal(chat.entries[0].id, "truncated", "the view still says earlier messages are not shown");

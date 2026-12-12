@@ -31,7 +31,8 @@ import { loadModelSdk } from '../api.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges, changesNeedIdleChats } from './settings.js';
 import { withSearchKeyOwner } from '../search-key.js';
 import { validateTaskCorrection, combineFollowUps, validateSideQuestion } from './task-update.js';
-import { setCuaExcludedPids, resetCuaSession, shutdownCua, setCuaForegroundAllowed } from '../computer/cua.js';
+import { useClipboard } from '../clipboard.js';
+import { pruneRetiredCuaFolders } from '../image-store.js';
 import { readProviders } from '../providers.js';
 import { routingView } from '../load-balancer.js';
 import { createChatManager, createChatListStore } from './chats.js';
@@ -261,7 +262,6 @@ function createChats() {
     store: createChatListStore(OPEN_CHATS_PATH),
     background: createBackgroundRegistry(),
     maxWorking: configuredMaxWorking,
-    resetComputer: resetCuaSession, shutdownComputer: shutdownCua, setForeground: setCuaForegroundAllowed,
     onExitRequest: () => { if (!closing && window && !window.isDestroyed()) window.close(); },
     onSessionsChanged: () => sendSessions(),
     // Save and Delete find their conversations here (History's grouping).
@@ -352,7 +352,6 @@ function installChatHandlers() {
     if (typeof visible !== 'boolean') throw new Error('Invalid reasoning setting.');
     return chats.get(chatId).ui.setReasoningVisible(visible);
   });
-  handle('foreground:set', allowed => chats.setForeground(allowed));
   // The folder a chat works in. The path comes from a folder dialog shown
   // here, never from the renderer. Resolves the folder now in use (null: the
   // default workspace); a cancelled dialog changes nothing.
@@ -955,8 +954,8 @@ function hideNativePanels() {
 
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
-  // Before the window exists: no other Wingman process may list or operate it (the renderer's pid is added once the page loaded).
-  setCuaExcludedPids([]);
+  // The clipboard tools use Electron's clipboard, which only this process has.
+  useClipboard(clipboard);
   Menu.setApplicationMenu(null);
   app.dock?.setIcon(appIcon);
   // The size and place it had when it last closed, if still on a display.
@@ -981,8 +980,7 @@ app.whenReady().then(async () => {
     if (recentCrashes.length >= 3) return;
     recentCrashes.push(now);
     hideNativePanels();
-    window.loadURL(page).then(() => setCuaExcludedPids([window.webContents.getOSProcessId()]))
-      .catch(error => reportIncident('renderer_reload_failed', { error, phase: 'desktop' }));
+    window.loadURL(page).catch(error => reportIncident('renderer_reload_failed', { error, phase: 'desktop' }));
   });
   window.webContents.on('will-navigate', event => event.preventDefault());
   // Only the microphone, for dictation; every other permission is refused.
@@ -1098,7 +1096,6 @@ app.whenReady().then(async () => {
   app.on('window-all-closed', () => { if (!inBackground) app.quit(); });
   window.once('ready-to-show', () => { if (maximized) window.maximize(); window.show(); markLaunch('window_shown'); });
   await loaded;
-  setCuaExcludedPids([window.webContents.getOSProcessId()]);
   // Shortcuts and taskbar identity: file reads that need not hold up the page.
   installAppIdentity();
   // The model SDK loads now that the window is up, ahead of the first
@@ -1107,6 +1104,8 @@ app.whenReady().then(async () => {
   updates.start();
   // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
   onQuit(startFeatureBackground());
+  // Screenshot folders 6.4's computer tool may have left in the temporary folder.
+  setTimeout(() => { try { pruneRetiredCuaFolders(); } catch { /* the next start tries again */ } }, 5_000).unref?.();
 
 }).catch(error => {
   dialog.showErrorBox('Wingman could not start', error.message);

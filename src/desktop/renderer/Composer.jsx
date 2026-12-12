@@ -44,18 +44,6 @@ function ModeSwitch({ mode, onMode }) {
   </div>;
 }
 
-// Foreground control for the whole app: lets the computer tool bring apps
-// to the front and take focus. Only the user can switch it.
-function ForegroundSwitch({ foreground, onForeground }) {
-  if (typeof foreground !== 'boolean') return null;
-  return <button type="button" role="switch" aria-checked={foreground} className={'mode-switch foreground-switch' + (foreground ? ' on' : '')}
-    title={foreground ? 'Wingman may bring apps to the front and take focus (all chats). Click to turn off.'
-      : 'Wingman works in the background. Click to let it bring apps to the front (all chats).'}
-    onClick={() => onForeground(!foreground)}>
-    <span className="mode-option selected">{foreground ? 'Foreground on' : 'Foreground off'}</span>
-  </button>;
-}
-
 // The last part of a folder path ("C:" for a drive root).
 function folderName(path) {
   const parts = String(path ?? '').split(/[\\/]+/).filter(Boolean);
@@ -98,7 +86,7 @@ export function FolderBar({ directory, ready, disabled, onPick, onClear, onOpen 
 // recall; read when an arrow is pressed, not on every streamed frame.
 // onUnsent(text, attachments): a send that failed after this box went away
 // (another chat was shown) hands its message back that way.
-export function Composer({ chatId, busy, waiting, commands, sentHistory = () => [], saved, onDraft, onUnsent, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, foreground, onForeground, recipient = BRAND }) {
+export function Composer({ chatId, busy, waiting, commands, sentHistory = () => [], saved, onDraft, onUnsent, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, recipient = BRAND }) {
   const [text, setText] = useState(saved?.text ?? '');
   const [attachments, setAttachments] = useState(saved?.attachments ?? []);
   const [selected, setSelected] = useState(0);
@@ -276,7 +264,6 @@ export function Composer({ chatId, busy, waiting, commands, sentHistory = () => 
     </div>
     <div className="composer-switches">
       <ModeSwitch mode={mode} onMode={onMode} />
-      <ForegroundSwitch foreground={foreground} onForeground={onForeground} />
     </div>
   </form>;
 }

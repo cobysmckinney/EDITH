@@ -54,7 +54,7 @@ test("the desktop command list has every command, everyday ones first, terminal-
   assert.deepEqual(names(DESKTOP_COMMAND_DETAILS).sort(), names(COMMAND_DETAILS).sort(), "nothing is lost");
   assert.equal(DESKTOP_COMMAND_DETAILS[0].command, "/new");
   const marked = DESKTOP_COMMAND_DETAILS.filter((item) => item.desktop === false).map((item) => item.command);
-  for (const command of ["/update", "/attach", "/foreground", "/exit"]) assert(marked.includes(command), command);
+  for (const command of ["/update", "/attach", "/exit"]) assert(marked.includes(command), command);
   // Subcommands follow their command.
   const modeAt = names(DESKTOP_COMMAND_DETAILS).indexOf("/mode");
   assert.deepEqual(names(DESKTOP_COMMAND_DETAILS).slice(modeAt, modeAt + 4), ["/mode", "/mode ask", "/mode auto", "/mode plan"]);
@@ -65,7 +65,7 @@ test("typing / lists every desktop command, and more text finds commands by pref
   const all = commandSuggestions("/", DESKTOP_COMMAND_DETAILS, false);
   const topLevel = COMMANDS.filter((entry) => entry.description && entry.desktop !== false).map((entry) => entry.name);
   assert.deepEqual(names(all).sort(), topLevel.sort(), "every desktop command, no cap and no subcommands");
-  for (const hidden of ["/exit", "/update", "/attach", "/foreground"]) assert(!names(all).includes(hidden), hidden);
+  for (const hidden of ["/exit", "/update", "/attach"]) assert(!names(all).includes(hidden), hidden);
   for (const everyday of ["/skills", "/mode", "/schedule", "/usage", "/context"]) assert(names(all).indexOf(everyday) < 12, `${everyday} is near the top`);
   assert.equal(names(commandSuggestions("/sch", DESKTOP_COMMAND_DETAILS, false))[0], "/schedule");
   assert.equal(names(commandSuggestions("/usage", DESKTOP_COMMAND_DETAILS, false))[0], "/usage");

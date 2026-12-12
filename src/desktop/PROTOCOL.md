@@ -46,7 +46,6 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. Asked again while that chat is still opening, it resolves (or rejects) with the first call. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
 | `submit(chatId, text, attachmentIds = [])` | `undefined` | Starts a turn or slash command in that chat; resolves once accepted (not when finished; watch events). Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working: `N chats are already working, the most allowed at once...`. |
 | `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
-| `setForeground(allowed)` (on `edith.chats`) | boolean | Foreground Cua control for the whole app (boolean only, validated in the preload and main). Every chat's `meta.foreground` follows. Allowed while chats work. |
 | `setReasoning(chatId, visible)` | `visible` | "Show reasoning in replies": a boolean (validated in the preload and main). The main process owns the flag, which `/thinking` also toggles; the chat's `reasoning-visible` event reports it. |
 | `setMode(chatId, mode)` | `mode` | The chat's approval mode: `'ask'`, `'auto'` or `'plan'` (validated in the preload and main). Allowed while the chat works. The current mode is `meta.approvalMode`. |
 | `pickDirectory(chatId)` | path or `null` | Shows a folder dialog in the main process and makes the chosen folder the chat's working folder: its relative paths, `run_shell`, approvals' workspace, the model's `Workspace` and AGENTS.md guidance use it (`src/workspace.js`). The renderer never supplies a path. Resolves the folder now in use; a cancelled dialog changes nothing. Rejects while the chat works or awaits an answer. The folder is `meta.directory`, is saved with the open-chat list and the conversation, and survives `/new`. Changing it ends the chat's shell (and Administrator) session. |
@@ -136,7 +135,7 @@ with a line saying the notebook changed, with its version.
 `schedule()` jobs (`JobView`) also carry `recentRuns` (as a bot's, without
 `notebookVersion`) and `newResults`: runs not looked at yet.
 `scheduleAction(id, action, payload)` takes `edit` (payload `{ name,
-schedule, prompt, allowComputer }`, checked as on creation; a health check
+schedule, prompt }`, checked as on creation; a health check
 takes `{ name, schedule }`; the id, run count and runs stay, and an
 unchanged schedule keeps the next run), `seen` (the row was expanded: its
 runs are no longer new) and `make-bot` (the task becomes a bot with the same
@@ -619,7 +618,7 @@ batched per chat). Events without `chatId` are global.
 | type | payload |
 | --- | --- |
 | `initialize` | `{ commands: [{ command, description, usage, desktop? }] }` the slash commands, everyday ones first, each subcommand after its command. `desktop: false` marks one the app has a control for (or `/exit`): leave it out of the command menu, but still treat it as a command (while a task runs it is refused, not sent as a follow-up). |
-| `meta` | `{ meta: { guidanceEnabled, toolMode, approvalMode, skillCount? }, model }`. `approvalMode`: `ask`, `auto` or `plan`. `foreground`: whether the computer tool may take focus (process-wide). `directory`: the folder the chat works in (a full path), or `null` for the default workspace; show it as plain text. |
+| `meta` | `{ meta: { guidanceEnabled, toolMode, approvalMode, skillCount? }, model }`. `approvalMode`: `ask`, `auto` or `plan`. `directory`: the folder the chat works in (a full path), or `null` for the default workspace; show it as plain text. |
 | `state` | `{ phase, busy }` live status line |
 | `run-start` / `finished` | `finished: { outcome }` e.g. `Finished`, `Stopped`, `Needs attention`, `Verified`, `Partial`, `Paused` (out of quota; the task continues by itself after the reset, see the following SYSTEM message) |
 | `message` | `{ entry: { id, role, text } }` (`YOU`, `EDITH`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, `RUN REPORT`, ...); render as text/safe Markdown, never raw HTML. After a `reset` from `/resume`, the saved conversation arrives as `HISTORY` (the user's messages) and `Wingman` (replies, without their host requests) entries outside any run, with host results and notes as `TOOL HISTORY` (diagnostics), then one `SESSION` entry: `Conversation resumed. Nothing from it was run again.`, followed by a line each only when the saved model, workspace or tool mode differs. Show `SESSION` as a quiet divider. |
@@ -663,10 +662,8 @@ apply buffered events with `seq > snapshot.seq` (the renderer's chat store does 
 - Working chats: `MAX_WORKING_CHATS` in `~/.edith/config` (default 4, 1-16;
   Settings, General). Submitting past it is refused with a message that says
   so and names Settings, General.
-- Computer and clipboard tool calls from different chats run one at a time
-  (`src/agent/computer-lease.js`); Cua authorization prompts appear in the chat
-  whose call is running.
-- `/new` or `/resume` resets the Cua session only when no other chat is working.
+- The clipboard tools use Electron's clipboard in this process
+  (`src/clipboard.js`); each call reads or writes at once.
 - `/exit` in any chat closes the window as its close button does (see Closing
   the window): the chat is not ended before that is decided, so it goes on
   working when the question is answered Cancel. `forceQuit()` stops every chat
@@ -698,8 +695,8 @@ below (no background record is written). `updates.restart()`, Ctrl+C or the
 launcher's quit, and `forceQuit()` never ask: a restart keeps tasks working,
 the others stop them. Otherwise closing the window does not stop work.
 
-- No chat has a task running: every chat quits (bounded, 15 s), Cua shuts
-  down and the process exits. A chat that only shows a prompt outside a task
+- No chat has a task running: every chat quits (bounded, 15 s) and the
+  process exits. A chat that only shows a prompt outside a task
   (a `/settings` or `/model` picker, the AGENTS.md editor, first-run setup)
   has no task: its prompt is dismissed and it reopens as an ordinary chat.
 - A chat has a task running: the process keeps running without a window
