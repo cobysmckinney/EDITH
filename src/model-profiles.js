@@ -33,9 +33,14 @@
 //                      keeps its cache only for an identical prefix), "none"
 //   acceptsOutputCap   whether a max_tokens bound may be sent (the sign-in
 //                      runtimes refuse one)
-// Every profile has today's layout: the static context as user text, first
-// in native mode and in the final message in the text bridge. #789 and #791
-// change it here, profile by profile.
+//   turnTail           how the turn context joins the final message: "text"
+//                      (appended to its text) or "part" (its own part, marked
+//                      TURN_TAIL, which a sign-in runtime sends after the
+//                      history the next request repeats)
+// The API profiles keep the 6.4 layout: the static context as user text,
+// first in native mode and in the final message in the text bridge. The
+// sign-in runtimes (#789) put it in a system message, which becomes the
+// runtime's system prompt, so the runtime's cache serves it every round.
 import { presetForUrl } from "./provider-presets.js";
 
 export const PROFILE_IDS = Object.freeze(["runtime-claude", "runtime-codex", "openai-api", "gateway", "local"]);
@@ -43,18 +48,25 @@ export const PROFILE_IDS = Object.freeze(["runtime-claude", "runtime-codex", "op
 const CONTEXT_ROLES = new Set(["user", "system", "developer"]);
 const CONTEXT_AT = new Set(["first", "final"]);
 
-// Today's layout, for every profile (see above).
+// The 6.4 layout, kept by the API profiles (see above).
 const TODAY = Object.freeze({
   native: Object.freeze({ role: "user", at: "first" }),
   bridge: Object.freeze({ role: "user", at: "final" }),
 });
 
+// A sign-in runtime: the static context as the runtime's system prompt
+// (src/model-runtimes/common.js). Runtimes always use the text bridge.
+const RUNTIME_LAYOUT = Object.freeze({
+  native: TODAY.native,
+  bridge: Object.freeze({ role: "system", at: "first" }),
+});
+
 const PROFILES = Object.freeze({
-  "runtime-claude": Object.freeze({ label: "Claude Code", runtime: "claude", layout: TODAY, cache: "system-prompt", acceptsOutputCap: false }),
-  "runtime-codex": Object.freeze({ label: "Codex", runtime: "codex", layout: TODAY, cache: "system-prompt", acceptsOutputCap: false }),
-  "openai-api": Object.freeze({ label: "Cloud API", runtime: "api", layout: TODAY, cache: "prefix", acceptsOutputCap: true }),
-  "gateway": Object.freeze({ label: "API gateway", runtime: "api", layout: TODAY, cache: "none", acceptsOutputCap: true }),
-  "local": Object.freeze({ label: "Local server", runtime: "api", layout: TODAY, cache: "local-prefix", acceptsOutputCap: true }),
+  "runtime-claude": Object.freeze({ label: "Claude Code", runtime: "claude", layout: RUNTIME_LAYOUT, cache: "system-prompt", acceptsOutputCap: false, turnTail: "part" }),
+  "runtime-codex": Object.freeze({ label: "Codex", runtime: "codex", layout: RUNTIME_LAYOUT, cache: "system-prompt", acceptsOutputCap: false, turnTail: "part" }),
+  "openai-api": Object.freeze({ label: "Cloud API", runtime: "api", layout: TODAY, cache: "prefix", acceptsOutputCap: true, turnTail: "text" }),
+  "gateway": Object.freeze({ label: "API gateway", runtime: "api", layout: TODAY, cache: "none", acceptsOutputCap: true, turnTail: "text" }),
+  "local": Object.freeze({ label: "Local server", runtime: "api", layout: TODAY, cache: "local-prefix", acceptsOutputCap: true, turnTail: "text" }),
 });
 
 // What each preset of the provider editor (src/provider-presets.js) is.
@@ -136,7 +148,7 @@ function checkedLayout(layout, id, mode) {
 //   toolMode:  the chat's tool mode, "native" or "bridge"
 //   promptCaching: PROMPT_CACHING, which adds cache_control markers
 // Returns a frozen { id, label, detected, chosen, family, toolMode, layout,
-// cache, cacheMarkers, acceptsOutputCap }.
+// cache, cacheMarkers, acceptsOutputCap, turnTail }.
 export function modelProfile(endpoint = {}, { toolMode = "bridge", promptCaching = false } = {}) {
   const mode = toolMode === "native" ? "native" : "bridge";
   const { id, detected, chosen } = effectiveProfileId(endpoint);
@@ -144,7 +156,7 @@ export function modelProfile(endpoint = {}, { toolMode = "bridge", promptCaching
   return Object.freeze({
     id, label: data.label, detected, chosen, family: modelFamily(endpoint.model), toolMode: mode,
     layout: checkedLayout(data.layout[mode], id, mode), cache: data.cache, cacheMarkers: promptCaching === true,
-    acceptsOutputCap: data.acceptsOutputCap,
+    acceptsOutputCap: data.acceptsOutputCap, turnTail: data.turnTail,
   });
 }
 
