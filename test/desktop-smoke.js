@@ -1405,8 +1405,8 @@ try {
   let sawBots = false;
   for (let i = 0; i < 40 && await js("!!document.querySelector('.tour-card')"); i++) {
     if (await js("document.querySelector('.tour-card').dataset.step === 'schedule'")) {
-      // Schedule has its own labelled link under the bots: the tour points at it.
-      await until("!!document.querySelector('.bots-group #nav-schedule') && !!document.querySelector('.tour-spotlight')");
+      // Upcoming (the Schedule page before) has its own labelled link under the bots: the tour points at it.
+      await until("!!document.querySelector('.bots-group #nav-upcoming') && !!document.querySelector('.tour-spotlight')");
       assert.equal(await js("document.activeElement?.classList.contains('tour-next')"), true, 'the tour keeps the keyboard');
       await shot('tour-sidebar');
     }
@@ -1921,12 +1921,12 @@ try {
   await shot('welcome');
   // Every place is reachable from a labelled row and renders its data. The
   // places are listed by name (no More menu, no icon row); Help and Settings
-  // are at the foot; All bots and Schedule are under the bots.
+  // are at the foot; All bots and Upcoming are under the bots.
   await until("document.querySelectorAll('#places .place-row').length >= 3");
   assert.equal(await js("[...document.querySelectorAll('#places .place-row')].map(row => row.textContent).join('|')"),
     process.platform === 'win32' ? 'Skills|Memory|History|Scripts|Changes' : 'Skills|Memory|History');
   assert.equal(await js("[...document.querySelectorAll('.sidebar-foot .place-row')].map(row => row.textContent).join('|')"), 'Help|Settings');
-  assert.equal(await js("[...document.querySelectorAll('.bots-group .side-link')].map(link => link.textContent).join('|')"), 'All bots|Schedule');
+  assert.equal(await js("[...document.querySelectorAll('.bots-group .side-link')].map(link => link.textContent).join('|')"), 'All bots|Upcoming');
   assert.equal(await js("!!document.querySelector('#nav-more, #nav-menu, .page-nav, #nav-browser')"), false, 'no More menu and no icon row');
   assert.equal(await js("[...document.querySelectorAll('#sidebar nav button, #sidebar .side-link')].every(button => button.textContent.trim() || button.getAttribute('aria-label'))"), true,
     'nothing in the navigation is unlabelled');
@@ -1956,34 +1956,69 @@ try {
   await js("[...document.querySelectorAll('section[aria-label=\"Suggested memories\"] button')].find(button => button.textContent === 'Remember this').click()");
   await until(`!document.querySelector('section[aria-label="Suggested memories"]') && ${memoryRows}.some(row => row.textContent.includes('Prefers green tea'))`);
   assert.equal(await js(`${memoryRows}.find(row => row.textContent.includes('Prefers green tea')).querySelector('.tag-brass')?.textContent`), 'Wingman inferred');
-  await openPlace('schedule');
-  await until("document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent.startsWith('Weekdays at')");
-  await js("[...document.querySelectorAll('.page-actions button')].at(-1).click()");
-  await until("!!document.querySelector('.editor')");
-  // Bots live on their own page, not in the schedule list.
-  assert.equal(await js("document.querySelectorAll('main[aria-label=Schedule] .row').length"), 1);
-  // The list can be searched, like every list page.
-  await fill('main[aria-label=Schedule] .search-field input', 'no task is called this');
-  await until("document.querySelectorAll('main[aria-label=Schedule] .row').length === 0 && document.querySelector('main[aria-label=Schedule] .empty')?.textContent.startsWith('Nothing matches')");
-  await fill('main[aria-label=Schedule] .search-field input', '');
-  await until("document.querySelectorAll('main[aria-label=Schedule] .row').length === 1");
-  await shot('schedule');
-  await js("document.getElementById('nav-bots').click()");
-  await until("document.querySelector('main[aria-label=Bots] .row-sub')?.textContent.startsWith('On demand · 3 runs')");
-  const botRows = await js("document.querySelectorAll('main[aria-label=Bots] .row').length");
-  assert.ok(botRows > 1, 'the fixture has more than one bot');
-  await fill('main[aria-label=Bots] .search-field input', 'supplier portal');
-  await until("[...document.querySelectorAll('main[aria-label=Bots] .row-title > span:first-child')].map(node => node.textContent).join() === 'Supplier portal bot'");
-  await fill('main[aria-label=Bots] .search-field input', '');
-  await until(`document.querySelectorAll('main[aria-label=Bots] .row').length === ${botRows}`);
-  await js("document.querySelector('main[aria-label=Bots] .row-head').click()");
-  await until("document.querySelector('main[aria-label=Bots] .report')?.textContent.includes('Orders tab')");
-  assert.equal(await js("!!document.querySelector('main[aria-label=Bots] .report b')"), false);
-  assert.ok(await js("[...document.querySelectorAll('main[aria-label=Bots] button')].some(button => button.textContent.includes('Teach in chat'))"));
-  await js("[...document.querySelectorAll('main[aria-label=Bots] .page-actions button')].at(-1).click()");
-  await until("document.querySelector('main[aria-label=Bots] .editor select')?.value === 'manual'");
+  // Bots and scheduled tasks are one list (#757, board M9). The sidebar lists
+  // the task after the bots, with a clock, and its row shows it on the Bots
+  // page, where every bot and task is a row once and says what it is.
+  const botsPage = 'main[aria-label=Bots]';
+  const rowNames = `[...document.querySelectorAll('${botsPage} .rows > .row .row-title > span:first-child')].map(node => node.textContent).join('|')`;
+  assert.equal(await js("[...document.querySelectorAll('#bots-list > li')].map(row => row.dataset.botId ?? `task:${row.dataset.taskId}`).join('|')"),
+    'b0b0b0b0|b1b1b1b1|task:fixture1');
+  await js("document.querySelector('.task-item[data-task-id=fixture1] .chat-open').click()");
+  await until(`document.querySelector('.place')?.dataset.place === 'bots' && document.querySelector('${botsPage} .row[data-task-id=fixture1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
+  assert.match(await js(`document.querySelector('${botsPage} .row[data-task-id=fixture1] .row-sub').textContent`), /^Scheduled task · learns from each run: off · Weekdays at/);
+  await until(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .row-sub')?.textContent.startsWith('Bot · learns from each run · On demand · 3 runs')`);
+  assert.equal(await js(rowNames), 'Supplier portal bot|Price watch bot|Morning inbox summary', 'every bot and task once, the bots first');
+  // One footnote about running while Wingman is closed, for both.
+  assert.equal(await js(`document.querySelectorAll('${botsPage} > .page-note, ${botsPage} > .page-warning').length`), 1);
+  assert.match(await js(`document.querySelector('${botsPage} > .page-note, ${botsPage} > .page-warning').textContent`), /[Bb]ots and scheduled tasks/);
+  // Upcoming, under the bots in the sidebar (the Schedule page before): what
+  // runs next, by day. The on-demand bots have no next run.
+  await js("document.getElementById('nav-upcoming').click()");
+  await until("document.getElementById('bots-view-upcoming')?.getAttribute('aria-pressed') === 'true'");
+  assert.equal(await js(`[...document.querySelectorAll('${botsPage} .upcoming-list button')].map(button => button.querySelector('span').textContent + ':' + button.querySelector('small').textContent).join('|')`),
+    'Morning inbox summary:Scheduled task');
+  await shot('bots-upcoming');
+  // Picking one shows its row in the list.
+  await js(`document.querySelector('${botsPage} .upcoming-list button').click()`);
+  await until(`document.getElementById('bots-view-all')?.getAttribute('aria-pressed') === 'true' && document.querySelector('${botsPage} .row[data-task-id=fixture1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
+  // The list can be searched, like every list page: bots and tasks alike.
+  await fill(`${botsPage} .search-field input`, 'no bot or task is called this');
+  await until(`document.querySelectorAll('${botsPage} .rows > .row').length === 0 && document.querySelector('${botsPage} .empty')?.textContent.startsWith('Nothing matches')`);
+  await fill(`${botsPage} .search-field input`, 'supplier portal');
+  await until(`${rowNames} === 'Supplier portal bot'`);
+  await fill(`${botsPage} .search-field input`, 'unread email');
+  await until(`${rowNames} === 'Morning inbox summary'`);
+  await fill(`${botsPage} .search-field input`, '');
+  await until(`document.querySelectorAll('${botsPage} .rows > .row').length === 3`);
+  await js(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .row-head').click()`);
+  await until(`document.querySelector('${botsPage} .row[data-bot-id=b0b0b0b0] .report')?.textContent.includes('Orders tab')`);
+  assert.equal(await js(`!!document.querySelector('${botsPage} .report b')`), false);
+  assert.ok(await js(`[...document.querySelectorAll('${botsPage} button')].some(button => button.textContent.includes('Teach in chat'))`));
+  // New bot makes either: Learns from each run is on for a bot, which can
+  // wait to be run; off, it is a scheduled task, which needs a schedule.
+  await js(`[...document.querySelectorAll('${botsPage} .page-actions button')].at(-1).click()`);
+  await until(`document.querySelector('${botsPage} .editor select')?.value === 'manual' && document.getElementById('bot-learns')?.checked === true`);
+  await js("document.getElementById('bot-learns').click()");
+  await until(`document.querySelector('${botsPage} .editor select')?.value === 'weekdays' && ![...document.querySelectorAll('${botsPage} .editor select option')].some(option => option.value === 'manual')`);
+  assert.equal(await js(`document.querySelector('${botsPage} .editor button[type=submit]').textContent`), 'Schedule task');
+  assert.equal(await js(`document.querySelector('${botsPage} .editor textarea').closest('label').querySelector('span').textContent`), 'Instructions');
   await shot('bots');
-  await js("[...document.querySelectorAll('main[aria-label=Bots] .editor button')].find(button => button.textContent === 'Cancel').click()");
+  await js(`[...document.querySelectorAll('${botsPage} .editor button')].find(button => button.textContent === 'Cancel').click()`);
+  await until(`!document.querySelector('${botsPage} .editor')`);
+  // Editing the task: Learns from each run is off; turning it on and saving
+  // makes it a bot with the same id (the task's "Make this a bot"), listed
+  // with the bots, here and in the sidebar.
+  const taskButton = label => `[...document.querySelectorAll('${botsPage} .row[data-task-id=fixture1] button')].find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
+  await until(`!!${taskButton('Edit')}`);
+  await js(`${taskButton('Edit')}.click()`);
+  await until(`document.querySelector('${botsPage} .editor input')?.value === 'Morning inbox summary' && document.getElementById('bot-learns')?.checked === false`);
+  await js("document.getElementById('bot-learns').click()");
+  await until(`document.querySelector('${botsPage} .editor button[type=submit]')?.textContent === 'Save as a bot'`);
+  await js(`document.querySelector('${botsPage} .editor button[type=submit]').click()`);
+  await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=fixture1] .row-sub')?.textContent.startsWith('Bot · learns from each run · Weekdays at')`);
+  assert.equal(await js(`document.querySelectorAll('${botsPage} .rows > .row').length`), 3, 'still listed once');
+  await until("!!document.querySelector('#bots-list .bot-item[data-bot-id=fixture1]') && !document.querySelector('#bots-list [data-task-id]')");
+  assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.id === 'fixture1').kind, 'bot');
   // A bot's row opens the chat with that bot: its bar and intro, and no row
   // among the other chats. Closing it goes back to the chat shown before.
   assert.ok(await js("[...document.querySelectorAll('main[aria-label=Bots] .row-actions button')].some(button => button.textContent.trim() === 'Chat')"));
@@ -2024,6 +2059,15 @@ try {
   await js("document.querySelector('.bot-bar-close').click()");
   await until("!document.querySelector('.bot-bar')");
   await js(`document.querySelector('.chat-item[data-chat-id="${shownBeforeBot}"] .chat-open')?.click()`);
+  // /schedule typed in a chat opens the Bots page's Upcoming view and adds nothing to the conversation.
+  await until("!!document.getElementById('conversation') && !document.querySelector('.place')");
+  const entriesBeforeSchedule = await js("document.querySelectorAll('#messages .message, #messages .turn').length");
+  await send('/schedule');
+  await until("document.querySelector('.place')?.dataset.place === 'bots' && document.getElementById('bots-view-upcoming')?.getAttribute('aria-pressed') === 'true'");
+  await until("[...document.querySelectorAll('main[aria-label=Bots] .upcoming-list span')].some(node => node.textContent === 'Morning inbox summary')");
+  await js("document.getElementById('place-back').click()");
+  await until("!document.querySelector('.place') && !!document.getElementById('conversation')");
+  assert.equal(await js("document.querySelectorAll('#messages .message, #messages .turn').length"), entriesBeforeSchedule);
   await openPlace('skills');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   await shot('skills');
