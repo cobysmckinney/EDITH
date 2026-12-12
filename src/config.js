@@ -10,7 +10,8 @@ import {
 } from "./constants.js";
 import { readSettings, readSetting, isOpenAiEndpoint } from "./settings-registry.js";
 import { agentsPathChain, workspaceAgentsPath } from "./paths.js";
-import { replaceStoreFile, retryWhileBusy } from "./store-file.js";
+import { retryWhileBusy } from "./store-file.js";
+import { defineStore } from "./core/store.js";
 import { atomicWriteFile } from "./file-writes.js";
 import { replaceableFile } from "./file-destination.js";
 import { workspaceDirectory } from "./workspace.js";
@@ -92,26 +93,48 @@ export function normalizeConfigValue(key, value) {
   return value.replace(/\/+$/, "");
 }
 
+// The config file through the store layer (src/core/store.js). Its value is
+// the file's text, which must parse: a file that does not (cut short, garbage,
+// a line that is not KEY=value) is set aside as config.unreadable-<time> and
+// its last good copy, config.bak, put back. An empty file is no settings, as
+// it always was: someone who empties it to remove a key does not get the key
+// back from config.bak. A symlinked config file is the file it points to, so
+// writes go through the link.
+const configStore = defineStore({
+  name: "config",
+  path: () => {
+    try { return lstatSync(CONFIG_PATH).isSymbolicLink() ? realpathSync(CONFIG_PATH) : CONFIG_PATH; }
+    catch { return CONFIG_PATH; }
+  },
+  parse: (text) => { parseConfig(text, CONFIG_PATH); return text; },
+  format: (text) => text,
+  empty: () => "",
+  allowEmpty: true,
+});
+
+// What was done about the last config file that could not be read, until
+// Wingman saves the config again: readTunables warns about it, so a typo in a
+// hand edit is still pointed out although the request goes ahead.
+let configDamage = null;
+
 export function readSavedConfig() {
-  try {
-    return parseConfig(readFileSync(CONFIG_PATH, "utf8"), CONFIG_PATH);
-  } catch (err) {
-    if (err.code !== "ENOENT") {
-      throw err;
-    }
-    return Object.create(null);
-  }
+  const { value, incident, problem } = configStore.check();
+  if (incident) configDamage = { incident, problem };
+  return parseConfig(value, CONFIG_PATH);
 }
 
-function readConfigLines() {
-  try {
-    const lines = readFileSync(CONFIG_PATH, "utf8").split(/\r?\n/);
-    if (lines.at(-1) === "") lines.pop();
-    return lines;
-  } catch (err) {
-    if (err.code === "ENOENT") return [];
-    throw err;
-  }
+function configDamageWarning() {
+  if (!configDamage) return null;
+  const { incident, problem } = configDamage;
+  const using = incident.outcome === "set_aside" ? "the defaults" : "its last good copy";
+  const kept = incident.kept ? ` Your file is kept as ${incident.kept} beside it: correct it there and copy it back.` : "";
+  return `${CONFIG_PATH} could not be read (${problem ?? "damaged"}), so Wingman uses ${using}.${kept}`;
+}
+
+function configLines(text) {
+  const lines = text.split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
 }
 
 function configLineKey(line) {
@@ -122,36 +145,30 @@ function configLineKey(line) {
 
 // Updates keys where they already appear (every occurrence, since the last
 // one wins on read), appends new keys, and keeps comments and ordering.
-// The file is replaced atomically and always ends up owner-only (0600).
+// The file is read and replaced under its lock, so two Wingman processes
+// saving settings at once both keep their change; it is replaced atomically
+// (a same-directory temporary file, flushed, then renamed) and always ends up
+// owner-only (0600).
 export function saveConfig(config) {
   for (const [key, value] of Object.entries(config)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || /[\r\n\0]/.test(String(value))) {
       throw new Error(`Configuration ${key} must be a single-line KEY=value entry.`);
     }
   }
-  readSavedConfig(); // Refuse to rewrite a file that does not parse.
-
-  const written = new Set();
-  const lines = readConfigLines().map((line) => {
-    const key = configLineKey(line);
-    if (key === null || !Object.hasOwn(config, key)) return line;
-    written.add(key);
-    return `${key}=${config[key]}`;
+  configDamage = null;
+  configStore.update((text) => {
+    const written = new Set();
+    const lines = configLines(text).map((line) => {
+      const key = configLineKey(line);
+      if (key === null || !Object.hasOwn(config, key)) return line;
+      written.add(key);
+      return `${key}=${config[key]}`;
+    });
+    for (const [key, value] of Object.entries(config)) {
+      if (!written.has(key)) lines.push(`${key}=${value}`);
+    }
+    return lines.join("\n") + "\n";
   });
-  for (const [key, value] of Object.entries(config)) {
-    if (!written.has(key)) lines.push(`${key}=${value}`);
-  }
-
-  mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
-  // Write through a symlinked config file instead of replacing the link.
-  const target = existsSync(CONFIG_PATH) ? realpathSync(CONFIG_PATH) : CONFIG_PATH;
-  replaceFile(target, lines.join("\n") + "\n");
-}
-
-// Same-directory temp file, flushed, then renamed (src/store-file.js): readers
-// see the old or the new file, never a partial one. The result is 0600.
-function replaceFile(filePath, text) {
-  replaceStoreFile(filePath, text);
 }
 
 export function normalizeGuidance(text) {
@@ -213,6 +230,8 @@ export { isOpenAiEndpoint };
 // key), whichever part of Wingman reads that key.
 export function readTunables(config = readSavedConfig()) {
   const { values, warnings } = readSettings(config, process.env);
+  const damage = configDamageWarning();
+  if (damage) warnings.unshift(damage);
   const tunables = {
     maxContextChars: values.MAX_CONTEXT_CHARS,
     keepRecentMessages: values.KEEP_RECENT_MESSAGES,

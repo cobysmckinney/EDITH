@@ -6,11 +6,10 @@
 // Pure data, like profiles.js: the engine applies them when it reloads its
 // extensions (src/agent/settings.js), so a change takes effect on the next
 // model round without a restart.
-import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SUBAGENTS_DIR } from "../constants.js";
 import { isRecord as record } from "../is-record.js";
-import { replaceStoreFile } from "../store-file.js";
+import { defineStore } from "../core/store.js";
 import { SUBAGENT_NAME_PATTERN, MAX_SUBAGENT_ROUNDS, MAX_SUBAGENT_TOOL_CALLS } from "./profiles.js";
 
 export const SUBAGENT_SETTINGS_FILE = "settings.json";
@@ -69,25 +68,28 @@ export function subagentSettingsPath(directory = SUBAGENTS_DIR) {
   return join(directory, SUBAGENT_SETTINGS_FILE);
 }
 
+// The file through the store layer (src/core/store.js): one that is not JSON
+// (cut short, garbage) is set aside and its last good copy put back. JSON
+// with a setting this version does not accept is not damaged: it is kept as
+// it is, and read as the defaults with a warning.
+const settingsStore = (directory) => defineStore({ name: "subagent-settings", path: subagentSettingsPath(directory), empty: () => null });
+
 // Returns { settings, warning }. A broken file falls back to the defaults
 // with a warning instead of stopping delegation.
 export function readSubagentSettings(directory = SUBAGENTS_DIR) {
-  let text;
-  try { text = readFileSync(subagentSettingsPath(directory), "utf8"); }
-  catch (error) {
-    if (error.code === "ENOENT") return { settings: DEFAULT_SUBAGENT_SETTINGS, warning: "" };
-    return { settings: DEFAULT_SUBAGENT_SETTINGS, warning: `Subagent settings not read: ${error.message}` };
-  }
-  try { return { settings: normalizeSubagentSettings(JSON.parse(text)), warning: "" }; }
+  let saved, incident;
+  try { ({ value: saved, incident } = settingsStore(directory).check()); }
+  catch (error) { return { settings: DEFAULT_SUBAGENT_SETTINGS, warning: `Subagent settings not read: ${error.message}` }; }
+  const kept = incident ? `${SUBAGENT_SETTINGS_FILE} could not be read; it is kept as ${incident.kept ?? "it was"}` : "";
+  if (saved === null) return { settings: DEFAULT_SUBAGENT_SETTINGS, warning: kept ? `Subagent settings ignored (${kept}).` : "" };
+  try { return { settings: normalizeSubagentSettings(saved), warning: kept ? `Subagent settings restored from their last good copy (${kept}).` : "" }; }
   catch (error) { return { settings: DEFAULT_SUBAGENT_SETTINGS, warning: `Subagent settings ignored (${SUBAGENT_SETTINGS_FILE}): ${error.message}` }; }
 }
 
-// Validates, then replaces the file atomically (owner-only).
+// Validates, then replaces the file atomically (owner-only), under its lock.
 export function saveSubagentSettings(value, directory = SUBAGENTS_DIR) {
   const settings = normalizeSubagentSettings(value);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const path = subagentSettingsPath(directory);
-  replaceStoreFile(path, JSON.stringify(settings, null, 2) + "\n");
+  settingsStore(directory).replace(settings);
   return settings;
 }
 

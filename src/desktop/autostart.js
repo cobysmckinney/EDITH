@@ -19,7 +19,7 @@ import { execFile, spawn } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { isAbsolute, join, win32, posix } from "node:path";
 import { homedir } from "node:os";
-import { replaceStoreFile } from "../store-file.js";
+import { writeWholeFile } from "../core/store.js";
 import { asNodeEnvironment } from "../launcher-executable.js";
 import { backgroundWanted, setBackgroundWanted, runningDaemon } from "../scheduler-daemon.js";
 
@@ -116,7 +116,7 @@ function windowsEntry({ reg = runReg, name = ENTRY_NAME, legacyName = LEGACY_ENT
 // --- Files: Linux autostart and macOS LaunchAgents ------------------------------
 
 function writeFileAtomically(path, text) {
-  replaceStoreFile(path, text, { mode: 0o644, directoryMode: 0o777 });
+  writeWholeFile(path, text, { mode: 0o644, directoryMode: 0o777 });
 }
 
 function readFileOrNull(path) {

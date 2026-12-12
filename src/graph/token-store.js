@@ -14,9 +14,9 @@
 //
 // Other platforms have no store yet: the sign-in lives in memory and ends
 // when Wingman closes. Access tokens are never written anywhere.
-import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { replaceStoreFile } from "../store-file.js";
+import { defineStore } from "../core/store.js";
 import { CONFIG_DIR } from "../constants.js";
 import { ACL_FUNCTION, asciiJson, runWithStdin } from "../protected-store.js";
 import { CLOUD_NAMES } from "./clouds.js";
@@ -120,11 +120,10 @@ function failure(prefix, result) {
 export function createTokenStore({ directory = GRAPH_DIR, platform = process.platform, spawnProcess } = {}) {
   if (platform !== "win32") return memoryOnlyStore();
   const tokenPath = join(directory, TOKEN_FILE);
-  const accountPath = join(directory, ACCOUNT_FILE);
-
-  function writeAccount(record) {
-    replaceStoreFile(accountPath, `${JSON.stringify(accountSummary(record), null, 2)}\n`);
-  }
+  // The summary is a record (src/core/store.js): rebuilt by the next sign-in,
+  // so a damaged one is set aside and read as no summary, with no copy kept.
+  // token.bin is never a store: no copy of the sealed record is ever made.
+  const account = defineStore({ name: "graph-account", path: join(directory, ACCOUNT_FILE), kind: "record", empty: () => null });
 
   return {
     persistent: true,
@@ -136,8 +135,8 @@ export function createTokenStore({ directory = GRAPH_DIR, platform = process.pla
       if (!this.version()) return null;
       try {
         // The file holds a summary; check it like the record it came from.
-        const saved = JSON.parse(readFileSync(accountPath, "utf8"));
-        return accountSummary({ ...saved, account: { username: saved?.username, name: saved?.name } });
+        const saved = account.read();
+        return saved ? accountSummary({ ...saved, account: { username: saved?.username, name: saved?.name } }) : null;
       } catch { return null; }
     },
     async load() {
@@ -157,12 +156,12 @@ export function createTokenStore({ directory = GRAPH_DIR, platform = process.pla
       const input = asciiJson({ path: tokenPath, directory, data: Buffer.from(plain, "utf8").toString("base64"), entropy: ENTROPY });
       const result = await runWithStdin(PROTECT_SCRIPT, input, { spawnProcess });
       if (result.code !== 0 || !result.stdout.includes("edith-stored")) throw failure("The Microsoft 365 sign-in could not be saved", result);
-      writeAccount(record);
+      account.replace(accountSummary(record));
     },
     clear() {
       const existed = this.version() !== 0;
       rmSync(tokenPath, { force: true });
-      rmSync(accountPath, { force: true });
+      account.remove();
       return existed;
     },
   };

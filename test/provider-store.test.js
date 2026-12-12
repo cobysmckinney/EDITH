@@ -207,28 +207,40 @@ const everyChange = [
   () => providers.deleteProvider("p-2"),
 ];
 
-test("a providers.json that is not valid JSON is reported and left alone by every read and change", () => {
+const setAside = () => readdirSync(CONFIG_DIR).filter((name) => name.startsWith("providers.json.unreadable-"));
+
+test("a providers.json that is not valid JSON is set aside whole and its last good copy put back (#79, #773)", async () => {
+  const { diagnosticEvents } = await import("../src/diagnostics.js");
+  const saved = providers.saveProvider({ name: "Two", apiUrl: "https://two.example/v1", apiKey: "sk-FAKE-two" });
   // A hand edit that left a stray comma.
-  const damaged = `{ "version": 1, "active": "p-2", "providers": [\n  { "id": "p-2", "name": "Two", "apiUrl": "https://two.example/v1", "apiKey": "sk-FAKE-two" },\n] }\n`;
+  const damaged = `{ "version": 1, "active": "${saved.id}", "providers": [\n  { "id": "${saved.id}", "name": "Two", "apiUrl": "https://two.example/v1", "apiKey": "sk-FAKE-two" },\n] }\n`;
   writeFileSync(PROVIDERS_PATH, damaged);
-  const refused = (work) => assert.throws(work, (error) => {
-    assert.match(error.message, /providers\.json is not valid JSON; fix or remove it\. It was left unchanged\./);
-    assert.doesNotMatch(`${error.message} ${error.cause?.message ?? ""}`, /sk-FAKE|Two/, "the message quotes nothing from the file");
-    return true;
-  });
-  refused(() => providers.readProviders());
-  refused(() => providers.providersView());
-  for (const change of everyChange) refused(change);
-  assert.equal(readFileSync(PROVIDERS_PATH, "utf8"), damaged);
+  assert.deepEqual(providers.readProviders().providers.map((entry) => entry.id), ["default", saved.id], "read from the last good copy");
+  assert.equal(readFileSync(PROVIDERS_PATH, "utf8"), readFileSync(`${PROVIDERS_PATH}.bak`, "utf8"), "the good copy is back in place");
+  assert.equal(setAside().length, 1);
+  assert.equal(readFileSync(join(CONFIG_DIR, setAside()[0]), "utf8"), damaged, "the damaged file is kept as it was");
+  for (const change of everyChange) { try { change(); } catch (error) { assert.match(error.message, /no longer saved/); } }
+  assert.equal(setAside().length, 1, "every change works on the restored file");
+  const reported = diagnosticEvents().filter((event) => event.event === "store_unreadable");
+  assert.deepEqual(reported.at(-1), { ...reported.at(-1), store: "providers", outcome: "restored" });
+  assert.doesNotMatch(JSON.stringify(reported), /sk-FAKE|Two|two\.example/, "the report names the store only");
   assert.deepEqual(leftovers(), []);
 });
 
-test("a providers.json with an unexpected shape is refused too, and one with a byte order mark is read", () => {
-  for (const content of ["[]", "null", `"text"`, `{ "providers": { "id": "p-2" } }`]) {
+test("a damaged providers.json without a good copy is set aside, never written over", () => {
+  const damaged = `{ "providers": [ { "id": "p-2", "name": "Two", "apiKey": "sk-FAKE-two" ,`;
+  writeFileSync(PROVIDERS_PATH, damaged);
+  assert.deepEqual(providers.readProviders().providers.map((entry) => entry.id), ["default"], "the config file's provider");
+  providers.setBalancing(true);
+  assert.equal(readFileSync(join(CONFIG_DIR, setAside()[0]), "utf8"), damaged, "the providers and keys it held are kept");
+});
+
+test("a providers.json with an unexpected shape is set aside too, and one with a byte order mark is read", () => {
+  for (const content of ["[]", "null", `"text"`, `{ "providers": { "id": "p-2" } }`, ""]) {
     writeFileSync(PROVIDERS_PATH, content);
-    assert.throws(() => providers.readProviders(), /unexpected format; fix or remove it/, content);
-    assert.throws(() => providers.setBalancing(true), /unexpected format/, content);
-    assert.equal(readFileSync(PROVIDERS_PATH, "utf8"), content);
+    assert.deepEqual(providers.readProviders().providers.map((entry) => entry.id), ["default"], content);
+    assert.equal(readFileSync(join(CONFIG_DIR, setAside().at(-1)), "utf8"), content);
+    for (const name of setAside()) rmSync(join(CONFIG_DIR, name));
   }
   // Notepad saves a hand-edited file with a byte order mark.
   writeFileSync(PROVIDERS_PATH, `\uFEFF${JSON.stringify({ version: 1, active: "p-2", providers: [{ id: "p-2", name: "Two", apiUrl: "https://two.example/v1", apiKey: "two-key" }] })}`);

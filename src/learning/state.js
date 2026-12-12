@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { readSavedConfig } from "../config.js";
 import { LEARNING_MODES, readSetting } from "../settings-registry.js";
 import { LEARNING_DIR, atomicWrite } from "./skill-store.js";
-import { withStoreLock } from "../store-file.js";
+import { readJsonOr, withStoreLock } from "../store-file.js";
 
 export { LEARNING_MODES };
 const STATE_PATH = join(LEARNING_DIR, "state.json");
@@ -30,9 +30,7 @@ export function readLearningConfig(config = readSavedConfig()) {
   };
 }
 
-function readJson(path, fallback) {
-  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return fallback; }
-}
+const readJson = readJsonOr;
 
 function readState() {
   const state = readJson(STATE_PATH, {});

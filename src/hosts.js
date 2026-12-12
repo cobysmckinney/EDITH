@@ -2,11 +2,12 @@
 // (~/.edith/hosts/<name>/facts.json). No secrets live here: a host names its
 // credential by credential_ref only; the DPAPI-protected credential file is
 // handled by credentials.js in the main process.
-import { readFileSync, rmSync, existsSync } from "node:fs";
+import { rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
 import { CONFIG_DIR } from "./constants.js";
-import { replaceJsonStoreFile } from "./store-file.js";
+import { defineStore } from "./core/store.js";
+import { isRecord } from "./is-record.js";
 
 export const HOSTS_PATH = join(CONFIG_DIR, "hosts.json");
 export const HOST_FACTS_DIR = join(CONFIG_DIR, "hosts");
@@ -124,15 +125,27 @@ function readEntry(raw, index) {
   catch (error) { return { raw, reason: error.message }; }
 }
 
+// hosts.json: { "hosts": [...] }. A file that is not that is damaged
+// (src/core/store.js): set aside and restored from its last good copy.
+function parseInventory(text) {
+  const data = JSON.parse(text);
+  if (!isRecord(data) || (data.hosts !== undefined && !Array.isArray(data.hosts))) throw new Error("Not a host inventory.");
+  return data;
+}
+
+const inventoryStore = (path) => defineStore({ name: "hosts", path, parse: parseInventory, empty: () => ({ hosts: [] }) });
+const entriesOf = (data) => (Array.isArray(data.hosts) ? data.hosts : []).map(readEntry);
+
 // Every entry of hosts.json in file order, readable or not.
 function readEntries(path) {
-  let data;
-  try { data = JSON.parse(readFileSync(path, "utf8")); }
-  catch (error) {
-    if (error.code === "ENOENT") return [];
-    throw new Error(`hosts.json could not be read: ${error.message}`);
-  }
-  return (Array.isArray(data?.hosts) ? data.hosts : []).map(readEntry);
+  return entriesOf(inventoryStore(path).read());
+}
+
+// Changes the entries under the file's lock, so two Wingman processes cannot
+// undo each other's change; the file's other fields are kept. change(entries)
+// returns the new entries.
+function changeEntries(path, change) {
+  inventoryStore(path).update((data) => ({ ...data, hosts: change(entriesOf(data)).map((entry) => entry.host ?? entry.raw) }));
 }
 
 const storedText = (value) => (typeof value === "string" ? value.trim().slice(0, 253) : "");
@@ -163,10 +176,6 @@ export function readHosts(path = HOSTS_PATH) {
   return readInventory(path).hosts;
 }
 
-function writeEntries(entries, path) {
-  replaceJsonStoreFile(path, { hosts: entries.map((entry) => entry.host ?? entry.raw) });
-}
-
 const hostKey = (name) => String(name ?? "").trim().toLowerCase();
 const indexOfHost = (entries, key) => entries.findIndex((entry) => entry.host?.name === key);
 
@@ -183,11 +192,12 @@ export function getHost(name, hosts = readHosts()) {
 
 export function addHost(input, path = HOSTS_PATH) {
   const host = normalizeHost(input);
-  const entries = readEntries(path);
-  if (indexOfHost(entries, host.name) >= 0) fail(`A host named ${host.name} already exists; use host_update.`);
-  refuseUnreadable(entries, host.name, path);
-  if (entries.length >= MAX_HOSTS) fail(`The inventory is full (${MAX_HOSTS} hosts).`);
-  writeEntries([...entries, { host }], path);
+  changeEntries(path, (entries) => {
+    if (indexOfHost(entries, host.name) >= 0) fail(`A host named ${host.name} already exists; use host_update.`);
+    refuseUnreadable(entries, host.name, path);
+    if (entries.length >= MAX_HOSTS) fail(`The inventory is full (${MAX_HOSTS} hosts).`);
+    return [...entries, { host }];
+  });
   return host;
 }
 
@@ -209,27 +219,31 @@ export function applyHostChanges(host, changes = {}) {
 export function updateHost(name, changes = {}, path = HOSTS_PATH) {
   if (!changes || typeof changes !== "object" || Array.isArray(changes)) fail("changes must be an object.");
   if ("name" in changes) fail("A host cannot be renamed; remove it and add it again.");
-  const entries = readEntries(path);
-  const index = indexOfHost(entries, hostKey(name));
-  if (index < 0) {
-    refuseUnreadable(entries, hostKey(name), path);
-    fail(`No host named ${name}. Use host_list to see the inventory.`);
-  }
-  const host = applyHostChanges(entries[index].host, changes);
-  entries[index] = { host };
-  writeEntries(entries, path);
+  let host;
+  changeEntries(path, (entries) => {
+    const index = indexOfHost(entries, hostKey(name));
+    if (index < 0) {
+      refuseUnreadable(entries, hostKey(name), path);
+      fail(`No host named ${name}. Use host_list to see the inventory.`);
+    }
+    host = applyHostChanges(entries[index].host, changes);
+    return entries.map((entry, at) => (at === index ? { host } : entry));
+  });
   return host;
 }
 
 export function removeHost(name, path = HOSTS_PATH) {
-  const entries = readEntries(path);
-  const index = indexOfHost(entries, hostKey(name));
-  if (index < 0) {
-    refuseUnreadable(entries, hostKey(name), path);
-    fail(`No host named ${name}.`);
-  }
-  writeEntries(entries.filter((_, at) => at !== index), path);
-  return entries[index].host;
+  let removed;
+  changeEntries(path, (entries) => {
+    const index = indexOfHost(entries, hostKey(name));
+    if (index < 0) {
+      refuseUnreadable(entries, hostKey(name), path);
+      fail(`No host named ${name}.`);
+    }
+    removed = entries[index].host;
+    return entries.filter((_, at) => at !== index);
+  });
+  return removed;
 }
 
 // Expands ["web01", "tag:iis"] into distinct host records, in order.
@@ -267,17 +281,26 @@ export function factsPath(name, root = HOST_FACTS_DIR) {
   return join(root, key, "facts.json");
 }
 
-export function readFacts(name, root = HOST_FACTS_DIR) {
-  try {
-    const data = JSON.parse(readFileSync(factsPath(name, root), "utf8"));
-    return data && typeof data === "object" ? { host: name, facts: {}, notes: [], history: [], ...data } : null;
-  } catch { return null; }
+// A host's facts.json: observations and the user's notes about the host.
+function parseFacts(text) {
+  const data = JSON.parse(text);
+  if (!isRecord(data)) throw new Error("Not a host record.");
+  return data;
 }
 
-function writeFacts(record, root = HOST_FACTS_DIR) {
-  const path = factsPath(record.host, root);
-  replaceJsonStoreFile(path, record);
-  return path;
+const factsStore = (name, root) => defineStore({ name: "host-facts", path: factsPath(name, root), parse: parseFacts, empty: () => null });
+const factsRecord = (name, data) => (data ? { host: name, facts: {}, notes: [], history: [], ...data } : null);
+
+export function readFacts(name, root = HOST_FACTS_DIR) {
+  try { return factsRecord(name, factsStore(name, root).read()); } catch { return null; }
+}
+
+// Changes a host's record under its lock. change(previous record or null)
+// returns the record to save. Returns { record, path }.
+function changeFacts(name, root, change) {
+  const store = factsStore(name, root);
+  const record = store.update((data) => change(factsRecord(name, data)));
+  return { record, path: store.path() };
 }
 
 // Deletes a host's stored facts and notes. Returns true when there were any.
@@ -305,7 +328,17 @@ const factValues = (record) => Object.fromEntries(Object.entries(record?.facts ?
 // Stores freshly observed facts with provenance and a bounded change history.
 // Returns { record, changes, path }.
 export function saveObservedFacts(name, observed, { now = new Date(), root = HOST_FACTS_DIR, ignore } = {}) {
-  const previous = readFacts(name, root);
+  let changes, observedBefore, notRefreshed;
+  const { record, path } = changeFacts(name, root, (previous) => {
+    const observation = observedRecord(name, previous, observed, { now, ignore });
+    ({ changes, observedBefore, notRefreshed } = observation);
+    return observation.record;
+  });
+  return { record, changes, path, first: !observedBefore, notRefreshed };
+}
+
+// The record an observation makes of the previous one, and what changed.
+function observedRecord(name, previous, observed, { now, ignore }) {
   const at = now.toISOString();
   const facts = {};
   for (const [key, value] of Object.entries(observed ?? {})) {
@@ -327,21 +360,20 @@ export function saveObservedFacts(name, observed, { now = new Date(), root = HOS
   const history = [...(previous?.history ?? [])];
   if (changes.length) history.push({ at, changes });
   const record = {
-    host: name, observed_at: at, facts, notes: previous?.notes ?? [],
+    ...previous, host: name, observed_at: at, facts, notes: previous?.notes ?? [],
     history: history.slice(-MAX_FACT_HISTORY),
   };
-  const path = writeFacts(record, root);
-  return { record, changes, path, first: !observedBefore, notRefreshed };
+  return { record, changes, observedBefore, notRefreshed };
 }
 
 export function addHostNote(name, { note, provenance = "inferred" } = {}, { now = new Date(), root = HOST_FACTS_DIR } = {}) {
   if (typeof note !== "string" || !note.trim() || note.length > MAX_NOTE_CHARS) fail(`note must be 1-${MAX_NOTE_CHARS} characters.`);
   if (!["user-explicit", "inferred"].includes(provenance)) fail('provenance must be "user-explicit" (the user said so) or "inferred".');
   if (/\bpassword\s*[:=]|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(note)) fail("This looks like a secret. Host notes never hold credentials; use host_credential_set.");
-  const record = readFacts(name, root) ?? { host: name, observed_at: null, facts: {}, notes: [], history: [] };
-  record.notes = [...(record.notes ?? []), { note: note.trim().replace(/\s+/g, " "), provenance, recorded_at: now.toISOString() }].slice(-MAX_HOST_NOTES);
-  const path = writeFacts(record, root);
-  return { record, path };
+  return changeFacts(name, root, (previous) => {
+    const record = previous ?? { host: name, observed_at: null, facts: {}, notes: [], history: [] };
+    return { ...record, notes: [...(record.notes ?? []), { note: note.trim().replace(/\s+/g, " "), provenance, recorded_at: now.toISOString() }].slice(-MAX_HOST_NOTES) };
+  });
 }
 
 function factsAgeDays(record, now = Date.now()) {
