@@ -1,16 +1,11 @@
 import React, { memo, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
-import { PageHeader, Empty, ExpandableRow, SearchField, useLoader, LineDiff } from './ui.jsx';
-import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, filterSkills, skippedSkillFiles, LEARNING_MODE_LABELS } from './learning-view.js';
+import { PageHeader, Empty, ExpandableRow, SearchField, SettingsLink, useLoader, LineDiff } from './ui.jsx';
+import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, filterSkills, skippedSkillFiles, LEARNING_MODE_LABELS,
+  skillTitle, skillIdText, skillSummaryText } from './learning-view.js';
 
 const api = window.edith;
-
-function summary(skill) {
-  if (skill.description) return skill.description;
-  const paragraph = skill.content.split(/\n\s*\n/).map(part => part.replace(/^#+\s.*$/m, '').trim()).find(Boolean);
-  return paragraph?.replace(/\s+/g, ' ').slice(0, 160) || 'Your workflow.';
-}
 
 // A text editor for skill Markdown with Save and Cancel. onSave resolves when
 // the text was saved; main checks it and its refusal is shown here.
@@ -74,9 +69,13 @@ function SkillRow({ skill, onUse, onChanged, onError }) {
   const source = skillSourceText(skill);
   const undo = () => api.learning.undo(skill.name).then(onChanged).catch(onError);
   const archive = () => api.learning.archive(skill.name).then(onChanged).catch(onError);
-  return <ExpandableRow title={<><span>{skill.name}</span>{badge && <span className={`tag ${badge.tone}`}>{badge.label}</span>}</>}
+  // The title and summary are for people (#753); the id is what /skills run
+  // and the model use, shown when the title does not already say it.
+  const id = skillIdText(skill);
+  return <ExpandableRow data-skill-name={skill.name}
+    title={<><span>{skillTitle(skill)}</span>{id && <code className="skill-id">{id}</code>}{badge && <span className={`tag ${badge.tone}`}>{badge.label}</span>}</>}
     sub={<>
-      <div className="row-sub">{summary(skill)}</div>
+      <div className="row-sub">{skillSummaryText(skill)}</div>
       {stats && <div className="row-sub skill-stats">{stats}</div>}
       {source && <div className="row-sub skill-stats">{source}</div>}
     </>}>
@@ -125,19 +124,23 @@ function Suggestion({ item, onDecide, onError }) {
   </ExpandableRow>;
 }
 
+// The learning mode is set in one place, Settings, General (#753): here it is
+// named, with a link there.
+function LearningMode({ mode }) {
+  return <p className="page-note learning-mode">
+    Learning from your work: <strong>{LEARNING_MODE_LABELS[mode] ?? mode}</strong>. After multi-step tasks Wingman reviews what it did and keeps what is reusable.
+    Change it in <SettingsLink tab="general" />.
+  </p>;
+}
+
+// Learning's suggestions waiting for a decision, and the archived skills.
 function Learning({ view, onChanged, onError }) {
-  const setMode = mode => api.learning.setMode(mode).then(onChanged).catch(onError);
   // Resolves when the decision was applied; the caller shows a refusal.
   const decide = (id, decision, text = null) => api.learning.decide(id, decision, text).then(onChanged);
   const unarchive = name => api.learning.unarchive(name).then(onChanged).catch(onError);
+  if (!view.suggestions.length && !view.archived.length) return null;
   return <>
     <h2 className="section-title">Learning</h2>
-    <div className="field learning-mode">
-      <span>After multi-step tasks, Wingman reviews what it did and keeps what is reusable.</span>
-      <select value={view.mode} onChange={event => setMode(event.target.value)} aria-label="Learning mode">
-        {Object.entries(LEARNING_MODE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-      </select>
-    </div>
     {view.suggestions.length > 0 && <div className="rows">{view.suggestions.map(item => <Suggestion key={item.id} item={item} onDecide={decide} onError={onError} />)}</div>}
     {view.archived.length > 0 && <details className="archived-skills">
       <summary>Archived skills ({view.archived.length})</summary>
@@ -176,6 +179,7 @@ export const SkillsPage = memo(function SkillsPage({ refresh, onError, onCompose
       <button className="outline-button" title="Point Wingman at a folder of SOPs, a document or a web page and it saves a skill for each procedure" onClick={() => onCompose('/learn ')}><Icon name="layers" size={15} /> Learn from documents</button>
       <button className="primary-button" onClick={() => onCompose('/author-skill ')}><Icon name="plus" size={16} /> Teach a new skill</button>
     </PageHeader>
+    {learning && <LearningMode mode={learning.mode} />}
     {error && <p className="load-error">{error}</p>}
     {learning && <Learning view={learning} onChanged={changed} onError={onError} />}
     {data?.length > 0 && <div className="page-toolbar">

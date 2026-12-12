@@ -75,5 +75,37 @@ export function skippedSkillFiles(view) {
 
 // The skills the Skills page's search keeps: by name, description, example and steps.
 export function filterSkills(skills, query) {
-  return filterByWords(skills, query, skill => [skill?.name, skill?.description, skill?.example, skill?.content]);
+  return filterByWords(skills, query, skill => [skill?.title, skill?.summary, skill?.name, skill?.description, skill?.example, skill?.content]);
+}
+
+// --- A skill's name and summary for people (#753) ------------------------------
+// Main gives each skill a title and a summary (src/skill-display.js); a view
+// without them (an older recording) falls back to the id and description.
+
+export function skillTitle(skill) {
+  return (typeof skill?.title === 'string' && skill.title.trim()) || skill?.name || '';
+}
+
+const plainName = text => String(text ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+// The skill's id beside its title, when the title does not already say it
+// ("inbox-triage" is "Inbox triage"), or ''.
+export function skillIdText(skill) {
+  const name = skill?.name ?? '';
+  return name && plainName(skillTitle(skill)) !== plainName(name) ? name : '';
+}
+
+export function skillSummaryText(skill) {
+  if (typeof skill?.summary === 'string' && skill.summary.trim()) return skill.summary.trim();
+  if (skill?.description) return skill.description;
+  const paragraph = String(skill?.content ?? '').split(/\n\s*\n/).map(part => part.replace(/^#+\s.*$/m, '').trim()).find(Boolean);
+  return paragraph?.replace(/\s+/g, ' ').slice(0, 160) || 'Your workflow.';
+}
+
+// The welcome brief's line about skills: the user's own, or a way in when
+// there are none yet. count: the overview's personalSkills.
+export function skillsBriefText(count) {
+  const own = Number.isSafeInteger(count) && count > 0 ? count : 0;
+  return own ? { title: `${own} ${own === 1 ? 'skill' : 'skills'} of your own`, detail: 'Browse skills' }
+    : { title: 'Browse skills', detail: 'Workflows Wingman can follow' };
 }

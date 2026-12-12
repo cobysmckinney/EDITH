@@ -2026,15 +2026,28 @@ try {
   await js(`document.querySelector('.chat-item[data-chat-id="${shownBeforeBot}"] .chat-open')?.click()`);
   await openPlace('skills');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
+  // Skills are named for people (#753): a title and a plain summary, the id
+  // beside a title that does not already say it. A built-in skill gives
+  // both; the fixture skill's title is its own first heading.
+  const skillTitleOf = name => `document.querySelector('main[aria-label=Skills] .row[data-skill-name=${name}] .row-title > span:first-child')?.textContent`;
+  assert.equal(await js(skillTitleOf('browser-research')), 'Web research');
+  assert.equal(await js("document.querySelector('main[aria-label=Skills] .row[data-skill-name=browser-research] .skill-id')?.textContent"), 'browser-research');
+  assert.equal(await js("document.querySelector('main[aria-label=Skills] .row[data-skill-name=browser-research] .row-sub').textContent"),
+    'Answers a question from sources it reads and checks, with dated links you can follow.');
+  assert.equal(await js(skillTitleOf('smoke-steps')), 'Smoke steps');
+  assert.equal(await js("!!document.querySelector('main[aria-label=Skills] .row[data-skill-name=smoke-steps] .skill-id')"), false);
+  // One Learning control, in Settings: the page names the mode and links there.
+  assert.equal(await js("!!document.querySelector('main[aria-label=Skills] select')"), false);
+  assert.equal(await js("document.querySelector('main[aria-label=Skills] .learning-mode .settings-link')?.textContent"), 'Settings, General');
   await shot('skills');
   await fill('main[aria-label=Skills] .search-field input', 'smoke-steps');
-  await until("[...document.querySelectorAll('main[aria-label=Skills] .row-title > span:first-child')].map(node => node.textContent).join() === 'smoke-steps'");
+  await until("[...document.querySelectorAll('main[aria-label=Skills] .row')].map(row => row.dataset.skillName).join() === 'smoke-steps'");
   await fill('main[aria-label=Skills] .search-field input', '');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   // A personal skill is corrected in the app: main refuses an unsafe edit,
   // a saved one is version 2 with its change in History, and the changed
   // text shows as text.
-  const skillRow = "[...document.querySelectorAll('main[aria-label=Skills] .row')].find(row => row.querySelector('.row-title span')?.textContent === 'smoke-steps')";
+  const skillRow = "document.querySelector('main[aria-label=Skills] .row[data-skill-name=smoke-steps]')";
   const skillButton = label => `[...${skillRow}.querySelectorAll('button')].find(button => button.textContent.startsWith(${JSON.stringify(label)}))`;
   const typeSkill = text => js(`(() => { const area = ${skillRow}.querySelector('.skill-editor textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, ${JSON.stringify(text)}); area.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await until(`!!${skillRow}`);
