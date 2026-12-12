@@ -84,11 +84,18 @@ Transition: copies up to 6.1 ignore `source` and download each file from `object
 
 A release is every tracked file except those `.gitattributes` marks `export-ignore` (`test/`). Installed copies read only the channel manifests, and download over HTTPS (or HTTP when `EDITH_UPDATE_URL` names an http:// server); FTPS is only how the release script uploads.
 
+### Release notes
+
+Release notes are written for people who use Wingman, a fragment at a time (`scripts/release-notes.js`). A pull request with a change they will notice adds `docs/releases/unreleased/<slug>.md`: one or two sentences, plain text, no heading (see [the folder's README](releases/unreleased/README.md)). CI warns, without failing, when a pull request changes the renderer (`src/desktop/renderer/`) or a feature module (`src/features/`) and adds no fragment; the suite reads every fragment (`node scripts/release-notes.js check` does the same).
+
+- **Stable:** before merging `next` into `master`, run `node scripts/release-notes.js assemble <version>` on `next`. It writes `docs/releases/<X.Y>.md` (`<X.Y.Z>.md` for a fix release; one that exists gets the new fragments at its end) and deletes the fragments. Edit it for the people who will read it and commit both. That file, without its title line, is the manifest's notes (Settings, Updates, "What's new"), and the whole file is the GitHub release's body. `release-ftp.js` and `wingman-release stable` refuse a stable without it, and installed copies refuse notes over 8,000 characters.
+- **Beta:** the fragments added since the channel's last release, then the commit subjects since then without `Test:`, `CI:`, `Merge` and `Release` ones, cut at 8,000 characters.
+
 ### Code signing
 
-The release's PowerShell scripts (`.ps1`, `.psm1`, `.psd1`) are Authenticode-signed with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/quickstart) before the release names its files by content, so the manifest's SHA-256 covers the signed bytes and the scripts run where policy allows only signed scripts. Git keeps them unsigned. `scripts/code-signing.js` runs SignTool with Microsoft's signing dlib, which signs in as this computer's signing identity when it has one, and otherwise as the Azure CLI's `az login` (see [The signing identity](#the-signing-identity)). Each signature is checked with `signtool verify /pa` and must only append to the script. Signed copies are cached in `release/cache/signed` by the unsigned content's SHA-256, so an unchanged script keeps its object name across releases.
+The release's PowerShell scripts (`.ps1`, `.psm1`, `.psd1`) are Authenticode-signed with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/quickstart) before the release names its files by content, so the manifest's SHA-256 covers the signed bytes and the scripts run where policy allows only signed scripts. Git keeps them unsigned. Both channels are signed. On Windows, `scripts/code-signing.js` runs SignTool with Microsoft's signing dlib, which signs in as this computer's signing identity when it has one, and otherwise as the Azure CLI's `az login` (see [The signing identity](#the-signing-identity)). Each signature is checked with `signtool verify /pa` and must only append to the script. Elsewhere, on the release server, jsign signs and osslsigncode checks ([Signing on the release server](#signing-on-the-release-server)). Signed copies are cached in `release/cache/signed` by the unsigned content's SHA-256, so an unchanged script keeps its object name across releases.
 
-`--sign` makes signing required, `--no-sign` skips it; with neither, the scripts are signed when the tools are present and the run prints a warning when they are not (as on CI and the release server, which have no signing identity yet: both pass `--sign` for stable, so neither builds one, and beta ships unsigned). The tools live outside the repository in `EDITH_SIGNING_DIR` (default `%LOCALAPPDATA%\ArtifactSigning`), with no administrator rights needed:
+`--sign` makes signing required, `--no-sign` skips it; with neither, the scripts are signed when the tools are present and the run prints a warning when they are not (as on CI, which has no signing identity: the Publish workflow passes `--sign` for stable, so it builds no stable, and a beta it publishes ships unsigned). The release server passes `--sign` for both channels. On Windows the tools live outside the repository in `EDITH_SIGNING_DIR` (default `%LOCALAPPDATA%\ArtifactSigning`), with no administrator rights needed:
 
 ```
 metadata.json                                 {"Endpoint": "https://<region>.codesigning.azure.net",
@@ -111,7 +118,26 @@ An `az login` session expires and has to be renewed in a browser on that compute
  "expires": "2028-12-01T00:00:00Z"}
 ```
 
-`scripts/code-signing.js` gives those `AZURE_` variables to SignTool (`AZURE_CLIENT_SECRET` works in place of the certificate), unless the environment already sets `AZURE_CLIENT_ID`. The certificate file holds the private key, generated on that computer; only the public certificate is attached to the app registration. `expires` is the day the credential ends: a release warns from 30 days before. To renew, create a new certificate, attach it to the app registration (`az ad app credential reset --id <client id> --cert @<public certificate> --append`, in Azure Cloud Shell) and update the two files. Without the file, signing uses `az login` as before.
+`scripts/code-signing.js` gives those `AZURE_` variables to SignTool (`AZURE_CLIENT_SECRET` works in place of the certificate), unless the environment already sets `AZURE_CLIENT_ID`. The certificate file holds the private key, generated on that computer; only the public certificate is attached to the app registration. `expires` is the day the credential ends: a release warns from 30 days before. To renew, create a new certificate, attach it to the app registration (`az ad app credential reset --id <client id> --cert @<public certificate> --append`, in Azure Cloud Shell) and update the two files. Without the file, signing uses `az login` as before. `WINGMAN_SIGNING_IDENTITY` names the file in another place (the release server's is `/etc/wingman-release/azure-signing.json`).
+
+#### Signing on the release server
+
+On Linux, `scripts/code-signing-jsign.js` signs each script with [jsign](https://github.com/ebourg/jsign) (7.0 or later; `--storetype TRUSTEDSIGNING`) through the same Artifact Signing account, certificate profile and timestamp service as SignTool, then checks it with osslsigncode (2.8 or later) against Microsoft's root certificate. It signs only as a service principal: it gets an access token for `https://codesigning.azure.net` from Microsoft Entra ID with the identity's certificate (a client assertion signed with its private key) or secret, and gives it to jsign in its environment (`--storepass env:WINGMAN_SIGNING_TOKEN`), never on a command line. A script with characters other than ASCII needs a byte-order mark there, so that jsign and Windows read it alike. The tools and settings, outside the repository, in `EDITH_SIGNING_DIR` (default `~/.edith-release/signing`; the release server's is `/etc/wingman-release/signing`):
+
+```
+metadata.json   the same file as on Windows (Endpoint, CodeSigningAccountName, CertificateProfileName)
+roots.pem       Microsoft Identity Verification Root Certificate Authority 2020: the root of the
+                signing and timestamp certificates (written by setup-signing.sh, SHA-256 pinned)
+jsign.jar       optional: jsign, run with java; without it, jsign on PATH
+```
+
+`scripts/release-server/setup-signing.sh` (run by `setup.sh`) installs Java, jsign 7.6 (pinned by SHA-256, as `/usr/local/bin/jsign`) and osslsigncode from Debian, and writes `roots.pem`. Then, by hand, once:
+
+1. **A credential for the server.** Use the existing app registration ("Wingman release signing"); its role stays as it is. On the server, as root, make a key and certificate that never leave it: `openssl req -x509 -newkey rsa:3072 -nodes -keyout key.pem -out cert.pem -days 730 -subj "/CN=Wingman release server signing"`, then `cat cert.pem key.pem > /etc/wingman-release/azure-signing-cert.pem` and delete `key.pem`. Attach the public `cert.pem` to the app registration, adding to the desktop's: `az ad app credential reset --id <client id> --cert @cert.pem --append` (Azure Cloud Shell).
+2. **The identity file,** `/etc/wingman-release/azure-signing.json`: `{"AZURE_TENANT_ID": "...", "AZURE_CLIENT_ID": "...", "AZURE_CLIENT_CERTIFICATE_PATH": "/etc/wingman-release/azure-signing-cert.pem", "expires": "<the certificate's end, ISO 8601>"}`.
+3. **The account,** `/etc/wingman-release/signing/metadata.json`: a copy of the Windows computer's `%LOCALAPPDATA%\ArtifactSigning\metadata.json`.
+4. **Permissions:** `chown root:wingman` and `chmod 640` on the three files.
+5. Run `sudo bash scripts/release-server/setup.sh` again from a checkout of this commit (it installs the command that signs both channels), then `sudo wingman-release check`: its last step signs a throwaway script and checks it.
 
 ### Signed desktop runtime
 

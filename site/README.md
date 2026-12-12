@@ -146,9 +146,10 @@ are in [docs/maintaining.md](../docs/maintaining.md#branches)):
 
 - **stable**: what installers and the app get by default, from `master`.
   Merge `next` into `master` and set the version first
-  (`npm version --no-git-tag-version <x.y.z>`, committed and merged). Its
-  PowerShell scripts are Authenticode-signed (`--sign`), which only a
-  Windows computer with the signing tools can do (see
+  (`npm version --no-git-tag-version <x.y.z>`, committed and merged), and
+  commit its release notes (`docs/releases/<X.Y>.md`, see
+  [Release notes](../docs/maintaining.md#release-notes)).
+  Both channels' PowerShell scripts are Authenticode-signed (`--sign`; see
   [Code signing](../docs/maintaining.md#code-signing)).
 - **beta**: nightly builds of `next`, for copies set to the beta channel
   (`EDITH_CHANNEL=beta`, or Settings, Updates). A fix made on `master` can be
@@ -161,10 +162,9 @@ script sends only files the server does not have yet, and it sends the
 manifests last, so a client never sees a manifest whose files are missing. A
 manifest that is live stays live: a bad release is fixed with a new one.
 
-The release server publishes the nightly beta, deploys the site and records
-every release. It has no signing tools, so the stable upload itself is made
-on the Windows computer that has them ([Publishing by hand](#publishing-by-hand));
-the release server does the rest. GitHub Actions is a fallback.
+The release server publishes stable and the nightly beta, signs their
+PowerShell scripts, deploys the site and records every release. GitHub
+Actions and [publishing by hand](#publishing-by-hand) are fallbacks.
 
 ### The release server
 
@@ -175,7 +175,7 @@ that holds the release key. Its command is `wingman-release`
 
 | Command | What it does |
 | --- | --- |
-| `sudo wingman-release stable` | Releases master as stable. When stable already serves master's commit (uploaded with `--sign` from the desktop), it deploys the website, checks the install and records the release. Otherwise it builds with `--sign`, which this server refuses before the tests because it cannot sign. It refuses if package.json's version is already released from another commit. |
+| `sudo wingman-release stable` | Releases master as stable, with its PowerShell scripts signed and its release notes file as the notes. It stops before the tests when this server cannot sign or the notes file is missing, and refuses if package.json's version is already released from another commit. When stable already serves master's commit (uploaded from another computer), it only deploys the website, checks the install and records the release. |
 | `sudo wingman-release beta [commit]` | Publishes next, or another commit of next or master, to beta. A branch name means the branch on GitHub |
 | `sudo wingman-release site [commit]` | Deploys the website only |
 | `sudo wingman-release status` | Shows what each channel serves, the last runs and the next nightly |
@@ -196,20 +196,25 @@ a commit.
 
 A stable release, start to finish:
 
-1. Merge `next` into `master` with the version set
-   (`npm version --no-git-tag-version 6.2.0`).
-2. On the Windows computer with the signing tools, upload it with `--sign`
-   ([Publishing by hand](#publishing-by-hand)).
-3. On the release server: `sudo wingman-release stable`. It sees that stable
-   serves master's commit, so it builds nothing: it deploys the website,
-   installs the release from the live server and records `v<version>`.
+1. On `next`, assemble the release notes (`node scripts/release-notes.js
+   assemble 27.1.0`), edit `docs/releases/27.1.md` for people who use
+   Wingman, and commit it with the deleted fragments.
+2. Merge `next` into `master` with the version set
+   (`npm version --no-git-tag-version 27.1.0`).
+3. On the release server: `sudo wingman-release stable`. It tests, signs,
+   uploads, deploys the website, installs the release from the live server
+   and records `v<version>`, with the notes file as the GitHub release.
 
 For each release it builds, the command:
 
-1. fetches master and next, and for stable checks that `v<version>` is not taken;
+1. fetches master and next, and for stable checks that `v<version>` is not
+   taken; checks that this server can sign the commit's PowerShell scripts,
+   and for stable that the commit has its release notes file;
 2. runs `npm ci` (without install scripts) and `npm test`;
-3. builds, signs and uploads with `scripts/release-ftp.js --platform win32-x64`
-   (and `--sign` for stable; beta ships its PowerShell scripts unsigned here).
+3. builds, signs and uploads with `scripts/release-ftp.js --platform win32-x64
+   --sign`: the PowerShell scripts are signed with jsign through Artifact
+   Signing and checked with osslsigncode
+   ([Code signing](../docs/maintaining.md#signing-on-the-release-server)).
    The Windows dependencies are installed with `npm ci --os=win32 --cpu=x64`:
    every native dependency is a prebuilt package for each platform, so the
    set matches a Windows build file for file. The `.bin` command shims are
@@ -221,7 +226,8 @@ For each release it builds, the command:
    with `scripts/verify-install.js`. This checks Linux and the `npm ci` path;
    it does not start the Windows desktop runtime;
 7. creates the tag (`v<version>`, or `nightly-YYYYMMDD`) and the GitHub
-   release with generated notes.
+   release: a stable's body is its release notes file, a nightly's GitHub's
+   generated notes.
 
 Only one run happens at a time. A step that fails stops the run, and the
 command exits with an error. Each run is logged to
@@ -241,6 +247,9 @@ the `wingman` service account only:
 | `ftp-password` | the `edith-release` upload password | whenever it changes on the web host (update GitHub's `EDITH_FTP_PASSWORD` too) |
 | `github-token` | fine-grained token: this repository only, Contents read/write | before it expires (`check` reports a token that no longer works) |
 | `site-key` | SSH key for the web host's deploy command | never |
+| `azure-signing.json`, `azure-signing-cert.pem` | the service principal that signs the PowerShell scripts, and its certificate with the private key ([Signing on the release server](../docs/maintaining.md#signing-on-the-release-server)) | before the certificate expires (`expires` in the file; releases warn 30 days ahead) |
+| `signing/metadata.json` | the Artifact Signing endpoint, account and certificate profile (the same file as on Windows) | only with a new account or profile |
+| `signing/roots.pem` | Microsoft's root certificate the signatures are checked against (written by `setup.sh`) | never |
 
 To set up a new server, copy `scripts/release-server/` onto a Debian 13
 container and run `sudo ./setup.sh`. It installs Node.js 22 and the GitHub
@@ -250,6 +259,11 @@ the timer. Then add the files above, add `site-key.pub` to the web host (the
 `sudo wingman-release check`. Run `setup.sh` again after changing anything in
 `scripts/release-server/`; it updates the command and the timer and leaves
 the secrets alone.
+
+`setup.sh` also runs `setup-signing.sh`, which installs Java, jsign (pinned
+by SHA-256, as `/usr/local/bin/jsign`) and osslsigncode, and writes
+`signing/roots.pem`. `check` signs one throwaway script and checks it, so it
+shows that the signing identity, its role and the tools work together.
 
 ### Publishing from GitHub Actions
 
@@ -268,9 +282,10 @@ release on GitHub:
   (`git tag v6.2.0 && git push origin v6.2.0`). Then run
   `gh workflow run publish.yml -f tag=v6.2.0`. A tag that is not on master,
   or that does not match the version, fails the run. The runner cannot sign
-  the PowerShell scripts, so stable is uploaded from the desktop with
-  `--sign` first; the run then only records the release, because it sees
-  `channels/stable.json` already names the commit.
+  the PowerShell scripts, so stable is uploaded with `--sign` first (by the
+  release server, or [by hand](#publishing-by-hand)); the run then only
+  records the release, because it sees `channels/stable.json` already names
+  the commit. A beta it publishes ships its scripts unsigned.
 
 The Plan job (`scripts/release-plan.js`) makes these decisions from the
 live manifests, not from git tags alone, and warns when a channel's
@@ -300,16 +315,19 @@ not start a job (for example, an account billing problem).
 
 ### Publishing by hand
 
-A stable release is uploaded this way, from the Windows computer that has
-the signing tools; publish a beta from your own computer only when neither
-of the others can. You need:
+Publish from your own computer only when neither the release server nor
+GitHub Actions can: from the Windows computer with the signing tools, or a
+Linux one set up as the release server is. You need:
 
 - Node.js 22.13+, git and curl. On Windows the dependencies are built for
   Windows by default. Elsewhere, pass `--platform win32-x64` so Windows
   installs get prebuilt dependencies;
-- for stable, the signing tools (see
+- the signing tools (see
   [Code signing](../docs/maintaining.md#code-signing)): `--sign` stops the
   run when the PowerShell scripts cannot be signed;
+- for stable, the release notes file committed (see
+  [Release notes](../docs/maintaining.md#release-notes)): the script refuses
+  a stable without it;
 - the release key at `~/.edith-release/edith-release-key.pem`, or its path in
   `EDITH_RELEASE_KEY` (see [the release key](../docs/maintaining.md#the-release-key)).
   The script refuses a key that `src/update/release-key.js` does not list;
@@ -327,7 +345,7 @@ npm run release:ftp -- --channel stable --sign --platform win32-x64 --upload ftp
 Remove-Item Env:EDITH_FTP_PASSWORD
 ```
 
-Use `--channel beta` (from `next`, without `--sign`) for a beta. Without `--upload` it only builds and signs
+Use `--channel beta` (from `next`) for a beta. Without `--upload` it only builds and signs
 into `release/ftp/edith/` and lists what it would send, which is a safe
 rehearsal. Then check the release:
 

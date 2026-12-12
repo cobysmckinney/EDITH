@@ -158,7 +158,7 @@ jobs:
           EDITH_FTP_USER: ${{ vars.EDITH_FTP_USER }}
           EDITH_FTP_PASSWORD: ${{ secrets.EDITH_FTP_PASSWORD }}
         # Stable requires signed PowerShell scripts, so it fails here until the
-        # runner has a signing identity (stable is published from the desktop).
+        # runner has a signing identity (stable is published by the release server).
         run: npm run release:ftp -- --channel "$CHANNEL" --upload "$UPLOAD_URL" $([ "$CHANNEL" = stable ] && echo --sign)
 
       - name: Remove the signing key

@@ -17,6 +17,7 @@ the release file names. Everything people read says Wingman.
 - Make targeted edits instead of rewriting whole files.
 - Verify syntax after changes.
 - Do not claim something was tested unless it was actually tested.
+- A user-visible change adds a release-note fragment (docs/releases/unreleased/).
 
 ## Project
 - Node.js 22+
@@ -161,11 +162,12 @@ the release file names. Everything people read says Wingman.
   Releases are published by the release server's `wingman-release`
   (scripts/release-server/): one command tests, signs, uploads, checks the
   live release, deploys the site and records the GitHub release, plus a
-  nightly beta timer (from `next`). Stable's PowerShell scripts must be
-  signed (`--sign`), which the release server cannot do: stable is uploaded
-  from the Windows computer with the signing tools, and `wingman-release
-  stable` then deploys the site and records it. The Publish workflow is a
-  manual fallback only.
+  nightly beta timer (from `next`). The release server signs both channels'
+  PowerShell scripts (`--sign`: jsign through Azure Artifact Signing,
+  scripts/code-signing-jsign.js); signing credentials, like the release key,
+  never enter the repository. A stable's notes are its committed
+  docs/releases/<X.Y>.md (scripts/release-notes.js). The Publish workflow is
+  a manual fallback only.
 - Updates install side by side under <install>/versions (src/update/versions.js);
   never modify files a running Wingman uses. Chats still working when the window
   closes finish in that process (src/desktop/background.js) and reopen in the
