@@ -102,7 +102,7 @@
     "src/desktop/shortcuts.js": "c8aeddf6f9fb7eb5a4460f13ec6afa414f8aa0d7732bfa3686a8bfdc0abfcd52",
     "src/desktop/step-progress.js": "d640de2dc665c4cd78f529bbe450fb5ed9f3d425fe0a832c5f37f248c86cf67f",
     "src/desktop/style.css": "350517cc867f949d4ba34f8bd3dd5d219a936849a91769b4c832320e4bfddad9",
-    "src/model-profiles.js": "05f176ccb505bdd87bf73402ff6407261bf5eb7cf6f0428a432dd561d478be0e",
+    "src/model-profiles.js": "e177b1bb25cfc991337dba4c79c7c19c348ec81157a102acfe582d6dd48f4c5a",
     "src/outcomes.js": "1b6304d5abd241d1f121c30d3508c30e9c98acbb5ee0897c29e84fbf947303a9",
     "src/provider-presets.js": "7db01a9907af8316738046972cf05d182d97a73f2f1d449dda5c6cace62d6512",
     "src/search-terms.js": "f3602be8068fd5258e321877d3a47afff7216ec8b7c95e6b8010dbedbac37c08",
@@ -119,7 +119,7 @@
   },
   "outputs": {
     "assets/index.css": "4b068d958e53dfe8a8bff6198bb26051008492a6633e3eb761c2824f73709083",
-    "assets/index.js": "6bab9fe2f28687e1335b189317b145492cd8a3a3206d70f595bcc89e427aa1cb",
+    "assets/index.js": "bfd56379745ef51204ca6e13e1fb0207e7d4736cabad2413a486488197c2fcd8",
     "assets/pcm-capture-worklet.js": "fec2c19b61333cafcb3297a65450395f52d5df556fbf8c80caa905d5296e2d23",
     "index.html": "c4b5f6110df13543a0505718fbd5a745847b1e5b0e527a602cfec1ff168d3270"
   }

@@ -110,7 +110,7 @@
     "src/desktop/shortcuts.js": "c8aeddf6f9fb7eb5a4460f13ec6afa414f8aa0d7732bfa3686a8bfdc0abfcd52",
     "src/desktop/step-progress.js": "d640de2dc665c4cd78f529bbe450fb5ed9f3d425fe0a832c5f37f248c86cf67f",
     "src/desktop/style.css": "350517cc867f949d4ba34f8bd3dd5d219a936849a91769b4c832320e4bfddad9",
-    "src/model-profiles.js": "05f176ccb505bdd87bf73402ff6407261bf5eb7cf6f0428a432dd561d478be0e",
+    "src/model-profiles.js": "e177b1bb25cfc991337dba4c79c7c19c348ec81157a102acfe582d6dd48f4c5a",
     "src/outcomes.js": "1b6304d5abd241d1f121c30d3508c30e9c98acbb5ee0897c29e84fbf947303a9",
     "src/provider-presets.js": "7db01a9907af8316738046972cf05d182d97a73f2f1d449dda5c6cace62d6512",
     "src/search-terms.js": "f3602be8068fd5258e321877d3a47afff7216ec8b7c95e6b8010dbedbac37c08",
@@ -125,8 +125,8 @@
     "vite": "8.4.0"
   },
   "outputs": {
-    "assets/index-CdbNDqlC.js": "8e888021c8d91d8ae344fa559d388cfd31c842a9e9617fd0b2718a92d0d37142",
+    "assets/index-CUwmNubR.js": "0caae0e3e12d0a0c4f4c63c7795ae8917f9cf84f837be1d3fb65455681a76b91",
     "assets/index-FQHgxiIO.css": "259a84a2a4a83001703faa2e8a54562fbe9faa672d4b4cfcf6725087e44cded8",
-    "index.html": "47b3cf8cc505ed695319420f51f7ffb98eb62b3195513e6a8b01a63652dd6e51"
+    "index.html": "1ad3ef7308e419552266b67d0528f069176b678e2067d8599c71dc53f2bb4451"
   }
 }
