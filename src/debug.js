@@ -15,6 +15,7 @@ import { shellEnvironment } from "./shell-environment.js";
 import { isEntryPoint } from "./entry-point.js";
 import { SETTINGS } from "./settings-registry.js";
 import { storedKeyNames } from "./key-store.js";
+import { listCrashDumps } from "./crash-dumps.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -155,6 +156,31 @@ function describeError(error) {
   };
 }
 
+// What an unclean-exit incident (previous_run_unclean, #774) says of the run
+// before: times, how long it was up, its version and diagnostics run id, and
+// the names of its last events. Nothing else is kept.
+const PREVIOUS_RUN_EVENTS = 10;
+const isoTime = (value) => (typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null);
+function previousRunFacts(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const started = isoTime(value.started), lastSeen = isoTime(value.seenAt);
+  const uptime = started && lastSeen ? Math.max(0, Math.round((Date.parse(lastSeen) - Date.parse(started)) / 1000)) : null;
+  return {
+    started, last_seen: lastSeen, uptime_s: uptime,
+    version: typeof value.version === "string" && /^[0-9A-Za-z.+-]{1,40}$/.test(value.version) ? value.version : null,
+    healthy: value.healthy === true,
+    run: typeof value.run === "string" && /^[0-9a-f]{8}$/.test(value.run) ? value.run : null,
+    last_events: (Array.isArray(value.lastEvents) ? value.lastEvents : [])
+      .filter((name) => typeof name === "string" && /^[a-z0-9_]{1,40}$/.test(name)).slice(-PREVIOUS_RUN_EVENTS),
+  };
+}
+
+// Crash dumps in the data folder: names, sizes and times only, never what
+// they hold (src/crash-dumps.js).
+function crashDumpFacts() {
+  try { return listCrashDumps(); } catch { return []; }
+}
+
 // The agent registers a function returning metadata about its current state
 // (request number, round, tool timeline). It must return metadata only.
 let stateProvider = () => null;
@@ -186,6 +212,8 @@ export function buildDebugPack({ incident = null } = {}) {
       phase: ['scheduler', 'terminal', 'run-job', 'checkpoint', 'turn', 'desktop', 'process'].includes(incident.phase)
         ? incident.phase : undefined,
       error: describeError(incident.error) } : null,
+    ...(incident?.previousRun ? { previous_run: previousRunFacts(incident.previousRun) } : {}),
+    crash_dumps: crashDumpFacts(),
     system: { node: process.version, electron: process.versions.electron, platform: process.platform, arch: process.arch, os_release: release(),
       cpus: cpus().length, total_memory_mb: Math.round(totalmem() / 1e6), free_memory_mb: Math.round(freemem() / 1e6),
       terminal: { input_tty: Boolean(process.stdin.isTTY), output_tty: Boolean(process.stdout.isTTY), columns: process.stdout.columns, rows: process.stdout.rows } },
@@ -337,6 +365,23 @@ function incidentLines(pack) {
   return lines;
 }
 
+// "started 13:40:02, last seen 14:02:11 (up 1329 s), Wingman 27.1.0, healthy; last events: a, b".
+function previousRunLine(run) {
+  const facts = [`started ${clock(run.started) || "unknown"}`, `last seen ${clock(run.last_seen) || "unknown"}` +
+    `${Number.isFinite(run.uptime_s) ? ` (up ${run.uptime_s} s)` : ""}`];
+  if (known(run.version)) facts.push(`Wingman ${plain(run.version, 40)}`);
+  facts.push(run.healthy ? "had started fully" : "had not finished starting");
+  if (known(run.run)) facts.push(`run ${plain(run.run, 8)}`);
+  const events = list(run.last_events).slice(-PREVIOUS_RUN_EVENTS).map((name) => plain(name, 40));
+  return `${facts.join(", ")}; last events: ${events.length ? events.join(", ") : "none recorded"}`;
+}
+
+// "2 (3a1b...dmp 812 kB, ...)": names and sizes, as the pack has them.
+function crashDumpsLine(dumps) {
+  const shown = dumps.slice(0, 10).map(record).map((dump) => `${plain(dump.name, 90)} ${Math.round((Number(dump.bytes) || 0) / 1000)} kB`);
+  return `${dumps.length} in the data folder${shown.length ? ` (${shown.join(", ")})` : ""}; kept on this computer, never in a pack`;
+}
+
 function settingsLine(settings) {
   const { endpoint, api_key_present: apiKey, model_configured: model, search_api_key_present: searchKey, ...flags } = record(settings);
   const address = record(endpoint);
@@ -420,6 +465,7 @@ export function describeDebugPack(pack, { events = DEFAULT_READ_EVENTS } = {}) {
     `Created:   ${plain(pack.created_at, 40)}`,
     `Version:   Wingman ${plain(pack.version, 40)}, ${plain(pack.interface, 20) || "unknown"} interface, run ${plain(pack.run, 40)}`,
     ...incidentLines(pack),
+    ...(known(pack.previous_run) ? [`Last run:  ${previousRunLine(record(pack.previous_run))}`] : []),
     `System:    ${plain(system.platform, 20)} ${plain(system.arch, 10)}, OS ${plain(system.os_release, 40)}, Node.js ${plain(system.node, 20)}` +
       `${known(system.electron) ? `, Electron ${plain(system.electron, 20)}` : ""}, ${Number(system.cpus) || 0} CPUs, ` +
       `${Number(system.total_memory_mb) || 0} MB memory (${Number(system.free_memory_mb) || 0} MB free)`,
@@ -428,6 +474,7 @@ export function describeDebugPack(pack, { events = DEFAULT_READ_EVENTS } = {}) {
     `Stored:    ${storedLine(pack.data_dir ?? pack.wingman_dir ?? pack.edith_dir)}`,
     ...(known(pack.event_log) ? [`Event log: ${eventLogLine(record(pack.event_log))}`] : []),
     ...(known(pack.stalls) ? [`Stalls:    ${stallsLine(record(pack.stalls))}`] : []),
+    ...(Array.isArray(pack.crash_dumps) ? [`Crashes:   ${crashDumpsLine(pack.crash_dumps)}`] : []),
   ];
   // Packs from 6.4 and earlier describe the Cua driver too.
   if (pack.cua && typeof pack.cua === "object") {

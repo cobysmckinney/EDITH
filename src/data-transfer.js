@@ -121,7 +121,7 @@ export const NOT_MOVED = Object.freeze([
   "Wingman's browser profile, with its sign-ins, cookies and site data: sign in to those sites again in the Browser panel",
   "remote host credentials (encrypted for this account): store them again with host_credential_set",
   "connections.json, the retired connector's tokens, which Wingman never reads",
-  "the event log, debug packs, the search index, downloads, attachments, generated files, update downloads and the dictation model",
+  "the event log, debug packs, crash dumps, the search index, downloads, attachments, generated files, update downloads and the dictation model",
   "health baselines and change records, which describe this computer",
   "locks, background-process records, the open-chat list and the tour state",
 ]);
