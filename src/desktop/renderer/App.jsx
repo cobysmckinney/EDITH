@@ -205,6 +205,9 @@ export function App() {
   const shownArtifactItem = layout.artifact;
   const artifactShown = Boolean(shownArtifactItem);
   const { select, toggleWide, closeBrowser, pickArtifact, closeShownArtifact, openLink: openArtifactLink } = layout;
+  // "Ask Wingman" in the browser's suggestions: the text goes to the shown
+  // chat's message box (nothing is sent), and the chat comes into view.
+  const askWingman = useStableCallback(text => { requests.compose(text); if (browserSolo && selectedId) select(selectedId); });
   // A request for approval is in a chat, which solo mode hides: the panel says so.
   const hiddenRequest = useMemo(() => (browserSolo ? awaitingUserNotice(store.list, selectedId, sidebarBots) : null), [browserSolo, store.list, selectedId, sidebarBots]);
   const chatArtifactShown = Boolean(artifactShown && chat && artifactChat?.id === chat.id);
@@ -252,7 +255,7 @@ export function App() {
         </div>
         {browserShown && <ErrorBoundary area="browser"><BrowserPanel view={browser.view} bookmarks={browser.bookmarks} solo={browserSolo} canSplit={browserFits} wide={browserSolo} focusAddress={browser.focusAddress}
           shortcut={browser.shortcut} findResult={browser.findResult}
-          waiting={hiddenRequest} onShowChat={select} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onWide={toggleWide} onClose={closeBrowser} onError={report} /></ErrorBoundary>}
+          waiting={hiddenRequest} onShowChat={select} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onWide={toggleWide} onClose={closeBrowser} onAsk={askWingman} onError={report} /></ErrorBoundary>}
         {artifactShown && <ErrorBoundary key={`${artifactChat.id}:${artifactChat.conversation}`} area="artifact"><ArtifactPanel key={`${artifactChat.id}:${artifactChat.conversation}`} chatId={artifactChat.id} artifact={shownArtifactItem} artifacts={artifactChat.artifacts} solo={browserSolo} canSplit={browserFits} wide={browserSolo}
           onWide={toggleWide} onPick={pickArtifact} onClose={closeShownArtifact}
           onOpenLink={openArtifactLink} waiting={hiddenRequest} onShowChat={select} toast={browserSolo ? toast : ''} onDismissToast={dismissToast} onError={report} /></ErrorBoundary>}

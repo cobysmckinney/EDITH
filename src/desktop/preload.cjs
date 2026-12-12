@@ -103,7 +103,14 @@ const browser = Object.freeze({
   takeOver: tabId => callTab('browser:take-over', tabId),
   // The user hands it back, with an optional note for Wingman (at most 500 characters).
   handBack: (tabId, note = '') => (typeof note === 'string' && note.length <= 500 ? callTab('browser:hand-back', tabId, note) : Promise.reject(new Error('Invalid note.'))),
-  // Signs out of every site: clears the browser's cookies, site data and cache.
+  // Wingman's list of visited pages, newest first: [{ url, title, at, by, here }] (#848).
+  history: (query = '', limit = 50) => (typeof query === 'string' && query.length <= 200 && Number.isSafeInteger(limit) && limit >= 1 && limit <= 200
+    ? invoke('browser:history', query, limit) : Promise.reject(new Error('Invalid history request.'))),
+  // Forgets the visited pages.
+  clearHistory: () => invoke('browser:history-clear'),
+  // The chat in view's browsing, newest first: [{ at, kind, by, tab, url, title, open }].
+  timeline: () => invoke('browser:timeline'),
+  // Signs out of every site: clears the browser's cookies, site data and cache, and the visited pages.
   clearData: () => invoke('browser:clear-data'),
   showDownload: id => (validDownload(id) ? invoke('browser:show-download', id) : Promise.reject(new Error('Invalid download.'))),
   // Stops a download still in progress. Resolves false when it had already ended.

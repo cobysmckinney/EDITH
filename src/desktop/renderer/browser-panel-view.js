@@ -465,3 +465,89 @@ export function downloadPercent(download) {
   if (!(download.total > 0)) return null;
   return Math.min(100, Math.floor((download.received / download.total) * 100));
 }
+
+// --- The Library and the address bar's suggestions (#848) ----------------------
+
+// The Library's sections, in their order: this chat's tabs and timeline, the
+// bookmarks, Wingman's list of visited pages, this chat's downloads.
+export const LIBRARY_SECTIONS = Object.freeze([['chat', 'This chat'], ['bookmarks', 'Bookmarks'], ['history', 'History'], ['downloads', 'Downloads']]);
+const isoTime = value => (typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null);
+const webAddress = value => (typeof value === 'string' && /^https?:\/\//.test(value) && hostOf(value) ? value.slice(0, 4096) : '');
+
+// Visited pages as the panel lists them: [{ url, title, at, byAgent, here }].
+export function visitsOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter(item => item && webAddress(item.url) && isoTime(item.at)).slice(0, 200).map(item => ({
+    url: item.url, title: text(item.title, 200) || hostOf(item.url), at: item.at, byAgent: item.by === 'agent', here: item.here === true,
+  }));
+}
+
+// A chat's timeline as the panel lists it, newest first: [{ at, kind, byAgent, tab, url, title, open }].
+export function timelineOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter(item => item && ['visited', 'closed'].includes(item.kind) && timeOf(item.at)).slice(0, 60).map(item => ({
+    at: item.at, kind: item.kind, byAgent: item.by === 'agent', tab: typeof item.tab === 'string' ? item.tab : '',
+    url: webAddress(item.url), title: text(item.title, 200), open: item.open === true,
+  }));
+}
+
+// One timeline entry in words: "Wingman opened Fabrikam pricing", "You closed G2 reviews".
+export function timelineText(entry) {
+  const who = entry.byAgent ? 'Wingman' : 'You';
+  const page = entry.title || hostOf(entry.url) || 'a page';
+  return entry.kind === 'closed' ? `${who} closed ${page}` : `${who} opened ${page}`;
+}
+
+// The day a time falls on, for History's groups: "Today", "Yesterday", or the date.
+export function dayLabel(at, now = Date.now()) {
+  const day = new Date(at); const today = new Date(now);
+  const start = date => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const days = Math.round((start(today) - start(day)) / 86_400_000);
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  return day.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+}
+
+// Items grouped by the day of their time (newest first): [{ day, items }].
+export function byDay(items, now = Date.now()) {
+  const groups = [];
+  for (const item of items) {
+    const day = dayLabel(item.at, now);
+    if (groups.at(-1)?.day === day) groups.at(-1).items.push(item); else groups.push({ day, items: [item] });
+  }
+  return groups;
+}
+
+// Whether every word of the text is in one of the fields.
+function matchesWords(fields, words) {
+  const all = fields.join('\n').toLowerCase();
+  return words.every(word => all.includes(word));
+}
+
+// The suggestions for what is typed in the address bar, in the order the
+// panel shows them: this chat's tabs, bookmarks, visited pages (none that is
+// already a tab or a bookmark), searching the web, and asking Wingman (which
+// only puts the text in the message box). Each row: { kind, key, ... }.
+export function suggestionRows(typed, { tabs = [], bookmarks = [], visits = [] } = {}) {
+  const query = String(typed ?? '').trim();
+  if (!query) return [];
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = tabs.filter(tab => tab.url && tab.url !== 'about:blank' && matchesWords([tabLabel(tab), tab.url], words)).slice(0, 4)
+    .map(tab => ({ kind: 'tab', key: `tab:${tab.id}`, id: tab.id, title: tabLabel(tab), url: tab.url, byAgent: tab.byAgent }));
+  const saved = filterBookmarks(bookmarks, query).slice(0, 4)
+    .map(bookmark => ({ kind: 'bookmark', key: `bookmark:${bookmark.id}`, id: bookmark.id, title: bookmark.title, url: bookmark.url, note: bookmark.note, byAgent: bookmark.byAgent }));
+  const known = new Set([...shown, ...saved].map(row => row.url));
+  const visited = visits.filter(visit => !known.has(visit.url) && matchesWords([visit.title, visit.url], words)).slice(0, 5)
+    .map(visit => ({ kind: 'visited', key: `visited:${visit.url}`, title: visit.title, url: visit.url, at: visit.at, here: visit.here }));
+  return [...shown, ...saved, ...visited, { kind: 'search', key: 'search', text: query }, { kind: 'ask', key: 'ask', text: query }];
+}
+
+// The suggestion groups' headings, by row kind.
+export const SUGGESTION_GROUPS = Object.freeze({ tab: "This chat's tabs", bookmark: 'Bookmarks', visited: 'Visited', search: 'More', ask: 'More' });
+
+// An address at rest in the bar: the host, shown plainly, and the rest.
+export function addressAtRest(url) {
+  if (!/^https?:\/\//.test(url)) return null;
+  const { host, rest } = addressParts(url);
+  return host ? { host, rest } : null;
+}
