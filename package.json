@@ -16,6 +16,7 @@
     "release:key": "node scripts/release-key.js",
     "test": "node scripts/run-tests.js",
     "test:desktop": "node src/desktop/launch.js test/desktop-smoke.js",
+    "test:desktop:kill": "node test/desktop-kill-smoke.js",
     "budget:update": "node test/fixtures/request-budget.js --update",
     "install:shortcut": "bash scripts/install-edith.sh",
     "install:windows": "node scripts/install-windows.js"

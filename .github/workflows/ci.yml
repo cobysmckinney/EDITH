@@ -120,6 +120,11 @@ jobs:
         env:
           EDITH_DESKTOP_SCREENSHOT_DIR: ${{ runner.temp }}\edith-desktop-screenshots
         run: npm run test:desktop -- --setup --os-focus
+      # The app killed mid-task and started again: one "closed unexpectedly"
+      # notice and incident, the cut-short command shown as outcome unknown,
+      # a local crash dump, and nothing after a clean quit (#774).
+      - name: Desktop kill stage
+        run: npm run test:desktop:kill
       - name: Upload the screenshots
         if: failure()
         uses: actions/upload-artifact@v4
