@@ -374,10 +374,17 @@ test("asking for a chat or a page brings it in front of the browser, whose tab s
   }
   // The browser opens beside the chat when the window has room for both
   // without the sidebar (which gives way), otherwise in front.
-  const app = (await import("node:fs")).readFileSync(new URL("../src/desktop/renderer/App.jsx", import.meta.url), "utf8");
-  assert.match(app, /const openSideTab = key => changeTabs\(state => \(fitsBesideChat\(window\.innerWidth, true\) \? showBeside\(state, key\) : activateTab\(state, key\)\)\);/);
-  assert.match(app, /if \(wantsBeside && !collapsed && !fitsBesideChat\(window\.innerWidth, false\) && fitsBesideChat\(window\.innerWidth, true\)\) \{/);
-  assert.match(app, /const besideShown = wantsBeside && fitsBesideChat\(browser\.windowWidth, collapsed\);/);
+  const layout = (await import("node:fs")).readFileSync(new URL("../src/desktop/renderer/workspace-layout.js", import.meta.url), "utf8");
+  assert.match(layout, /const openSideTab = key => changeTabs\(state => \(fitsBesideChat\(window\.innerWidth, true\) \? showBeside\(state, key\) : activateTab\(state, key\)\)\);/);
+  assert.match(layout, /sidebarForPanel\(\{ wantsBeside, sideInFront, collapsed, hiddenForPanel: sidebarHiddenForPanel\.current, windowWidth: window\.innerWidth \}\)/);
+  assert.match(layout, /sideLayout\(tabs, windowWidth, collapsed\)/);
+  // The rules themselves (workspace-view.js; more in desktop-layout.test.js).
+  const { sideLayout, sidebarForPanel } = await import("../src/desktop/renderer/workspace-view.js");
+  const beside = tabsView.showBeside(tabsView.activateTab(tabsView.EMPTY_TABS, chat), tabsView.BROWSER_TAB);
+  assert.equal(sideLayout(beside, snug, true).besideShown, true);
+  assert.equal(sideLayout(beside, snug, false).besideShown, false, "the sidebar takes the room");
+  assert.equal(sidebarForPanel({ wantsBeside: true, sideInFront: false, collapsed: false, hiddenForPanel: false, windowWidth: snug }), "hide");
+  assert.equal(sidebarForPanel({ wantsBeside: true, sideInFront: false, collapsed: false, hiddenForPanel: false, windowWidth: roomy }), null);
 });
 
 test("a chat hidden behind the browser that waits on the user is named, the shown chat first", () => {
@@ -465,8 +472,10 @@ test("a chat hidden behind an artifact that waits on the user is named there, an
   for (const name of ["ArtifactPanel", "BrowserPanel"]) assert.match(element(name), /waiting=\{hiddenRequest\} onShowChat=\{select\}/, name);
   for (const panel of [artifactPanel, browserPanel]) assert.match(panel, /<WaitingBar waiting=\{waiting\} onShowChat=\{onShowChat\} \/>/);
   // Showing the chat brings its tab in front of the browser or the document.
-  assert.match(app, /const select = useCallback\(chatId => \{\n\s+showChat\(chatId\);/);
-  assert.match(app, /updateTabs\(state => activateTab\(state, chatTab\(chatId\)\)\);/);
+  const layout = await rendererSource("workspace-layout.js");
+  assert.match(app, /const \{ select, [^}]*\} = layout;/);
+  assert.match(layout, /const select = useCallback\(chatId => \{\n\s+showChat\(chatId\);/);
+  assert.match(layout, /updateTabs\(state => activateTab\(state, chatTab\(chatId\)\)\);/);
   const state = tabsView.activateTab(tabsView.showBeside(tabsView.activateTab(tabsView.EMPTY_TABS, tabsView.chatTab("chat-00000000000a")),
     tabsView.artifactTab("chat-00000000000a", 0, "a1")), tabsView.artifactTab("chat-00000000000a", 0, "a1"));
   assert.equal(state.active, tabsView.artifactTab("chat-00000000000a", 0, "a1"));
@@ -588,8 +597,9 @@ test("a problem is shown while the browser or an artifact has the whole pane (#6
   const css = (await import("node:fs")).readFileSync(new URL("../src/desktop/style.css", import.meta.url), "utf8");
   // Solo hides the main pane, where the toast is drawn...
   assert.match(css, /\.browser-solo \.main-pane \{ display: none; \}/);
-  assert.match(app, /soloRef\.current = browserSolo;/);
-  assert.match(app, /if \(errorNeedsToast\(storeRef\.current, target, \{ page: pageRef\.current, solo: soloRef\.current \}\)\) setToast\(text\);/);
+  assert.match(await rendererSource("workspace-layout.js"), /shownRef\.current = \{ page, solo \};/);
+  assert.match(await rendererSource("window-store.js"), /if \(errorNeedsToast\(storeRef\.current, target, shownRef\.current\)\) setToast\(text\);/);
+  assert.match(app, /const browserSolo = solo;/);
   assert.match(app, /\{toast && !browserSolo && <div className="toast" role="alert">/);
   // ...so the pane that has the place shows it, in its flow above the page
   // (the page is a native view over the app's own content).
@@ -661,13 +671,14 @@ test("a failed send keeps newer typing and goes back to its own chat, and its er
   const composer = await rendererSource("Composer.jsx");
   assert.match(composer, /if \(!mounted\.current\) \{ onUnsent\?\.\(value, attached\); return; \}\n\s+setText\(current => \(current\.trim\(\) \? current : value\)\);/);
   assert.doesNotMatch(composer, /onError\(error\); setText\(value\);/, "the failed text no longer replaces what was typed since");
-  const app = await rendererSource("App.jsx");
-  assert.match(app, /const report = useCallback\(\(error, chatId\) => \{\n.*\n.*\n\s+const target = chatId && chats\[chatId\] \? chatId : selectedChatId;\n\s+dispatch\(\{ type: 'error', chatId: target, text, now: Date\.now\(\) \}\);/);
+  const windowStore = await rendererSource("window-store.js");
+  assert.match(windowStore, /const report = useCallback\(\(error, chatId\) => \{\n.*\n.*\n\s+const target = chatId && chats\[chatId\] \? chatId : selectedChatId;\n\s+dispatch\(\{ type: 'error', chatId: target, text, now: Date\.now\(\) \}\);/);
   // Per-chat actions name their chat.
+  const chatActions = await rendererSource("chat-actions.js");
   for (const call of ["cancel(chatId)", "setMode(chatId, mode)", "answer(chatId, requestId, value)", "answerCredential(chatId, requestId, value)", "settle(chatId, settled)"]) {
-    assert.ok(app.includes(`api.chats.${call}.catch(error => report(error, chatId))`), call);
+    assert.ok(chatActions.includes(`api.chats.${call}.catch(error => report(error, chatId))`), call);
   }
-  assert.match(app, /restoreUnsent = useCallback\(\(chatId, text, attachments = \[\]\) => \{/);
+  assert.match(chatActions, /restoreUnsent = useCallback\(\(chatId, text, attachments = \[\]\) => \{/);
   const chatView = await rendererSource("ChatView.jsx");
   assert.match(chatView, /const report = useCallback\(error => actions\.report\(error, chat\.id\), \[chat\.id\]\);/);
   assert.match(chatView, /onUnsent=\{\(text, attached\) => actions\.restoreUnsent\(chat\.id, text, attached\)\}/);
@@ -687,7 +698,7 @@ test("useLoader reloads on its refresh and key only, never on the fetcher's iden
     ["UsagePage.jsx", /useLoader\(\(\) => api\.usageReport\(period\), refresh, period\)/],
     ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.source\(name\), 0, name\)/],
     ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.history\(name\), refresh, name\)/],
-    ["App.jsx", /useLoader\(\(\) => api\.overview\(overviewSince\), refresh, overviewSince\)/],
+    ["window-store.js", /useLoader\(\(\) => api\.overview\(overviewSince\), refresh, overviewSince\)/],
   ];
   for (const [file, pattern] of keyed) assert.match(await rendererSource(file), pattern, file);
   // Effects that only report errors do not run again when onError changes.
@@ -722,8 +733,15 @@ test("a streamed frame re-renders only what shows it (#528)", async () => {
     ["SettingsPanel.jsx", "SettingsPanel"]];
   for (const [file, name] of memoized) assert.match(await rendererSource(file), new RegExp(`const ${name} = memo\\(function ${name}\\(`), name);
   const app = await rendererSource("App.jsx");
-  const markup = app.slice(app.indexOf("{page === 'memory' && <MemoryPage"), app.indexOf("<Splash "));
+  const markup = app.slice(app.indexOf("<SectionPage "), app.indexOf("<Splash "));
+  assert.ok(markup.includes("<BrowserPanel ") && markup.includes("<ArtifactPanel ") && markup.includes("<ActivityDrawer "), "the panels and the drawer are checked");
   assert.doesNotMatch(markup, /=\{\(?[\w, ]*\)? =>/, "no handler re-created on each render goes to a memoized page or panel");
+  const pages = await rendererSource("SectionPage.jsx");
+  assert.match(pages, /case 'memory': return <MemoryPage /);
+  assert.doesNotMatch(pages, /=\{\(?[\w, ]*\)? =>/, "no page gets a handler re-created on each render");
+  // The chat view reads its actions from the context, not a prop.
+  assert.match(app, /<ChatActionsContext\.Provider value=\{handlers\.chatActions\}>/);
+  assert.doesNotMatch(app, /actions=\{/);
   // The recall list is read when an arrow is pressed, not built per frame.
   const chatView = await rendererSource("ChatView.jsx");
   assert.match(chatView, /const sentHistory = useCallback\(\(\) => sentMessages\(entries\.current\), \[\]\);/);
