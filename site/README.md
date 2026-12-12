@@ -19,7 +19,7 @@ Deploying the site and publishing a release are separate steps: see
 release key and the release script are in
 [docs/maintaining.md](../docs/maintaining.md#releases). The app's default
 update address is `https://agent.ascii.computer/content/`
-(`src/update/updater.js`); `EDITH_UPDATE_URL` still overrides it.
+(`src/update/updater.js`); `WINGMAN_UPDATE_URL` still overrides it.
 
 ## The page
 
@@ -145,13 +145,15 @@ A release is the signed upload of one commit to one channel (the branches
 are in [docs/maintaining.md](../docs/maintaining.md#branches)):
 
 - **stable**: what installers and the app get by default, from `master`.
-  Merge `next` into `master` and set the version first
-  (`npm version --no-git-tag-version <x.y.z>`, committed and merged). Its
+  Merge `next` into `master` first. The version is stamped, never set by
+  hand ([Versions](../docs/maintaining.md#versions)): a stable is the first
+  release of the line `package.json` names, `--fix` the live stable's next
+  fix. Its
   PowerShell scripts are Authenticode-signed (`--sign`), which only a
   Windows computer with the signing tools can do (see
   [Code signing](../docs/maintaining.md#code-signing)).
 - **beta**: nightly builds of `next`, for copies set to the beta channel
-  (`EDITH_CHANNEL=beta`, or Settings, Updates). A fix made on `master` can be
+  (`WINGMAN_CHANNEL=beta`, or Settings, Updates). A fix made on `master` can be
   published to beta too.
 
 The upload always goes to `ftp://agent.ascii.computer:2121/content/` as
@@ -203,14 +205,16 @@ one only in its expiry and signature, so no copy downloads anything.
 
 A release's date is when it is signed, so a nightly is always newer than the
 live stable release, and `next` needs no merge of `master` to be released
-after a stable. Beta copies run whichever of beta and stable was released
-later, so for a few hours after a stable release (until the next nightly)
-they run that stable release.
+after a stable. Beta copies from 27 on run the higher version of beta and
+stable when both are calendar versions (a nightly toward 27.2 stays above a
+27.1 fix); 6.x copies run whichever was released later, so for a few hours
+after a stable release (until the next nightly) they run that stable
+release.
 
 A stable release, start to finish:
 
-1. Merge `next` into `master` with the version set
-   (`npm version --no-git-tag-version 6.2.0`).
+1. Merge `next` into `master`. Nothing is bumped: the upload stamps the
+   version (add `--fix` for a fix).
 2. On the Windows computer with the signing tools, upload it with `--sign`
    ([Publishing by hand](#publishing-by-hand)).
 3. On the release server: `sudo wingman-release stable`. It sees that stable
@@ -306,10 +310,11 @@ release on GitHub:
 - **beta**: `gh workflow run publish.yml` cuts `nightly-YYYYMMDD` from
   `next`, unless either channel already serves that commit.
   `-f tag=nightly-YYYYMMDD` publishes an existing tag on `next` or `master`.
-- **stable**: tag the version bump on master and push the tag
-  (`git tag v6.2.0 && git push origin v6.2.0`). Then run
-  `gh workflow run publish.yml -f tag=v6.2.0`. A tag that is not on master,
-  or that does not match the version, fails the run. The runner cannot sign
+- **stable**: tag master with the version the release stamps and push the
+  tag (`git tag v27.1.0 && git push origin v27.1.0`). Then run
+  `gh workflow run publish.yml -f tag=v27.1.0`. A tag that is not on master,
+  or that names another version than the stamp (`--expect-version`), fails
+  the run. The runner cannot sign
   the PowerShell scripts, so stable is uploaded from the desktop with
   `--sign` first; the run then only records the release, because it sees
   `channels/stable.json` already names the commit.
@@ -370,7 +375,9 @@ npm run release:ftp -- --channel stable --sign --platform win32-x64 --upload ftp
 Remove-Item Env:EDITH_FTP_PASSWORD
 ```
 
-Use `--channel beta` (from `next`, without `--sign`) for a beta. Without `--upload` it only builds and signs
+Add `--fix` for a fix release. `--print-version` prints the version it would
+stamp and stops; `node scripts/release-version.js stamp` gives the same
+answer from versions passed to it (see [Versions](../docs/maintaining.md#versions)). Use `--channel beta` (from `next`, without `--sign`) for a beta. Without `--upload` it only builds and signs
 into `release/ftp/edith/` and lists what it would send, which is a safe
 rehearsal. Then check the release:
 
@@ -407,7 +414,7 @@ use nothing else from the file, then `install.mjs` from a copy in `Program
 Files\Wingman` with the SHA-256 it had when downloaded; its output is shown as it
 works. What `Invoke-Elevated` runs is itself copied there and
 checked the same way, since programs running as the user can change the
-temporary folder. Setup (shortcuts, the `edith` command) runs as the user.
+temporary folder. Setup (shortcuts, the `wingman` command) runs as the user.
 The PowerShell either starts is found as `src/windows-system.js` finds it
 (`Get-PowerShellProgram`): PowerShell 7 from Program Files when it is
 installed, else Windows PowerShell 5.1 from System32, by full path, since
@@ -415,7 +422,7 @@ some organizations block 5.1. `install.ps1` itself runs in whichever the
 user has, so both scripts stay free of syntax and commands only one of
 them has (`test/site.test.js` checks), and their tests run in every
 PowerShell the Windows runner has. Neither installs PowerShell 7.
-`EDITH_PER_USER=1` installs both in the user's own folder and asks for
+`WINGMAN_PER_USER=1` installs both in the user's own folder and asks for
 nobody; a copy already in the user's own folder is updated there.
 Neither ever installs Node.js. A release from before #565 still sets itself
 up with Node.js; for one of those, `install.ps1` looks for Node.js for that
@@ -442,8 +449,8 @@ dependencies archive continues where a dropped connection stopped). A refusal
 is reported in a few lines, never as the filter's page. On Windows the
 installed copy's `scripts/install-edith.ps1` then verifies and test-starts the
 desktop runtime and creates the shortcuts. Options are environment variables:
-`EDITH_CHANNEL=beta`, `EDITH_INSTALL_DIR`, on Windows `EDITH_PER_USER=1`, and
-on macOS and Linux `EDITH_BIN_DIR`. `test/site.test.js` covers signatures, tampering, unsafe
+`WINGMAN_CHANNEL=beta`, `WINGMAN_INSTALL_DIR`, on Windows `WINGMAN_PER_USER=1`, and
+on macOS and Linux `WINGMAN_BIN_DIR`. `test/site.test.js` covers signatures, tampering, unsafe
 paths, expiry, channels and the dependencies archive.
 
 Run again where Wingman is installed, the same command updates that copy. The
@@ -460,7 +467,7 @@ be using; the launcher starts the new release the next time Wingman starts.
 The bootstrap itself decides only two things: a git checkout or a copy from
 before 5.2 is left alone without asking the server, and a copy whose channel
 already runs the newest release downloads nothing beyond the manifest. It
-keeps the copy's channel unless `EDITH_CHANNEL` is set, and exits with 0 when
+keeps the copy's channel unless `WINGMAN_CHANNEL` is set, and exits with 0 when
 it installed or updated, 3 when there was nothing to do, 1 when it failed.
 `test/installer-update.test.js` and `test/site.test.js` publish releases that
 carry this checkout's installer and updater (`test/installer-release.js`), so
@@ -486,7 +493,8 @@ All of them print as one installer: a heading, one line per finished step
 On a terminal the running step is a single line that redraws, with a spinner
 and, for downloads, a progress bar (`createReporter` in `install.mjs`; the
 same shape in `scripts/install-edith.ps1`, which `install.ps1` runs with
-`EDITH_SETUP_NESTED=1` so it adds steps without a heading of its own).
+`WINGMAN_SETUP_NESTED=1`, and `EDITH_SETUP_NESTED=1` for a release before
+27.1, so it adds steps without a heading of its own).
 Output that is not a terminal gets the finished steps only, in ASCII, and
 `NO_COLOR` leaves the colours out of `install.mjs` and the shell scripts.
 Symbols follow the terminal: Windows Terminal and UTF-8 locales get `✓`, the

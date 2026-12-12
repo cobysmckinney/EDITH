@@ -56,7 +56,7 @@ const END_MARKER = "\n\u0001EDITH-END:";
 const STARTUP_STDERR_CHARS = 2_000;
 
 // Runs inside pwsh.exe or powershell.exe. Kept free of backticks and "${" so it can live
-// in a raw template literal. Reads its settings from EDITH_PS_CONFIG and
+// in a raw template literal. Reads its settings from WINGMAN_PS_CONFIG and
 // removes both environment variables so child processes never inherit them.
 export const SESSION_HOST_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -68,8 +68,8 @@ try { [Console]::OutputEncoding = $edithUtf8 } catch { }
 try { if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' } } catch { }
 $edithStdout = [Console]::OpenStandardOutput()
 $edithStderr = [Console]::OpenStandardError()
-$edithConfig = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:EDITH_PS_CONFIG)) | ConvertFrom-Json
-Remove-Item -LiteralPath Env:EDITH_PS_CONFIG, Env:EDITH_PS_BOOT -ErrorAction SilentlyContinue
+$edithConfig = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:WINGMAN_PS_CONFIG)) | ConvertFrom-Json
+Remove-Item -LiteralPath Env:WINGMAN_PS_CONFIG, Env:WINGMAN_PS_BOOT -ErrorAction SilentlyContinue
 $edithMark = [string][char]10 + [char]1 + 'EDITH-END:'
 $edithFlags = [Reflection.BindingFlags]'Instance,NonPublic,Public'
 # The console host creates its stdout writer the first time it writes, with
@@ -316,7 +316,7 @@ while ($true) {
 // Loads SESSION_HOST_SCRIPT from the environment so the command line stays
 // short. -Command (not -EncodedCommand) keeps the console host's error output
 // as live text instead of CLIXML buffered until the process exits.
-const HOST_LOADER = "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:EDITH_PS_BOOT)))";
+const HOST_LOADER = "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:WINGMAN_PS_BOOT)))";
 
 // Same exit-code rules as buildPowerShellScript in shell.js, but in the
 // session's global scope and without exiting: native exit code if set, else 1
@@ -481,8 +481,8 @@ export async function launchLocalHost({ config, cwd, spawn: spawnProcess = spawn
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
       env: shellEnvironment({
-        EDITH_PS_BOOT: Buffer.from(SESSION_HOST_SCRIPT, "utf8").toString("base64"),
-        EDITH_PS_CONFIG: Buffer.from(JSON.stringify(config), "utf8").toString("base64"),
+        WINGMAN_PS_BOOT: Buffer.from(SESSION_HOST_SCRIPT, "utf8").toString("base64"),
+        WINGMAN_PS_CONFIG: Buffer.from(JSON.stringify(config), "utf8").toString("base64"),
       }),
     });
   const exited = new Promise((resolve) => { child.once("exit", resolve); child.once("error", resolve); });
@@ -675,7 +675,7 @@ export class PowerShellSession {
   async #start(signal) {
     // 256-bit token; the pipe name is random too.
     const token = randomBytes(32).toString("hex");
-    const pipeName = `edith-ps-${process.pid}-${randomBytes(16).toString("hex")}`;
+    const pipeName = `wingman-ps-${process.pid}-${randomBytes(16).toString("hex")}`;
     const server = createServer();
     const diagnostic = this.#options.diagnosticName;
     let launched = null;

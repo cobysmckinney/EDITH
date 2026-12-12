@@ -10,6 +10,7 @@ import { visibleToolDefinitions, toolGroupCatalog, toolGuidanceLines } from "./t
 import { isHostRequestStart, unwrapInlineCode, FENCE_LINE } from "./host-requests.js";
 import { workspaceDirectory, hasChosenDirectory } from "./workspace.js";
 import { interactiveWebRoute } from "./web-routing.js";
+import { defaultProfile } from "./model-profiles.js";
 
 // Repeated at the end of every bridge request, where recent text weighs most.
 export const BRIDGE_REMINDER =
@@ -313,27 +314,34 @@ function mapHistoryMessage(message, index, mode, currentUserIndex) {
   };
 }
 
-// Native request layout, chosen for prompt caching:
-//   1. the stable client context (tool catalog, skill index, AGENTS.md,
-//      memory index), merged into the first message,
-//   2. the conversation, unchanged from one step to the next,
-//   3. the turn context (time, plan, active workflows), merged into the last
-//      message or sent as a final user message.
-// Bridge requests keep the catalog, actual user task and current step together
-// in the final user message. Referring to an earlier message is insufficient
-// for gateways that do not reliably expose that history to the model.
+// The request's layout comes from its model profile (src/model-profiles.js),
+// which decides per provider where the static client context goes:
+//   at "first": chosen for prompt caching,
+//     1. the stable client context (tool catalog, skill index, AGENTS.md,
+//        memory index), merged into the first message (role user) or as its
+//        own leading system or developer message,
+//     2. the conversation, unchanged from one step to the next,
+//     3. the turn context (time, plan, active workflows), merged into the last
+//        message or sent as a final user message.
+//   at "final": the catalog, actual user task and current step together in
+//     the final user message. Referring to an earlier message is
+//     insufficient for gateways that do not reliably expose that history to
+//     the model.
 // Merging instead of adding messages keeps strictly alternating roles for
 // gateways whose chat templates require it.
-//   history, mode          the frame's messages and tool protocol
+//   history                the frame's messages
+//   profile                the model profile: tool mode, layout, cache markers
+//   mode, promptCaching    without a profile: the default profile for them
 //   guidance, guidanceEnabled  AGENTS.md text, and whether it is sent
 //   skills                 the skill index (a subagent has none)
 //   toolDefinitions        the tools this request offers
 //   categories             client context sections ("Tool approval", ...)
-//   promptCaching, turnState  cache markers; the step's time, plan, notes, ...
+//   turnState              the step's time, plan, notes, ...
 //   subagent               a child frame's request (no OUTPUT RENDERING)
 export function buildRequestMessages({
   history,
-  mode,
+  profile = null,
+  mode = "bridge",
   guidance = "",
   guidanceEnabled: enabled = true,
   skills = [],
@@ -343,6 +351,10 @@ export function buildRequestMessages({
   turnState = {},
   subagent = false,
 }) {
+  const requestProfile = profile ?? defaultProfile(mode, { promptCaching });
+  const { toolMode, layout, cacheMarkers } = requestProfile;
+  // The current request is repeated after the context in the final message.
+  const repeatsRequest = layout.at === "final";
   let currentUserIndex = -1;
   for (let index = history.length - 1; index >= 0; index--) {
     if (isRealUserMessage(history[index])) {
@@ -351,10 +363,10 @@ export function buildRequestMessages({
     }
   }
 
-  let messages = history.map((message, index) => mapHistoryMessage(message, index, mode, currentUserIndex));
+  let messages = history.map((message, index) => mapHistoryMessage(message, index, toolMode, currentUserIndex));
   // Attached images travel with the current request only; older ones are
   // referenced by path and can be reopened with view_image.
-  if (mode !== "bridge" && turnState.currentImages?.length && currentUserIndex >= 0 && typeof messages[currentUserIndex].content === "string") {
+  if (!repeatsRequest && turnState.currentImages?.length && currentUserIndex >= 0 && typeof messages[currentUserIndex].content === "string") {
     messages[currentUserIndex] = { ...messages[currentUserIndex],
       content: [{ type: "text", text: messages[currentUserIndex].content }, ...turnState.currentImages] };
   }
@@ -369,37 +381,41 @@ export function buildRequestMessages({
   // Lets the caller record which skills were sent in full (keyword trigger,
   // name or an earlier use_skill), e.g. for skill usage statistics.
   turnState.onSelectedSkills?.(budgetWorkflows(workflows).filter((entry) => entry.included).map((entry) => entry.skill.name));
-  const context = buildRuntimeContext(mode, guidance, enabled, skillIndex(skills), toolDefinitions, extraCategories, turnState.toolGroups ?? [], { subagent });
+  const context = buildRuntimeContext(toolMode, guidance, enabled, skillIndex(skills), toolDefinitions, extraCategories, turnState.toolGroups ?? [], { subagent });
   const turnContext = buildTurnContext({
     now: turnState.now, currentMessage: history[currentUserIndex] ?? null, plan: turnState.plan ?? [], taskNotes: turnState.taskNotes ?? [],
-    workflows, notes: [...(turnState.notes ?? []), ...(mode === "bridge" ? [BRIDGE_REMINDER] : [])],
+    workflows, notes: [...(turnState.notes ?? []), ...(toolMode === "bridge" ? [BRIDGE_REMINDER] : [])],
   });
 
-  if (mode === "bridge") messages = bridgeRequestHistory(messages);
+  if (toolMode === "bridge") messages = bridgeRequestHistory(messages);
   const last = messages.at(-1);
   if (last?.role === "user") appendText(last, `\n\n${turnContext}`);
   else messages.push({ role: "user", content: turnContext });
 
-  const contextTarget = mode === "bridge" ? messages.at(-1) : messages[0];
-  if (mode === "bridge" && currentUserIndex >= 0) {
+  const contextTarget = repeatsRequest ? messages.at(-1) : messages[0];
+  if (repeatsRequest && currentUserIndex >= 0) {
     appendText(contextTarget, `\n\nCURRENT USER REQUEST (continue this task using the host results above)\n${history[currentUserIndex].content}`);
     if (turnState.currentImages?.length) {
       const parts = Array.isArray(contextTarget.content) ? contextTarget.content : [{ type: "text", text: contextTarget.content }];
       contextTarget.content = [...parts, ...turnState.currentImages];
     }
   }
-  if (contextTarget.role === "user") {
+  const cached = (text) => [{ type: "text", text, cache_control: { type: "ephemeral" } }];
+  if (layout.role !== "user") {
+    // Its own leading message, where the provider (or a runtime's system
+    // prompt, src/model-runtimes/common.js) weighs instructions most.
+    messages.unshift({ role: layout.role, content: cacheMarkers ? cached(context) : context });
+  } else if (contextTarget.role === "user") {
     const rest = Array.isArray(contextTarget.content) ? contextTarget.content : [{ type: "text", text: contextTarget.content }];
     const [head, ...tail] = rest;
     const merged = head?.type === "text" ? [{ type: "text", text: `\n\n${head.text}` }, ...tail] : rest;
     // Opt-in only: cache_control helps a provider/gateway that understands
     // Anthropic-style blocks, and a strict one could reject the field.
-    contextTarget.content = promptCaching || Array.isArray(contextTarget.content)
-      ? [{ type: "text", text: context, ...(promptCaching ? { cache_control: { type: "ephemeral" } } : {}) }, ...merged]
+    contextTarget.content = cacheMarkers || Array.isArray(contextTarget.content)
+      ? [{ type: "text", text: context, ...(cacheMarkers ? { cache_control: { type: "ephemeral" } } : {}) }, ...merged]
       : context + merged[0].text;
   } else {
-    messages.unshift({ role: "user", content: promptCaching
-      ? [{ type: "text", text: context, cache_control: { type: "ephemeral" } }] : context });
+    messages.unshift({ role: "user", content: cacheMarkers ? cached(context) : context });
   }
 
   return messages;

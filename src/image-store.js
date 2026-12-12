@@ -23,9 +23,10 @@ export const ownedByThisUser = (stats) => typeof process.getuid !== "function" |
 // number now (src/process-owner.js).
 export const leftOver = (owner, modifiedAt, { pid, alive }) => owner === pid || !alive(owner, modifiedAt);
 
-// edith-<kind>-<owner's pid>-<mkdtemp's six characters>
-const folderPrefix = (kind) => `edith-${kind}-`;
-const folderPattern = (kind) => new RegExp(`^edith-${kind}-(\\d{1,10})-[A-Za-z0-9]{6}$`);
+// wingman-<kind>-<owner's pid>-<mkdtemp's six characters>. Releases before
+// 27.1 named them edith-<kind>-...: what those left is removed too (#768).
+const folderPrefix = (kind) => `wingman-${kind}-`;
+const folderPattern = (kind) => new RegExp(`^(?:wingman|edith)-${kind}-(\\d{1,10})-[A-Za-z0-9]{6}$`);
 
 // Removes the folders of a kind whose process is gone. keep: this process's
 // own folder. Only real folders of this user's with exactly our names.

@@ -46,7 +46,7 @@ Object.assign(process.env, {
 });
 // Settings and provider keys from the developer's own environment.
 const { SETTINGS } = await import("../../src/settings-registry.js");
-const settingNames = new Set(SETTINGS.flatMap((entry) => [entry.key, entry.env].filter(Boolean)));
+const settingNames = new Set(SETTINGS.flatMap((entry) => [entry.key, ...[].concat(entry.env ?? [])].filter(Boolean)));
 for (const key of Object.keys(process.env)) {
   if (settingNames.has(key) || /^(?:EDITH_|WINGMAN_|OPENAI_|ANTHROPIC_|CLAUDE|CODEX_|BRAVE_|TAVILY_|SEARXNG_)/i.test(key)) delete process.env[key];
 }

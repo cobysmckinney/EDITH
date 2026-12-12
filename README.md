@@ -14,13 +14,13 @@ Windows (PowerShell; Wingman goes in Program Files, so Windows asks for an admin
 irm https://agent.ascii.computer/install.ps1 | iex
 ```
 
-macOS and Linux (adds the `edith` command for the terminal interface):
+macOS and Linux (adds the `wingman` command for the terminal interface):
 
 ```
 curl -fsSL https://agent.ascii.computer/install.sh | bash
 ```
 
-The installer verifies the signed release and every file's checksum before installing. On Windows it then downloads and checks the desktop runtime and creates Wingman shortcuts on the Desktop and in the Start Menu. For the beta channel, set `EDITH_CHANNEL=beta` first; to install on Windows without an administrator, set `EDITH_PER_USER=1` (Wingman then goes in your own folder). On macOS and Linux the desktop app needs an Electron you provide (`EDITH_ELECTRON_PATH`).
+The installer verifies the signed release and every file's checksum before installing. On Windows it then downloads and checks the desktop runtime and creates Wingman shortcuts on the Desktop and in the Start Menu. For the beta channel, set `WINGMAN_CHANNEL=beta` first; to install on Windows without an administrator, set `WINGMAN_PER_USER=1` (Wingman then goes in your own folder). On macOS and Linux the desktop app needs an Electron you provide (`WINGMAN_ELECTRON_PATH`).
 
 From a git checkout instead: `npm ci`, then `npm start desktop`. More in [Installing and updating](docs/installing.md).
 
@@ -64,6 +64,7 @@ Wingman saves a debug pack to `~/.edith/debug` whenever something fails. Packs h
 - [Commands](docs/commands.md): every slash command (generated)
 - [Terminal](docs/terminal.md): the terminal interface, a maintenance tool
 - [Maintaining Wingman](docs/maintaining.md): development, tests, built files and releases
+- [Releases on GitHub (plan)](docs/github-releases-plan.md): moving releases to GitHub Releases and the website to GitHub Pages
 
 ## License
 

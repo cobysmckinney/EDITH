@@ -28,6 +28,10 @@ function run(home, script, args = [], env = {}) {
 }
 
 const lines = (text) => text.trim().split(/\r?\n/);
+// --version's first line (src/cli-usage.js versionLine): "Wingman 6.4.0" before
+// 27, else the name people see and the stored version, such as "Wingman 27.1
+// (27.1.0)" or, in a checkout of a beta line, "Wingman 27.1 dev (abc1234) (27.1.0-beta)".
+const VERSION_LINE = /^Wingman (?:\d+\.\d+\.\d+|\d+\.\d+\S* .*\(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?\))$/;
 
 test("--version and --help print and end without opening the terminal interface or setup", (t) => {
   const home = folder(t);
@@ -36,7 +40,7 @@ test("--version and --help print and end without opening the terminal interface 
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, "");
     const [name, commit, copy, node, ...rest] = lines(result.stdout);
-    assert.match(name, /^Wingman \d+\.\d+\.\d+/);
+    assert.match(name, VERSION_LINE);
     assert.match(commit, /^Commit:   ([0-9a-f]{7,40}, committed \d{4}-\d{2}-\d{2}|unknown)$/);
     assert.match(copy, /^Copy:     git checkout in .+ \(updated with git\)$/);
     assert.equal(node, `Node.js:  ${process.version}`);
@@ -305,7 +309,9 @@ test("a file that is too large or not a pack is refused with a plain message", (
 });
 
 test("--version describes a git checkout and an installed copy", (t) => {
-  assert.match(versionText(repo), /^Wingman \d+\.\d+\.\d+\nCommit:   .+\nCopy:     git checkout in .+\nNode\.js:  v/);
+  const [name, ...rest] = versionText(repo).split("\n");
+  assert.match(name, VERSION_LINE);
+  assert.match(rest.join("\n"), /^Commit:   .+\nCopy:     git checkout in .+\nNode\.js:  v/);
   const installed = join(folder(t), "EDITH");
   mkdirSync(join(installed, "versions"), { recursive: true });
   writeFileSync(join(installed, "package.json"), JSON.stringify({ version: "5.0.0" }));

@@ -5,8 +5,8 @@ import { LogoMark } from './Logo.jsx';
 import { chatStatusView, chatTitle, relativeTime, canSettle, sidebarSections } from './chat-store.js';
 import { botSidebarView, botChatOf, botChatsWaiting, chatsWithoutBots } from './bots-view.js';
 import { whenLabel, useStoredFlag, useDismiss, useFocusAfterRender, RenameField } from './ui.jsx';
-import { navLayout, menuIndexAfterKey } from './nav-view.js';
-import { withShortcut } from '../shortcuts.js';
+import { BOT_PLACES, navLayout } from './nav-view.js';
+import { shortcutKeys, withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
 
 // Shortcut keys shown in the tooltips of the controls that have one.
@@ -81,8 +81,8 @@ const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRe
 // Whether a folding group is open, remembered across launches.
 const useRememberedOpen = useStoredFlag;
 
-// A sidebar section that folds away under its heading. `urgent` shows the
-// count as a badge (chats waiting on you) instead of a quiet number.
+// A band of the sidebar that folds away under its heading. `urgent` shows
+// the count as a badge (chats waiting on you) instead of a quiet number.
 function SidebarGroup({ id, label, count, urgent, storageKey, openByDefault = true, actions, children }) {
   const [open, setOpen] = useRememberedOpen(storageKey, openByDefault);
   return <section className={`side-group ${id}-group`} aria-label={label}>
@@ -129,13 +129,12 @@ const BotItem = memo(function BotItem({ bot, chat, selected, onOpen, onRun, onMa
   </li>;
 });
 
-// Bots stay pinned at the top: what each is doing, or when it runs next.
+// Bots, under the chats: what each is doing, or when it runs next. Below the
+// list, labelled links to all bots and to Schedule (one list with the bots
+// once #757 lands).
 function BotsGroup({ bots, list, selectedChatId, page, onOpenBot, onRunBot, onManageBot, onNewBot, onNavigate }) {
-  const actions = <>
-    <button type="button" className="icon-button" aria-label="New bot" title="New bot" onClick={onNewBot}><Icon name="plus" size={14} /></button>
-    <button type="button" id="nav-bots" className="icon-button" aria-label="Open Bots" title="All bots" onClick={() => onNavigate('bots')}><Icon name="arrow" size={14} /></button>
-  </>;
-  // A bot's chat that waits on the user is in no chat section: say so here.
+  const actions = <button type="button" className="icon-button" aria-label="New bot" title="New bot" onClick={onNewBot}><Icon name="plus" size={14} /></button>;
+  // A bot's chat that waits on the user is in no chat band: say so here.
   const waiting = botChatsWaiting(bots, list);
   return <SidebarGroup id="bots" label="Bots" count={waiting || (bots?.length ?? 0)} urgent={waiting > 0} storageKey="edith.botsOpen" actions={actions}>
     {bots?.length
@@ -145,95 +144,75 @@ function BotsGroup({ bots, list, selectedChatId, page, onOpenBot, onRunBot, onMa
           onOpen={onOpenBot} onRun={onRunBot} onManage={onManageBot} />;
       })}</ul>
       : bots && <button type="button" id="bots-list" className="side-empty" onClick={onNewBot}>Make a bot for a job Wingman should keep doing</button>}
+    <p className="side-links">
+      {BOT_PLACES.map(({ id, label }) => <button key={id} type="button" id={`nav-${id}`} className="side-link" aria-current={page === id ? 'page' : undefined}
+        onClick={() => onNavigate(id)}>{label}</button>)}
+    </p>
   </SidebarGroup>;
 }
 
-// The sections without an icon of their own, in a menu that opens upward
-// from the More button. revealed: the tour holds the menu open to point at
-// an item in it, without taking focus.
-function MoreMenu({ pages, page, revealed, onNavigate }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef(null);
-  const trigger = useRef(null);
-  const current = pages.find(entry => entry.id === page);
-  const items = () => [...(root.current?.querySelectorAll('[role=menuitem]') ?? [])];
-  useEffect(() => {
-    if (!open) return undefined;
-    const all = items();
-    (all.find(item => item.getAttribute('aria-current') === 'page') ?? all[0])?.focus();
-  }, [open]);
-  useDismiss(open, root, () => setOpen(false));
-  const onKeyDown = event => {
-    if (!open) return;
-    if (event.key === 'Escape') { event.preventDefault(); setOpen(false); trigger.current?.focus(); return; }
-    if (event.key === 'Tab') { setOpen(false); return; }
-    const all = items(), at = all.indexOf(document.activeElement);
-    const next = menuIndexAfterKey(event.key, at, all.length);
-    if (next !== at) { event.preventDefault(); all[next]?.focus(); }
-  };
-  const label = current ? `More sections (showing ${current.label})` : 'More sections';
-  return <span ref={root} className="nav-more" onKeyDown={onKeyDown}>
-    <button ref={trigger} type="button" id="nav-more" className={`nav-icon${current ? ' active' : ''}`} aria-haspopup="menu" aria-expanded={open || revealed}
-      aria-controls="nav-menu" aria-label={label} title={current ? `More · ${current.label}` : 'More'} onClick={() => setOpen(value => !value)}>
-      <Icon name="more" size={17} />
-    </button>
-    {(open || revealed) && <div id="nav-menu" className="nav-menu" role="menu" aria-label="More sections">
-      {pages.map(({ id, label: name, icon }) => <button key={id} type="button" role="menuitem" id={`nav-${id}`} className="nav-menu-item"
-        aria-current={page === id ? 'page' : undefined} onClick={() => { setOpen(false); onNavigate(id); }}>
-        <Icon name={icon} size={16} /><span>{name}</span>
-      </button>)}
-    </div>}
-  </span>;
-}
-
-// The foot of the sidebar: the browser and the pinned sections as icons, the
-// other sections under More, and Settings apart on the right.
-function SectionNav({ page, featurePacks, browserOpen, revealMore, onNavigate, onToggleBrowser }) {
-  const { pinned, more } = navLayout(featurePacks);
-  const item = ({ id, label, icon }, domId = `nav-${id}`) => <button key={id} type="button" id={domId} className="nav-icon"
-    aria-current={page === id ? 'page' : undefined} aria-label={label} title={tip(label, SHORTCUT_OF[id])} onClick={() => onNavigate(id)}>
-    <Icon name={icon} size={17} />
+// A place's row: its icon and its name. A place opens in the main area.
+// dot: why the row has a dot, such as an update waiting for an
+// administrator on Settings (updates-view.js settingsDot); '' for none.
+function PlaceRow({ id, label, icon, page, onNavigate, dot = '', domId = `nav-${id}` }) {
+  const name = dot ? `${label} · ${dot}` : label;
+  return <button type="button" id={domId} className={`place-row${dot ? ' has-dot' : ''}`} aria-current={page === id ? 'page' : undefined}
+    aria-label={dot ? `${label} (${dot})` : undefined}
+    title={SHORTCUT_OF[id] ? tip(name, SHORTCUT_OF[id]) : (dot ? name : undefined)} onClick={() => onNavigate(id)}>
+    <Icon name={icon} size={16} /><span>{label}</span>{dot && <span className="nav-dot" aria-hidden="true" />}
   </button>;
-  return <nav className="page-nav" aria-label="Sections">
-    <div className="nav-icons">
-      {/* Not a page: Wingman's browser opens as a panel beside whatever is shown. */}
-      <button type="button" id="nav-browser" className="nav-icon" aria-pressed={browserOpen} aria-label="Browser" title={tip('Browser', 'toggle-browser')} onClick={onToggleBrowser}>
-        <Icon name="globe" size={17} />
-      </button>
-      {pinned.map(entry => item(entry))}
-      {more.length > 0 && <MoreMenu pages={more} page={page} revealed={revealMore} onNavigate={onNavigate} />}
-    </div>
-    {item({ id: 'settings', label: 'Settings', icon: 'settings' }, 'settings')}
-  </nav>;
 }
 
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, featurePacks, collapsed, onToggle, browserOpen, onToggleBrowser, revealMore,
+// The search box: until the command palette exists (board M8) it opens
+// History with its search taking the keyboard, as Ctrl+K does.
+function SearchButton({ onSearch }) {
+  const keys = shortcutKeys('history', { mac: IS_MAC });
+  return <button type="button" id="sidebar-search" className="sidebar-search" onClick={onSearch} aria-keyshortcuts={keys.replaceAll('Cmd', 'Meta').replaceAll('Ctrl', 'Control')}
+    title={tip('Search chats in History', 'history')}>
+    <Icon name="search" size={15} /><span className="sidebar-search-label">Search chats</span>{keys && <kbd aria-hidden="true">{keys.replace('+', ' ')}</kbd>}
+  </button>;
+}
+
+// The sidebar (board M1): search and New chat; then Needs you, Chats and
+// Bots; then the places as labelled rows (Skills, Memory, History, and
+// Scripts and Changes with the Windows admin pack); Help and Settings at the
+// foot. Places open in the main area and are never tabs. settingsDot: an
+// update waits for an administrator (updates-view.js settingsDot).
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, featurePacks, collapsed, onToggle, onSearch, settingsDot = false,
   onNewChat, onSelect, onRename, onClose, onSettle, onClearSettled, onNavigate, onOpenBot, onRunBot, onManageBot, onNewBot }) {
   const now = useMinuteClock();
-  // A bot's chat opens from the bot's row, not from the chat sections.
-  const { attention, working, open: openChats, settled } = sidebarSections(chatsWithoutBots(list, bots));
+  // A bot's chat opens from the bot's row, not from the chat bands.
+  const { attention, chats, settled } = sidebarSections(chatsWithoutBots(list, bots));
+  const { places, foot } = navLayout(featurePacks);
   const listProps = { selectedChatId, page, now, onSelect, onRename, onClose, onSettle };
-  return <aside id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}`} aria-label="Chats and sections">
+  const placeProps = { page, onNavigate };
+  return <aside id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}`} aria-label="Chats and places">
     <div className="sidebar-top">
       <span className="brand"><LogoMark size={26} small={false} />{BRAND}</span>
       <button type="button" className="icon-button" onClick={onToggle} aria-label="Hide sidebar" title={tip('Hide sidebar', 'toggle-sidebar')}><Icon name="panel" size={17} /></button>
     </div>
+    <SearchButton onSearch={onSearch} />
     <button id="new-chat" type="button" className="new-chat" onClick={onNewChat} title={tip('New chat', 'new-chat')}><Icon name="plus" size={16} /> New chat</button>
     <div className="sidebar-scroll">
-      <BotsGroup bots={bots} list={list} selectedChatId={selectedChatId} page={page}
-        onOpenBot={onOpenBot} onRunBot={onRunBot} onManageBot={onManageBot} onNewBot={onNewBot} onNavigate={onNavigate} />
-      <nav className="chat-nav" aria-label="Open chats">
-        {attention.length > 0 && <SidebarGroup id="attention" label="Needs attention" count={attention.length} urgent storageKey="edith.attentionOpen">
+      <nav className="chat-nav" aria-label="Chats">
+        {attention.length > 0 && <SidebarGroup id="attention" label="Needs you" count={attention.length} urgent storageKey="edith.attentionOpen">
           <ChatList id="attention-list" items={attention} {...listProps} /></SidebarGroup>}
-        {working.length > 0 && <SidebarGroup id="working" label="Working" count={working.length} storageKey="edith.workingOpen">
-          <ChatList id="working-list" items={working} {...listProps} /></SidebarGroup>}
-        {openChats.length > 0 && <SidebarGroup id="open" label="Open" count={openChats.length} storageKey="edith.openChatsOpen">
-          <ChatList id="chat-list" items={openChats} {...listProps} /></SidebarGroup>}
+        <SidebarGroup id="chats" label="Chats" count={chats.length} storageKey="edith.openChatsOpen">
+          <ChatList id="chats-list" items={chats} {...listProps} />
+        </SidebarGroup>
         {settled.length > 0 && <SidebarGroup id="settled" label="Settled" count={settled.length} storageKey="edith.settledOpen" openByDefault={false}
           actions={<button type="button" className="text-button small-button settled-clear" title="Close settled chats; their conversations stay in History" onClick={onClearSettled}>Clear</button>}>
           <ChatList id="settled-list" items={settled} {...listProps} /></SidebarGroup>}
       </nav>
+      <BotsGroup bots={bots} list={list} selectedChatId={selectedChatId} page={page}
+        onOpenBot={onOpenBot} onRunBot={onRunBot} onManageBot={onManageBot} onNewBot={onNewBot} onNavigate={onNavigate} />
     </div>
-    <SectionNav page={page} featurePacks={featurePacks} browserOpen={browserOpen} revealMore={revealMore} onNavigate={onNavigate} onToggleBrowser={onToggleBrowser} />
+    <nav id="places" className="places" aria-label="Places">
+      {places.map(place => <PlaceRow key={place.id} {...place} {...placeProps} />)}
+    </nav>
+    <nav className="sidebar-foot" aria-label="Help and settings">
+      {foot.map(place => <PlaceRow key={place.id} {...place} {...placeProps} domId={place.id === 'settings' ? 'settings' : undefined}
+        dot={place.id === 'settings' && settingsDot ? 'an update needs an administrator' : ''} />)}
+    </nav>
   </aside>;
 });

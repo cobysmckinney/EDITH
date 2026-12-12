@@ -3,13 +3,15 @@
 // (src/context-window.js), and the notes the chat shows about it.
 //   readRequestTunables()          a request's settings, with its budget
 //   contextEndpoints(selection)    the endpoints the next request may use
+//   requestProfile(mode, tunables, selection)  the model profile requests
+//                                  are built with (src/model-profiles.js)
 //   applyContextBudget(tunables)   sets tunables.maxContextChars / contextBudget
 //   refreshContextBudget(frame)    before a frame's first request
 // adoptStatedLimit(error) saves a limit the server stated when it refused a
 // request as too long (used by the loop, src/agent/turn-loop.js).
 import { readTunables } from "../config.js";
 import { resolveContextBudget, describeContextBudget, UNKNOWN_WINDOW_TOKENS } from "../context-window.js";
-import { requestPlan } from "../load-balancer.js";
+import { planProfile, requestPlan } from "../load-balancer.js";
 import { readProviders, configuredWindow, endpointProvider, providerWindow, setProviderWindow } from "../providers.js";
 import { providerLabel } from "../request-failure.js";
 
@@ -59,6 +61,16 @@ export function installContextBudget(ctx) {
     const endpoints = plan?.routes?.length ? plan.routes : plan?.endpoint ? [plan.endpoint]
       : [{ apiUrl: process.env.API_URL, apiKey: process.env.API_KEY, model: plan?.model ?? process.env.MODEL }];
     return { kind, endpoints, state: plan?.state ?? null };
+  }
+
+  // The model profile (src/model-profiles.js) of the requests a frame
+  // sends: its provider's (the chat's own, a subagent's own, or the
+  // process-wide one), in the frame's tool mode, with PROMPT_CACHING.
+  // Read once per frame (see rootRequestContext).
+  function requestProfile(mode, tunables, selection = ctx.selection) {
+    let plan = null;
+    try { plan = requestPlan(process.env, readProviders, selection); } catch { /* the endpoint's own kind decides */ }
+    return planProfile(plan, process.env, { toolMode: mode, promptCaching: tunables?.promptCaching === true });
   }
 
   // Sets the request budget (maxContextChars) from the model's context window
@@ -114,5 +126,5 @@ export function installContextBudget(ctx) {
       (forSubagent ? "in Settings → Models (edit the provider and choose the model)." : "with /context window <tokens> (for example /context window 131072), or in Settings → Models."));
   }
 
-  return { readRequestTunables, contextEndpoints, applyContextBudget, refreshContextBudget };
+  return { readRequestTunables, contextEndpoints, requestProfile, applyContextBudget, refreshContextBudget };
 }

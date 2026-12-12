@@ -3,13 +3,18 @@
 // news-only ones); after an update, the steps whose `since` is newer than the
 // release whose tour was last seen show as "What's new".
 //
-// To announce a feature in a release: add a step with `since` set to that
-// release's version (package.json). `target` is a CSS selector; a step whose
+// To announce a feature in a release: add a step with `since` set to the
+// first release of its line, in three parts: '27.2.0' for Wingman 27.2
+// (src/update/version-scheme.js; a test checks the form). Nightlies toward
+// it (27.2.0-beta.20270415) show the step already, since the suffix is
+// ignored. `target` is a CSS selector; a step whose
 // target is missing (or has no `target`) shows as a centred card. `area` says
 // where the target lives, so the app can open or close the sidebar for it.
-// `reveal: 'more'` holds the sidebar's More menu open for a target inside it
-// (the sections that are not pinned in nav-view.js).
+// Every place has a labelled row in the sidebar (nav-view.js), so no target
+// is hidden in a menu.
 // `newsOnly` steps appear only in "What's new", not in the full tour.
+
+import { versionLine } from '../../update/version-scheme.js';
 
 export const BASELINE = '1.0.0';
 
@@ -29,22 +34,24 @@ export const TOUR_STEPS = [
   { id: 'browser', since: '5.3.0', area: 'chat', target: '#browser-toggle', title: 'Wingman\'s own browser',
     body: 'Wingman has a browser built in, so it works on websites directly instead of steering yours. Open it here to watch a page as Wingman works, or to click and type yourself. Sign in to a site once and Wingman can work there; it asks you to take over for sign-ins, codes and CAPTCHAs.' },
   { id: 'artifacts', since: '5.5.0', area: 'chat', target: '#artifact-toggle', title: 'Documents you can see and keep',
-    body: 'Ask for a report, a one-pager, a slide deck or a spreadsheet and Wingman makes it as a real file: an HTML page, a PDF, a PowerPoint presentation or an Excel workbook. It opens beside the conversation as an artifact. From there you can save a copy, open it in its own app, or ask Wingman to change it.' },
+    body: 'Ask for a report, a one-pager, a slide deck or a spreadsheet and Wingman makes it as a real file: an HTML page, a PDF, a PowerPoint presentation or an Excel workbook. It opens beside the conversation in the Files panel. From there you can save a copy, open it in its own app, or ask Wingman to change it.' },
   { id: 'activity', since: BASELINE, area: 'chat', target: '#activity-toggle', title: 'Activity and diagnostics',
     body: 'The full record of what Wingman did, token usage, and a debug pack to save if something goes wrong.' },
-  { id: 'tabs', since: '6.2.0', area: 'chat', target: '#workspace-tabs', title: 'Everything opens as a tab',
-    body: 'Chats, the browser, documents, Settings, History and the other sections open as tabs along the top. The browser and documents can sit beside the chat while you talk; their split button brings them to the front. Closing a chat\'s tab only hides it: the chat keeps working in the sidebar. Ctrl+Tab and Ctrl+1 to 9 move between tabs, and Ctrl+W closes one.' },
+  { id: 'tabs', since: '6.2.0', area: 'chat', target: '#workspace-tabs', title: 'Chats, the browser and files as tabs',
+    body: 'Chats, the browser and documents open as tabs along the top. The browser and documents can sit beside the chat while you talk; their split button brings them to the front. Closing a chat\'s tab only hides it: the chat keeps working in the sidebar. Ctrl+Tab and Ctrl+1 to 9 move between tabs, and Ctrl+W closes one.' },
   { id: 'chats', since: '5.0.0', area: 'sidebar', target: '#new-chat', title: 'Several chats at once',
-    body: 'Start a new chat while another one works. Chats sort themselves: Needs attention (an approval, a question or a fresh result), Working, then Open. Settle a chat when its work is done to move it out of the way; its conversation stays in History.' },
+    body: 'Start a new chat while another one works. A chat that needs your approval or answer moves up to Needs you. The others are under Chats, newest first: a spinner shows one at work, and a check marks a result you have not read yet. Settle a chat when its work is done to move it out of the way; its conversation stays in History.' },
+  { id: 'places', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#places', title: 'Places with names',
+    body: 'Skills, Memory and History have their own rows in the sidebar, with Help and Settings at its foot; there is no More menu. A place opens in the middle of the window, in the chat\'s stead, and never piles up as a tab: Back to chat, Escape or Ctrl+W take you back. Usage is now in Settings, and the Artifacts panel is now called Files.' },
   { id: 'bots', since: '5.1.0', area: 'sidebar', target: '.bots-group', title: 'Bots',
-    body: 'A bot is a task Wingman keeps doing, on a schedule or whenever you run it. Each run reads the bot\'s notebook and updates it with what it learned, so it gets better at the job. Your bots stay pinned at the top of the sidebar with what each is doing. Click one to chat with it: ask what it found, tell it what to change, or have it do the task while you watch. The arrow opens them all.' },
+    body: 'A bot is a task Wingman keeps doing, on a schedule or whenever you run it. Each run reads the bot\'s notebook and updates it with what it learned, so it gets better at the job. Your bots are listed under your chats with what each is doing or when it runs next. Click one to chat with it: ask what it found, tell it what to change, or have it do the task while you watch. All bots opens them all.' },
   { id: 'history', since: BASELINE, area: 'sidebar', target: '#nav-history', title: 'History',
-    body: 'Saved conversations. Pick one up where you left off.' },
-  { id: 'schedule', since: BASELINE, area: 'sidebar', reveal: 'more', target: '#nav-schedule', title: 'Schedule',
-    body: 'Recurring tasks, such as a weekday morning briefing, run on their own while Wingman is open. It is under More at the foot of the sidebar, along with Skills, Memory and Usage.' },
-  { id: 'skills', since: BASELINE, area: 'sidebar', reveal: 'more', target: '#nav-skills', title: 'Skills',
+    body: 'Saved conversations. Pick one up where you left off. The search box at the top of the sidebar, or Ctrl+K, searches them.' },
+  { id: 'schedule', since: BASELINE, area: 'sidebar', target: '#nav-schedule', title: 'Schedule',
+    body: 'Recurring tasks, such as a weekday morning briefing, run on their own while Wingman is open. Schedule is under your bots in the sidebar.' },
+  { id: 'skills', since: BASELINE, area: 'sidebar', target: '#nav-skills', title: 'Skills',
     body: 'Reusable workflows. Wingman can learn new ones from multi-step tasks; review and undo them here.' },
-  { id: 'memory', since: BASELINE, area: 'sidebar', reveal: 'more', target: '#nav-memory', title: 'Memory',
+  { id: 'memory', since: BASELINE, area: 'sidebar', target: '#nav-memory', title: 'Memory',
     body: 'What Wingman remembers about you and your work, carried into every session. Ask it to remember something, or edit the list here.' },
   { id: 'subagents', since: '5.0.0', newsOnly: true, title: 'Subagents',
     body: 'For bigger tasks Wingman can hand parts to subagents (a researcher, a verifier, a worker) that run at the same time and report back. Their steps appear nested in the reply.' },
@@ -54,19 +61,15 @@ export const TOUR_STEPS = [
     body: 'Wingman now fits each request to the model\'s context window and sends older results of a long task in shortened form. Activity shows how full the window is, or type /context.' },
   { id: 'live-output', since: '5.2.0', newsOnly: true, area: 'chat', target: '#conversation', title: 'See commands as they run',
     body: 'A running step now shows its output as it arrives. Expand it to follow along; when the step ends, its result takes the place of the live output.' },
-  { id: 'sidebar', since: '5.2.0', newsOnly: true, area: 'sidebar', target: '#sidebar', title: 'A calmer sidebar',
-    body: 'Your bots sit at the top, then chats grouped by what they need: Needs attention, Working, Open and Settled. The other sections are at the foot.' },
   { id: 'dictation', since: '5.4.0', newsOnly: true, area: 'chat', target: '#dictate', title: 'Dictate instead of typing',
     body: 'Click the microphone beside Send and speak: your words appear where the cursor is as you say them, punctuated. Pause, click again or press Enter to finish. Speech is turned into text on this computer and never leaves it. The first time, Wingman downloads the speech model once (about 660 MB).' },
-  { id: 'more-menu', since: '5.3.0', newsOnly: true, area: 'sidebar', reveal: 'more', target: '#nav-menu', title: 'Fewer icons in the sidebar',
-    body: 'The browser, History and Settings keep their icons at the foot of the sidebar. The other sections, such as Schedule, Skills, Memory and Usage, are now in the More menu beside them.' },
   { id: 'chat-folder', since: '5.3.0', newsOnly: true, area: 'chat', target: '#folder-pick', title: 'A folder for each chat',
     body: 'Choose a folder for a chat and Wingman works there: its file tools and commands start in that folder.' },
   { id: 'microsoft-365', since: '5.3.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Microsoft 365',
     body: 'Sign in to Microsoft 365 from Settings and Wingman can read and organise your mail, calendar and files. Anything that reaches other people or cannot be undone always asks first.' },
   { id: 'learn', since: '5.3.0', newsOnly: true, area: 'chat', target: '#composer', title: 'Teach Wingman your procedures',
     body: 'Type /learn with a folder of SOPs, a document, a page or a described workflow, and Wingman saves skills from it. Type /btw to ask a side question without interrupting the task.' },
-  { id: 'review-learning', since: '5.3.0', newsOnly: true, area: 'sidebar', reveal: 'more', target: '#nav-memory', title: 'Review what Wingman learned',
+  { id: 'review-learning', since: '5.3.0', newsOnly: true, area: 'sidebar', target: '#nav-memory', title: 'Review what Wingman learned',
     body: 'Memory shows where each memory came from, and you can undo learned ones. Correct a skill in Skills or just ask; suggested updates show as a diff.' },
   { id: 'bot-chats', since: '5.3.0', newsOnly: true, area: 'sidebar', target: '.bots-group', title: 'Every bot run in its chat',
     body: 'The report of each bot run now lands in that bot\'s chat, so you can ask about it right there.' },
@@ -79,7 +82,7 @@ export const TOUR_STEPS = [
   { id: 'updates', since: '5.2.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Smoother updates',
     body: 'Updates now download in the background, and only the files that changed. Restart to update opens the new version right away, while chats that are still working finish in the old one. Choose Stable or Beta in Settings, Updates. Files that older updates left behind are removed.' },
   { id: 'settings', since: BASELINE, area: 'sidebar', target: '#settings', title: 'Settings',
-    body: 'Providers and models, what Wingman may do without asking, and updates. You can take this tour again from Settings, Updates.' },
+    body: 'Providers and models, what Wingman may do without asking, usage, and updates. You can take this tour again from Settings, Updates.' },
   { id: 'tour', since: '5.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'A tour of Wingman',
     body: 'New users get a short tour on first launch, and updates show what changed, like this. Take the full tour any time from Settings, Updates.' },
 ];
@@ -96,7 +99,9 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-const majorMinor = version => String(version).split(/[-+]/)[0].split('.').slice(0, 2).join('.');
+// "27.1" for 27.1.0, a fix 27.1.2 and a nightly 27.1.0-beta.20270301 alike
+// (versionLine); "6.4" for 6.4.0.
+const majorMinor = version => versionLine(version) ?? String(version).split(/[-+]/)[0].split('.').slice(0, 2).join('.');
 
 function welcomeStep() {
   return { id: 'welcome', title: 'Welcome to Wingman',

@@ -116,7 +116,7 @@ export function remotePowerShellBody(body, { params = {}, files = [], connect })
     PS_PLAIN_TEXT,
     PS_JSON_READER,
     "$params = ConvertFrom-EdithJson $__edithParams",
-    "$EdithDir = Join-Path ([System.IO.Path]::GetTempPath()) ('edith-' + [guid]::NewGuid().ToString('N'))",
+    "$EdithDir = Join-Path ([System.IO.Path]::GetTempPath()) ('wingman-' + [guid]::NewGuid().ToString('N'))",
     "New-Item -ItemType Directory -Path $EdithDir -Force | Out-Null",
     "$__resultPath = Join-Path $EdithDir 'result.json'",
     "function Write-EdithResult($value) {",
@@ -164,7 +164,7 @@ export function remotePowerShellBody(body, { params = {}, files = [], connect })
 // `files` lists extra file names the script writes into $EdithDir.
 // `remote: { connect }` runs the body on another computer (see remotePowerShellBody).
 export async function runPowerShellJson(body, { params = {}, timeoutMs = 60_000, signal, files = [], run = runPowerShellScript, remote } = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "edith-ps-"));
+  const directory = mkdtempSync(join(tmpdir(), "wingman-ps-"));
   try {
     // The script goes in a file (an -EncodedCommand line is limited to 32K
     // characters); the command line only loads and runs it.

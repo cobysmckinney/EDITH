@@ -4,22 +4,24 @@ The desktop app is Wingman's main interface: `npm start desktop` from a checkout
 
 ## The window
 
-Everything you open is a tab in the strip along the top: chats, Wingman's browser, documents (artifacts), and the sections below. Picking a chat or a section in the left rail opens its tab, or brings it to the front if it is open already. The browser and documents can also sit beside the chat or section in front when the window is wide enough (the sidebar makes room if it has to): their split button moves them between the front and the side, and a line under a tab marks the one shown beside. Closing a chat's tab (its ×, a middle click or Ctrl+W) only hides it: the chat keeps working and stays in the sidebar; Close chat there ends it. Closing the browser's tab keeps its pages open. A tab shows when its chat is working or waits on you. The open tabs are kept across launches.
+The sidebar on the left holds, from the top:
 
-The left rail holds New chat and the sections, with live counts:
+- **Search chats** (Ctrl+K), which opens History with its search ready, and **New chat**.
+- **Needs you**: chats waiting for your approval or answer, or stopped by a problem. It shows only while one waits.
+- **Chats**: every other open chat, pinned ones first, then newest. A spinner shows a chat at work and a check a result you have not read yet. Settled chats are listed below them.
+- **Bots**: each bot with what it is doing or when it runs next. Click one to chat with it; **All bots** opens the Bots page (create task bots, run or teach them, read and edit what they learned, and read their recent runs) and **Schedule** the scheduled tasks. See [Bots and scheduled tasks](bots-and-schedules.md).
+- **Places**, each a labelled row: **Skills** (read every workflow, start one, or teach a new one; see [Skills and subagents](skills-and-subagents.md)), **Memory** (review, search, add, edit and forget memories; see [Web, memory and plans](web-and-memory.md)) and **History** (saved conversations, below), plus **Scripts** and **Changes** on Windows.
+- **Help** and **Settings** at the foot. Settings holds model providers, behavior, connections such as Microsoft 365, web search, context and cost, scheduling, permission rules, storage folders, updates and **Usage** (tokens used by every chat, helper and scheduled run). Saved API keys are never sent back to the window.
 
-- **Chat**: your conversations.
-- **Bots**: create task bots, chat with them, run or teach them, read and edit what they learned, and read their recent runs. See [Bots and scheduled tasks](bots-and-schedules.md).
-- **Memory**: review, search, add, edit and forget memories. See [Web, memory and plans](web-and-memory.md).
-- **Schedule**: create tasks with plain timing choices, run, pause and delete them, and read each task's last report.
-- **Skills**: read every workflow, start one, or teach a new one. See [Skills and subagents](skills-and-subagents.md).
-- **Settings**: model providers, behavior, connections such as Microsoft 365, web search, context and cost, scheduling, permission rules, storage folders and updates. Saved API keys are never sent back to the window.
+A place opens in the middle of the window, in the chat's stead, and replaces the place shown before it; it is never a tab. **Back to chat** at its top left, Escape or Ctrl+W bring the chat back.
 
-Saved conversations are listed below, kept ones first, then by period, each with its folder, model and length; scheduled runs are marked with a clock. Search matches titles at once and, a moment later, words inside conversations, with a snippet of where they appear. A row can be renamed (renaming a chat names its conversation too), kept (the pin) or deleted. A resumed conversation is listed once, however many recovery records continue it; deleting it removes them all. Only the chat on screen starts at launch; the others open their conversation when you first show or use them.
+Chats, Wingman's browser and documents (the Files panel) are tabs in the strip along the top. Picking a chat in the sidebar opens its tab, or brings it to the front if it is open already. The browser and documents can also sit beside the chat (or a place) when the window is wide enough (the sidebar makes room if it has to): their split button moves them between the front and the side, and a line under a tab marks the one shown beside. Closing a chat's tab (its ×, a middle click or Ctrl+W) only hides it: the chat keeps working and stays in the sidebar; Close chat there ends it. Closing the browser's tab keeps its pages open. A tab shows when its chat is working or waits on you. The open tabs are kept across launches.
+
+Saved conversations are listed in History, kept ones first, then by period, each with its folder, model and length; scheduled runs are marked with a clock. Search matches titles at once and, a moment later, words inside conversations, with a snippet of where they appear. A row can be renamed (renaming a chat names its conversation too), kept (the pin) or deleted. A resumed conversation is listed once, however many recovery records continue it; deleting it removes them all. Only the chat on screen starts at launch; the others open their conversation when you first show or use them.
 
 An empty conversation greets you with the date and a short brief: the next scheduled task, what Wingman remembers and the workflows ready, plus starters that fill the composer.
 
-Help (under More, or `/help` and `/docs`) shows the commands, the keyboard shortcuts and this manual by topic; type to narrow the topics and headings.
+Help (at the foot of the sidebar, or `/help` and `/docs`) shows the commands, the keyboard shortcuts and this manual by topic; type to narrow the topics and headings.
 
 ## Writing a message
 
@@ -59,7 +61,7 @@ The top bar shows the tokens used in the conversation; each finished reply's sum
 
 ## Wingman's browser
 
-Browser (the globe in the chat header and in the sidebar's icon row) opens Wingman's own browser in its tab, beside the chat, or in front when the window is narrow. It has its own page tabs, an address bar (a web address, or words to search for; your bookmarks are suggested as you type), back, forward and reload.
+Browser (the globe in the chat header) opens Wingman's own browser in its tab, beside the chat, or in front when the window is narrow. It has its own page tabs, an address bar (a web address, or words to search for; your bookmarks are suggested as you type), back, forward and reload.
 
 Keys in the browser: Ctrl+T opens a new tab, Ctrl+W closes the tab, Ctrl+Shift+T opens the tab closed last again (the last 10 are remembered while Wingman runs), Ctrl+PageDown and Ctrl+PageUp go to the next and previous tab, Ctrl+L goes to the address bar, Ctrl+R or F5 reloads, Alt+Left and Alt+Right go back and forward, and Ctrl+F finds text in the page (Enter and Shift+Enter go to the next and previous match, Esc closes it; the magnifier in the panel does the same). On macOS, Cmd works as Ctrl. A middle click on a tab closes it. Right-click in a page for its menu: open a link in a new tab or copy its address, copy or open an image, cut, copy and paste in a field (with spelling suggestions), search the web for the selected text, or back, forward, reload and copy the page's address. When a page cannot be opened (no connection, a site that does not exist or refuses, a certificate problem) the panel says why, keeps the address, and "Try again" loads it again.
 
@@ -86,9 +88,9 @@ To leave a page less to attack, Wingman's browser tabs and artifact pages go wit
 | WebGPU | Cannot be turned off per page: `navigator.gpu` stays with `disableBlinkFeatures` or `--disable-blink-features`. Without Chromium's WebGPU service (`--disable-features=WebGPUService`, set as the desktop starts) `requestAdapter()` finds no adapter, so sites fall back to WebGL, which still works. This applies to the whole app; Wingman's own window does not use WebGPU. | Yes |
 | JavaScript without the JIT (`--js-flags=--jitless`) | Applies to every renderer, Wingman's own window included; Electron cannot set it per page. Median of three runs: recursive fib(27) 4 → 29 ms, a 20-million-step loop 90 → 665 ms, regular expressions 115 → 630 ms, sorting 300,000 numbers 171 → 310 ms. JSON parsing and building 20,000 DOM nodes were unchanged. `WebAssembly` is undefined, which many sites need. | No |
 
-## Artifacts
+## Files
 
-Artifacts are documents Wingman makes for you as real files and shows beside the chat: an HTML page, a PDF, a PowerPoint presentation, or an Excel workbook. Ask for a report, a one-pager or a slide deck; the reply that made one shows a card for it, and the document opens in its own tab, beside the chat when there is room (the document icon in the chat header, which appears once a chat has artifacts and counts them). A workbook Wingman saves with `write_document` opens there too.
+Wingman makes documents for you as real files (artifacts) and shows them beside the chat in the Files panel: an HTML page, a PDF, a PowerPoint presentation, or an Excel workbook. Ask for a report, a one-pager or a slide deck; the reply that made one shows a card for it, and the document opens in its own tab, beside the chat when there is room (the Files button in the chat header, which appears once a chat has documents and counts them). A workbook Wingman saves with `write_document` opens there too.
 
 A page is shown live, a PDF in the built-in PDF viewer, and a presentation or workbook as a preview drawn from the file: slides with their text, tables, charts and pictures, or sheets as a grid with number formats and the results stored for formulas. The preview is simplified; Open shows the file in PowerPoint, Excel, your PDF reader or your browser. The panel also reloads the file, saves a copy where you choose, shows it in its folder, and lists every artifact of the chat. Ask Wingman to change a document and the panel shows the new version.
 
@@ -119,12 +121,12 @@ Use Cmd instead of Ctrl on a Mac, except for Ctrl+Tab. Each works anywhere in th
 | Ctrl+N | New chat |
 | Ctrl+Tab | Next tab (Ctrl+Shift+Tab: previous) |
 | Ctrl+1 … Ctrl+9 | The first … ninth tab |
-| Ctrl+W | Close the tab (a chat keeps going in the sidebar) |
+| Ctrl+W | Close the tab (a chat keeps going in the sidebar), or go back to the chat from a place |
 | Ctrl+J | Go to the message box |
 | Ctrl+. | Stop the shown chat's task |
 | Ctrl+B | Show or hide the sidebar |
 | Ctrl+Shift+B | Open or close the browser |
-| Ctrl+K | Search saved conversations (History) |
+| Ctrl+K | Search chats (History) |
 | Ctrl+, | Settings |
 | Ctrl+/ | The list of shortcuts (Help) |
 | Ctrl+= / Ctrl+- | Larger or smaller text (kept across launches) |

@@ -1,5 +1,5 @@
 import React, { memo, useState } from 'react';
-import { PageHeader, Empty, useLoader, formatTokens, SettingsLink } from './ui.jsx';
+import { Empty, useLoader, formatTokens, SettingsLink } from './ui.jsx';
 import { cachedPercent, formatCost } from './activity-view.js';
 
 const api = window.edith;
@@ -95,12 +95,13 @@ function ModelTable({ report }) {
   </section>;
 }
 
-// Token usage across every chat and scheduled run, over a chosen period.
-export const UsagePage = memo(function UsagePage({ refresh }) {
+// Token usage across every chat and scheduled run, over a chosen period:
+// Settings, Usage (a report, not a place of its own).
+export const UsageSettings = memo(function UsageSettings({ refresh }) {
   const [period, setPeriod] = useState('7d');
   const { data: report, error } = useLoader(() => api.usageReport(period), refresh, period);
-  return <main className="page" aria-label="Usage">
-    <PageHeader title="Usage" description="Tokens used by every chat, helper and scheduled run, as reported by your providers." />
+  return <div id="settings-usage">
+    <p className="settings-intro">Tokens used by every chat, helper and scheduled run, as reported by your providers.</p>
     <div className="page-toolbar">
       <div className="segmented" role="group" aria-label="Period">
         {PERIODS.map(([id, label]) => <button key={id} type="button" aria-pressed={period === id} onClick={() => setPeriod(id)}>{label}</button>)}
@@ -118,5 +119,5 @@ export const UsagePage = memo(function UsagePage({ refresh }) {
       : <Empty title="No usage recorded in this period">
         Token counts appear once a provider reports them. If replies finish but nothing shows here, turn on “Ask for token counts” in <SettingsLink tab="models" />.
       </Empty>)}
-  </main>;
+  </div>;
 });

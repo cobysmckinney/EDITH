@@ -277,5 +277,5 @@ test("the administrator's removal checks every path again against the folders Wi
   assert.match(script, /Wait-Process -Id 4321 -Timeout 120/);
   assert.match(script, /foreach \(\$path in @\('C:\\Program Files\\Wingman\\electron', 'C:\\Users\\o''neil\\Desktop\\Wingman\.lnk'\)\) \{ if \(Test-Removable \$path\) \{ Remove-Item/);
   // Program Files\Wingman goes too once only the copy of these steps is left in it.
-  assert.match(script, /Get-ChildItem -LiteralPath \$wingman -Force \| Where-Object \{ \$_\.Name -notlike '\.elevated-\*\.ps1' \}\)\) \{ Remove-Item -LiteralPath \$wingman -Recurse/);
+  assert.match(script, /Get-ChildItem -LiteralPath \$wingman -Force \| Where-Object \{ \$_\.Name -notlike '\.elevated-\*' \}\)\) \{ Remove-Item -LiteralPath \$wingman -Recurse/);
 });

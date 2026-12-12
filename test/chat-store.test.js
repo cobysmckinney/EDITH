@@ -280,7 +280,7 @@ test("sidebar status, titles and relative times", () => {
   assert.equal(chatStatusView({ status: "awaiting_approval", promptKind: "confirm" }).label, "Needs approval");
   assert.equal(chatStatusView({ status: "awaiting_approval", promptKind: "input" }).label, "Needs your answer");
   assert.equal(chatStatusView({ status: "error" }).tone, "error");
-  assert.equal(chatStatusView({ status: "done" }).label, "Done");
+  assert.equal(chatStatusView({ status: "done" }).label, "Finished", "not Done: that is what the user marks a chat (#748)");
   assert.equal(chatStatusView({ status: "bogus" }).status, "idle");
   assert.equal(chatTitle({ title: "  " }), "New chat");
   assert.equal(chatTitle({ title: "x".repeat(200) }).length, 80);

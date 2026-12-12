@@ -25,6 +25,8 @@ Choose a service to fill in its address; first-run setup in the terminal takes t
 
 Requests to every service go through the same `openai` SDK client.
 
+Each provider has a model profile, which decides how Wingman lays out its requests: **Cloud API** (OpenAI, Azure OpenAI, OpenRouter, Anthropic), **API gateway** (an address Wingman does not know; each request is kept self-contained), **Local server** (this computer or your network, such as Ollama, LM Studio or an Open WebUI on the LAN), and the **Claude Code** and **Codex** sign-ins. Wingman detects it from the service and address, and the provider list shows it. If it is wrong, for example for an Open WebUI server reached by a domain name, choose another under Model profile when editing the provider. In this release every profile sends the same requests as before; later releases use it to make requests cheaper per provider.
+
 Switching provider in a chat's model picker or in Settings writes its endpoint, key, model and tool mode to `~/.edith/config`, so the terminal and scheduled runs use the same choice. A gateway that needs the text bridge keeps it when you switch back to it.
 
 A saved key is only sent to the address it was saved for. Editing a provider with the key left blank keeps the key while the address (scheme, host, port and path) stays the same; any other address asks for its key again. `/settings` and first-run setup in the terminal follow the same rule.
@@ -44,7 +46,7 @@ In Settings, Models, Add a provider, choose Codex or Claude Code under Connectio
 - **Codex**: install the official Codex CLI on this computer and run `codex login` with ChatGPT. Wingman starts `codex app-server` over local stdio and asks it for the account and models. API-key-only Codex logins are not accepted for this connection. Codex keeps and refreshes its own tokens.
 - **Claude Code**: sign in with Claude Code on this computer. Wingman uses the pinned official Claude Agent SDK and its bundled runtime with that sign-in. What is available, and the usage limits, depend on the signed-in account.
 
-If Wingman cannot find the program, set `EDITH_CODEX_PATH` or `EDITH_CLAUDE_PATH` to its path (not a shell command). On Windows Wingman also resolves the standard npm Codex shim to its JavaScript entry point. In `~/.edith/config` (terminal and scheduled runs), `MODEL_RUNTIME=codex` or `MODEL_RUNTIME=claude` with `MODEL=<model-id>` selects them; first-run setup offers all three.
+If Wingman cannot find the program, set `WINGMAN_CODEX_PATH` or `WINGMAN_CLAUDE_PATH` to its path (not a shell command). On Windows Wingman also resolves the standard npm Codex shim to its JavaScript entry point. In `~/.edith/config` (terminal and scheduled runs), `MODEL_RUNTIME=codex` or `MODEL_RUNTIME=claude` with `MODEL=<model-id>` selects them; first-run setup offers all three.
 
 Wingman keeps its own conversation, skills, approvals and tools with these runtimes. They use Wingman's checked text bridge; their own tools, inherited MCP servers and hooks are turned off. Each model call starts a fresh runtime session with Wingman's bounded history and real image attachments, which adds startup time and does not resume the vendor's own threads. Stop and request timeouts end the runtime Wingman started; an incomplete reply is not run. Wingman adds no retry loop around them. Temperature, top-p and max-token overrides must be cleared for these providers; reasoning effort is passed on where supported. Never paste subscription tokens into Wingman's API-key field.
 

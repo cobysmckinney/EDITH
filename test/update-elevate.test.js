@@ -4,10 +4,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { DECLINED, elevatedCommand, elevatedSteps, elevationHost, lastLine, powerShellLiteral, requestScript, runElevated, windowsArgument } from "../src/update/elevate.js";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { DECLINED, elevatedCommand, elevatedOutputFolder, elevatedSteps, elevationHost, lastLine, powerShellLiteral, requestScript, runElevated, windowsArgument } from "../src/update/elevate.js";
 import { parseUpdateArguments, runUpdate, UP_TO_DATE } from "../src/update/update-cli.js";
+import { isProgressLine, latestProgress, progressLine } from "../src/update/progress-lines.js";
+
+const OUTPUT_ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
 test("PowerShell strings and Windows arguments are quoted so a path cannot end them", () => {
   assert.equal(powerShellLiteral("C:\\Users\\o'neil"), "'C:\\Users\\o''neil'");
@@ -18,12 +22,49 @@ test("PowerShell strings and Windows arguments are quoted so a path cannot end t
 
 test("the elevated steps run the program with its environment and report its exit code", () => {
   const steps = elevatedSteps({ program: "C:\\Program Files\\Wingman\\electron\\x\\electron.exe", args: ["C:\\Program Files\\Wingman\\app\\src\\main.js", "update", "--channel", "stable"],
-    env: { ELECTRON_RUN_AS_NODE: "1" }, output: "C:\\T\\o.txt", errors: "C:\\T\\e.txt", result: "C:\\T\\r.txt" });
-  assert.match(steps, /^\$ErrorActionPreference = 'Stop'\r\n\$env:ELECTRON_RUN_AS_NODE = '1'\r\n/);
+    env: { ELECTRON_RUN_AS_NODE: "1" }, outputId: OUTPUT_ID });
+  assert.match(steps, /^\$ErrorActionPreference = 'Stop'\r\n/);
+  assert.match(steps, /\r\n\$env:ELECTRON_RUN_AS_NODE = '1'\r\n\$process = Start-Process/);
   assert.ok(steps.includes(`-ArgumentList '"C:\\Program Files\\Wingman\\app\\src\\main.js" "update" "--channel" "stable"'`), steps);
-  assert.match(steps, /-RedirectStandardOutput 'C:\\T\\o\.txt' -RedirectStandardError 'C:\\T\\e\.txt'/);
-  assert.match(steps, /Set-Content -LiteralPath 'C:\\T\\r\.txt' -Encoding ASCII -Value \$process\.ExitCode$/);
-  assert.throws(() => elevatedSteps({ program: "x", env: { "A;B": "1" }, output: "o", errors: "e", result: "r" }), /Not an environment variable name/);
+  assert.ok(steps.includes("-RedirectStandardOutput (Join-Path $elevatedOutput 'output.txt') -RedirectStandardError (Join-Path $elevatedOutput 'errors.txt')"), steps);
+  assert.match(steps, /Set-Content -LiteralPath \(Join-Path \$elevatedOutput 'exit-code\.txt'\) -Encoding ASCII -Value \$process\.ExitCode$/);
+  assert.throws(() => elevatedSteps({ program: "x", env: { "A;B": "1" }, outputId: OUTPUT_ID }), /Not an environment variable name/);
+  assert.throws(() => elevatedSteps({ program: "x", outputId: "..\\..\\Users\\me" }), /Not an output folder id/);
+});
+
+// #728: a process running as the user could swap a folder in its own
+// temporary folder for a junction before the elevated write. So nothing the
+// elevated process writes goes there: it writes into a folder it creates
+// under Program Files\Wingman, found through Windows, which administrators
+// can write and users can only read.
+test("the elevated steps write only into a fresh folder under Program Files that users can read but not change", () => {
+  const steps = elevatedSteps({ program: "C:\\Program Files\\Wingman\\electron\\x\\electron.exe", args: ["update"], outputId: OUTPUT_ID });
+  const lines = steps.split("\r\n");
+  assert.equal(lines[1], "$wingmanFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'", "found through Windows, not an environment variable");
+  assert.doesNotMatch(steps, /\$env:(?:TEMP|TMP|ProgramFiles|ProgramW6432|LOCALAPPDATA|USERPROFILE)|GetTempPath|AppData|Temp\\/i, "nothing in the user's own folders");
+  assert.ok(lines.includes(`$elevatedOutput = Join-Path $wingmanFolder '.elevated-${OUTPUT_ID}'`));
+  // Every file the program and the steps write is in that folder.
+  const writes = steps.match(/-Redirect\w+ \([^)]*\)|Set-Content -LiteralPath \([^)]*\)/g);
+  assert.equal(writes.length, 3);
+  for (const write of writes) assert.match(write, /\(Join-Path \$elevatedOutput '[a-z-]+\.txt'\)/);
+  // Its access list: nothing inherited; Administrators and SYSTEM full
+  // control, Users read and execute; no one else.
+  assert.ok(lines.includes("$elevatedOutputAcl = New-Object System.Security.AccessControl.DirectorySecurity"));
+  assert.ok(lines.includes("$elevatedOutputAcl.SetAccessRuleProtection($true, $false)"), "inherited entries removed");
+  const grants = lines.filter((line) => line.startsWith("$elevatedOutputAcl.AddAccessRule"))
+    .map((line) => /SecurityIdentifier\('([^']+)'\)\), '(\w+)', 'ContainerInherit, ObjectInherit', 'None', 'Allow'/.exec(line).slice(1));
+  assert.deepEqual(grants, [["S-1-5-32-544", "FullControl"], ["S-1-5-18", "FullControl"], ["S-1-5-32-545", "ReadAndExecute"]]);
+  // Created before anything is written, failing if it is already there, and
+  // the access list set before the program starts.
+  const create = lines.indexOf("$null = New-Item -ItemType Directory -Path $elevatedOutput");
+  const acl = lines.indexOf("Set-Acl -LiteralPath $elevatedOutput -AclObject $elevatedOutputAcl");
+  const start = lines.findIndex((line) => line.startsWith("$process = Start-Process"));
+  assert.ok(create > 0 && acl > create && start > acl, steps);
+  assert.doesNotMatch(lines[create], /-Force/);
+  // Earlier runs' folders are removed; this run's stays for the desktop to read.
+  const cleanup = lines.find((line) => line.startsWith("Get-ChildItem -LiteralPath $wingmanFolder -Directory"));
+  assert.match(cleanup, /\$_\.Name -like '\.elevated-\*' -and \$_\.Name -ne '\.elevated-0f8fad5b-d9cb-469f-a165-70867728950e'/);
+  assert.ok(lines.indexOf(cleanup) < create);
 });
 
 test("the administrator runs only a copy under Program Files that has the SHA-256 written here", () => {
@@ -38,7 +79,7 @@ test("the administrator runs only a copy under Program Files that has the SHA-25
 });
 
 // A stand-in for powershell.exe: answers as the elevated steps would.
-function fakePowerShell(answer) {
+function fakePowerShell(answer, { async = false } = {}) {
   const calls = [];
   const run = (program, args, options) => {
     calls.push({ program, args, env: options?.env });
@@ -50,7 +91,8 @@ function fakePowerShell(answer) {
     assert.equal(createHash("sha256").update(text).digest("hex").toUpperCase(), hash, "the hash is of the file written");
     assert.equal(text.subarray(0, 3).toString("hex"), "efbbbf", "with a byte-order mark for Windows PowerShell");
     const child = new EventEmitter();
-    setImmediate(() => child.emit("close", answer(text.toString("utf8"))));
+    if (async) Promise.resolve(answer(text.toString("utf8"))).then((code) => child.emit("close", code));
+    else setImmediate(() => child.emit("close", answer(text.toString("utf8"))));
     return child;
   };
   return { run, calls };
@@ -89,18 +131,55 @@ test("runElevated says when nobody approved, and returns what the program said",
     { approved: false, exitCode: null, output: "", errors: "" });
   assert.equal(declined.calls[0].program, PWSH, "PowerShell 7 from Program Files when it is installed");
   assert.deepEqual(declined.calls[0].args.slice(0, 5), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"]);
-  const { writeFileSync } = await import("node:fs");
-  const ran = fakePowerShell((steps) => {
-    const path = (flag) => new RegExp(`${flag} '([^']+)'`).exec(steps)[1];
-    writeFileSync(path("-RedirectStandardError"), "Wingman: The release is not signed\n");
-    writeFileSync(/Set-Content -LiteralPath '([^']+)'/.exec(steps)[1], "1\r\n");
-    return 0;
-  });
-  const result = await runElevated({ program: "p.exe", args: ["a"], platform: "win32", run: ran.run, systemEnv, exists: () => true });
-  assert.equal(result.approved, true);
-  assert.equal(result.exitCode, 1);
-  assert.equal(lastLine(result.errors, result.output), "The release is not signed");
+  const outputRoot = mkdtempSync(join(tmpdir(), "wingman-elevated-output-"));
+  try {
+    const folderOf = (id) => join(outputRoot, `.elevated-${id}`);
+    const ran = fakePowerShell((steps) => {
+      const folder = folderOf(/'\.elevated-([0-9a-f-]{36})'/.exec(steps)[1]);
+      mkdirSync(folder);
+      writeFileSync(join(folder, "errors.txt"), "Wingman: The release is not signed\n");
+      writeFileSync(join(folder, "exit-code.txt"), "1\r\n");
+      return 0;
+    });
+    const result = await runElevated({ program: "p.exe", args: ["a"], platform: "win32", run: ran.run, systemEnv, exists: () => true, outputFolder: folderOf });
+    assert.equal(result.approved, true);
+    assert.equal(result.exitCode, 1);
+    assert.equal(lastLine(result.errors, result.output), "The release is not signed");
+  } finally { rmSync(outputRoot, { recursive: true, force: true }); }
   await assert.rejects(runElevated({ program: "p.exe", platform: "linux" }), /only for Windows/);
+});
+
+// Run with progress (its output is a file), update writes the running step
+// and each whole percent; the desktop reads the latest back.
+test("progress lines: one per step and percent, read back as the latest complete line", async () => {
+  assert.equal(progressLine("Desktop runtime"), "Progress: Desktop runtime");
+  assert.equal(progressLine("Desktop runtime", 40), "Progress 40%: Desktop runtime");
+  assert.equal(progressLine("", 140), "Progress 100%: Working");
+  assert.ok(isProgressLine("Progress 40%: Downloading"));
+  assert.ok(!isProgressLine("Updated Wingman 6.1.0 to 6.2.0  stable channel"));
+  assert.equal(latestProgress(""), null);
+  assert.equal(latestProgress("Progress 40%: Downl"), null, "a line still being written is not read");
+  assert.deepEqual(latestProgress("Progress: Downloading\nProgress 7%: Downloading\n12 files\n"), { step: "Downloading", percent: 7 });
+  assert.deepEqual(latestProgress("Progress: Dependencies\r\n"), { step: "Dependencies", percent: null });
+  assert.equal(lastLine("", "Progress: Downloading\nUnpacking  checking every file\nProgress 3%: Desktop runtime\n"), "Unpacking  checking every file",
+    "a failure is never explained by a progress line");
+
+  const lines = [];
+  const install = async ({ report }) => {
+    report.start("Downloading", "the release");
+    for (const received of [0, 1, 2, 50, 51, 100]) report.update(`${received} of 100 MB`, received / 100);
+    report.done("12 files, 3 MB", "every file matches its signed SHA-256");
+    report.start("Desktop runtime", "downloading");
+    report.update("", 0.999);
+    return { status: "updated", version: "6.3.0", from: "6.2.0", channel: "stable" };
+  };
+  await runUpdate([], { root: "/pf/Wingman", write: (line) => lines.push(line), install, platform: "linux", progress: true });
+  assert.deepEqual(lines, ["Progress: Downloading", "Progress 0%: Downloading", "Progress 1%: Downloading", "Progress 2%: Downloading",
+    "Progress 50%: Downloading", "Progress 51%: Downloading", "Progress 100%: Downloading", "12 files, 3 MB  every file matches its signed SHA-256",
+    "Progress: Desktop runtime", "Progress 99%: Desktop runtime", "Updated Wingman 6.2.0 to 6.3.0  stable channel"]);
+  const quiet = [];
+  await runUpdate([], { root: "/pf/Wingman", write: (line) => quiet.push(line), install, platform: "linux" });
+  assert.ok(!quiet.some(isProgressLine), "at a terminal, only the finished steps");
 });
 
 test("update takes a channel, a runtime folder and releases to keep, and says what it did", async () => {
@@ -125,6 +204,45 @@ test("update takes a channel, a runtime folder and releases to keep, and says wh
   assert.deepEqual(lines, ["Updated Wingman 6.2.0 to 6.3.0  stable channel"]);
   const current = async () => ({ status: "up-to-date", version: "6.2.0", channel: "beta" });
   assert.equal(await runUpdate([], { root: "/pf/Wingman", write: () => {}, install: current, platform: "linux" }), UP_TO_DATE);
+});
+
+// The output folder's files, as the elevated steps would write them, read
+// back while the program runs and when it has ended. Runs on every platform:
+// the stand-in writes where the steps say.
+test("runElevated reads the program's output from the elevated folder while it runs, and its exit code after", async () => {
+  const outputRoot = mkdtempSync(join(tmpdir(), "wingman-elevated-output-"));
+  try {
+    const folderOf = (id) => join(outputRoot, `.elevated-${id}`);
+    let release;
+    const seen = [];
+    const ran = fakePowerShell((steps) => {
+      const id = /'\.elevated-([0-9a-f-]{36})'/.exec(steps)[1];
+      assert.equal(/Join-Path \$wingmanFolder '\.elevated-([0-9a-f-]{36})'/.exec(steps)[1], id);
+      const folder = folderOf(id);
+      mkdirSync(folder);
+      writeFileSync(join(folder, "output.txt"), "Progress: Downloading\nProgress 40%: Downloading\n");
+      return new Promise((done) => { release = () => {
+        writeFileSync(join(folder, "output.txt"), "Progress: Downloading\nProgress 40%: Downloading\nUpdated Wingman 6.2.0 to 6.3.0  stable channel\n");
+        writeFileSync(join(folder, "exit-code.txt"), "0\r\n");
+        done(0);
+      }; });
+    }, { async: true });
+    const running = runElevated({ program: "p.exe", args: ["update"], platform: "win32", run: ran.run, systemEnv, exists: () => true,
+      outputFolder: folderOf, pollMs: 5, onOutput: (text) => seen.push(text) });
+    while (!seen.length) await new Promise((done) => setTimeout(done, 5));
+    assert.deepEqual(latestProgress(seen.at(-1)), { step: "Downloading", percent: 40 });
+    release();
+    const result = await running;
+    assert.equal(result.approved, true);
+    assert.equal(result.exitCode, 0);
+    assert.equal(lastLine(result.errors, result.output), "Updated Wingman 6.2.0 to 6.3.0  stable channel");
+    // The steps file in the temporary folder is input only, and is removed.
+    const stepsPath = /Copy-Item -LiteralPath '([^']+)'/.exec(Buffer.from(ran.calls[0].args.at(-1), "base64").toString("utf16le").replaceAll("''", "'"))[1];
+    assert.throws(() => readFileSync(stepsPath), /ENOENT/);
+  } finally { rmSync(outputRoot, { recursive: true, force: true }); }
+  // Where it is read by default: Program Files\Wingman, as the steps find it.
+  assert.equal(elevatedOutputFolder(OUTPUT_ID, { ProgramW6432: "D:\\Programs", ProgramFiles: "D:\\Programs (x86)" }),
+    join("D:\\Programs", "Wingman", `.elevated-${OUTPUT_ID}`));
 });
 
 test("update lets every user record the release they run, under Program Files", async () => {

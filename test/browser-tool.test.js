@@ -345,10 +345,10 @@ function outlineOf(build) {
   const page = standInPage(build);
   const saved = Object.fromEntries(Object.keys(page).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   for (const [name, value] of Object.entries(page)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-  delete globalThis.__edithPageAgent;
+  delete globalThis.__pageAgentState;
   try { return pageOutline(pageAgent({ method: "outline" })); }
   finally {
-    delete globalThis.__edithPageAgent;
+    delete globalThis.__pageAgentState;
     for (const [name, descriptor] of Object.entries(saved)) { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else delete globalThis[name]; }
   }
 }

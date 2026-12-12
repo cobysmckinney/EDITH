@@ -326,6 +326,7 @@ export function installCommandHandlers(ctx) {
     const customErrors = ctx.userTools.filter((t) => t.error).map((t) => `${t.filename} (${t.error})`);
     return (
       `Mode: ${ctx.toolMode}\n` +
+      `Model profile: ${ctx.requestProfile(ctx.toolMode, {}).label} (chosen per provider in the desktop app's Settings, Models)\n` +
       `Built-in tools: ${builtInNames}\n` +
       (groups ? `Tool groups (sent once loaded with load_tools or by calling one of their tools; reset by /new):\n${groups}\n` : "") +
       `Shell (${SHELL_TOOL_NAME}): ${SHELL_DESCRIPTION}. ` +
@@ -372,9 +373,11 @@ export function installCommandHandlers(ctx) {
     const tunables = ctx.readRequestTunables();
     const options = ctx.apiOptions(current, tunables);
     const definitions = probeDefinitions();
+    // Laid out as this chat's requests are, without cache markers.
+    const profile = ctx.requestProfile(mode, { ...tunables, promptCaching: false });
     // The probe's history, fitted to the budget, in Wingman's request format.
     const probeMessages = (history, tools) => {
-      const build = (items) => buildRequestMessages({ history: items, mode, guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: definitions,
+      const build = (items) => buildRequestMessages({ history: items, profile, guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: definitions,
         categories: { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)" } });
       const compaction = fitRequestHistory(history, build, tools, tunables.maxContextChars, tunables.keepRecentMessages);
       if (compaction) history.splice(0, history.length, ...compaction.history);

@@ -1,0 +1,257 @@
+// Model profiles (#788): one place that decides layout, caching and caps
+// per provider. One test per profile, detection from each preset, the
+// choice saved with a provider, and the request layout each field gives.
+import test, { after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const fixture = mkdtempSync(join(tmpdir(), "wingman-profiles-"));
+const originalEnv = { ...process.env };
+const home = join(fixture, "home");
+mkdirSync(home);
+process.env.HOME = home; process.env.USERPROFILE = home;
+
+const { CONFIG_DIR, CONFIG_PATH, PROVIDERS_PATH } = await import("../src/constants.js");
+const { PROFILE_IDS, detectProfileId, effectiveProfileId, modelFamily, modelProfile, defaultProfile, profileChoices, profileView } = await import("../src/model-profiles.js");
+const { PROVIDER_PRESETS, presetAddress } = await import("../src/provider-presets.js");
+const providers = await import("../src/providers.js");
+const { planProfile, requestPlan } = await import("../src/load-balancer.js");
+const { acceptsMaxTokens } = await import("../src/agent/output-cap.js");
+const { buildRequestMessages, BRIDGE_REMINDER } = await import("../src/protocol.js");
+const { runtimeInput } = await import("../src/model-runtimes/common.js");
+mkdirSync(CONFIG_DIR, { recursive: true });
+
+beforeEach(() => {
+  writeFileSync(CONFIG_PATH, "API_URL=https://gateway.example/v1\nAPI_KEY=first-key\nMODEL=model-a\nTOOL_MODE=bridge\n");
+  rmSync(PROVIDERS_PATH, { force: true });
+});
+after(() => {
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+const TODAY = { native: { role: "user", at: "first" }, bridge: { role: "user", at: "final" } };
+
+// ------------------------------------------------------------ profiles --
+
+test("runtime-claude: the Claude Code sign-in, cached by its system prompt, no output cap", () => {
+  const profile = modelProfile({ kind: "claude", model: "sonnet" }, { toolMode: "bridge" });
+  assert.equal(profile.id, "runtime-claude");
+  assert.equal(profile.cache, "system-prompt");
+  assert.equal(profile.acceptsOutputCap, false);
+  assert.deepEqual(profile.layout, TODAY.bridge);
+  assert.deepEqual(profileChoices("claude"), ["runtime-claude"]);
+});
+
+test("runtime-codex: the Codex sign-in, cached by its system prompt, no output cap", () => {
+  const profile = modelProfile({ kind: "codex", model: "gpt-5-codex" }, { toolMode: "bridge" });
+  assert.equal(profile.id, "runtime-codex");
+  assert.equal(profile.cache, "system-prompt");
+  assert.equal(profile.acceptsOutputCap, false);
+  assert.deepEqual(profile.layout, TODAY.bridge);
+  assert.equal(profile.family, "openai-reasoning");
+});
+
+test("openai-api: a known cloud API reuses an identical prefix and takes an output cap", () => {
+  const profile = modelProfile({ kind: "api", apiUrl: "https://api.openai.com/v1", model: "gpt-4.1" }, { toolMode: "native" });
+  assert.equal(profile.id, "openai-api");
+  assert.equal(profile.cache, "prefix");
+  assert.equal(profile.acceptsOutputCap, true);
+  assert.deepEqual(profile.layout, TODAY.native);
+});
+
+test("gateway: an unknown address, no caching assumed, today's self-contained bridge layout", () => {
+  const profile = modelProfile({ kind: "api", apiUrl: "https://gateway.example/v1" }, { toolMode: "bridge" });
+  assert.equal(profile.id, "gateway");
+  assert.equal(profile.cache, "none");
+  assert.equal(profile.acceptsOutputCap, true);
+  assert.deepEqual(profile.layout, TODAY.bridge);
+});
+
+test("local: a server on this computer or network keeps its cache for an identical prefix", () => {
+  const profile = modelProfile({ kind: "api", apiUrl: "http://192.168.1.20:3000/api" }, { toolMode: "native" });
+  assert.equal(profile.id, "local");
+  assert.equal(profile.cache, "local-prefix");
+  assert.equal(profile.acceptsOutputCap, true);
+  assert.deepEqual(profile.layout, TODAY.native);
+});
+
+test("every profile has today's layout in both tool modes, so requests are unchanged (#783 snapshot)", () => {
+  const endpoints = { "runtime-claude": { kind: "claude" }, "runtime-codex": { kind: "codex" }, "openai-api": { apiUrl: "https://api.openai.com/v1" },
+    gateway: { apiUrl: "https://gateway.example/v1" }, local: { apiUrl: "http://localhost:11434/v1" } };
+  assert.deepEqual(Object.keys(endpoints).sort(), [...PROFILE_IDS].sort());
+  for (const [id, endpoint] of Object.entries(endpoints)) {
+    for (const toolMode of ["native", "bridge"]) {
+      const profile = modelProfile(endpoint, { toolMode });
+      assert.equal(profile.id, id);
+      assert.equal(profile.toolMode, toolMode);
+      assert.deepEqual(profile.layout, TODAY[toolMode], `${id} ${toolMode}`);
+      assert.ok(Object.isFrozen(profile));
+    }
+  }
+});
+
+// ----------------------------------------------------------- detection --
+
+test("each preset of the provider editor is detected as its profile", () => {
+  const expected = { openai: "openai-api", openrouter: "openai-api", azure: "openai-api", "azure-government": "openai-api", anthropic: "openai-api",
+    ollama: "local", lmstudio: "local" };
+  assert.deepEqual(PROVIDER_PRESETS.map((preset) => preset.id).sort(), Object.keys(expected).sort(), "a new preset needs its profile here");
+  for (const preset of PROVIDER_PRESETS) {
+    const apiUrl = presetAddress(preset, "my-resource");
+    assert.equal(detectProfileId({ kind: "api", apiUrl }), expected[preset.id], preset.id);
+  }
+});
+
+test("other addresses: this computer and private networks are local, the rest a gateway", () => {
+  for (const apiUrl of ["http://localhost:8080/v1", "http://127.0.0.1:5000/v1", "http://[::1]:8000/v1", "http://10.0.0.5/v1",
+    "http://172.20.1.1:3000/api", "http://192.168.0.10/v1", "http://llm.local:8000/v1", "http://[fd12:3456::1]:8000/v1"]) {
+    assert.equal(detectProfileId({ apiUrl }), "local", apiUrl);
+  }
+  for (const apiUrl of ["https://chat.example.org/api", "http://172.32.0.1/v1", "https://8.8.8.8/v1", "not a url", ""]) {
+    assert.equal(detectProfileId({ apiUrl }), "gateway", apiUrl);
+  }
+  assert.equal(detectProfileId({ kind: "claude", apiUrl: "http://localhost/v1" }), "runtime-claude", "the kind decides first");
+});
+
+test("model family: OpenAI's reasoning models, with or without a vendor prefix", () => {
+  for (const model of ["o1", "o3-mini", "o4-mini", "gpt-5", "gpt-5.1-codex", "openai/o3", "OpenAI/GPT-5-mini"]) assert.equal(modelFamily(model), "openai-reasoning", model);
+  for (const model of ["gpt-4.1", "gpt-4o", "claude-sonnet-4", "llama3.1:8b", "omni-moderation", "", undefined]) assert.equal(modelFamily(model), "default", String(model));
+});
+
+test("a chosen profile wins where it suits the kind; otherwise the detected one is used", () => {
+  assert.deepEqual(effectiveProfileId({ apiUrl: "https://chat.example.org/api", profile: "local" }), { id: "local", detected: "gateway", chosen: "local" });
+  assert.deepEqual(effectiveProfileId({ apiUrl: "https://chat.example.org/api", profile: "runtime-claude" }), { id: "gateway", detected: "gateway", chosen: null });
+  assert.deepEqual(effectiveProfileId({ kind: "codex", profile: "local" }), { id: "runtime-codex", detected: "runtime-codex", chosen: null });
+  assert.deepEqual(effectiveProfileId({ apiUrl: "https://chat.example.org/api", profile: "unknown" }), { id: "gateway", detected: "gateway", chosen: null });
+});
+
+test("without a provider, requests use the gateway profile in the given tool mode", () => {
+  assert.equal(defaultProfile("native").id, "gateway");
+  assert.equal(defaultProfile("native").toolMode, "native");
+  assert.equal(defaultProfile("anything").toolMode, "bridge");
+  assert.equal(defaultProfile("native", { promptCaching: true }).cacheMarkers, true);
+  assert.equal(defaultProfile("native").cacheMarkers, false);
+});
+
+// ------------------------------------------------- saved with a provider --
+
+test("a provider keeps the profile chosen for it; blank goes back to the detected one", () => {
+  const saved = providers.saveProvider({ name: "Open WebUI", apiUrl: "https://chat.example.org/api", apiKey: "k", toolMode: "native", model: "qwen3", profile: "local" });
+  assert.equal(saved.profile, "local");
+  let view = providers.providersView(providers.readProviders(), "qwen3").providers.find((entry) => entry.id === saved.id);
+  assert.equal(view.modelProfile.id, "local");
+  assert.equal(view.modelProfile.chosen, "local");
+  assert.equal(view.modelProfile.detected, "gateway");
+  assert.deepEqual(view.modelProfile.choices.map((choice) => choice.id), ["openai-api", "gateway", "local"]);
+  assert.doesNotMatch(JSON.stringify(view), /"k"/, "no key in the view");
+
+  // Other edits keep it; the stored entry has only the id.
+  providers.saveProvider({ id: saved.id, name: "Renamed", apiUrl: "https://chat.example.org/api", apiKey: "", toolMode: "native" });
+  providers.updateActiveProvider({ toolMode: "bridge" }, undefined, saved.id);
+  const stored = JSON.parse(readFileSync(PROVIDERS_PATH, "utf8")).providers.find((entry) => entry.id === saved.id);
+  assert.equal(stored.profile, "local");
+
+  providers.saveProvider({ id: saved.id, name: "Renamed", apiUrl: "https://chat.example.org/api", apiKey: "", profile: "" });
+  view = providers.providersView(providers.readProviders()).providers.find((entry) => entry.id === saved.id);
+  assert.equal(view.profile, undefined);
+  assert.equal(view.modelProfile.id, "gateway");
+  assert.equal(view.modelProfile.chosen, null);
+});
+
+test("a profile that does not suit the provider is refused when saved and ignored when read", () => {
+  assert.throws(() => providers.saveProvider({ name: "Gateway", apiUrl: "https://gateway.example/v1", apiKey: "k", profile: "runtime-claude" }), /model profile/);
+  // A sign-in runtime has one profile: nothing is saved for it.
+  const runtime = providers.saveProvider({ kind: "claude", model: "sonnet", profile: "runtime-claude" });
+  assert.equal(runtime.profile, undefined);
+  writeFileSync(PROVIDERS_PATH, JSON.stringify({ version: 1, active: "p1", providers: [
+    { id: "p1", name: "A", apiUrl: "https://gateway.example/v1", apiKey: "k", toolMode: "bridge", models: ["m"], profile: "runtime-codex" },
+    { id: "p2", name: "B", apiUrl: "https://other.example/v1", apiKey: "k", toolMode: "bridge", models: ["m"], profile: "a-later-profile" },
+  ] }));
+  const state = providers.readProviders();
+  assert.deepEqual(state.providers.map((entry) => entry.profile), [undefined, undefined]);
+});
+
+test("profileView offers only API profiles to an API provider and none to choose for a runtime", () => {
+  assert.deepEqual(profileView({ kind: "codex" }).choices.map((choice) => choice.id), ["runtime-codex"]);
+  const view = profileView({ apiUrl: "http://localhost:1234/v1" });
+  assert.equal(view.id, "local");
+  assert.equal(view.chosen, null);
+  assert.ok(view.description.length > 10);
+});
+
+// --------------------------------------------------- request's profile --
+
+test("a request's profile comes from its provider, with the chosen profile and the chat's tool mode", () => {
+  const saved = providers.saveProvider({ name: "Open WebUI", apiUrl: "https://chat.example.org/api", apiKey: "k", toolMode: "native", model: "qwen3", profile: "local" });
+  const env = { API_URL: "https://gateway.example/v1", MODEL: "model-a", TOOL_MODE: "bridge" };
+  const own = planProfile(requestPlan(env, providers.readProviders, { providerId: saved.id, model: "qwen3" }), env, { toolMode: "bridge", promptCaching: true });
+  assert.equal(own.id, "local");
+  assert.equal(own.toolMode, "bridge", "the chat's tool mode, not the provider's");
+  assert.equal(own.cacheMarkers, true);
+  const fallback = planProfile(requestPlan(env, providers.readProviders, null), env);
+  assert.equal(fallback.id, "gateway");
+  assert.equal(fallback.toolMode, "bridge");
+  const runtime = planProfile(null, { MODEL_RUNTIME: "claude", MODEL: "sonnet" });
+  assert.equal(runtime.id, "runtime-claude");
+});
+
+test("the output cap follows the profile: sent to API endpoints, never to a sign-in runtime", () => {
+  assert.equal(acceptsMaxTokens(null, { env: { MODEL_RUNTIME: "api", API_URL: "https://gateway.example/v1" }, read: () => { throw new Error("none"); } }), true);
+  assert.equal(acceptsMaxTokens(null, { env: { MODEL_RUNTIME: "codex" }, read: () => { throw new Error("none"); } }), false);
+  const runtime = providers.saveProvider({ kind: "claude", model: "sonnet" });
+  assert.equal(acceptsMaxTokens({ providerId: runtime.id, model: "sonnet" }, { env: { API_URL: "https://gateway.example/v1" } }), false);
+});
+
+// ------------------------------------------------------- the layout --
+
+const history = [{ role: "user", content: "Read notes.txt" }];
+const build = (profile) => buildRequestMessages({ history, profile, guidance: "", guidanceEnabled: false, skills: [], categories: {}, turnState: { now: new Date(0) } });
+const text = (message) => typeof message.content === "string" ? message.content : message.content.map((part) => part.text ?? "").join("");
+
+test("a profile with today's layout builds exactly what the tool mode alone built", () => {
+  for (const mode of ["native", "bridge"]) {
+    for (const promptCaching of [false, true]) {
+      const legacy = buildRequestMessages({ history, mode, promptCaching, guidance: "", guidanceEnabled: false, skills: [], categories: {}, turnState: { now: new Date(0) } });
+      for (const endpoint of [{ kind: "claude" }, { kind: "codex" }, { apiUrl: "https://api.openai.com/v1" }, { apiUrl: "http://localhost:11434/v1" }]) {
+        assert.deepEqual(build(modelProfile(endpoint, { toolMode: mode, promptCaching })), legacy, `${JSON.stringify(endpoint)} ${mode} ${promptCaching}`);
+      }
+    }
+  }
+});
+
+test("the layout field decides where the client context goes", () => {
+  const native = build(defaultProfile("native"));
+  assert.equal(native.length, 1);
+  assert.ok(text(native[0]).startsWith("WINGMAN LOCAL CLIENT CONTEXT"));
+  const bridge = build(defaultProfile("bridge"));
+  assert.match(text(bridge.at(-1)), /CURRENT USER REQUEST[^]*Read notes\.txt$/);
+  assert.ok(text(bridge.at(-1)).includes(BRIDGE_REMINDER));
+
+  // A system or developer layout (#789, #791): its own leading message,
+  // which a sign-in runtime lifts into its system prompt.
+  for (const role of ["system", "developer"]) {
+    const profile = { ...defaultProfile("bridge"), layout: { role, at: "first" } };
+    const messages = build(profile);
+    assert.equal(messages[0].role, role);
+    assert.ok(text(messages[0]).startsWith("WINGMAN LOCAL CLIENT CONTEXT"));
+    assert.equal(messages[1].role, "user");
+    assert.doesNotMatch(text(messages[1]), /WINGMAN LOCAL CLIENT CONTEXT|CURRENT USER REQUEST/);
+    assert.ok(runtimeInput(messages).instructions.startsWith("WINGMAN LOCAL CLIENT CONTEXT"));
+    const marked = build({ ...profile, cacheMarkers: true });
+    assert.deepEqual(marked[0].content[0].cache_control, { type: "ephemeral" });
+  }
+});
+
+test("attached images go with the current request in either layout", () => {
+  const image = { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } };
+  const withImage = (profile) => buildRequestMessages({ history, profile, guidance: "", guidanceEnabled: false, skills: [], categories: {},
+    turnState: { now: new Date(0), currentImages: [image] } });
+  for (const profile of [defaultProfile("native"), defaultProfile("bridge"), { ...defaultProfile("bridge"), layout: { role: "system", at: "first" } }]) {
+    const parts = withImage(profile).flatMap((message) => Array.isArray(message.content) ? message.content : []);
+    assert.equal(parts.filter((part) => part.type === "image_url").length, 1, `${profile.toolMode} ${profile.layout.at}`);
+  }
+});

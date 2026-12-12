@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { processAlive } from "../process-owner.js";
 import { createImageStore, leftOver, ownedByThisUser } from "../image-store.js";
 
-// Folders are named edith-browser-pages-<owner's pid>-<six characters>.
+// Folders are named wingman-browser-pages-<owner's pid>-<six characters>
+// (edith-browser-pages-... before 27.1, still removed when left over).
 const KIND = "browser-pages";
 // Earlier versions wrote page-<pid>-<n> into one folder with a fixed name.
 const LEGACY_FOLDER = "edith-browser";

@@ -147,7 +147,7 @@ test("the renderer calls only what the bridge has, and the demo stands in for no
 // Bridge methods the renderer does not call by name, and why they stay.
 const NOT_CALLED_BY_NAME = new Map([
   ...["open", "reveal"].map((name) => [`artifacts.${name}`, "ArtifactPanel.jsx: api.artifacts[name]"]),
-  ...["back", "forward", "stop"].map((name) => [`browser.${name}`, "BrowserPanel.jsx: api.browser[name]"]),
+  ...["forward", "stop"].map((name) => [`browser.${name}`, "BrowserPanel.jsx: api.browser[name]"]),
   ...["cancel", "download", "remove"].map((name) => [`dictation.${name}`, "Dictation.jsx: api.dictation[action]"]),
 ]);
 

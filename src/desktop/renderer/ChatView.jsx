@@ -17,6 +17,7 @@ import { sentMessages } from './composer-input.js';
 import { conversationMarkdown } from './copy-markdown.js';
 import { copyText } from './clipboard.js';
 import { useCopied } from './ui.jsx';
+import { useChatActions } from './chat-actions.js';
 import { withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
 import { findAnchor, scrollToAnchor, followsAfterScroll } from './scroll-anchor.js';
@@ -218,7 +219,7 @@ function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen,
         aria-pressed={kept} aria-label={kept ? 'Stop keeping this conversation' : 'Keep this conversation'}
         title={kept ? 'Kept: History never removes this conversation to make room. Click to stop keeping it.' : 'Keep: History never removes this conversation to make room'}><Icon name="pin" size={16} /></button>}
       {artifacts > 0 && <button id="artifact-toggle" type="button" className="icon-button artifact-toggle" onClick={onToggleArtifacts} aria-pressed={artifactOpen === true}
-        aria-label={`Artifacts (${artifacts})`} title="Artifacts: the documents Wingman made in this chat"><Icon name="doc" size={16} /><span className="artifact-count" aria-hidden="true">{artifacts}</span></button>}
+        aria-label={`Files (${artifacts})`} title="Files: the documents Wingman made in this chat"><Icon name="doc" size={16} /><span className="artifact-count" aria-hidden="true">{artifacts}</span></button>}
       <button id="browser-toggle" type="button" className="icon-button" onClick={onToggleBrowser} aria-pressed={browserOpen === true}
         aria-label="Browser" title={withShortcut("Wingman's browser: watch it work on a site, or sign in yourself", 'toggle-browser', { mac: IS_MAC })}><Icon name="globe" size={16} /></button>
       <button id="activity-toggle" type="button" className="icon-button" onClick={onToggleActivity} aria-expanded={activityOpen} aria-controls="activity"
@@ -242,8 +243,10 @@ function CopyConversation({ text, onError }) {
 }
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
+// Its controls act through the window's chat actions (chat-actions.js).
 export const ChatView = memo(function ChatView({ chat, summary, bot = null, providers, overview, setupRequired, activityOpen, browserOpen, artifactOpen, savedDraft, savedScroll,
-  composeRequest, attachRequest, revealRequest = null, actions }) {
+  composeRequest, attachRequest, revealRequest = null }) {
+  const actions = useChatActions();
   const conversation = useRef(null);
   const input = useRef(null);
   const following = useRef(savedScroll?.following ?? true);

@@ -1,5 +1,5 @@
 import { normalizeConfigValue, readTunables } from '../config.js';
-import { SETTINGS, readSettings, validateSettingText } from '../settings-registry.js';
+import { SETTINGS, readSettings, settingSource, validateSettingText } from '../settings-registry.js';
 import { searchKeyConfigured } from '../search-key.js';
 
 const text = value => value === null || value === undefined ? '' : String(value);
@@ -33,8 +33,11 @@ export function desktopSettingsSnapshot(saved, env, agentsEnabled) {
   // STREAM_USAGE default as this process's requests use it.
   snapshot.agentsEnabled = agentsEnabled;
   snapshot.streamUsage = tunables.streamUsage;
-  // EDITH_KEEP_AWAKE in the environment wins over the saved value.
-  snapshot.keepAwakeFromEnvironment = env.EDITH_KEEP_AWAKE !== undefined;
+  // WINGMAN_KEEP_AWAKE (or EDITH_KEEP_AWAKE) in the environment wins over
+  // the saved value; Settings names the one that is set.
+  const keepAwake = settingSource('KEEP_AWAKE', saved, env);
+  snapshot.keepAwakeFromEnvironment = keepAwake.source === 'environment';
+  snapshot.keepAwakeVariable = snapshot.keepAwakeFromEnvironment ? keepAwake.name : '';
   return snapshot;
 }
 

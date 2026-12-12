@@ -1,9 +1,9 @@
 /* Desktop theme: solid black on white (light) and white on black (dark),
-   following the system setting. The ink carries the main action; colour is
-   kept for meaning: attention (amber) for anything that needs you, working
-   (violet) for what runs on its own, success (green) for done or connected,
-   danger (red) for an error or something destructive, and focus (violet)
-   for the keyboard. The one
+   following the system setting. Monochrome: the ink carries the main
+   action, what runs on its own and the keyboard focus, and links are
+   underlined in it. Colour is kept for meaning only: attention (amber) for
+   anything that needs you, success (green) for done or connected, danger
+   (red) for an error or something destructive. The one
    decorative touch is Wingman's gradient (--glow), a soft light under the
    message box and on the logo. Everything is set in the system sans. */
 
@@ -29,9 +29,9 @@
   --attention-tint: #1f160a;
   --danger: #ff8a80;
   --danger-tint: #2a1110;
-  --focus: #b39bff;
-  --working: #b39bff;
-  --working-tint: #17122b;
+  --focus: #fafafa;
+  --working: #fafafa;
+  --working-tint: #18181b;
   --well: #0a0a0b;
   --shadow: #000000b3;
   --scrim: #000000a6;
@@ -43,7 +43,7 @@
   --mono: 'Cascadia Code', Consolas, 'SF Mono', ui-monospace, monospace;
   --radius: 8px;
   --column: 780px;
-  font: 14px/1.55 var(--sans);
+  font: 15px/1.55 var(--sans);
   font-synthesis: none;
 }
 
@@ -70,9 +70,9 @@
     --attention-tint: #fff4e5;
     --danger: #c2352b;
     --danger-tint: #fdecea;
-    --focus: #6d4ae0;
-    --working: #6d4ae0;
-    --working-tint: #f1edfd;
+    --focus: #0a0a0a;
+    --working: #0a0a0a;
+    --working-tint: #f4f4f5;
     --well: #fafafa;
     --shadow: #0000001f;
     --scrim: #0000004d;
@@ -100,8 +100,8 @@ h1, h2, h3, p { margin: 0; }
 .text-button { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; border-radius: var(--radius); color: var(--muted); font-size: 13px; }
 .text-button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 /* A pointer to a Settings tab inside running text (SettingsLink): reads as a link. */
-.settings-link { display: inline; padding: 0; border: 0; background: none; color: var(--success); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.settings-link:hover { color: var(--ink); }
+.settings-link { display: inline; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.settings-link:hover { text-decoration-thickness: 2px; }
 .primary-button, .outline-button, .danger-button {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   height: 36px; padding: 0 15px; border-radius: var(--radius); font-size: 13px; font-weight: 600; white-space: nowrap;
@@ -172,9 +172,14 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .logo-mark { flex: none; color: var(--ink); }
 .logo-cut { fill: var(--logo-cut, var(--ground)); }
 .logo-ring { stroke: var(--logo-cut, var(--ground)); }
+/* Until the command palette (board M8), the search box opens History's search. */
+.sidebar-search { display: flex; align-items: center; gap: 8px; width: calc(100% - 28px); height: 36px; margin: 0 14px 8px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--faint); font-size: 13px; text-align: left; }
+.sidebar-search:hover { border-color: var(--faint); color: var(--muted); }
+.sidebar-search-label { flex: 1; }
+.sidebar-search kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--faint); font: 12px var(--sans); }
 .new-chat { margin: 0 14px 10px; height: 38px; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: var(--radius); background: var(--control); color: var(--ink); font-weight: 600; }
 .new-chat:hover:not(:disabled) { background: var(--hover); }
-/* Bots and the chat sections scroll together between New chat and the section icons. */
+/* The chat bands and Bots scroll together between New chat and the places. */
 .sidebar-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 10px 12px; scrollbar-width: thin; }
 .sidebar-heading { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
 .side-group { margin-top: 14px; }
@@ -231,20 +236,19 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .chat-menu button { padding: 7px 10px; border-radius: 5px; text-align: left; font-size: 13px; }
 .chat-menu button:hover, .chat-menu button:focus-visible { background: var(--hover); }
 .chat-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--attention); color: var(--on-primary); font-size: 11px; font-weight: 700; letter-spacing: 0; }
-/* The foot: a few icons, the other sections in the More menu above them; Settings sits apart on the right. */
-.page-nav { position: relative; display: flex; align-items: center; gap: 4px; padding: 10px 14px 16px; }
-.nav-icons { flex: 1; display: flex; align-items: center; gap: 2px; }
-.nav-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius); color: var(--faint); }
-.nav-icon:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-.nav-icon[aria-current=page], .nav-icon.active, .nav-icon[aria-expanded=true] { background: var(--raised); color: var(--ink); }
-.nav-more { display: inline-flex; }
-.nav-menu { position: absolute; z-index: 10; left: 14px; bottom: calc(100% - 4px); display: flex; flex-direction: column; gap: 1px; width: 200px; padding: 4px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--raised); box-shadow: 0 12px 30px var(--shadow); }
-.nav-menu-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 5px; color: var(--muted); font-size: 13px; text-align: left; }
-.nav-menu-item svg { flex: none; color: var(--faint); }
-.nav-menu-item:hover, .nav-menu-item:focus-visible { background: var(--hover); color: var(--ink); }
-.nav-menu-item:focus-visible { outline-offset: -2px; }
-.nav-menu-item[aria-current=page] { color: var(--ink); font-weight: 600; }
-.nav-menu-item[aria-current=page] svg { color: var(--ink); }
+/* The places: labelled rows under the chats, Help and Settings at the foot (board M1). */
+.places, .sidebar-foot { flex: none; display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; border-top: 1px solid var(--line); }
+.sidebar-foot { flex-direction: row; gap: 2px; padding: 6px 10px 12px; }
+.sidebar-foot .place-row { flex: 1; }
+.place-row { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 12px; border-radius: var(--radius); color: var(--muted); font-size: 13.5px; text-align: left; }
+.place-row svg { flex: none; color: var(--faint); }
+.place-row:hover { background: var(--hover); color: var(--ink); }
+.place-row[aria-current=page] { background: var(--raised); color: var(--ink); font-weight: 600; }
+.place-row[aria-current=page] svg { color: var(--ink); }
+.side-links { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 4px 10px 0 34px; font-size: 12px; }
+.side-link { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+.side-link:hover, .side-link[aria-current=page] { color: var(--ink); }
+.side-link[aria-current=page] { font-weight: 600; }
 .show-sidebar { position: relative; }
 /* How many chats wait on you, on a "Show sidebar" button while the sidebar is hidden. */
 .icon-button.has-badge { position: relative; }
@@ -345,7 +349,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .message-content pre { position: relative; white-space: pre; overflow: auto; margin: 16px 0; padding: 16px; border-radius: var(--radius); background: var(--well); }
 .message-content code { font: 12.5px/1.55 var(--mono); padding: 2px 4px; border-radius: 2px; background: var(--code-tint); }
 .message-content pre code { padding: 0; background: none; }
-.message-content a { color: var(--success); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.message-content a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .copy-code { position: sticky; float: right; left: 100%; top: 0; margin: -6px -6px 0 8px; padding: 3px 8px; border-radius: 5px; background: var(--hover); color: var(--muted); font: 600 11px/1.4 var(--sans); opacity: 0; transition: opacity .12s; }
 .message-content pre:hover .copy-code, .copy-code:focus-visible { opacity: 1; }
 .table-wrap { overflow-x: auto; margin: 12px 0 16px; white-space: normal; }
@@ -624,6 +628,10 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .toast { position: absolute; z-index: 15; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: min(560px, calc(100% - 32px)); padding: 8px 8px 8px 14px; border-radius: 10px; background: var(--danger-tint); color: var(--danger); box-shadow: 0 12px 30px var(--shadow); font-size: 13px; }
 
 /* Pages: history, memory, schedule, skills, settings */
+/* A place in the main area, in the chat's stead, with Back to chat. */
+.place { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.place-back { position: absolute; top: 10px; left: 14px; z-index: 2; gap: 6px; padding: 0 10px 0 6px; background: var(--ground); color: var(--ink); font-weight: 600; }
+.settings-intro { margin: -8px 0 18px; color: var(--muted); }
 .page { flex: 1; min-height: 0; overflow: auto; padding: 44px max(32px, calc((100% - 820px) / 2)) 72px; container-type: inline-size; }
 .page-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 14px 20px; margin-bottom: 30px; }
 .page-header > div:first-child { flex: 1 1 340px; }
@@ -906,7 +914,11 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .settings-card > .tour-row { margin-top: 0; }
 .update-ready-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 12px 8px 16px; border-bottom: 1px solid var(--line); background: var(--success-tint); color: var(--ink); font-size: 13px; }
 .update-ready-bar > span { flex: 1 1 240px; }
-.update-ready-bar.is-fallback { background: var(--attention-tint); }
+.update-ready-bar.is-fallback, .update-ready-bar.is-admin { background: var(--attention-tint); }
+.update-ready-bar .outline-button svg { vertical-align: -2px; }
+.update-bar-progress { width: 120px; accent-color: var(--attention); }
+.place-row.has-dot { position: relative; }
+.nav-dot { position: absolute; top: 7px; left: 23px; width: 7px; height: 7px; border-radius: 50%; background: var(--attention); }
 .background-banner { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; padding: 12px 14px; border-radius: var(--radius); background: var(--success-tint); color: var(--ink); font-size: 13px; }
 .provider-row { display: flex; align-items: center; gap: 14px; }
 .provider-row .row-title { flex-wrap: wrap; }
@@ -1051,10 +1063,24 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-tab:hover:not(.selected) { background: var(--hover); color: var(--muted); }
 .browser-tab-open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 2px 0 10px; font-size: 12px; text-align: left; }
 .browser-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A tab whose page was unloaded to save memory: its title in italics. */
+.browser-tab.unloaded .browser-tab-title { font-style: italic; }
+/* "+n": the tabs the strip has no room for, in a native list. */
+.browser-more-tabs { flex: none; height: 26px; min-width: 32px; padding: 0 8px; border-radius: 13px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.browser-more-tabs:hover { background: var(--hover); color: var(--ink); }
 .browser-tab-close { width: 24px; height: 24px; margin-right: 3px; font-size: 15px; color: var(--faint); }
 .browser-head-actions { flex: none; display: flex; align-items: center; gap: 2px; padding-bottom: 2px; }
 .browser-agent-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--working); }
-.browser-toolbar { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px; background: var(--ground); }
+.browser-toolbar { flex: none; position: relative; display: flex; align-items: center; gap: 4px; padding: 6px 8px; background: var(--ground); }
+/* The loading line: a hairline along the toolbar's foot, in stages. It is
+   inside the toolbar, so it never moves the page. */
+.browser-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; pointer-events: none; }
+.browser-progress > span { display: block; height: 100%; background: var(--working); transition: width .3s ease; }
+.browser-downloading { color: var(--working); }
+/* The page's zoom, while not 100 %: press to reset. */
+.browser-zoom-chip { position: absolute; right: 6px; height: 22px; padding: 0 8px; border-radius: 11px; background: var(--raised); color: var(--muted); font-size: 11px; font-weight: 600; }
+.browser-zoom-chip:hover { color: var(--ink); }
+.browser-address.zoomed input { padding-right: 62px; }
 .browser-address { flex: 1; min-width: 0; position: relative; display: flex; align-items: center; }
 .browser-address input { min-height: 32px; padding: 5px 12px; border-radius: 16px; border-color: var(--line); background: var(--panel); font-size: 13px; }
 .browser-security { position: absolute; left: 11px; display: inline-flex; color: var(--faint); pointer-events: none; }
@@ -1077,7 +1103,31 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-bookmark-detail { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browser-bookmark-remove { width: 24px; height: 24px; margin-right: 4px; font-size: 15px; color: var(--faint); }
 .browser-empty-bookmarks { flex: 0 1 auto; min-height: 0; width: min(100%, 440px); margin-top: 10px; display: flex; flex-direction: column; gap: 6px; overflow: auto; text-align: left; }
-.browser-agent-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 14px; background: var(--working-tint); color: var(--working); font-size: 12px; }
+/* The line under the page: the link under the pointer (the user's or
+   Wingman's), what Wingman is doing, loading, downloads, zoom. Always there
+   while a tab is shown, so the page never jumps. */
+.browser-status { flex: none; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px 0 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.browser-status.working, .browser-status.agent-link { color: var(--working); }
+.browser-status-lead { flex: none; color: var(--faint); }
+.browser-status-lead.agent { color: var(--working); font-weight: 600; }
+.browser-status-host { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600; }
+.browser-status-path { flex: 0 1 auto; min-width: 0; margin-left: -8px; overflow: hidden; text-overflow: ellipsis; color: var(--faint); }
+.browser-status-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.browser-status .text-button { flex: none; margin-left: auto; }
+/* The star's editor: a strip under the toolbar that pushes the page down. */
+.browser-bookmark-editor { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; padding: 10px 14px; background: var(--panel); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.browser-editor-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.browser-editor-head svg { color: var(--attention); fill: currentColor; }
+.browser-editor-head span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; font-size: 12px; color: var(--faint); }
+.browser-editor-field { min-width: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.browser-editor-field.wide { grid-column: 1 / -1; }
+.browser-editor-field input { min-height: 30px; padding: 4px 10px; font-size: 13px; }
+.browser-editor-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
+.browser-editor-remove { margin-right: auto; }
+.browser-bookmark-chips { flex: none; display: flex; flex-wrap: wrap; gap: 4px; }
+.browser-bookmark-edit { width: 24px; height: 24px; color: var(--faint); }
+.browser-bookmarks-foot { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding-top: 4px; border-top: 1px solid var(--line); }
+.browser-bookmarks-foot .browser-bookmarks-note { padding: 0; }
 .browser-waiting-bar { flex: none; display: flex; align-items: center; gap: 12px; padding: 7px 14px; border-top: 1px solid var(--attention); border-bottom: 1px solid var(--attention); background: var(--attention-tint); color: var(--ink); font-size: 13px; }
 .browser-waiting-bar span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 /* The window's toast while the side pane has the whole place (the main pane is not displayed). */
@@ -1109,12 +1159,24 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .browser-failed h2 { font-size: 18px; font-weight: 600; color: var(--ink); }
 .browser-failed p { color: var(--muted); }
 .browser-failed .browser-failed-address { max-width: 100%; font-size: 12px; color: var(--faint); overflow-wrap: anywhere; }
+.browser-failed .browser-failed-host { max-width: 100%; font-size: 20px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.browser-failed.danger > svg { color: var(--danger); }
+.browser-failed-suggestion { padding: 0 2px; text-decoration: underline; }
+.browser-failed-actions { display: flex; gap: 8px; }
 .browser-stage-note { padding: 16px; color: var(--faint); font-size: 12px; text-align: center; }
 .browser-empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; background: var(--ground); color: var(--faint); text-align: center; }
 .browser-empty h2 { font-family: var(--display); font-size: 24px; font-weight: 600; letter-spacing: -.025em; color: var(--ink); }
 .browser-empty p { max-width: 34em; color: var(--muted); }
-.browser-downloads { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
-.browser-download-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* This chat's downloads, in the drawer under the toolbar. */
+.browser-download-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.browser-download { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--radius); color: var(--faint); }
+.browser-download:hover { background: var(--hover); }
+.browser-download-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.browser-download-name { font-size: 13px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-download.cancelled .browser-download-name, .browser-download.interrupted .browser-download-name { color: var(--faint); }
+.browser-download-detail { font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-download-meter { display: block; height: 4px; border-radius: 2px; background: var(--raised); overflow: hidden; }
+.browser-download-meter > span { display: block; height: 100%; background: var(--working); transition: width .3s ease; }
 /* Artifacts: a document Wingman made. A card in the reply that made it, and
    the side pane that shows it (the page is a native view over the stage). */
 .artifact-cards { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-left: 33px; }
@@ -1172,7 +1234,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .side-panel.closing { animation: none; opacity: 0; }
 }
 @media (forced-colors: active) {
-  .chat-item.selected, .nav-icon[aria-current=page], .nav-icon.active, .nav-menu-item[aria-current=page], .prompt-card, .work-live { border: 1px solid CanvasText; }
+  .chat-item.selected, .place-row[aria-current=page], .prompt-card, .work-live { border: 1px solid CanvasText; }
   /* Regions are told apart by tone, which forced colors flatten: draw their edges. */
   .sidebar { border-right: 1px solid CanvasText; }
   .drawer { border-left: 1px solid CanvasText; }

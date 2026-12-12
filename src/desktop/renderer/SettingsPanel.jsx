@@ -3,6 +3,7 @@ import { Icon } from './Icons.jsx';
 import { PageHeader, Toggle, ConfirmButton, useLoader, SettingsGroup, SettingRow } from './ui.jsx';
 import { ProvidersSettings } from './ProvidersSettings.jsx';
 import { UpdatesSettings } from './UpdatesSettings.jsx';
+import { UsageSettings } from './UsageSettings.jsx';
 import { SubagentsSettings } from './SubagentsSettings.jsx';
 import { ConnectionsSettings } from './ConnectionsSettings.jsx';
 import { DictationSettings } from './Dictation.jsx';
@@ -120,7 +121,7 @@ function WindowSettings({ values, commit }) {
     <Toggle label="Tell me when a chat finishes or needs me" description="While Wingman is not in front: flashes the taskbar and shows a notification with the chat's name."
       checked={values.notifyChats} onChange={value => commit({ notifyChats: value })} />
     <Toggle label="Keep the PC awake while chats work" disabled={values.keepAwakeFromEnvironment}
-      description={values.keepAwakeFromEnvironment ? 'Set by EDITH_KEEP_AWAKE in the environment Wingman was started with.' : 'Stops idle sleep while a chat or scheduled task works. The screen may still turn off and lock.'}
+      description={values.keepAwakeFromEnvironment ? `Set by ${values.keepAwakeVariable || 'WINGMAN_KEEP_AWAKE'} in the environment Wingman was started with.` : 'Stops idle sleep while a chat or scheduled task works. The screen may still turn off and lock.'}
       checked={values.keepAwake} onChange={value => commit({ keepAwake: value })} />
   </SettingsGroup>;
 }
@@ -303,7 +304,7 @@ function SaveStatus({ saving, error, saved }) {
   </p>;
 }
 
-export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, updateStatus, onUpdateStatus, saving, error, onError }) {
+export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, updateStatus, onUpdateStatus, saving, error, onError, refresh }) {
   const [values, setValues] = useState(null);
   const [saved, setSaved] = useState(false);
   const initialRef = useRef(initial);
@@ -338,6 +339,7 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, 
         {id === 'permissions' && <Permissions onError={onError} />}
         {id === 'system' && <><Storage onError={onError} /><DataTransferSettings onError={onError} /><CustomToolsSettings onError={onError} /></>}
         {id === 'updates' && <UpdatesSettings status={updateStatus} onStatus={onUpdateStatus} onError={onError} onStartTour={onStartTour} />}
+        {id === 'usage' && <UsageSettings refresh={refresh} />}
         {['general', 'models', 'web'].includes(id) && (!settingsReady ? <p className="page-note">Loading settings…</p> : <>
           {id === 'general' && <GeneralSettings values={values} commit={commit} onEditGuidance={onEditGuidance} />}
           {id === 'models' && <ContextSettings values={values} saved={initial} commit={commit} />}

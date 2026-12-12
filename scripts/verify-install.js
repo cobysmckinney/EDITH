@@ -18,6 +18,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { displayVersion } from "../src/update/version-scheme.js";
 
 const COMMIT = /^[0-9a-f]{7,40}$/;
 // Modules whose import pulls in the agent, every tool and the model SDK.
@@ -52,7 +53,7 @@ export function checkInstalledCommit(release, expected) {
 // Imports the installed copy's main modules in a separate Node.js process
 // with an empty home folder, so nothing of this machine's Wingman is read.
 export function loadInstalledCopy(directory, { run = spawnSync, node = process.execPath } = {}) {
-  const home = mkdtempSync(join(tmpdir(), "edith-verify-home-"));
+  const home = mkdtempSync(join(tmpdir(), "wingman-verify-home-"));
   const urls = LOAD_CHECK_MODULES.map((file) => pathToFileURL(join(directory, file)).href);
   const script = `for (const url of ${JSON.stringify(urls)}) await import(url); console.log("loaded");`;
   try {
@@ -120,7 +121,9 @@ export async function main(argv = process.argv.slice(2), steps = {}) {
   const target = resolve(directory);
   const release = readInstalledRelease(target);
   checkInstalledCommit(release, commit);
-  console.log(`Installed from the live server on ${process.platform}-${process.arch}: Wingman ${release.version}, commit ${release.commit}, channel ${release.channel ?? "unknown"}.`);
+  const shown = displayVersion(release.version);
+  const version = shown === release.version ? shown : `${shown} (${release.version})`;
+  console.log(`Installed from the live server on ${process.platform}-${process.arch}: Wingman ${version}, commit ${release.commit}, channel ${release.channel ?? "unknown"}.`);
   (steps.loadInstalledCopy ?? loadInstalledCopy)(target);
   console.log("The installed copy loads: " + LOAD_CHECK_MODULES.join(", ") + ".");
   if (argv.includes("--desktop")) console.log((steps.checkDesktopRuntime ?? checkDesktopRuntime)(target));

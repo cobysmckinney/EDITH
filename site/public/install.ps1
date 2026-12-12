@@ -2,13 +2,15 @@
 #   irm https://agent.ascii.computer/install.ps1 | iex
 # Where the network refuses that (PowerShell's web client), curl.exe may work:
 #   curl.exe -fsSL https://agent.ascii.computer/install.ps1 | Out-String | iex
-# Options, as environment variables set before running it:
-#   $env:EDITH_CHANNEL = 'beta'                 stable (default) or beta
-#   $env:EDITH_INSTALL_DIR = 'D:\Apps\Wingman'  default %ProgramFiles%\Wingman\app, or where
+# Options, as environment variables set before running it (each may still be
+# given by the EDITH_ name it had before, such as EDITH_CHANNEL; the WINGMAN_
+# one wins when both are set):
+#   $env:WINGMAN_CHANNEL = 'beta'                 stable (default) or beta
+#   $env:WINGMAN_INSTALL_DIR = 'D:\Apps\Wingman'  default %ProgramFiles%\Wingman\app, or where
 #                                               Wingman already is in your own folder
 #                                               (%LOCALAPPDATA%\Programs\Wingman, or
 #                                               Programs\EDITH from before the rename)
-#   $env:EDITH_PER_USER = '1'                   Wingman and its desktop runtime go in your
+#   $env:WINGMAN_PER_USER = '1'                   Wingman and its desktop runtime go in your
 #                                               own folder (%LOCALAPPDATA%\Programs\Wingman
 #                                               and %LOCALAPPDATA%\edith-electron), not under
 #                                               Program Files: no administrator is needed
@@ -27,7 +29,7 @@
 #      in Program Files\Wingman\app;
 #   3. runs the release's scripts\install-edith.ps1, as you, which test-starts
 #      the runtime and creates your Desktop and Start Menu shortcuts and the
-#      edith command (the terminal interface).
+#      wingman command (the terminal interface; edith, its name before, too).
 # So all of Wingman is in Program Files\Wingman and no program is kept in
 # your user folder. Windows asks for an administrator once, and only steps 1
 # and 2 run as one.
@@ -37,7 +39,7 @@
 # Your data stays yours, in ~\.edith. Updates under Program Files are
 # installed from Settings, Updates, which asks for an administrator too.
 # Remove Wingman (it asks first, and keeps your data in ~.edith) with:
-#   edith uninstall
+#   wingman uninstall
 
 function Install-Edith {
   $ErrorActionPreference = 'Stop'
@@ -50,24 +52,42 @@ function Install-Edith {
     Size = 158141617
     Sha256 = '8ea7670d94e57c064a9fca38a83c4c58d4de72003518f8b70fd15d3f7fcc67f5'
   }
-  $channel = if ($env:EDITH_CHANNEL) { $env:EDITH_CHANNEL } else { 'stable' }
+  # A setting: WINGMAN_<Name>, else EDITH_<Name>, the name it had before. The
+  # Env: drive, not [Environment]: Constrained Language Mode may refuse that.
+  function Get-Setting([string]$Name) {
+    foreach ($prefix in @('WINGMAN_', 'EDITH_')) {
+      $item = Get-Item -LiteralPath "Env:$prefix$Name" -ErrorAction SilentlyContinue
+      if ($item -and $item.Value) { return $item.Value }
+    }
+    return $null
+  }
+  # The name a setting was given by, for messages.
+  function Get-SettingName([string]$Name) {
+    if (Get-Item -LiteralPath "Env:WINGMAN_$Name" -ErrorAction SilentlyContinue) { return "WINGMAN_$Name" }
+    if (Get-Item -LiteralPath "Env:EDITH_$Name" -ErrorAction SilentlyContinue) { return "EDITH_$Name" }
+    return "WINGMAN_$Name"
+  }
+  $chosenChannel = Get-Setting 'CHANNEL'
+  $chosenDirectory = Get-Setting 'INSTALL_DIR'
+  $updateUrl = Get-Setting 'UPDATE_URL'
+  $channel = if ($chosenChannel) { $chosenChannel } else { 'stable' }
   # Wingman and its desktop runtime go in Program Files\Wingman (app and
   # electron) unless this is set.
   $machineFolder = Join-Path $env:ProgramFiles 'Wingman'
-  $perUser = "$env:EDITH_PER_USER" -match '^(1|true|yes)$'
+  $perUser = "$(Get-Setting 'PER_USER')" -match '^(1|true|yes)$'
   # A copy already in this user's own folder (Programs\EDITH: Wingman was
   # called EDITH before 5.5) is brought up to date where it is, not
   # installed a second time.
   $userCopy = Join-Path $env:LOCALAPPDATA 'Programs\Wingman'
   $earlier = @((Join-Path $env:LOCALAPPDATA 'Programs\EDITH'), $userCopy) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'src\main.js') } | Select-Object -First 1
   $default = if ($earlier) { $earlier } elseif ($perUser) { $userCopy } else { Join-Path $machineFolder 'app' }
-  $directory = if ($env:EDITH_INSTALL_DIR) { $env:EDITH_INSTALL_DIR } else { $default }
+  $directory = if ($chosenDirectory) { $chosenDirectory } else { $default }
   # A trailing backslash would escape the closing quote Windows PowerShell puts
   # around an argument with spaces, joining it with the arguments after it.
   # A drive root (C:\) keeps its backslash.
   if ($directory -notmatch '^[A-Za-z]:[\\/]+$') { $directory = $directory.TrimEnd('\', '/') }
   # A copy already there is brought up to date instead (install.mjs), and
-  # keeps the channel it follows unless EDITH_CHANNEL names one.
+  # keeps the channel it follows unless WINGMAN_CHANNEL names one.
   $existing = Test-Path -LiteralPath (Join-Path $directory 'src\main.js')
 
   # What the installer prints: a heading, one line per finished step, closing
@@ -129,7 +149,7 @@ function Install-Edith {
     throw $stopped
   }
 
-  if ($channel -notin @('stable', 'beta')) { Stop-Install "EDITH_CHANNEL must be stable or beta, not '$channel'." }
+  if ($channel -notin @('stable', 'beta')) { Stop-Install "$(Get-SettingName 'CHANNEL') must be stable or beta, not '$channel'." }
   if (-not [Environment]::Is64BitOperatingSystem) { Stop-Install 'Wingman needs 64-bit Windows.' }
   if ($existing) { Write-Heading 'Updating Wingman' $directory } else { Write-Heading "Installing the $channel release" $directory }
   # Windows PowerShell 5.1 may default to older TLS versions.
@@ -139,7 +159,7 @@ function Install-Edith {
   # Unpacked where Wingman looks for it (src\desktop\launch.js), in the same
   # layout: <folder>\win32-x64-v<version>-<first 12 of its SHA-256>, with the
   # SHA-256 electron.exe had when it was unpacked beside it. Under Program
-  # Files, which Wingman looks in first; EDITH_PER_USER: for this user.
+  # Files, which Wingman looks in first; WINGMAN_PER_USER: for this user.
   $archiveName = $runtimePin.Url.Substring($runtimePin.Url.LastIndexOf('/') + 1)
   $runtimeName = "win32-x64-v$($runtimePin.Version)-$($runtimePin.Sha256.Substring(0, 12))"
   $machineRuntimes = Join-Path $machineFolder 'electron'
@@ -147,7 +167,7 @@ function Install-Edith {
   $runtimes = if ($perUser) { $userRuntimes } else { $machineRuntimes }
 
   # electron.exe unpacked earlier (under Program Files, or with
-  # EDITH_PER_USER for this user too) that still has the SHA-256 recorded
+  # WINGMAN_PER_USER for this user too) that still has the SHA-256 recorded
   # then, or $null.
   function Find-PreparedRuntime {
     foreach ($directory in @($machineRuntimes, $runtimes | Select-Object -Unique)) {
@@ -392,7 +412,7 @@ function Install-Edith {
     if (-not $approved) {
       Stop-Install 'The desktop runtime was not installed: no administrator approved it.' @(
         "It goes in $Directory, so that no program is kept in your user folder.",
-        "Without an administrator, set  `$env:EDITH_PER_USER = '1'  and run this again: it then goes in $userRuntimes.")
+        "Without an administrator, set  `$env:WINGMAN_PER_USER = '1'  and run this again: it then goes in $userRuntimes.")
     }
     $said = "$(Get-Content -LiteralPath $outcome -TotalCount 1 -Encoding UTF8 -ErrorAction SilentlyContinue)".Trim() -replace '[^\x20-\x7E]', '?'
     if ($said -eq 'installed') { return }
@@ -430,12 +450,14 @@ function Install-Edith {
     } finally { if ($download) { Remove-Item -LiteralPath $download -Recurse -Force -ErrorAction SilentlyContinue } }
   }
 
-  # The runtime that runs the installer: EDITH_ELECTRON_PATH as it is, else
+  # The runtime that runs the installer: WINGMAN_ELECTRON_PATH as it is, else
   # the pinned one with a valid signature. { Path, Detail }.
   function Get-DesktopRuntime {
-    if ($env:EDITH_ELECTRON_PATH) {
-      if (-not (Test-Path -LiteralPath $env:EDITH_ELECTRON_PATH -PathType Leaf)) { Stop-Install "EDITH_ELECTRON_PATH does not name a file: $env:EDITH_ELECTRON_PATH" }
-      return @{ Path = (Resolve-Path -LiteralPath $env:EDITH_ELECTRON_PATH).Path; Detail = 'from EDITH_ELECTRON_PATH' }
+    $given = Get-Setting 'ELECTRON_PATH'
+    if ($given) {
+      $givenBy = Get-SettingName 'ELECTRON_PATH'
+      if (-not (Test-Path -LiteralPath $given -PathType Leaf)) { Stop-Install "$givenBy does not name a file: $given" }
+      return @{ Path = (Resolve-Path -LiteralPath $given).Path; Detail = "from $givenBy" }
     }
     $exe = Find-PreparedRuntime
     if (-not $exe) { $exe = Install-DesktopRuntime }
@@ -553,7 +575,7 @@ function Install-Edith {
         '  try {',
         "    if ((Get-FileHash -LiteralPath `$installerCopy -Algorithm SHA256).Hash -ne '$hash') { Set-Content -LiteralPath $(ConvertTo-Literal $files.Errors) -Value 'The installer changed before it ran, so it was not run.'; return }",
         "    `$env:ELECTRON_RUN_AS_NODE = '1'")
-      if ($env:EDITH_UPDATE_URL) { $lines += "    `$env:EDITH_UPDATE_URL = $(ConvertTo-Literal $env:EDITH_UPDATE_URL)" }
+      if ($updateUrl) { $lines += @("    `$env:WINGMAN_UPDATE_URL = $(ConvertTo-Literal $updateUrl)", "    `$env:EDITH_UPDATE_URL = $(ConvertTo-Literal $updateUrl)") }
       $lines += @(
         "    `$process = Start-Process -FilePath $(ConvertTo-Literal $runtime.Path) -ArgumentList ('`"' + `$installerCopy + '`" ' + $(ConvertTo-Literal $quoted)) -NoNewWindow -PassThru -RedirectStandardOutput $(ConvertTo-Literal $files.Output) -RedirectStandardError $(ConvertTo-Literal $files.Errors)",
         '    $null = $process.Handle',
@@ -569,7 +591,7 @@ function Install-Edith {
       if (-not (Invoke-Elevated $lines $work 'Installing as an administrator' $files.Output)) {
         Stop-Install "Wingman was not $(if ($existing) { 'updated' } else { 'installed' }): no administrator approved it." @(
           "It goes in $directory, so that no program is kept in your user folder.",
-          "Without an administrator, set  `$env:EDITH_PER_USER = '1'  and run this again: it then goes in $userCopy.")
+          "Without an administrator, set  `$env:WINGMAN_PER_USER = '1'  and run this again: it then goes in $userCopy.")
       }
       if ($pending.Archive) {
         $said = "$(Get-Content -LiteralPath $files.Runtime -TotalCount 1 -Encoding UTF8 -ErrorAction SilentlyContinue)".Trim() -replace '[^\x20-\x7E]', '?'
@@ -586,13 +608,13 @@ function Install-Edith {
     }
   }
 
-  $installer = Join-Path ([IO.Path]::GetTempPath()) "edith-install-$PID.mjs"
+  $installer = Join-Path ([IO.Path]::GetTempPath()) "wingman-install-$PID.mjs"
   try {
     Save-Installer "$site/install.mjs" $installer
     # The channel is passed only when it was asked for: an installed copy
     # otherwise keeps the one it follows.
     $arguments = @('--dir', $directory)
-    if ($env:EDITH_CHANNEL) { $arguments += @('--channel', $channel) }
+    if ($chosenChannel) { $arguments += @('--channel', $channel) }
     if ($installNeedsAdmin) { $code = Invoke-InstallerElevated $installer $arguments }
     else {
       try { $code = Invoke-AsNode $runtime.Path (@($installer) + $arguments) }
@@ -640,9 +662,9 @@ function Install-Edith {
     return $null
   }
 
-  # The release's setup: shortcuts and the edith command, on the runtime
+  # The release's setup: shortcuts and the wingman command, on the runtime
   # checked above. It prints its steps under the ones above
-  # (EDITH_SETUP_NESTED: no heading of its own). It shortcuts to the install
+  # (SETUP_NESTED: no heading of its own). It shortcuts to the install
   # folder's launcher, which starts whichever release is active.
   $setup = Join-Path (Get-ActiveCopy $directory) 'scripts\install-edith.ps1'
   $setupCode = 1
@@ -657,7 +679,17 @@ function Install-Edith {
       Write-StepLine $marks.Fail 'Red' 'There is no PowerShell to set Wingman up with.'
       foreach ($line in $noPowerShell) { Write-Host "    $line" }
     } elseif ($setupArguments) {
-      $env:EDITH_SETUP_NESTED = '1'
+      # Under both names: the release may be one before 27.1, whose setup
+      # reads only the EDITH_ ones. Put back as they were afterwards.
+      $handOver = @{ SETUP_NESTED = '1'; BIN_DIR = (Get-Setting 'BIN_DIR'); ELECTRON_PATH = (Get-Setting 'ELECTRON_PATH'); UPDATE_URL = $updateUrl }
+      $savedSettings = @{}
+      foreach ($name in @($handOver.Keys)) {
+        if (-not $handOver[$name]) { continue }
+        foreach ($full in @("WINGMAN_$name", "EDITH_$name")) {
+          $savedSettings[$full] = (Get-Item -LiteralPath "Env:$full" -ErrorAction SilentlyContinue).Value
+          Set-Item -LiteralPath "Env:$full" -Value $handOver[$name]
+        }
+      }
       # Windows PowerShell 5.1 started from PowerShell 7 would load 7's copies
       # of its modules; pwsh puts its own folders back itself.
       $modulePath = $env:PSModulePath
@@ -667,7 +699,10 @@ function Install-Edith {
       # running a .ps1 directly.
       try { & $setupPowerShell.Path -NoProfile -ExecutionPolicy Bypass -File $setup @setupArguments; $setupCode = $LASTEXITCODE }
       finally {
-        Remove-Item -LiteralPath Env:\EDITH_SETUP_NESTED -ErrorAction SilentlyContinue
+        foreach ($full in @($savedSettings.Keys)) {
+          if ($null -eq $savedSettings[$full]) { Remove-Item -LiteralPath "Env:$full" -ErrorAction SilentlyContinue }
+          else { Set-Item -LiteralPath "Env:$full" -Value $savedSettings[$full] }
+        }
         $env:PSModulePath = $modulePath
       }
     } else {
@@ -677,7 +712,7 @@ function Install-Edith {
   } else { Write-StepLine $marks.Fail 'Red' "$setup is missing." }
 
   # The copy of this runtime an earlier install unpacked for this user, once
-  # the shortcuts and the edith command run the one under Program Files.
+  # the shortcuts and the terminal commands run the one under Program Files.
   # Renamed first, which Windows refuses while a Wingman runs from it, so a
   # runtime in use is never left half removed; the launcher clears a leftover
   # .extract- folder (src\desktop\launch.js).
@@ -699,9 +734,13 @@ function Install-Edith {
 
   # A copy this user installed in their own folder before Wingman went under
   # Program Files stays where it is: moving it would break what refers to it.
-  $leftInUserFolder = $earlier -and -not $perUser -and -not $env:EDITH_INSTALL_DIR -and $directory -eq $earlier
+  $leftInUserFolder = $earlier -and -not $perUser -and -not $chosenDirectory -and $directory -eq $earlier
   $closing = @('Open it from the Start Menu or the Desktop shortcut.')
-  if ($leftInUserFolder) { $closing += "It stays in $directory. To put it under Program Files instead: edith uninstall, then run this command again." }
+  # wingman, unless the release set up was one before 27.1, which made only edith.
+  $binDir = Get-Setting 'BIN_DIR'
+  if (-not $binDir -and $env:LOCALAPPDATA) { $binDir = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps' }
+  $commandName = if ($binDir -and (Test-Path -LiteralPath (Join-Path $binDir 'wingman.cmd'))) { 'wingman' } else { 'edith' }
+  if ($leftInUserFolder) { $closing += "It stays in $directory. To put it under Program Files instead: $commandName uninstall, then run this command again." }
   if ($setupCode -eq 0) {
     Write-Closing 'Green' "$outcome." $closing
   } elseif ($setupCode -eq 2) {

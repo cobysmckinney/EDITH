@@ -647,7 +647,8 @@ test("an update that needs an administrator waits for Install update and runs up
   await controller.install();
   assert.equal(elevations.length, 1);
   assert.deepEqual(elevations[0].args, [join(root, "src", "main.js"), "update", "--channel", "stable", "--runtime-dir", "C:\\Program Files\\Wingman\\electron"]);
-  assert.deepEqual(elevations[0].env, { ELECTRON_RUN_AS_NODE: "1", EDITH_UPDATE_URL: "https://example.test/content/" });
+  // Under both names: the elevated launcher may start a release before 27.1.
+  assert.deepEqual(elevations[0].env, { ELECTRON_RUN_AS_NODE: "1", WINGMAN_UPDATE_URL: "https://example.test/content/", EDITH_UPDATE_URL: "https://example.test/content/" });
   assert.equal(controller.view().phase, "idle");
   assert.equal(controller.view().available, false);
   assert.throws(() => controller.install(), /No update is waiting/);
@@ -681,6 +682,56 @@ test("Install update runs elevated only on the runtime under Program Files", asy
   await controller.install();
   assert.deepEqual(elevations, []);
   assert.match(controller.view().error, /not under Program Files/);
+  controller.dispose();
+});
+
+// The elevated update writes progress lines into its output folder
+// (src/update/elevate.js, src/update/progress-lines.js); the view shows the
+// step and percent while it runs (#728).
+test("progress written to the elevated output folder reaches the view", async (t) => {
+  let finish;
+  const outputs = [];
+  const { controller, settle } = controllerFor(t, {
+    platform: "win32", canChange: () => false, machineRuntime: "C:\\Program Files\\Wingman\\electron", progressIntervalMs: 0,
+    env: { EDITH_NODE: "C:\\Program Files\\Wingman\\electron\\win32-x64-v1\\electron.exe" },
+    elevate: (options) => { outputs.push(options.onOutput); return new Promise((done) => { finish = done; }); } });
+  const views = [];
+  await controller.checkNow(); await settle();
+  const installing = controller.install();
+  await settle();
+  assert.equal(controller.view().phase, "installing");
+  assert.deepEqual(controller.view().progress, { phase: "installing" }, "no step until the update writes one");
+  const onOutput = outputs[0];
+  assert.equal(typeof onOutput, "function");
+  onOutput("Progress: Downloading\n");
+  views.push(controller.view().progress);
+  onOutput("Progress: Downloading\nProgress 12%: Downloading\nProgress 40%: Desktop runtime\nProgress 4");
+  await settle();
+  views.push(controller.view().progress);
+  onOutput("Updated Wingman 6.1.0 to 6.2.0  stable channel\n");
+  views.push(controller.view().progress);
+  assert.deepEqual(views, [{ phase: "installing", step: "Downloading", percent: null },
+    { phase: "installing", step: "Desktop runtime", percent: 40 },
+    { phase: "installing", step: "Desktop runtime", percent: 40 }], "a line still being written, or a line that is not progress, changes nothing");
+  finish({ approved: true, exitCode: 0, output: "", errors: "" });
+  await installing;
+  assert.equal(controller.view().phase, "idle");
+  assert.equal(controller.view().progress, null);
+  controller.dispose();
+});
+
+// An administrator runs what the release server sends (its signatures are
+// checked either way): a server set in EDITH_UPDATE_URL must be https://.
+test("an http:// EDITH_UPDATE_URL is refused for the elevated update", async (t) => {
+  const elevations = [];
+  const { controller, settle } = controllerFor(t, { platform: "win32", canChange: () => false, machineRuntime: "C:\\Program Files\\Wingman\\electron",
+    env: { EDITH_NODE: "C:\\Program Files\\Wingman\\electron\\win32-x64-v1\\electron.exe", EDITH_UPDATE_URL: "http://example.test/content/" },
+    elevate: async (options) => { elevations.push(options); return { approved: true, exitCode: 0 }; } });
+  await controller.checkNow(); await settle();
+  await controller.install();
+  assert.deepEqual(elevations, [], "nothing runs as an administrator");
+  assert.equal(controller.view().phase, "error");
+  assert.match(controller.view().error, /EDITH_UPDATE_URL is not an https:\/\/ address/);
   controller.dispose();
 });
 

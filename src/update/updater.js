@@ -17,11 +17,13 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { renameWithRetry } from "../store-file.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
 import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
-import { currentRelease, isExpired, isNewer, parseChannelManifest, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
+import { currentRelease, isExpired, isNewer, parseChannelManifest, sameCommit, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
+import { outranksAcrossChannels, preferredRelease } from "./version-scheme.js";
 import { CHANNELS, channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
+import { readEnv } from "../env-names.js";
 
 // The release tree on the Wingman website (channels/, source/, objects/, modules/,
-// electron/). EDITH_UPDATE_URL overrides it (https:// or http://).
+// electron/). WINGMAN_UPDATE_URL (or EDITH_UPDATE_URL) overrides it (https:// or http://).
 export const DEFAULT_UPDATE_URL = "https://agent.ascii.computer/content/";
 export const UPDATES_DIR = join(CONFIG_DIR, "updates");
 export const LAST_UPDATE_PATH = join(UPDATES_DIR, "last-update.json");
@@ -29,7 +31,7 @@ const DOWNLOAD_CONCURRENCY = 6;
 const EMPTY_SHA256 = createHash("sha256").digest("hex");
 
 export function updateBaseUrl(env = process.env) {
-  const url = env.EDITH_UPDATE_URL?.trim() || DEFAULT_UPDATE_URL;
+  const url = readEnv(env, "UPDATE_URL")?.trim() || DEFAULT_UPDATE_URL;
   return url.endsWith("/") ? url : `${url}/`;
 }
 
@@ -37,7 +39,7 @@ export function updateBaseUrl(env = process.env) {
 // install folder's own release (currentRelease of the install root).
 export function installBlocker(install, env = process.env) {
   if (install.checkout) return "This copy is a git checkout. Update it with git pull instead.";
-  if (!env.EDITH_NODE) return "Start Wingman from its shortcut to install updates.";
+  if (!readEnv(env, "NODE")) return "Start Wingman from its shortcut to install updates.";
   return null;
 }
 
@@ -125,8 +127,8 @@ export function extractZip(archive, destination, { run = spawnSync, env = proces
   // 5.1 may be blocked by policy.
   const host = powerShellHost(env, exists);
   const result = run(host.path, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-    "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:EDITH_ZIP -DestinationPath $env:EDITH_DEST -Force"],
-  { ...options, env: powerShellChildEnv(host, { ...env, EDITH_ZIP: archive, EDITH_DEST: destination }) });
+    "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:WINGMAN_ZIP -DestinationPath $env:WINGMAN_DEST -Force"],
+  { ...options, env: powerShellChildEnv(host, { ...env, WINGMAN_ZIP: archive, WINGMAN_DEST: destination }) });
   if (result.error || result.status !== 0) throw new Error(`Could not unpack ${basename(archive)} (${tarFailure}; Expand-Archive: ${failure(result)}).`);
   return "Expand-Archive";
 }
@@ -226,8 +228,10 @@ export async function channelManifest(channel, { baseUrl = updateBaseUrl(), down
 
 const releasedAt = (manifest) => Date.parse(manifest?.releasedAt ?? "") || 0;
 
-// The release a channel should run: stable's newest, or for beta whichever
-// of beta and stable is newer (a promoted release reaches beta users too).
+// The release a channel should run: stable's newest, or for beta the
+// preferred of beta's and stable's (preferredRelease: the higher calendar
+// version, else the later published; a promoted release reaches beta users
+// too).
 // Beta reads two manifests, so one that is missing or has expired leaves the
 // other: a channel nothing was published to for a while does not stop the
 // other channel's releases. An expired manifest is never the answer itself.
@@ -250,7 +254,16 @@ export async function latestForChannel(channel, options = {}) {
   const stable = await usable("stable");
   const beta = await usable("beta");
   if (!stable && !beta) throw expired.beta ?? expired.stable ?? unpublished();
-  return beta && releasedAt(beta) > releasedAt(stable) ? beta : stable;
+  return preferredRelease(stable, beta);
+}
+
+// Whether a copy running installed should take latest: a later published
+// release of another commit (isNewer, as every copy decides inside a
+// channel, so a rollback reaches it), or another channel's release that
+// outranks it by version (a beta copy that ran a stable fix goes back to
+// beta's higher version).
+export function isUpdate(latest, installed) {
+  return isNewer(latest, installed) || (!sameCommit(latest.commit, installed.commit) && outranksAcrossChannels(latest, installed));
 }
 
 // The folder a channel runs from: its complete release, else the install
@@ -265,7 +278,7 @@ export function channelRoot(root, channel, active = readActive(root)) {
 export async function checkChannel(root, channel, options = {}) {
   const latest = await latestForChannel(channel, options);
   const installed = currentRelease(channelRoot(root, channel));
-  return { latest, installed, available: isNewer(latest, installed) };
+  return { latest, installed, available: isUpdate(latest, installed) };
 }
 
 // --- Staging ----------------------------------------------------------------
@@ -508,7 +521,7 @@ export async function stageVersion(manifest, { root, trees = [], sourceArchive =
       const counts = await writeReleaseFiles(manifest, staging, { ...common, trees: localTrees, sourceArchive });
       return { count: counts.downloaded, items: counts.copied, bytes: counts.bytes };
     });
-    const modules = await timed("dependencies", async () => ({ source: await prepareModules(manifest, staging, { ...common, install, node: env.EDITH_NODE, platformKey }) }));
+    const modules = await timed("dependencies", async () => ({ source: await prepareModules(manifest, staging, { ...common, install, node: readEnv(env, "NODE"), platformKey }) }));
     if (prepareRuntime && existsSync(join(staging, "src", "desktop", "electron-runtime.json"))) {
       await timed("runtime", async () => {
         await prepareRuntime(join(staging, "src", "desktop", "electron-runtime.json"), {
@@ -534,17 +547,18 @@ export function completeVersions(root) {
   return names.filter(validCommit).map((name) => versionPath(root, name)).filter(isCompleteVersion);
 }
 
-// Beta runs the newer of the two channels' releases, but the launcher (an
-// install keeps the one it was installed with) starts beta's own release
-// whenever active.json names one. So a beta release that stable has overtaken
-// stops being beta's: beta then runs stable's, and the old one is pruned.
-// Without both release dates nothing changes.
+// Beta runs the preferred of the two channels' releases (preferredRelease),
+// but the launcher (an install keeps the one it was installed with) starts
+// beta's own release whenever active.json names one. So a beta release that
+// stable has overtaken stops being beta's: beta then runs stable's, and the
+// old one is pruned. Without both release dates nothing changes.
 function withoutOvertakenBeta(root, active) {
   if (!active.beta || active.beta === active.stable) return active;
   const betaFolder = versionPath(root, active.beta);
-  const betaTime = isCompleteVersion(betaFolder) ? releasedAt(currentRelease(betaFolder)) : 0;
-  const stableTime = releasedAt(currentRelease(channelRoot(root, "stable", active)));
-  return betaTime && stableTime > betaTime ? { ...active, beta: null } : active;
+  const beta = isCompleteVersion(betaFolder) ? currentRelease(betaFolder) : null;
+  const stable = currentRelease(channelRoot(root, "stable", active));
+  if (!releasedAt(beta) || !releasedAt(stable)) return active;
+  return preferredRelease(beta, stable) === stable ? { ...active, beta: null } : active;
 }
 
 // previous for each channel whose release changes from `before` to `after`:

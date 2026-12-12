@@ -8,9 +8,10 @@
 // installed under Program Files), nothing downloads by itself: Settings
 // offers "Install update", which runs that folder's `src/main.js update` on
 // the runtime under Program Files as an administrator (src/update/elevate.js,
-// src/update/update-cli.js), and Windows asks first. Only code in folders the
-// user cannot change ever runs elevated: a copy in the user's own folder
-// updates as before.
+// src/update/update-cli.js), and Windows asks first; its progress lines come
+// back while it runs (src/update/progress-lines.js). Only code in folders the
+// user cannot change ever runs elevated, and only from an https:// release
+// server: a copy in the user's own folder updates as before.
 //
 // When this release runs because the active one did not start (the boot
 // guard, src/update/boot-guard.js), the view says so (fallback), once as a
@@ -26,8 +27,10 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve } from "../update/transport.js";
 import { curlDownload, curlDownloadBuffer, findCurl } from "../update/curl.js";
 import { lastLine, runElevated } from "../update/elevate.js";
+import { latestProgress } from "../update/progress-lines.js";
 import { canChangeFolder } from "../update/uninstall.js";
 import { isElectronExecutable } from "../launcher-executable.js";
+import { envPair, envSource, readEnv } from "../env-names.js";
 
 const FIRST_CHECK_MS = 20_000;
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
@@ -103,6 +106,23 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     return platform === "win32" && !canChange(root) ? "install-folder" : null;
   }
 
+  // The release server an elevated update may be given: WINGMAN_UPDATE_URL
+  // (or EDITH_UPDATE_URL) only when it is https://, since an administrator
+  // runs what comes from it (signatures are checked either way). Passed on
+  // under both names, for a release that reads only the old one (#826).
+  // {} for the default server.
+  function elevatedUpdateUrl() {
+    const url = readEnv(env, "UPDATE_URL")?.trim();
+    if (!url) return {};
+    let protocol = "";
+    try { protocol = new URL(url).protocol; } catch { /* refused below */ }
+    if (protocol !== "https:") {
+      throw new Error(`${envSource(env, "UPDATE_URL")} is not an https:// address, so an update that runs as an administrator does not use it. ` +
+        "Remove it, or set an https:// address, and try again.");
+    }
+    return envPair("UPDATE_URL", url);
+  }
+
   // Why this release runs in place of the active one, or null.
   const fallback = () => fallbackInEffect(packageRoot, records);
 
@@ -121,7 +141,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     return {
       phase: state.phase, available: state.available, needsAdmin: state.available ? state.needsAdmin : null, blocker, progress: state.progress, error: state.error, checkedAt: state.checkedAt,
       channel: readActive(root).channel, channels: CHANNELS,
-      current: { version: current.version, commit: current.commit, releasedAt: current.releasedAt, checkout: current.checkout },
+      current: { version: current.version, commit: current.commit, releasedAt: current.releasedAt, checkout: current.checkout, channel: current.channel ?? null },
       latest: latest && { version: latest.version, commit: latest.commit, releasedAt: latest.releasedAt, channel: latest.channel, notes: latest.notes ?? "" },
       ready: ready && { version: ready.version, commit: ready.commit, releasedAt: ready.releasedAt },
       fallback: fallbackView(),
@@ -206,14 +226,19 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     const started = Date.now();
     set({ phase: "installing", error: "", progress: { phase: "installing" } });
     try {
-      const program = env.EDITH_NODE;
+      const program = readEnv(env, "NODE");
       if (!inside(program, machineRuntime)) {
         throw new Error("Wingman's desktop runtime is not under Program Files, so the update cannot run as an administrator. Run the install command again to update.");
       }
       const running = releaseCommitOf(packageRoot);
-      const result = await elevate({ program, env: { ...(isElectronExecutable(program) ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
-        ...(env.EDITH_UPDATE_URL ? { EDITH_UPDATE_URL: env.EDITH_UPDATE_URL } : {}) },
-        args: [join(root, "src", "main.js"), "update", "--channel", channel, ...(running ? ["--keep", running] : []), "--runtime-dir", machineRuntime] });
+      const updateUrl = elevatedUpdateUrl();
+      // The running step and its percentage, as the update writes them.
+      const onOutput = (text) => {
+        const step = latestProgress(text);
+        if (step && !disposed) setProgress({ phase: "installing", step: step.step, percent: step.percent });
+      };
+      const result = await elevate({ program, env: { ...(isElectronExecutable(program) ? { ELECTRON_RUN_AS_NODE: "1" } : {}), ...updateUrl },
+        args: [join(root, "src", "main.js"), "update", "--channel", channel, ...(running ? ["--keep", running] : []), "--runtime-dir", machineRuntime], onOutput });
       if (!result.approved) throw new Error("No administrator approved it, so nothing was installed.");
       if (result.exitCode !== 0 && result.exitCode !== 3) {
         const said = lastLine(result.errors, result.output);

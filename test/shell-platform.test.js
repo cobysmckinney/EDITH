@@ -84,24 +84,24 @@ test('bash cancellation ends a running command', { skip: process.platform === 'w
 // Wingman keeps its configuration, API key included, in process.env.
 test('commands run for the model do not inherit Wingman\'s API keys', async () => {
   const { shellEnvironment } = await import('../src/shell-environment.js');
-  const env = shellEnvironment({ EDITH_PS_BOOT: 'x' }, { PATH: '/bin', API_KEY: 'sk-fixture', Api_Key: 'sk-fixture', SEARCH_API_KEY: 'search-fixture', OPENAI_API_KEY: 'the-users-own', MODEL: 'm' });
+  const env = shellEnvironment({ WINGMAN_PS_BOOT: 'x' }, { PATH: '/bin', API_KEY: 'sk-fixture', Api_Key: 'sk-fixture', SEARCH_API_KEY: 'search-fixture', OPENAI_API_KEY: 'the-users-own', MODEL: 'm' });
   // PowerShell 7 sends no telemetry and checks for no update in a child.
-  assert.deepEqual(env, { PATH: '/bin', OPENAI_API_KEY: 'the-users-own', MODEL: 'm', POWERSHELL_TELEMETRY_OPTOUT: '1', POWERSHELL_UPDATECHECK: 'Off', EDITH_PS_BOOT: 'x' });
+  assert.deepEqual(env, { PATH: '/bin', OPENAI_API_KEY: 'the-users-own', MODEL: 'm', POWERSHELL_TELEMETRY_OPTOUT: '1', POWERSHELL_UPDATECHECK: 'Off', WINGMAN_PS_BOOT: 'x' });
   assert.equal(shellEnvironment({}, { POWERSHELL_TELEMETRY_OPTOUT: '0' }).POWERSHELL_TELEMETRY_OPTOUT, '1');
 
-  const saved = { key: process.env.API_KEY, search: process.env.SEARCH_API_KEY, kept: process.env.EDITH_FIXTURE_KEPT };
+  const saved = { key: process.env.API_KEY, search: process.env.SEARCH_API_KEY, kept: process.env.WINGMAN_TEST_FIXTURE_KEPT };
   process.env.API_KEY = 'sk-fixture-not-a-secret';
   process.env.SEARCH_API_KEY = 'search-fixture-not-a-secret';
-  process.env.EDITH_FIXTURE_KEPT = 'kept';
+  process.env.WINGMAN_TEST_FIXTURE_KEPT = 'kept';
   try {
     const command = process.platform === 'win32'
-      ? 'Write-Output "[$env:API_KEY|$env:SEARCH_API_KEY|$env:EDITH_FIXTURE_KEPT]"'
-      : 'printf "[%s|%s|%s]\\n" "$API_KEY" "$SEARCH_API_KEY" "$EDITH_FIXTURE_KEPT"';
+      ? 'Write-Output "[$env:API_KEY|$env:SEARCH_API_KEY|$env:WINGMAN_TEST_FIXTURE_KEPT]"'
+      : 'printf "[%s|%s|%s]\\n" "$API_KEY" "$SEARCH_API_KEY" "$WINGMAN_TEST_FIXTURE_KEPT"';
     const result = await runShellTool({ command });
     assert.equal(result.exit_code, 0, JSON.stringify(result));
     assert.equal(result.stdout.trim(), '[||kept]');
   } finally {
-    for (const [name, value] of [['API_KEY', saved.key], ['SEARCH_API_KEY', saved.search], ['EDITH_FIXTURE_KEPT', saved.kept]]) {
+    for (const [name, value] of [['API_KEY', saved.key], ['SEARCH_API_KEY', saved.search], ['WINGMAN_TEST_FIXTURE_KEPT', saved.kept]]) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
   }

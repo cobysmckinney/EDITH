@@ -1,0 +1,434 @@
+// EDITH installer (install.ps1 checks for this first line), for Wingman, which was
+// called EDITH before 5.5. Shared by install.ps1 (Windows) and install.sh (macOS,
+// Linux), which run it with Node.js 22.13+:
+//   node install.mjs --dir <folder> [--channel stable|beta] [--base <url>]
+// It installs the newest release of the channel from the release server, or
+// brings the copy installed in <folder> up to date. This file is only the
+// bootstrap; the release installs itself:
+//   1. downloads channels/<channel>.json and its .sig, and refuses it unless
+//      the Ed25519 signature is from the Wingman release key below (the same
+//      keys as src/update/release-key.js) and it has not expired;
+//   2. downloads the release's source archive (source/<sha256>.zip), refuses
+//      it unless its size and SHA-256 match that signed manifest, and unpacks
+//      it into a temporary folder;
+//   3. runs that release's own src/update/install-release.js, which installs
+//      it with the app's updater code (src/update/updater.js, versions.js):
+//      the files from the same archive, each checked against the manifest's
+//      list; dependencies (the prebuilt node_modules for this platform, else
+//      npm ci); for an installed copy the staging lock, versions/<commit>,
+//      the desktop runtime and versions/active.json, as Settings, Updates in
+//      the desktop app does.
+// Nothing downloaded runs before steps 1 and 2 have checked it. A new copy
+// is moved into --dir in one step; an installed copy is never written over
+// (the newer release goes beside it and Wingman starts it the next time it
+// is started). Without --channel an installed copy keeps the channel it
+// follows. Releases published before the shared installer (no source
+// archive, or no src/update/install-release.js) are refused.
+// Exit codes: 0 installed or updated, 3 nothing to do (already up to date,
+// or a git checkout), 1 failed.
+// Node.js built-ins only: this runs before Wingman and its dependencies exist.
+import { spawn } from "node:child_process";
+import { createHash, createPublicKey, verify } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import tls from "node:tls";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+export const DEFAULT_BASE = "https://agent.ascii.computer/content/";
+// Ed25519, SPKI PEM. Keep in sync with src/update/release-key.js (a test checks).
+export const RELEASE_PUBLIC_KEYS = Object.freeze([
+  "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAt/YSii83MQElF5uSmLekHqIDl2TzlmKnwo2Hu/Mdv74=\n-----END PUBLIC KEY-----\n",
+]);
+// The release's installer, run from its unpacked source archive.
+export const INSTALLER_ENTRY = "src/update/install-release.js";
+const CHANNELS = ["stable", "beta"];
+const MAX_MANIFEST_BYTES = 4_000_000;
+const MAX_SIGNATURE_CHARS = 512;
+const MAX_ARCHIVE_BYTES = 1_000_000_000;
+const SHA256 = /^[0-9a-f]{64}$/;
+const COMMIT = /^[0-9a-f]{7,40}$/;
+const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]{1,40})?$/;
+export const NOTHING_TO_DO = 3;
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const megabytes = (bytes) => (bytes / 1_000_000).toFixed(1);
+
+// Marks, spinner frames and bar cells the terminal can draw. Windows consoles
+// other than Windows Terminal lack most symbols, so they get the few that the
+// classic console fonts have; output that is not a terminal gets plain ASCII.
+const GLYPHS = {
+  unicode: { ok: "\u2713", fail: "\u2717", frames: [..."\u280B\u2819\u2839\u2838\u283C\u2834\u2826\u2827\u2807\u280F"], full: "\u2588", empty: "\u2591" },
+  classic: { ok: "\u221A", fail: "x", frames: ["|", "/", "-", "\\"], full: "\u2588", empty: "\u2591" },
+  ascii: { ok: "+", fail: "x", frames: ["|", "/", "-", "\\"], full: "#", empty: "-" },
+};
+const BAR_CELLS = 20;
+
+export function glyphsFor(isTerminal, env = process.env, platform = process.platform) {
+  if (!isTerminal) return GLYPHS.ascii;
+  if (platform === "win32") return env.WT_SESSION || env.TERM_PROGRAM || env.ConEmuTask ? GLYPHS.unicode : GLYPHS.classic;
+  return /utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || "") ? GLYPHS.unicode : GLYPHS.ascii;
+}
+
+// The installer's output: one line per finished step. On a terminal the
+// running step is a single line that redraws (spinner, progress bar);
+// anywhere else only finished steps are written. install.ps1, install.sh and
+// scripts/install-edith.ps1 print their steps in the same shape. The
+// release's installer reports through it too.
+export function createReporter(stream = process.stdout, env = process.env) {
+  const live = Boolean(stream.isTTY);
+  const glyphs = glyphsFor(live, env);
+  const colors = live && !env.NO_COLOR;
+  const paint = (code, text) => (colors && text ? `\x1b[${code}m${text}\x1b[0m` : text);
+  let running = null, timer = null, frame = 0;
+
+  const draw = () => {
+    const head = `  ${glyphs.frames[frame % glyphs.frames.length]} `;
+    const filled = running.fraction === null ? 0 : Math.round(Math.min(1, Math.max(0, running.fraction)) * BAR_CELLS);
+    const bar = running.fraction === null ? "" : `  ${paint(96, glyphs.full.repeat(filled))}${paint(90, glyphs.empty.repeat(BAR_CELLS - filled))}`;
+    // Never wider than the terminal: a wrapped line cannot be redrawn in place.
+    const room = (stream.columns || 80) - 1 - head.length - running.label.length - (bar ? BAR_CELLS + 2 : 0);
+    const detail = running.detail ? `  ${running.detail}`.slice(0, Math.max(0, room)) : "";
+    stream.write(`\r\x1b[2K${paint(96, head)}${running.label}${bar}${paint(90, detail)}`);
+  };
+  const stop = () => {
+    if (timer) { clearInterval(timer); timer = null; stream.write("\r\x1b[2K"); }
+    running = null;
+  };
+  const finish = (mark, text, detail) => {
+    stop();
+    const [first, ...rest] = String(text).split("\n");
+    stream.write(`  ${mark} ${first}${detail ? `  ${paint(90, detail)}` : ""}\n`);
+    for (const line of rest) stream.write(`    ${line}\n`);
+  };
+  return {
+    // Begins the running step; the next start, done or fail replaces it.
+    start(label, detail = "") {
+      stop();
+      if (!live) return;
+      running = { label, detail, fraction: null };
+      draw();
+      timer = setInterval(() => { frame++; draw(); }, 80);
+      timer.unref();
+    },
+    // What the running step is doing now; a fraction (0 to 1) adds a progress bar.
+    update(detail, fraction = null) { if (running) Object.assign(running, { detail, fraction }); },
+    done(label, detail = "") { finish(paint(92, glyphs.ok), label, detail); },
+    fail(message) { finish(paint(91, glyphs.fail), message, ""); },
+    note(text) { stop(); stream.write(`    ${paint(90, text)}\n`); },
+    stop,
+  };
+}
+
+export const silentReporter = Object.freeze({ start() {}, update() {}, done() {}, fail() {}, note() {}, stop() {} });
+
+// Work networks that inspect HTTPS re-sign it with a company root that IT
+// adds to the system store; Node only trusts its own list unless told to.
+export function trustSystemCertificates(api = tls) {
+  try {
+    if (typeof api.getCACertificates !== "function" || typeof api.setDefaultCACertificates !== "function") return;
+    const same = (pem) => pem.replace(/\s+/g, "");
+    const current = api.getCACertificates("default");
+    const known = new Set(current.map(same));
+    const extra = api.getCACertificates("system").filter((pem) => !known.has(same(pem)));
+    if (extra.length) api.setDefaultCACertificates([...current, ...extra]);
+  } catch { /* the bundled list still works for most networks */ }
+}
+
+export function verifySignature(bytes, signatureText, publicKeys = RELEASE_PUBLIC_KEYS) {
+  const text = String(signatureText ?? "").trim();
+  if (!text || text.length > MAX_SIGNATURE_CHARS || !/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return false;
+  const signature = Buffer.from(text, "base64");
+  return publicKeys.some((pem) => { try { return verify(null, bytes, createPublicKey(pem), signature); } catch { return false; } });
+}
+
+class Expired extends Error {}
+class NotFound extends Error {}
+
+// What the bootstrap needs from a signed channel manifest: the release, its
+// source archive and whether it carries the shared installer. The release's
+// own updater checks the rest (every file's path, size and hash) before it
+// writes anything.
+export function checkManifest(bytes, channel, now = Date.now()) {
+  let manifest;
+  try { manifest = JSON.parse(bytes.toString("utf8")); } catch { throw new Error("The release manifest is not valid JSON."); }
+  // "EDITH": the name releases were signed under before the rename to Wingman. It stays, so every installed copy keeps accepting them.
+  const valid = manifest && manifest.format === 2 && manifest.name === "EDITH" && manifest.channel === channel &&
+    VERSION.test(manifest.version ?? "") && COMMIT.test(manifest.commit ?? "") && !Number.isNaN(Date.parse(manifest.releasedAt)) &&
+    !Number.isNaN(Date.parse(manifest.expires)) && Array.isArray(manifest.files);
+  if (!valid) throw new Error("The release manifest is missing fields or has invalid values.");
+  if (Date.parse(manifest.expires) <= now) throw new Expired(`The ${channel} release information expired on ${manifest.expires.slice(0, 10)}; ask whoever publishes Wingman to republish it.`);
+  const source = manifest.source ?? null;
+  if (source !== null && !(source && SHA256.test(source.sha256 ?? "") && source.file === `source/${source.sha256}.zip` &&
+    Number.isSafeInteger(source.size) && source.size > 0 && source.size <= MAX_ARCHIVE_BYTES)) {
+    throw new Error("The release manifest is missing fields or has invalid values.");
+  }
+  const installer = manifest.files.some((entry) => Array.isArray(entry) && entry[0] === INSTALLER_ENTRY);
+  return { channel, version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt, source, installer };
+}
+
+// curl, for networks that refuse fetch (some proxies, TLS setups and web
+// filters only let curl through): the same flags as src/update/curl.js.
+// Resolves the bytes, or null when curl could not get them; a missing file
+// rejects with NotFound.
+function curlDownload(url, maxBytes) {
+  const curl = process.platform === "win32" ? join(process.env.SystemRoot || "C:\\Windows", "System32", "curl.exe") : "curl";
+  const secure = new URL(url).protocol === "https:";
+  const args = ["--fail", "--silent", "--show-error", "--location", "--max-redirs", "5", "--proto", "=https,http",
+    "--proto-redir", secure ? "=https" : "=https,http", "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "60",
+    "--header", "Cache-Control: no-cache", ...(process.platform === "win32" ? ["--ssl-revoke-best-effort"] : []),
+    "--max-filesize", String(maxBytes), url];
+  return new Promise((done, fail) => {
+    const chunks = [];
+    let size = 0, stderr = "";
+    const child = spawn(curl, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout.on("data", (chunk) => { size += chunk.length; if (size > maxBytes) child.kill(); else chunks.push(chunk); });
+    child.stderr.setEncoding("utf8").on("data", (text) => { if (stderr.length < 4000) stderr += text; });
+    child.once("error", () => done(null));
+    child.once("close", (status) => {
+      if (status === 22 && /\b(404|410)\b/.test(stderr)) fail(new NotFound(`${url} was not found.`));
+      else done(status === 0 && size <= maxBytes ? Buffer.concat(chunks) : null);
+    });
+  });
+}
+
+// Downloads url into memory (at most maxBytes): fetch, then curl when fetch
+// cannot connect or is refused.
+export async function download(url, maxBytes, { fetchImpl = fetch, curl = curlDownload, onProgress } = {}) {
+  let response;
+  try { response = await fetchImpl(url, { redirect: "follow", headers: { "Cache-Control": "no-cache" } }); }
+  catch (error) {
+    const fallback = await curl(url, maxBytes);
+    if (fallback) return fallback;
+    throw new Error(`Could not reach ${new URL(url).host}: ${error.cause?.code ?? error.message}`);
+  }
+  if (new URL(url).protocol === "https:" && response.url && new URL(response.url).protocol !== "https:") throw new Error("The release server redirected to an insecure address; refused.");
+  if (response.status === 404 || response.status === 410) throw new NotFound(`${url} was not found.`);
+  if (!response.ok) {
+    // Often a web filter's block page: never shown, and curl may be let through.
+    await response.body?.cancel().catch(() => {});
+    const fallback = await curl(url, maxBytes);
+    if (fallback) return fallback;
+    throw new Error(`${url} returned HTTP ${response.status}. If this network filters the web, ask IT to allow ${new URL(url).host}.`);
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > maxBytes) throw new Error(`${url} is larger than expected.`);
+    chunks.push(chunk);
+    onProgress?.(size);
+  }
+  return Buffer.concat(chunks);
+}
+
+// A channel's release, its signature checked. cached keeps the manifest and
+// signature bytes for the release's installer, which checks them again.
+async function signedManifest(base, channel, options, cached) {
+  const url = `${base}channels/${channel}.json`;
+  const bytes = await download(url, MAX_MANIFEST_BYTES, options);
+  const signature = await download(`${url}.sig`, MAX_SIGNATURE_CHARS, options);
+  if (!verifySignature(bytes, signature.toString("utf8"), options.publicKeys)) {
+    throw new Error(`The ${channel} release on ${new URL(base).host} is not signed by the Wingman release key, so nothing was installed.`);
+  }
+  cached.set(url, bytes).set(`${url}.sig`, signature);
+  return checkManifest(bytes, channel, options.now?.() ?? Date.now());
+}
+
+// The release to run: stable's newest, or for beta whichever of beta and
+// stable is newer (as the updater chooses). Beta reads two manifests, so one
+// that is missing or has expired leaves the other; an expired manifest is
+// never used.
+export async function latestRelease(base, channel, options = {}, cached = new Map()) {
+  const unpublished = () => new Error(`No Wingman release has been published at ${base} yet.`);
+  const expired = {};
+  const usable = (name) => signedManifest(base, name, options, cached).catch((error) => {
+    if (error instanceof NotFound) return null;
+    if (!(error instanceof Expired) || channel !== "beta") throw error;
+    expired[name] = error;
+    return null;
+  });
+  const stable = await usable("stable");
+  if (channel !== "beta") {
+    if (!stable) throw unpublished();
+    return stable;
+  }
+  const beta = await usable("beta");
+  if (!beta && !stable) throw expired.beta ?? expired.stable ?? unpublished();
+  return beta && (!stable || Date.parse(beta.releasedAt) > Date.parse(stable.releasedAt)) ? beta : stable;
+}
+
+// What came in place of a file, when that tells the release's files (intact
+// on the server) from a network that swaps or cuts them: a filter's page by
+// its title, never its content, else the size.
+export function arrivedInstead(bytes, size) {
+  const title = /<title[^>]*>\s*([^<]{1,80}?)\s*<\/title>/i.exec(bytes.subarray(0, 8000).toString("latin1"))?.[1].replace(/[^\x20-\x7E]/g, "");
+  if (title) return ` (this network sent a web page instead: "${title}")`;
+  return bytes.length === size ? "" : ` (${bytes.length} of ${size} bytes arrived)`;
+}
+
+// The release's source archive, only when its size and SHA-256 match the
+// signed manifest. Three tries.
+async function sourceArchive(base, release, options) {
+  const { size, sha256: hash, file } = release.source;
+  const onProgress = (received) => options.report.update(`${megabytes(received)} of ${megabytes(size)} MB`, received / size);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const bytes = await download(`${base}${file}`, size, { ...options, onProgress });
+      if (bytes.length !== size || sha256(bytes) !== hash) throw new Error(`The release archive did not match its signed checksum${arrivedInstead(bytes, size)}, so nothing was installed.`);
+      return bytes;
+    } catch (error) {
+      if (attempt >= 3 || error instanceof NotFound) throw error;
+    }
+  }
+}
+
+// Unpacks a zip with Windows' own tar.exe, or unzip elsewhere, without
+// blocking (the running step keeps redrawing).
+function extractZip(archive, destination) {
+  const [command, args] = process.platform === "win32"
+    ? [join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"), ["-xf", archive, "-C", destination]]
+    : ["unzip", ["-q", "-o", archive, "-d", destination]];
+  return new Promise((done) => {
+    const child = spawn(command, args, { windowsHide: true, stdio: "ignore", timeout: 600_000 });
+    child.once("error", () => done(false));
+    child.once("close", (status) => done(status === 0));
+  });
+}
+
+const readJson = (path) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; } };
+const isInstalled = (directory) => existsSync(join(directory, "src", "main.js")) && existsSync(join(directory, "package.json"));
+const sameCommit = (a, b) => Boolean(a && b) && (a.startsWith(b) || b.startsWith(a));
+
+// The installed copy's versions/active.json (src/update/versions.js).
+function activeOf(target) {
+  const saved = readJson(join(target, "versions", "active.json"));
+  const commit = (value) => (typeof value === "string" && COMMIT.test(value) ? value : null);
+  return { channel: CHANNELS.includes(saved?.channel) ? saved.channel : "stable", stable: commit(saved?.stable), beta: commit(saved?.beta) };
+}
+
+// The commit an installed copy's channel runs (as the launcher chooses it),
+// so a copy that already runs the newest release downloads nothing more.
+// Only that exact case is decided here; anything else is the release's
+// installer's to decide.
+function runningRelease(target, active, channel) {
+  const commit = channel === "beta" ? active.beta ?? active.stable : active.stable;
+  const folder = commit ? join(target, "versions", commit) : null;
+  const complete = folder && existsSync(join(folder, ".complete")) && existsSync(join(folder, "src", "main.js"));
+  return readJson(join(complete ? folder : target, "release.json"));
+}
+
+// Downloads, checks and unpacks the release's source archive into a
+// temporary folder, then runs the release's own installer from it.
+async function runReleaseInstaller(release, { target, installed, channel, root, cached, settings }) {
+  const { report } = settings;
+  const work = mkdtempSync(join(tmpdir(), "wingman-install-"));
+  try {
+    report.start("Downloading", "the release archive");
+    const archive = join(work, "source.zip");
+    writeFileSync(archive, await sourceArchive(root, release, settings));
+    report.start("Unpacking", "the release archive");
+    const code = join(work, "release");
+    mkdirSync(code);
+    if (!(await extractZip(archive, code))) throw new Error("The release archive could not be unpacked, so nothing was installed.");
+    const entry = join(code, ...INSTALLER_ENTRY.split("/"));
+    if (!existsSync(entry)) throw new Error(`The release archive has no ${INSTALLER_ENTRY}, so nothing was installed.`);
+    const { installRelease } = await import(pathToFileURL(entry).href);
+    if (typeof installRelease !== "function") throw new Error(`Wingman ${release.version} cannot be installed by this installer. Download the installer again.`);
+    const { publicKeys, report: _, fetchImpl, curl, ...passed } = settings;
+    return await installRelease({ ...passed, directory: target, installed, channel, base: root, publicKeys, cached, sourceArchive: archive, report, node: process.execPath });
+  } finally { rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+}
+
+// Installs the channel's newest release into `directory`, or brings the
+// installed copy there up to date. channel: stable when a new copy is
+// installed without one; an installed copy keeps its own unless one is given.
+export async function install({ directory, channel = null, base = DEFAULT_BASE, publicKeys = RELEASE_PUBLIC_KEYS, report = createReporter(), ...options }) {
+  if (channel !== null && !CHANNELS.includes(channel)) throw new Error("--channel must be stable or beta.");
+  const target = resolve(directory);
+  const root = base.endsWith("/") ? base : `${base}/`;
+  const installed = isInstalled(target);
+  if (installed) {
+    // A developer's tree is updated with git, never from here.
+    if (existsSync(join(target, ".git"))) return { status: "checkout", directory: target };
+    // Copies from before 5.2 have a launcher that never looks in versions/.
+    if (!existsSync(join(target, "src", "update", "versions.js"))) return { status: "too-old", directory: target };
+  } else if (existsSync(target) && readdirSync(target).length) {
+    throw new Error(`${target} already exists and is not a Wingman install. Choose another folder.`);
+  }
+  const active = installed ? activeOf(target) : null;
+  const followed = channel ?? active?.channel ?? "stable";
+  const settings = { publicKeys, report, ...options };
+  const cached = new Map();
+  try {
+    report.start(`Checking the ${followed} release`, new URL(root).host);
+    const release = await latestRelease(root, followed, settings, cached);
+    const running = installed ? runningRelease(target, active, followed) : null;
+    if (running && followed === active.channel && sameCommit(running.commit, release.commit)) {
+      return { status: "up-to-date", directory: target, channel: followed, version: running.version ?? release.version, commit: running.commit };
+    }
+    if (!release.source || !release.installer) {
+      throw new Error(`Wingman ${release.version} (${followed}) was published before this installer and cannot be installed by it; nothing was changed. ` +
+        "Ask whoever publishes Wingman to publish a newer release.");
+    }
+    report.done(`Wingman ${release.version} (${release.commit.slice(0, 7)})`, "signature verified");
+    return await runReleaseInstaller(release, { target, installed, channel, root, cached, settings });
+  } finally { report.stop(); }
+}
+
+// Says what install() did and returns the exit code.
+export function reportResult(result, report) {
+  if (result.status === "checkout") {
+    report.done("This Wingman is a git checkout", result.directory);
+    report.note("Update it with git pull; nothing was changed.");
+    return NOTHING_TO_DO;
+  }
+  if (result.status === "too-old") {
+    report.done("This Wingman is too old to be updated from here", result.directory);
+    report.note("Update it from Settings, Updates in the desktop app, or delete the folder and install again; nothing was changed.");
+    return NOTHING_TO_DO;
+  }
+  if (result.status === "up-to-date") {
+    report.done(`Wingman ${result.version} is up to date`, `${result.channel} channel, ${result.directory}`);
+    return NOTHING_TO_DO;
+  }
+  if (result.status === "updated") {
+    report.done(`Updated Wingman${result.from ? ` ${result.from}` : ""} to ${result.version}`, result.directory);
+    report.note("A Wingman that is running keeps its release until it is closed; the new one starts the next time Wingman does.");
+    return 0;
+  }
+  report.done(`Installed Wingman ${result.version}`, result.directory);
+  return 0;
+}
+
+function argument(argv, name) {
+  const index = argv.indexOf(name);
+  return index >= 0 ? argv[index + 1] ?? "" : null;
+}
+
+async function main(argv = process.argv.slice(2)) {
+  const directory = argument(argv, "--dir");
+  if (!directory) throw new Error("Usage: node install.mjs --dir <folder> [--channel stable|beta] [--base <url>]");
+  const base = argument(argv, "--base") ?? process.env.EDITH_UPDATE_URL ?? DEFAULT_BASE;
+  if (new URL(base).protocol !== "https:" && !argument(argv, "--base")) throw new Error("The release server must use HTTPS.");
+  trustSystemCertificates();
+  const report = createReporter();
+  return reportResult(await install({ directory, channel: argument(argv, "--channel"), base, report }), report);
+}
+
+// Node.js gives this file its real path but leaves argv[1] as typed, so the
+// two are compared by real path: install.sh runs this from the temporary
+// folder, which macOS reaches through a symbolic link (/var, /tmp).
+function isEntryPoint(script = process.argv[1]) {
+  if (!script) return false;
+  const self = fileURLToPath(import.meta.url);
+  if (resolve(script) === self) return true;
+  try { return realpathSync(script) === realpathSync(self); } catch { return false; }
+}
+
+if (isEntryPoint()) {
+  main().then((code) => { process.exitCode = code; }, (error) => {
+    createReporter(process.stderr).fail(`Wingman install failed: ${error.message}`);
+    process.exitCode = 1;
+  });
+}

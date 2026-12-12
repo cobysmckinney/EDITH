@@ -2,11 +2,11 @@
 // Wingman keeps its configuration in process.env (src/config.js), and that
 // includes the provider's API key. A command must not be able to print it,
 // so every process that runs model-written commands starts without it.
-import { SETTINGS } from "./settings-registry.js";
+import { SETTINGS, settingEnvNames } from "./settings-registry.js";
 
 // Every setting that holds a secret (src/settings-registry.js), under each
 // name it can have in the environment.
-const CREDENTIAL_NAMES = new Set(SETTINGS.filter((entry) => entry.type === "secret").flatMap((entry) => [entry.key, entry.env].filter(Boolean)));
+const CREDENTIAL_NAMES = new Set(SETTINGS.filter((entry) => entry.type === "secret").flatMap((entry) => [entry.key, ...settingEnvNames(entry)]));
 
 // PowerShell 7 reads these when it starts: no telemetry sent, and no check
 // for (or notice of) a newer release in the output Wingman reads. Windows

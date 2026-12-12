@@ -211,6 +211,8 @@ export function installSubagents(ctx) {
   // skill index, plan and conversation-level notes do not.
   function childRequestContext(child) {
     const { mode, tunables, toolset } = child;
+    // A subagent on its own model is built for that model's provider.
+    const profile = child.modelProfile ??= ctx.requestProfile(mode, tunables, child.apiOverrides?.selection ?? ctx.selection);
     const categories = {
       "Tool approval": child.agent.readOnly ? "read-only subagent (changes are refused by the host)"
         : ctx.confirmTools(tunables) ? "required" : "autonomous (no host confirmation)",
@@ -222,8 +224,8 @@ export function installSubagents(ctx) {
     const turnState = { now: new Date(), plan: [], activeSkills: [], currentImages: [], toolGroups: toolset.activeGroups() };
     // The child's whole history is one task: results outside its working set
     // go shortened, as in the conversation's own task (request-builder.js).
-    return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables, readOnlyCheck(toolset.definitions)), mode, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled,
-      skills: [], toolDefinitions: toolset.definitions, categories, promptCaching: tunables.promptCaching, turnState, subagent: true }) };
+    return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables, readOnlyCheck(toolset.definitions)), profile, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled,
+      skills: [], toolDefinitions: toolset.definitions, categories, turnState, subagent: true }) };
   }
 
   // The child's decision points: stop on a task update, insist once on a

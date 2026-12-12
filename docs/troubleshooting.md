@@ -10,7 +10,7 @@ Each pack is gzip-compressed JSON, base64 between BEGIN and END markers: version
 
 ## The debug command
 
-`node src/main.js debug` (`edith debug` where that command is installed, `npm run debug` in a checkout) saves a snapshot and prints its path. It needs neither npm nor a desktop that starts, and in an installed copy it runs in the active release, so the pack names that release.
+`node src/main.js debug` (`wingman debug` where that command is installed, `npm run debug` in a checkout) saves a snapshot and prints its path. It needs neither npm nor a desktop that starts, and in an installed copy it runs in the active release, so the pack names that release.
 
 - `debug --latest` prints the newest pack for copying.
 - `debug --list` lists saved packs.
@@ -23,7 +23,7 @@ Each pack is gzip-compressed JSON, base64 between BEGIN and END markers: version
 
 `~/.edith/logs` holds a metadata-only event log, one JSON line per event and one file per day: request start and finish (duration, rounds, tool calls, outcome), each model reply (duration, size, token counts), each tool call (name, operation, duration, result size, failure category), approvals, compactions, subagents, scheduled runs and incidents. It follows the same exclusions as debug packs. Files older than 30 days, or beyond 50 MB in total, are removed. A write that fails (antivirus or the indexer holding the file) is tried again after 30 seconds, then after longer waits up to 5 minutes; the lines wait meanwhile, at most 1,000 of them.
 
-The desktop app, the background scheduler and each scheduled run keep a watchdog: a moment the process could not respond for a second or more is recorded as `main_stall` (how long, the processor time used and the name of the tool running then), and every 10 minutes `process_health` records memory, event-loop delay, open chats, running PowerShell sessions and, in the desktop, the totals of all its processes. Time the computer slept is not a stall. Test runs do not write logs unless `EDITH_LOG=1`; `EDITH_LOG=0` turns logging off.
+The desktop app, the background scheduler and each scheduled run keep a watchdog: a moment the process could not respond for a second or more is recorded as `main_stall` (how long, the processor time used and the name of the tool running then), and every 10 minutes `process_health` records memory, event-loop delay, open chats, running PowerShell sessions and, in the desktop, the totals of all its processes. Time the computer slept is not a stall. Test runs do not write logs unless `WINGMAN_LOG=1`; `WINGMAN_LOG=0` turns logging off.
 
 ## Checking an installation
 
@@ -33,7 +33,7 @@ The desktop app, the background scheduler and each scheduled run keep a watchdog
 
 ## The desktop does not start
 
-"spawn UNKNOWN" when starting the desktop means Windows refused to start the runtime, usually because of an application-control policy (AppLocker, WDAC, Smart App Control) or antivirus. Wingman reports the runtime's path and the reason Windows gave. To check a computer without opening the app, run `node src/main.js check`. The runtime is signed: where policy allows only approved programs, IT can allow it by publisher, path or file hash. The website installer puts the runtime under Program Files, which such policies usually allow; a copy installed with `EDITH_PER_USER=1` gets it there by running the install command again without that option, and a checkout with `scripts\install-edith.ps1` as an administrator, without `-PerUser` (see [Installing and updating](installing.md#windows)).
+"spawn UNKNOWN" when starting the desktop means Windows refused to start the runtime, usually because of an application-control policy (AppLocker, WDAC, Smart App Control) or antivirus. Wingman reports the runtime's path and the reason Windows gave. To check a computer without opening the app, run `node src/main.js check`. The runtime is signed: where policy allows only approved programs, IT can allow it by publisher, path or file hash. The website installer puts the runtime under Program Files, which such policies usually allow; a copy installed with `WINGMAN_PER_USER=1` gets it there by running the install command again without that option, and a checkout with `scripts\install-edith.ps1` as an administrator, without `-PerUser` (see [Installing and updating](installing.md#windows)).
 
 A shortcut started with `--detach` writes why the desktop could not start to `~/.edith/logs/desktop-launch-failed.txt` and opens it.
 

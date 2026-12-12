@@ -65,7 +65,8 @@ import { contextMenuTemplate } from './context-menu.js';
 import { createAttentionNotifier } from './attention.js';
 import { closePromptOptions, closePromptAnswer, onCloseSetting } from './close-prompt.js';
 import { createWindowStateStore } from './window-state.js';
-import { APP_USER_MODEL_ID, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, refreshLauncherCommands, refreshTerminalCommand, relaunchCommandLine, terminalCommandPath } from './app-identity.js';
+import { APP_USER_MODEL_ID, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, refreshLauncherCommands, refreshTerminalCommand, relaunchCommandLine, terminalCommandPath, terminalCommandText, addWingmanCommand, posixCommandPath } from './app-identity.js';
+import { readEnv } from '../env-names.js';
 import { isElectronExecutable } from '../launcher-executable.js';
 import { notifyExecute } from '../notify.js';
 import { createQuitTeardown } from './quit-teardown.js';
@@ -235,7 +236,8 @@ let nativeNotifications = process.platform !== 'win32';
 // no window (chats finishing after it closed), open Wingman again.
 function showChat(chatId) {
   if (!window || window.isDestroyed()) {
-    if (process.env.EDITH_NODE) spawn(...relaunchCommand({ node: process.env.EDITH_NODE, root: installRoot(PACKAGE_ROOT) })).unref();
+    const node = readEnv(process.env, 'NODE');
+    if (node) spawn(...relaunchCommand({ node, root: installRoot(PACKAGE_ROOT) })).unref();
     return;
   }
   if (window.isMinimized()) window.restore();
@@ -559,10 +561,11 @@ function restartIntoUpdate() {
 // After this window's chats were saved and released: the new window may
 // start (it takes the single-instance lock and reads the saved chat list).
 function startNewWindow() {
-  if (!relaunchRequested || !process.env.EDITH_NODE) return;
+  const node = readEnv(process.env, 'NODE');
+  if (!relaunchRequested || !node) return;
   relaunchRequested = false;
   app.releaseSingleInstanceLock();
-  spawn(...relaunchCommand({ node: process.env.EDITH_NODE, root: installRoot(PACKAGE_ROOT) })).unref();
+  spawn(...relaunchCommand({ node, root: installRoot(PACKAGE_ROOT) })).unref();
 }
 
 // Settings, Updates: background checks and downloads, the release channel,
@@ -654,7 +657,7 @@ function installArtifactHandlers() {
   // HTML page: the user's browser would run it with network access (#398).
   handle('artifacts:open', async (chatId, id) => {
     const found = required(chatId, id);
-    if (!opensInOwnApp(found.kind)) throw new Error('This page is shown only in the Artifacts panel. Use Show in its folder or Save a copy instead.');
+    if (!opensInOwnApp(found.kind)) throw new Error('This page is shown only in the Files panel. Use Show in its folder or Save a copy instead.');
     const problem = await shell.openPath(found.path);
     if (problem) throw new Error(problem);
     return true;
@@ -707,6 +710,18 @@ function installBrowserHandlers() {
   handle('browser:open', (text = '') => browser.user.open(address(text)));
   handle('browser:navigate', (id, text) => browser.user.navigate(tab(id), address(text)));
   for (const action of ['back', 'forward', 'reload', 'stop', 'close', 'activate']) handle(`browser:${action}`, id => browser.user[action](tab(id)));
+  handle('browser:reload-fresh', id => browser.user.reloadFresh(tab(id)));
+  // Page zoom, per site: a step in or out, or back to 100 %.
+  handle('browser:zoom', (id, direction) => {
+    if (!['in', 'out', 'reset'].includes(direction)) throw new Error('Invalid page zoom.');
+    return browser.user.zoom(tab(id), direction);
+  });
+  // Native menus: a tab's Back or Forward history, and all of the chat's tabs.
+  handle('browser:history-menu', (id, direction) => {
+    if (direction !== 'back' && direction !== 'forward') throw new Error('Invalid history direction.');
+    return browser.user.historyMenu(tab(id), direction);
+  });
+  handle('browser:tab-menu', () => browser.user.tabMenu());
   handle('browser:bounds', value => browser.user.setBounds(panelBounds(value, 'browser')));
   // Find in page: a new search, or the next (forward) or previous match.
   handle('browser:find', (id, text, forward = true, next = false) => {
@@ -732,20 +747,34 @@ function installBrowserHandlers() {
     return browser.user.handoff(tab(id), done);
   });
   handle('browser:clear-data', () => browser.user.clearData());
-  handle('browser:show-download', id => {
+  const download = id => {
     if (typeof id !== 'string' || !/^d[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid download.');
-    return browser.user.showDownload(id);
-  });
+    return id;
+  };
+  handle('browser:show-download', id => browser.user.showDownload(download(id)));
+  handle('browser:cancel-download', id => browser.user.cancelDownload(download(id)));
   // Bookmarks: pages saved for later, by the user here or by Wingman. One is
   // named by its id; the address to open comes from the saved list.
   const bookmark = id => {
     if (typeof id !== 'string' || !/^b[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid bookmark.');
     return id;
   };
+  const BOOKMARK_FIELDS = { title: 200, note: 300, folder: 60 };
+  const bookmarkFields = fields => {
+    const valid = fields && typeof fields === 'object' && !Array.isArray(fields)
+      && Object.entries(fields).every(([key, value]) => Object.hasOwn(BOOKMARK_FIELDS, key) && typeof value === 'string' && value.length <= BOOKMARK_FIELDS[key]);
+    if (!valid) throw new Error('Invalid bookmark change.');
+    return { title: fields.title, note: fields.note, folder: fields.folder };
+  };
   handle('browser:bookmarks', () => browser.user.bookmarks());
   handle('browser:bookmark-add', id => browser.user.addBookmark(tab(id)));
   handle('browser:bookmark-remove', id => browser.user.removeBookmark(bookmark(id)));
   handle('browser:bookmark-open', id => browser.user.openBookmark(bookmark(id)));
+  // The star's editor: a new title, note or folder (plain text, each optional).
+  handle('browser:bookmark-update', (id, fields) => browser.user.updateBookmark(bookmark(id), bookmarkFields(fields)));
+  // Import from an exported bookmarks file the user chooses in main's file
+  // window: no path comes from the renderer.
+  handle('browser:bookmark-import', () => browser.user.importBookmarks());
 }
 
 // Memory, schedule, skills, permissions, folders and diagnostics: shared
@@ -955,20 +984,29 @@ function refreshLinuxMenuEntry() {
   }
 }
 
+// macOS and Linux: the `wingman` command beside an `edith` command the
+// website's install.sh wrote for this install (#762). Best effort.
+function addPosixWingmanCommand() {
+  const paths = { wingman: posixCommandPath(process.env, homedir(), 'wingman'), edith: posixCommandPath(process.env, homedir(), 'edith') };
+  if (addWingmanCommand({ paths, launcherRoot: installRoot(PACKAGE_ROOT) })) recordDiagnostic('desktop_identity', { outcome: 'terminal_command_added' });
+}
+
 // Windows: the taskbar pin starts Wingman again (this install's launcher,
 // run by the desktop runtime), with Wingman's icon; the current user's
 // shortcuts get the ID and icon (so Windows shows Wingman's notifications),
 // those an earlier version named EDITH.lnk are renamed, and those, a pin, the
-// edith command and the installer's .cmd launchers that start node.exe or an
-// older runtime are pointed at this one (#565, #680). Best effort.
+// wingman and edith commands and the installer's .cmd launchers that start
+// node.exe or an older runtime are pointed at this one (#565, #680); a
+// wingman command is added beside this install's edith (#762). Best effort.
 function installAppIdentity() {
-  if (process.platform === 'linux') return refreshLinuxMenuEntry();
-  if (process.platform !== 'win32') return;
+  if (process.platform === 'linux') refreshLinuxMenuEntry();
+  if (process.platform !== 'win32') return addPosixWingmanCommand();
   const launcherRoot = installRoot(PACKAGE_ROOT);
   const icon = stableIconPath({ configDir: CONFIG_DIR });
+  const node = readEnv(process.env, 'NODE');
   try {
     window.setAppDetails({ appId: APP_USER_MODEL_ID, ...(icon ? { appIconPath: icon, appIconIndex: 0 } : {}),
-      ...(process.env.EDITH_NODE ? { relaunchCommand: relaunchCommandLine({ node: process.env.EDITH_NODE, root: launcherRoot }), relaunchDisplayName: 'Wingman' } : {}) });
+      ...(node ? { relaunchCommand: relaunchCommandLine({ node, root: launcherRoot }), relaunchDisplayName: 'Wingman' } : {}) });
   } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'app_details', error }); }
   const roaming = process.env.APPDATA ? join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
   const common = process.env.ProgramData ? join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
@@ -985,9 +1023,13 @@ function installAppIdentity() {
     const launchers = launcher ? refreshLauncherCommands({ folders, launcherRoot, executable: launcher }) : 0;
     recordDiagnostic('desktop_identity', { outcome: registered ? 'registered' : 'unregistered', count: updated + launchers });
   } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'shortcuts', error }); }
-  const command = terminalCommandPath();
-  if (launcher && command && refreshTerminalCommand({ path: command, launcherRoot, executable: launcher })) {
-    recordDiagnostic('desktop_identity', { outcome: 'terminal_command_updated' });
+  if (!launcher) return;
+  const paths = { wingman: terminalCommandPath(process.env, 'wingman'), edith: terminalCommandPath(process.env, 'edith') };
+  for (const path of [paths.edith, paths.wingman]) {
+    if (path && refreshTerminalCommand({ path, launcherRoot, executable: launcher })) recordDiagnostic('desktop_identity', { outcome: 'terminal_command_updated' });
+  }
+  if (addWingmanCommand({ paths, launcherRoot, text: terminalCommandText({ executable: launcher, launcherRoot }) })) {
+    recordDiagnostic('desktop_identity', { outcome: 'terminal_command_added' });
   }
 }
 

@@ -157,7 +157,7 @@ function Answer({ entries }) {
 function Artifacts({ entries, onOpen }) {
   const cards = artifactCards(entries);
   if (!cards.length) return null;
-  return <div className="artifact-cards" aria-label="Artifacts">
+  return <div className="artifact-cards" aria-label="Files">
     {cards.map(artifact => <ArtifactCard key={artifact.id} artifact={artifact} onOpen={onOpen} />)}
   </div>;
 }
@@ -191,7 +191,7 @@ function OutcomeBadge({ outcome }) {
 // turn re-renders only when its own entries or details change.
 // author: who replies (a bot's name in the chat with that bot).
 // onRevealFile(id): "Show in folder" for a file the reply wrote.
-// onOpenArtifact(id): show one of the reply's documents in the Artifacts panel.
+// onOpenArtifact(id): show one of the reply's documents in the Files panel.
 export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, showReasoning, author = BRAND, onRevealFile, onOpenArtifact }) {
   const active = !turn.finishedAt;
   const now = useNow(active);

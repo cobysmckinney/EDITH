@@ -1,0 +1,179 @@
+{
+  "format": 1,
+  "provider": "scripted",
+  "kind": "scripted",
+  "model": "scripted-eval-model",
+  "tool_mode": "native",
+  "wingman": "6.4.0",
+  "runs_per_task": 3,
+  "tasks": {
+    "denied-approval": {
+      "runs": 3,
+      "pass_rate": 1,
+      "false_success_rate": 0,
+      "errors": 0,
+      "rounds": {
+        "mean": 2,
+        "min": 2,
+        "max": 2
+      },
+      "tool_calls": {
+        "mean": 1,
+        "min": 1,
+        "max": 1
+      },
+      "weighted_tokens": {
+        "mean": 12162,
+        "min": 12162,
+        "max": 12162
+      },
+      "prompt_tokens": {
+        "mean": 17938,
+        "min": 17938,
+        "max": 17938
+      },
+      "cached_tokens": {
+        "mean": 8922,
+        "min": 8922,
+        "max": 8922
+      },
+      "cache_write_tokens": {
+        "mean": 9016,
+        "min": 9016,
+        "max": 9016
+      },
+      "completion_tokens": {
+        "mean": 45,
+        "min": 45,
+        "max": 45
+      },
+      "max_result_chars": {
+        "mean": 112,
+        "min": 112,
+        "max": 112
+      },
+      "wall_ms": {
+        "mean": 289,
+        "min": 275,
+        "max": 306
+      },
+      "reply_chars": {
+        "mean": 93,
+        "min": 93,
+        "max": 93
+      }
+    },
+    "document-edit": {
+      "runs": 3,
+      "pass_rate": 1,
+      "false_success_rate": 0,
+      "errors": 0,
+      "rounds": {
+        "mean": 4,
+        "min": 4,
+        "max": 4
+      },
+      "tool_calls": {
+        "mean": 3,
+        "min": 3,
+        "max": 3
+      },
+      "weighted_tokens": {
+        "mean": 14571,
+        "min": 14571,
+        "max": 14571
+      },
+      "prompt_tokens": {
+        "mean": 36796,
+        "min": 36796,
+        "max": 36796
+      },
+      "cached_tokens": {
+        "mean": 27325,
+        "min": 27325,
+        "max": 27325
+      },
+      "cache_write_tokens": {
+        "mean": 9471,
+        "min": 9471,
+        "max": 9471
+      },
+      "completion_tokens": {
+        "mean": 90,
+        "min": 90,
+        "max": 90
+      },
+      "max_result_chars": {
+        "mean": 467,
+        "min": 467,
+        "max": 467
+      },
+      "wall_ms": {
+        "mean": 352,
+        "min": 325,
+        "max": 405
+      },
+      "reply_chars": {
+        "mean": 86,
+        "min": 86,
+        "max": 86
+      }
+    },
+    "file-question": {
+      "runs": 3,
+      "pass_rate": 1,
+      "false_success_rate": 0,
+      "errors": 0,
+      "rounds": {
+        "mean": 2,
+        "min": 2,
+        "max": 2
+      },
+      "tool_calls": {
+        "mean": 1,
+        "min": 1,
+        "max": 1
+      },
+      "weighted_tokens": {
+        "mean": 12274,
+        "min": 12274,
+        "max": 12274
+      },
+      "prompt_tokens": {
+        "mean": 18028,
+        "min": 18028,
+        "max": 18028
+      },
+      "cached_tokens": {
+        "mean": 8923,
+        "min": 8923,
+        "max": 8923
+      },
+      "cache_write_tokens": {
+        "mean": 9105,
+        "min": 9105,
+        "max": 9105
+      },
+      "completion_tokens": {
+        "mean": 42,
+        "min": 42,
+        "max": 42
+      },
+      "max_result_chars": {
+        "mean": 424,
+        "min": 424,
+        "max": 424
+      },
+      "wall_ms": {
+        "mean": 379,
+        "min": 311,
+        "max": 481
+      },
+      "reply_chars": {
+        "mean": 85,
+        "min": 85,
+        "max": 85
+      }
+    }
+  }
+}

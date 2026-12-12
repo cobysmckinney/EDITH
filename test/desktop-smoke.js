@@ -1,13 +1,13 @@
 // Run with npm run test:desktop. Uses the actual desktop entrypoint, isolated
 // configuration and a local fake provider; never touches the user's credentials.
 // --setup starts without configuration and goes through first-run setup.
-// Screenshots: set EDITH_DESKTOP_SCREENSHOT_DIR, or pass --screenshots.
+// Screenshots: set WINGMAN_TEST_SCREENSHOT_DIR, or pass --screenshots.
 // Focus: checks use the page's own focus (document.activeElement), so the
 // run passes with another window in front, such as another session's smoke
 // test. --os-focus (CI) also checks what needs the operating system's focus:
 // the system clipboard and typing into a page. --window-in-front puts a
 // window of its own in front of the app's, to check that the run passes so.
-import { app, BrowserWindow, clipboard, dialog, nativeTheme, webContents } from 'electron';
+import { app, BrowserWindow, Menu, clipboard, dialog, nativeTheme, webContents } from 'electron';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -365,7 +365,8 @@ writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/diff.json'), JSON.s
   targets: [{ index: 0, label: 'registry HKCU:\\Software\\EDITH-Smoke', comparable: true, changes: [{ field: '[(key)] Note', before: null, after: 'String: <b>x</b>' }] }] }));
 // These are fixture settings, never inherited live credentials.
 for (const key of ['API_URL', 'API_KEY', 'MODEL', 'CONFIRM_TOOLS', 'MODEL_RUNTIME']) delete process.env[key];
-const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 180000);
+let lastWait = '';
+const timeout = setTimeout(() => { console.error(`Desktop smoke test timed out${lastWait ? ` waiting for: ${lastWait}` : ''}`); app.exit(1); }, 180000);
 let result = 1;
 try {
   await import('../src/desktop/main.js');
@@ -422,6 +423,8 @@ try {
     field.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
   async function until(code, tries = 400) {
+    lastWait = code;
+    if (process.env.SMOKE_TRACE) console.error(`[${process.uptime().toFixed(1)}s] ${code.slice(0, 100)}`);
     for (let i = 0; i < tries; i++) { if (await js(code)) return; await new Promise(resolve => setTimeout(resolve, 25)); }
     throw new Error(`Timed out: ${code}`);
   }
@@ -447,17 +450,12 @@ try {
     for (let i = 0; i < 40; i++) { if (check(await copied())) return true; await new Promise(resolve => setTimeout(resolve, 50)); }
     return false;
   };
-  // The sections without an icon of their own open from the More menu.
-  const openMoreMenu = async () => {
-    if (!(await js("!!document.getElementById('nav-menu')"))) await js("document.getElementById('nav-more').click()");
-    await until("!!document.getElementById('nav-menu')");
-  };
-  const openFromMore = async id => {
-    await openMoreMenu();
+  // A place opens from its labelled row in the sidebar, in the main area.
+  const openPlace = async id => {
     await js(`document.getElementById('nav-${id}').click()`);
-    await until("!document.getElementById('nav-menu')");
+    await until(`document.querySelector('.place')?.dataset.place === ${JSON.stringify(id)}`);
   };
-  const screenshotDirectory = process.env.EDITH_DESKTOP_SCREENSHOT_DIR ||
+  const screenshotDirectory = process.env.WINGMAN_TEST_SCREENSHOT_DIR ||
     (process.argv.includes('--screenshots') ? join(os.tmpdir(), 'edith-desktop-review') : null);
   const shot = async name => {
     if (!screenshotDirectory) return;
@@ -709,6 +707,38 @@ try {
     assert.equal(await page.executeJavaScript("document.getElementById('name').value"), 'Z', 'typing in the shown page works');
     await page.executeJavaScript("document.getElementById('name').value = 'Old name'");
     await shot('browser-panel');
+    const pause = () => new Promise(resolve => setTimeout(resolve, 25));
+    const status = () => js("document.getElementById('browser-status')?.dataset.kind ?? null");
+    const commandKey = process.platform === 'darwin' ? 'meta' : 'control';
+    const panelKey = init => js(`document.getElementById('browser-address').dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify({ bubbles: true, cancelable: true, [process.platform === 'darwin' ? 'metaKey' : 'ctrlKey']: true, ...init })}))`);
+
+    // The link under the pointer is named in the line under the page, its
+    // host first; nothing is drawn over the page (#847).
+    const ordersLink = await page.executeJavaScript("(() => { const box = document.querySelector('a[href=\"/site/orders\"]').getBoundingClientRect(); return { x: Math.round(box.left + 4), y: Math.round(box.top + box.height / 2) }; })()");
+    for (let i = 0; i < 80 && await status() !== 'link'; i++) { page.sendInputEvent({ type: 'mouseMove', x: ordersLink.x, y: ordersLink.y }); await new Promise(resolve => setTimeout(resolve, 50)); }
+    assert.equal(await status(), 'link', 'the link under the pointer is named under the page');
+    assert.deepEqual(await js("[...document.querySelectorAll('#browser-status .browser-status-host, #browser-status .browser-status-path')].map(node => node.textContent)"), [new URL(site).host, '/site/orders']);
+    assert.deepEqual((await browserState()).tabs[0].link, { url: `${site}/site/orders`, agent: false });
+    await shot('browser-link');
+    for (let i = 0; i < 80 && await status() === 'link'; i++) { page.sendInputEvent({ type: 'mouseMove', x: 300, y: 4 }); await new Promise(resolve => setTimeout(resolve, 50)); }
+    assert.notEqual(await status(), 'link', 'off the link, the line is clear');
+
+    // Page zoom: Ctrl+= in the page zooms the page, not Wingman's text;
+    // Ctrl+- in the panel does too, and the chip in the address resets it.
+    page.focus();
+    page.sendInputEvent({ type: 'keyDown', keyCode: '=', modifiers: [commandKey] });
+    await until("document.getElementById('browser-zoom')?.textContent === '110 %'");
+    assert.equal(Math.round(page.getZoomFactor() * 100), 110, 'the page is zoomed');
+    assert.equal(window.webContents.getZoomLevel(), 0, "Wingman's text size is unchanged");
+    assert.equal(await status(), 'zoom');
+    await panelKey({ key: '-' });
+    await panelKey({ key: '-' });
+    await until("document.getElementById('browser-zoom')?.textContent === '90 %'");
+    assert.equal(window.webContents.getZoomLevel(), 0, "the panel's zoom keys leave Wingman's text alone");
+    await shot('browser-zoom');
+    await js("document.getElementById('browser-zoom').click()");
+    await until("!document.getElementById('browser-zoom')");
+    assert.equal(Math.round(page.getZoomFactor() * 100), 100);
 
     // Bookmarks: the star saves the page the user is on; the list under the
     // toolbar says where each one leads, and the page moves down for it.
@@ -719,8 +749,19 @@ try {
     await js("document.getElementById('browser-bookmark').click()");
     await until("document.getElementById('browser-bookmark').getAttribute('aria-pressed') === 'true'");
     assert.equal((await browserState()).tabs[0].bookmark, 'b1');
-    assert.deepEqual(await js('window.edith.browser.bookmarks()'), [{ id: 'b1', url: `${site}/site/form`, title: 'Smoke portal', note: '', by: 'user' }]);
+    assert.deepEqual(await js('window.edith.browser.bookmarks()'), [{ id: 'b1', url: `${site}/site/form`, title: 'Smoke portal', note: '', folder: '', by: 'user' }]);
     assert.equal(JSON.parse(readFileSync(join(fixture, '.edith', 'bookmarks.json'), 'utf8')).bookmarks.length, 1, 'bookmarks are kept in ~/.edith/bookmarks.json');
+    // The star also opens its editor: a strip under the toolbar with the
+    // name, a folder (one level) and the note Wingman reads (#847).
+    await until("!!document.getElementById('browser-bookmark-editor')");
+    assert.equal(await js("document.querySelector('#browser-bookmark-editor input').value"), 'Smoke portal');
+    await fill('#browser-bookmark-editor input[list]', 'Suppliers');
+    await shot('browser-bookmark-editor');
+    await js("document.getElementById('browser-bookmark-editor').requestSubmit()");
+    await until("!document.getElementById('browser-bookmark-editor')");
+    assert.equal((await js('window.edith.browser.bookmarks()'))[0].folder, 'Suppliers');
+    const storedBookmark = JSON.parse(readFileSync(join(fixture, '.edith', 'bookmarks.json'), 'utf8'));
+    assert.deepEqual([storedBookmark.version, storedBookmark.bookmarks[0].folder], [1, 'Suppliers'], 'a folder is a field of the version 6.4 reads');
     await js("document.getElementById('browser-bookmarks-toggle').click()");
     await until("document.querySelector('#browser-bookmarks .browser-bookmark-title')?.textContent === 'Smoke portal'");
     assert.equal(await js("document.querySelector('#browser-bookmarks .browser-bookmark-detail').textContent"), new URL(site).host);
@@ -820,6 +861,8 @@ try {
     assert.equal(window.contentView.children.length, 0, 'the message about the failed load stays in view');
     assert.equal(await js("document.getElementById('browser-address').value"), unreachable, 'the address bar keeps the address that failed');
     assert.equal((await browserState()).tabs.find(tab => tab.id === failedTab).failed.error, 'ERR_CONNECTION_REFUSED');
+    assert.equal(await js("document.querySelector('.browser-failed-host')?.textContent"), new URL(unreachable).host, 'the site in large type');
+    assert.equal(await js("[...document.querySelectorAll('.browser-failed-actions button')].map(button => button.textContent).join()"), 'Try again', 'a new tab has no page to go back to');
     await shot('browser-failed');
     await js(`window.edith.browser.close(${JSON.stringify(failedTab)})`);
     await until(`!document.querySelector('.browser-failed')`);
@@ -834,6 +877,42 @@ try {
     await until("(document.querySelectorAll('.browser-tab').length === 1) && !document.querySelector('.browser-failed')");
     for (let i = 0; i < 80 && window.contentView.children.length !== 1; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(window.contentView.children.length, 1, 'the form page is shown again');
+
+    // Native menus are drawn by the system; here they are stood in for, and
+    // their rows chosen as the user would.
+    const builtMenus = [];
+    const buildMenu = Menu.buildFromTemplate;
+    Menu.buildFromTemplate = template => { builtMenus.push(template); return { popup() {} }; };
+    try {
+      // Back's history: right-click (or hold) Back lists the tab's pages.
+      const historyTab = await js(`window.edith.browser.open(${JSON.stringify(`${site}/site/orders`)})`);
+      await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Orders'");
+      await js(`window.edith.browser.navigate(${JSON.stringify(historyTab)}, ${JSON.stringify(`${site}/site/invoices`)})`);
+      await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke invoices'");
+      await js("document.querySelector('.browser-toolbar button[aria-label=Back]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))");
+      for (let i = 0; i < 80 && !builtMenus.length; i++) await pause();
+      assert.deepEqual(builtMenus[0]?.map(item => item.label), ['Orders'], "Back's history, without the blank page the tab started on");
+      builtMenus[0][0].click();
+      await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Orders'");
+      // Many tabs: the strip keeps them readable and lists the rest under "+n".
+      const extraTabs = [historyTab];
+      for (let i = 0; i < 9; i++) extraTabs.push(await js("window.edith.browser.open('')"));
+      await until("!!document.getElementById('browser-more-tabs')");
+      const strip = await js("({ shown: document.querySelectorAll('.browser-tab').length, more: Number(document.getElementById('browser-more-tabs').textContent.slice(1)), selected: document.querySelector('.browser-tab.selected')?.dataset.tabId })");
+      assert.equal(strip.shown + strip.more, 11, `every tab is on the strip or under +n: ${JSON.stringify(strip)}`);
+      assert.equal(strip.selected, extraTabs.at(-1), 'the shown tab stays on the strip');
+      await shot('browser-many-tabs');
+      builtMenus.length = 0;
+      await js("document.getElementById('browser-more-tabs').click()");
+      for (let i = 0; i < 80 && !builtMenus.length; i++) await pause();
+      assert.equal(builtMenus[0]?.length, 11, 'the list has every tab of the chat');
+      assert.equal(builtMenus[0].filter(item => item.checked).length, 1, 'the shown one is checked');
+      builtMenus[0][0].click();
+      await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke portal'");
+      for (const id of extraTabs) await js(`window.edith.browser.close(${JSON.stringify(id)})`);
+      await until("!document.getElementById('browser-more-tabs') && document.querySelectorAll('.browser-tab').length === 1");
+    } finally { Menu.buildFromTemplate = buildMenu; }
+    for (let i = 0; i < 80 && window.contentView.children.length !== 1; i++) await pause();
 
     // Something drawn over the stage (the activity drawer) hides the page.
     window.setSize(1000, 800);
@@ -860,7 +939,7 @@ try {
     // Ask mode: three changes (open, type, click); looking never asks, and
     // neither does saving a bookmark.
     assert.equal(asked.length, 3, 'only the changes ask');
-    assert.deepEqual((await js('window.edith.browser.bookmarks()'))[0], { id: 'b2', url: `${site}/site/orders`, title: 'Open orders', note: 'Check order 1042', by: 'agent' });
+    assert.deepEqual((await js('window.edith.browser.bookmarks()'))[0], { id: 'b2', url: `${site}/site/orders`, title: 'Open orders', note: 'Check order 1042', folder: '', by: 'agent' });
     assert.equal(asked.some(text => /click needs either a ref/.test(text)), false, 'a malformed call never asks');
     assert.ok(asked[0].includes(`Open ${site}/site/form in a new tab`), 'opening a page says which page');
     assert.ok(/Type "Ada Lovelace" into \[e\d+\] textbox "Full name"/.test(asked[1]) && asked[1].includes('Smoke portal'), 'typing says where');
@@ -895,8 +974,8 @@ try {
     assert.equal(window.contentView.children.length, 0);
     assert.equal((await browserState()).tabs.length, 3);
 
-    // Opening the panel again shows the tabs; closing them empties it.
-    await js("document.getElementById('nav-browser').click()");
+    // Opening the panel again (its one entry point, in the chat header) shows the tabs; closing them empties it.
+    await js("document.getElementById('browser-toggle').click()");
     await until("document.querySelectorAll('.browser-tab').length === 3");
     for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
     await until("!!document.querySelector('#browser-panel .browser-empty')");
@@ -912,9 +991,11 @@ try {
     await js("document.querySelector('.browser-empty [data-bookmark-id=b2] .browser-bookmark-open').click()");
     await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Orders'");
     await until("document.getElementById('browser-bookmark')?.getAttribute('aria-pressed') === 'true'");
-    // The star on a saved page removes its bookmark.
+    // The star on a saved page opens its editor, where Remove takes it away.
     await js("document.getElementById('browser-bookmark').click()");
-    await until("document.getElementById('browser-bookmark').getAttribute('aria-pressed') === 'false'");
+    await until("!!document.querySelector('#browser-bookmark-editor .browser-editor-remove')");
+    await js("document.querySelector('#browser-bookmark-editor .browser-editor-remove').click()");
+    await until("document.getElementById('browser-bookmark').getAttribute('aria-pressed') === 'false' && !document.getElementById('browser-bookmark-editor')");
     for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
     await until("document.querySelectorAll('.browser-empty .browser-bookmark').length === 1");
     await js("document.querySelector('.browser-empty [data-bookmark-id=b1] .browser-bookmark-remove').click()");
@@ -922,15 +1003,42 @@ try {
     assert.deepEqual(await js('window.edith.browser.bookmarks()'), []);
     assert.equal(window.contentView.children.length, 0);
 
+    // Import from an exported bookmarks file, chosen in Wingman's own file
+    // window: web addresses without credentials, titles and folders only (#847).
+    const exported = join(fixture, 'exported-bookmarks.html');
+    writeFileSync(exported, `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p><DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Bookmarks bar</H3>
+<DL><p><DT><H3>Suppliers</H3><DL><p><DT><A HREF="${site.replace('://', '://ada:pw@')}/site/fill" ICON="data:image/png;base64,AAAA">Profile form</A></DL><p>
+<DT><A HREF="javascript:void(0)">Bookmarklet</A></DL><p></DL>`);
+    const pickFile = dialog.showOpenDialog;
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [exported] });
+    try {
+      await js("document.getElementById('browser-bookmarks-toggle').click()");
+      await until("!!document.getElementById('browser-bookmarks-import')");
+      await js("document.getElementById('browser-bookmarks-import').click()");
+      await until("document.querySelector('.browser-bookmarks-foot [role=status]')?.textContent === 'Imported 1 bookmark. 1 link is not a web address and was left out.'");
+    } finally { dialog.showOpenDialog = pickFile; }
+    const imported = await js('window.edith.browser.bookmarks()');
+    assert.deepEqual(imported.map(({ url, title, folder, by }) => ({ url, title, folder, by })), [{ url: `${site}/site/fill`, title: 'Profile form', folder: 'Suppliers', by: 'user' }]);
+    await shot('browser-bookmarks-imported');
+    await js(`window.edith.browser.removeBookmark(${JSON.stringify(imported[0].id)})`);
+    await js("document.getElementById('browser-bookmarks-toggle').click()");
+    await until("!document.getElementById('browser-bookmarks')");
+
     // A page asks for a new tab, a file chooser and printing. No window of
     // the system's opens for a page: what Wingman's own action asked for is
     // told to Wingman, and the user's own click on a file field gets Wingman's
     // file window. Wingman works here in a tab the user opened.
     const { browserHost } = await import('../src/browser/host.js');
     const edith = (operation, args = {}) => browserHost().run(operation, args, { chat: browserChat });
-    const pause = () => new Promise(resolve => setTimeout(resolve, 25));
     const usersTab = await js(`window.edith.browser.open(${JSON.stringify(`${site}/site/windows`)})`);
     await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke windows'");
+    // Where Wingman's pointer rests is the tab's link too, marked as Wingman's
+    // (#847). Checked after a hover: a click that opens a tab moves the page's
+    // pointer state on, so the line may already be gone after it.
+    await edith('hover', { tab: usersTab, x: 60, y: 25 });
+    for (let i = 0; i < 120 && !(await browserState()).tabs.find(tab => tab.id === usersTab)?.link?.agent; i++) await pause();
+    assert.deepEqual((await browserState()).tabs.find(tab => tab.id === usersTab).link, { url: `${site}/site/first`, agent: true }, "Wingman's pointer on a link");
     const newTab = await edith('click', { tab: usersTab, x: 60, y: 25 });
     assert.equal(newTab.opened_tabs?.length, 1, 'the link opened a tab');
     assert.equal(newTab.opened_tabs[0].opened_by, 'Wingman', "a tab Wingman's click opened is Wingman's, also from a tab of the user's");
@@ -1012,6 +1120,21 @@ try {
     const slowDone = await edith('wait_for', { tab: profile.tab, download: true });
     assert.deepEqual([slowDone.satisfied, slowDone.download.state], [true, 'completed']);
     assert.equal(readFileSync(slowDone.download.path, 'utf8'), 'first part last part');
+    // This chat's downloads are listed under the toolbar, with Cancel while
+    // one runs (#847).
+    await edith('click', { tab: profile.tab, ref: refIn(invoices.page.content, 'link "slow.bin"') });
+    await until("!!document.getElementById('browser-downloads-toggle')");
+    await js("document.getElementById('browser-downloads-toggle').click()");
+    await until("!!document.querySelector('#browser-downloads .browser-download.progressing .browser-download-cancel')");
+    assert.deepEqual((await js("[...document.querySelectorAll('#browser-downloads .browser-download-name')].map(node => node.textContent)")).slice(0, 3),
+      ['slow (1).bin', 'slow.bin', 'report.csv'], "this chat's downloads, newest first");
+    await shot('browser-downloads');
+    await js("document.querySelector('#browser-downloads .browser-download.progressing .browser-download-cancel').click()");
+    await until("!document.querySelector('#browser-downloads .browser-download.progressing') && !!document.querySelector('#browser-downloads .browser-download.cancelled')");
+    assert.equal((await browserState()).downloads[0].state, 'cancelled');
+    finishSlowDownload();
+    await js("document.getElementById('browser-downloads-toggle').click()");
+    await until("!document.getElementById('browser-downloads')");
 
     // Another site's frame is in the outline, and its refs type and click
     // where the frame is; a list the page draws itself is chosen in with
@@ -1036,7 +1159,7 @@ try {
     await edith('close_tab', { tab: checkout.tab });
     // The profile is recorded as this process's, and its screenshots are in a folder of its own.
     assert.equal(JSON.parse(readFileSync(join(fixture, '.edith', 'browser.owner'), 'utf8')).pid, process.pid);
-    assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`edith-browser-pages-${process.pid}-`)).length, 1);
+    assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`wingman-browser-pages-${process.pid}-`)).length, 1);
     for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
     await until("!!document.querySelector('#browser-panel .browser-empty')");
     await js("document.getElementById('browser-close').click()");
@@ -1054,7 +1177,7 @@ try {
     const handedTab = (await browserState()).tabs.find(tab => tab.handoff?.waiting)?.id;
     assert.ok(handedTab, 'the tab says it is handed to the user');
     assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-alert')?.textContent"), '!');
-    assert.equal(await js("!!document.querySelector('.browser-agent-bar')"), false, 'no "Wingman is working" note while the user has the tab');
+    assert.notEqual(await js("document.getElementById('browser-status')?.dataset.kind"), 'working', 'no "Wingman is working" note while the user has the tab');
     const meanwhile = await edith('snapshot', { tab: handedTab });
     assert.equal(meanwhile.not_executed, true);
     assert.match(meanwhile.error, /The user has this tab/);
@@ -1155,9 +1278,9 @@ try {
   let sawBots = false;
   for (let i = 0; i < 40 && await js("!!document.querySelector('.tour-card')"); i++) {
     if (await js("document.querySelector('.tour-card').dataset.step === 'schedule'")) {
-      // Schedule is in the More menu: the tour holds it open to point at the item.
-      await until("!!document.querySelector('#nav-menu #nav-schedule') && !!document.querySelector('.tour-spotlight')");
-      assert.equal(await js("document.activeElement?.classList.contains('tour-next')"), true, 'the menu does not take focus from the tour');
+      // Schedule has its own labelled link under the bots: the tour points at it.
+      await until("!!document.querySelector('.bots-group #nav-schedule') && !!document.querySelector('.tour-spotlight')");
+      assert.equal(await js("document.activeElement?.classList.contains('tour-next')"), true, 'the tour keeps the keyboard');
       await shot('tour-sidebar');
     }
     if (await js("document.querySelector('.tour-card').dataset.step === 'bots'")) {
@@ -1169,7 +1292,7 @@ try {
     await new Promise(resolve => setTimeout(resolve, 30));
   }
   assert.equal(await js("!!document.querySelector('.tour-layer')"), false, 'Done closes the tour');
-  assert.equal(await js("!!document.getElementById('nav-menu')"), false, 'the More menu closes with the tour');
+  assert.equal(await js("!!document.querySelector('#sidebar [role=menu]')"), false, 'the sidebar has no menu');
   // Artifacts: documents Wingman creates as files, their cards in the reply
   // and the panel that shows them in a page with no network and no bridge.
   async function checkArtifacts() {
@@ -1343,8 +1466,8 @@ try {
   await js("document.getElementById('new-chat').click()");
   assert.equal(await js('typeof window.require'), 'undefined');
   assert.equal(await js('typeof window.process'), 'undefined');
-  // Landmarks: the sidebar, the chat list and the sections are labelled.
-  assert.equal(await js("!!document.querySelector('aside#sidebar nav[aria-label=\"Open chats\"]') && !!document.querySelector('nav[aria-label=Sections]')"), true);
+  // Landmarks: the sidebar, the chat list, the places and the foot are labelled.
+  assert.equal(await js("!!document.querySelector('aside#sidebar nav[aria-label=Chats]') && !!document.querySelector('aside#sidebar nav[aria-label=Places]') && !!document.querySelector('aside#sidebar nav[aria-label=\"Help and settings\"]')"), true);
   assert.equal(await js("document.getElementById('status').getAttribute('aria-live')"), 'polite');
   await shot('empty');
 
@@ -1669,19 +1792,22 @@ try {
   await until(`document.querySelectorAll('.chat-item').length === ${chatsBefore + 1} && document.querySelectorAll('#messages .turn, #messages .message').length === 0`);
   await until("document.querySelector('.brief')?.textContent.includes('Morning inbox summary')");
   await shot('welcome');
-  // Every section is reachable and renders its data.
-  // History keeps its icon; the others are in the More menu, which takes
-  // focus, closes on Escape and marks its button while one of them shows.
-  await openMoreMenu();
-  assert.equal(await js("[...document.querySelectorAll('#nav-menu [role=menuitem]')].map(item => item.textContent).join('|')"),
-    process.platform === 'win32' ? 'Schedule|Skills|Scripts|Changes|Memory|Usage|Help' : 'Schedule|Skills|Memory|Usage|Help');
-  assert.equal(await js("document.activeElement?.id"), 'nav-schedule', 'the menu takes focus');
-  await shot('more-menu');
-  await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
-  await until("!document.getElementById('nav-menu') && document.activeElement?.id === 'nav-more'");
-  assert.equal(await js("document.querySelectorAll('.page-nav .nav-icon').length"), 4, 'Browser, History, More and Settings');
-  await openFromMore('memory');
-  assert.equal(await js("document.getElementById('nav-more').classList.contains('active')"), true);
+  // Every place is reachable from a labelled row and renders its data. The
+  // places are listed by name (no More menu, no icon row); Help and Settings
+  // are at the foot; All bots and Schedule are under the bots.
+  await until("document.querySelectorAll('#places .place-row').length >= 3");
+  assert.equal(await js("[...document.querySelectorAll('#places .place-row')].map(row => row.textContent).join('|')"),
+    process.platform === 'win32' ? 'Skills|Memory|History|Scripts|Changes' : 'Skills|Memory|History');
+  assert.equal(await js("[...document.querySelectorAll('.sidebar-foot .place-row')].map(row => row.textContent).join('|')"), 'Help|Settings');
+  assert.equal(await js("[...document.querySelectorAll('.bots-group .side-link')].map(link => link.textContent).join('|')"), 'All bots|Schedule');
+  assert.equal(await js("!!document.querySelector('#nav-more, #nav-menu, .page-nav, #nav-browser')"), false, 'no More menu and no icon row');
+  assert.equal(await js("[...document.querySelectorAll('#sidebar nav button, #sidebar .side-link')].every(button => button.textContent.trim() || button.getAttribute('aria-label'))"), true,
+    'nothing in the navigation is unlabelled');
+  await shot('sidebar-places');
+  await openPlace('memory');
+  assert.equal(await js("document.getElementById('nav-memory').getAttribute('aria-current')"), 'page');
+  assert.equal(await js("document.getElementById('place-back')?.textContent"), 'Back to chat');
+  assert.equal(await js("[...document.querySelectorAll('#workspace-tabs .workspace-tab')].some(tab => !/^(chat:|browser$|artifact:)/.test(tab.dataset.tabKey))"), false, 'a place is never a tab');
   // The suggested memory comes first; the remembered ones follow, newest first.
   const memoryRows = "[...document.querySelectorAll('main[aria-label=Memory] > .rows > .row')]";
   await until(`${memoryRows}[0]?.querySelector('.row-title')?.textContent.includes('Prefers short') && !!document.querySelector('section[aria-label="Suggested memories"]')`);
@@ -1703,7 +1829,7 @@ try {
   await js("[...document.querySelectorAll('section[aria-label=\"Suggested memories\"] button')].find(button => button.textContent === 'Remember this').click()");
   await until(`!document.querySelector('section[aria-label="Suggested memories"]') && ${memoryRows}.some(row => row.textContent.includes('Prefers green tea'))`);
   assert.equal(await js(`${memoryRows}.find(row => row.textContent.includes('Prefers green tea')).querySelector('.tag-brass')?.textContent`), 'Wingman inferred');
-  await openFromMore('schedule');
+  await openPlace('schedule');
   await until("document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent.startsWith('Weekdays at')");
   await js("[...document.querySelectorAll('.page-actions button')].at(-1).click()");
   await until("!!document.querySelector('.editor')");
@@ -1771,7 +1897,7 @@ try {
   await js("document.querySelector('.bot-bar-close').click()");
   await until("!document.querySelector('.bot-bar')");
   await js(`document.querySelector('.chat-item[data-chat-id="${shownBeforeBot}"] .chat-open')?.click()`);
-  await openFromMore('skills');
+  await openPlace('skills');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   await shot('skills');
   await fill('main[aria-label=Skills] .search-field input', 'smoke-steps');
@@ -1806,7 +1932,7 @@ try {
   assert.match(await js("window.edith.learning.source('browser-research').then(() => 'accepted', error => error.message)"), /built-in skills cannot be changed/);
   // The Scripts page belongs to the Windows admin pack: shown only on Windows.
   if (process.platform === 'win32') {
-    await openFromMore('scripts');
+    await openPlace('scripts');
     await until("document.querySelector('main[aria-label=Scripts] .row-title')?.textContent.includes('Get-Smoke')");
     assert.equal(await js("[...document.querySelectorAll('main[aria-label=Scripts] .script-badge')].map(badge => badge.textContent).join('|')"), 'Admin|Risky: Recursive delete');
     await js("document.querySelector('main[aria-label=Scripts] .row-head').click()");
@@ -1845,7 +1971,7 @@ try {
     await until("document.getElementById('input').value === ''");
     // Changes: the record with its diff and scripts as text; rolling back is
     // only a request in the composer.
-    await openFromMore('changes');
+    await openPlace('changes');
     await until("document.querySelector('main[aria-label=Changes] .row-title')?.textContent.includes('Smoke <b>change</b>')");
     assert.equal(await js("document.querySelector('main[aria-label=Changes] .script-badge')?.textContent"), 'Verify failed');
     await js("document.querySelector('main[aria-label=Changes] .row-head').click()");
@@ -1858,28 +1984,28 @@ try {
     await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await until("document.getElementById('input').value === ''");
   } else {
-    await openMoreMenu();
     assert.equal(await js("!!document.getElementById('nav-scripts')"), false);
     assert.equal(await js("!!document.getElementById('nav-changes')"), false);
   }
-  // Usage: totals, a bar per day or hour with a hover/focus breakdown, models.
-  await openFromMore('usage');
-  await until("!!document.querySelector('main[aria-label=Usage] .usage-tile')");
-  assert.equal(await js("document.querySelectorAll('main[aria-label=Usage] .usage-bar').length"), 7);
-  assert.equal(await js("document.querySelector('main[aria-label=Usage] .usage-models td')?.textContent"), 'fixture');
+  // Usage, a tab of Settings: totals, a bar per day or hour with a hover/focus breakdown, models.
+  await js("document.getElementById('settings').click()");
+  await until("document.querySelector('.place')?.dataset.place === 'settings'");
+  await js("document.getElementById('settings-tab-usage').click()");
+  await until("!!document.querySelector('#settings-usage .usage-tile')");
+  assert.equal(await js("document.querySelectorAll('#settings-usage .usage-bar').length"), 7);
+  assert.equal(await js("document.querySelector('#settings-usage .usage-models td')?.textContent"), 'fixture');
   // focus() moves the page's focus, but the focus event fires only while the
   // window has the operating system's focus: without it, send the event.
   await js(`(() => {
-    const bar = [...document.querySelectorAll('main[aria-label=Usage] .usage-bar')].at(-1);
+    const bar = [...document.querySelectorAll('#settings-usage .usage-bar')].at(-1);
     bar.focus();
     if (!document.hasFocus()) bar.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
   })()`);
-  await until("!!document.querySelector('main[aria-label=Usage] .usage-tooltip')");
+  await until("!!document.querySelector('#settings-usage .usage-tooltip')");
   await shot('usage');
-  await js("[...document.querySelectorAll('main[aria-label=Usage] .segmented button')].find(button => button.textContent === '24 hours').click()");
-  await until("document.querySelectorAll('main[aria-label=Usage] .usage-bar').length === 24");
+  await js("[...document.querySelectorAll('#settings-usage .segmented button')].find(button => button.textContent === '24 hours').click()");
+  await until("document.querySelectorAll('#settings-usage .usage-bar').length === 24");
   await shot('usage-24h');
-  await js("document.getElementById('settings').click()");
   await js("document.getElementById('settings-tab-permissions').click()");
   await until("!!document.querySelector('#settings-permissions')");
   // The chat with a conversation (the oldest, unless first-run setup ran in
@@ -1942,18 +2068,38 @@ try {
   await checkChatConveniences(settledChat);
   await checkBrowser();
   await checkArtifacts();
-  // Everything opens as a tab: a section from the sidebar, then Ctrl+W
-  // closes it. Closing a chat's tab only hides it: the chat stays in the
-  // sidebar, which opens the tab again.
+  // A place opens in the main area and is never a tab: visiting every place
+  // adds none, the next place replaces the last, and Ctrl+W, Escape or Back
+  // to chat return to the chat in view. Chats are tabs: closing a chat's tab
+  // only hides it, and the sidebar opens it again.
   const tabKeys = () => js("[...document.querySelectorAll('#workspace-tabs .workspace-tab')].map(tab => tab.dataset.tabKey)");
   const frontTab = "document.querySelector('#workspace-tabs .workspace-tab.selected')?.dataset.tabKey";
+  const shownPlace = "document.querySelector('.place')?.dataset.place";
   const tabbedChat = await selectedChat();
   await until(`${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)}`);
-  await js("document.getElementById('nav-history').click()");
-  await until(`${frontTab} === 'page:history'`);
-  assert.ok((await tabKeys()).includes(`chat:${tabbedChat}`), 'the chat keeps its tab behind the section');
+  const tabsBefore = await tabKeys();
+  const places = await js("[...document.querySelectorAll('#places .place-row, .sidebar-foot .place-row, .bots-group .side-link')].map(row => row.id)");
+  for (const id of places) {
+    await js(`document.getElementById(${JSON.stringify(id)}).click()`);
+    await until(`!!${shownPlace} && document.getElementById(${JSON.stringify(id)}).getAttribute('aria-current') === 'page'`);
+    assert.equal(await js("document.querySelectorAll('.place').length"), 1, `${id} replaces the place before it`);
+  }
+  assert.deepEqual(await tabKeys(), tabsBefore, 'visiting every place leaves no extra tab');
+  assert.equal(await js(frontTab), undefined, 'no tab is in front while a place shows');
   await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }))");
-  await until("!document.querySelector('[data-tab-key=\"page:history\"]')");
+  await until(`!${shownPlace} && ${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)} && !!document.getElementById('conversation')`);
+  assert.deepEqual(await tabKeys(), tabsBefore, 'Ctrl+W on a place went back and closed no tab');
+  await js("document.getElementById('nav-history').click()");
+  await until(`${shownPlace} === 'history'`);
+  await js("document.body.focus(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+  await until(`!${shownPlace} && ${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)}`);
+  // Ctrl+, and Ctrl+/ still open Settings and the shortcuts in Help.
+  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true, cancelable: true }))");
+  await until(`${shownPlace} === 'settings'`);
+  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', ctrlKey: true, bubbles: true, cancelable: true }))");
+  await until(`${shownPlace} === 'help'`);
+  await js("document.getElementById('place-back').click()");
+  await until(`!${shownPlace} && ${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)} && document.activeElement?.id === 'input'`);
   await js(`document.querySelector('[data-tab-key=${JSON.stringify(`chat:${tabbedChat}`)}] .workspace-tab-close').click()`);
   await until(`!document.querySelector('[data-tab-key=${JSON.stringify(`chat:${tabbedChat}`)}]')`);
   assert.ok(await js(`!!${chatItem(tabbedChat)}`), 'the chat stays open in the sidebar');

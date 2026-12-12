@@ -3,7 +3,7 @@
 // applications-menu entry, the `edith` command, the per-user desktop runtime
 // and the install folder. ~/.edith is kept unless --data is given. Node.js
 // is never touched, and a git checkout is never removed. On Windows it runs
-// on the desktop runtime it removes (#565), often through the edith command:
+// on the desktop runtime it removes (#565), often through the wingman command:
 // Windows cannot delete a running program, and cmd.exe still reads the
 // command's file, so those go once this exits.
 //
@@ -21,15 +21,16 @@ import { installRoot, versionsDir } from "./versions.js";
 import { DATA_DIR_LABEL, dataDir } from "../data-dir.js";
 import { processAlive } from "../process-owner.js";
 import { POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, powerShellHost, windowsSystemTool } from "../windows-system.js";
-import { terminalCommandPath } from "../desktop/app-identity.js";
+import { posixCommandPath, TERMINAL_COMMAND_NAMES, terminalCommandPath } from "../desktop/app-identity.js";
+import { readEnv } from "../env-names.js";
 import { terminalInput, releaseTerminalInput } from "../console-input.js";
 import { powerShellLiteral, runElevated } from "./elevate.js";
 
 export const UNINSTALL_USAGE = [
-  "Usage: node src/main.js uninstall [--data] [--yes]   (or: edith uninstall)",
+  "Usage: node src/main.js uninstall [--data] [--yes]   (or: wingman uninstall)",
   "",
-  "Removes this installed copy of Wingman: its shortcuts or menu entry, the edith",
-  "command, the desktop runtime it unpacked and its install folder.",
+  "Removes this installed copy of Wingman: its shortcuts or menu entry, the wingman",
+  "and edith commands, the desktop runtime it unpacked and its install folder.",
   `  --data   also delete your Wingman data folder (${DATA_DIR_LABEL}: chats, memory, skills, settings)`,
   "  --yes    do not ask (for scripts)",
   "Node.js, where installed, stays. A git checkout is never removed.",
@@ -64,7 +65,7 @@ export function sizeLabel(bytes) {
 const sameText = (platform) => (platform === "win32" ? (text) => text.toLowerCase().replaceAll("/", "\\") : (text) => text);
 
 // Whether a launcher's text runs this copy: it names <root>/src/main.js. The
-// edith command quotes the path for the shell (%q), so escapes are removed.
+// wingman and edith commands quote the path for the shell (%q), so escapes are removed.
 export function runsThisCopy(text, root, platform = process.platform) {
   const normal = sameText(platform);
   const main = normal(join(root, "src", "main.js"));
@@ -94,7 +95,8 @@ function windowsShortcutFolders(env) {
 }
 
 export function shortcutFolders({ env = process.env, platform = process.platform, home = homedir() } = {}) {
-  if (env.EDITH_SHORTCUT_DIRS) return env.EDITH_SHORTCUT_DIRS.split(";").filter(Boolean).map((folder) => ({ folder, admin: false }));
+  const chosen = readEnv(env, "SHORTCUT_DIRS");
+  if (chosen) return chosen.split(";").filter(Boolean).map((folder) => ({ folder, admin: false }));
   if (platform === "win32") return windowsShortcutFolders(env);
   if (platform === "linux") return [{ folder: join(env.XDG_DATA_HOME || join(home, ".local", "share"), "applications"), admin: false }];
   return [];
@@ -103,9 +105,9 @@ export function shortcutFolders({ env = process.env, platform = process.platform
 // What a .lnk runs, read through Windows' own shortcut object.
 function lnkArguments(paths, env) {
   if (!paths.length) return new Map();
-  const script = "$shell = New-Object -ComObject WScript.Shell; foreach ($path in $env:EDITH_LNKS.Split('|')) { " +
+  const script = "$shell = New-Object -ComObject WScript.Shell; foreach ($path in $env:WINGMAN_LNKS.Split('|')) { " +
     "$link = $shell.CreateShortcut($path); Write-Output ($path + '|' + $link.TargetPath + ' ' + $link.Arguments) }";
-  const run = runPowerShell(script, env, { timeout: 20_000, env: { ...env, EDITH_LNKS: paths.join("|") } });
+  const run = runPowerShell(script, env, { timeout: 20_000, env: { ...env, WINGMAN_LNKS: paths.join("|") } });
   const found = new Map();
   for (const line of String(run.stdout ?? "").split(/\r?\n/)) {
     const at = line.indexOf("|");
@@ -217,11 +219,12 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
   for (const shortcut of findShortcuts(root, { folders, env, platform, readLnk })) {
     (shortcut.admin ? admin : remove).push({ label: platform === "linux" ? "Menu entry" : "Shortcut", path: shortcut.path, ...(shortcut.admin ? { shortcut: true } : {}) });
   }
-  {
-    const command = platform === "win32" ? terminalCommandPath(env) : join(env.EDITH_BIN_DIR || join(home, ".local", "bin"), "edith");
+  // The wingman and edith commands, each only when it runs this copy.
+  for (const name of TERMINAL_COMMAND_NAMES) {
+    const command = platform === "win32" ? terminalCommandPath(env, name) : posixCommandPath(env, home, name);
     let text = "";
     try { text = readFileSync(command, "utf8"); } catch { /* none */ }
-    if (command && text && runsThisCopy(text, root, platform)) remove.push({ label: "The edith command", path: command, ...(platform === "win32" ? { afterExit: true } : {}) });
+    if (command && text && runsThisCopy(text, root, platform)) remove.push({ label: `The ${name} command`, path: command, ...(platform === "win32" ? { afterExit: true } : {}) });
   }
   const runtime = runtimeCacheDirectory({ env, platform });
   if (runtime && existsSync(runtime)) {
@@ -285,7 +288,7 @@ export function adminRemovalScript(paths, pid) {
     `Wait-Process -Id ${Number(pid)} -Timeout 120 -ErrorAction SilentlyContinue`,
     "Start-Sleep -Seconds 2",
     `foreach ($path in @(${paths.map(powerShellLiteral).join(", ")})) { if (Test-Removable $path) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue } }`,
-    "if ((Test-Path -LiteralPath $wingman) -and -not (Get-ChildItem -LiteralPath $wingman -Force | Where-Object { $_.Name -notlike '.elevated-*.ps1' })) { Remove-Item -LiteralPath $wingman -Recurse -Force -ErrorAction SilentlyContinue }",
+    "if ((Test-Path -LiteralPath $wingman) -and -not (Get-ChildItem -LiteralPath $wingman -Force | Where-Object { $_.Name -notlike '.elevated-*' })) { Remove-Item -LiteralPath $wingman -Recurse -Force -ErrorAction SilentlyContinue }",
   ].join("\r\n");
 }
 
@@ -319,7 +322,7 @@ function removeAfterExit(path, env) {
 }
 
 // Removes the plan's items, the install folder last. What this command runs
-// from (afterExit: the runtime, the edith command) is left for after it exits,
+// from (afterExit: the runtime, the wingman and edith commands) is left for after it exits,
 // as is an install folder Windows still has open (deferred). Returns
 // { removed: [paths], failed: [{ path, error }], deferred: [paths], afterExit: [paths] }.
 export function removePlanned(plan, { env = process.env, platform = process.platform, remove = rmSync, later = removeAfterExit } = {}) {

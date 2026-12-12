@@ -31,6 +31,16 @@ Node.js 24 or newer. Run `npm ci` once, then:
 
 CI (`.github/workflows/ci.yml`) runs on pull requests in two jobs: on Linux, the suite and then a check that the committed builds of the renderer (`src/desktop/dist`) and of the demo (`site/public/demo`) match the source; then, once Linux passes, on Windows, the suite (whose PowerShell children are PowerShell 7, which the runner has), the files that start PowerShell again with PowerShell 7 hidden from the resolver (`ProgramW6432` pointed at an empty folder), so the Windows PowerShell 5.1 fallback is covered, and then the desktop smoke test. The suite checks that too, without Vite: each build records its inputs (`src/desktop/dist-inputs.json`, `site/demo-inputs.json`) and `test/build-inputs.test.js` fails when the source, the bundled packages or the output no longer match. The desktop build keeps fixed file names, so a rebuild edits the same files and two renderer branches do not conflict over renamed ones. Changes that only touch Markdown skip CI.
 
+## Evals
+
+`npm run eval` measures how well Wingman does real tasks with a real model: the same agent engine as the app, against one of your saved providers (the active one unless `--provider <id>` names another), each run in a temporary home and workspace, never your own data folder or files. It records pass or fail by each task's own checks, rounds, tool calls, prompt, cached, cache-write and completion tokens, weighted tokens, wall time and the reply's shape, as one JSON line per run in `eval/results/` (not committed): counts and verdicts only, never conversation, file or page text, and never a key.
+
+- **Quick check** (a few tasks, one run each): `npm run eval -- --compare eval/baselines/<provider>.json`.
+- **Full run** (every task, three runs each), before a release: `npm run eval -- --full --compare eval/baselines/<provider>.json`.
+- **Offline**: `npm run eval -- --dry-run` plays each task's scripted rounds through a local stand-in model and needs no provider; `test/eval-harness.test.js` runs it with `npm test`. CI never runs a real model.
+
+The Claude Code runtime is the reference provider and the local model second. Their baselines (`eval/baselines/`, numbers only) are written with `--full --write-baseline <file>`. Tasks, fixtures and the result and baseline formats are described in `eval/README.md` in a checkout.
+
 ## Built files
 
 - **Renderer**: the React renderer in `src/desktop/renderer` is built with Vite into `src/desktop/dist`, which Electron loads directly, so the desktop never runs a development server. Commit the updated build with renderer changes: `npm run build`.
@@ -46,12 +56,30 @@ Releases are distributed from https://agent.ascii.computer/content/, one tree fo
 ### Branches
 
 - `next` is the default branch. Pull requests go to it once the suite and the desktop smoke test pass, including changes still waiting to be tried on real hardware. The nightly beta is cut from it.
-- `master` holds only what is released as stable. A stable release merges `next` into `master`, sets the version and is tagged `v<version>` there. The website deploys from `master`.
+- `master` holds only what is released as stable. A stable release merges `next` into `master` and is tagged `v<version>` there; the release server stamps the version, so nothing on `master` is bumped. The website deploys from `master`.
+- `package.json` on `next` names the coming line (`27.2.0-beta` while 27.2 is being made). After a line's first stable release, a pull request to `next` moves it to the following line (`node scripts/release-version.js next-line 27.1.0` prints `27.2.0-beta`).
 - A fix for stable is made on `master`, released, and merged into `next` straight away.
 
 ### Versions
 
-Move `package.json` and `package-lock.json` together: `npm version --no-git-tag-version <x.y.z>`. The updater ignores the lockfile's version field, but the two should not disagree.
+From 27.1 a version names a year and a quarter: Wingman 27.1 is the release line of the first quarter of 2027. Stored versions (package.json, the signed manifest, release.json, tags) always have three parts and are valid semver, because every installed 6.x copy, the website installer and the tour store reject anything else. People see two parts. `src/update/version-scheme.js` parses, shows and compares them; the website installer has a checked copy.
+
+| Release | Stored | Shown | Git tag |
+| --- | --- | --- | --- |
+| A line's first release | `27.1.0` | Wingman 27.1 | `v27.1.0` |
+| Its first and second fix | `27.1.1`, `27.1.2` | Wingman 27.1.1, Wingman 27.1.2 | `v27.1.1`, `v27.1.2` |
+| Nightly beta toward 27.2, 15 April | `27.2.0-beta.20270415` | Wingman 27.2 beta (Apr 15) | `nightly-20270415` |
+| A second beta build that day | `27.2.0-beta.20270415.2` | Wingman 27.2 beta (Apr 15) | `nightly-20270415-<sha>` |
+| A checkout of next | `27.2.0-beta` in package.json | Wingman 27.2 dev (abc1234) | none |
+| After 27.4 | `28.1.0` | Wingman 28.1 | `v28.1.0` |
+| Releases before 27 | `6.4.0` | Wingman 6.4.0 | `v6.4.0` |
+
+- A fix keeps its line's `YY.Q`, even when it is published in a later quarter. A `.0` shows two parts; a fix shows three. There is never a `27.0`.
+- Settings, Updates shows everything on one line (`27.1.2 · stable · ebf3893fa462`); `--version` prints the shown and the stored version and the commit.
+- Versions are stamped by `scripts/release-version.js`, which `scripts/release-ftp.js` runs and a release workflow can call (`node scripts/release-version.js stamp --channel stable|beta [--fix] --live-stable <v> --live-beta <v>` prints the version or the reason it is refused): a stable is the first release of the line `package.json` names, `--fix` the live stable's next fix, a beta `package.json`'s version with the Pacific date. Never type or commit a release version. The stamp goes into the manifest only, so a stable built from a tested nightly's tree ships the same source archive. A version that does not fit, is not above what its channel serves, or (for a beta) is not above the live stable is refused; `--override-version <v>` publishes another one deliberately, `--expect-version <v>` refuses any other (a tag names it).
+- Before 27 (`package.json` `6.4.0`, no `-beta`), a beta or stable keeps `package.json`'s version, as before stamping, and a fix while stable is 6.x is `6.4.1`.
+- Inside a channel, copies take the later published release (`releasedAt`), so a rollback reaches them. Between channels a copy from 27 on runs the higher of two calendar versions (`preferredRelease`), so a stable fix published after a nightly does not pull beta copies back to stable; 6.x copies, and any choice involving a version from before 27, go by publish time.
+- Tour steps announce a feature with `since` set to its line's first release, in three parts (`'27.2.0'`; a test checks). Nightlies toward that line show it already.
 
 ### The release key
 
@@ -94,7 +122,7 @@ A channel manifest holds the version, commit, release notes (every commit since 
 
 Transition: copies up to 6.1 ignore `source` and download each file from `objects/` (copying unchanged ones from releases on disk). So every release still publishes `objects/` and keeps the file list in the manifest, and the updater still reads a release without `source` file by file (a stable manifest published before the archive, for example). The website's `install.mjs` does not: it runs the release's own `src/update/install-release.js` from its source archive, so it refuses a release without `source` or without that file (see [site/README.md](../site/README.md#the-installers) for when to deploy it). Stop publishing `objects/` once installed copies have moved past 6.1; the file list stays, because it is what the unpacked archive is checked against.
 
-A release is every tracked file except those `.gitattributes` marks `export-ignore` (`test/`). Installed copies read only the channel manifests, and download over HTTPS (or HTTP when `EDITH_UPDATE_URL` names an http:// server); FTPS is only how the release script uploads.
+A release is every tracked file except those `.gitattributes` marks `export-ignore` (`test/`). Installed copies read only the channel manifests, and download over HTTPS (or HTTP when `WINGMAN_UPDATE_URL` names an http:// server); FTPS is only how the release script uploads.
 
 ### Code signing
 

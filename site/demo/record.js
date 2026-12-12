@@ -22,7 +22,7 @@ const SHOWN_HOME = 'C:\\Users\\alex';
 const realHome = os.homedir();
 const realUser = os.userInfo().username;
 
-const fixture = mkdtempSync(join(os.tmpdir(), 'edith-site-'));
+const fixture = mkdtempSync(join(os.tmpdir(), 'wingman-site-'));
 const home = join(fixture, 'alex');
 mkdirSync(home);
 os.homedir = () => home;
@@ -255,7 +255,7 @@ try {
 
   const recording = sanitize({ format: 1, model: MODEL, recordedAt: new Date().toISOString(), data, scenarios }, homeForms());
   const text = `${JSON.stringify(recording)}\n`;
-  if (process.env.EDITH_RECORD_REJECTED) writeFileSync(process.env.EDITH_RECORD_REJECTED, text);
+  if (process.env.WINGMAN_TEST_RECORD_REJECTED) writeFileSync(process.env.WINGMAN_TEST_RECORD_REJECTED, text);
   assertPrivate(text);
   writeFileSync(OUTPUT, text);
   console.log(`Saved ${scenarios.length} scenarios and ${Object.keys(data).length} data views to ${OUTPUT} (${(text.length / 1024).toFixed(0)} KB).`);

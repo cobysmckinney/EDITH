@@ -2,7 +2,7 @@
 // entry that starts the background scheduler (src/scheduler-daemon.js,
 // `node src/main.js scheduler --sign-in`) hidden. Off by default. It is one
 // more shortcut, like the ones the installers create: it runs the install
-// folder's launcher with the program that runs it (EDITH_NODE: on Windows the
+// folder's launcher with the program that runs it (WINGMAN_NODE: on Windows the
 // desktop runtime, elsewhere this computer's Node.js), so it keeps working
 // across updates (the launcher starts the active release) and installs nothing.
 //
@@ -15,6 +15,7 @@
 //            next sign-in; Wingman does not load it into launchd itself)
 //
 // The renderer sends only a boolean; every path and command is built here.
+import { readEnv } from "../env-names.js";
 import { execFile, spawn } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { isAbsolute, join, win32, posix } from "node:path";
@@ -192,11 +193,11 @@ function macEntry({ home }) {
 
 // --- The switch ---------------------------------------------------------------------
 
-// options: platform, node (the program that runs the launcher: EDITH_NODE,
+// options: platform, node (the program that runs the launcher: WINGMAN_NODE,
 // set by the launcher; src/launcher-executable.js), root (the install folder, not a versions/<commit> one), home,
 // env (where XDG_CONFIG_HOME is read; for tests), reg (Windows registry
 // runner, for tests), spawn (for tests).
-export function createSignInStart({ platform = process.platform, node = process.env.EDITH_NODE, root, home = homedir(), env = process.env, reg, entryName = ENTRY_NAME, spawnProcess = spawn } = {}) {
+export function createSignInStart({ platform = process.platform, node = readEnv(process.env, "NODE"), root, home = homedir(), env = process.env, reg, entryName = ENTRY_NAME, spawnProcess = spawn } = {}) {
   const entry = platform === "win32" ? windowsEntry({ reg, name: entryName }) : platform === "linux" ? linuxEntry({ home, env }) : platform === "darwin" ? macEntry({ home }) : null;
   const command = node && root ? signInCommand({ node, root, platform }) : null;
 

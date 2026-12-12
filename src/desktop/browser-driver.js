@@ -50,7 +50,9 @@ const DEFAULT_WAIT_MS = 5_000;
 const FILL_STEP_MS = 30;
 // How long a clicked checkbox may take to show its new state.
 const CHECK_WAIT_MS = 1_000;
-const WORLD_NAME = "edith-browser";
+// The isolated world's name. Page scripts cannot reach an isolated world or
+// list it (only DevTools can), but it names no program all the same (#768).
+export const WORLD_NAME = "page-tools";
 // PNG screenshots above this are sent as JPEG instead.
 const MAX_PNG_BYTES = 3_500_000;
 const MODIFIER_BITS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };

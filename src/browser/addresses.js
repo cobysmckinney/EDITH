@@ -53,6 +53,30 @@ export function downloadPathTaken(path, entries, exists = existsSync) {
   return exists(path) || entries.some((entry) => entry.state === "progressing" && key(entry.path) === key(path));
 }
 
+// Page zoom steps, as other browsers have them (1 is 100 %). The browser's
+// own profile remembers a site's zoom for every tab of that site while
+// Wingman runs (Chromium keeps zoom per host).
+export const PAGE_ZOOM_FACTORS = Object.freeze([0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]);
+
+// The zoom factor after a step: direction "in", "out" or "reset".
+export function nextPageZoom(factor, direction) {
+  if (direction === "reset") return 1;
+  const current = Number.isFinite(factor) && factor > 0 ? factor : 1;
+  if (direction === "in") return PAGE_ZOOM_FACTORS.find((step) => step > current + 0.001) ?? PAGE_ZOOM_FACTORS.at(-1);
+  if (direction === "out") return PAGE_ZOOM_FACTORS.findLast((step) => step < current - 0.001) ?? PAGE_ZOOM_FACTORS[0];
+  throw new Error("Invalid page zoom.");
+}
+
+export const MAX_LINK_CHARS = 2_048;
+// A link's address as the panel shows it under the page: a web address
+// without a user name or password; "" for anything else.
+export function linkAddress(value) {
+  if (typeof value !== "string" || !isWebUrl(value) || value === "about:blank") return "";
+  const url = new URL(value);
+  url.username = ""; url.password = "";
+  return url.href.slice(0, MAX_LINK_CHARS);
+}
+
 // Keeps at most max downloads, newest first: the oldest finished ones go,
 // and one still in progress stays (it is still reported and waited for).
 export function trimDownloads(entries, max) {

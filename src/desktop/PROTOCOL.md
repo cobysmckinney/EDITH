@@ -276,6 +276,10 @@ and cannot call any of this.
 | `open(address = '')` | tab id | A new tab, shown. Empty: a blank tab. `address` is a web address or text to search for (at most 4,096 characters). It belongs to the chat in view. The user's tabs have no per-chat limit (Wingman's 8 per chat do not count them). |
 | `navigate(tabId, address)` | the URL opened | Only `http`, `https` and `about:blank` are ever loaded; anything else becomes a search. |
 | `back(tabId)` / `forward(tabId)` / `reload(tabId)` / `stop(tabId)` / `close(tabId)` / `activate(tabId)` | `true` | `activate` makes the tab the shown one. `reload` of a tab whose page did not load (`failed`) tries that address again. |
+| `reloadFresh(tabId)` | `true` | Reloads without the browser's cache (Shift with Reload, Ctrl+Shift+R or Shift+F5 in a page). |
+| `zoom(tabId, direction)` | percent | Zooms the page `'in'`, `'out'` or `'reset'` (to 100 %), in the steps other browsers use (25 % to 500 %). Chromium keeps the level per site in the browser's profile while Wingman runs, so every tab of that site follows; it is not kept after Wingman quits. Ctrl+= / Ctrl+- / Ctrl+0 (and Ctrl with the mouse wheel) in a page zoom the page, not Wingman's text. |
+| `historyMenu(tabId, direction)` | number | Opens a native menu of the tab's pages before (`'back'`) or after (`'forward'`) the shown one, nearest first, at most 15; choosing one goes there. Resolves how many it lists (`0`: no menu opened). |
+| `tabMenu()` | number | Opens a native menu of every tab of the chat in view (title, host, `· Wingman` for Wingman's, "(reloads when opened)" for an unloaded one), the shown one checked; choosing one shows it. For the tabs the strip has no room for. |
 | `reopen()` | tab id or `null` | Opens the tab closed last again (the last 10 closed are remembered while Wingman runs). `null` when none is left. |
 | `find(tabId, text, forward = true, next = false)` | `true` | Find in page (at most 200 characters, case ignored). `next` moves to the next (`forward`) or previous match of the same text; otherwise a new search starts. Matches arrive as `browser-find` events. |
 | `stopFind(tabId)` | `true` | Ends find in page, keeping the match selected. |
@@ -285,13 +289,19 @@ and cannot call any of this.
 | `handoff(tabId, done)` | boolean | Hands back a tab Wingman handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
 | `clearData()` | `true` | Clears the browser's cookies, site data and cache, then reloads the tabs. |
 | `showDownload(downloadId)` | `true` | Shows a finished download in its folder. The renderer never sees or sends a path. |
+| `cancelDownload(downloadId)` | boolean | Stops a download of this chat's that is still in progress. `false` when it had already ended. |
 | `bookmarks()` | `Bookmark[]` | The pages saved for later (`src/browser/bookmarks.js`, `~/.edith/bookmarks.json`), newest first, at most 500. Same payload as the `browser-bookmarks` event. |
 | `addBookmark(tabId)` | `Bookmark` | Saves the page the tab shows (its address without any user name or password, and its title). Rejects for a blank tab. Saving a saved page again keeps its bookmark. |
+| `updateBookmark(bookmarkId, fields)` | `Bookmark` | The star's editor: `fields` is `{ title?, note?, folder? }`, plain text of at most 200, 300 and 60 characters; one left out stays as it was, an empty title becomes the site's host, an empty folder is none. |
+| `importBookmarks()` | `{ added, existing, unusable, over_limit }` or `null` | Opens main's file window for an exported bookmarks file (HTML, the format every browser exports; at most 10 MB) and adds its links: address without user name or password, web addresses only, title and folder; nothing else in the file is kept. Addresses already saved are skipped (`existing`), as are other schemes (`unusable`) and those past 500 bookmarks (`over_limit`). `null` when the user chose no file. The path never reaches the renderer. |
 | `removeBookmark(bookmarkId)` | boolean | `false` when that bookmark is no longer saved. |
 | `openBookmark(bookmarkId)` | tab id | Opens the bookmark's address, in the shown tab while that is a blank tab of the user's, else in a new tab. The address comes from the saved list, not from the renderer. |
 
 ```
-BrowserView = { tabs: Tab[], activeTabId, downloads: [{ id, name, state, received, total }] }
+BrowserView = { tabs: Tab[], activeTabId,
+                downloads: [{ id, name, state, received, total, // this chat's, newest first (at most 20 in all chats)
+                              host,       // the site it came from, or ''
+                              byAgent }] } // Wingman's action started it
 Tab = { id, title, url, loading, canGoBack, canGoForward,
         agent,      // Wingman acted in this tab moments ago
         crashed,
@@ -302,11 +312,18 @@ Tab = { id, title, url, loading, canGoBack, canGoForward,
         dialog,     // { type: 'alert'|'confirm'|'prompt', message, default_text? } waiting for an answer, or null
         certificate, // a site waiting for the user's client certificate, or null:
                     // { id, site, choices: [{ name, issuer, serial, expires, expired, uses: string[] }] }
+        byAgent,    // Wingman opened it (it counts toward Wingman's 8 in the chat)
+        unloaded,   // its page was unloaded to save memory; it loads again when shown
+        link,       // the link under the pointer, or null: { url, agent } (agent: Wingman's own
+                    // pointer, while its action runs). A web address without credentials.
+        zoom,       // the page's zoom in percent (100: none)
+        loadStage,  // how far a load has come: 'start', 'response', 'dom', or null
         handoff }   // Wingman handed this tab to the user, or null: { reason, waiting }.
                     // reason is model text (at most 200 characters): render it as text.
                     // waiting: Wingman holds its work (show with wait) until handoff() or
                     // 10 minutes; otherwise it is a notice that goes when Wingman acts there.
 Bookmark = { id, url, title, note,   // note: one line on why it was saved, or ''
+             folder,                 // one level of folders: a name, or '' for none
              by }                    // who saved it: 'user' (the panel) or 'agent' (the browser tool)
 ```
 
@@ -334,7 +351,8 @@ beside its title (the title alone does not say where it leads).
 Bookmarks are one list for the user and Wingman: the browser tool's
 `bookmark`, `bookmarks` and `remove_bookmark` operations read and write the
 same file. They are apart from the browser's profile, so `clearData()` leaves
-them.
+them. A folder is a field of the bookmark (one level); the file stays
+version 1 and has `folder` only where one is set, so 6.4 still reads it.
 
 A site that asks for a client certificate (`src/browser/client-certificates.js`)
 waits until the user picks one of `choices` (at most 50, from the operating
@@ -352,7 +370,8 @@ opened a page (`requested: false`; open the panel unless the user closed it)
 or asks the user to look at a tab (`requested: true`; always open it);
 `browser-focus-address` when Ctrl+L was pressed in a page; `browser-shortcut`
 `{ action }` when a browser key was pressed in a page (`new-tab` Ctrl+T,
-`reopen` Ctrl+Shift+T, `find` Ctrl+F, `next-tab` / `previous-tab`
+`reopen` Ctrl+Shift+T, `find` Ctrl+F, `bookmark` Ctrl+D (save the page and
+open its editor), `next-tab` / `previous-tab`
 Ctrl+PageDown / PageUp; Cmd works as Ctrl): run it as the panel would;
 `browser-find` `{ tab, active, matches }` with find in page's count (`active`
 is the shown match, from 1); `app-shortcut`
@@ -588,7 +607,8 @@ The window's own settings save at any time, also while chats work:
 `maxWorkingChats` (1-16, `MAX_WORKING_CHATS`; raising it lets a refused chat
 start at once), `keepAwake` (`KEEP_AWAKE`, read at every 5 s check, so turning
 it off releases the wake lock; `keepAwakeFromEnvironment` is `true` when
-`EDITH_KEEP_AWAKE` overrides it), `notifyChats` (`NOTIFY_CHATS`, see Telling
+`WINGMAN_KEEP_AWAKE` or `EDITH_KEEP_AWAKE` overrides it, and
+`keepAwakeVariable` names the one that does, else `''`), `notifyChats` (`NOTIFY_CHATS`, see Telling
 the user) and `onClose` (`'ask' | 'background' | 'stop'`, `ON_CLOSE`, see
 Closing the window). A request that also changes any other setting follows
 the rule above.

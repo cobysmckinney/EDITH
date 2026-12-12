@@ -16,6 +16,7 @@ import { readProviders, balanceRoutes, disableProvider, isProviderDisabled, prov
 import { normalizeToolMode } from "./config.js";
 import { nextDayStart, unstatedLimitEnd, untilLabel, usageLimitResetAt } from "./usage-limits.js";
 import { recordDiagnostic } from "./diagnostics.js";
+import { modelProfile } from "./model-profiles.js";
 
 export const MAX_COOLDOWN_MS = 10 * 60_000;
 // How long a provider rests after a failure, by kind, when it gives no
@@ -209,10 +210,11 @@ function selectedEndpoint(state, selection) {
 //   routes:   balanced or fallback providers (see balanceRoutes);
 //   blocked:  the provider, when it is switched off by a usage limit and no
 //             other provider serves the model (the request fails at once);
+//   provider: the saved provider the request's endpoint is (null: none is);
 //   readError: why providers.json could not be read, if it could not.
 export function requestPlan(env = process.env, read = readProviders, selection = null) {
   const { state, error: readError } = safeRead(read);
-  if (!state) return { state: null, activeId: null, endpoint: null, model: env.MODEL, routes: [], blocked: null, readError };
+  if (!state) return { state: null, activeId: null, endpoint: null, model: env.MODEL, routes: [], blocked: null, provider: null, readError };
   const endpoint = selectedEndpoint(state, selection);
   const view = endpoint ? { ...state, active: endpoint.id } : state;
   const model = endpoint?.model ?? env.MODEL;
@@ -221,7 +223,21 @@ export function requestPlan(env = process.env, read = readProviders, selection =
     : { model, toolMode: normalizeToolMode(env.TOOL_MODE || "bridge"), kind: env.MODEL_RUNTIME || "api" });
   // Without routes the request goes to its own endpoint: the chat's provider or the default one.
   const target = endpoint ? view.providers.find((provider) => provider.id === endpoint.id) : defaultProvider(state, env);
-  return { state, activeId: view.active, endpoint, model, routes, blocked: isProviderDisabled(target) && !routes.length ? target : null, readError: null };
+  return { state, activeId: view.active, endpoint, model, routes, blocked: isProviderDisabled(target) && !routes.length ? target : null,
+    provider: target ?? null, readError: null };
+}
+
+// The model profile (src/model-profiles.js) of a request with this plan:
+// its endpoint's, with the profile chosen for that provider in Settings,
+// Models. Balanced routes are API providers in the same tool mode; the
+// request is built once for the chat's own endpoint, so its profile decides.
+//   toolMode: the chat's tool mode (by default the endpoint's);
+//   promptCaching: PROMPT_CACHING.
+export function planProfile(plan, env = process.env, { toolMode, promptCaching = false } = {}) {
+  const kind = plan?.endpoint?.kind ?? (env.MODEL_RUNTIME || "api");
+  const endpoint = { kind, apiUrl: plan?.endpoint?.apiUrl ?? env.API_URL ?? "", model: plan?.model ?? env.MODEL ?? "",
+    profile: (plan?.provider?.kind ?? "api") === kind ? plan?.provider?.profile ?? null : null };
+  return modelProfile(endpoint, { toolMode: toolMode ?? plan?.endpoint?.toolMode ?? normalizeToolMode(env.TOOL_MODE || "bridge"), promptCaching });
 }
 
 // What the model picker shows for a chat: the providers its requests use

@@ -18,6 +18,7 @@
 //
 // Only operations, their checked arguments and their results cross the
 // channel: never cookies or site data. Diagnostics name operations only.
+import { readEnv } from "../env-names.js";
 import { randomUUID } from "node:crypto";
 import { validateBrowserCall } from "./operations.js";
 import { isRecord } from "../is-record.js";
@@ -25,8 +26,10 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { notExecuted, outcomeUnknown } from "../tool-results.js";
 
 // Set by the desktop app on the runs it serves (spawnJobProcess strips it
-// from every other run's environment).
-export const BROWSER_CHANNEL_ENV = "EDITH_BROWSER_CHANNEL";
+// from every other run's environment), as EDITH_BROWSER_CHANNEL too: the run
+// may be another release (src/env-names.js). The message types below stay as
+// they are for the same reason.
+export const BROWSER_CHANNEL_ENV = "WINGMAN_BROWSER_CHANNEL";
 const CALL = "edith-browser-call";
 const CANCEL = "edith-browser-cancel";
 const RESULT = "edith-browser-result";
@@ -48,7 +51,7 @@ const validId = (id) => Number.isSafeInteger(id) && id > 0;
 // The browser host of a run (setBrowserHost, src/browser/host.js). channel:
 // the run's process (send, on/off "message" and "disconnect", connected).
 export function createRunBrowserHost({ channel = process, env = process.env, limitMs = CALL_LIMIT_MS } = {}) {
-  const offered = env[BROWSER_CHANNEL_ENV] === "1";
+  const offered = readEnv(env, "BROWSER_CHANNEL") === "1";
   const pending = new Map();
   let nextId = 1;
 

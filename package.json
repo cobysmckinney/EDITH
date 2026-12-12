@@ -1,6 +1,6 @@
 {
   "name": "EDITH",
-  "version": "6.4.0",
+  "version": "27.1.0-beta",
   "description": "Wingman: a general-purpose personal and workflow agent",
   "main": "src/main.js",
   "scripts": {
@@ -16,6 +16,7 @@
     "release:key": "node scripts/release-key.js",
     "test": "node scripts/run-tests.js",
     "test:desktop": "node src/desktop/launch.js test/desktop-smoke.js",
+    "eval": "node eval/run.js",
     "budget:update": "node test/fixtures/request-budget.js --update",
     "install:shortcut": "bash scripts/install-edith.sh",
     "install:windows": "node scripts/install-windows.js"

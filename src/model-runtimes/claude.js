@@ -1,3 +1,4 @@
+import { readEnv } from '../env-names.js';
 import { createRequire } from 'node:module';
 import { MAX_RESPONSE_CHARS, REASONING_EFFORTS, CLAUDE_REASONING_EFFORTS } from '../constants.js';
 import { runtimeEnvironment, orAborted } from './common.js';
@@ -5,11 +6,13 @@ import { warmExecutable } from './executable.js';
 
 const SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';
 
-// The native binary the SDK launches on Windows: EDITH_CLAUDE_PATH, or the
+// The native binary the SDK launches on Windows: WINGMAN_CLAUDE_PATH (or
+// EDITH_CLAUDE_PATH), or the
 // platform package installed beside the SDK (the SDK resolves it the same way).
 export function claudeExecutable(platform = process.platform, arch = process.arch, env = process.env) {
   if (platform !== 'win32') return null;
-  if (env.EDITH_CLAUDE_PATH) return /\.exe$/i.test(env.EDITH_CLAUDE_PATH) ? env.EDITH_CLAUDE_PATH : null;
+  const chosen = readEnv(env, 'CLAUDE_PATH');
+  if (chosen) return /\.exe$/i.test(chosen) ? chosen : null;
   try { return createRequire(import.meta.resolve(SDK_PACKAGE)).resolve(`${SDK_PACKAGE}-win32-${arch}/claude.exe`); }
   catch { return null; }
 }
@@ -36,7 +39,7 @@ async function openQuery(prompt, signal, extra = {}, dependencies = {}) {
   try {
     session = query({ prompt, options: {
       abortController: controller, env: runtimeEnvironment('claude'),
-      ...(process.env.EDITH_CLAUDE_PATH ? { pathToClaudeCodeExecutable: process.env.EDITH_CLAUDE_PATH } : {}),
+      ...(readEnv(process.env, 'CLAUDE_PATH') ? { pathToClaudeCodeExecutable: readEnv(process.env, 'CLAUDE_PATH') } : {}),
       tools: [], settingSources: [], strictMcpConfig: true, mcpServers: {},
       persistSession: false, includePartialMessages: true, maxTurns: 1,
       permissionMode: 'dontAsk', canUseTool: async () => ({ behavior: 'deny', message: 'Use Wingman host operations.' }),

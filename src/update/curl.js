@@ -121,7 +121,7 @@ function curlTransfer(url, path, { curl, maxBytes, signal, onProgress, run, plat
 
 // A small file (the manifest or its signature) as a Buffer.
 export async function curlDownloadBuffer(url, options = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "edith-curl-"));
+  const directory = mkdtempSync(join(tmpdir(), "wingman-curl-"));
   try {
     const path = join(directory, "download");
     await curlDownload(url, path, options);

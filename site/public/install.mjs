@@ -51,6 +51,58 @@ const COMMIT = /^[0-9a-f]{7,40}$/;
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]{1,40})?$/;
 export const NOTHING_TO_DO = 3;
 
+// Calendar versions (src/update/version-scheme.js, #731), copied because this
+// file runs alone: 27.1.0 is shown "27.1", 27.1.2 "27.1.2", a nightly
+// 27.2.0-beta.20270415 "27.2 beta (Apr 15)", anything before 27 as stored.
+// test/version-scheme.test.js checks the copy gives the same answers.
+const CALENDAR = /^(\d{2})\.([1-4])\.(0|[1-9]\d*)(?:-beta(?:\.(\d{4})(\d{2})(\d{2})(?:\.[1-9]\d*)?)?)?$/;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function calendarParts(version) {
+  const match = CALENDAR.exec(String(version));
+  if (!match || Number(match[1]) < 27) return null;
+  const date = match[4] ? new Date(Date.UTC(Number(match[4]), Number(match[5]) - 1, Number(match[6]))) : null;
+  if (date && (date.getUTCFullYear() !== Number(match[4]) || date.getUTCMonth() !== Number(match[5]) - 1 || date.getUTCDate() !== Number(match[6]))) return null;
+  return { line: `${Number(match[1])}.${match[2]}`, fix: Number(match[3]), beta: String(version).includes("-"), month: date?.getUTCMonth(), day: date?.getUTCDate() };
+}
+
+export function displayVersion(version) {
+  const parts = calendarParts(version);
+  if (!parts) return String(version ?? "");
+  if (parts.beta) return parts.day === undefined ? `${parts.line} beta` : `${parts.line} beta (${MONTHS[parts.month]} ${parts.day})`;
+  return parts.fix === 0 ? parts.line : `${parts.line}.${parts.fix}`;
+}
+
+// Semver precedence of two calendar versions (both checked by calendarParts).
+function compareCalendar(a, b) {
+  const split = (version) => { const [core, pre] = version.split(/-(.*)/s); return { core: core.split(".").map(Number), pre: pre ? pre.split(".") : null }; };
+  const left = split(a), right = split(b);
+  for (let index = 0; index < 3; index++) if (left.core[index] !== right.core[index]) return left.core[index] < right.core[index] ? -1 : 1;
+  if (!left.pre || !right.pre) return left.pre === right.pre ? 0 : left.pre ? -1 : 1;
+  for (let index = 0; index < Math.max(left.pre.length, right.pre.length); index++) {
+    const x = left.pre[index], y = right.pre[index];
+    if (x === undefined || y === undefined) return x === undefined ? -1 : 1;
+    if (x === y) continue;
+    const xNumber = /^\d+$/.test(x), yNumber = /^\d+$/.test(y);
+    if (xNumber && yNumber) return Number(x) < Number(y) ? -1 : 1;
+    if (xNumber !== yNumber) return xNumber ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+// Which of stable's and beta's releases a beta install runs, as the updater
+// chooses (preferredRelease): the higher version when both are calendar
+// versions, else (or when equal) the later published; stable on a tie.
+export function preferredRelease(stable, beta) {
+  if (!stable || !beta) return stable ?? beta ?? null;
+  if (calendarParts(stable.version) && calendarParts(beta.version)) {
+    const byVersion = compareCalendar(stable.version, beta.version);
+    if (byVersion) return byVersion > 0 ? stable : beta;
+  }
+  return Date.parse(beta.releasedAt) > Date.parse(stable.releasedAt) ? beta : stable;
+}
+
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const megabytes = (bytes) => (bytes / 1_000_000).toFixed(1);
 
@@ -243,8 +295,8 @@ async function signedManifest(base, channel, options, cached) {
   }
 }
 
-// The release to run: stable's newest, or for beta whichever of beta and
-// stable is newer (as the updater chooses). Beta reads two manifests, so one
+// The release to run: stable's newest, or for beta the preferred of beta's
+// and stable's (preferredRelease, as the updater chooses). Beta reads two manifests, so one
 // that is missing or has expired leaves the other; an expired manifest is
 // never used.
 export async function latestRelease(base, channel, options = {}, cached = new Map()) {
@@ -263,7 +315,7 @@ export async function latestRelease(base, channel, options = {}, cached = new Ma
   }
   const beta = await usable("beta");
   if (!beta && !stable) throw expired.beta ?? expired.stable ?? unpublished();
-  return beta && (!stable || Date.parse(beta.releasedAt) > Date.parse(stable.releasedAt)) ? beta : stable;
+  return preferredRelease(stable, beta);
 }
 
 // What came in place of a file, when that tells the release's files (intact
@@ -342,7 +394,7 @@ async function runReleaseInstaller(release, { target, installed, channel, root, 
     const entry = join(code, ...INSTALLER_ENTRY.split("/"));
     if (!existsSync(entry)) throw new Error(`The release archive has no ${INSTALLER_ENTRY}, so nothing was installed.`);
     const { installRelease } = await import(pathToFileURL(entry).href);
-    if (typeof installRelease !== "function") throw new Error(`Wingman ${release.version} cannot be installed by this installer. Download the installer again.`);
+    if (typeof installRelease !== "function") throw new Error(`Wingman ${displayVersion(release.version)} cannot be installed by this installer. Download the installer again.`);
     const { publicKeys, report: _, fetchImpl, curl, ...passed } = settings;
     return await installRelease({ ...passed, directory: target, installed, channel, base: root, publicKeys, cached, sourceArchive: archive, report, node: process.execPath });
   } finally { rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
@@ -376,10 +428,10 @@ export async function install({ directory, channel = null, base = DEFAULT_BASE, 
       return { status: "up-to-date", directory: target, channel: followed, version: running.version ?? release.version, commit: running.commit };
     }
     if (!release.source || !release.installer) {
-      throw new Error(`Wingman ${release.version} (${followed}) was published before this installer and cannot be installed by it; nothing was changed. ` +
+      throw new Error(`Wingman ${displayVersion(release.version)} (${followed}) was published before this installer and cannot be installed by it; nothing was changed. ` +
         "Ask whoever publishes Wingman to publish a newer release.");
     }
-    report.done(`Wingman ${release.version} (${release.commit.slice(0, 7)})`, "signature verified");
+    report.done(`Wingman ${displayVersion(release.version)} (${release.commit.slice(0, 7)})`, "signature verified");
     return await runReleaseInstaller(release, { target, installed, channel, root, cached, settings });
   } finally { report.stop(); }
 }
@@ -397,15 +449,15 @@ export function reportResult(result, report) {
     return NOTHING_TO_DO;
   }
   if (result.status === "up-to-date") {
-    report.done(`Wingman ${result.version} is up to date`, `${result.channel} channel, ${result.directory}`);
+    report.done(`Wingman ${displayVersion(result.version)} is up to date`, `${result.channel} channel, ${result.directory}`);
     return NOTHING_TO_DO;
   }
   if (result.status === "updated") {
-    report.done(`Updated Wingman${result.from ? ` ${result.from}` : ""} to ${result.version}`, result.directory);
+    report.done(`Updated Wingman${result.from ? ` ${displayVersion(result.from)}` : ""} to ${displayVersion(result.version)}`, result.directory);
     report.note("A Wingman that is running keeps its release until it is closed; the new one starts the next time Wingman does.");
     return 0;
   }
-  report.done(`Installed Wingman ${result.version}`, result.directory);
+  report.done(`Installed Wingman ${displayVersion(result.version)}`, result.directory);
   return 0;
 }
 
@@ -417,7 +469,8 @@ function argument(argv, name) {
 async function main(argv = process.argv.slice(2)) {
   const directory = argument(argv, "--dir");
   if (!directory) throw new Error("Usage: node install.mjs --dir <folder> [--channel stable|beta] [--base <url>]");
-  const base = argument(argv, "--base") ?? process.env.EDITH_UPDATE_URL ?? DEFAULT_BASE;
+  // WINGMAN_UPDATE_URL, or EDITH_UPDATE_URL, the name it had before.
+  const base = argument(argv, "--base") ?? (process.env.WINGMAN_UPDATE_URL || process.env.EDITH_UPDATE_URL || DEFAULT_BASE);
   if (new URL(base).protocol !== "https:" && !argument(argv, "--base")) throw new Error("The release server must use HTTPS.");
   trustSystemCertificates();
   const report = createReporter();

@@ -1,7 +1,7 @@
 // Settings, Updates: one status for each state of the update service's view.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fallbackHeadline, updateStatus, progressPercent, progressText } from "../src/desktop/renderer/updates-view.js";
+import { fallbackHeadline, updateStatus, progressPercent, progressText, settingsDot, updateBar } from "../src/desktop/renderer/updates-view.js";
 
 const current = { version: "6.1.1", commit: "aaaaaaa1", releasedAt: "2026-11-28T00:00:00Z", checkout: false };
 const latest = { version: "6.2.0", commit: "bbbbbbb2", releasedAt: "2026-11-30T00:00:00Z", channel: "stable", notes: "Faster updates." };
@@ -84,4 +84,46 @@ test("a release that did not start: this one runs instead, and it can be tried a
   assert.match(status.detail, /newer release is installed/);
   assert.equal(fallbackHeadline(view({ fallback: { from: { version: null, commit: "bbbbbbb2" }, notice: false } })), "Wingman did not start, so you are on Wingman 6.1.1");
   assert.equal(updateStatus(view({ ...fellBack, phase: "downloading" })).state, "downloading", "a newer release on its way comes first");
+});
+
+// The bar above the conversation (#728): today's bar for a release ready to
+// start; for one that needs an administrator, the same bar says so and offers
+// Install…, and the sidebar's Settings button has a dot.
+test("a needsAdmin view shows the bar and the Settings dot; a ready view still shows today's bar", () => {
+  const waiting = view({ latest, available: true, needsAdmin: "install-folder", checkedAt: "2026-11-30T10:00:00Z" });
+  assert.deepEqual(updateBar(waiting), { state: "needs-admin", key: `needs-admin:${latest.commit}`, title: "Wingman 6.2.0 is available.",
+    detail: "An administrator needs to install it." });
+  assert.equal(settingsDot(waiting), true);
+  // A failed install says why and still offers Install….
+  const refused = updateBar({ ...waiting, phase: "error", error: "No administrator approved it, so nothing was installed." });
+  assert.equal(refused.state, "needs-admin");
+  assert.equal(refused.detail, "An administrator needs to install it. No administrator approved it, so nothing was installed.");
+  assert.equal(settingsDot({ ...waiting, phase: "error", error: "x" }), true);
+
+  const ready = view({ latest, ready: { version: "6.2.0", commit: latest.commit, releasedAt: latest.releasedAt } });
+  assert.deepEqual(updateBar(ready), { state: "ready", key: latest.commit, title: "Wingman 6.2.0 is ready.",
+    detail: "Restart to use it; running tasks keep going and open here when they finish." });
+  assert.equal(settingsDot(ready), false);
+
+  // No bar: nothing newer, a newer release downloading by itself, or one this copy cannot install.
+  for (const quiet of [view(), view({ latest, available: true }), view({ phase: "downloading", latest, available: true }),
+    view({ latest, available: true, needsAdmin: "install-folder", blocker: "Update this copy with git." }), null]) {
+    assert.equal(updateBar(quiet), null);
+    assert.equal(settingsDot(quiet), false);
+  }
+});
+
+test("while an administrator installs it: Updating… with the step and percent the update wrote", () => {
+  const installing = (progress) => updateBar(view({ phase: "installing", latest, available: true, needsAdmin: "install-folder", progress }));
+  assert.deepEqual(installing({ phase: "installing" }), { state: "installing", key: `installing:${latest.commit}`, percent: null,
+    title: "Updating to Wingman 6.2.0…", detail: "Approve the Windows administrator prompt." });
+  assert.equal(installing({ phase: "installing", step: "Dependencies", percent: null }).detail, "Dependencies");
+  const running = installing({ phase: "installing", step: "Desktop runtime", percent: 40 });
+  assert.equal(running.detail, "Desktop runtime · 40%");
+  assert.equal(running.percent, 40);
+  assert.equal(settingsDot(view({ phase: "installing", latest, available: true, needsAdmin: "install-folder" })), false);
+  // Settings, Updates shows the same progress.
+  assert.equal(progressPercent({ phase: "installing", step: "Desktop runtime", percent: 40 }), 40);
+  assert.equal(progressText({ phase: "installing", step: "Desktop runtime", percent: 40 }), "Installing as an administrator: Desktop runtime… 40%");
+  assert.equal(progressText({ phase: "installing", step: "Dependencies", percent: null }), "Installing as an administrator: Dependencies…");
 });

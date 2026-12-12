@@ -9,19 +9,34 @@
 // Program Files\Wingman (found through Windows, not an environment variable) and
 // runs that copy only if it has the SHA-256 they had when written, as the
 // website's install.ps1 does (Invoke-Elevated). The program's output and
-// exit code come back through files in that temporary folder.
+// exit code come back through files in a fresh folder the steps create
+// there, Program Files\Wingman\.elevated-<guid>, which administrators can
+// write and users can only read: nothing elevated is written where this
+// user could redirect it (#728). The desktop reads the output while the
+// program runs (its progress lines, src/update/progress-lines.js). The
+// folder stays for this process to read; the next run removes it.
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { powerShell7, powerShellChildEnv, powerShellHost } from "../windows-system.js";
+import { isProgressLine } from "./progress-lines.js";
 
 // ERROR_CANCELLED: nobody approved the prompt.
 export const DECLINED = 1223;
 const HASH_MISMATCH = 87;
 const MAX_OUTPUT_CHARS = 64_000;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// How often the program's output is read while it runs.
+const OUTPUT_POLL_MS = 500;
+// The elevated output folders in Program Files\Wingman: .elevated-<guid>.
+export const OUTPUT_FOLDER_PREFIX = ".elevated-";
+const OUTPUT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// Well-known accounts, by SID so they work in any language: Administrators,
+// SYSTEM, Users.
+const ADMINISTRATORS_SID = "S-1-5-32-544", SYSTEM_SID = "S-1-5-18", USERS_SID = "S-1-5-32-545";
+const OUTPUT_FILES = Object.freeze({ output: "output.txt", errors: "errors.txt", result: "exit-code.txt" });
 
 // text as a PowerShell string in single quotes. The typographic quotes end
 // such a string too.
@@ -35,21 +50,54 @@ export function windowsArgument(text) {
   return `"${String(text).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
 }
 
+// The folder the elevated steps write into, as this process reads it:
+// Program Files\Wingman\.elevated-<outputId>. The steps find Program Files
+// through Windows themselves; this path only says where to read.
+export function elevatedOutputFolder(outputId, systemEnv = process.env) {
+  const programFiles = systemEnv.ProgramW6432 || systemEnv.ProgramFiles || "C:\\Program Files";
+  return join(programFiles, "Wingman", `${OUTPUT_FOLDER_PREFIX}${outputId}`);
+}
+
+// The steps' lines that make the output folder: earlier runs' folders are
+// removed, then this run's is created, Administrators and SYSTEM in full
+// control and Users read-only, nothing inherited. New-Item fails if the
+// folder is already there, so the steps never write into one they did not
+// make.
+function outputFolderLines(outputId) {
+  if (!OUTPUT_ID.test(outputId)) throw new Error(`Not an output folder id: ${outputId}`);
+  const name = powerShellLiteral(`${OUTPUT_FOLDER_PREFIX}${outputId}`);
+  const grant = (sid, rights) => "$elevatedOutputAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(" +
+    `(New-Object System.Security.Principal.SecurityIdentifier('${sid}')), '${rights}', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))`;
+  return [
+    "$wingmanFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'",
+    `Get-ChildItem -LiteralPath $wingmanFolder -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '${OUTPUT_FOLDER_PREFIX}*' -and $_.Name -ne ${name} } | ` +
+      "ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }",
+    `$elevatedOutput = Join-Path $wingmanFolder ${name}`,
+    "$elevatedOutputAcl = New-Object System.Security.AccessControl.DirectorySecurity",
+    "$elevatedOutputAcl.SetAccessRuleProtection($true, $false)",
+    grant(ADMINISTRATORS_SID, "FullControl"), grant(SYSTEM_SID, "FullControl"), grant(USERS_SID, "ReadAndExecute"),
+    "$null = New-Item -ItemType Directory -Path $elevatedOutput",
+    "Set-Acl -LiteralPath $elevatedOutput -AclObject $elevatedOutputAcl",
+  ];
+}
+
 // What the elevated PowerShell runs: the program with its arguments and
 // these environment variables, its output in two files, its exit code in a
-// third. It waits for the program only, not for what that leaves running.
-export function elevatedSteps({ program, args = [], env = {}, output, errors, result }) {
-  const lines = ["$ErrorActionPreference = 'Stop'"];
+// third, all in the output folder (outputFolderLines). It waits for the
+// program only, not for what that leaves running.
+export function elevatedSteps({ program, args = [], env = {}, outputId }) {
+  const lines = ["$ErrorActionPreference = 'Stop'", ...outputFolderLines(outputId)];
   for (const [name, value] of Object.entries(env)) {
     if (!ENV_NAME.test(name)) throw new Error(`Not an environment variable name: ${name}`);
     lines.push(`$env:${name} = ${powerShellLiteral(value)}`);
   }
+  const file = (name) => `(Join-Path $elevatedOutput '${OUTPUT_FILES[name]}')`;
   lines.push(
     `$process = Start-Process -FilePath ${powerShellLiteral(program)} -ArgumentList ${powerShellLiteral(args.map(windowsArgument).join(" "))} ` +
-      `-NoNewWindow -PassThru -RedirectStandardOutput ${powerShellLiteral(output)} -RedirectStandardError ${powerShellLiteral(errors)}`,
+      `-NoNewWindow -PassThru -RedirectStandardOutput ${file("output")} -RedirectStandardError ${file("errors")}`,
     "$null = $process.Handle",
     "$process.WaitForExit()",
-    `Set-Content -LiteralPath ${powerShellLiteral(result)} -Encoding ASCII -Value $process.ExitCode`);
+    `Set-Content -LiteralPath ${file("result")} -Encoding ASCII -Value $process.ExitCode`);
   return lines.join("\r\n");
 }
 
@@ -105,25 +153,38 @@ const readText = (path) => {
 // Runs program with args as an administrator and waits for it. Resolves
 // { approved, exitCode, output, errors }: approved false when nobody
 // approved the prompt; exitCode null when the program never ran or its exit
-// code did not come back. script: PowerShell to run instead of a program.
-// wait false: resolves once Windows has started it (for steps that wait for
-// this process to end); its few files then stay in the temporary folder,
-// which it may not have copied yet. Windows only.
-export async function runElevated({ program, args = [], env = {}, script = null, wait = true, platform = process.platform, run = spawn, systemEnv = process.env, exists = existsSync } = {}) {
+// code did not come back. onOutput(text): the program's output so far, each
+// time it changes while it runs. script: PowerShell to run instead of a
+// program (its output does not come back). wait false: resolves once
+// Windows has started it (for steps that wait for this process to end); the
+// steps then stay in the temporary folder, which it may not have copied
+// yet. outputFolder (tests): where the output folder is read. Windows only.
+export async function runElevated({ program, args = [], env = {}, script = null, wait = true, onOutput = null, platform = process.platform, run = spawn,
+  systemEnv = process.env, exists = existsSync, outputFolder = elevatedOutputFolder, pollMs = OUTPUT_POLL_MS } = {}) {
   if (platform !== "win32") throw new Error("Running as an administrator is only for Windows.");
   // Before anything is written: without a PowerShell there is nothing to ask.
   const host = elevationHost(systemEnv, exists);
   const work = mkdtempSync(join(tmpdir(), "wingman-elevated-"));
-  let keep = false;
+  let keep = false, poll = null;
   try {
-    const files = { output: join(work, "output.txt"), errors: join(work, "errors.txt"), result: join(work, "exit-code.txt") };
+    const outputId = randomUUID();
+    const folder = outputFolder(outputId, systemEnv);
+    const files = Object.fromEntries(Object.entries(OUTPUT_FILES).map(([name, file]) => [name, join(folder, file)]));
     // UTF-8 with a byte-order mark: Windows PowerShell reads a file without
     // one in the ANSI code page, which would garble other characters in paths.
-    const steps = Buffer.from(`\uFEFF${script ?? elevatedSteps({ program, args, env, ...files })}\r\n`, "utf8");
+    const steps = Buffer.from(`\uFEFF${script ?? elevatedSteps({ program, args, env, outputId })}\r\n`, "utf8");
     const stepsPath = join(work, "steps.ps1");
     writeFileSync(stepsPath, steps);
     const sha256 = createHash("sha256").update(steps).digest("hex");
     const request = requestScript(host.path, elevatedCommand(stepsPath, sha256), { wait });
+    if (onOutput && wait && !script) {
+      let seen = "";
+      poll = setInterval(() => {
+        const text = readText(files.output);
+        if (text !== seen) { seen = text; onOutput(text); }
+      }, pollMs);
+      poll.unref?.();
+    }
     const code = await new Promise((done, fail) => {
       const child = run(host.path, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(request, "utf16le").toString("base64")],
         { windowsHide: true, stdio: "ignore", env: powerShellChildEnv(host, process.env) });
@@ -134,13 +195,17 @@ export async function runElevated({ program, args = [], env = {}, script = null,
     if (!wait) { keep = true; return { approved: true, exitCode: null, output: "", errors: "" }; }
     const said = readText(files.result).trim();
     return { approved: true, exitCode: /^-?\d+$/.test(said) ? Number(said) : null, output: readText(files.output), errors: readText(files.errors) };
-  } finally { if (!keep) rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
+  } finally {
+    clearInterval(poll);
+    if (!keep) rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+  }
 }
 
-// The last line a program wrote that says something, for a message.
+// The last line a program wrote that says something, for a message. A
+// progress line says nothing about how it ended.
 export function lastLine(...texts) {
   for (const text of texts) {
-    const line = String(text ?? "").split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean).pop();
+    const line = String(text ?? "").split(/\r?\n/).map((entry) => entry.trim()).filter((entry) => entry && !isProgressLine(entry)).pop();
     if (line) return line.replace(/^(EDITH|Wingman): /, "").slice(0, 300);
   }
   return "";

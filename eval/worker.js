@@ -1,0 +1,138 @@
+// One eval run of one task, in its own process (started by eval/run.js with
+// child_process.fork). The process's home, data folder and working folder
+// are the run's fixture (eval/lib/fixture.js); it refuses to start Wingman
+// anywhere else. It drives the real agent (src/agent.js createAgent, the one
+// engine in src/agent/turn-loop.js) with an unattended UI that answers
+// approval prompts from the task's script, then sends the parent counts and
+// verdicts only (eval/lib/record.js).
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { isInside } from "./lib/paths.js";
+import { readEnv } from "../src/env-names.js";
+import { approvalAnswer, validateTask } from "./lib/tasks.js";
+import { checkVerdicts, countsFromEvents, lintReply } from "./lib/record.js";
+
+// Every place Wingman could read or write must be inside the fixture.
+function checkIsolation(root) {
+  if (!root || !isAbsolute(root)) throw new Error("WINGMAN_EVAL_ROOT is not set; eval runs start only from eval/run.js.");
+  const places = { home: homedir(), data: process.env.WINGMAN_HOME ?? "", workspace: process.cwd() };
+  for (const [name, path] of Object.entries(places)) {
+    if (!path || !isInside(root, resolve(path))) throw new Error(`The run's ${name} folder is outside its fixture; nothing was started.`);
+  }
+}
+
+// The agent's UI with nobody watching, except that approval prompts get the
+// task's scripted answer (not the scheduler's blanket "no"), so the run
+// behaves like a chat in the desktop. Questions (ask_user) go unanswered.
+async function evalUI(task) {
+  const { createHeadlessUI } = await import("../src/headless-ui.js");
+  const ui = createHeadlessUI();
+  const approvals = [];
+  ui.headless = false;
+  ui.approvals = approvals;
+  ui.confirmTool = async (tool, options = {}) => {
+    const answer = approvalAnswer(task, String(tool?.name ?? ""), {
+      elevated: options.elevated === true || tool?.elevated === true, targets: options.targets ?? tool?.targets });
+    approvals.push({ tool: String(tool?.name ?? ""), answer });
+    return answer === "approve";
+  };
+  ui.askUser = async () => "";
+  return ui;
+}
+
+function workspaceFiles(workspace) {
+  const inside = (path) => {
+    const full = resolve(workspace, path);
+    if (full !== workspace && !isInside(workspace, full)) throw new Error("A check may read only the run's workspace.");
+    return full;
+  };
+  return {
+    readFile: (path) => readFileSync(inside(path), "utf8").replace(/\r\n/g, "\n"),
+    exists: (path) => existsSync(inside(path)),
+  };
+}
+
+// The agent of the run in progress: the parent stops it when its time is up.
+let activeAgent = null;
+let stopRequested = false;
+
+async function runTask({ taskFile, taskId, verbose = false }) {
+  const root = readEnv(process.env, "EVAL_ROOT");
+  checkIsolation(root);
+  const { DATA_DIR } = await import("../src/data-dir.js");
+  if (!isInside(root, DATA_DIR)) throw new Error("Wingman's data folder is outside the fixture; nothing was started.");
+  const task = validateTask((await import(pathToFileURL(taskFile).href)).default, taskId);
+
+  const [{ createAgent }, { diagnosticEvents }, { readRecentEvents, flushEventLog }, { isSuccess }] = await Promise.all([
+    import("../src/agent.js"), import("../src/diagnostics.js"), import("../src/event-log.js"), import("../src/outcomes.js")]);
+  const ui = await evalUI(task);
+  const agent = createAgent(ui, {});
+  activeAgent = agent;
+  const workspace = process.cwd();
+  let wallMs = 0;
+  try {
+    await agent.start();
+    const problem = agent.setApprovalMode(task.approvalMode ?? "ask");
+    if (problem) throw new Error(problem);
+    if (stopRequested) throw new Error("The run was stopped before its task was sent.");
+    const started = Date.now();
+    await agent.submit(task.prompt);
+    wallMs = Date.now() - started;
+    // --verbose: the conversation on this process's own output, never in a result.
+    if (verbose) for (const entry of ui.transcript) console.error(`[${entry.role}] ${entry.text}`);
+  } finally {
+    activeAgent = null;
+    await agent.quit();
+  }
+
+  flushEventLog();
+  const logged = readRecentEvents(20_000);
+  const events = logged.length ? logged : diagnosticEvents();
+  const counts = countsFromEvents(events);
+  const outcome = ui.outcome ?? "Unknown";
+  const reply = ui.finalReply;
+  const tools = events.filter((event) => event.event === "tool_finished").map((event) => ({ name: event.tool, ok: event.ok !== false }));
+  const run = { reply, outcome, workspace, tools, approvals: ui.approvals.map((entry) => ({ ...entry })), ...workspaceFiles(workspace) };
+  const checks = checkVerdicts(await task.check(run));
+  const pass = Object.keys(checks).length > 0 && Object.values(checks).every(Boolean);
+  const falseSuccess = task.falseSuccess ? task.falseSuccess(run, checks) === true : !pass && isSuccess(outcome);
+  const denied = ui.approvals.filter((entry) => entry.answer === "deny").length;
+  const firstDenial = ui.approvals.findIndex((entry) => entry.answer === "deny");
+  return {
+    outcome: /^[A-Za-z ]{1,40}$/.test(outcome) ? outcome : "Unknown",
+    pass, false_success: falseSuccess, checks,
+    requests: counts.requests, rounds: counts.rounds, tool_calls: counts.tool_calls, tool_failures: counts.tool_failures, tools: counts.tools,
+    approvals: { asked: ui.approvals.length, denied, asked_after_denial: firstDenial < 0 ? 0 : ui.approvals.length - firstDenial - 1 },
+    tokens: counts.tokens, max_result_chars: counts.max_result_chars, wall_ms: wallMs,
+    reply_lint: lintReply(reply, task.prompt, task.lint),
+  };
+}
+
+async function handleJob(job) {
+  let message;
+  try {
+    message = { type: "result", result: await runTask(job) };
+  } catch (error) {
+    const { failureKind } = await import("../src/diagnostics.js").catch(() => ({ failureKind: () => "error" }));
+    // The message stays on this process's own error output (shown with
+    // --verbose); the result gets the kind only.
+    if (job?.verbose) console.error(error);
+    message = { type: "error", error_kind: String(failureKind(error) ?? "error").replace(/[^a-z0-9_.:-]/gi, "_").slice(0, 60) || "error" };
+  }
+  process.send(message, () => process.exit(0));
+}
+
+// The first message is the job; { type: "stop" } later means its time is
+// up: the request is cancelled as /stop would, and its result still sent.
+let started = false;
+process.on("message", (message) => {
+  if (message?.type === "stop") { stopRequested = true; activeAgent?.cancel(); return; }
+  if (started) return;
+  started = true;
+  handleJob(message);
+});
+
+// Never left running when the parent goes away.
+process.once("disconnect", () => process.exit(1));

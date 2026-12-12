@@ -1,6 +1,7 @@
 // Persistent, metadata-only event log in ~/.edith/logs. One JSON object per
 // line, one file per day. Entries arrive already sanitized by
 // diagnostics.js; nothing here ever sees conversation or page content.
+import { readEnv } from "./env-names.js";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, chmodSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { join } from "node:path";
 import { LOG_DIR } from "./constants.js";
@@ -32,11 +33,13 @@ let failing = false;
 let retryDelay = 0;
 let retryAt = 0;
 
-// The test runner sets NODE_TEST_CONTEXT; tests opt in with EDITH_LOG=1 so a
+// The test runner sets NODE_TEST_CONTEXT; tests opt in with WINGMAN_LOG=1 (or
+// EDITH_LOG=1) so a
 // test run never writes into the developer's real ~/.edith.
 export function eventLogEnabled(env = process.env) {
-  if (env.EDITH_LOG === "0") return false;
-  if (env.EDITH_LOG === "1") return true;
+  const chosen = readEnv(env, "LOG");
+  if (chosen === "0") return false;
+  if (chosen === "1") return true;
   return !env.NODE_TEST_CONTEXT;
 }
 
