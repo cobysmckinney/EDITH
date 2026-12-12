@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useRef, useState } from 'react';
+import React, { createContext, memo, useContext, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { LogoMark } from './Logo.jsx';
@@ -19,6 +19,18 @@ export function ShowSidebarButton({ waiting = 0, onClick, className = 'icon-butt
   return <button type="button" className={`${className}${waiting > 0 ? ' has-badge' : ''}`} onClick={onClick} aria-label={label} title={tip(label, 'toggle-sidebar')}>
     {children}{waiting > 0 && <span className="chat-badge sidebar-badge" aria-hidden="true">{waiting}</span>}
   </button>;
+}
+
+// The hidden sidebar, for the button that brings it back wherever the
+// window's top left is (the chat's header, a place, the panel with the whole
+// place): { collapsed, waiting, onShow }, from App.
+export const SidebarOpenerContext = createContext(null);
+
+// The "Show sidebar" button, while the sidebar is hidden; nothing otherwise.
+export function SidebarOpener() {
+  const opener = useContext(SidebarOpenerContext);
+  if (!opener?.collapsed) return null;
+  return <ShowSidebarButton className="icon-button show-sidebar" waiting={opener.waiting} onClick={opener.onShow}><Icon name="panel" size={17} /></ShowSidebarButton>;
 }
 
 function StatusIcon({ view }) {

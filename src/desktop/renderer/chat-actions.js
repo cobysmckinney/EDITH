@@ -17,7 +17,7 @@ const focusMessageBox = () => requestAnimationFrame(() => document.getElementByI
 // storeRef: the chat store, current. layout: useWorkspaceLayout's; pages:
 // usePageRequests'. Only their stable functions are used.
 export function useChatHandlers({ storeRef, dispatch, report, layout, pages, reloadBots, setProviders }) {
-  const { showChat, openPage, closeChatTab, closeSidebarIfNarrow } = layout;
+  const { showChat, openPage, closeSidebarIfNarrow } = layout;
   const { navigate, compose, showBots, showMemory } = pages;
   const drafts = useRef(new Map());
   const scrolls = useRef(new Map());
@@ -42,9 +42,9 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     catch (error) { report(error); }
   }, []);
   const rename = useCallback((chatId, title) => { api.chats.rename(chatId, title).catch(report); }, []);
-  // A settled chat's tab closes (closeChatTab). From the sidebar and from the chat's header.
+  // From the sidebar and from the chat's header. Settling the chat in view
+  // moves to the next one, which the main process picks.
   const settle = useCallback((chatId, settled) => {
-    if (settled) closeChatTab(chatId);
     api.chats.settle(chatId, settled).catch(error => report(error, chatId));
   }, []);
   const clearSettled = useCallback(() => {
@@ -174,9 +174,9 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     runBot, manageBot, closeChat,
     toggleActivity: () => dispatch({ type: 'drawer' }),
     toggleBrowser: layout.toggleBrowser,
-    // An artifact card: the document in its tab.
+    // An artifact card: the document in the Files panel.
     openArtifact: layout.showArtifact,
-    // The header's Artifacts button (toggleArtifacts in workspace-layout.js).
+    // The header's Files button (toggleArtifacts in workspace-layout.js).
     toggleArtifacts: layout.toggleArtifacts,
     saveDraft: (chatId, value) => drafts.current.set(chatId, value),
     saveScroll: (chatId, value) => scrolls.current.set(chatId, value),

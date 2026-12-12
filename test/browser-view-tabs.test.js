@@ -322,6 +322,48 @@ test("the user's tabs belong to the chat in view, and the panel cannot act on an
   } finally { browser.dispose(); }
 });
 
+test("a chat out of view whose browser needs the user is listed as waiting, the panel stays, and only that chat in view can answer (#809)", { skip }, async () => {
+  const events = [];
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-809-waiting"), send: (event) => events.push(event) });
+  const lastState = () => events.findLast((event) => event.type === "browser-state")?.view;
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
+    browser.showChat(a.chat);
+    const tabA = (await browser.run("open", { url: "https://news-809.example/" }, a)).tab;
+    const tabB = (await browser.run("open", { url: "https://portal-809.example/" }, b)).tab;
+    assert.deepEqual(browser.view().waiting, [], "nothing waits yet");
+    // Chat B hands its tab to the user while chat A is in view: B is listed, nothing moves.
+    const shownBefore = events.filter((event) => event.type === "browser-show").length;
+    const handOff = browser.run("show", { tab: tabB, reason: "Sign in", wait: true }, b);
+    await settle();
+    assert.deepEqual(lastState().waiting, [{ chat: b.chat, kind: "handoff" }]);
+    assert.equal(events.filter((event) => event.type === "browser-show").length, shownBefore, "the panel does not jump to chat B");
+    assert.deepEqual(browser.view().tabs.map((tab) => tab.id), [tabA], "the panel keeps chat A's tabs");
+    // A certificate request in chat B: listed too (the hand-off comes first for that chat).
+    const portal = contentsOf("https://portal-809.example/");
+    let answered = null;
+    app.emit("select-client-certificate", { preventDefault() {} }, portal, "https://portal-809.example/", [{ subjectName: "Card", issuerName: "CA" }], (chosen) => { answered = chosen ?? "none"; });
+    assert.deepEqual(browser.view().waiting, [{ chat: b.chat, kind: "certificate" }]);
+    // From chat A's panel, chat B's tab cannot be answered, handed back or taken over by its id.
+    assert.throws(() => browser.user.handoff(tabB, true), /not open in this chat/);
+    assert.throws(() => browser.user.takeOver(tabB), /not open in this chat/);
+    assert.throws(() => browser.user.handBack(tabB, ""), /not open in this chat/);
+    assert.throws(() => browser.user.chooseCertificate(tabB, "c1", 0), /not open in this chat/);
+    await assert.rejects(browser.user.answerDialog(tabB, true), /not open in this chat/);
+    assert.equal(answered, null, "no certificate was chosen for the user");
+    // The user views chat B: its tab is the panel's, with the request; they answer there.
+    browser.showChat(b.chat);
+    const shown = browser.view().tabs.find((tab) => tab.id === tabB);
+    assert.equal(browser.view().activeTabId, tabB);
+    assert.ok(shown.certificate, "the panel shows the certificate request");
+    browser.user.chooseCertificate(tabB, shown.certificate.id, null);
+    assert.equal(answered, "none");
+    assert.equal(browser.user.handoff(tabB, true), true);
+    assert.equal((await handOff).handed_back, true);
+    assert.deepEqual(browser.view().waiting, [], "nothing waits any more");
+  } finally { browser.dispose(); }
+});
+
 test("a chat at its tab limit gets a refusal that lists its own tabs (#810)", { skip }, async () => {
   const browser = createBrowserManager({ profilePath: join(fixture, "browser-810-cap"), maxChatTabs: 2 });
   try {
