@@ -91,7 +91,7 @@ test("a release that did not start: this one runs instead, and it can be tried a
 // Install…, and the sidebar's Settings button has a dot.
 test("a needsAdmin view shows the bar and the Settings dot; a ready view still shows today's bar", () => {
   const waiting = view({ latest, available: true, needsAdmin: "install-folder", checkedAt: "2026-11-30T10:00:00Z" });
-  assert.deepEqual(updateBar(waiting), { state: "needs-admin", key: latest.commit, title: "Wingman 6.2.0 is available.",
+  assert.deepEqual(updateBar(waiting), { state: "needs-admin", key: `needs-admin:${latest.commit}`, title: "Wingman 6.2.0 is available.",
     detail: "An administrator needs to install it." });
   assert.equal(settingsDot(waiting), true);
   // A failed install says why and still offers Install….

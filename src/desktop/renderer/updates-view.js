@@ -87,7 +87,8 @@ const NEEDS_ADMIN_DETAIL = 'An administrator needs to install it.';
 //   needs-admin  a newer release that an administrator needs to install
 //                (Install…; the Settings button in the sidebar has a dot)
 //   installing   that install under way: "Updating… 40%"
-// key: what dismissing the bar hides it for (the release's commit).
+// key: what dismissing the bar hides it for: that state of that release
+// (dismissing "needs an administrator" still shows "ready" later).
 export function updateBar(view) {
   if (!view) return null;
   const { phase, latest, ready } = view;
@@ -101,7 +102,7 @@ export function updateBar(view) {
   if (ready) return { state: 'ready', key: ready.commit, title: `${version(ready)} is ready.`,
     detail: 'Restart to use it; running tasks keep going and open here when they finish.' };
   if (view.available && latest && view.needsAdmin && !view.blocker) {
-    return { state: 'needs-admin', key: latest.commit, title: `${version(latest)} is available.`,
+    return { state: 'needs-admin', key: `needs-admin:${latest.commit}`, title: `${version(latest)} is available.`,
       detail: phase === 'error' && view.error ? `${NEEDS_ADMIN_DETAIL} ${view.error}` : NEEDS_ADMIN_DETAIL };
   }
   return null;
