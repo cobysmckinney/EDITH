@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen, Tray, nativeImage } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
@@ -68,7 +68,11 @@ import { createWindowStateStore } from './window-state.js';
 import { APP_USER_MODEL_ID, ICON_PNG, STABLE_PNG_NAME, stableIconPath, refreshShortcuts, refreshMenuEntry, refreshLauncherCommands, refreshTerminalCommand, relaunchCommandLine, terminalCommandPath } from './app-identity.js';
 import { isElectronExecutable } from '../launcher-executable.js';
 import { notifyExecute } from '../notify.js';
-import { createQuitTeardown } from './quit-teardown.js';
+import { createQuitTeardown, trackQuitRequests } from './quit-teardown.js';
+import { HOST_CHECK_MS, closeOutcome, createHostCheck, createTrayIcon, firstCloseToTray, hasScheduledWork, hasTray, quitPromptOptions,
+  startsHidden, trayExplanation, trayMenuTemplate, trayPlace } from './tray-host.js';
+import { backgroundWanted, holdDaemon } from '../scheduler-daemon.js';
+import { readJobs } from '../schedule.js';
 import { coalesced } from './coalesce.js';
 import { checkRendererError, crashLoop, crashPageAction, createReportGate, rendererIncidentError } from './renderer-errors.js';
 import { startWatchdog } from '../watchdog.js';
@@ -91,6 +95,17 @@ const appIcon = fileURLToPath(new URL(`./icons/edith.${process.platform === 'win
 // here, then Wingman exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
 let window, chats, updates, browser, artifacts, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
+// The tray host (./tray-host.js), on Windows and macOS: inTray while the
+// window is hidden and Wingman goes on in the tray. STARTED_HIDDEN: the
+// sign-in entry (or a hidden restart into an update) started it so.
+// relaunchHidden: the restart into an update starts the new release hidden.
+// trayIcon, hostCheck and releaseResident (the background scheduler's place,
+// held while in the tray) are set once Electron is ready.
+const TRAY = hasTray();
+const STARTED_HIDDEN = TRAY && startsHidden();
+let inTray = false, relaunchHidden = false, restoreMaximized = false, trayIcon = null, hostCheck = null, releaseResident = null;
+// A quit asked for from outside the window: its close quits, never hides.
+const quitRequests = trackQuitRequests(app);
 // The release this process runs, as the boot guard's launch record names it.
 const LAUNCHED_RELEASE = { install: installRoot(PACKAGE_ROOT), commit: releaseCommitOf(PACKAGE_ROOT) };
 // Teardown on quit, held back while the open window may still cancel it (#499).
@@ -153,10 +168,7 @@ async function notifyRun({ title, message, job, result }) {
   const forget = () => shownNotices.delete(notice);
   notice.on('click', () => {
     forget();
-    if (!window || window.isDestroyed()) return;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
+    if (!bringWindowForward()) return;
     const bot = job?.kind === 'bot' && bots.validBotId(job.id);
     sendEvent({ type: 'open-run', jobId: job?.id ?? null, botId: bot ? job.id : null, sessionId: bot ? null : result?.sessionId ?? null });
   });
@@ -177,12 +189,35 @@ else {
   registerThisRelease(PACKAGE_ROOT);
   attachLaunch('desktop', LAUNCHED_RELEASE);
 }
-app.on('second-instance', () => {
-  if (!window || window.isDestroyed()) return;
+// Starting Wingman again brings this window forward, also out of the tray.
+// Another sign-in start (--hidden) leaves it as it is.
+app.on('second-instance', (_event, argv) => {
+  if (startsHidden(argv)) return;
+  bringWindowForward();
+});
+
+// Shows the window, out of the tray when it was there. False without one.
+function bringWindowForward() {
+  if (!window || window.isDestroyed()) return false;
+  if (inTray) leaveTray();
   if (window.isMinimized()) window.restore();
+  if (restoreMaximized) { restoreMaximized = false; window.maximize(); }
   window.show();
   window.focus();
-});
+  return true;
+}
+
+// The window is shown again: the tray icon goes, and the background
+// scheduler's place is given up (an open window is not one).
+function leaveTray() {
+  inTray = false;
+  app.dock?.show();
+  trayIcon?.destroy();
+  releaseResident?.();
+  releaseResident = null;
+  hostCheck?.reset();
+  recordDiagnostic('desktop_tray', { outcome: 'opened' });
+}
 
 installCrashReporting();
 // Less for a page to attack on the pinned, older Chromium (#827). Before
@@ -238,9 +273,7 @@ function showChat(chatId) {
     if (process.env.EDITH_NODE) spawn(...relaunchCommand({ node: process.env.EDITH_NODE, root: installRoot(PACKAGE_ROOT) })).unref();
     return;
   }
-  if (window.isMinimized()) window.restore();
-  window.show();
-  window.focus();
+  bringWindowForward();
   try { chats.activate(chatId); sendEvent({ type: 'show-chat', id: chatId }); } catch { /* the chat was closed */ }
 }
 
@@ -558,11 +591,15 @@ function restartIntoUpdate() {
 
 // After this window's chats were saved and released: the new window may
 // start (it takes the single-instance lock and reads the saved chat list).
+// From the tray (relaunchHidden), the new one starts hidden in the tray too,
+// and takes over the background scheduler's place this one gives up.
 function startNewWindow() {
   if (!relaunchRequested || !process.env.EDITH_NODE) return;
   relaunchRequested = false;
   app.releaseSingleInstanceLock();
-  spawn(...relaunchCommand({ node: process.env.EDITH_NODE, root: installRoot(PACKAGE_ROOT) })).unref();
+  releaseResident?.();
+  releaseResident = null;
+  spawn(...relaunchCommand({ node: process.env.EDITH_NODE, root: installRoot(PACKAGE_ROOT), hidden: relaunchHidden })).unref();
 }
 
 // Settings, Updates: background checks and downloads, the release channel,
@@ -1000,8 +1037,11 @@ async function closeChoice() {
   let saved = 'ask';
   try { saved = onCloseSetting(readSavedConfig()); } catch { /* ask */ }
   if (saved !== 'ask') return saved;
+  // A quit from the Dock while in the tray: the question needs the window.
+  if (inTray) bringWindowForward();
   if (window.isMinimized()) window.restore();
-  const { choice, remember } = closePromptAnswer(await dialog.showMessageBox(window, closePromptOptions(chats.runningTasks())));
+  const tray = TRAY && !quitRequests.asked() ? { trayPlace: trayPlace() } : {};
+  const { choice, remember } = closePromptAnswer(await dialog.showMessageBox(window, closePromptOptions(chats.runningTasks(), tray)));
   if (remember) { try { saveConfig({ ON_CLOSE: remember }); } catch { /* asks again next time */ } }
   recordDiagnostic('desktop_close_choice', { outcome: choice ?? 'cancel', mode: remember ? 'remembered' : 'once' });
   return choice;
@@ -1012,6 +1052,82 @@ async function closeChoice() {
 function hideNativePanels() {
   try { browser?.user.setBounds(null); } catch { /* not created yet */ }
   try { artifacts?.user.setBounds(null); artifacts?.user.clear(); } catch { /* not created yet */ }
+}
+
+// Whether a scheduled task or bot will run by itself. An unreadable schedule
+// runs nothing, so it keeps nothing in the tray.
+function scheduledWorkExists() {
+  try { return hasScheduledWork(readJobs()); } catch { return false; }
+}
+
+// Hides the window in the tray (closing it while Wingman has work, or a
+// hidden start). Its chats, the scheduler, the browser and the updater go on
+// here. Meanwhile this process holds the background scheduler's place
+// (src/scheduler-daemon.js, #769's atomic claim), so the Node scheduler an
+// older sign-in entry starts exits at once; the scheduler lock decides who
+// runs tasks either way. explain: the window was closed, and the first such
+// close says where Wingman went.
+function enterTray({ explain = false } = {}) {
+  inTray = true;
+  hostCheck?.reset();
+  if (window && !window.isDestroyed()) window.hide();
+  app.dock?.hide();
+  trayIcon?.show();
+  releaseResident ??= holdDaemon();
+  if (explain && firstCloseToTray()) trayIcon?.explain(trayExplanation());
+  recordDiagnostic('desktop_tray', { outcome: explain ? 'closed' : 'started' });
+}
+
+// "Pause scheduling" in the tray menu is Settings' Scheduled tasks switch.
+const schedulingPaused = () => readTunables().tunables.schedulerEnabled === false;
+
+// The tray icon, its menu and the hidden host's check (./tray-host.js).
+function installTrayHost(scheduler) {
+  trayIcon = createTrayIcon({ electron: { Tray, Menu, nativeImage }, iconPath: appIcon, open: bringWindowForward,
+    notify: ({ title, body }) => raiseNotification({ title, body, chatId: null }),
+    menu: () => trayMenuTemplate({ paused: schedulingPaused(), open: bringWindowForward, togglePause, quit: () => { quitFromTray().catch(() => {}); } }) });
+  onQuit(() => trayIcon.destroy());
+  onQuit(() => { releaseResident?.(); releaseResident = null; });
+  function togglePause() {
+    try { saveConfig({ SCHEDULER_ENABLED: schedulingPaused() ? '1' : '0' }); }
+    catch (error) { recordDiagnostic('desktop_tray_failed', { phase: 'desktop', error }); }
+    trayIcon.refresh();
+    sendEvent({ type: 'schedule-changed' });
+  }
+  // Quit asks only while chats are working. It stops every chat and a run in
+  // progress, and the scheduler lock is released before the window goes.
+  async function quitFromTray({ ask = true } = {}) {
+    if (closing || stopEverything) return;
+    const working = chats.runningTasks().length;
+    if (ask && working && (await dialog.showMessageBox(quitPromptOptions(working))).response !== 0) return;
+    stopEverything = true;
+    recordDiagnostic('desktop_tray', { outcome: ask ? 'quit' : 'idle_quit' });
+    scheduler.stop({ endRun: true });
+    await scheduler.idle({ timeoutMs: 10_000 });
+    if (window && !window.isDestroyed()) window.close();
+  }
+  // Hidden with nothing working: restart into a staged update through the
+  // same path as Restart to update (the launcher and its boot guard start
+  // the active release), hidden; or quit when nothing keeps Wingman here.
+  // Never while the window is shown.
+  hostCheck = createHostCheck({
+    hidden: () => inTray && !closing,
+    chatsWorking: () => chats.anyWorking(),
+    runInFlight: () => scheduler.running,
+    updateReady: () => Boolean(updates?.view().ready),
+    scheduledWork: scheduledWorkExists,
+    residentByChoice: () => STARTED_HIDDEN && backgroundWanted(),
+    restart: () => {
+      relaunchHidden = true;
+      recordDiagnostic('desktop_tray', { outcome: 'idle_restart' });
+      try { updates.restart(); } catch (error) { relaunchHidden = false; hostCheck.reset(); recordDiagnostic('desktop_tray_failed', { phase: 'update', error }); }
+    },
+    quit: () => { quitFromTray({ ask: false }).catch(() => {}); },
+  });
+  const checking = setInterval(() => hostCheck.check(), HOST_CHECK_MS);
+  checking.unref?.();
+  onQuit(() => clearInterval(checking));
+  if (STARTED_HIDDEN) enterTray();
 }
 
 app.whenReady().then(async () => {
@@ -1094,9 +1210,12 @@ app.whenReady().then(async () => {
   powerMonitor.on('resume', schedulerResumed);
   onQuit(() => powerMonitor.removeListener('resume', schedulerResumed));
   // With "Run when Wingman is closed" on, the background scheduler takes over
-  // when this window goes; an entry left pointing elsewhere is fixed now.
+  // when this window goes (Linux; on Windows and macOS Wingman stays in the
+  // tray instead); an entry left pointing elsewhere, or an older release's
+  // `scheduler --sign-in` entry, is rewritten now.
   const handOverScheduler = () => { try { signInStart.startNow(); } catch (error) { recordDiagnostic('background_scheduler_start_failed', { phase: 'desktop', error }); } };
   signInStart.repair().catch(() => {});
+  if (TRAY) installTrayHost(scheduler);
   // Keep the PC from idle-sleeping while work runs; desktop actions pause while the screen is locked.
   const power = installPowerAwareness({ powerMonitor, powerSaveBlocker,
     isBusy: () => chats.anyWorking() || scheduler.running,
@@ -1137,7 +1256,8 @@ app.whenReady().then(async () => {
   });
   // Closing the window while chats work keeps them going without a window
   // when the user chooses so (closeChoice), and always when restarting into
-  // an update; Wingman exits once they finish.
+  // an update; Wingman exits once they finish. On Windows and macOS the
+  // window is hidden in the tray instead while Wingman has work (closeOutcome).
   // Opening Wingman again shows them as finishing in the background.
   const continueInBackground = () => {
     inBackground = true;
@@ -1162,17 +1282,21 @@ app.whenReady().then(async () => {
     choosing = true;
     closeChoice().catch(() => 'background').then(choice => {
       choosing = false;
+      if (!choice) quitRequests.reset();
       if (choice && !closing && !window.isDestroyed()) closeWindow(choice);
     });
   });
   // choice: "background" keeps chats with a task working without the
-  // window; "stop" stops them and quits.
+  // window (in the tray where there is one); "stop" stops them and quits.
   const closeWindow = choice => {
+    // Only a task goes on without the window; an open picker or setup prompt does not.
+    const outcome = closeOutcome({ tray: TRAY && !quitRequests.asked(), choice: stopEverything ? 'stop' : choice, relaunching: relaunchRequested,
+      tasksRunning: chats.anyTaskRunning(), scheduledWork: scheduledWorkExists() });
+    if (outcome === 'tray') { enterTray({ explain: true }); return; }
     closing = true;
     if (choice === 'stop') stopEverything = true;
     updates.dispose();
-    // Only a task goes on without the window; an open picker or setup prompt does not.
-    if (!stopEverything && chats.anyTaskRunning()) { continueInBackground(); return; }
+    if (outcome === 'background') { continueInBackground(); return; }
     // The browser's hidden window goes first, so closing this one ends Wingman.
     const finish = () => { browser.dispose(); artifacts.dispose(); if (!window.isDestroyed()) window.destroy(); };
     scheduler.stop();
@@ -1181,7 +1305,13 @@ app.whenReady().then(async () => {
     startNewWindow();
   };
   app.on('window-all-closed', () => { if (!inBackground) app.quit(); });
-  window.once('ready-to-show', () => { if (maximized) window.maximize(); window.show(); markLaunch('window_shown'); });
+  window.once('ready-to-show', () => {
+    // Started in the tray: shown, as it was, when the user opens it.
+    if (inTray) { restoreMaximized = maximized; return; }
+    if (maximized) window.maximize();
+    window.show();
+    markLaunch('window_shown');
+  });
   await loaded;
   // Shortcuts and taskbar identity: file reads that need not hold up the page.
   installAppIdentity();

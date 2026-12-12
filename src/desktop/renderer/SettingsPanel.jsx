@@ -10,6 +10,7 @@ import { CustomToolsSettings } from './CustomToolsSettings.jsx';
 import { DataTransferSettings } from './DataTransferSettings.jsx';
 import { LEARNING_MODE_LABELS } from './learning-view.js';
 import { SETTINGS_TABS } from './settings-tabs.js';
+import { backgroundSwitchText } from './schedule-view.js';
 import { byteLabel } from './text-format.js';
 
 const api = window.edith;
@@ -54,7 +55,8 @@ function TextSetting({ value, saved, onCommit, secret = false, ...input }) {
     onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commit(); } }} />;
 }
 
-// "Run when Wingman is closed": a sign-in entry main creates or removes
+// "Start Wingman in the tray at sign-in" (Windows, macOS) or "Run when
+// Wingman is closed" (Linux): a sign-in entry main creates or removes
 // (src/desktop/autostart.js). Its state is the system's, not a setting.
 function BackgroundToggle() {
   const [status, setStatus] = useState(null);
@@ -62,11 +64,9 @@ function BackgroundToggle() {
   useEffect(() => { window.edith.autostart.status().then(setStatus, problem => setError(problem.message)); }, []);
   const change = enabled => { setError(''); window.edith.autostart.set(enabled).then(setStatus, problem => setError(problem.message)); };
   if (!status && !error) return null;
-  const note = !status ? '' : !status.supported ? status.reason || 'Not available here.'
-    : status.enabled && status.switchedOffElsewhere ? 'Switched off in the system\'s startup apps; turn it on there, or off and on here.'
-      : 'Starts a background scheduler when you sign in and when you close Wingman. Off: tasks and bots wait until Wingman is open.';
+  const { label, description } = backgroundSwitchText(status);
   return <>
-    <Toggle label="Run scheduled tasks and bots when Wingman is closed" description={note}
+    <Toggle label={label} description={description}
       checked={Boolean(status?.enabled)} onChange={change} />
     {error && <p className="form-error" role="alert">{error}</p>}
   </>;

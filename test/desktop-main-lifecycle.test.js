@@ -75,3 +75,22 @@ test("the page starts loading before the chats, scheduler and handlers are set u
   }
   assert.ok(ready.indexOf("await loaded") < ready.indexOf("installAppIdentity()"), "the shortcut refresh waits for the page");
 });
+
+// #775, #776: the tray host (src/desktop/tray-host.js holds the decisions).
+test("the tray host restarts into an update only by Restart to update's own path, hidden, and never with the window shown", () => {
+  // The hidden host's restart is updates.restart(): the active release starts
+  // through the launcher and its boot guard, as after a click on Restart.
+  assert.match(mainSource, /restart: \(\) => \{\n\s+relaunchHidden = true;[\s\S]*?updates\.restart\(\);/);
+  assert.match(mainSource, /relaunchCommand\(\{ node: process\.env\.EDITH_NODE, root: installRoot\(PACKAGE_ROOT\), hidden: relaunchHidden \}\)/);
+  assert.equal(mainSource.match(/relaunchHidden = true/g).length, 1, "only the hidden host's restart starts the new release hidden");
+  // The check only ever acts while the window is hidden in the tray.
+  assert.match(mainSource, /hidden: \(\) => inTray && !closing,/);
+  // A hidden start shows the window only when the user opens it.
+  assert.match(mainSource, /if \(inTray\) \{ restoreMaximized = maximized; return; \}/);
+  // Closing decides with closeOutcome before anything is torn down.
+  assert.match(mainSource, /const outcome = closeOutcome\([\s\S]*?\n\s+if \(outcome === 'tray'\) \{ enterTray\(\{ explain: true \}\); return; \}\n\s+closing = true;/);
+});
+
+test("Quit from the tray stops the run in progress and waits for the scheduler lock before the window closes", () => {
+  assert.match(mainSource, /stopEverything = true;[\s\S]{0,120}scheduler\.stop\(\{ endRun: true \}\);\n\s+await scheduler\.idle\(\{ timeoutMs: 10_000 \}\);\n\s+if \(window && !window\.isDestroyed\(\)\) window\.close\(\);/);
+});
