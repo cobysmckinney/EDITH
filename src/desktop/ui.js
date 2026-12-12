@@ -146,11 +146,13 @@ export function createDesktopUI(send, onClose = () => {}) {
     beginRun() { files.startRun(); emit('run-start'); },
     setUsage(usage) { emit('usage', { text: usage.text || '', sessionText: usage.sessionText || '' }); },
     setPlan(plan) { emit('plan', { plan: plan.map(({ text, status }) => ({ text, status })) }); },
-    endRun(outcome) {
+    // done: the model marked the work finished (src/agent/mark-done.js); the
+    // chat manager may move the chat to Done once the user has seen it.
+    endRun(outcome, { done = false } = {}) {
       // The files this reply wrote, shown under it with "Show in folder".
       const written = files.finishRun();
       if (written.files.length) emit('turn-files', written);
-      emit('finished', { outcome });
+      emit('finished', { outcome, ...(done === true ? { done: true } : {}) });
     },
     // The path behind a file id of a 'turn-files' event, or null.
     recordedFile: (id) => files.pathOf(id),

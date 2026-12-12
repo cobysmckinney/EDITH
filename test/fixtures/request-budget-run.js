@@ -96,7 +96,9 @@ async function run(mode, runtime = "api") {
     sent.push(normalized({ messages, tools: options.tools ?? null }));
     return replies[Math.min(sent.length - 1, replies.length - 1)];
   };
-  const agent = createAgent(mockUi(), { executeLlmCall, loadCustomTools: async () => [], processHooks: false });
+  // A desktop chat is offered mark_done (src/desktop/chats.js); the terminal is not.
+  const chatDone = surface === "desktop" ? { chatDone: { offered: () => true } } : {};
+  const agent = createAgent(mockUi(), { executeLlmCall, loadCustomTools: async () => [], processHooks: false, ...chatDone });
   await agent.start();
   await agent.submit(`Read ${BIG_FILE} and tell me what it covers.`);
   await agent.submit("What does the second half say?");

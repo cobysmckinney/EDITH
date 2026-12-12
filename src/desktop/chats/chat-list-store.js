@@ -57,6 +57,8 @@ export function createChatListStore(path) {
           settledAt: entry.settled === true && Number.isFinite(entry.settledAt) ? entry.settledAt : null,
           // Made Done by itself after days idle (#748); a field 6.4 ignores.
           settledAuto: entry.settled === true && entry.settledAuto === true,
+          // Made Done by Wingman once the user had seen it (#748); 6.4 ignores it too.
+          settledByModel: entry.settled === true && entry.settledAuto !== true && entry.settledByModel === true,
           createdAt: savedTime(entry.createdAt), lastActivity: savedTime(entry.lastActivity),
           // The folder the chat works in, or null (the default workspace).
           directory: normalizeDirectory(entry.directory),

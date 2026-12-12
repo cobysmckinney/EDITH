@@ -58,11 +58,13 @@ export function rowDetails(item) {
 
 // Where a conversation is, beside its row: 'In Chats' while a chat in the
 // sidebar has it, 'Done automatically after idle days' when it went to
-// History by itself (#748), '' otherwise. chat: { done, auto } or undefined.
+// History by itself, 'Done by Wingman' when Wingman marked it Done (#748),
+// '' otherwise. chat: { done, auto, byWingman } or undefined.
 export function rowPlace(chat) {
   if (!chat) return '';
   if (!chat.done) return 'In Chats';
-  return chat.auto ? 'Done automatically after idle days' : '';
+  if (chat.auto) return 'Done automatically after idle days';
+  return chat.byWingman ? 'Done by Wingman' : '';
 }
 
 // The line under the search field about the search inside conversations for

@@ -99,7 +99,7 @@ function useUncleanExitNotice(onDetails) {
 // The window's own preferences (automatic Done, usage figures), read once
 // and replaced by what Settings saves.
 function useWindowPreferences() {
-  const [preferences, setPreferences] = useState({ autoDoneDays: 7, showUsage: false });
+  const [preferences, setPreferences] = useState({ autoDoneDays: 7, showUsage: false, modelDone: true });
   useEffect(() => { api.preferences().then(setPreferences, () => { /* the defaults stay */ }); }, []);
   const save = useCallback(changes => api.setPreferences(changes).then(view => { setPreferences(view); return view; }), []);
   return { preferences, save };
@@ -109,7 +109,7 @@ function useWindowPreferences() {
 function DoneNotice({ notice, onUndo, onDismiss }) {
   if (!notice) return null;
   return <div className="toast done-toast" role="status">
-    <span>"{notice.title}" is Done and in History.</span>
+    <span>{notice.byWingman ? <>Wingman marked "{notice.title}" Done. It is in History.</> : <>"{notice.title}" is Done and in History.</>}</span>
     <button id="done-undo" type="button" className="text-button small-button" onClick={onUndo}>Undo</button>
     <button type="button" className="icon-button" onClick={onDismiss} aria-label="Dismiss">×</button>
   </div>;
@@ -206,10 +206,15 @@ export function App() {
       default: break;
     }
   });
-  // The conversations open in a chat, for History: session id -> { done, auto }
-  // (done: the chat is Done; auto: it became Done by itself).
+  // The conversations open in a chat, for History: session id -> { done, auto, byWingman }
+  // (done: the chat is Done; auto: it became Done by itself; byWingman:
+  // Wingman marked it Done).
   const openSessionIds = useMemo(() => new Map(store.list.filter(item => item.sessionId)
-    .map(item => [item.sessionId, { done: item.settled === true, auto: item.settledAuto === true }])), [store.list]);
+    .map(item => [item.sessionId, { done: item.settled === true, auto: item.settledAuto === true, byWingman: item.settledByModel === true }])), [store.list]);
+  // Wingman marked a chat Done: the notice offers Undo (#748).
+  useEffect(() => { if (store.doneByWingman) handlers.showDoneByWingman(store.doneByWingman); }, [store.doneByWingman]);
+  // Leaving the chat for a page (Settings, History, ...) counts as leaving it.
+  useEffect(() => { api.chats.inView?.(page === 'chat')?.catch?.(() => {}); }, [page]);
   const activity = useMemo(() => {
     const own = (chat?.activity ?? []).filter(entry => chat?.reasoning || entry.role !== 'THINKING');
     return [...store.globalActivity, ...own].sort((a, b) => a.at - b.at);

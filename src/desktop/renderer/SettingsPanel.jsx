@@ -128,6 +128,8 @@ function ChatPreferences({ preferences, onPreferences, onError }) {
         {AUTO_DONE_LABELS.map(([days, label]) => <option key={days} value={days}>{label}</option>)}
       </select>
     </SettingRow>
+    <Toggle id="model-done" label="Wingman may mark finished chats Done" description="When Wingman finishes what you asked, the chat moves to History after you have read the reply and left the chat. Never a pinned chat, or one working or waiting for you."
+      checked={preferences.modelDone !== false} onChange={value => save({ modelDone: value })} />
     <Toggle label="Show usage and cost" description="Tokens and cost under each reply and in the chat's menu. Settings, Usage always has the full report."
       checked={preferences.showUsage} onChange={value => save({ showUsage: value })} />
   </SettingsGroup>;

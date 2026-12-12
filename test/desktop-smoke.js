@@ -265,6 +265,15 @@ function fakeProvider(request, response, body) {
     } else say(response, 'Saved **smoke-summary.md**.');
     return;
   }
+  // Done by Wingman (#748): the final reply marks the work finished, with
+  // mark_done beside its text, when the chat is offered it.
+  if (lastText.includes('Finish the smoke errand')) {
+    const offered = (() => { try { return (JSON.parse(body).tools ?? []).some(tool => tool.function?.name === 'mark_done'); } catch { return false; } })();
+    sse(response, { choices: [{ index: 0, delta: { content: 'The errand is finished.' } }] },
+      ...(offered ? [{ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_done', type: 'function', function: { name: 'mark_done', arguments: '{}' } }] } }] },
+        { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }] : [{ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }]));
+    return;
+  }
   if (lastText.includes('Wait for cancellation') && !answeredTool) {
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     response.write(': waiting\n\n');
@@ -2386,6 +2395,22 @@ try {
   assert.match(await js("document.getElementById('input').placeholder"), /to continue this chat/);
   await send('Back to this one');
   await until(`!!${chatItem(settledChat)} && !document.querySelector('.done-banner') && ${idle}`);
+  // Done by Wingman (#748): a reply that marks the work finished leaves the
+  // shown chat in Chats; once the user goes to another chat it moves to
+  // History and the notice offers Undo. Never
+  // a pinned chat: this one is pinned, so it is unpinned first.
+  await js(`window.edith.chats.keep(${JSON.stringify(settledChat)}, false)`);
+  await send('Finish the smoke errand');
+  await until(`${idle} && [...document.querySelectorAll('#messages .answer')].some(answer => answer.textContent.includes('The errand is finished.'))`);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(await js(`!!${chatItem(settledChat)}`), 'the chat stays while it is shown');
+  await js("document.querySelector('.chat-item:not(.selected) .chat-open').click()");
+  await until(`!${chatItem(settledChat)} && (document.querySelector('.done-toast')?.textContent ?? '').includes('Wingman marked')`);
+  assert.equal((await js("window.edith.chats.list()")).chats.find(chat => chat.id === settledChat).settledByModel, true);
+  // Undo brings the chat back and shows it.
+  await js("document.getElementById('done-undo').click()");
+  await until(`!!${chatItem(settledChat)} && document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(settledChat)} && !document.querySelector('.done-toast')`);
+  await js(`window.edith.chats.keep(${JSON.stringify(settledChat)}, true)`);
   // Usage limit: the only provider switched off for the day fails a message
   // at once with the reason; Settings shows it and Re-enable restores it.
   const { disableProvider } = await import('../src/providers.js');

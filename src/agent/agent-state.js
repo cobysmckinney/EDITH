@@ -87,6 +87,9 @@ function initialState() {
 function createSerialPrompts(ctx, ui) {
   let promptQueue = Promise.resolve();
   function promptSerially(show, { signal } = {}) {
+    // Waiting on the user: a Done signal given before it no longer holds
+    // (src/agent/mark-done.js).
+    if (ctx.operation) ctx.operation.doneSignal = false;
     const release = ctx.operation?.deadline?.hold() ?? (() => {});
     const answer = promptQueue.then(async () => {
       signal?.throwIfAborted();

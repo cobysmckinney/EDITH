@@ -191,6 +191,9 @@ const chats = Object.freeze({
   // Done: marks a chat's work complete and moves it to History (true), or
   // brings it back to Chats (false).
   settle: (chatId, settled = true) => (typeof settled === 'boolean' ? callChat('chats:settle', chatId, settled) : Promise.reject(new Error('Invalid settle request.'))),
+  // Whether the chat on screen is in view (false while a page such as Settings
+  // or History covers it): leaving it may let Wingman mark it Done.
+  inView: showing => (typeof showing === 'boolean' ? invoke('chats:in-view', showing) : Promise.reject(new Error('Invalid view state.'))),
   // Delete in the chat's menu, once the user has confirmed: closes the chat
   // and deletes its conversation.
   delete: chatId => callChat('chats:delete', chatId),

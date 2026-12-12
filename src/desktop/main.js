@@ -380,6 +380,11 @@ function createChats() {
     onStatus: view => { attention.status(view); browser?.showChat(view.activeChatId); },
     // A chat made Done (settled) or closed: its browser tabs close (#810).
     onChatEnd: chatId => browser?.endChat(chatId),
+    // Done by Wingman (./chats/model-done.js): the setting, whether the
+    // window is on screen, and the chats whose browser waits on the user.
+    modelDone: () => preferences.read().modelDone,
+    onScreen: () => Boolean(window && !window.isDestroyed() && window.isVisible() && !window.isMinimized()),
+    browserWaiting: () => browser?.waitingChats().map(entry => entry.chat) ?? [],
     onRun: event => attention.run(event),
     // A report placed in a bot's chat no longer waits: the bots view changed.
     bots: { ...bots.botChatDirectory, reported(id, started) { bots.botChatDirectory.reported(id, started); sendEvent({ type: 'schedule-changed' }); } },
@@ -460,6 +465,11 @@ function installChatHandlers() {
   // Which providers this chat's requests use (balancing, usage limits). No keys.
   handle('chats:routing', chatId => routingView(chats.get(chatId).agent.selection));
   handle('chats:settle', (chatId, settled = true) => chats.settle(chatId, settled));
+  // The renderer shows the chat (true) or a page over it (false).
+  handle('chats:in-view', showing => {
+    if (typeof showing !== 'boolean') throw new Error('Invalid view state.');
+    return chats.setInView(showing);
+  });
   // Delete in the chat's menu: the renderer has asked the user first.
   handle('chats:delete', chatId => chats.deleteChat(chatId));
   // The window's own preferences; a shorter automatic Done applies at once.
@@ -1309,7 +1319,9 @@ app.whenReady().then(async () => {
   const permissions = microphonePermissions({ contents: () => window?.webContents, page, allowed: () => Boolean(dictation?.installed()) });
   window.webContents.session.setPermissionRequestHandler(permissions.request);
   window.webContents.session.setPermissionCheckHandler(permissions.check);
-  window.on('focus', () => { window.flashFrame(false); attention.focused(); });
+  window.on('focus', () => { window.flashFrame(false); attention.focused(); chats?.windowShown(); });
+  // Back on screen: the shown chat's finished reply is seen (Done by Wingman).
+  for (const name of ['show', 'restore']) window.on(name, () => chats?.windowShown());
   windowState.track(window);
   window.on('close', () => windowState.saveNow(window));
   // Windows is ending the session: nothing can finish in the background.
@@ -1429,6 +1441,9 @@ app.whenReady().then(async () => {
   // choice: "background" keeps chats with a task working without the
   // window (in the tray where there is one); "stop" stops them and quits.
   const closeWindow = choice => {
+    // The user left the shown chat: Wingman may mark it Done now, before
+    // the chats quit (./chats/model-done.js).
+    try { chats.windowLeft(); } catch { /* best effort */ }
     // Only a task goes on without the window; an open picker or setup prompt does not.
     const outcome = closeOutcome({ tray: TRAY && !quitRequests.asked(), choice: stopEverything ? 'stop' : choice, relaunching: relaunchRequested,
       tasksRunning: chats.anyTaskRunning(), scheduledWork: scheduledWorkExists() });
