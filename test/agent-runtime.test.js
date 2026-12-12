@@ -694,8 +694,15 @@ test("provider builder sanitizes fallback and probe definitions and preserves op
     assert(payload.tools.every((t) => Object.keys(t).sort().join() === "function,type"));
     assert.equal(payload.max_tokens, 100); assert.equal(payload.top_p, 0.8);
   }
-  const context = buildRuntimeContext("bridge", "", false, [], TOOL_DEFINITIONS, { "Tool approval": "required" });
-  assert.match(context, /approve each potentially mutating/); assert(!context.includes("Run commands autonomously"));
+  // The approval guidance goes in the turn context, after the conversation (#789).
+  const context = buildRuntimeContext("bridge", "", false, [], TOOL_DEFINITIONS, {});
+  assert.doesNotMatch(context, /approve each potentially mutating|Run commands autonomously/);
+  const request = (value) => buildRequestMessages({ history: [{ role: "user", content: "hi" }], mode: "bridge", guidance: "", guidanceEnabled: false,
+    skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: { "Tool approval": value }, turnState: { now: new Date(0) } }).at(-1).content;
+  const required = request("required");
+  assert.match(required, /WINGMAN TURN CONTEXT[^]*TOOL APPROVAL\nrequired\. [^\n]*approve each potentially mutating[^\n]*Shell execution requires host approval/);
+  assert(!required.includes("Run commands autonomously"));
+  assert.match(request("autonomous (no host confirmation)"), /WINGMAN TURN CONTEXT[^]*TOOL APPROVAL\nautonomous [^\n]*Run commands autonomously/);
 });
 
 test("buildRequestMessages only restructures the static preamble into a cacheable content block when PROMPT_CACHING is on", () => {

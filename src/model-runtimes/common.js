@@ -17,10 +17,31 @@ export function runtimeEnvironment(kind, env = process.env) {
   return result;
 }
 
+// The part of a request's final message that changes every step (the turn
+// context), as the request builder marks it for a sign-in runtime
+// (turnTail "part", src/model-profiles.js). Everything before it is history
+// the next request repeats unchanged.
+export const TURN_TAIL = 'wingman_turn_tail';
+
+// A message's parts as text; attached images become numbered references,
+// collected in `images`.
+function partsText(parts, images) {
+  return parts.map(part => {
+    if (part.type === 'text' && typeof part.text === 'string') return part.text;
+    if (part.type !== 'image_url' || typeof part.image_url?.url !== 'string') throw new Error('Unsupported runtime attachment.');
+    images.push(part.image_url.url);
+    return `[Attached image ${images.length}]`;
+  }).join('');
+}
+
+// The runtime's input: system and developer messages become its
+// instructions (its system prompt, which the runtime caches), the rest the
+// transcript, with the turn context after it.
 export function runtimeInput(messages) {
   const instructions = [];
   const history = [];
   const images = [];
+  let tail = '';
   for (const message of messages) {
     if (message.role === 'system' || message.role === 'developer') {
       const text = Array.isArray(message.content) && message.content.every(part => part.type === 'text' && typeof part.text === 'string')
@@ -29,18 +50,24 @@ export function runtimeInput(messages) {
       instructions.push(text);
       continue;
     }
-    const content = Array.isArray(message.content) ? message.content.map(part => {
-      if (part.type === 'text') return part;
-      if (part.type !== 'image_url' || typeof part.image_url?.url !== 'string') throw new Error('Unsupported runtime attachment.');
-      images.push(part.image_url.url);
-      return { type: 'text', text: `[Attached image ${images.length}]` };
-    }) : message.content;
+    let content = message.content;
+    if (Array.isArray(content)) {
+      const at = content.findIndex(part => part?.[TURN_TAIL]);
+      const own = at < 0 ? content : content.slice(0, at);
+      // One string, as the message is when it is not the last one: the
+      // history reads the same from one request to the next.
+      content = partsText(own, images);
+      if (at >= 0) tail += partsText(message.content.slice(at), images);
+      if (at === 0) continue;
+    }
     history.push({ role: message.role, content, ...(message.tool_calls ? { tool_calls: message.tool_calls } : {}),
       ...(message.tool_call_id ? { tool_call_id: message.tool_call_id } : {}) });
   }
   return {
-    instructions: instructions.join('\n\n') + '\n\nThe JSON conversation below is Wingman conversation history. Continue it as the assistant. Use only the Wingman host request protocol for operations. Do not use runtime tools. Images are attached in the numbered order referenced in the history.',
-    text: JSON.stringify(history), images,
+    instructions: instructions.join('\n\n') + '\n\nThe JSON conversation below is Wingman conversation history' +
+      (tail ? ", followed by Wingman's turn context for the next step" : '') + '. Continue it as the assistant. ' +
+      'Use only the Wingman host request protocol for operations. Do not use runtime tools. Images are attached in the numbered order referenced in the history.',
+    text: JSON.stringify(history) + (tail ? `\n\n${tail}` : ''), images,
   };
 }
 
