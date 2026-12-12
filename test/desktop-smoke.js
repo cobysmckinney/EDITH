@@ -1227,6 +1227,33 @@ try {
     assert.equal(await js(`window.edith.browser.handoff(${JSON.stringify(handedTab)}, true)`), false, 'nothing waits there any more');
     await until(idle);
 
+    // Take over and hand back (#848): while Wingman works in a tab the line
+    // under the page has Take over; Wingman's next operation there waits until
+    // the user hands the tab back, and the note they write reaches it.
+    const stateOf = id => `window.edith.browser.state().then(state => state.tabs.find(tab => tab.id === ${JSON.stringify(id)}))`;
+    const working = edith('wait_for', { tab: handedTab, download: true, timeout_ms: 4000 });
+    await until("!!document.getElementById('browser-take-over')");
+    await shot('browser-take-over-button');
+    await js("document.getElementById('browser-take-over').click()");
+    await until("document.getElementById('browser-status')?.dataset.kind === 'yours'");
+    assert.equal((await working).satisfied, false, 'the operation already running finishes');
+    assert.equal(await js(`window.edith.browser.takeOver(${JSON.stringify(handedTab)})`), false, 'taken over once');
+    const pausedRead = edith('read', { tab: handedTab });
+    await until(`${stateOf(handedTab)}.then(tab => tab?.takenOver?.waiting === true)`);
+    await until("document.querySelector('#browser-status .browser-status-text')?.textContent === 'You have this tab. Wingman is waiting for you to hand it back.'");
+    await shotAcross('browser-taken-over');
+    await until("document.getElementById('browser-status')?.dataset.kind === 'yours'");
+    await js("document.getElementById('browser-hand-back').click()");
+    await until("document.activeElement?.id === 'browser-hand-back-note'");
+    await fill('#browser-hand-back-note', 'Read the order list next');
+    await shot('browser-hand-back');
+    await js("document.getElementById('browser-hand-back-strip').requestSubmit()");
+    const handedBack = await pausedRead;
+    assert.deepEqual([handedBack.taken_over?.handed_back, handedBack.taken_over?.note], [true, 'Read the order list next'], JSON.stringify(handedBack).slice(0, 300));
+    assert.match(handedBack.text ?? '', /Signed in as Ada/, 'the read ran after the hand-back');
+    await until("!document.getElementById('browser-hand-back-strip') && document.getElementById('browser-status')?.dataset.kind !== 'yours'");
+    assert.equal(JSON.stringify((await import('../src/diagnostics.js')).diagnosticEvents()).includes('order list next'), false, 'the note never reaches diagnostics');
+
     // A scheduled run the desktop app starts works in this browser, in a tab
     // of its own: it has the user's sign-in but not their tabs, its tab does
     // not open the panel and closes when it ends, and nobody can take over
