@@ -24,11 +24,51 @@ test("a risky command's approval shows why, the exact command, and puts Deny fir
   assert.match(html, /<strong>Deletes files recursively<\/strong>/);
   assert.match(html, /a recursive delete can remove whole folder trees/);
   assert.match(html, /<pre id="prompt-label" class="prompt-details">[^<]*Remove-Item -Recurse -Force/);
-  // Deny is the primary button; Approve is the danger one and waits before it takes a click.
-  assert.match(html, /<button id="cancel" type="button" class="primary-button">Deny<\/button>/);
-  assert.match(html, /<button id="confirm" type="button" class="danger-button" aria-disabled="true">Approve anyway<\/button>/);
-  assert.match(html, /<button id="always"[^>]*>Always allow<\/button>/);
-  assert.match(html, /skips this prompt from now on for this exact command when it runs in C:\\Users\\alex/);
+  // "Don't allow" is the primary button; "Allow once" is the danger one and waits before it takes a click.
+  assert.match(html, /<button id="cancel" type="button" class="primary-button">Don&#x27;t allow<\/button>/);
+  assert.match(html, /<button id="confirm" type="button" class="danger-button" aria-disabled="true">Allow once<\/button>/);
+  // "Always allow…" opens its own step, where the scope is stated (below).
+  assert.match(html, /<button id="always"[^>]* aria-haspopup="dialog"[^>]*>Always allow…<\/button>/);
+  assert.doesNotMatch(html, /skips this prompt from now on/, "the long sentence moved into the step");
+});
+
+// The recorded prompt with the plain words a current recording carries
+// (src/approval-effect.js builds them in the real app).
+const described = { ...prompt, id: 95, reason: "You asked to clear out last year's builds.",
+  effect: { kind: "delete", what: 'Delete every item matching "2024-*" and everything in them (3 found)', where: "C:\\Users\\alex\\builds",
+    undo: "Cannot be undone: deleted files skip the Recycle Bin", undoable: "no", count: 3 } };
+
+test("a described approval leads with What, Where, Undo and Why, and keeps the exact command in view when risky", () => {
+  const html = markup(PromptCard, { prompt: described, onAnswer: NOOP, onCredential: NOOP });
+  assert.match(html, /<h2 id="prompt-title">Wingman wants to delete files<\/h2>/, "the headline is Wingman's, not the model's");
+  assert.match(html, /<dl id="approval-effect" class="approval-effect" aria-label="What will happen"><dt>What<\/dt><dd>Delete every item matching &quot;2024-\*&quot; and everything in them \(3 found\)<\/dd><dt>Where<\/dt><dd>C:\\Users\\alex\\builds<\/dd><dt>Undo<\/dt><dd class="undo-no">Cannot be undone: deleted files skip the Recycle Bin<\/dd><dt>Why<\/dt><dd class="approval-why">&quot;You asked to clear out last year&#x27;s builds.&quot;<small>Wingman&#x27;s own explanation<\/small><\/dd><\/dl>/);
+  assert.match(html, /<div class="approval-exact"><div class="approval-exact-label">Exact command<\/div><pre id="prompt-label" class="prompt-details">[^<]*Remove-Item -Recurse -Force/);
+  assert.match(html, /<button id="cancel" type="button" class="primary-button">Don&#x27;t allow<\/button>/, "Deny still has the focus on risky prompts");
+  assert.match(html, /aria-disabled="true">Allow once<\/button>/, "and Allow once still waits out the arming delay");
+  assert.doesNotMatch(html, /<code class="prompt-tool">/, "the tool's name is under Details");
+  assert.match(html, /<details class="approval-more"><summary>Details<\/summary><p>Tool: <code>run_shell<\/code><\/p><\/details>/);
+
+  // A routine change: the request goes under Details.
+  const routine = markup(PromptCard, { prompt: { id: 96, kind: "confirm", tool: "edit_file", label: "edit_file: notes.txt\n+ hello", allowAlways: true, alwaysScope: "edits in C:\\work",
+    effect: { kind: "create_file", what: 'Create the file "notes.txt"', where: "C:\\work", undo: "Can be undone: delete the file", undoable: "yes" } }, onAnswer: NOOP });
+  assert.match(routine, /<h2 id="prompt-title">Wingman wants to create a file<\/h2>/);
+  assert.doesNotMatch(routine, /class="approval-exact"/);
+  assert.match(routine, /<details class="approval-more"><summary>Details<\/summary><div class="approval-exact-label">Exact request<\/div><pre id="prompt-label" class="prompt-details">edit_file: notes.txt/);
+  assert.match(routine, /<button id="cancel" type="button" class="outline-button">Don&#x27;t allow<\/button>/);
+  assert.match(routine, /class="primary-button" aria-disabled="true">Allow once<\/button>/);
+
+  // Model text in a described card is still text.
+  const hostile = '<img src=x onerror="alert(1)">';
+  const tricked = markup(PromptCard, { prompt: { ...described, id: 97, reason: hostile, effect: { ...described.effect, what: hostile, where: hostile } }, onAnswer: NOOP });
+  assert.doesNotMatch(tricked, /<img/);
+});
+
+test("a plan approval says it switches this chat only", () => {
+  const html = markup(PromptCard, { prompt: { id: 98, kind: "confirm", plan: true, planText: "1. Read the invoices\n2. Rename them" }, onAnswer: NOOP });
+  assert.match(html, /<h2 id="prompt-title">Wingman&#x27;s plan<\/h2>/);
+  assert.match(html, /Approving switches <strong>this chat only<\/strong> to Works on its own, and Wingman carries the plan out now\.\s+Other chats are not affected\./);
+  assert.match(html, /<button id="cancel" type="button" class="outline-button">Change the plan<\/button>/);
+  assert.match(html, /aria-disabled="true" aria-describedby="prompt-description">Approve for this chat<\/button>/);
 });
 
 test("an approval, a question and a credential request show the model's words as text, never as markup", () => {
@@ -41,10 +81,12 @@ test("an approval, a question and a credential request show the model's words as
     assert.doesNotMatch(html, /<img|<b>/, card.kind);
     assert.match(html, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;/, card.kind);
   }
-  // A routine approval: Approve is the primary button.
+  // A routine approval Wingman cannot describe keeps its description: Allow once is the primary button.
   const routine = markup(PromptCard, { prompt: { id: 94, kind: "confirm", title: "Allow this action?", label: "Write notes.txt", tool: "write_file" }, onAnswer: NOOP });
-  assert.match(routine, /<button id="cancel" type="button" class="outline-button">Deny<\/button>/);
-  assert.match(routine, /class="primary-button" aria-disabled="true">Approve<\/button>/);
+  assert.match(routine, /<h2 id="prompt-title">Allow this action\?<\/h2>/);
+  assert.match(routine, /<code class="prompt-tool">write_file<\/code>/);
+  assert.match(routine, /<button id="cancel" type="button" class="outline-button">Don&#x27;t allow<\/button>/);
+  assert.match(routine, /class="primary-button" aria-disabled="true">Allow once<\/button>/);
   // The password field never starts filled.
   const login = markup(PromptCard, { prompt: credential, onAnswer: NOOP, onCredential: NOOP });
   assert.match(login, /<input id="credential-password" type="password" maxLength="1024" autoComplete="new-password" value=""\/>/);
@@ -59,7 +101,8 @@ test("the message box: Send when idle, Follow up while a task runs, closed while
   assert.match(idle, /<button id="update-task"[^>]* hidden=""/);
   // The approval mode, one radio per mode.
   assert.match(idle, /<div class="mode-switch" role="radiogroup" aria-label="Approval mode">/);
-  assert.deepEqual([...idle.matchAll(/role="radio" aria-checked="(true|false)"[^>]*>(\w+)<\/button>/g)].map((match) => `${match[2]}:${match[1]}`), ["Ask:true", "Auto:false", "Plan:false"]);
+  assert.deepEqual([...idle.matchAll(/role="radio" aria-checked="(true|false)"[^>]*>([\w ]+)<\/button>/g)].map((match) => `${match[2]}:${match[1]}`),
+    ["Asks first:true", "Works on its own:false", "Plans first:false"], "the names Settings uses too");
 
   const busy = markup(Composer, { ...base, busy: true, waiting: false, mode: "auto" });
   assert.match(busy, /aria-label="Follow up on the running task"/);
@@ -121,4 +164,51 @@ test("the sidebar has Needs you, Chats and Bots, then labelled places, and a cha
   const onHistory = markup(Sidebar, { ...props, list, page: "history" });
   assert.match(onHistory, /<button type="button" id="nav-history" class="place-row" aria-current="page"/);
   assert.doesNotMatch(onHistory, /class="chat-open" aria-current="page"/);
+});
+
+// #752: a failed request says what to do next.
+const { Message } = await import("../src/desktop/renderer/Message.jsx");
+const { toastTimesOut } = await import("../src/desktop/renderer/window-store.js");
+const { createStore: newStore, receiveEvent: storeEvent, hydrate: hydrateChat } = await import("../src/desktop/renderer/chat-store.js");
+const { createDesktopUI } = await import("../src/desktop/ui.js");
+const { problemText, RETRY_HINT } = await import("../src/terminal-ui-shared.js");
+
+test("a failed task offers Try again and the troubleshooting topic; other problems only the topic", () => {
+  const failed = { id: 7, role: "ERROR", text: "The model did not answer in time.", retry: true };
+  const html = markup(Message, { entry: failed, onRetry: NOOP, onHelp: NOOP });
+  assert.match(html, /role="alert"/);
+  assert.match(html, /<button type="button" class="outline-button small-button problem-retry">Try again<\/button>/);
+  assert.match(html, /<button type="button" class="text-button small-button problem-help">Troubleshooting<\/button>/);
+  // Not the last message, or the chat is busy: no Try again (onRetry null).
+  assert.doesNotMatch(markup(Message, { entry: failed, onRetry: null, onHelp: NOOP }), /Try again/);
+  // A problem that cannot be repeated (an attachment refused, say) only links the help.
+  const plain = markup(Message, { entry: { id: 8, role: "ERROR", text: "That file is too large." }, onRetry: NOOP, onHelp: NOOP });
+  assert.doesNotMatch(plain, /Try again/);
+  assert.match(plain, /Troubleshooting/);
+  // A notice is not a problem: no actions at all.
+  assert.doesNotMatch(markup(Message, { entry: { id: 9, role: "SYSTEM", text: "Saved.", retry: true }, onRetry: NOOP, onHelp: NOOP }), /Try again|Troubleshooting/);
+});
+
+test("the retry flag travels from the main process to the message, only on a problem", () => {
+  const sent = [];
+  const ui = createDesktopUI((event) => sent.push(event));
+  ui.message("ERROR", "Request failed.", { retry: true });
+  ui.message("ERROR", "Another failure.");
+  ui.message("SYSTEM", "A notice.", { retry: true });
+  const entries = sent.filter((event) => event.type === "message").map((event) => event.entry);
+  assert.deepEqual(entries.map((entry) => entry.retry), [true, undefined, true]);
+  const chatId = "chat-retry0000000";
+  let store = storeEvent(newStore(), { type: "chats:status", chats: [{ id: chatId, title: "New chat", status: "idle", lastActivity: 0 }], activeChatId: chatId, maxWorking: 4, working: 0, awaitingApproval: 0 });
+  store = hydrateChat(store, chatId, { chatId, seq: 0, events: [], truncated: false });
+  entries.forEach((entry, index) => { store = storeEvent(store, { type: "message", chatId, seq: index + 1, entry }); });
+  assert.deepEqual(store.chats[chatId].entries.map((entry) => entry.retry === true), [true, false, false],
+    "only an ERROR keeps the flag in the window's store");
+});
+
+test("the terminals say the same next steps; error toasts stay, notices time out", () => {
+  assert.equal(problemText("Request failed.", { retry: true }), `Request failed.\n${RETRY_HINT}`);
+  assert.equal(problemText("Request failed."), "Request failed.");
+  assert.match(RETRY_HINT, /\/continue/);
+  assert.equal(toastTimesOut("error"), false);
+  assert.equal(toastTimesOut("info"), true);
 });

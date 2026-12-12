@@ -13,6 +13,7 @@
 import { isReadOnlyTool } from "../tool-definitions.js";
 import { normalizePlan } from "../agent-tools.js";
 import { readTunables } from "../config.js";
+import { modeName } from "../approval-wording.js";
 
 export const APPROVAL_MODES = ["ask", "auto", "plan"];
 export const PROPOSE_PLAN_NAME = "propose_plan";
@@ -84,7 +85,7 @@ export function installModes(ctx) {
     if (!APPROVAL_MODES.includes(wanted)) return `Unknown mode ${JSON.stringify(mode)}. Use ask, auto or plan.`;
     ctx.approvalMode = wanted;
     publishMeta();
-    ui.activity(`Approval mode: ${wanted}`);
+    ui.activity(`Approval mode: ${modeName(wanted)} (${wanted})`);
     return "";
   }
 
@@ -117,7 +118,7 @@ export function installModes(ctx) {
       return { action: "plan_not_approved", note: "The user did not approve the plan. Stop here and wait for their feedback; stay in plan mode." };
     }
     setApprovalMode("auto");
-    ui.message("SYSTEM", "Plan approved. Switched to auto mode; Wingman is carrying it out.");
+    ui.message("SYSTEM", "Plan approved. This chat now works on its own (other chats are not affected); Wingman is carrying it out.");
     return { action: "plan_approved", mode: "auto",
       note: "The user approved the plan and the chat is now in auto mode. Carry it out now, step by step, keeping update_plan current." };
   }

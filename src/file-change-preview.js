@@ -166,7 +166,10 @@ export function deleteApprovalDetail(args = {}) {
   try {
     const target = resolveAbsPath(args.path);
     if (describeDestructivePath(target) || !lstatSync(target).isDirectory()) return null;
-    return { approval_text: [target, "  recursive: true", describeMeasure(measureTree(target))].join("\n") };
+    const total = measureTree(target);
+    // The approval's count: the folder and every entry in it, when all were counted.
+    const count = total.complete && !total.unreadable ? total.files + total.folders + total.links + 1 : null;
+    return { approval_text: [target, "  recursive: true", describeMeasure(total)].join("\n"), ...(count === null ? {} : { effect: { count } }) };
   } catch {
     return null;
   }

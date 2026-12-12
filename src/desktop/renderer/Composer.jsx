@@ -3,6 +3,7 @@ import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { DictationButton } from './Dictation.jsx';
 import { insertDictation } from './dictation-recorder.js';
+import { MODE_NAMES } from '../../approval-wording.js';
 import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, busyInputAction, canSend, commandSuggestions, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
 
 const api = window.edith;
@@ -30,12 +31,9 @@ function AttachmentChips({ attachments, note, onRemove }) {
 // While a task runs, plain text is a follow-up for it (onUpdate); "/btw
 // question" asks a side question at any time (onSide), answered in the side
 // panel: sideOpen says it is showing, and Escape closes it (onCloseSide).
-// How the chat approves changes; switchable while a task runs.
-const MODES = [
-  { id: 'ask', label: 'Ask', title: 'Every change waits for your approval' },
-  { id: 'auto', label: 'Auto', title: 'Changes run without asking (risky commands and Administrator actions still ask)' },
-  { id: 'plan', label: 'Plan', title: 'Read-only: Wingman presents a plan first; approving it switches to Auto and runs it' },
-];
+// How the chat approves changes; switchable while a task runs. The names
+// are the ones Settings uses (src/approval-wording.js).
+const MODES = Object.entries(MODE_NAMES).map(([id, { label, description }]) => ({ id, label, title: description }));
 function ModeSwitch({ mode, onMode }) {
   if (!mode) return null;
   return <div className="mode-switch" role="radiogroup" aria-label="Approval mode">

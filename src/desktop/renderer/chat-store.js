@@ -8,6 +8,7 @@ import { appendTail, LIVE_TAIL_CHARS } from '../step-progress.js';
 import { activityEntry } from './activity-view.js';
 import { artifactOf } from './artifact-view.js';
 import { isFailure } from '../../outcomes.js';
+import { effectLines, effectView } from '../../approval-wording.js';
 import { outcomeBadgeTone } from './outcome-tags.js';
 import { formatDate } from './date-format.js';
 import { boundedText } from './text-format.js';
@@ -122,7 +123,9 @@ function appendText(chat, id, text) {
 
 function addMessage(chat, event, now) {
   const source = event.entry && typeof event.entry === 'object' ? event.entry : {};
-  const entry = { id: source.id, role: String(source.role ?? 'SYSTEM'), text: String(source.text ?? ''), at: now };
+  const entry = { id: source.id, role: String(source.role ?? 'SYSTEM'), text: String(source.text ?? ''), at: now,
+    // A problem "Try again" can repeat (a failed chat turn; src/agent/request.js).
+    ...(source.retry === true && /ERROR/.test(String(source.role)) ? { retry: true } : {}) };
   if (chat.currentTurn && TURN_ROLES.has(entry.role)) return withGroups(chat, [...chat.entries, { ...entry, turnId: chat.currentTurn }]);
   if (/THINKING|TOOL/.test(entry.role)) return addActivity(chat, entry);
   return addOutsideRun(chat, entry);
@@ -663,15 +666,20 @@ export function approvalView(prompt) {
   const agent = text(prompt?.agent, 40);
   const details = approvalDetails(text(prompt?.label, 100_000), { agent, risky, targets });
   const careful = risky || Boolean(targets?.reasons.length);
+  // What, Where, Undo and Why (src/approval-wording.js): the same lines the
+  // terminal shows; none when the call could not be described.
+  const effect = effectView(prompt?.effect);
   return {
+    effect, lines: effect ? effectLines(effect, prompt?.reason) : [],
     tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings, elevated, targets,
     agent,
     allowAlways: prompt?.allowAlways === true && !elevated, defaultAction: careful || elevated ? 'deny' : 'approve',
     // What "Always allow" saves, or why it is not offered.
     alwaysScope: prompt?.allowAlways === true && !elevated ? text(prompt?.alwaysScope, 2_000) : '',
     alwaysUnavailable: prompt?.allowAlways === true || elevated ? '' : text(prompt?.alwaysUnavailable, 500),
-    title: risky ? (elevated ? 'Risky action as Administrator: approve?' : 'Risky action: approve?')
-      : text(prompt?.title, 200) || (elevated ? 'Run as Administrator?' : 'Allow this action?'),
+    title: effect ? effect.title
+      : risky ? (elevated ? 'Risky action as Administrator: approve?' : 'Risky action: approve?')
+        : text(prompt?.title, 200) || (elevated ? 'Run as Administrator?' : 'Allow this action?'),
   };
 }
 

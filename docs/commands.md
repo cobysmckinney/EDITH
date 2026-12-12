@@ -84,7 +84,7 @@ Wingman reads the source one document at a time and saves one skill per procedur
 
 ## `/mode [ask|auto|plan]`
 
-ask: every change waits for your approval. auto: changes run without asking. plan: read-only. Wingman investigates and presents a plan; approve it and the chat switches to auto and carries the plan out. In every mode, risky commands and Administrator actions still ask. Works while a task runs. Without a choice the chat follows CONFIRM_TOOLS (ask when set, else auto). Saved with the conversation.
+ask (Asks first): every change waits for your approval. auto (Works on its own): changes run without asking. plan (Plans first): read-only. Wingman investigates and presents a plan; approve it and this chat switches to auto and carries the plan out. In every mode, risky commands and Administrator actions still ask. Works while a task runs. Without a choice the chat follows CONFIRM_TOOLS (ask when set, else auto). Saved with the conversation.
 
 ## `/subagents [list|show <name>|path]`
 

@@ -20,7 +20,7 @@ import { isReplyRole } from "../ui-roles.js";
 import { appendTail } from "../desktop/step-progress.js";
 import {
   APPROVAL_ARM_DELAY_MS, TOO_SOON_TEXT, isWarningActivity, busyCommand, runViewCommand, runDetails, statusText,
-  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally,
+  toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally, problemText,
 } from "../terminal-ui-shared.js";
 import * as editor from "./editor.js";
 
@@ -620,8 +620,8 @@ export function createTuiController({ now = Date.now } = {}) {
       viewMode = "splash";
     },
 
-    message(role, text) {
-      const entry = { role: String(role), text: String(text) };
+    message(role, text, options) {
+      const entry = { role: String(role), text: problemText(String(text), options) };
       if (/ERROR/i.test(entry.role)) recordDiagnostic("ui_error", { error: entry.text });
       entries.push(entry);
       if (entries.length > MAX_ENTRIES) entries.shift();
@@ -744,7 +744,7 @@ export function createTuiController({ now = Date.now } = {}) {
     // alwaysScope says what "a" saves; alwaysUnavailable why it is not offered.
     async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable } = {}) {
       if (signal?.aborted) return false;
-      const { risky, elevated, heading, privileges, always, alwaysText, unavailableText } = approvalText(tool, { allowAlways, alwaysScope, alwaysUnavailable });
+      const { risky, elevated, heading, privileges, always, alwaysText, unavailableText, effect } = approvalText(tool, { allowAlways, alwaysScope, alwaysUnavailable });
       const note = always ? `Always ${alwaysText}` : unavailableText;
       const label = describeTool(tool);
       // The live area must fit the screen: long details (a diff, a script)
@@ -754,6 +754,8 @@ export function createTuiController({ now = Date.now } = {}) {
         commit({ kind: "notice", title: `Details · ${label}`, text: body });
         body = color.dim(`Full details above (${body.split("\n").length} lines).`);
       }
+      // What, Where, Undo and Why stay on the card above the request.
+      if (effect) body = `${plain(effect)}\n\n${body}`;
       const card = {
         kind: "approval", heading, tone: risky || elevated ? "warn" : "normal",
         body,

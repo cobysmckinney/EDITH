@@ -536,6 +536,8 @@ test("/stop detaches an uncooperative tool and ignores late completion, preservi
   const { agent, ui } = await agentWith(async () => calls("slow", "second"), [custom("slow", (_args, context) => { entered.resolve(context); return completion.promise; }), custom("second", () => { second++; })]);
   const turn = agent.submit("cancel fixture"); const context = await entered.promise;
   agent.cancel(); await turn; assert(context.signal.aborted); assert.equal(second, 0);
+  // A stopped turn is not offered as one to try again (#752).
+  assert(!ui.events.some((e) => e[0] === "message" && e[3]?.retry), "only a failed turn carries retry");
   const saved = JSON.stringify(agent.conversation); const eventCount = ui.events.length;
   completion.resolve({ action: "late" }); await new Promise(setImmediate);
   assert.equal(JSON.stringify(agent.conversation), saved); assert.equal(ui.events.length, eventCount);
@@ -564,6 +566,9 @@ test("three identical failing operations stop with actionable error and valid na
   assert.equal(executed, 3); assert.equal(requests, 3);
   assert.equal(agent.conversation.filter((m) => m.role === "tool").length, 3);
   assert(ui.events.some((e) => e[1] === "ERROR" && e[2].includes("change the arguments")));
+  // A failed chat turn can be tried again (#752): the problem says so.
+  const problem = ui.events.find((e) => e[1] === "ERROR" && e[2].includes("change the arguments"));
+  assert.deepEqual(problem[3], { retry: true });
 });
 
 test("AGENTS editor reads workspace baseline rather than aggregated scope labels", async () => {

@@ -84,7 +84,9 @@ function earlierPart(group, turn) {
   return earlierParts.get(group);
 }
 
-const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning, onLearnedAction, onRevealFile, onOpenArtifact, author }) {
+// onRetry: Try again on the last message, when it is a failed request and
+// the chat is idle (null otherwise). onHelp: opens a Help topic.
+const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning, onLearnedAction, onRevealFile, onOpenArtifact, author, onRetry, onHelp }) {
   // A run that has produced nothing yet still shows its live status.
   const waitingTurn = currentTurn && turns[currentTurn] && !turns[currentTurn].finishedAt &&
     !groups.some(group => group.turnId === currentTurn) ? turns[currentTurn] : null;
@@ -92,7 +94,8 @@ const Conversation = memo(function Conversation({ groups, turns, currentTurn, ph
   groups.forEach((group, index) => { if (group.turnId) lastPart.set(group.turnId, index); });
   return <div id="messages" aria-label="Messages">
     {groups.map((group, index) => {
-      if (!group.turnId) return <Message key={group.entry.id} entry={group.entry} onLearnedAction={onLearnedAction} author={author} />;
+      if (!group.turnId) return <Message key={group.entry.id} entry={group.entry} onLearnedAction={onLearnedAction} author={author}
+        onRetry={index === groups.length - 1 ? onRetry : null} onHelp={onHelp} />;
       const turn = lastPart.get(group.turnId) !== index ? earlierPart(group, turns[group.turnId])
         : turns[group.turnId] ?? { startedAt: group.entries[0].at, finishedAt: group.entries[0].at };
       const active = group.turnId === currentTurn && !turn.finishedAt;
@@ -274,6 +277,10 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
   const onLearnedAction = useCallback((entry, action) => actions.learnedAction?.(chat.id, entry, action), [chat.id]);
   const onOpenArtifact = useCallback(id => actions.openArtifact?.(chat.id, id), [chat.id]);
   const onRevealFile = useCallback(fileId => actions.revealFile?.(chat.id, fileId), [chat.id]);
+  // Try again repeats a failed task through /continue: the ordinary request
+  // path, so its retries are the only ones (no second retry budget).
+  const retry = useCallback(() => actions.submit(chat.id, '/continue', []).catch(error => actions.report(error, chat.id)), [chat.id]);
+  const onHelp = useCallback(topic => actions.showHelp?.(topic), []);
   // Read when Copy conversation is clicked, not on every render.
   const groups = useRef(chat.groups);
   groups.current = chat.groups;
@@ -382,7 +389,8 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
         {/* A reply that cannot be shown leaves the composer and the prompt working (#771). */}
         <ErrorBoundary area="conversation">
         <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
-          onLearnedAction={onLearnedAction} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} author={bot?.name} />
+          onLearnedAction={onLearnedAction} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} author={bot?.name}
+          onRetry={busy || waiting ? null : retry} onHelp={onHelp} />
         </ErrorBoundary>
         <QueuedFollowUp followUp={chat.followUp} reader={bot?.name} />
         {chat.prompt && <ErrorBoundary area="prompt"><PromptCard prompt={chat.prompt} onAnswer={value => actions.answer(chat.id, chat.prompt.id, value)}

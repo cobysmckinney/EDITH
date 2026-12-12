@@ -761,7 +761,7 @@ function installBrowserHandlers() {
     chatWorking: chatId => chats.busy(chatId) });
   browser.attachWindow(window);
   browser.showChat(chats.list().activeChatId);
-  setBrowserHost({ run: browser.run, describe: browser.describe, endRun: browser.endRun });
+  setBrowserHost({ run: browser.run, describe: browser.describe, pageSite: browser.pageSite, endRun: browser.endRun });
   onQuit(() => { setBrowserHost(null); browser.dispose(); });
   const tab = id => {
     if (!isTabId(id)) throw new Error('Invalid tab.');

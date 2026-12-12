@@ -1531,6 +1531,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     };
   }
 
+  // The site (host name) of the page in the caller's own tab, for the
+  // approval's Where line; "" when that tab is not open and loaded here.
+  function pageSite(args, { run = null, chat = null } = {}) {
+    const tab = typeof args?.tab === "string" ? tabs.get(args.tab) : null;
+    if (!tab || tab.scope !== scopeKey({ run, chat }) || tab.unloaded || tab.view.webContents.isDestroyed()) return "";
+    try { return new URL(tab.driver.location().url).host; } catch { return ""; }
+  }
+
   // One call in words, for the approval prompt: the control behind a ref and
   // the page it is on, which a bare "click e12" would not tell the user.
   // Only the caller's own tab (run, chat: as for run) is described; another
@@ -1601,7 +1609,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   process.once("exit", () => screenshots.dispose());
 
   return {
-    user, run, describe, view, showChat,
+    user, run, describe, pageSite, view, showChat,
     // The window whose Browser panel shows the active tab (null: none).
     attachWindow(window) {
       mainWindow = window;
