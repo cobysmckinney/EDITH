@@ -44,7 +44,10 @@ for (const [name, fields] of Object.entries(INVOICES)) writeFileSync(join(invoic
 mkdirSync(join(home, 'Downloads'), { recursive: true });
 writeFileSync(join(home, 'Downloads', 'crm-quotes.csv'), 'vendor,seat_price_usd,min_seats,term_months,notes\n' +
   'Northwind CRM,42,10,12,EU hosting is a paid add-on\nFabrikam Cloud,38,25,36,US data centers only\nContoso Relate,45,5,1,Monthly billing; Frankfurt region\n');
-for (const name of ['2024-01-nightly', '2024-06-release', '2024-11-hotfix']) mkdirSync(join(home, 'builds', name, 'bin'), { recursive: true });
+// The build folders the cleanup scenario deletes, made again before each
+// of its branches so the approval counts them every time.
+const makeBuilds = () => { for (const name of ['2024-01-nightly', '2024-06-release', '2024-11-hotfix']) mkdirSync(join(home, 'builds', name, 'bin'), { recursive: true }); };
+makeBuilds();
 
 // --- Scripted model and search ------------------------------------------------
 const textOf = content => (typeof content === 'string' ? content : JSON.stringify(content ?? ''));
@@ -222,6 +225,7 @@ try {
     for (const branch of scenario.branches ?? [null]) {
       const label = branch ? `${scenario.id}:${branch}` : scenario.id;
       console.log(`Recording ${label}...`);
+      makeBuilds();
       const before = await pageData(['memories', 'schedule']);
       const chatId = await js("window.edith.chats.create({ activate: true }).then(chat => chat.id)");
       await until(`window.edith.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(chatId)})?.ready)`);
