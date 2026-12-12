@@ -5,7 +5,8 @@
 //
 //   autoDoneDays  a chat left idle this many days becomes Done by itself
 //                 (0: never). Never a chat at work, waiting on the user, with
-//                 a result not yet seen, pinned or a bot's (chats.js autoDone).
+//                 a result not yet seen, pinned, a bot's or waiting in its browser
+//                 (chats.js autoDone).
 //   showUsage     tokens and cost under each reply and in the chat's menu.
 //                 New installs start with it off, an existing install keeps
 //                 the figures it always showed.

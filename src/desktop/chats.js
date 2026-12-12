@@ -611,10 +611,12 @@ export function createChatManager(options) {
   }
 
   // Whether a chat may become Done by itself: idle since before cutoff, with
-  // a conversation, and none of: at work, waiting on the user, a result not
-  // yet seen, pinned, a bot's, shown, or finishing in another process.
-  function idleEnough(chat, cutoff) {
+  // a conversation, and none of: at work, waiting on the user (in the chat or
+  // in its browser: browserWaits), a result not yet seen, pinned, a bot's,
+  // shown, or finishing in another process.
+  function idleEnough(chat, cutoff, browserWaits) {
     if (chat.closing || chat.opening || chat.settled || chat.botId || chat.background || chat.id === activeChatId) return false;
+    if (browserWaits.has(chat.id)) return false;
     if (isWorking(chat) || chat.ui.prompting || chat.starting || chat.unseen) return false;
     if (!(chat.lastActivity < cutoff)) return false;
     if (chat.agent.conversation.length) return !chat.agent.kept;
@@ -624,12 +626,15 @@ export function createChatManager(options) {
   }
 
   // Makes chats left idle `days` days Done (Settings, General; 0: never).
+  // browserWaiting: ids of the chats whose browser waits on the user (a
+  // hand-off, a page dialog, a certificate; browser-view.js waitingChats).
   // Returns the ids of the chats it made Done.
-  function autoDone(days) {
+  function autoDone(days, { browserWaiting = [] } = {}) {
     if (!Number.isFinite(days) || days <= 0 || !restored) return [];
     const cutoff = now() - days * DAY_MS;
+    const browserWaits = new Set(browserWaiting);
     const done = [];
-    for (const chat of [...chats.values()].filter((item) => idleEnough(item, cutoff))) {
+    for (const chat of [...chats.values()].filter((item) => idleEnough(item, cutoff, browserWaits))) {
       try { settle(chat.id, true, { automatic: true }); done.push(chat.id); } catch { /* left in Chats; tried again later */ }
     }
     return done;

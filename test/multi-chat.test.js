@@ -599,7 +599,7 @@ test("there is no Clear: at the limit the chat made Done longest ago closes to m
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
-test("chats idle long enough become Done by themselves, never while working, waiting, unread, pinned or shown (#748)", async () => {
+test("chats idle long enough become Done by themselves, never while working, waiting (in the chat or its browser), unread, pinned or shown (#748, #809)", async () => {
   config("CONFIRM_TOOLS=1\n");
   let clock = Date.parse("2026-12-01T09:00:00.000Z");
   let saved = null;
@@ -616,6 +616,8 @@ test("chats idle long enough become Done by themselves, never while working, wai
   const idle = await chat("plain work");
   const pinned = await chat("pinned work");
   manager.keep(pinned, true);
+  // Idle, but its browser waits on the user (a hand-off, a page dialog or a certificate).
+  const inBrowser = await chat("browser work");
   const unread = await chat("unread work");
   const empty = await newChat(manager);
   const working = await newChat(manager);
@@ -635,13 +637,14 @@ test("chats idle long enough become Done by themselves, never while working, wai
   assert.deepEqual(manager.autoDone(7), [], "nothing has been idle for seven days");
   clock += 8 * 24 * 60 * 60 * 1000;
   assert.deepEqual(manager.autoDone(0), [], "0 means never");
-  assert.deepEqual(manager.autoDone(7), [idle], "only the idle chat with nothing pending");
+  assert.deepEqual(manager.autoDone(7, { browserWaiting: [inBrowser] }), [idle], "only the idle chat with nothing pending");
   const summary = manager.list().chats.find((item) => item.id === idle);
   assert.deepEqual([summary.settled, summary.settledAuto], [true, true]);
   assert.equal(saved.chats.find((item) => item.id === idle).settledAuto, true, "the list remembers it was automatic");
-  for (const id of [pinned, unread, empty, working, waiting, first]) {
+  for (const id of [pinned, inBrowser, unread, empty, working, waiting, first]) {
     assert.equal(manager.list().chats.find((item) => item.id === id).settled, false, `${id} stays in Chats`);
   }
+  assert.deepEqual(manager.autoDone(7), [inBrowser], "once its browser no longer waits");
   assert.equal(manager.activeChatId, first, "the shown chat stays shown");
   // A message brings it back, and it is no longer marked automatic.
   await manager.submit(idle, "back again").done;

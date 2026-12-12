@@ -358,9 +358,10 @@ const AUTO_DONE_CHECK_MS = 60 * 60 * 1000;
 let autoDoneTimer = null;
 
 // Makes the chats left idle long enough Done; never one at work, waiting
-// on the user, pinned or shown (chats.js autoDone). Best effort.
+// on the user (in the chat or in its browser), pinned or shown (chats.js
+// autoDone). Best effort.
 function runAutoDone() {
-  try { chats?.autoDone(preferences.read().autoDoneDays); }
+  try { chats?.autoDone(preferences.read().autoDoneDays, { browserWaiting: browser?.waitingChats().map(entry => entry.chat) ?? [] }); }
   catch (error) { recordDiagnostic('auto_done_failed', { error }); }
 }
 
