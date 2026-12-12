@@ -616,13 +616,35 @@ function requireSearchKey(provider, config) {
   return key;
 }
 
+// When DuckDuckGo limits automated searches it answers with a bot check (its
+// "anomaly" page and challenge form) instead of results, often with a 2xx
+// status (#805). A page with no results and one of these is that check; a
+// page with neither is a real empty result.
+const DUCKDUCKGO_CHALLENGE = /\banomaly-modal|\/anomaly\.js|\bid="challenge-form"|bots use DuckDuckGo too/i;
+
+export function isDuckDuckGoChallenge(html) {
+  return DUCKDUCKGO_CHALLENGE.test(String(html));
+}
+
+// A search the service refused: reported as blocked, not as "No results",
+// so the model does not reword and retry against the same block.
+function searchBlocked(what) {
+  return Object.assign(new Error(`${what} Another search provider can be chosen in Settings, Web search.`), { blocked: true });
+}
+
 const SEARCH_BACKENDS = {
   async duckduckgo(query, count, signal) {
     const response = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, { signal,
       headers: { "user-agent": USER_AGENT, accept: "text/html" } });
-    if (!response.ok) throw new Error(`DuckDuckGo returned HTTP ${response.status}.`);
     const { bytes } = await readLimited(response, MAX_SEARCH_BYTES);
-    return parseDuckDuckGoResults(decodeBody(bytes, response.headers.get("content-type") ?? "")).slice(0, count);
+    const html = decodeBody(bytes, response.headers.get("content-type") ?? "");
+    const results = response.status === 200 ? parseDuckDuckGoResults(html) : [];
+    const status = response.status === 200 ? "" : ` (HTTP ${response.status})`;
+    if (!results.length && isDuckDuckGoChallenge(html)) {
+      throw searchBlocked(`DuckDuckGo answered with a bot check instead of results${status}: it is limiting automated searches from this network. Rewording the query will not get past it.`);
+    }
+    if (status) throw searchBlocked(`DuckDuckGo refused the search${status}.`);
+    return results.slice(0, count);
   },
   async brave(query, count, signal, config) {
     const key = requireSearchKey("brave", config);
@@ -664,7 +686,8 @@ export async function webSearchTool(args = {}, context = {}) {
       note: results.length ? "Snippets are leads, not verified facts. Read important sources with web_fetch." : "No results. Try different wording." };
   } catch (error) {
     if (context.signal?.aborted) throw error;
-    return { query, provider, error: error.name === "TimeoutError" ? `Search timed out after ${FETCH_TIMEOUT_MS / 1000}s.` : error.message };
+    return { query, provider, ...(error.blocked ? { blocked: true } : {}),
+      error: error.name === "TimeoutError" ? `Search timed out after ${FETCH_TIMEOUT_MS / 1000}s.` : error.message };
   }
 }
 
