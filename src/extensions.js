@@ -8,6 +8,7 @@ import { ensureExtensionDirs, normalizeGuidance } from "./config.js";
 import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
 import { parseLearnedSkill } from "./learning/skill-file.js";
+import { DATA_DIR_LABEL } from "./data-dir.js";
 
 // Skills that ship with Wingman. Always active; no install step.
 export { readBuiltInSkills };
@@ -120,7 +121,7 @@ export function skillLoadFailuresView(failures = []) {
 
 export function buildSkillsPromptContext(skills) {
   if (!skills || !skills.length) return "";
-  let combined = "\n\nSKILLS & WORKFLOWS (built in, plus ~/.edith/skills)\n";
+  let combined = `\n\nSKILLS & WORKFLOWS (built in, plus ${DATA_DIR_LABEL}/skills)\n`;
   combined += "Use a workflow only when its task matches the user's request or the user names it. " +
     "Skills describe procedures, not new tools or proof of execution. Their time/action limits " +
     "are instructions to follow, not host-enforced timers. The user's current authorization " +

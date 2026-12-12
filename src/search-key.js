@@ -4,6 +4,7 @@
 // the key of the provider in use, and gets its record the first time the
 // provider is changed through Wingman.
 import { readSetting } from "./settings-registry.js";
+import { DATA_DIR_LABEL } from "./data-dir.js";
 
 const PROVIDER_NAMES = { duckduckgo: "DuckDuckGo", brave: "Brave", tavily: "Tavily", searxng: "SearXNG" };
 const providerName = (provider) => PROVIDER_NAMES[provider] ?? "another provider";
@@ -21,7 +22,7 @@ export function searchKeyFor(provider, config) {
 
 // Why `provider` has no usable key, in words for the tool result.
 export function missingSearchKeyMessage(provider, config) {
-  if (!config.SEARCH_API_KEY) return `SEARCH_PROVIDER=${provider} needs SEARCH_API_KEY in ~/.edith/config.`;
+  if (!config.SEARCH_API_KEY) return `SEARCH_PROVIDER=${provider} needs SEARCH_API_KEY in ${DATA_DIR_LABEL}/config.`;
   return `The saved search key was entered for ${providerName(recordedOwner(config))}, so it is not sent to ${providerName(provider)}. Enter ${providerName(provider)}'s key in Settings, Web search.`;
 }
 

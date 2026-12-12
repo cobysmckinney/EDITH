@@ -15,6 +15,7 @@ import { LEARNED_NAME } from "../learning/safety.js";
 import { createCustomToolFile } from "../custom-tool-template.js";
 import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
 import { runFeatureAction } from "../features/index.js";
+import { DATA_DIR_LABEL } from "../data-dir.js";
 
 const MAX_TASK_TEXT_CHARS = 50000;
 // A task id as Wingman makes them (randomUUID).
@@ -254,7 +255,7 @@ export function installCommands(ctx) {
     try {
       const result = undoSkillChange(name);
       return display("Skills", result.action === "removed"
-        ? `Removed the learned skill ${name}. Its text is kept in ~/.edith/skills/.history/${name}.`
+        ? `Removed the learned skill ${name}. Its text is kept in ${DATA_DIR_LABEL}/skills/.history/${name}.`
         : `Restored ${name} to version ${result.version}.`);
     } catch (err) { return display("Skills", err.message); }
   }
@@ -269,7 +270,7 @@ export function installCommands(ctx) {
     // Files in ~/.edith/skills that did not load, with the reason.
     const skipped = ctx.skillWarnings ? `\n\nSkipped files:\n${ctx.skillWarnings}` : "";
     if (!ctx.userSkills.length) {
-      return display("Skills", `No skills available.\n\nAdd .md or .txt files to ~/.edith/skills/ to define domain skills and workflows.${skipped}`);
+      return display("Skills", `No skills available.\n\nAdd .md or .txt files to ${DATA_DIR_LABEL}/skills/ to define domain skills and workflows.${skipped}`);
     }
     if (argument && arg !== "list") {
       const name = arg.replace(/^show\s+/, "");
@@ -352,7 +353,7 @@ export function installCommands(ctx) {
         "  /learn the SOPs in C:\\Company\\SOPs\n" +
         "  /learn https://docs.example.com/returns-policy\n" +
         "  /learn how I just filed that expense report\n" +
-        "Wingman reads the source and saves one skill per procedure in ~/.edith/skills.");
+        `Wingman reads the source and saves one skill per procedure in ${DATA_DIR_LABEL}/skills.`);
     }
     if (source.length > MAX_TASK_TEXT_CHARS) return display("Learn", "The /learn request exceeds the 50000-character limit; nothing was sent.");
     if (ctx.refuseWhenBusy(raw, true)) return;

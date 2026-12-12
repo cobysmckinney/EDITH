@@ -17,6 +17,7 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { commonTarget } from "../tool-presentation.js";
 import { toolDefinition } from "./tool-definition.js";
 import { formatRiskLines, formatTargetLines } from "../ui-helpers.js";
+import { DATA_DIR_LABEL } from "../data-dir.js";
 
 // The chat's PSSession cache (shared with script_run host and remote changes).
 const winrm = chatWinRm;
@@ -41,7 +42,7 @@ const HOST_FIELDS = {
 const definition = toolDefinition;
 
 const definitions = [
-  definition("host_list", "List remote hosts in the inventory (~/.edith/hosts.json) with transport, tags, read_only/production flags, whether a stored credential exists, and the age of their facts. Never shows secrets.",
+  definition("host_list", `List remote hosts in the inventory (${DATA_DIR_LABEL}/hosts.json) with transport, tags, read_only/production flags, whether a stored credential exists, and the age of their facts. Never shows secrets.`,
     { tag: { type: "string", description: "Only hosts with this tag." } }),
   definition("host_add", "Add a remote host to the inventory. Credentials are never passed here: for auth \"credential\" call host_credential_set afterwards, which asks the user in a secure prompt. While read_only or production hosts exist, an entry without that protection asks the user first.",
     { name: { type: "string", description: "Short lowercase name, e.g. web01." }, ...HOST_FIELDS }, ["name", "address"]),
@@ -49,7 +50,7 @@ const definitions = [
     { name: { type: "string" }, ...HOST_FIELDS,
       clear: { type: "array", items: { type: "string", enum: ["port", "credential_ref", "user", "notes", "os", "endpoint", "shell"] }, maxItems: 7, description: "Fields to reset to their defaults." } }, ["name"]),
   definition("host_remove", "Remove a host from the inventory, and its stored credential when no other host uses it.",
-    { name: { type: "string" }, keep_facts: { type: "boolean", description: "Keep ~/.edith/hosts/<name>/facts.json (default true)." } }, ["name"]),
+    { name: { type: "string" }, keep_facts: { type: "boolean", description: `Keep ${DATA_DIR_LABEL}/hosts/<name>/facts.json (default true).` } }, ["name"]),
   definition("host_test", "Test connectivity to an inventory host without changing anything: TCP port, WinRM (Test-WSMan) with its authentication and a session on the host's endpoint, or ssh (BatchMode, key auth) echo. Reports which PowerShell edition and version the host runs Wingman's commands in.",
     { name: { type: "string" } }, ["name"]),
   definition("host_credential_set", "Ask the user for a WinRM host's user name and password in Wingman's secure prompt and store them encrypted for this Windows account (DPAPI). The password never appears in the chat or tool results. Never ask the user to type a password in chat.",

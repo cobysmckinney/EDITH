@@ -35,7 +35,7 @@ export function DataTransferSettings({ onError }) {
       <p className="settings-empty">Close Wingman (and let chats finishing in the background end), then run this in {preview.terminal ?? 'a terminal'}:</p>
       <div className="transfer-command"><code>{preview.command}</code>
         <CopyButton key={previews} text={preview.command} onError={onError} resetMs={null} /></div>
-      {preview.categories.some(category => category.conflict) && <p className="settings-empty">With --replace, the data it replaces is moved to ~/.edith/import-backup-…, not deleted.</p>}
+      {preview.categories.some(category => category.conflict) && <p className="settings-empty">With --replace, the data it replaces is moved to {preview.dataFolder ?? 'your Wingman data folder'}/import-backup-…, not deleted.</p>}
       <p className="settings-empty">Afterwards: {preview.keysIncluded ? '' : <>enter your API keys again in <SettingsLink tab="models" />; </>}sign in to Microsoft 365 and to websites in Wingman's browser again. Not in an export: {preview.notMoved.join('; ')}.</p>
     </div>}
   </SettingsGroup>;

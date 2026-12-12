@@ -26,6 +26,7 @@ import { deleteBot } from "../bots.js";
 import { schedulerStatus, removeScheduledJob } from "../scheduler.js";
 import { storeAttachmentFromPath, MAX_ATTACHMENTS } from "../attachments.js";
 import { historyEntries, resumeSummary } from "./history-view.js";
+import { DATA_DIR_LABEL } from "../data-dir.js";
 
 export function installCommandHandlers(ctx) {
   const { ui, dependencies, callApi, getModels, recoveryOwner, usage, display, checkCurrent } = ctx;
@@ -121,7 +122,7 @@ export function installCommandHandlers(ctx) {
   }
 
   function schedulerRunnerText(status) {
-    if (status.blocked) return `Scheduling is blocked: ${status.reason ?? "the scheduler lock at ~/.edith/scheduler.lock could not be checked."}`;
+    if (status.blocked) return `Scheduling is blocked: ${status.reason ?? `the scheduler lock at ${DATA_DIR_LABEL}/scheduler.lock could not be checked.`}`;
     return status.running ? `Scheduler running (pid ${status.pid}${status.self ? ", this window" : ""}).`
       : "No scheduler is running; tasks run while Wingman is open or `npm start scheduler` runs.";
   }
@@ -166,10 +167,10 @@ export function installCommandHandlers(ctx) {
     const line = (label, total) => `${label.padEnd(14)}${total.requests ? `${formatUsage(total)} · ${total.requests} requests` : "no usage recorded"}`;
     const prices = readTunables().tunables.prices;
     const notes = [];
-    if (usage.session.requests === 0 && usage.turn.requests === 0) notes.push("No token counts yet. If replies have finished, the endpoint may not report usage; set STREAM_USAGE=1 in ~/.edith/config if it supports stream_options.");
+    if (usage.session.requests === 0 && usage.turn.requests === 0) notes.push(`No token counts yet. If replies have finished, the endpoint may not report usage; set STREAM_USAGE=1 in ${DATA_DIR_LABEL}/config if it supports stream_options.`);
     notes.push(Number.isFinite(prices.input) && Number.isFinite(prices.output)
       ? "Costs are estimates from the PRICE_* settings."
-      : "Set PRICE_INPUT_PER_MTOK and PRICE_OUTPUT_PER_MTOK (USD per million tokens) in ~/.edith/config for cost estimates.");
+      : `Set PRICE_INPUT_PER_MTOK and PRICE_OUTPUT_PER_MTOK (USD per million tokens) in ${DATA_DIR_LABEL}/config for cost estimates.`);
     if (usage.charsPerToken) notes.push(`Measured ${usage.charsPerToken.toFixed(2)} characters per token.`);
     notes.push(describeContextBudget(ctx.applyContextBudget(readTunables().tunables), ctx.currentModel()));
     return display("Usage", [
@@ -246,7 +247,7 @@ export function installCommandHandlers(ctx) {
         { key: "agents_path", label: `AGENTS.md path  ${agentsPath}` },
       ];
       if (legacyImportAvailable) {
-        items.push({ key: "legacy_import", label: "Import legacy ~/.edith/notes.md into AGENTS.md" });
+        items.push({ key: "legacy_import", label: `Import legacy ${DATA_DIR_LABEL}/notes.md into AGENTS.md` });
       }
       items.push({ key: "close", label: "Close settings" });
 
@@ -336,10 +337,10 @@ export function installCommandHandlers(ctx) {
       `long output keeps the first ${SHELL_HEAD_CHARS.toLocaleString("en-US")} and last ` +
       `${SHELL_TAIL_CHARS.toLocaleString("en-US")} characters of each stream.\n` +
       `Computer (computer): Cua SDK only; use status, list_windows and exact handles.\n` +
-      `Custom tools (~/.edith/tools): ${customActive.length ? customActive.join(", ") : "none installed"}\n` +
+      `Custom tools (${DATA_DIR_LABEL}/tools): ${customActive.length ? customActive.join(", ") : "none installed"}\n` +
       `Tool rounds per request: ${ctx.maxToolRounds} (MAX_TOOL_ROUNDS in ${CONFIG_PATH}; default ${DEFAULT_MAX_TOOL_ROUNDS}, cap ${HARD_MAX_TOOL_ROUNDS})\n` +
       (customErrors.length ? `Tool load errors: ${customErrors.join("; ")}\n` : "") +
-      `Skills (built in, plus ~/.edith/skills): ${ctx.userSkills.length ? ctx.userSkills.map((s) => s.name).join(", ") : "none installed"}\n\n` +
+      `Skills (built in, plus ${DATA_DIR_LABEL}/skills): ${ctx.userSkills.length ? ctx.userSkills.map((s) => s.name).join(", ") : "none installed"}\n\n` +
       "Wingman sends no competing system/developer prompt. Runtime environment, skills, " +
       "and AGENTS.md are supplied as user-level context.\n\n" +
       "Bridge mode: the model emits machine-readable " +

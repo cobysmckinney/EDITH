@@ -49,6 +49,7 @@ import {
   MAX_REQUEST_RETRIES, CHAT_TIMEOUT_MS, TOOL_NAME_PATTERN, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
 } from "./constants.js";
 import { RUNTIME_KINDS } from "./model-runtimes/common.js";
+import { DATA_DIR_LABEL } from "./data-dir.js";
 
 // OpenAI documents stream_options; other gateways may reject it, so
 // STREAM_USAGE is only on by default there.
@@ -431,8 +432,8 @@ export function unknownSettingKeys(config = {}) {
 
 export function unknownKeyWarning({ key, suggestion }) {
   return suggestion
-    ? `${key} in ~/.edith/config is not a Wingman setting; did you mean ${suggestion}? It is ignored.`
-    : `${key} in ~/.edith/config is not a Wingman setting; it is ignored.`;
+    ? `${key} in ${DATA_DIR_LABEL}/config is not a Wingman setting; did you mean ${suggestion}? It is ignored.`
+    : `${key} in ${DATA_DIR_LABEL}/config is not a Wingman setting; it is ignored.`;
 }
 
 // Every setting's value ({ KEY: value }) and every problem in the config:

@@ -3,6 +3,7 @@
 // Pure data: no agent state, so UI modules can import it cheaply.
 import { CONFIG_PATH, LEGACY_NOTES_PATH } from "../constants.js";
 import { SETTINGS, describeSettingRange, formatSettingValue } from "../settings-registry.js";
+import { DATA_DIR_LABEL } from "../data-dir.js";
 
 // name: what the user types. aliases: other spellings with the same handler.
 // description/usage: one-line picker text. help: the /help entry body.
@@ -32,7 +33,7 @@ export const COMMANDS = [
     "Remove an open action (its number in /task, or all) from completion scope,\n" +
     "retaining its historical outcome and unknown-effect retry protection." },
   { name: "/save", description: "Save this conversation", help:
-    "Save the idle conversation privately in ~/.edith/sessions and keep it:\n" +
+    `Save the idle conversation privately in ${DATA_DIR_LABEL}/sessions and keep it:\n` +
     "History never removes a kept conversation to stay within its budget." },
   { name: "/sessions", description: "Browse saved conversations", helpUsage: "/sessions [delete <id> [<id> ...]]", help:
     "List saved conversations and recovery checkpoints, or delete a saved record." },
@@ -43,11 +44,11 @@ export const COMMANDS = [
     "Automatic atomic recovery is on by default at tool/turn boundaries. Every\n" +
     "conversation is kept until you delete it, within History's budget (the\n" +
     "oldest conversations not kept go first; /save keeps one).\n" +
-    "Set RECOVERY_ENABLED=0 in ~/.edith/config to disable future checkpoints." },
+    `Set RECOVERY_ENABLED=0 in ${DATA_DIR_LABEL}/config to disable future checkpoints.` },
   { name: "/settings", description: "Configure Wingman", help:
     "Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md." },
-  { name: "/config", description: "Show or change a setting in ~/.edith/config", usage: "[all|<KEY> [value|default]]", help:
-    "Every setting in ~/.edith/config is known to Wingman. /config lists the ones that\n" +
+  { name: "/config", description: `Show or change a setting in ${DATA_DIR_LABEL}/config`, usage: "[all|<KEY> [value|default]]", help:
+    `Every setting in ${DATA_DIR_LABEL}/config is known to Wingman. /config lists the ones that\n` +
     "differ from their defaults and where each comes from (the file or the\n" +
     "environment), plus any problem with the file, such as a misspelt key.\n" +
     "/config all lists every setting. /config <KEY> explains one: what it does, its\n" +
@@ -61,9 +62,9 @@ export const COMMANDS = [
   { name: "/skills", description: "Browse your workflows", helpUsage: "/skills [list|show <name>|run <name> <task>|undo <name>|curate|path]", help:
     "Browse built-in and personal workflows, read one, or start a task with it.\n" +
     "Includes computer use, ticket triage, research, inbox triage, data entry,\n" +
-    "and troubleshooting. Personal workflows live in ~/.edith/skills.\n" +
+    `and troubleshooting. Personal workflows live in ${DATA_DIR_LABEL}/skills.\n` +
     "Wingman also learns skills from finished multi-step tasks (LEARNING=auto|suggest|off\n" +
-    "in ~/.edith/config). /skills undo <name> restores a skill's previous version;\n" +
+    `in ${DATA_DIR_LABEL}/config). /skills undo <name> restores a skill's previous version;\n` +
     "/skills curate merges near-duplicate learned skills and archives unused ones.",
   picker: [
     { command: "/skills list", description: "List available workflows" },
@@ -77,7 +78,7 @@ export const COMMANDS = [
     "instead of recording one. Wingman interviews you with follow-up questions\n" +
     "(and may explore a live application or website itself with the computer\n" +
     "tool) until it understands the task, then writes\n" +
-    "~/.edith/skills/<name>.md. The name is lowercase letters, digits and\n" +
+    `${DATA_DIR_LABEL}/skills/<name>.md. The name is lowercase letters, digits and\n` +
     "dashes (for example weekly-report). The skill passes the same safety\n" +
     "checks as a learned one and keeps a history: /skills undo <name> removes\n" +
     "it again. Keep answering normally; there is no separate stop step." },
@@ -90,7 +91,7 @@ export const COMMANDS = [
     "  /learn https://docs.example.com/returns-policy, focus on refunds\n" +
     "  /learn how I just filed that expense report\n" +
     "Wingman reads the source one document at a time and saves one skill per\n" +
-    "procedure in ~/.edith/skills, each naming the document it came from. It keeps\n" +
+    `procedure in ${DATA_DIR_LABEL}/skills, each naming the document it came from. It keeps\n` +
     "the source's order, roles, thresholds and required approvals, and adds nothing\n" +
     "the source does not say. Learning again from a changed source updates the same\n" +
     "skills; earlier versions stay in their history (/skills undo <name>). Each save\n" +
@@ -125,11 +126,11 @@ export const COMMANDS = [
     "its own context with its own tools and budget and returns a checked report.\n" +
     "Built in: researcher and verifier (read-only) and worker (can make changes;\n" +
     "every change goes through your usual approvals). Several run at once.\n" +
-    "Add your own as ~/.edith/subagents/<name>.md: front matter (description, tools:\n" +
+    `Add your own as ${DATA_DIR_LABEL}/subagents/<name>.md: front matter (description, tools:\n` +
     "read-only | all | names, access: read-only | act, model, max_rounds,\n" +
     "max_tool_calls) followed by the subagent's instructions.\n" +
     "In the desktop app, Settings, Subagents switches delegation or single subagents\n" +
-    "off and changes their model and budget (~/.edith/subagents/settings.json).",
+    `off and changes their model and budget (${DATA_DIR_LABEL}/subagents/settings.json).`,
   picker: [
     { command: "/subagents list", description: "List subagents" },
     { command: "/subagents show", description: "Read a subagent's role and tools", usage: "<name>" },
@@ -150,26 +151,26 @@ export const COMMANDS = [
     "snapshot IDs are required for table pages. Fill preparation is not a write\n" +
     "authorization or atomic fill-if-empty proof. Browser binding may refuse for\n" +
     "consent; no second graphical backend or automatic foreground fallback.\n" +
-    "Custom user tools located in ~/.edith/tools (*.js) are automatically loaded;\n" +
+    `Custom user tools located in ${DATA_DIR_LABEL}/tools (*.js) are automatically loaded;\n` +
     "/tools new <name> writes a commented template there (never over a file)." },
   { name: "/activity", description: "Show or hide activity details", help:
     "Toggle diagnostic detail and show recent activity. Off by default." },
   { name: "/attach", desktop: false, description: "Attach a file to your next message", usage: "<path>", helpUsage: "/attach <path> | /attach clear", help:
     "Attach a file to your next message. Text files are included directly, images\n" +
-    "are shown to the model, and every file is copied into ~/.edith/attachments.\n" +
+    `are shown to the model, and every file is copied into ${DATA_DIR_LABEL}/attachments.\n` +
     "In the desktop app, use the paperclip, drag files in, or paste an image." },
   { name: "/schedule", description: "Manage scheduled tasks", usage: "[list|pause|resume|run|remove] [id]",
     helpUsage: "/schedule [list | pause <id> | resume <id> | run <id> | remove <id>]", help:
     "Manage scheduled tasks. Ask Wingman in plain words to schedule one. Tasks run\n" +
     "while Wingman is open, or headless with npm start scheduler. Each run is saved\n" +
-    "as a session, logged in ~/.edith/schedule-runs and announced by notification.\n" +
+    `as a session, logged in ${DATA_DIR_LABEL}/schedule-runs and announced by notification.\n` +
     "A stale lock from a scheduler that exited uncleanly is reclaimed automatically,\n" +
     "unless a task process it started is still running; stop that process first.\n" +
     "An interrupted task is marked interrupted and never re-run automatically.\n" +
     "/schedule lists, pauses, resumes, runs or removes jobs." },
   { name: "/usage", description: "Show token usage and cost", help:
     "Token counts (and cost estimates when PRICE_* is set) for the last request,\n" +
-    "this conversation, today and recent days. Totals are kept in ~/.edith/usage.json." },
+    `this conversation, today and recent days. Totals are kept in ${DATA_DIR_LABEL}/usage.json.` },
   { name: "/context", description: "Show how full the context window is", usage: "[window <tokens>|window clear]", help:
     "The model's context window and where it comes from, how much of the request\n" +
     "budget the conversation uses (instructions and tools, conversation, tool\n" +
@@ -177,7 +178,7 @@ export const COMMANDS = [
     "saves the window of this chat's model on its provider when Wingman cannot\n" +
     "detect it (also in Settings, Models); CONTEXT_TOKENS sets one for every model." },
   { name: "/debug", description: "List saved debug packs", usage: "[save]", help:
-    "List debug packs saved in ~/.edith/debug, or take a snapshot now. Wingman saves\n" +
+    `List debug packs saved in ${DATA_DIR_LABEL}/debug, or take a snapshot now. Wingman saves\n` +
     "one automatically whenever a request, tool or the app itself fails." },
   { name: "/thinking", description: "Show or hide reasoning", help:
     "Show or hide model reasoning (THINKING blocks). Hidden by default." },
@@ -235,7 +236,7 @@ function wrapHelp(text, indent) {
 const CONFIG_TUNING = [
   ...SETTINGS.filter((entry) => entry.help).map((entry) => `${entry.key}\n${wrapHelp(
     `${entry.description} Default ${formatSettingValue(entry, entry.default)}; ${describeSettingRange(entry)}.`, "                   ")}`),
-  wrapHelp("Read from ~/.edith/config before each request; edits apply to the next one. /config lists every setting with its value and where it comes from, and changes one; /docs configuration describes every key.", ""),
+  wrapHelp(`Read from ${DATA_DIR_LABEL}/config before each request; edits apply to the next one. /config lists every setting with its value and where it comes from, and changes one; /docs configuration describes every key.`, ""),
 ].join("\n");
 
 const HELP_REFERENCE = `DOCUMENTS AND BATCHES
@@ -255,12 +256,12 @@ Enter              Send (an empty line is ignored)
 Ctrl+C             Stop a request, or quit when idle
 Ctrl+D             Quit from an empty prompt
 
-EXTENSIBILITY (~/.edith)
+EXTENSIBILITY (${DATA_DIR_LABEL})
 
-~/.edith/skills/  Store .md/.txt skill files (e.g. refactor.md) to add reusable domain knowledge.
-~/.edith/tools/   Store .js/.mjs tool modules exporting default { name, description, parameters, execute }.
+${DATA_DIR_LABEL}/skills/  Store .md/.txt skill files (e.g. refactor.md) to add reusable domain knowledge.
+${DATA_DIR_LABEL}/tools/   Store .js/.mjs tool modules exporting default { name, description, parameters, execute }.
                    /tools new <name> writes a template; load errors show in Activity.
-~/.edith/subagents/  Store <name>.md subagents: front matter (description, tools, access, model,
+${DATA_DIR_LABEL}/subagents/  Store <name>.md subagents: front matter (description, tools, access, model,
                    max_rounds, max_tool_calls) and instructions. See /subagents.
 
 CONFIG TUNING
