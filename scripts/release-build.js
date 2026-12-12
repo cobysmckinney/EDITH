@@ -50,6 +50,11 @@
 //   --override-version <v>  publish exactly <v>, past the guards
 //   --expect-version <v>    refuse unless the stamp is <v> (a tag names it)
 //   --print-version         print the version a release would get, and stop
+//   Release notes (scripts/release-notes.js): a stable's are its committed
+//   docs/releases/<X.Y>.md (<X.Y.Z>.md for a fix), and a stable without one is
+//   refused before anything is built; a beta's are the release-note fragments
+//   added since the channel's last release, then the commit subjects people
+//   would read.
 //   EDITH_UPDATE_URL      where the published release is read back from
 //                         without --state (notes, files already published);
 //                         default the public server
@@ -74,6 +79,7 @@ import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
 import { hasValidSignature, needsSignature, signingIdentity, signingIdentityWarning, signingSetup, signScripts } from "./code-signing.js";
 import { openRelease, openSigned, readHistory } from "./release-manifests.js";
+import { channelNotes, stableNotes } from "./release-notes.js";
 import { zipFiles } from "./zip.js";
 import { stampForChannel } from "./release-version.js";
 
@@ -150,22 +156,11 @@ export function signReleaseScripts(files, mode, { setup = signingSetup, sign = s
   return result.files;
 }
 
-// Release notes: every commit subject since the channel's previous release,
-// else the last commit's.
-export function releaseNotes(previousCommit, limit = MAX_NOTES_CHARS) {
-  let subjects = [];
-  if (previousCommit && spawnSync("git", ["merge-base", "--is-ancestor", previousCommit, "HEAD"], { cwd: root }).status === 0) {
-    subjects = git("log", "--no-merges", "--format=%s", `${previousCommit}..HEAD`).split("\n").filter(Boolean);
-  }
-  if (!subjects.length) subjects = [git("log", "-1", "--format=%s", "HEAD")];
-  const lines = [];
-  for (const [index, subject] of subjects.entries()) {
-    const line = `- ${subject}`;
-    const rest = subjects.length - index;
-    if ([...lines, line].join("\n").length > limit - 40) { lines.push(`- …and ${rest} more`); break; }
-    lines.push(line);
-  }
-  return subjects.length === 1 ? subjects[0].slice(0, limit) : lines.join("\n");
+// The channel's release notes for HEAD (scripts/release-notes.js): a
+// stable's are its committed docs/releases/<X.Y>.md, a beta's the fragments
+// added since previousCommit, then the commit subjects people would read.
+export function releaseNotes(channel, version, previousCommit) {
+  return channelNotes({ channel, version, previousCommit, git, limit: MAX_NOTES_CHARS });
 }
 
 // The channel's manifest as currently published: null only when the server
@@ -459,6 +454,8 @@ export async function stageRelease({ channel, platforms, versioning = {}, state 
   if (versioned.override) log(`Publishing ${versioned.version} as given (--override-version): the version guards were not checked.`);
   else if (versioned.legacy && channel === "beta") log(`package.json names ${versioned.version}, not a coming line such as 27.1.0-beta: the beta keeps that version.`);
   const stamp = { ...releaseStamp(), version: versioned.version };
+  // Before anything is built: a stable without its notes file is refused.
+  if (channel === "stable") stableNotes(stamp.version, git, MAX_NOTES_CHARS);
   rmSync(out, { recursive: true, force: true });
   const files = releaseFiles();
   for (const file of files) {
@@ -481,7 +478,7 @@ export async function stageRelease({ channel, platforms, versioning = {}, state 
   }
   const stage = {
     channel, version: stamp.version, commit: stamp.commit, tag, previousCommit: previous[channel]?.commit ?? null,
-    notes: releaseNotes(previous[channel]?.commit),
+    notes: releaseNotes(channel, stamp.version, previous[channel]?.commit),
     paths: files.map((file) => file.path), fingerprint, builds, built: Object.keys(local),
   };
   writeFileSync(join(out, "stage.json"), `${JSON.stringify(stage, null, 2)}\n`);

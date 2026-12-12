@@ -246,11 +246,16 @@ release.
 
 A stable release, start to finish:
 
-1. Merge `next` into `master`. Nothing is bumped: the upload stamps the
+1. On `next`, assemble the release notes (`node scripts/release-notes.js
+   assemble`), edit `docs/releases/<X.Y>.md` for people who use Wingman, and
+   commit it with the deleted fragments
+   ([Release notes](../docs/maintaining.md#release-notes)). The upload
+   refuses a stable without it.
+2. Merge `next` into `master`. Nothing is bumped: the upload stamps the
    version (add `--fix` for a fix).
-2. On the Windows computer with the signing tools, upload it with `--sign`
+3. On the Windows computer with the signing tools, upload it with `--sign`
    ([Publishing by hand](#publishing-by-hand)).
-3. On the release server: `sudo wingman-release stable`. It sees that stable
+4. On the release server: `sudo wingman-release stable`. It sees that stable
    serves master's commit, so it builds nothing: it deploys the website,
    installs the release from the live server and records `v<version>`.
 

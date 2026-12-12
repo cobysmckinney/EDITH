@@ -144,7 +144,11 @@ test("the version goes into the manifest only: no release step edits package.jso
   const ftp = readFileSync(new URL("../scripts/release-build.js", import.meta.url), "utf8");
   assert.equal((ftp.match(/versioned\.version/g) ?? []).length, 3, "the stamped version is logged and put in the release stamp, nothing else");
   assert.match(ftp, /const stamp = \{ \.\.\.releaseStamp\(\), version: versioned\.version \};/);
-  assert.equal((ftp.match(/stamp\.version/g) ?? []).length, 1, "and the release stamp's version goes only into the manifest");
+  // Besides the manifest, it only names the stable's release notes file (scripts/release-notes.js), which is read.
+  const notesUses = ['stableNotes(stamp.version, git, MAX_NOTES_CHARS)', 'releaseNotes(channel, stamp.version, previous[channel]?.commit)'];
+  for (const use of notesUses) assert.ok(ftp.includes(use), use);
+  const withoutNotes = notesUses.reduce((text, use) => text.replaceAll(use, ''), ftp);
+  assert.equal((withoutNotes.match(/stamp\.version/g) ?? []).length, 1, "and the release stamp's version goes only into the manifest");
   assert.equal(ftp.includes("sourceArchive(files, "), false, "the source archive does not depend on the version");
   const workflow = readFileSync(new URL("../.github/workflows/publish.yml", import.meta.url), "utf8");
   assert.equal(/require\('\.\/package\.json'\)\.version/.test(workflow), false, "the Publish workflow reads the stamped version, not package.json's");
