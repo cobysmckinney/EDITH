@@ -2,9 +2,12 @@
 // by choosing one and pasting a key instead of typing a base URL. Pure data
 // and lookups: the desktop renderer and the main process both import it.
 //   apiUrl:    the OpenAI-compatible base URL (without /chat/completions);
+//              {resource} in it stands for the name of the user's own
+//              resource (Azure), which the form asks for;
 //   toolMode:  the tool mode to start with until a connection check says
 //              otherwise (src/provider-check.js);
 //   keyless:   a local server that takes no key (Wingman saves a placeholder);
+//              its tool mode is checked when it is added (needsToolCheck);
 //   keyHint:   where to get a key, in one line.
 
 // The tool mode when nothing better is known (no preset, no check). The text
@@ -20,6 +23,14 @@ export const PROVIDER_PRESETS = Object.freeze([
     keyHint: "Create a key at platform.openai.com, under API keys." }),
   Object.freeze({ id: "openrouter", name: "OpenRouter", apiUrl: "https://openrouter.ai/api/v1", toolMode: "native", keyless: false,
     keyHint: "Create a key at openrouter.ai, under Keys. One key reaches many vendors' models." }),
+  // Azure OpenAI's v1 API, which the openai SDK reaches with a plain base URL.
+  // The model ID is the name of a deployment in the resource.
+  Object.freeze({ id: "azure", name: "Azure OpenAI", apiUrl: "https://{resource}.openai.azure.com/openai/v1", toolMode: "native", keyless: false,
+    keyHint: "In the Azure portal, open the Azure OpenAI resource, Keys and Endpoint. The model ID is your deployment's name." }),
+  Object.freeze({ id: "azure-government", name: "Azure OpenAI (Government)", apiUrl: "https://{resource}.openai.azure.us/openai/v1", toolMode: "native", keyless: false,
+    keyHint: "In the Azure Government portal (portal.azure.us), open the Azure OpenAI resource, Keys and Endpoint. The model ID is your deployment's name." }),
+  Object.freeze({ id: "anthropic", name: "Anthropic", apiUrl: "https://api.anthropic.com/v1", toolMode: "native", keyless: false,
+    keyHint: "Create a key in the Claude Console (platform.claude.com), under API keys. Reached through its OpenAI-compatible endpoint." }),
   Object.freeze({ id: "ollama", name: "Ollama", apiUrl: "http://localhost:11434/v1", toolMode: "bridge", keyless: true,
     keyHint: "Runs on this computer and needs no key. Start Ollama and pull a model first." }),
   Object.freeze({ id: "lmstudio", name: "LM Studio", apiUrl: "http://localhost:1234/v1", toolMode: "bridge", keyless: true,
@@ -57,5 +68,48 @@ export function formKey(entered, { preset, provider, apiUrl }) {
 
 // The preset a saved address belongs to, or OTHER_PRESET.
 export function presetForUrl(apiUrl) {
-  return PROVIDER_PRESETS.find((preset) => sameAddress(preset.apiUrl, apiUrl))?.id ?? OTHER_PRESET;
+  return PROVIDER_PRESETS.find((preset) => hasResource(preset) ? Boolean(resourceOf(preset, apiUrl)) : sameAddress(preset.apiUrl, apiUrl))?.id ?? OTHER_PRESET;
+}
+
+// ------------------------------------------------ resource addresses --
+// An Azure resource's name is part of its host: {resource} in the preset's
+// apiUrl. Names are 2 to 64 letters, digits and hyphens, starting and ending
+// with a letter or digit; host names ignore case, so they are kept lower case.
+const RESOURCE_SLOT = "{resource}";
+const RESOURCE_NAME = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])$/;
+
+export function hasResource(preset) {
+  return Boolean(preset?.apiUrl.includes(RESOURCE_SLOT));
+}
+
+// The address a preset reaches for a resource name; "" until the name is valid.
+export function presetAddress(preset, resource = "") {
+  if (!preset) return "";
+  if (!hasResource(preset)) return preset.apiUrl;
+  const name = String(resource).trim().toLowerCase();
+  return RESOURCE_NAME.test(name) ? preset.apiUrl.replace(RESOURCE_SLOT, name) : "";
+}
+
+// The resource name in an address of a preset's form, or "".
+export function resourceOf(preset, apiUrl) {
+  if (!hasResource(preset)) return "";
+  const [, hostSuffix, path] = /^https:\/\/\{resource\}(\.[^/]+)(\/.*)$/.exec(preset.apiUrl);
+  try {
+    const url = new URL(apiUrl);
+    if (url.protocol !== "https:" || url.port || url.username || url.password || url.search || url.hash) return "";
+    if (!url.hostname.endsWith(hostSuffix) || url.pathname.replace(/\/+$/, "") !== path) return "";
+    const name = url.hostname.slice(0, -hostSuffix.length);
+    return RESOURCE_NAME.test(name) ? name : "";
+  } catch { return ""; }
+}
+
+// ---------------------------------------------- starting tool mode --
+// A local server's preset starts in the text bridge; when it is added, the
+// connection check runs first and native mode is chosen if native tool calls
+// get through (#812). Not when the person chose a mode, or a check of this
+// model already set one.
+//   check: the last check result, with the model it ran with ({ model, toolMode }).
+export function needsToolCheck({ preset, provider, model, check, modeChosen }) {
+  const id = typeof model === "string" ? model.trim() : "";
+  return Boolean(preset?.keyless && !provider && id && !modeChosen && !(check?.model === id && check.toolMode));
 }
