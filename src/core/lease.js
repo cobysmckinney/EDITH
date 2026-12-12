@@ -27,9 +27,11 @@
 //     lease (it reads as held) but cannot act as its holder. Nothing that
 //     user's pipe answers is trusted for more than a description.
 // (b) A unix socket file outlives a process that crashed, so its existence
-//     says nothing. It is removed only when connecting is refused
-//     (ECONNREFUSED), under a marker that one contender at a time creates,
-//     and checked again under that marker before it goes.
+//     says nothing. Every contender binds only while it holds a marker that
+//     one contender at a time creates (<socket>.reclaim): a socket that is
+//     bound but not yet listening also refuses connections, so without the
+//     marker a contender could take it for a crashed holder's and remove it.
+//     Under the marker a refused socket is stale, and is removed.
 // (c) Connecting is asynchronous, store locks (src/store-file.js) are
 //     synchronous. Callers that must answer synchronously (schedulerStatus,
 //     runningDaemon) keep reading the lock file's PID and beat.
@@ -150,20 +152,22 @@ function listen(address, answer) {
   });
 }
 
-// A unix socket nobody listens on (its holder crashed) is removed and the
-// lease taken. Contenders take turns through a marker, and the socket is
-// checked again under it, so none removes a socket another has just bound.
-async function takeOverStaleSocket(address, answer) {
-  if ((await probe(address)).code !== "ECONNREFUSED") return null;
+// Takes a unix socket lease. Contenders take turns through a marker that
+// one at a time creates; one that finds it taken has lost to the one
+// holding it. Under the marker no other contender is between binding and
+// listening, so a socket that refuses connections was left by a holder that
+// crashed: it is removed and the lease taken.
+async function listenOnSocket(address, answer) {
   const marker = `${address}.reclaim`;
   try { if (Date.now() - statSync(marker).mtimeMs > MARKER_MAX_AGE_MS) rmSync(marker, { force: true }); } catch {}
   try { writeFileSync(marker, String(process.pid), { mode: 0o600, flag: "wx" }); } catch { return null; }
   try {
-    const again = await probe(address);
-    if (again.held || (again.code !== "ECONNREFUSED" && again.code !== "ENOENT")) return null;
-    rmSync(address, { force: true });
     const server = await listen(address, answer);
-    return typeof server === "string" ? null : server;
+    if (server !== "EADDRINUSE") return server;
+    const found = await probe(address);
+    if (found.held || (found.code !== "ECONNREFUSED" && found.code !== "ENOENT")) return null;
+    rmSync(address, { force: true });
+    return await listen(address, answer);
   } finally { rmSync(marker, { force: true }); }
 }
 
@@ -193,8 +197,7 @@ export async function acquireLease(name, { dir = DATA_DIR, user, role = null, co
   const address = leaseAddress(name, { dir, ...(user === undefined ? {} : { user }), platform });
   const answer = `${JSON.stringify({ pid: process.pid, started: new Date(PROCESS_STARTED_AT).toISOString(), role, commit })}\n`;
   if (platform !== "win32") mkdirSync(dirname(address), { recursive: true, mode: 0o700 });
-  let server = await listen(address, answer);
-  if (server === "EADDRINUSE" && platform !== "win32") server = await takeOverStaleSocket(address, answer);
+  const server = platform === "win32" ? await listen(address, answer) : await listenOnSocket(address, answer);
   if (!server || typeof server === "string") return null;
   return leaseOf(name, address, server, platform);
 }
