@@ -114,8 +114,10 @@ function setAside(file, kind) {
   return target;
 }
 
+// allowEmpty: an empty file is this store's own empty state (one the user
+// may empty on purpose), given to parse, rather than damage.
 export function defineStore({ name, path, kind = "config", parse = parseJson, format = formatJson, empty = () => ({}),
-  mode = 0o600, directoryMode = 0o700 } = {}) {
+  allowEmpty = false, mode = 0o600, directoryMode = 0o700 } = {}) {
   if (!STORE_NAME.test(String(name))) throw new Error("A store needs a short name (lower-case letters, digits and -).");
   if (!KINDS.has(kind)) throw new Error(`Unknown store kind: ${kind}.`);
   if (typeof path !== "string" && typeof path !== "function") throw new Error(`Store ${name} needs a path.`);
@@ -124,11 +126,12 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
   const backups = kind === "config";
   const backupOf = (file) => `${file}.bak`;
 
-  // { ok, value } for a file's text. An empty file is damaged: no store
-  // writes one, and it is what a crash or a full disk leaves.
+  // { ok, value } for a file's text. An empty file is damaged (no store
+  // writes one, and it is what a crash or a full disk leaves) unless the
+  // store says otherwise.
   function attempt(text) {
     const body = text.startsWith(BOM) ? text.slice(1) : text;
-    if (!body) return { ok: false };
+    if (!body && !allowEmpty) return { ok: false };
     try { return { ok: true, value: parse(body) }; } catch { return { ok: false }; }
   }
 

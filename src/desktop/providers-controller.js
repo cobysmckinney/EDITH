@@ -84,7 +84,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
   async function models(id) {
     checkProviderId(id);
     const listed = await listProviderModels(store.findProvider(id));
-    store.setProviderCatalog(id, listed);
+    await store.setProviderCatalogAsync(id, listed);
     return listed;
   }
 
@@ -113,10 +113,10 @@ export function createProvidersController({ chats, store = providerStore, listMo
     const listed = store.readProviders().providers.filter((provider) => (provider.kind ?? "api") === "api" && provider.apiKey);
     const results = await Promise.allSettled(listed.map(listProviderModels));
     const failed = [];
-    results.forEach((result, index) => {
-      if (result.status === "fulfilled") store.setProviderCatalog(listed[index].id, result.value);
+    for (const [index, result] of results.entries()) {
+      if (result.status === "fulfilled") await store.setProviderCatalogAsync(listed[index].id, result.value);
       else failed.push(listed[index].name);
-    });
+    }
     return { view: store.providersView(), failed };
   }
 

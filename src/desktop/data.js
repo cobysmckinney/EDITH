@@ -3,7 +3,7 @@
 // write validates its input here; the renderer is never trusted.
 import { isRecord as record } from '../is-record.js';
 import { readdirSync, readFileSync } from 'node:fs';
-import { replaceStoreFile } from '../store-file.js';
+import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
 import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
 import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, updateJob } from '../schedule.js';
@@ -127,7 +127,7 @@ function markResultsSeen(id) {
   const newest = runStarts(id).at(-1);
   if (!newest) return;
   const path = seenPath(id);
-  replaceStoreFile(path, `${newest}\n`);
+  writeWholeFile(path, `${newest}\n`);
 }
 
 function taskRuns(id) {

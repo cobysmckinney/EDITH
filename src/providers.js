@@ -171,14 +171,27 @@ function storedProviders(state, stored) {
 // returns the state to save, or null to leave the file as it is. Returns the
 // state saved, or null.
 function changeProviders(path, change) {
-  let saved = null;
-  providersStore(path).update((stored) => {
+  const saved = { state: null };
+  providersStore(path).update(fileChange(change, saved));
+  return saved.state;
+}
+
+// changeProviders for the desktop's main process: waiting for another
+// process's lock does not hold up the window (src/core/store.js updateAsync).
+async function changeProvidersAsync(path, change) {
+  const saved = { state: null };
+  await providersStore(path).updateAsync(fileChange(change, saved));
+  return saved.state;
+}
+
+// The store change for a state change; saved.state gets the state saved.
+function fileChange(change, saved) {
+  return (stored) => {
     const next = change(providerState(stored, readSavedConfig()));
     if (!next) return undefined;
-    saved = next;
+    saved.state = next;
     return storedProviders(next, stored);
-  });
-  return saved;
+  };
 }
 
 function replaceProvider(state, updated) {
@@ -345,19 +358,38 @@ export function providerToolMode(provider) {
 }
 
 // Remembers the models a provider listed, for matching when balancing.
+const withCatalog = (models) => (provider) => (provider.kind ?? "api") === "api" ? { ...provider, catalog: cleanCatalog(models) } : provider;
+
 export function setProviderCatalog(id, models, path = PROVIDERS_PATH) {
-  return updateProvider(id, (provider) => (provider.kind ?? "api") === "api" ? { ...provider, catalog: cleanCatalog(models) } : provider, path);
+  return updateProvider(id, withCatalog(models), path);
+}
+
+// setProviderCatalog for the desktop's main process, which saves catalogs
+// after listing models over the network: it never waits on another
+// process's lock with the window held up.
+export async function setProviderCatalogAsync(id, models, path = PROVIDERS_PATH) {
+  const edit = providerEdit(id, withCatalog(models));
+  await changeProvidersAsync(path, edit.apply);
+  return edit.updated;
 }
 
 // Saves one provider as `change` returns it; the same object leaves the file alone.
 function updateProvider(id, change, path) {
-  let updated;
-  changeProviders(path, (state) => {
-    const provider = findProvider(id, state);
-    updated = change(provider);
-    return updated === provider ? null : replaceProvider(state, updated);
-  });
-  return updated;
+  const edit = providerEdit(id, change);
+  changeProviders(path, edit.apply);
+  return edit.updated;
+}
+
+function providerEdit(id, change) {
+  const edit = {
+    updated: undefined,
+    apply: (state) => {
+      const provider = findProvider(id, state);
+      edit.updated = change(provider);
+      return edit.updated === provider ? null : replaceProvider(state, edit.updated);
+    },
+  };
+  return edit;
 }
 
 // The window saved for one of a provider's models, or null.

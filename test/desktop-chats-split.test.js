@@ -216,7 +216,7 @@ function providerFixture({ working = false, configured = true } = {}) {
     activateProvider: (id, model) => { active = id; calls.push(["activate", id, model]); return { ...providers.get(id), model }; },
     providerConfigValues: (provider) => ({ API_URL: provider.apiUrl, MODEL: provider.model }),
     readProviders: () => ({ providers: [...providers.values()] }),
-    setProviderCatalog: (id, models) => calls.push(["catalog", id, models]),
+    setProviderCatalogAsync: async (id, models) => calls.push(["catalog", id, models]),
     setBalancing: (enabled) => calls.push(["balance", enabled]),
   };
   const used = [];

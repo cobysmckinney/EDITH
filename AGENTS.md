@@ -166,6 +166,18 @@ the release file names. Everything people read says Wingman.
   from the Windows computer with the signing tools, and `wingman-release
   stable` then deploys the site and records it. The Publish workflow is a
   manual fallback only.
+- The small files Wingman keeps in ~/.edith are stores (src/core/store.js):
+  define one with defineStore and change it with update(), which reads and
+  writes under the file's lock (updateAsync in the desktop's main process, so
+  another process's lock never holds up the window). Never read, change and
+  write a store's file by hand, and call replaceStoreFile only inside the
+  layer (test/store-layer.test.js lists the modules still to move). A damaged
+  file is never overwritten: it is set aside as <file>.unreadable-<time>,
+  config-class stores are restored from <file>.bak, and it is reported as
+  `store_unreadable` with the store's name only.
+  Channel switches: a beta user who switches back to stable runs older code
+  on newer data. Writers keep top-level fields they do not know, format
+  changes are additive, and a breaking change uses a new file name.
 - Updates install side by side under <install>/versions (src/update/versions.js);
   never modify files a running Wingman uses. Chats still working when the window
   closes finish in that process (src/desktop/background.js) and reopen in the

@@ -96,8 +96,10 @@ export function normalizeConfigValue(key, value) {
 // The config file through the store layer (src/core/store.js). Its value is
 // the file's text, which must parse: a file that does not (cut short, garbage,
 // a line that is not KEY=value) is set aside as config.unreadable-<time> and
-// its last good copy, config.bak, put back. A symlinked config file is the
-// file it points to, so writes go through the link.
+// its last good copy, config.bak, put back. An empty file is no settings, as
+// it always was: someone who empties it to remove a key does not get the key
+// back from config.bak. A symlinked config file is the file it points to, so
+// writes go through the link.
 const configStore = defineStore({
   name: "config",
   path: () => {
@@ -107,6 +109,7 @@ const configStore = defineStore({
   parse: (text) => { parseConfig(text, CONFIG_PATH); return text; },
   format: (text) => text,
   empty: () => "",
+  allowEmpty: true,
 });
 
 export function readSavedConfig() {
