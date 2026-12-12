@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { MAX_RESPONSE_CHARS, REASONING_EFFORTS, CLAUDE_REASONING_EFFORTS } from '../constants.js';
 import { runtimeEnvironment, orAborted } from './common.js';
 import { warmExecutable } from './executable.js';
+import { recordDiagnostic } from '../diagnostics.js';
 
 const SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';
 
@@ -73,9 +74,42 @@ export function claudeEffort(setting) {
   return CLAUDE_REASONING_EFFORTS[setting];
 }
 
-export async function claudeReply(input, { model, signal, onText, onReasoning, tuning }, dependencies) {
+// A cache breakpoint at the end of the history the next request repeats
+// (runtimeInput's `cache` block, #790). Claude Code marks only its system
+// prompt and the last message, so without it each request reads back the
+// system prompt alone. Its breakpoints last an hour, and the API refuses a
+// shorter one before them, so this one lasts an hour too. A runtime that
+// refuses it anyway (another lifetime, too many breakpoints) is sent
+// requests without it for the rest of the process.
+const HISTORY_BREAKPOINT = Object.freeze({ type: 'ephemeral', ttl: '1h' });
+const breakpointState = { refused: false };
+
+const errorText = event => (Array.isArray(event.message?.content) ? event.message.content : [])
+  .map(part => typeof part?.text === 'string' ? part.text : '').join(' ');
+
+function claudeContent(input, marked) {
+  const blocks = input.blocks ?? [{ text: input.text }];
+  return [...blocks.map(block => ({ type: 'text', text: block.text, ...(marked && block.cache ? { cache_control: HISTORY_BREAKPOINT } : {}) })),
+    ...input.images.map(imagePart)];
+}
+
+export async function claudeReply(input, options, dependencies = {}) {
+  const state = dependencies.breakpointState ?? breakpointState;
+  const marked = !state.refused && Boolean(input.blocks?.some(block => block.cache));
+  try {
+    return await claudeAttempt(input, options, dependencies, marked);
+  } catch (error) {
+    // The SDK may also end the stream with the API's error as its message.
+    if (!marked || !(error?.breakpointRefused || /cache_control/.test(String(error?.message ?? '')))) throw error;
+    state.refused = true;
+    recordDiagnostic('runtime_cache_breakpoint', { provider: 'claude', phase: 'refused' });
+    return claudeAttempt(input, options, dependencies, false);
+  }
+}
+
+async function claudeAttempt(input, { model, signal, onText, onReasoning, tuning }, dependencies, marked) {
   const effort = claudeEffort(tuning?.reasoningEffort);
-  const content = [{ type: 'text', text: input.text }, ...input.images.map(imagePart)];
+  const content = claudeContent(input, marked);
   async function* prompt() { yield { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: '' }; }
   const { session, close } = await openQuery(prompt(), signal, { model, systemPrompt: input.instructions, ...(effort ? { effort } : {}) }, dependencies);
   let text = '', size = 0, result = null;
@@ -86,6 +120,9 @@ export async function claudeReply(input, { model, signal, onText, onReasoning, t
         // rate_limit and billing_error mean the plan's usage is used up.
         if (['rate_limit', 'billing_error'].includes(event.error)) {
           throw Object.assign(new Error(`Claude Code reached its usage limit (${event.error}).`), { usageLimit: true });
+        }
+        if (marked && /cache_control/.test(errorText(event))) {
+          throw Object.assign(new Error('Claude Code refused the history cache breakpoint.'), { breakpointRefused: true });
         }
         throw new Error(`Claude request failed (${event.error}). Check claude auth status and model access.`);
       }
@@ -103,6 +140,9 @@ export async function claudeReply(input, { model, signal, onText, onReasoning, t
             (event.stop_reason && !['end_turn', 'stop_sequence'].includes(event.stop_reason))) {
           if (event.is_error && /usage limit|limit reached/i.test(String(event.result ?? ''))) {
             throw Object.assign(new Error('Claude Code reached its usage limit.'), { usageLimit: true });
+          }
+          if (event.is_error && marked && /cache_control/.test(String(event.result ?? ''))) {
+            throw Object.assign(new Error('Claude Code refused the history cache breakpoint.'), { breakpointRefused: true });
           }
           throw new Error('Claude did not complete the reply. Check sign-in, quota, and model access.');
         }

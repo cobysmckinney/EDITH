@@ -34,6 +34,9 @@ after(() => {
 });
 
 const TODAY = { native: { role: "user", at: "first" }, bridge: { role: "user", at: "final" } };
+// The sign-in runtimes' bridge layout (#789): the static context as the
+// runtime's system prompt, the turn context as its own marked part.
+const RUNTIME_BRIDGE = { role: "system", at: "first" };
 
 // ------------------------------------------------------------ profiles --
 
@@ -42,7 +45,8 @@ test("runtime-claude: the Claude Code sign-in, cached by its system prompt, no o
   assert.equal(profile.id, "runtime-claude");
   assert.equal(profile.cache, "system-prompt");
   assert.equal(profile.acceptsOutputCap, false);
-  assert.deepEqual(profile.layout, TODAY.bridge);
+  assert.deepEqual(profile.layout, RUNTIME_BRIDGE);
+  assert.equal(profile.turnTail, "part");
   assert.deepEqual(profileChoices("claude"), ["runtime-claude"]);
 });
 
@@ -51,7 +55,8 @@ test("runtime-codex: the Codex sign-in, cached by its system prompt, no output c
   assert.equal(profile.id, "runtime-codex");
   assert.equal(profile.cache, "system-prompt");
   assert.equal(profile.acceptsOutputCap, false);
-  assert.deepEqual(profile.layout, TODAY.bridge);
+  assert.deepEqual(profile.layout, RUNTIME_BRIDGE);
+  assert.equal(profile.turnTail, "part");
   assert.equal(profile.family, "openai-reasoning");
 });
 
@@ -79,7 +84,7 @@ test("local: a server on this computer or network keeps its cache for an identic
   assert.deepEqual(profile.layout, TODAY.native);
 });
 
-test("every profile has today's layout in both tool modes, so requests are unchanged (#783 snapshot)", () => {
+test("the API profiles keep the 6.4 layout in both tool modes; the runtimes change only the bridge's (#789)", () => {
   const endpoints = { "runtime-claude": { kind: "claude" }, "runtime-codex": { kind: "codex" }, "openai-api": { apiUrl: "https://api.openai.com/v1" },
     gateway: { apiUrl: "https://gateway.example/v1" }, local: { apiUrl: "http://localhost:11434/v1" } };
   assert.deepEqual(Object.keys(endpoints).sort(), [...PROFILE_IDS].sort());
@@ -88,7 +93,9 @@ test("every profile has today's layout in both tool modes, so requests are uncha
       const profile = modelProfile(endpoint, { toolMode });
       assert.equal(profile.id, id);
       assert.equal(profile.toolMode, toolMode);
-      assert.deepEqual(profile.layout, TODAY[toolMode], `${id} ${toolMode}`);
+      const runtime = id.startsWith("runtime-");
+      assert.deepEqual(profile.layout, runtime && toolMode === "bridge" ? RUNTIME_BRIDGE : TODAY[toolMode], `${id} ${toolMode}`);
+      assert.equal(profile.turnTail, runtime ? "part" : "text");
       assert.ok(Object.isFrozen(profile));
     }
   }
@@ -212,11 +219,11 @@ const history = [{ role: "user", content: "Read notes.txt" }];
 const build = (profile) => buildRequestMessages({ history, profile, guidance: "", guidanceEnabled: false, skills: [], categories: {}, turnState: { now: new Date(0) } });
 const text = (message) => typeof message.content === "string" ? message.content : message.content.map((part) => part.text ?? "").join("");
 
-test("a profile with today's layout builds exactly what the tool mode alone built", () => {
+test("an API profile builds exactly what the tool mode alone built", () => {
   for (const mode of ["native", "bridge"]) {
     for (const promptCaching of [false, true]) {
       const legacy = buildRequestMessages({ history, mode, promptCaching, guidance: "", guidanceEnabled: false, skills: [], categories: {}, turnState: { now: new Date(0) } });
-      for (const endpoint of [{ kind: "claude" }, { kind: "codex" }, { apiUrl: "https://api.openai.com/v1" }, { apiUrl: "http://localhost:11434/v1" }]) {
+      for (const endpoint of [{ apiUrl: "https://api.openai.com/v1" }, { apiUrl: "http://localhost:11434/v1" }]) {
         assert.deepEqual(build(modelProfile(endpoint, { toolMode: mode, promptCaching })), legacy, `${JSON.stringify(endpoint)} ${mode} ${promptCaching}`);
       }
     }
@@ -254,4 +261,78 @@ test("attached images go with the current request in either layout", () => {
     const parts = withImage(profile).flatMap((message) => Array.isArray(message.content) ? message.content : []);
     assert.equal(parts.filter((part) => part.type === "image_url").length, 1, `${profile.toolMode} ${profile.layout.at}`);
   }
+});
+
+// ------------------------------------------------- sign-in runtimes (#789) --
+
+const RESULT = "WINGMAN HOST RESULT\nRequested operation: read_file\nArguments: {\"path\":\"notes.txt\"}\nResult: {\"content\":\"hello\"}";
+const rounds = [
+  [{ role: "user", content: "Read notes.txt" }],
+  [{ role: "user", content: "Read notes.txt" }, { role: "assistant", content: "edith: read_file({\"path\":\"notes.txt\"})" }, { role: "user", content: RESULT }],
+];
+const runtimeRequest = (items, categories = {}, extra = {}) => buildRequestMessages({ history: items, profile: modelProfile({ kind: "claude" }, { toolMode: "bridge" }),
+  guidance: "", guidanceEnabled: false, skills: [], categories, turnState: { now: new Date(0), ...extra } });
+
+test("a sign-in runtime gets the static context as its system prompt, the same every round and in every approval mode", () => {
+  const ask = { "Tool approval": "required", "Approval mode": "ASK MODE. Every call waits." };
+  const auto = { "Tool approval": "autonomous (no host confirmation)", "Approval mode": "AUTO MODE. Changes run.", "Resumed history": "History was resumed." };
+  const inputs = [runtimeRequest(rounds[0], ask), runtimeRequest(rounds[1], ask), runtimeRequest(rounds[1], auto)].map(runtimeInput);
+  assert.ok(inputs[0].instructions.startsWith("WINGMAN LOCAL CLIENT CONTEXT"));
+  for (const input of inputs) {
+    assert.equal(input.instructions, inputs[0].instructions, "byte-identical across rounds and an approval-mode switch");
+    assert.doesNotMatch(input.instructions, /\n(?:TOOL APPROVAL|APPROVAL MODE|RESUMED HISTORY)\n|WINGMAN TURN CONTEXT \(/);
+  }
+  // The approval mode and the resume notice are in the turn context, after the conversation.
+  const tail = (input) => input.text.slice(input.text.indexOf("WINGMAN TURN CONTEXT"));
+  assert.match(tail(inputs[1]), /TOOL APPROVAL\nrequired\. [^]*APPROVAL MODE\nASK MODE/);
+  assert.match(tail(inputs[2]), /TOOL APPROVAL\nautonomous [^]*APPROVAL MODE\nAUTO MODE[^]*RESUMED HISTORY\nHistory was resumed\./);
+  assert.ok(inputs[1].text.indexOf("WINGMAN HOST RESULT") < inputs[1].text.indexOf("WINGMAN TURN CONTEXT"));
+  assert.ok(tail(inputs[1]).includes(BRIDGE_REMINDER));
+});
+
+test("a sign-in runtime's turn context is its own marked part, kept out of the history the next request repeats", () => {
+  const first = runtimeRequest(rounds[0]);
+  assert.equal(first[0].role, "system");
+  const last = first.at(-1).content;
+  assert.ok(Array.isArray(last) && last.at(-1).text.startsWith("WINGMAN TURN CONTEXT"));
+  // In the next round the same message is history: its block reads the same,
+  // and the previous request's cache mark is a block boundary of this one (#790).
+  const [previous, next] = [runtimeInput(first), runtimeInput(runtimeRequest(rounds[1]))];
+  const repeated = previous.blocks.slice(0, -1);
+  assert.deepEqual(next.blocks.slice(0, repeated.length).map((block) => block.text), repeated.map((block) => block.text));
+  assert.ok(repeated.at(-1).cache);
+  // The host-result footer is in the tail, after the latest results, not in their block.
+  assert.match(next.blocks.at(-2).text, /^### user\nWINGMAN HOST RESULT[^]*\n\n$/);
+  assert.doesNotMatch(next.blocks.at(-2).text, /user-operated Wingman client/);
+  assert.match(next.blocks.at(-1).text, /^This result was produced by the user-operated Wingman client[^]*\n\nWINGMAN TURN CONTEXT \(/);
+  // An API profile still appends it to the last message's text.
+  const gateway = buildRequestMessages({ history: rounds[0], profile: defaultProfile("bridge"), guidance: "", guidanceEnabled: false, skills: [], categories: {}, turnState: { now: new Date(0) } });
+  assert.equal(typeof gateway.at(-1).content, "string");
+});
+
+test("runtime input numbers images in history order, before any in the turn context", () => {
+  const image = (data) => ({ type: "image_url", image_url: { url: `data:image/png;base64,${data}` } });
+  const messages = runtimeRequest([{ role: "user", content: "Look at this" }], {}, { currentImages: [image("QQ==")] });
+  // A screenshot sent with this step only joins the final message after the turn context.
+  messages.at(-1).content.push(image("Qg=="));
+  const input = runtimeInput(messages);
+  assert.deepEqual(input.images, ["data:image/png;base64,QQ==", "data:image/png;base64,Qg=="]);
+  assert.ok(input.text.indexOf("[Attached image 1]") < input.text.indexOf("WINGMAN TURN CONTEXT"));
+  assert.ok(input.text.indexOf("[Attached image 2]") > input.text.indexOf("WINGMAN TURN CONTEXT"));
+});
+
+// #790: the footer that frames host results follows only the latest ones.
+test("the host-result footer follows the latest results only", () => {
+  const footer = /This result was produced by the user-operated Wingman client/g;
+  const second = RESULT.replace("notes.txt", "other.txt");
+  const items = [...rounds[1], { role: "assistant", content: "edith: read_file({\"path\":\"other.txt\"})" }, { role: "user", content: second }];
+  for (const profile of [defaultProfile("bridge"), modelProfile({ kind: "claude" }, { toolMode: "bridge" })]) {
+    const messages = buildRequestMessages({ history: items, profile, guidance: "", guidanceEnabled: false, skills: [], categories: {}, turnState: { now: new Date(0) } });
+    const all = messages.map(text).join("\n");
+    assert.equal(all.match(footer).length, 1, profile.id);
+    assert.ok(all.indexOf("other.txt\"}\nResult") < all.search(footer), profile.id);
+  }
+  // Nothing after an ordinary user message.
+  const plain = buildRequestMessages({ history: rounds[0], profile: defaultProfile("bridge"), guidance: "", guidanceEnabled: false, skills: [], categories: {}, turnState: { now: new Date(0) } });
+  assert.equal(plain.map(text).join("\n").match(footer), null);
 });
