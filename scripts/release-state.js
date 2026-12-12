@@ -197,6 +197,11 @@ export function bridgeReleases(state, { now = Date.now(), publicKeys } = {}) {
 
 // --- Commands ----------------------------------------------------------------
 
+// The branch holds signed files. Git on Windows runners converts line endings
+// on checkout by default, which breaks every signature: every file is kept
+// byte for byte.
+export const STATE_GITATTRIBUTES = "# Signed files: checked out byte for byte on every platform (Windows runners\n# convert line endings by default, which breaks the signatures).\n* -text\n";
+
 // Seeds a checkout from a format-2 tree (read only). download(url, { maxBytes })
 // as src/update/transport.js downloadBuffer. history: a folder of kept
 // manifests (the old server's /var/lib/wingman-release/manifests).
@@ -227,6 +232,7 @@ export async function importState(state, { from = DEFAULT_CONTENT_URL, history =
     log(`${channel}: ${opened.raw.version} (${opened.raw.commit}), released ${opened.raw.releasedAt}, expires ${opened.raw.expires}.`);
   }
   writeBridge(state, { keep: [], now, publicKeys });
+  writeFileSync(join(state, ".gitattributes"), STATE_GITATTRIBUTES);
 }
 
 // Makes a published release live in the state: its envelope, its manifests
