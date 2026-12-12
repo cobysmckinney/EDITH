@@ -7,6 +7,7 @@ import { createMarkdownRenderer } from "./terminal-markdown.js";
 import { createCommandPicker } from "./command-picker.js";
 import { completeCommand, compactLine, describeTool, elapsedLabel, welcomeLines } from "./repl-style.js";
 import { outcomeTone } from "./outcomes.js";
+import { isReplyRole } from "./ui-roles.js";
 import {
   APPROVAL_ARM_DELAY_MS, TOO_SOON_TEXT, isWarningActivity, busyCommand, runViewCommand, runDetails, statusText,
   toolFinishedOutput, approvalText, optionAnswer, learnedText, continuationText, credentialPrompt, editGuidanceExternally,
@@ -414,8 +415,8 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       if (name === "THINKING" && collapsed) return entry;
       if (hasOutputEntry) out("");
       hasOutputEntry = true;
-      out(`  ${colorForRole(name)(name === "EDITH" ? "WINGMAN" : name)}`); // "EDITH" is the protocol role id
-      if (name === "EDITH") {
+      out(`  ${colorForRole(name)(isReplyRole(name) ? "WINGMAN" : name)}`); // the protocol role id (src/ui-roles.js)
+      if (isReplyRole(name)) {
         responseRenderer = createMarkdownRenderer(color,
           (text) => { writeDisplay(text); streaming = !text.endsWith("\n"); },
           (text) => screen?.setPreview(text));

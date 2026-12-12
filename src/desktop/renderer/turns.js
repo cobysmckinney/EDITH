@@ -4,9 +4,11 @@
 // the answer, and the labels for the rows. The folded summary line and the
 // live status line are in chat-store.js (foldSummary, liveLabel).
 
+import { REPLY_ROLES } from '../../ui-roles.js';
+
 // Roles that belong to the run they arrive in. Everything else (the user's
 // message, errors, system notices) stays a standalone conversation message.
-export const TURN_ROLES = new Set(['EDITH', 'THINKING', 'STEP']);
+export const TURN_ROLES = new Set([...REPLY_ROLES, 'THINKING', 'STEP']);
 const WORK_ROLES = new Set(['THINKING', 'STEP']);
 
 // Consecutive entries of the same run render as one turn. Groups from the

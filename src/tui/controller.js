@@ -16,6 +16,7 @@ import { commandSuggestions, compactLine, describeTool } from "../repl-style.js"
 import { toolStepSummary } from "../tool-presentation.js";
 import { isToolFailure } from "../tool-results.js";
 import { outcomeTone } from "../outcomes.js";
+import { isReplyRole } from "../ui-roles.js";
 import { appendTail } from "../desktop/step-progress.js";
 import {
   APPROVAL_ARM_DELAY_MS, TOO_SOON_TEXT, isWarningActivity, busyCommand, runViewCommand, runDetails, statusText,
@@ -642,7 +643,7 @@ export function createTuiController({ now = Date.now } = {}) {
         return entry;
       }
       if (thinking) thinking = null;
-      if (name === "EDITH") { // "EDITH" is the protocol's role id for Wingman's replies.
+      if (isReplyRole(name)) { // The protocol's role id for Wingman's replies (src/ui-roles.js).
         sealStream();
         commit({ kind: "role", role: "WINGMAN" });
         startStream(entry, createMarkdownRenderer(color, emitLine, (text) => { partial = text; }));
