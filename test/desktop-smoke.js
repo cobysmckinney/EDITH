@@ -450,15 +450,10 @@ try {
     for (let i = 0; i < 40; i++) { if (check(await copied())) return true; await new Promise(resolve => setTimeout(resolve, 50)); }
     return false;
   };
-  // The sections without an icon of their own open from the More menu.
-  const openMoreMenu = async () => {
-    if (!(await js("!!document.getElementById('nav-menu')"))) await js("document.getElementById('nav-more').click()");
-    await until("!!document.getElementById('nav-menu')");
-  };
-  const openFromMore = async id => {
-    await openMoreMenu();
+  // A place opens from its labelled row in the sidebar, in the main area.
+  const openPlace = async id => {
     await js(`document.getElementById('nav-${id}').click()`);
-    await until("!document.getElementById('nav-menu')");
+    await until(`document.querySelector('.place')?.dataset.place === ${JSON.stringify(id)}`);
   };
   const screenshotDirectory = process.env.WINGMAN_TEST_SCREENSHOT_DIR ||
     (process.argv.includes('--screenshots') ? join(os.tmpdir(), 'edith-desktop-review') : null);
@@ -979,8 +974,8 @@ try {
     assert.equal(window.contentView.children.length, 0);
     assert.equal((await browserState()).tabs.length, 3);
 
-    // Opening the panel again shows the tabs; closing them empties it.
-    await js("document.getElementById('nav-browser').click()");
+    // Opening the panel again (its one entry point, in the chat header) shows the tabs; closing them empties it.
+    await js("document.getElementById('browser-toggle').click()");
     await until("document.querySelectorAll('.browser-tab').length === 3");
     for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
     await until("!!document.querySelector('#browser-panel .browser-empty')");
@@ -1280,9 +1275,9 @@ try {
   let sawBots = false;
   for (let i = 0; i < 40 && await js("!!document.querySelector('.tour-card')"); i++) {
     if (await js("document.querySelector('.tour-card').dataset.step === 'schedule'")) {
-      // Schedule is in the More menu: the tour holds it open to point at the item.
-      await until("!!document.querySelector('#nav-menu #nav-schedule') && !!document.querySelector('.tour-spotlight')");
-      assert.equal(await js("document.activeElement?.classList.contains('tour-next')"), true, 'the menu does not take focus from the tour');
+      // Schedule has its own labelled link under the bots: the tour points at it.
+      await until("!!document.querySelector('.bots-group #nav-schedule') && !!document.querySelector('.tour-spotlight')");
+      assert.equal(await js("document.activeElement?.classList.contains('tour-next')"), true, 'the tour keeps the keyboard');
       await shot('tour-sidebar');
     }
     if (await js("document.querySelector('.tour-card').dataset.step === 'bots'")) {
@@ -1294,7 +1289,7 @@ try {
     await new Promise(resolve => setTimeout(resolve, 30));
   }
   assert.equal(await js("!!document.querySelector('.tour-layer')"), false, 'Done closes the tour');
-  assert.equal(await js("!!document.getElementById('nav-menu')"), false, 'the More menu closes with the tour');
+  assert.equal(await js("!!document.querySelector('#sidebar [role=menu]')"), false, 'the sidebar has no menu');
   // Artifacts: documents Wingman creates as files, their cards in the reply
   // and the panel that shows them in a page with no network and no bridge.
   async function checkArtifacts() {
@@ -1468,8 +1463,8 @@ try {
   await js("document.getElementById('new-chat').click()");
   assert.equal(await js('typeof window.require'), 'undefined');
   assert.equal(await js('typeof window.process'), 'undefined');
-  // Landmarks: the sidebar, the chat list and the sections are labelled.
-  assert.equal(await js("!!document.querySelector('aside#sidebar nav[aria-label=\"Open chats\"]') && !!document.querySelector('nav[aria-label=Sections]')"), true);
+  // Landmarks: the sidebar, the chat list, the places and the foot are labelled.
+  assert.equal(await js("!!document.querySelector('aside#sidebar nav[aria-label=Chats]') && !!document.querySelector('aside#sidebar nav[aria-label=Places]') && !!document.querySelector('aside#sidebar nav[aria-label=\"Help and settings\"]')"), true);
   assert.equal(await js("document.getElementById('status').getAttribute('aria-live')"), 'polite');
   await shot('empty');
 
@@ -1794,19 +1789,22 @@ try {
   await until(`document.querySelectorAll('.chat-item').length === ${chatsBefore + 1} && document.querySelectorAll('#messages .turn, #messages .message').length === 0`);
   await until("document.querySelector('.brief')?.textContent.includes('Morning inbox summary')");
   await shot('welcome');
-  // Every section is reachable and renders its data.
-  // History keeps its icon; the others are in the More menu, which takes
-  // focus, closes on Escape and marks its button while one of them shows.
-  await openMoreMenu();
-  assert.equal(await js("[...document.querySelectorAll('#nav-menu [role=menuitem]')].map(item => item.textContent).join('|')"),
-    process.platform === 'win32' ? 'Schedule|Skills|Scripts|Changes|Memory|Usage|Help' : 'Schedule|Skills|Memory|Usage|Help');
-  assert.equal(await js("document.activeElement?.id"), 'nav-schedule', 'the menu takes focus');
-  await shot('more-menu');
-  await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
-  await until("!document.getElementById('nav-menu') && document.activeElement?.id === 'nav-more'");
-  assert.equal(await js("document.querySelectorAll('.page-nav .nav-icon').length"), 4, 'Browser, History, More and Settings');
-  await openFromMore('memory');
-  assert.equal(await js("document.getElementById('nav-more').classList.contains('active')"), true);
+  // Every place is reachable from a labelled row and renders its data. The
+  // places are listed by name (no More menu, no icon row); Help and Settings
+  // are at the foot; All bots and Schedule are under the bots.
+  await until("document.querySelectorAll('#places .place-row').length >= 3");
+  assert.equal(await js("[...document.querySelectorAll('#places .place-row')].map(row => row.textContent).join('|')"),
+    process.platform === 'win32' ? 'Skills|Memory|History|Scripts|Changes' : 'Skills|Memory|History');
+  assert.equal(await js("[...document.querySelectorAll('.sidebar-foot .place-row')].map(row => row.textContent).join('|')"), 'Help|Settings');
+  assert.equal(await js("[...document.querySelectorAll('.bots-group .side-link')].map(link => link.textContent).join('|')"), 'All bots|Schedule');
+  assert.equal(await js("!!document.querySelector('#nav-more, #nav-menu, .page-nav, #nav-browser')"), false, 'no More menu and no icon row');
+  assert.equal(await js("[...document.querySelectorAll('#sidebar nav button, #sidebar .side-link')].every(button => button.textContent.trim() || button.getAttribute('aria-label'))"), true,
+    'nothing in the navigation is unlabelled');
+  await shot('sidebar-places');
+  await openPlace('memory');
+  assert.equal(await js("document.getElementById('nav-memory').getAttribute('aria-current')"), 'page');
+  assert.equal(await js("document.getElementById('place-back')?.textContent"), 'Back to chat');
+  assert.equal(await js("[...document.querySelectorAll('#workspace-tabs .workspace-tab')].some(tab => !/^(chat:|browser$|artifact:)/.test(tab.dataset.tabKey))"), false, 'a place is never a tab');
   // The suggested memory comes first; the remembered ones follow, newest first.
   const memoryRows = "[...document.querySelectorAll('main[aria-label=Memory] > .rows > .row')]";
   await until(`${memoryRows}[0]?.querySelector('.row-title')?.textContent.includes('Prefers short') && !!document.querySelector('section[aria-label="Suggested memories"]')`);
@@ -1828,7 +1826,7 @@ try {
   await js("[...document.querySelectorAll('section[aria-label=\"Suggested memories\"] button')].find(button => button.textContent === 'Remember this').click()");
   await until(`!document.querySelector('section[aria-label="Suggested memories"]') && ${memoryRows}.some(row => row.textContent.includes('Prefers green tea'))`);
   assert.equal(await js(`${memoryRows}.find(row => row.textContent.includes('Prefers green tea')).querySelector('.tag-brass')?.textContent`), 'Wingman inferred');
-  await openFromMore('schedule');
+  await openPlace('schedule');
   await until("document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent.startsWith('Weekdays at')");
   await js("[...document.querySelectorAll('.page-actions button')].at(-1).click()");
   await until("!!document.querySelector('.editor')");
@@ -1896,7 +1894,7 @@ try {
   await js("document.querySelector('.bot-bar-close').click()");
   await until("!document.querySelector('.bot-bar')");
   await js(`document.querySelector('.chat-item[data-chat-id="${shownBeforeBot}"] .chat-open')?.click()`);
-  await openFromMore('skills');
+  await openPlace('skills');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   await shot('skills');
   await fill('main[aria-label=Skills] .search-field input', 'smoke-steps');
@@ -1931,7 +1929,7 @@ try {
   assert.match(await js("window.edith.learning.source('browser-research').then(() => 'accepted', error => error.message)"), /built-in skills cannot be changed/);
   // The Scripts page belongs to the Windows admin pack: shown only on Windows.
   if (process.platform === 'win32') {
-    await openFromMore('scripts');
+    await openPlace('scripts');
     await until("document.querySelector('main[aria-label=Scripts] .row-title')?.textContent.includes('Get-Smoke')");
     assert.equal(await js("[...document.querySelectorAll('main[aria-label=Scripts] .script-badge')].map(badge => badge.textContent).join('|')"), 'Admin|Risky: Recursive delete');
     await js("document.querySelector('main[aria-label=Scripts] .row-head').click()");
@@ -1970,7 +1968,7 @@ try {
     await until("document.getElementById('input').value === ''");
     // Changes: the record with its diff and scripts as text; rolling back is
     // only a request in the composer.
-    await openFromMore('changes');
+    await openPlace('changes');
     await until("document.querySelector('main[aria-label=Changes] .row-title')?.textContent.includes('Smoke <b>change</b>')");
     assert.equal(await js("document.querySelector('main[aria-label=Changes] .script-badge')?.textContent"), 'Verify failed');
     await js("document.querySelector('main[aria-label=Changes] .row-head').click()");
@@ -1983,28 +1981,28 @@ try {
     await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await until("document.getElementById('input').value === ''");
   } else {
-    await openMoreMenu();
     assert.equal(await js("!!document.getElementById('nav-scripts')"), false);
     assert.equal(await js("!!document.getElementById('nav-changes')"), false);
   }
-  // Usage: totals, a bar per day or hour with a hover/focus breakdown, models.
-  await openFromMore('usage');
-  await until("!!document.querySelector('main[aria-label=Usage] .usage-tile')");
-  assert.equal(await js("document.querySelectorAll('main[aria-label=Usage] .usage-bar').length"), 7);
-  assert.equal(await js("document.querySelector('main[aria-label=Usage] .usage-models td')?.textContent"), 'fixture');
+  // Usage, a tab of Settings: totals, a bar per day or hour with a hover/focus breakdown, models.
+  await js("document.getElementById('settings').click()");
+  await until("document.querySelector('.place')?.dataset.place === 'settings'");
+  await js("document.getElementById('settings-tab-usage').click()");
+  await until("!!document.querySelector('#settings-usage .usage-tile')");
+  assert.equal(await js("document.querySelectorAll('#settings-usage .usage-bar').length"), 7);
+  assert.equal(await js("document.querySelector('#settings-usage .usage-models td')?.textContent"), 'fixture');
   // focus() moves the page's focus, but the focus event fires only while the
   // window has the operating system's focus: without it, send the event.
   await js(`(() => {
-    const bar = [...document.querySelectorAll('main[aria-label=Usage] .usage-bar')].at(-1);
+    const bar = [...document.querySelectorAll('#settings-usage .usage-bar')].at(-1);
     bar.focus();
     if (!document.hasFocus()) bar.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
   })()`);
-  await until("!!document.querySelector('main[aria-label=Usage] .usage-tooltip')");
+  await until("!!document.querySelector('#settings-usage .usage-tooltip')");
   await shot('usage');
-  await js("[...document.querySelectorAll('main[aria-label=Usage] .segmented button')].find(button => button.textContent === '24 hours').click()");
-  await until("document.querySelectorAll('main[aria-label=Usage] .usage-bar').length === 24");
+  await js("[...document.querySelectorAll('#settings-usage .segmented button')].find(button => button.textContent === '24 hours').click()");
+  await until("document.querySelectorAll('#settings-usage .usage-bar').length === 24");
   await shot('usage-24h');
-  await js("document.getElementById('settings').click()");
   await js("document.getElementById('settings-tab-permissions').click()");
   await until("!!document.querySelector('#settings-permissions')");
   // The chat with a conversation (the oldest, unless first-run setup ran in
@@ -2067,18 +2065,38 @@ try {
   await checkChatConveniences(settledChat);
   await checkBrowser();
   await checkArtifacts();
-  // Everything opens as a tab: a section from the sidebar, then Ctrl+W
-  // closes it. Closing a chat's tab only hides it: the chat stays in the
-  // sidebar, which opens the tab again.
+  // A place opens in the main area and is never a tab: visiting every place
+  // adds none, the next place replaces the last, and Ctrl+W, Escape or Back
+  // to chat return to the chat in view. Chats are tabs: closing a chat's tab
+  // only hides it, and the sidebar opens it again.
   const tabKeys = () => js("[...document.querySelectorAll('#workspace-tabs .workspace-tab')].map(tab => tab.dataset.tabKey)");
   const frontTab = "document.querySelector('#workspace-tabs .workspace-tab.selected')?.dataset.tabKey";
+  const shownPlace = "document.querySelector('.place')?.dataset.place";
   const tabbedChat = await selectedChat();
   await until(`${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)}`);
-  await js("document.getElementById('nav-history').click()");
-  await until(`${frontTab} === 'page:history'`);
-  assert.ok((await tabKeys()).includes(`chat:${tabbedChat}`), 'the chat keeps its tab behind the section');
+  const tabsBefore = await tabKeys();
+  const places = await js("[...document.querySelectorAll('#places .place-row, .sidebar-foot .place-row, .bots-group .side-link')].map(row => row.id)");
+  for (const id of places) {
+    await js(`document.getElementById(${JSON.stringify(id)}).click()`);
+    await until(`!!${shownPlace} && document.getElementById(${JSON.stringify(id)}).getAttribute('aria-current') === 'page'`);
+    assert.equal(await js("document.querySelectorAll('.place').length"), 1, `${id} replaces the place before it`);
+  }
+  assert.deepEqual(await tabKeys(), tabsBefore, 'visiting every place leaves no extra tab');
+  assert.equal(await js(frontTab), undefined, 'no tab is in front while a place shows');
   await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }))");
-  await until("!document.querySelector('[data-tab-key=\"page:history\"]')");
+  await until(`!${shownPlace} && ${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)} && !!document.getElementById('conversation')`);
+  assert.deepEqual(await tabKeys(), tabsBefore, 'Ctrl+W on a place went back and closed no tab');
+  await js("document.getElementById('nav-history').click()");
+  await until(`${shownPlace} === 'history'`);
+  await js("document.body.focus(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+  await until(`!${shownPlace} && ${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)}`);
+  // Ctrl+, and Ctrl+/ still open Settings and the shortcuts in Help.
+  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true, cancelable: true }))");
+  await until(`${shownPlace} === 'settings'`);
+  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', ctrlKey: true, bubbles: true, cancelable: true }))");
+  await until(`${shownPlace} === 'help'`);
+  await js("document.getElementById('place-back').click()");
+  await until(`!${shownPlace} && ${frontTab} === ${JSON.stringify(`chat:${tabbedChat}`)} && document.activeElement?.id === 'input'`);
   await js(`document.querySelector('[data-tab-key=${JSON.stringify(`chat:${tabbedChat}`)}] .workspace-tab-close').click()`);
   await until(`!document.querySelector('[data-tab-key=${JSON.stringify(`chat:${tabbedChat}`)}]')`);
   assert.ok(await js(`!!${chatItem(tabbedChat)}`), 'the chat stays open in the sidebar');

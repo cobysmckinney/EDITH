@@ -508,7 +508,9 @@ export function chatsNeedingSnapshot(store) {
 const STATUS_VIEW = {
   working: { label: 'Working', tone: 'working' },
   awaiting_approval: { label: 'Needs approval', tone: 'attention' },
-  done: { label: 'Done', tone: 'done' },
+  // A result not read yet. "Finished", not "Done": Done is what the user
+  // marks a chat when its work is complete (#748).
+  done: { label: 'Finished', tone: 'done' },
   error: { label: 'Needs attention', tone: 'error' },
   idle: { label: '', tone: 'idle' },
 };
@@ -675,26 +677,29 @@ export function approvalView(prompt) {
 
 // Chats that wait on the user, most urgent first: an approval or question,
 // then a problem, then a finished result not looked at yet.
-const ATTENTION_ORDER = { awaiting_approval: 0, error: 1, done: 2 };
+// What waits on the user: an approval or answer, then a problem. A result
+// not yet read (done) is not waiting: it shows its check in Chats.
+const ATTENTION_ORDER = { awaiting_approval: 0, error: 1 };
 const needsAttention = (summary) => Object.hasOwn(ATTENTION_ORDER, summary.status);
 // Newest first.
 const byNewest = (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
 const byUrgency = (a, b) => (ATTENTION_ORDER[a.status] - ATTENTION_ORDER[b.status]) || byNewest(a, b);
 
-// How many open chats wait on the user (the sidebar's Needs attention, and
-// bots' chats with something new), for the "Show sidebar" buttons.
+// How many open chats wait on the user (the sidebar's Needs you, and bots'
+// chats that wait), for the "Show sidebar" buttons.
 export const waitingOnUser = (list) => list.filter((summary) => !summary.settled && needsAttention(summary)).length;
 
-// The sidebar's chat sections: Needs attention (waiting on the user), Working
-// (running), Open (the other open chats, newest first), then Settled (most
-// recently settled first).
+// The sidebar's chat bands (board M1): Needs you (waiting on the user, most
+// urgent first), Chats (every other open chat, pinned first, then newest; a
+// working chat shows its spinner and an unread result its check there), then
+// Settled (most recently settled first) until Done replaces Settle (#748).
+const byPinnedThenNewest = (a, b) => (Number(b.pinned === true) - Number(a.pinned === true)) || byNewest(a, b);
 export function sidebarSections(list) {
   const unsettled = list.filter(summary => !summary.settled);
   const attention = unsettled.filter(needsAttention).sort(byUrgency);
-  const working = unsettled.filter(summary => summary.status === 'working').sort(byNewest);
-  const open = unsettled.filter(summary => !needsAttention(summary) && summary.status !== 'working').sort(byNewest);
+  const chats = unsettled.filter(summary => !needsAttention(summary)).sort(byPinnedThenNewest);
   const settled = list.filter(summary => summary.settled).sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0));
-  return { attention, working, open, settled };
+  return { attention, chats, settled };
 }
 
 // A chat that waits for the user's approval or answer, said in one line for

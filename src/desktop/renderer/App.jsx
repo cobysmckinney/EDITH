@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Sidebar } from './Sidebar.jsx';
 import { WorkspaceTabs } from './WorkspaceTabs.jsx';
-import { MORE_MENU } from './nav-view.js';
 import { ChatView } from './ChatView.jsx';
 import { SectionPage } from './SectionPage.jsx';
 import { useAppShortcuts } from './app-shortcuts.js';
@@ -23,7 +22,7 @@ import { useWorkspaceLayout } from './workspace-layout.js';
 import { usePageRequests } from './page-requests.js';
 import { ChatActionsContext, useChatHandlers } from './chat-actions.js';
 
-// The window: the sidebar, the chat or a page in the main pane, the browser
+// The window: the sidebar, the chat or a place in the main pane, the browser
 // or a document beside it, the Activity drawer and what lies over them. What
 // is where is useWorkspaceLayout's (workspace-layout.js), what a page opens on
 // is usePageRequests' (page-requests.js), and what is done with chats is
@@ -81,7 +80,6 @@ export function App() {
   const [launched, setLaunched] = useState(false);
   const [splashGone, setSplashGone] = useState(false);
   const [tour, setTour] = useState(null);
-  const [tourReveal, setTourReveal] = useState(null); // the menu the current tour step holds open
   const showBrowserRef = useRef(null);
   const browser = useBrowserPanel(requested => showBrowserRef.current(requested));
   const { toast, setToast, dismissToast, report, shownRef } = useProblems(storeRef, dispatch);
@@ -122,19 +120,18 @@ export function App() {
   // The tour runs over the chat page; finishing or skipping it records the
   // installed release as seen, so it is not offered again until an update.
   const startTour = useCallback(next => { layout.openPage('chat'); setTour(next); }, []);
-  // Each step says where its target lives (`area`) and which menu it is in (`reveal`).
+  // Each step says where its target lives (`area`).
   const tourStep = useCallback(step => {
     if (step.area === 'sidebar') layout.showSidebar();
     else if (step.area === 'chat') layout.closeSidebarIfNarrow();
-    setTourReveal(step.reveal ?? null);
   }, []);
-  const closeTour = useCallback(() => { setTour(null); setTourReveal(null); api.tour.markSeen().catch(() => { /* offered again next launch */ }); }, []);
+  const closeTour = useCallback(() => { setTour(null); api.tour.markSeen().catch(() => { /* offered again next launch */ }); }, []);
   useStartupTour(splashGone && page === 'chat' && Boolean(summary?.ready) && !chat?.prompt && !store.setupRequired, startTour);
 
   const shownBot = summary?.botId ? sidebarBots?.find(bot => bot.id === summary.botId) ?? null : null;
   // Keyboard shortcuts (src/desktop/shortcuts.js): Ctrl+Tab and Ctrl+1..9
-  // move along the tab strip.
-  const activate = useCallback(key => layout.activate(key, navigate), []);
+  // move along the tab strip; Ctrl+W on a place goes back to the chat.
+  const activate = layout.activate;
   const focusComposer = () => { layout.openPage('chat'); requestAnimationFrame(() => document.getElementById('input')?.focus()); };
   useAppShortcuts((id, index) => {
     const goTo = key => { if (key) activate(key); };
@@ -143,7 +140,7 @@ export function App() {
       case 'next-chat': goTo(layout.tabForShortcut({ step: 1 })); break;
       case 'previous-chat': goTo(layout.tabForShortcut({ step: -1 })); break;
       case 'chat-number': goTo(layout.tabForShortcut({ index })); break;
-      case 'close-tab': layout.closeFrontTab(); break;
+      case 'close-tab': layout.closeFront(); break;
       case 'focus-composer': focusComposer(); break;
       case 'stop': { const shown = storeRef.current.chats[storeRef.current.selectedChatId]; if (shown?.busy) handlers.chatActions.stop(shown.id); break; }
       case 'toggle-sidebar': layout.toggleSidebar(); break;
@@ -190,15 +187,14 @@ export function App() {
     {/* Each part of the window fails on its own (#771): the rest, and the composer, keep working. */}
     <ErrorBoundary area="sidebar">
     <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots} featurePacks={overview?.featurePacks}
-      collapsed={collapsed} onToggle={layout.toggleSidebar} onNewChat={handlers.newChat} onSelect={select} browserOpen={browserShown} onToggleBrowser={layout.toggleBrowser}
-      revealMore={Boolean(tour) && page === 'chat' && tourReveal === MORE_MENU}
+      collapsed={collapsed} onToggle={layout.toggleSidebar} onNewChat={handlers.newChat} onSelect={select} onSearch={requests.searchHistory}
       onRename={handlers.rename} onClose={handlers.closeChat} onSettle={handlers.settle} onClearSettled={handlers.clearSettled} onNavigate={navigate}
       onOpenBot={handlers.openBot} onRunBot={handlers.runBot} onManageBot={handlers.manageBot} onNewBot={handlers.newBot} settingsDot={settingsDot(store.updateStatus)} />
     </ErrorBoundary>
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={layout.hideSidebar} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="workspace">
       <ErrorBoundary area="tabs">
-      <WorkspaceTabs state={layout.tabs} front={browserSolo ? sideKey : layout.tabs.active} shownBeside={layout.besideShown} list={store.list} chats={store.chats} bots={sidebarBots} browserView={browser.view}
+      <WorkspaceTabs state={layout.tabs} front={layout.place ? null : browserSolo ? sideKey : layout.tabs.active} shownBeside={layout.besideShown} list={store.list} chats={store.chats} bots={sidebarBots} browserView={browser.view}
         collapsed={collapsed} waitingOnYou={waitingOnUser(store.list)} onActivate={activate} onClose={layout.closeTabKey} onNewChat={handlers.newChat} onShowSidebar={layout.showSidebar} />
       </ErrorBoundary>
       <div className="workspace-body">
@@ -221,7 +217,7 @@ export function App() {
               : <p className="page-note">Starting Wingman…</p>}
           </main>}
           <ErrorBoundary area="page" resetKey={page}>
-          <SectionPage page={page} refresh={refresh} featurePacks={overview?.featurePacks} sessions={store.sessions} openSessionIds={openSessionIds}
+          <SectionPage page={page} onBack={layout.back} refresh={refresh} featurePacks={overview?.featurePacks} sessions={store.sessions} openSessionIds={openSessionIds}
             requests={requests} handlers={handlers} onError={report} onBotsChanged={reloadBots}
             providers={providers} onProvidersChanged={setProviders} updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} onStartTour={startTour} />
           </ErrorBoundary>

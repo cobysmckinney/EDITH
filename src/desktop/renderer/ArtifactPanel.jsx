@@ -7,10 +7,11 @@ import { artifactDetail, kindIcon, kindLabel, linkView, openLabel, opensInOwnApp
 const api = window.edith;
 const SAVED_NOTICE_MS = 5000;
 
-// A card for an artifact in the conversation: opens it in the panel.
+// A card for an artifact in the conversation: opens it in the panel. People
+// read "Files" for the panel and its documents; "artifact" stays in code.
 export function ArtifactCard({ artifact, onOpen }) {
   return <button type="button" className="artifact-card" data-artifact-id={artifact.id} onClick={() => onOpen(artifact.id)}
-    title="Show in the Artifacts panel">
+    title="Show in the Files panel">
     <span className={`artifact-kind artifact-kind-${artifact.kind}`} aria-hidden="true"><Icon name={kindIcon(artifact.kind)} size={18} /></span>
     <span className="artifact-card-text">
       <span className="artifact-card-title">{artifact.title}</span>
@@ -68,12 +69,12 @@ export const ArtifactPanel = memo(function ArtifactPanel({ chatId, artifact, art
   const act = name => () => api.artifacts[name](chatId, artifact.id).catch(onError);
   const saveCopy = () => api.artifacts.saveAs(chatId, artifact.id).then(name => { if (name) setSaved(`Saved a copy as ${name}`); }, onError);
   const note = view?.problem || view?.note || '';
-  return <section id="artifact-panel" className="browser-panel artifact-panel" aria-label="Artifacts">
+  return <section id="artifact-panel" className="browser-panel artifact-panel" aria-label="Files">
     <header className="artifact-head">
       <span className={`artifact-kind artifact-kind-${artifact.kind}`} aria-hidden="true"><Icon name={kindIcon(artifact.kind)} size={17} /></span>
       <div className="artifact-heading">
         {artifacts.length > 1
-          ? <select id="artifact-pick" className="artifact-pick" aria-label="Artifact" value={artifact.id} onChange={event => onPick(event.target.value)}>
+          ? <select id="artifact-pick" className="artifact-pick" aria-label="File" value={artifact.id} onChange={event => onPick(event.target.value)}>
             {artifacts.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
           </select>
           : <h2 id="artifact-title" className="artifact-title">{artifact.title}</h2>}
@@ -85,8 +86,8 @@ export const ArtifactPanel = memo(function ArtifactPanel({ chatId, artifact, art
         {opensInOwnApp(artifact.kind) && <button type="button" id="artifact-open" className="icon-button" onClick={act('open')} aria-label={openLabel(artifact.kind)} title={openLabel(artifact.kind)}><Icon name="external" size={16} /></button>}
         <button type="button" id="artifact-reveal" className="icon-button" onClick={act('reveal')} aria-label="Show in its folder" title="Show in its folder"><Icon name="folder" size={16} /></button>
         {canSplit && <button type="button" className="icon-button" onClick={onWide} aria-pressed={wide}
-          aria-label={wide ? 'Show the chat beside the artifact' : 'Give the artifact the whole pane'} title={wide ? 'Show the chat beside the artifact' : 'Hide the chat'}><Icon name="panel" size={16} /></button>}
-        <button type="button" id="artifact-close" className="icon-button" onClick={onClose} aria-label={solo ? 'Back to the chat' : 'Close the artifact panel'}
+          aria-label={wide ? 'Show the chat beside the file' : 'Give the file the whole pane'} title={wide ? 'Show the chat beside the artifact' : 'Hide the chat'}><Icon name="panel" size={16} /></button>}
+        <button type="button" id="artifact-close" className="icon-button" onClick={onClose} aria-label={solo ? 'Back to the chat' : 'Close the Files panel'}
           title={solo ? 'Back to the chat' : 'Close the panel'}>×</button>
       </div>
     </header>

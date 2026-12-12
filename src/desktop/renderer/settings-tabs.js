@@ -10,6 +10,7 @@ export const SETTINGS_TABS = [
   ['permissions', 'Permissions', 'shield'],
   ['system', 'System', 'folder'],
   ['updates', 'Updates', 'download'],
+  ['usage', 'Usage', 'chart'],
 ];
 
 // "Settings, Models" for 'models'. An unknown id is a mistake in the caller.

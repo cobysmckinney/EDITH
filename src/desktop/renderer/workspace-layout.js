@@ -1,16 +1,18 @@
 // Where things show in the window: the tabs (tabs-view.js) and which one is
-// in front, the browser or a document beside it or with the whole place
-// (solo), and the sidebar, which gives way to them when the window is narrow.
-// The rules are plain functions in workspace-view.js.
+// in front, the place open over the chat (Settings, History...: never a tab,
+// and one at a time), the browser or a document beside it or with the whole
+// place (solo), and the sidebar, which gives way to them when the window is
+// narrow. The rules are plain functions in workspace-view.js.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fitsBesideChat } from './browser-panel-view.js';
 import { shownArtifact, artifactToOpen } from './artifact-view.js';
-import { BROWSER_TAB, activateTab, artifactTab, chatTab, closeTab, hideBeside, pageOf, pageTab, parseTab, pruneTabs, showBeside,
+import { BROWSER_TAB, activateTab, artifactTab, canSitBeside, chatTab, closeTab, hideBeside, pageOf, parseTab, pruneTabs, showBeside,
   storedTabs, tabAfterShortcut, tabKind } from './tabs-view.js';
 import { readStoredFlag as readFlag, writeStoredFlag as writeFlag, readStoredText, writeStoredText } from './stored-flag.js';
 import { useStableCallback } from './ui.jsx';
-import { artifactsToggle, readTabs, replaceSide, sameTabs, sideLayout, sidebarForPanel, tabsToKeep, tabsWithSelected, toggleSideWide,
+import { artifactsToggle, placeToShow, readTabs, replaceSide, sameTabs, sideLayout, sidebarForPanel, tabsToKeep, tabsWithSelected, toggleSideWide,
   visibleTabs } from './workspace-view.js';
+import { placeOffered } from './nav-view.js';
 
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
@@ -51,9 +53,15 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const collapsedRef = useRef(collapsed);
   collapsedRef.current = collapsed;
-  // What the tab in front shows: 'chat', a page id, 'browser' or 'artifact'
-  // ('none' with no tab open).
-  const page = pageOf(tabs.active) ?? 'none';
+  // The place open over the chat (a page id: 'settings', 'history'...), or null.
+  const [place, setPlace] = useState(null);
+  const placeRef = useRef(place);
+  placeRef.current = place;
+  const featurePacksRef = useRef(featurePacks);
+  featurePacksRef.current = featurePacks;
+  // What the main area shows: a place, or what the tab in front shows
+  // ('chat', 'browser' or 'artifact'; 'none' with no tab open).
+  const page = place ?? pageOf(tabs.active) ?? 'none';
   // The last document shown of each chat, for the header's Artifacts button.
   const lastArtifact = useRef(new Map());
   // The selection the main process makes next (after closing or settling
@@ -69,24 +77,36 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
     if (tell) api.chats.activate(tab.chatId).catch(report);
   };
   const changeTabs = (change, tell = true) => { const next = updateTabs(change); selectShown(next, tell); return next; };
-  // Brings a chat's tab to the front (opening it). tell: false when the main
-  // process already made it the active chat.
+  // Brings a chat's tab to the front (opening it), in the place of a place
+  // shown. tell: false when the main process already made it the active chat.
   const showChat = useCallback((chatId, tell = true) => {
     if (!chatId) return;
+    setPlace(null);
     updateTabs(state => activateTab(state, chatTab(chatId)));
     if (chatId !== storeRef.current.selectedChatId) dispatch({ type: 'select', chatId });
     if (tell) api.chats.activate(chatId).catch(report);
   }, []);
-  // Shows a page (or the chat) in front, in its own tab.
+  // Shows a place in the main area, in the place of the one shown (no tab),
+  // or the chat ('chat'). A place this platform lacks is not opened.
   const openPage = useCallback((target, chatId = storeRef.current.selectedChatId) => {
-    if (target === 'chat') showChat(chatId, chatId !== storeRef.current.selectedChatId);
-    else updateTabs(state => activateTab(state, pageTab(target)));
+    if (target === 'chat') { setPlace(null); showChat(chatId, chatId !== storeRef.current.selectedChatId); return; }
+    const next = placeToShow(target, featurePacksRef.current);
+    if (next) setPlace(next);
   }, []);
-  // Where the browser or a document opens: beside the chat or page in front
-  // when the window has room for both (the sidebar gives way if it must),
-  // otherwise in front.
-  const openSideTab = key => changeTabs(state => (fitsBesideChat(window.innerWidth, true) ? showBeside(state, key) : activateTab(state, key)));
-  const visible = () => visibleTabs(tabsRef.current, window.innerWidth, collapsedRef.current);
+  // "Back to chat", Escape or Ctrl+W on a place: the chat in view comes back.
+  const back = useCallback(() => {
+    openPage('chat');
+    requestAnimationFrame(() => document.getElementById('input')?.focus());
+  }, []);
+  // Where the browser or a document opens: beside the chat (or the place
+  // over it) when the window has room for both (the sidebar gives way if it
+  // must), otherwise in front, in the place of a place shown.
+  const openSideTab = key => {
+    const next = changeTabs(state => (fitsBesideChat(window.innerWidth, true) ? showBeside(state, key) : activateTab(state, key)));
+    if (canSitBeside(next.active)) setPlace(null);
+    return next;
+  };
+  const visible = () => visibleTabs(tabsRef.current, window.innerWidth, collapsedRef.current, placeRef.current);
   const showBrowser = useCallback(() => { if (!visible().includes(BROWSER_TAB)) openSideTab(BROWSER_TAB); }, []);
   // Wingman opened a page: the browser shows unless the user closed it; a
   // page that needs the user always shows.
@@ -133,23 +153,27 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
     closeSidebarIfNarrow();
   }, []);
 
-  const { wantsBeside, sideInFront, besideShown, besideCovers, sideKey, solo } = sideLayout(tabs, windowWidth, collapsed);
+  const { wantsBeside, sideInFront, besideShown, besideCovers, sideKey, solo } = sideLayout(tabs, windowWidth, collapsed, place);
   shownRef.current = { page, solo };
   const coversRef = useRef(false);
   coversRef.current = besideCovers;
-  // A tab of the strip was clicked: a chat or a page as if picked in the
-  // sidebar (navigate: how a page opens), the browser or a document as it is.
-  const activate = useCallback((key, navigate) => {
-    // The chat or page in front is covered (a narrow window): it comes back into view.
+  // A tab of the strip was clicked: a chat as if picked in the sidebar, the
+  // browser or a document as it is. Either takes the place of a place shown.
+  const activate = useCallback(key => {
+    // The chat in front is covered (a narrow window): it comes back into view.
     if (key === tabsRef.current.active && coversRef.current) updateTabs(hideBeside);
+    setPlace(null);
     const tab = parseTab(key);
     if (tab?.kind === 'chat') select(tab.chatId);
-    else if (tab?.kind === 'page') navigate(tab.page);
     else changeTabs(state => activateTab(state, key));
   }, []);
   // The tab a shortcut moves to (Ctrl+Tab, Ctrl+1..9), or null.
   const tabForShortcut = useCallback(move => tabAfterShortcut(tabsRef.current, move), []);
-  const closeFrontTab = useCallback(() => { if (tabsRef.current.active) closeTabKey(tabsRef.current.active); }, []);
+  // Ctrl+W: on a place, back to the chat; otherwise the tab in front closes.
+  const closeFront = useCallback(() => {
+    if (placeRef.current) back();
+    else if (tabsRef.current.active) closeTabKey(tabsRef.current.active);
+  }, []);
 
   // The sidebar makes room for the browser or a document beside, and comes
   // back when neither is on screen any more.
@@ -171,8 +195,8 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
     followSelection.current = false;
     updateTabs(state => tabsWithSelected(state, selectedId, follow));
   }, [selectedId]);
-  // Tabs of chats that were closed, of documents no longer in their chat, and
-  // of pages this platform does not have, close (tabsToKeep).
+  // Tabs of chats that were closed and of documents no longer in their chat
+  // close (tabsToKeep).
   const listedChats = useRef(null);
   useEffect(() => {
     if (!launched) return;
@@ -180,10 +204,12 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
     const seen = listedChats.current;
     listedChats.current = new Set([...(seen ?? []), ...open]);
     const before = tabsRef.current;
-    const next = updateTabs(state => pruneTabs(state, tabsToKeep({ open, seen, chats: store.chats, featurePacks })));
+    const next = updateTabs(state => pruneTabs(state, tabsToKeep({ open, seen, chats: store.chats })));
     // The chat in front closed: the main process picks the next one.
     if (tabKind(before.active) === 'chat' && before.active !== next.active) followSelection.current = true;
-  }, [store.list, store.chats, launched, featurePacks]);
+  }, [store.list, store.chats, launched]);
+  // A place this platform turns out not to have (the overview came later) closes.
+  useEffect(() => { if (place && !placeOffered(place, featurePacks)) setPlace(null); }, [place, featurePacks]);
   // Wingman made or showed a document in the chat on screen.
   const artifactSeen = useRef(null);
   const artifactRequest = page === 'chat' ? chat?.artifactRequest ?? null : null;
@@ -217,8 +243,8 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   const openLink = useStableCallback(url => { api.browser.open(url).then(showBrowser, report); });
 
   return {
-    tabs, page, collapsed, sideKey, solo, besideShown, browserShown, artifactChat, artifact, canSplit,
-    showChat, select, openPage, activate, tabForShortcut, closeTabKey, closeFrontTab, closeChatTab,
+    tabs, page, place, collapsed, sideKey, solo, besideShown, browserShown, artifactChat, artifact, canSplit,
+    showChat, select, openPage, back, activate, tabForShortcut, closeTabKey, closeFront, closeChatTab,
     followBrowser, toggleBrowser, closeBrowser, showArtifact, toggleArtifacts, pickArtifact, closeShownArtifact, toggleWide, openLink,
     toggleSidebar, showSidebar, hideSidebar, closeSidebarIfNarrow,
   };

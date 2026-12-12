@@ -109,8 +109,8 @@ test("the data module refuses anything but an existing change id", () => {
 });
 
 test("Changes is in the sidebar only with the Windows admin pack, and its folder opens only there", () => {
-  assert.ok(navLayout({ windowsAdmin: true }).more.some((page) => page.id === "changes"));
-  assert.ok(!navLayout({}).more.some((page) => page.id === "changes"));
+  assert.ok(navLayout({ windowsAdmin: true }).places.some((page) => page.id === "changes"));
+  assert.ok(!navLayout({}).places.some((page) => page.id === "changes"));
   assert.equal(desktopData.FOLDERS.changes, windows ? CHANGES_DIR : undefined);
   // main.js reaches the records only through changesData(), which refuses
   // off the pack's platforms, and the preload offers no way to change one.

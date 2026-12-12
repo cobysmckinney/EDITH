@@ -4,6 +4,7 @@
 // search match to reveal. Each request is { ..., nonce } and lasts one visit.
 import { useCallback, useEffect, useState } from 'react';
 import { useStableCallback } from './ui.jsx';
+import { USAGE_SETTINGS_TAB } from './nav-view.js';
 
 const api = window.edith;
 
@@ -22,9 +23,12 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   const [helpRequest, setHelpRequest] = useState(null); // { topic, query, nonce }: the Help page, on a topic or search
   const [historySearch, setHistorySearch] = useState(0); // changes when History's search should take the keyboard
 
+  // navigate(place) opens a place in the main area (useWorkspaceLayout).
   // navigate('settings', tab) opens a Settings tab; without one, the last
   // tab shown. Until setup is done Settings opens on Models (providers).
-  const navigate = useCallback(async (target, tab) => {
+  // Usage, a page before Wingman 27, is Settings, Usage.
+  const navigate = useCallback(async (requested, requestedTab) => {
+    const [target, tab] = requested === 'usage' ? ['settings', USAGE_SETTINGS_TAB] : [requested, requestedTab];
     openPage(target);
     closeSidebarIfNarrow();
     if (target !== 'settings') return;

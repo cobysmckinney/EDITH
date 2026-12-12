@@ -356,30 +356,31 @@ test("the demo takes focus only after the visitor's own click or key, not after 
 const { fitsBesideChat, SIDEBAR_WIDTH, SIDE_BY_SIDE_MIN_WIDTH } = await import("../src/desktop/renderer/browser-panel-view.js");
 const tabsView = await import("../src/desktop/renderer/tabs-view.js");
 
-test("asking for a chat or a page brings it in front of the browser, whose tab stays open", async () => {
+test("asking for a chat or a place brings it in front of the browser, whose tab stays open", async () => {
   const roomy = SIDE_BY_SIDE_MIN_WIDTH + SIDEBAR_WIDTH + 100, snug = SIDE_BY_SIDE_MIN_WIDTH + 100, tight = SIDE_BY_SIDE_MIN_WIDTH - 50;
   // Room for chat and browser side by side, with the sidebar or without it.
   assert.equal(fitsBesideChat(roomy, false), true);
   assert.equal(fitsBesideChat(snug, false), false);
   assert.equal(fitsBesideChat(snug, true), true);
   assert.equal(fitsBesideChat(tight, true), false);
-  // The browser in front of everything: a chat or a page comes to the front.
+  // The browser in front of everything: a chat comes to the front.
   const chat = tabsView.chatTab("chat-00000000000a");
   let state = tabsView.activateTab(tabsView.activateTab(tabsView.EMPTY_TABS, chat), tabsView.BROWSER_TAB);
   assert.equal(state.active, tabsView.BROWSER_TAB);
-  for (const key of [chat, tabsView.pageTab("settings")]) {
-    const next = tabsView.activateTab(state, key);
-    assert.equal(next.active, key);
-    assert.ok(next.keys.includes(tabsView.BROWSER_TAB), "the browser's tab stays open");
-  }
+  const next = tabsView.activateTab(state, chat);
+  assert.equal(next.active, chat);
+  assert.ok(next.keys.includes(tabsView.BROWSER_TAB), "the browser's tab stays open");
   // The browser opens beside the chat when the window has room for both
   // without the sidebar (which gives way), otherwise in front.
   const layout = (await import("node:fs")).readFileSync(new URL("../src/desktop/renderer/workspace-layout.js", import.meta.url), "utf8");
-  assert.match(layout, /const openSideTab = key => changeTabs\(state => \(fitsBesideChat\(window\.innerWidth, true\) \? showBeside\(state, key\) : activateTab\(state, key\)\)\);/);
+  assert.match(layout, /const next = changeTabs\(state => \(fitsBesideChat\(window\.innerWidth, true\) \? showBeside\(state, key\) : activateTab\(state, key\)\)\);/);
   assert.match(layout, /sidebarForPanel\(\{ wantsBeside, sideInFront, collapsed, hiddenForPanel: sidebarHiddenForPanel\.current, windowWidth: window\.innerWidth \}\)/);
-  assert.match(layout, /sideLayout\(tabs, windowWidth, collapsed\)/);
+  assert.match(layout, /sideLayout\(tabs, windowWidth, collapsed, place\)/);
   // The rules themselves (workspace-view.js; more in desktop-layout.test.js).
   const { sideLayout, sidebarForPanel } = await import("../src/desktop/renderer/workspace-view.js");
+  // A place asked for covers the browser in front; the browser's tab stays open.
+  assert.equal(sideLayout(state, roomy, false, "settings").sideKey, null);
+  assert.match(layout, /if \(canSitBeside\(next\.active\)\) setPlace\(null\);/, "the browser brought to the front takes the place of a place");
   const beside = tabsView.showBeside(tabsView.activateTab(tabsView.EMPTY_TABS, chat), tabsView.BROWSER_TAB);
   assert.equal(sideLayout(beside, snug, true).besideShown, true);
   assert.equal(sideLayout(beside, snug, false).besideShown, false, "the sidebar takes the room");
@@ -695,7 +696,7 @@ test("useLoader reloads on its refresh and key only, never on the fetcher's iden
   const keyed = [
     ["ActivityDrawer.jsx", /useLoader\(\(\) => \(chatId \? api\.chats\.context\(chatId\) : Promise\.resolve\(null\)\), refresh, chatId\)/],
     ["ActivityDrawer.jsx", /useLoader\(\(\) => \(chatId \? api\.chats\.usage\(chatId\) : Promise\.resolve\(null\)\), refresh, chatId\)/],
-    ["UsagePage.jsx", /useLoader\(\(\) => api\.usageReport\(period\), refresh, period\)/],
+    ["UsageSettings.jsx", /useLoader\(\(\) => api\.usageReport\(period\), refresh, period\)/],
     ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.source\(name\), 0, name\)/],
     ["SkillsPage.jsx", /useLoader\(\(\) => api\.learning\.history\(name\), refresh, name\)/],
     ["window-store.js", /useLoader\(\(\) => api\.overview\(overviewSince\), refresh, overviewSince\)/],
@@ -729,7 +730,7 @@ test("a streamed frame re-renders only what shows it (#528)", async () => {
   // What App re-renders on every frame is memoized, with props that keep their identity.
   const memoized = [["ChatView.jsx", "ChatView"], ["ActivityDrawer.jsx", "ActivityDrawer"], ["ActivityDrawer.jsx", "LogLine"], ["BrowserPanel.jsx", "BrowserPanel"],
     ["ArtifactPanel.jsx", "ArtifactPanel"], ["MemoryPage.jsx", "MemoryPage"], ["BotsPage.jsx", "BotsPage"], ["SchedulePage.jsx", "SchedulePage"], ["SkillsPage.jsx", "SkillsPage"],
-    ["ScriptsPage.jsx", "ScriptsPage"], ["ChangesPage.jsx", "ChangesPage"], ["UsagePage.jsx", "UsagePage"], ["HistoryPage.jsx", "HistoryPage"], ["HelpPage.jsx", "HelpPage"],
+    ["ScriptsPage.jsx", "ScriptsPage"], ["ChangesPage.jsx", "ChangesPage"], ["UsageSettings.jsx", "UsageSettings"], ["HistoryPage.jsx", "HistoryPage"], ["HelpPage.jsx", "HelpPage"],
     ["SettingsPanel.jsx", "SettingsPanel"]];
   for (const [file, name] of memoized) assert.match(await rendererSource(file), new RegExp(`const ${name} = memo\\(function ${name}\\(`), name);
   const app = await rendererSource("App.jsx");

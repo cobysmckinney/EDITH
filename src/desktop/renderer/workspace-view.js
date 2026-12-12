@@ -1,10 +1,12 @@
 // What the window shows where, worked out from its tabs (tabs-view.js), the
-// window's width and the sidebar: plain functions, so they can be tested
-// without React. useWorkspaceLayout (workspace-layout.js) holds the state.
+// place open over the chat (Settings, History...), the window's width and the
+// sidebar: plain functions, so they can be tested without React.
+// useWorkspaceLayout (workspace-layout.js) holds the state.
 import { fitsBesideChat } from './browser-panel-view.js';
 import { EMPTY_TABS, activateTab, addTab, chatTab, closeTab, parseTab, restoredTabs, showBeside, tabKind } from './tabs-view.js';
+import { isPlace, placeOffered } from './nav-view.js';
 
-const isMain = key => ['chat', 'page'].includes(tabKind(key));
+const isMain = key => tabKind(key) === 'chat';
 const isSide = key => ['browser', 'artifact'].includes(tabKind(key));
 
 // The tabs saved in this window's storage (JSON text), or none.
@@ -15,14 +17,15 @@ export function readTabs(text) {
 export const sameTabs = (a, b) => a.active === b.active && a.beside === b.beside && a.lastMain === b.lastMain && a.lastBeside === b.lastBeside
   && a.keys.length === b.keys.length && a.keys.every((key, at) => key === b.keys[at]);
 
-// The browser or a document beside the chat or page in front: when the
-// window has room for both, if need be without the sidebar. Too narrow for
-// both: the one beside has the whole place (covers) until the window is wide
-// enough again. sideKey: the browser or document on screen, in front of
-// everything (solo) or beside.
-export function sideLayout(tabs, windowWidth, collapsed) {
+// The browser or a document beside the chat in front, or beside the place
+// open over it: when the window has room for both, if need be without the
+// sidebar. Too narrow for both: the one beside has the whole place (covers)
+// until the window is wide enough again. A place covers a browser or
+// document that was in front. sideKey: the browser or document on screen, in
+// front of everything (solo) or beside.
+export function sideLayout(tabs, windowWidth, collapsed, place = null) {
   const wantsBeside = Boolean(tabs.beside) && isMain(tabs.active);
-  const sideInFront = isSide(tabs.active);
+  const sideInFront = isSide(tabs.active) && !place;
   const besideShown = wantsBeside && fitsBesideChat(windowWidth, collapsed);
   const besideCovers = wantsBeside && !besideShown;
   const sideKey = sideInFront ? tabs.active : wantsBeside ? tabs.beside : null;
@@ -30,9 +33,11 @@ export function sideLayout(tabs, windowWidth, collapsed) {
 }
 
 // What is on screen: the tab in front, and the one beside it (which has the
-// whole place instead when the window is too narrow for both).
-export function visibleTabs(tabs, windowWidth, collapsed) {
+// whole place instead when the window is too narrow for both). A place over
+// a browser or document in front hides it.
+export function visibleTabs(tabs, windowWidth, collapsed, place = null) {
   const { active, beside } = tabs;
+  if (place && isSide(active)) return [];
   if (!beside || !isMain(active)) return [active];
   return fitsBesideChat(windowWidth, collapsed) ? [active, beside] : [beside];
 }
@@ -46,17 +51,16 @@ export function sidebarForPanel({ wantsBeside, sideInFront, collapsed, hiddenFor
   return null;
 }
 
-// Which tabs stay open: not those of chats that were closed, of documents no
-// longer in their chat, or of pages this platform does not have. open: the
+// Which tabs stay open: not those of chats that were closed, or of documents
+// no longer in their chat. open: the
 // ids of the listed chats; seen: those listed before (null at launch, when
 // the list is complete). A chat is closed when it left the list: one just
 // made or opened may have its tab before the list names it.
-export function tabsToKeep({ open, seen, chats, featurePacks }) {
+export function tabsToKeep({ open, seen, chats }) {
   const closed = id => !open.has(id) && (!seen || seen.has(id));
   return key => {
     const tab = parseTab(key);
     if (tab.kind === 'chat') return !closed(tab.chatId);
-    if (tab.kind === 'page') return !['scripts', 'changes'].includes(tab.page) || !featurePacks || featurePacks.windowsAdmin === true;
     if (tab.kind !== 'artifact') return true;
     const owner = chats[tab.chatId];
     if (!owner || closed(tab.chatId) || owner.conversation !== tab.conversation) return false;
@@ -66,13 +70,21 @@ export function tabsToKeep({ open, seen, chats, featurePacks }) {
 
 // The chat the main process made active gets a tab: in front when a chat
 // was in front (or nothing was, or follow: the chat in front was just closed
-// or settled), otherwise behind the page in front.
+// or settled), otherwise behind the browser or document in front. A place
+// open over the chat stays open.
 export function tabsWithSelected(state, chatId, follow) {
   const key = chatTab(chatId);
   return follow || !state.active || tabKind(state.active) === 'chat' ? activateTab(state, key) : addTab(state, key);
 }
 
-// The header's Artifacts button: with one of the chat's documents on screen
+// The place to show after a request for one (null: none). A place this
+// platform does not offer (Scripts and Changes without the Windows admin
+// pack) is not opened; featurePacks: the overview's, null until it arrives.
+export function placeToShow(target, featurePacks) {
+  return isPlace(target) && placeOffered(target, featurePacks) ? target : null;
+}
+
+// The header's Files button: with one of the chat's documents on screen
 // it closes that tab ({ close }); otherwise it shows the last one shown, or
 // the newest ({ show }). null: the chat has none.
 export function artifactsToggle(visible, chatId, artifacts, lastShownId) {

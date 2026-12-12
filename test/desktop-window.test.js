@@ -123,7 +123,7 @@ test("the renderer counts chats that wait on the user and follows a clicked noti
     { id: "chat-000000000003", status: "error" }, { id: "chat-000000000004", status: "working" },
     { id: "chat-000000000005", status: "done", settled: true }, { id: "chat-000000000006", status: "idle" },
   ];
-  assert.equal(waitingOnUser(list), 3);
+  assert.equal(waitingOnUser(list), 2, "an approval and a problem; a result not read yet does not wait on the user");
   let store = receiveEvents(createStore(), [{ type: "chats:status", chats: list.map((item) => ({ ...item, title: "t" })), activeChatId: list[0].id }]);
   assert.equal(store.showChatRequest, 0);
   store = receiveEvents(store, [{ type: "show-chat", id: "chat-000000000003" }]);

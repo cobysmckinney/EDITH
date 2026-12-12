@@ -18,7 +18,7 @@ import { filterBots, botStatus } from "../src/desktop/renderer/bots-view.js";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 test("a Settings pointer names a tab by its id", () => {
-  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "models", "subagents", "connections", "web", "permissions", "system", "updates"]);
+  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "models", "subagents", "connections", "web", "permissions", "system", "updates", "usage"]);
   assert.equal(settingsPointer("models"), "Settings, Models");
   assert.equal(settingsPointer("system"), "Settings, System");
   assert.equal(settingsPointer("updates"), "Settings, Updates");
