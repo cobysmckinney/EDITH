@@ -6,6 +6,7 @@ import { Field, whenLabel, LineDiff } from './ui.jsx';
 import { schedulerNotice, offerBackground, backgroundOfferText, backgroundOfferDismissed, dismissBackgroundOffer, DAYS,
   scheduleFileNoticeText, scheduleFileNoticeDismissed, dismissScheduleFileNotice } from './schedule-view.js';
 import { outcomeTagClass } from './outcome-tags.js';
+import { refusedStepsLine } from '../../approval-wording.js';
 
 const api = window.edith;
 
@@ -103,14 +104,17 @@ export function RunItem({ run, bot = null, onOpenSession }) {
   const [changes, setChanges] = useState(false);
   const changed = Boolean(bot) && Number.isSafeInteger(run.notebookVersion);
   const errors = Array.isArray(run.errors) ? run.errors.filter(error => typeof error === 'string' && error) : [];
+  // Steps refused for want of an approval, with the mode the run worked in.
+  const refused = refusedStepsLine(run.approval);
   return <li className="bot-run">
-    <button type="button" className="bot-run-head" aria-expanded={open} onClick={() => setOpen(value => !value)} disabled={!run.report && !run.session && !changed && !errors.length}>
+    <button type="button" className="bot-run-head" aria-expanded={open} onClick={() => setOpen(value => !value)} disabled={!run.report && !run.session && !changed && !errors.length && !refused}>
       <span className={outcomeTagClass(run.outcome)}>{run.outcome}</span>
       <span>{run.started ? whenLabel(run.started) : 'Unknown time'}</span>
       {changed && <span className="tag tag-sage">Notebook changed</span>}
     </button>
     {open && <div className="bot-run-body">
       {run.report && <div className="report"><Markdown text={run.report} /></div>}
+      {refused && <p className="row-text">{refused}</p>}
       {errors.length > 0 && <div className="bot-run-errors"><h4>Errors</h4><ul>{errors.map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
       {changed && (changes
         ? <RunNotebookChange bot={bot} version={run.notebookVersion} />
