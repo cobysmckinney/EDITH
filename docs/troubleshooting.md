@@ -8,6 +8,14 @@ Each pack is gzip-compressed JSON, base64 between BEGIN and END markers: version
 
 `/debug` lists saved packs; `/debug save` takes a snapshot now.
 
+## When Wingman closed unexpectedly
+
+If the desktop app was killed, crashed hard or the computer lost power, the next start says "Wingman closed unexpectedly at 14:02" once, with Details, which opens the debug pack saved for it (a `previous_run_unclean` incident: when that run started and was last seen, its version, and the names of its last events). Chats that were open open again; a step that was still running is shown with its outcome unknown and is never run again by itself, so check it before trying again. A clean quit leaves no notice. Wingman learns of this from its launch record in `~/.edith/run`, which the update rollback uses too.
+
+## Crash dumps
+
+When a process of the desktop app crashes in native code (the window, the graphics process, a helper process), a crash dump is written to `~/.edith/crashes`; the newest 10 are kept. Nothing uploads them, and Wingman has no reporting feature. A dump holds part of the process's memory, which can include what was on screen or in a chat, so it leaves the computer only if you attach it yourself. Debug packs list the dumps by name and size only, never their contents.
+
 ## The debug command
 
 `node src/main.js debug` (`edith debug` where that command is installed, `npm run debug` in a checkout) saves a snapshot and prints its path. It needs neither npm nor a desktop that starts, and in an installed copy it runs in the active release, so the pack names that release.

@@ -27,6 +27,7 @@ Everything Wingman stores for you is in `~/.edith` (on Windows, `%USERPROFILE%\.
 | `outputs/` | Full copies of results too large to show. |
 | `usage.json` | Daily token and cost totals. |
 | `logs/`, `debug/` | The metadata-only event log and saved debug packs; see [Troubleshooting](troubleshooting.md). |
+| `crashes/` | Crash dumps of the desktop app's processes, newest 10 kept. Never uploaded; they hold process memory, so share one only on purpose. See [Troubleshooting](troubleshooting.md). |
 | `background` | Chat and recovery ids of chats finishing without a window. |
 | `connections.json` | Legacy only: the retired Microsoft connector's tokens, if present. Never opened by Wingman and refused to the model's file tools. |
 | `notes.md` | Legacy only: old notes, no longer sent with requests; Settings offers to import them into AGENTS.md. |
