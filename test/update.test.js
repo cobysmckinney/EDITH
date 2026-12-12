@@ -790,6 +790,8 @@ test("a manifest whose signature does not match is read once more before it is r
     const reads = [];
     let index = -1;
     const download = async (url) => {
+      // No format-3 envelope: the format-2 pair is read.
+      if (url.includes("/releases/")) throw Object.assign(new Error(`${url} was not found.`), { notFound: true });
       reads.push(url.split("/").pop());
       if (!url.endsWith(".sig")) index++;
       const [bytes, signature] = pairs[Math.min(index, pairs.length - 1)];

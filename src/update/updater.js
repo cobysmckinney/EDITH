@@ -18,12 +18,17 @@ import { renameWithRetry } from "../store-file.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
 import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
 import { currentRelease, isExpired, isNewer, parseChannelManifest, sameCommit, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
+import { readEnvelope, updateSources, MAX_ENVELOPE_BYTES } from "./release-envelope.js";
 import { outranksAcrossChannels, preferredRelease } from "./version-scheme.js";
 import { CHANNELS, channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 import { readEnv } from "../env-names.js";
 
-// The release tree on the Wingman website (channels/, source/, objects/, modules/,
-// electron/). WINGMAN_UPDATE_URL (or EDITH_UPDATE_URL) overrides it (https:// or http://).
+// The format-2 release tree on the Wingman website (channels/, source/,
+// objects/, modules/, models/). Releases are read first from the format-3
+// envelopes beside it, with their files on GitHub Releases, and from this
+// tree when there is none (updateSources, src/update/release-envelope.js).
+// WINGMAN_UPDATE_URL (or EDITH_UPDATE_URL) overrides it (https:// or http://),
+// and every other address with it.
 export const DEFAULT_UPDATE_URL = "https://agent.ascii.computer/content/";
 export const UPDATES_DIR = join(CONFIG_DIR, "updates");
 export const LAST_UPDATE_PATH = join(UPDATES_DIR, "last-update.json");
@@ -69,14 +74,15 @@ async function streamToFile(url, partial, manifest, { retrieve, onProgress, sign
   return { size: received, sha256: hash.digest("hex") };
 }
 
-// Downloads manifest.file (relative to baseUrl) to path, checking its size
+// Downloads manifest.file (relative to baseUrl, or manifest.url when a
+// format-3 manifest gave the file's release asset) to path, checking its size
 // and SHA-256 against the signed manifest before it is kept.
 // downloadFile(url, path, options), when given (curl.exe on Windows), writes
 // the file itself; it is hashed after. mismatch: the error for a bad file.
 export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(), retrieve = transportRetrieve, downloadFile = null,
   onProgress = () => {}, signal, mismatch = "The downloaded release did not match its signed checksum, so it was discarded. Try again." } = {}) {
   const partial = `${path}.part`;
-  const url = `${baseUrl}${manifest.file}`;
+  const url = manifest.url ?? `${baseUrl}${manifest.file}`;
   let result;
   try {
     if (downloadFile) {
@@ -206,20 +212,38 @@ async function downloadSigned(url, { download, maxBytes, publicKeys, signal, ret
   }
 }
 
+// The channel's format-3 envelope (releases/<channel>.json), its signature
+// checked: the release, with an address on each file it downloads. Rejects
+// with error.notFound when there is none.
+async function envelopeManifest(channel, { sources, download, publicKeys, signal }) {
+  const bytes = await download(`${sources.releases}${channel}.json`, { maxBytes: MAX_ENVELOPE_BYTES, signal });
+  return readEnvelope(bytes, channel, { publicKeys, assetBase: sources.assets });
+}
+
+// The channel's format-2 manifest (channels/<channel>.json and its .sig).
+async function contentManifest(channel, { sources, download, publicKeys, signal, signatureRetryMs }) {
+  const bytes = await downloadSigned(`${sources.content}channels/${channel}.json`, { download, maxBytes: MAX_CHANNEL_MANIFEST_BYTES, publicKeys, signal,
+    ...(signatureRetryMs === undefined ? {} : { retryMs: signatureRetryMs }) });
+  return parseChannelManifest(bytes, channel);
+}
+
 // One channel's newest release, or null if the server has no manifest for
-// the channel. Throws when it has expired (error.expired), is malformed or is
-// not signed. Only channel manifests are read: they expire, so a server cannot
-// keep serving an old release forever.
+// the channel: its format-3 envelope, else (while releases move to GitHub,
+// until 27.2) its format-2 manifest. Throws when it has expired
+// (error.expired), is malformed or is not signed. Only channel manifests are
+// read: they expire, so a server cannot keep serving an old release forever.
 export async function channelManifest(channel, { baseUrl = updateBaseUrl(), download = downloadBuffer, publicKeys, signal, now = Date.now(), signatureRetryMs } = {}) {
-  let bytes;
-  try {
-    bytes = await downloadSigned(`${baseUrl}channels/${channel}.json`, { download, maxBytes: MAX_CHANNEL_MANIFEST_BYTES, publicKeys, signal,
-      ...(signatureRetryMs === undefined ? {} : { retryMs: signatureRetryMs }) });
-  } catch (error) {
-    if (error.notFound) return null;
-    throw error;
+  const options = { sources: updateSources(baseUrl), download, publicKeys, signal, signatureRetryMs };
+  let manifest;
+  try { manifest = await envelopeManifest(channel, options); }
+  catch (error) {
+    if (!error.notFound) throw error;
+    try { manifest = await contentManifest(channel, options); }
+    catch (fallbackError) {
+      if (fallbackError.notFound) return null;
+      throw fallbackError;
+    }
   }
-  const manifest = parseChannelManifest(bytes, channel);
   if (isExpired(manifest, now)) {
     throw Object.assign(new Error(`The ${channel} release information on the update server expired on ${manifest.expires.slice(0, 10)}, so it was not used. Ask whoever publishes Wingman to republish it.`), { expired: true });
   }

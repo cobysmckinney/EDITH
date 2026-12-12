@@ -5,12 +5,16 @@
 // It installs the newest release of the channel from the release server, or
 // brings the copy installed in <folder> up to date. This file is only the
 // bootstrap; the release installs itself:
-//   1. downloads channels/<channel>.json and its .sig, and refuses it unless
-//      the Ed25519 signature is from the Wingman release key below (the same
-//      keys as src/update/release-key.js) and it has not expired;
-//   2. downloads the release's source archive (source/<sha256>.zip), refuses
-//      it unless its size and SHA-256 match that signed manifest, and unpacks
-//      it into a temporary folder;
+//   1. downloads the channel's signed release information, and refuses it
+//      unless the Ed25519 signature is from the Wingman release key below
+//      (the same keys as src/update/release-key.js) and it has not expired:
+//      the format-3 envelope https://agent.ascii.computer/releases/<channel>.json,
+//      else (where there is none yet) channels/<channel>.json and its .sig
+//      under --base (src/update/release-envelope.js has the format);
+//   2. downloads the release's source archive (from its GitHub Release asset
+//      for format 3, else source/<sha256>.zip), refuses it unless its size
+//      and SHA-256 match that signed manifest, and unpacks it into a
+//      temporary folder;
 //   3. runs that release's own src/update/install-release.js, which installs
 //      it with the app's updater code (src/update/updater.js, versions.js):
 //      the files from the same archive, each checked against the manifest's
@@ -36,6 +40,12 @@ import tls from "node:tls";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const DEFAULT_BASE = "https://agent.ascii.computer/content/";
+// Format 3 (src/update/release-envelope.js, copied because this file runs
+// alone; test/release-envelope.test.js checks they agree): the envelope
+// folder and the fixed prefix of release asset addresses.
+export const DEFAULT_RELEASES = "https://agent.ascii.computer/releases/";
+export const RELEASE_ASSET_URL = "https://github.com/cobysmckinney/EDITH/releases/download/";
+const ENVELOPE_FORMAT = 3;
 // Ed25519, SPKI PEM. Keep in sync with src/update/release-key.js (a test checks).
 export const RELEASE_PUBLIC_KEYS = Object.freeze([
   "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAt/YSii83MQElF5uSmLekHqIDl2TzlmKnwo2Hu/Mdv74=\n-----END PUBLIC KEY-----\n",
@@ -197,24 +207,60 @@ export function verifySignature(bytes, signatureText, publicKeys = RELEASE_PUBLI
 class Expired extends Error {}
 class NotFound extends Error {}
 
+// Where releases are read, from the format-2 base (--base, WINGMAN_UPDATE_URL
+// or DEFAULT_BASE), as src/update/release-envelope.js's updateSources: the
+// default base gives the website and GitHub Releases; any other serves both
+// layouts itself (releases/<channel>.json, releases/download/<tag>/<asset>).
+export function updateSources(base = DEFAULT_BASE) {
+  const content = base.endsWith("/") ? base : `${base}/`;
+  if (content === DEFAULT_BASE) return { releases: DEFAULT_RELEASES, assets: RELEASE_ASSET_URL, content };
+  return { releases: `${content}releases/`, assets: `${content}releases/download/`, content };
+}
+
+// One path segment of letters, digits, ".", "_" and "-", never "..": a
+// manifest names a tag and an asset, never a host.
+const TAG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const ASSET = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const segment = (pattern, text) => typeof text === "string" && pattern.test(text) && !text.includes("..");
+
+// The asset address of the file at a format-2 path, from the manifest's
+// assets ("<asset>" in its own tag, or "<tag>/<asset>"); throws when it
+// names anything else.
+export function assetAddress(assets, path, prefix = RELEASE_ASSET_URL) {
+  const outside = () => new Error("The release manifest names a file outside Wingman's releases.");
+  const files = assets?.files;
+  if (!assets || !segment(TAG, assets.tag) || !files || typeof files !== "object" || !Object.hasOwn(files, path) || typeof files[path] !== "string") throw outside();
+  const parts = files[path].split("/");
+  const [tag, name] = parts.length === 1 ? [assets.tag, parts[0]] : parts.length === 2 ? parts : [null, null];
+  if (!segment(TAG, tag) || !segment(ASSET, name)) throw outside();
+  const url = new URL(`${tag}/${name}`, prefix);
+  if (!url.href.startsWith(prefix) || url.search || url.hash) throw outside();
+  return url.href;
+}
+
 // What the bootstrap needs from a signed channel manifest: the release, its
 // source archive and whether it carries the shared installer. The release's
 // own updater checks the rest (every file's path, size and hash) before it
 // writes anything.
-export function checkManifest(bytes, channel, now = Date.now()) {
+// format 3: the manifest inside an envelope, whose source archive comes from
+// its release asset under assetBase.
+export function checkManifest(bytes, channel, now = Date.now(), { format = 2, assetBase = RELEASE_ASSET_URL } = {}) {
   let manifest;
   try { manifest = JSON.parse(bytes.toString("utf8")); } catch { throw new Error("The release manifest is not valid JSON."); }
   // "EDITH": the name releases were signed under before the rename to Wingman. It stays, so every installed copy keeps accepting them.
-  const valid = manifest && manifest.format === 2 && manifest.name === "EDITH" && manifest.channel === channel &&
+  const valid = manifest && manifest.format === format && manifest.name === "EDITH" && manifest.channel === channel &&
     VERSION.test(manifest.version ?? "") && COMMIT.test(manifest.commit ?? "") && !Number.isNaN(Date.parse(manifest.releasedAt)) &&
     !Number.isNaN(Date.parse(manifest.expires)) && Array.isArray(manifest.files);
   if (!valid) throw new Error("The release manifest is missing fields or has invalid values.");
   if (Date.parse(manifest.expires) <= now) throw new Expired(`The ${channel} release information expired on ${manifest.expires.slice(0, 10)}; ask whoever publishes Wingman to republish it.`);
-  const source = manifest.source ?? null;
-  if (source !== null && !(source && SHA256.test(source.sha256 ?? "") && source.file === `source/${source.sha256}.zip` &&
-    Number.isSafeInteger(source.size) && source.size > 0 && source.size <= MAX_ARCHIVE_BYTES)) {
+  const listed = manifest.source ?? null;
+  if ((listed === null && format === ENVELOPE_FORMAT) || (listed !== null && !(listed && SHA256.test(listed.sha256 ?? "") &&
+    listed.file === `source/${listed.sha256}.zip` && Number.isSafeInteger(listed.size) && listed.size > 0 && listed.size <= MAX_ARCHIVE_BYTES))) {
     throw new Error("The release manifest is missing fields or has invalid values.");
   }
+  // Only the checked fields, and an address only from the assets of format 3.
+  const source = listed && { file: listed.file, size: listed.size, sha256: listed.sha256,
+    ...(format === ENVELOPE_FORMAT ? { url: assetAddress(manifest.assets, listed.file, assetBase) } : {}) };
   const installer = manifest.files.some((entry) => Array.isArray(entry) && entry[0] === INSTALLER_ENTRY);
   return { channel, version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt, source, installer };
 }
@@ -278,11 +324,34 @@ export async function download(url, maxBytes, { fetchImpl = fetch, curl = curlDo
 // they did not match: a publish replaces the two files one after the other.
 const SIGNATURE_RETRY_MS = 3_000;
 
-// A channel's release, its signature checked; a pair that does not match is
-// read once more before it is refused. cached keeps the manifest and
-// signature bytes for the release's installer, which checks them again.
+// The channel's format-3 envelope, its signature checked. cached keeps its
+// bytes for the release's installer, which checks them again. Rejects with
+// NotFound when there is none.
+async function envelopeManifest(sources, channel, options, cached) {
+  const url = `${sources.releases}${channel}.json`;
+  const bytes = await download(url, 2 * MAX_MANIFEST_BYTES + 4096, options);
+  let envelope;
+  try { envelope = JSON.parse(bytes.toString("utf8")); } catch { envelope = null; }
+  if (!envelope || envelope.format !== ENVELOPE_FORMAT || typeof envelope.manifest !== "string" || typeof envelope.signature !== "string") {
+    throw new Error(`The ${channel} release information on ${new URL(url).host} is not valid, so nothing was installed.`);
+  }
+  const manifest = Buffer.from(envelope.manifest, "utf8");
+  if (manifest.length > MAX_MANIFEST_BYTES || !verifySignature(manifest, envelope.signature, options.publicKeys)) {
+    throw new Error(`The ${channel} release on ${new URL(url).host} is not signed by the Wingman release key, so nothing was installed.`);
+  }
+  cached.set(url, bytes);
+  return checkManifest(manifest, channel, options.now?.() ?? Date.now(), { format: ENVELOPE_FORMAT, assetBase: sources.assets });
+}
+
+// A channel's release: its format-3 envelope, else its format-2 manifest,
+// whose pair is read once more before it is refused when the signature does
+// not match. cached keeps the manifest and signature bytes for the release's
+// installer, which checks them again.
 async function signedManifest(base, channel, options, cached) {
-  const url = `${base}channels/${channel}.json`;
+  const sources = updateSources(base);
+  try { return await envelopeManifest(sources, channel, options, cached); }
+  catch (error) { if (!(error instanceof NotFound)) throw error; }
+  const url = `${sources.content}channels/${channel}.json`;
   for (let attempt = 1; ; attempt++) {
     const bytes = await download(url, MAX_MANIFEST_BYTES, options);
     const signature = await download(`${url}.sig`, MAX_SIGNATURE_CHARS, options);
@@ -330,11 +399,11 @@ export function arrivedInstead(bytes, size) {
 // The release's source archive, only when its size and SHA-256 match the
 // signed manifest. Three tries.
 async function sourceArchive(base, release, options) {
-  const { size, sha256: hash, file } = release.source;
+  const { size, sha256: hash, file, url = `${base}${file}` } = release.source;
   const onProgress = (received) => options.report.update(`${megabytes(received)} of ${megabytes(size)} MB`, received / size);
   for (let attempt = 1; ; attempt++) {
     try {
-      const bytes = await download(`${base}${file}`, size, { ...options, onProgress });
+      const bytes = await download(url, size, { ...options, onProgress });
       if (bytes.length !== size || sha256(bytes) !== hash) throw new Error(`The release archive did not match its signed checksum${arrivedInstead(bytes, size)}, so nothing was installed.`);
       return bytes;
     } catch (error) {
