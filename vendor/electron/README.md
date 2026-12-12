@@ -10,7 +10,9 @@ download address, size and SHA-256, and in `source` the official archive it
 was built from, whose SHA-256 matches Electron's official `SHASUMS256.txt`.
 
 Source: https://github.com/electron/electron/releases/tag/v44.4.5
-Signed archive: https://agent.ascii.computer/content/electron/signed-<sha256, 12>/
+Signed archive: https://github.com/cobysmckinney/EDITH/releases/download/runtime-electron-v<version>-signed-<sha256, 12>/
+(the runtime's GitHub Release; https://agent.ascii.computer/content/electron/signed-<sha256, 12>/
+keeps the same file for copies up to 6.4)
 
 On the first `npm start desktop` (or `scripts/install-edith.ps1`), Wingman:
 

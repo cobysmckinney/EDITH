@@ -1,7 +1,7 @@
 name: Release
 
 # Builds the vendored source bundle: committed source plus the pinned Electron
-# archive (downloaded from the release server and verified against
+# archive (downloaded from its GitHub Release and verified against
 # src/desktop/electron-runtime.json). There is no packaged installer; Wingman
 # runs from source with Node.js
 # (scripts/install-edith.sh creates a shortcut for that).
