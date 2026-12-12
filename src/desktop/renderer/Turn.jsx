@@ -2,7 +2,7 @@ import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { BRAND } from './brand.js';
 import { Icon } from './Icons.jsx';
 import { Author, MessageActions } from './Message.jsx';
-import { CopyButton } from './ui.jsx';
+import { CopyButton, usePreferences } from './ui.jsx';
 import { Markdown } from './Markdown.jsx';
 import { replyMarkdown } from './copy-markdown.js';
 import { childSteps, formatElapsed, formatStepDuration, replyFlow, splitTurn, thinkingDuration } from './turns.js';
@@ -196,6 +196,8 @@ export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, 
   const active = !turn.finishedAt;
   const now = useNow(active);
   const [open, setOpen] = useState(false);
+  // Tokens and cost on the fold line only when the user wants them.
+  const { showUsage } = usePreferences();
   const endAt = turn.finishedAt ?? now;
   // Artifact cards are shown under the answer, not in the flow of the work.
   const entries = replyFlow(all);
@@ -218,7 +220,7 @@ export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, 
     if (!outcomeView(turn.outcome)) return null;
     return <article className="turn"><Author label={author}><OutcomeBadge outcome={turn.outcome} /></Author></article>;
   }
-  const summary = foldSummary(entries, turn);
+  const summary = foldSummary(entries, turn, { showUsage });
   return <article className={`turn turn-${outcomeView(turn.outcome)?.tone ?? 'done'}`} aria-label={`${author} reply`}>
     <Author label={author}><OutcomeBadge outcome={turn.outcome} /></Author>
     {work.length > 0 && <div className={`work work-folded${summary.attention ? ' work-attention' : ''}`}>

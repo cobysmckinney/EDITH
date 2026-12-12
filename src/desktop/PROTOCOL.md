@@ -39,8 +39,8 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once Wingman is configured. At most 24 open chats. |
 | `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or, with recovery off, an automatic save that a later one of the same conversation replaces), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
 | `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
-| `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the chat's work complete (saved to History, shown under Settled) or reopens it. Settling the active chat activates the most recently used open chat (or keeps it active when there is none); no chat is created. Rejects while the chat works or has no conversation. Sending a message reopens a settled chat. |
-| `clearSettled()` | number | Closes every idle settled chat; their conversations stay in History. Resolves the number this call closed: a chat another call is already closing is left to it. |
+| `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Done: marks the chat's work complete (its conversation saved to History; the sidebar leaves it out of Chats) or, with `false`, brings it back (Undo). Done on the active chat shows a new chat: an empty one already in Chats, else a new one. Rejects for a bot's chat, while the chat works or when it has no conversation. Sending a message in a Done chat brings it back. A Done chat stays in the open-chat list until room is needed: at the 24-chat limit the one made Done longest ago (idle, not shown) closes. |
+| `delete(chatId)` | `{ deleted, activeChatId }` | Delete in the chat's menu, after the renderer has asked the user: closes the chat without saving it and deletes every saved record of its conversation (as History's Delete does). The active chat is replaced by a new chat first. Rejects for a bot's chat or while the chat works; rejects after closing when a record could not be deleted. |
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
 | `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
 | `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. Asked again while that chat is still opening, it resolves (or rejects) with the first call. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
@@ -61,7 +61,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `dismissSide(chatId, id)` | `boolean` | The side answer's panel was closed: stops question `id` if it is still being answered (`true` when it was). |
 | `attachDialog(chatId)` / `attachFiles(chatId, files)` / `attachData(chatId, name, bytes)` | `[{ id, name, kind, size }]` | Staged per chat, at most 10 per message. Files attached in one call are staged together or not at all: when one cannot be attached (too large, a folder) or they do not all fit, the call rejects and stages nothing. |
 | `removeAttachment(chatId, id)` | `boolean` | |
-| `keep(chatId, kept)` | `ChatSummary` | Keep (the header's pin): `true` exempts the chat's conversation from History's budget, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task's next checkpoint carries it. Rejects for a chat with no conversation. |
+| `keep(chatId, kept)` | `ChatSummary` | Pin (in the chat's menu): `true` exempts the chat's conversation from History's budget, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task's next checkpoint carries it. Rejects for a chat with no conversation. |
 | `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into that chat, replacing its conversation; if another chat already has the session open, activates that chat and returns its id instead. |
 | `deleteSession(chatId, sessionId)` | `true` | Deletes every record of the conversation, run as a command in that (idle) chat. A recovery record owned by another open chat cannot be deleted. |
 | `usage(chatId)` | usage view | That chat's session usage plus totals for the last 24 hours, 7, 30 and 90 days. |
@@ -111,6 +111,8 @@ History (`window.edith`, all on History's rows, so never a bot's):
 | `renameSession(id, title)` | `true` | Names the conversation (1 to 80 characters). A conversation open in a chat is renamed through that chat. Rejects when another Wingman process holds it. |
 | `keepSession(id, kept)` | `true` | Keep or let go, for every record of the conversation (through its chat when one has it open). Rejects when another Wingman process holds it. |
 | `historyStorage()` | `{ conversations, kept, bytes, limits: { conversations, bytes } }` | What History holds and its budget (Settings, Storage). A scheduled run's session takes space but is not a conversation. |
+| `preferences()` | `{ autoDoneDays, showUsage }` | The window's own preferences, from `~/.edith/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot's or is shown. `showUsage`: tokens and cost under replies and in the chat's menu; off for a new install, on for one used before. |
+| `setPreferences(changes)` | the same view | Saves `{ autoDoneDays?, showUsage? }` after checking every value; a shorter `autoDoneDays` applies at once. |
 
 Also on `edith.bots`: `view()` (bots with mission, notebook, recent runs and
 `unreadReports`), `create(fields)`, `action(id, action, payload)`,
@@ -667,8 +669,10 @@ batched per chat). Events without `chatId` are global.
   ```
   ChatsView = { chats: ChatSummary[], activeChatId, maxWorking, working, awaitingApproval }
   ChatSummary = { id, title, customTitle, status, phase, promptKind, outcome, unseen, active,
-                  createdAt, lastActivity, sessionId, ready, admin, settled, settledAt,
-                  kept,         // History keeps its conversation (Keep)
+                  createdAt, lastActivity, sessionId, ready, admin,
+                  settled, settledAt, // Done (and when); the sidebar leaves it out of Chats
+                  settledAuto,  // it became Done by itself after days idle
+                  kept,         // pinned: first in Chats, never removed from History
                   background,   // true while another Wingman process finishes this chat's task
                   selection,    // the chat's own { providerId, model }, or null
                   botId }       // the bot this chat is with (see Bot chats), or null

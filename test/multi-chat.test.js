@@ -292,7 +292,7 @@ test("closing the shown chat shows the next one at once", async () => {
   await manager.quitAll({ timeoutMs: 2000 });
 });
 
-test("settling a chat saves it, shows the most recent open chat without creating one, persists, and a new message reopens it", async () => {
+test("Done saves a chat, shows a new chat, persists, and a new message or Undo brings it back (#748)", async () => {
   let saved = null;
   const store = { load: () => null, save: (data) => { saved = data; } };
   const gate = deferred();
@@ -300,33 +300,35 @@ test("settling a chat saves it, shows the most recent open chat without creating
     if (userSaid(messages, "slow task")) { await abortable(gate.promise, signal); return final("slow done"); }
     return final("done");
   }, { store });
-  assert.throws(() => manager.settle(first), /no conversation to settle/);
+  assert.throws(() => manager.settle(first), /no conversation to mark Done/);
   await manager.submit(first, "first task").done;
   const result = manager.settle(first);
   assert.equal(result.settled, true);
-  assert.equal(result.activeChatId, first, "with no other open chat, the settled chat stays shown");
-  assert.equal(manager.list().chats.length, 1, "no chat is opened automatically");
+  assert.notEqual(result.activeChatId, first, "Done shows a new chat");
+  const fresh = result.activeChatId;
+  assert.equal(manager.list().chats.length, 2, "one new chat was made for it");
   const summary = manager.list().chats.find((chat) => chat.id === first);
   assert.equal(summary.settled, true); assert.ok(Number.isFinite(summary.settledAt));
+  assert.equal(summary.settledAuto, false, "made Done by the user");
   assert.ok(existsSync(join(SESSION_DIR, `${manager.get(first).agent.recoveryId}.json`)), "the conversation is in History");
   assert.equal(saved.chats.find((chat) => chat.id === first).settled, true, "the open-chat list keeps the flag");
-  // New chats come from the New chat button.
-  const next = manager.create({ activate: false }).id;
-  await manager.whenStarted(next);
-  const slow = manager.submit(next, "slow task").done;
-  await until(() => statusOf(manager, next) === "working", "second chat working");
-  assert.throws(() => manager.settle(next), /Finish or stop/);
-  gate.resolve(); await slow;
-  // Writing in a settled chat reopens it.
-  await manager.submit(first, "follow-up").done;
+  assert.equal("settledAuto" in saved.chats.find((chat) => chat.id === first), false, "only an automatic Done is marked");
+  // Undo brings it back; Done again reuses the empty chat already in Chats.
+  manager.settle(first, false);
   assert.equal(manager.list().chats.find((chat) => chat.id === first).settled, false);
   manager.activate(first);
-  manager.settle(first);
-  assert.equal(manager.activeChatId, next, "settling the shown chat moves to the most recent open chat");
-  manager.settle(next);
-  assert.equal(await manager.clearSettled(), 2);
-  assert.ok(manager.list().chats.every((chat) => !chat.settled));
+  assert.equal(manager.settle(first).activeChatId, fresh, "an empty chat already in Chats is shown, not another new one");
+  assert.equal(manager.list().chats.length, 2);
+  await manager.whenStarted(fresh);
+  const slow = manager.submit(fresh, "slow task").done;
+  await until(() => statusOf(manager, fresh) === "working", "second chat working");
+  assert.throws(() => manager.settle(fresh), /Finish or stop/);
+  gate.resolve(); await slow;
+  // Writing in a Done chat brings it back.
+  await manager.submit(first, "follow-up").done;
+  assert.equal(manager.list().chats.find((chat) => chat.id === first).settled, false);
   assert.throws(() => manager.settle(manager.activeChatId, "yes"), /Invalid settle/);
+  await manager.quitAll({ timeoutMs: 2000 });
 });
 
 test("each bot has one chat: bound to the bot, reported to by its runs, and reopened with its conversation", async () => {
@@ -501,7 +503,7 @@ test("a restart keeps each chat's creation and last-activity times, and lists sa
   await older.manager.quitAll({ timeoutMs: 2000 });
 });
 
-test("the chat shown after the shown one is settled or closed is no longer unseen (#667)", async () => {
+test("the chat shown after the shown one is made Done or closed is no longer unseen (#667)", async () => {
   const gate = deferred();
   const { manager, first } = await managerWith(async (messages) => {
     // A request that does not stop when asked: closing its chat takes a while.
@@ -515,7 +517,12 @@ test("the chat shown after the shown one is settled or closed is no longer unsee
   await manager.submit(second, "finishes while not shown").done;
   assert.deepEqual(view(second), { status: "done", unseen: true, active: false });
   manager.settle(first);
-  assert.deepEqual(view(second), { status: "idle", unseen: false, active: true }, "settling the shown chat shows the next one, which is then seen");
+  const fresh = manager.activeChatId;
+  assert.notEqual(fresh, second, "Done shows a new chat");
+  assert.deepEqual(view(second), { status: "done", unseen: true, active: false }, "a chat not shown stays unread");
+  // Closing the shown chat shows the next one in Chats, which is then seen.
+  await manager.close(fresh);
+  assert.deepEqual(view(second), { status: "idle", unseen: false, active: true });
 
   // Closing the only chat finds no successor at first. One that finishes
   // unseen while the close is still under way is shown when it ends.
@@ -567,16 +574,96 @@ test("/exit asks the app to close and leaves the chat working when the close is 
   assert.deepEqual([ui.closed, closes], [true, 1]);
 });
 
-test("Clear settled asked twice closes each settled chat once and neither call fails (#669)", async () => {
+test("there is no Clear: at the limit the chat made Done longest ago closes to make room (#748)", async () => {
+  const { MAX_OPEN_CHATS } = await import("../src/desktop/chats/chat-list-store.js");
   const { manager, first } = await managerWith(async () => final("done"));
-  const ids = [first, await newChat(manager), await newChat(manager)];
-  for (const id of ids) await manager.submit(id, "work to settle").done;
-  const open = await newChat(manager);
-  for (const id of ids) manager.settle(id);
-  const results = await Promise.allSettled([manager.clearSettled(), manager.clearSettled()]);
-  assert.deepEqual(results.map((result) => result.status), ["fulfilled", "fulfilled"]);
-  assert.equal(results[0].value + results[1].value, 3, "each call counts the chats it closed");
-  assert.deepEqual(manager.list().chats.map((chat) => chat.id), [open]);
+  await manager.submit(first, "work to finish").done;
+  const done = [first];
+  manager.settle(first);
+  const second = manager.activeChatId;
+  await manager.whenStarted(second);
+  await manager.submit(second, "more work").done;
+  manager.settle(second);
+  done.push(second);
+  while (manager.list().chats.length < MAX_OPEN_CHATS) manager.create({ activate: false });
+  const before = manager.list().chats.map((chat) => chat.id);
+  const extra = manager.create({ activate: false }).id;
+  const after = manager.list().chats.map((chat) => chat.id);
+  assert.equal(after.length, MAX_OPEN_CHATS, "the list stays within the limit");
+  assert.ok(!after.includes(first) && after.includes(second), "the chat made Done first made room");
+  assert.deepEqual(after.filter((id) => !before.includes(id)), [extra]);
+  await until(() => { try { manager.get(first); return false; } catch { return true; } }, "the Done chat closed");
+  // With every chat in Chats and none Done, a new chat is refused.
+  manager.settle(second, false);
+  assert.throws(() => manager.create({ activate: false }), /Mark one Done first/);
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("chats idle long enough become Done by themselves, never while working, waiting, unread, pinned or shown (#748)", async () => {
+  config("CONFIRM_TOOLS=1\n");
+  let clock = Date.parse("2026-12-01T09:00:00.000Z");
+  let saved = null;
+  const store = { load: () => null, save: (data) => { saved = data; } };
+  const gate = deferred();
+  const tool = custom("fixture_write", () => ({ ok: true }));
+  const { manager, first } = await managerWith(async (messages, signal) => {
+    if (messages.some((message) => message.role === "tool")) return final("written");
+    if (userSaid(messages, "slow task")) { await abortable(gate.promise, signal); return final("slow done"); }
+    if (userSaid(messages, "needs approval")) return call("fixture_write");
+    return final("done");
+  }, { store, tools: [tool], now: () => clock });
+  const chat = async (text) => { const id = await newChat(manager); manager.activate(id); await manager.submit(id, text).done; return id; };
+  const idle = await chat("plain work");
+  const pinned = await chat("pinned work");
+  manager.keep(pinned, true);
+  const unread = await chat("unread work");
+  const empty = await newChat(manager);
+  const working = await newChat(manager);
+  manager.activate(working);
+  const slow = manager.submit(working, "slow task").done;
+  await until(() => statusOf(manager, working) === "working", "a chat at work");
+  const waiting = await newChat(manager);
+  manager.activate(waiting);
+  const approval = manager.submit(waiting, "needs approval").done;
+  await until(() => statusOf(manager, waiting) === "awaiting_approval", "a chat waiting on the user");
+  manager.activate(first);
+  await manager.submit(first, "shown work").done;
+  // The unread chat finishes again while another chat is shown.
+  await manager.submit(unread, "more unread work").done;
+  assert.equal(statusOf(manager, unread), "done");
+
+  assert.deepEqual(manager.autoDone(7), [], "nothing has been idle for seven days");
+  clock += 8 * 24 * 60 * 60 * 1000;
+  assert.deepEqual(manager.autoDone(0), [], "0 means never");
+  assert.deepEqual(manager.autoDone(7), [idle], "only the idle chat with nothing pending");
+  const summary = manager.list().chats.find((item) => item.id === idle);
+  assert.deepEqual([summary.settled, summary.settledAuto], [true, true]);
+  assert.equal(saved.chats.find((item) => item.id === idle).settledAuto, true, "the list remembers it was automatic");
+  for (const id of [pinned, unread, empty, working, waiting, first]) {
+    assert.equal(manager.list().chats.find((item) => item.id === id).settled, false, `${id} stays in Chats`);
+  }
+  assert.equal(manager.activeChatId, first, "the shown chat stays shown");
+  // A message brings it back, and it is no longer marked automatic.
+  await manager.submit(idle, "back again").done;
+  assert.deepEqual(["settled", "settledAuto"].map((key) => manager.list().chats.find((item) => item.id === idle)[key]), [false, false]);
+  gate.resolve(); await slow;
+  await manager.quitAll({ timeoutMs: 2000 });
+  await approval.catch(() => {});
+});
+
+test("Delete closes the chat without saving it and deletes every record of its conversation (#748)", async () => {
+  const { listSessions } = await import("../src/sessions.js");
+  const history = () => listSessions().map((item) => ({ id: item.id, ids: [item.id] }));
+  const { manager, first } = await managerWith(async () => final("done"), { conversations: { history } });
+  await manager.submit(first, "a conversation to delete").done;
+  const record = manager.get(first).agent.recoveryId;
+  assert.ok(existsSync(join(SESSION_DIR, `${record}.json`)));
+  const result = await manager.deleteChat(first);
+  assert.equal(result.deleted, true);
+  assert.notEqual(result.activeChatId, first, "a new chat is shown");
+  assert.equal(existsSync(join(SESSION_DIR, `${record}.json`)), false, "its record is gone");
+  assert.ok(!manager.list().chats.some((chat) => chat.id === first));
+  await assert.rejects(manager.deleteChat(first), /closed/);
   await manager.quitAll({ timeoutMs: 2000 });
 });
 

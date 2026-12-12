@@ -36,15 +36,15 @@ Remove an open action (its number in /task, or all) from completion scope, retai
 
 ## `/save`
 
-Save the idle conversation privately in ~/.edith/sessions and keep it: History never removes a kept conversation to stay within its budget.
+Save the idle conversation privately in ~/.edith/sessions and pin it: History never removes a pinned conversation to stay within its budget.
 
 ## `/sessions [delete <id> [<id> ...]]`
 
-List saved conversations and recovery checkpoints, or delete a saved record.
+List saved conversations (pinned ones say so) and recovery checkpoints, or delete a saved record.
 
 ## `/resume <id> [--here]`
 
-Restore idle history without running saved operations. --here explicitly accepts a different workspace; current endpoint/model stay unchanged. Inspect uncertain tool outcomes before continuing. Tool mode is restored for this conversation. Automatic atomic recovery is on by default at tool/turn boundaries. Every conversation is kept until you delete it, within History's budget (the oldest conversations not kept go first; /save keeps one). Set RECOVERY_ENABLED=0 in ~/.edith/config to disable future checkpoints.
+Restore idle history without running saved operations. --here explicitly accepts a different workspace; current endpoint/model stay unchanged. Inspect uncertain tool outcomes before continuing. Tool mode is restored for this conversation. Automatic atomic recovery is on by default at tool/turn boundaries. Every conversation is kept until you delete it, within History's budget (the oldest conversations not pinned go first; /save pins one). Set RECOVERY_ENABLED=0 in ~/.edith/config to disable future checkpoints.
 
 ## `/settings`
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { PageHeader, Empty, SettingsLink, ConfirmButton, SearchField, useFocusAfterRender, RenameField, useLoader } from './ui.jsx';
-import { groupHistory, rowDate, rowDetails, searchRows, contentSearchNote, unreadableSessionsText } from './history-view.js';
+import { groupHistory, rowDate, rowDetails, rowPlace, searchRows, contentSearchNote, unreadableSessionsText } from './history-view.js';
 import { searchWords, highlightParts, plainExcerpt } from './history-search.js';
 
 const api = window.edith;
@@ -18,14 +18,16 @@ function Highlighted({ text, words }) {
 }
 
 // words: the searched words, marked in the title and the snippet.
-function SessionRow({ item, open, words = [], onResume, onDelete, onRename, onKeep }) {
+// place: where it is (rowPlace): in Chats, or Done by itself.
+function SessionRow({ item, place, words = [], onResume, onDelete, onRename, onKeep }) {
+  const open = place === 'In Chats';
   const [renaming, setRenaming] = useState(false);
   const scheduled = item.title?.startsWith(SCHEDULED_PREFIX);
   const title = (scheduled ? item.title.slice(SCHEDULED_PREFIX.length) : item.title) || 'Untitled conversation';
-  const details = rowDetails(item);
+  const details = [...(place && !open ? [place] : []), ...rowDetails(item)];
   const openRef = useRef(null);
   const focusOpen = useFocusAfterRender(openRef);
-  return <li className={`session-row${open ? ' selected' : ''}`}>
+  return <li className={`session-row${open ? ' selected' : ''}`} data-session-id={item.id}>
     {renaming
       ? <RenameField className="session-rename" label="Conversation name" title={item.title || ''} onDone={(value, byKey) => { setRenaming(false); if (byKey) focusOpen(); if (value) onRename(item.id, value); }} />
       : <button ref={openRef} type="button" className="session-open" onClick={() => onResume(item.id)} title={item.title}>
@@ -33,22 +35,23 @@ function SessionRow({ item, open, words = [], onResume, onDelete, onRename, onKe
         <span className="session-text">
           <span className="session-heading">
             <span className="session-title"><Highlighted text={title} words={words} /></span>
-            {open && <span className="tag tag-sage">Open</span>}
+            {item.kept && <span className="session-pin" role="img" aria-label="Pinned"><Icon name="pin" size={13} /></span>}
+            {open && <span className="tag tag-sage">In Chats</span>}
           </span>
           {details.length > 0 && <span className="session-details">{details.join(' · ')}</span>}
           {item.snippet && <span className="session-snippet"><Highlighted text={plainExcerpt(item.snippet)} words={words} /></span>}
         </span>
         <small>{rowDate(item.savedAt)}</small>
       </button>}
-    <button type="button" className={`session-keep icon-button${item.kept ? ' kept' : ''}`} aria-pressed={item.kept === true}
-      aria-label={item.kept ? `Stop keeping ${title}` : `Keep ${title}`}
-      title={item.kept ? 'Kept: never removed to make room. Click to stop keeping it.' : 'Keep: never remove this conversation to make room'}
-      onClick={() => onKeep(item.id, !item.kept)}><Icon name="pin" size={14} /></button>
+    <button type="button" className={`session-keep text-button small-button${item.kept ? ' kept' : ''}`} aria-pressed={item.kept === true}
+      aria-label={item.kept ? `Unpin ${title}` : `Pin ${title}`}
+      title={item.kept ? 'Pinned: first in Chats and never removed from History. Click to unpin it.' : 'Pin: first in Chats and never removed from History to make room'}
+      onClick={() => onKeep(item.id, !item.kept)}><Icon name="pin" size={14} /> {item.kept ? 'Unpin' : 'Pin'}</button>
     <button type="button" className="session-action icon-button" aria-label={`Rename ${title}`} title="Rename" onClick={() => setRenaming(true)}>
       <Icon name="pencil" size={14} />
     </button>
-    <ConfirmButton className="session-delete session-action icon-button" label={`Delete ${title}`} title="Delete conversation"
-      confirmLabel="Confirm delete" onConfirm={() => onDelete(item.id)}><Icon name="trash" size={14} /></ConfirmButton>
+    <ConfirmButton className="session-delete session-action icon-button" label={`Delete ${title}`} title="Delete this conversation for good"
+      confirmLabel="Delete? Yes" onConfirm={() => onDelete(item.id)}><Icon name="trash" size={14} /></ConfirmButton>
   </li>;
 }
 
@@ -71,7 +74,7 @@ function useContentSearch(query, onSearch) {
   return content;
 }
 
-// Saved conversations: resume, rename, keep or delete one, and search them
+// Saved conversations: open, rename, pin or delete one, and search them
 // by title and by what was said in them.
 // focusSearch: changes when the search field should take the keyboard (Ctrl+K).
 export const HistoryPage = memo(function HistoryPage({ sessions, openSessionIds, onResume, onDelete, onRename, onKeep, onSearch, focusSearch = 0 }) {
@@ -81,7 +84,8 @@ export const HistoryPage = memo(function HistoryPage({ sessions, openSessionIds,
   const content = useContentSearch(query, onSearch);
   const groups = useMemo(() => groupHistory(searchRows(sessions, query, content)), [sessions, query, content]);
   const words = useMemo(() => searchWords(query), [query]);
-  const isOpen = item => (item.ids ?? [item.id]).some(id => openSessionIds.has(id));
+  // openSessionIds: session id -> { done, auto } for the conversations a chat has.
+  const placeOf = item => rowPlace((item.ids ?? [item.id]).map(id => openSessionIds.get(id)).find(Boolean));
   // A conversation found by a search opens at the words searched.
   const open = id => onResume(id, query.trim());
   const searchNote = contentSearchNote(query, content);
@@ -89,14 +93,14 @@ export const HistoryPage = memo(function HistoryPage({ sessions, openSessionIds,
   const { data: storage } = useLoader(api.historyStorage, sessions);
   const unreadable = unreadableSessionsText(storage?.unreadable);
   return <main className="page" aria-label="History">
-    <PageHeader title="History" description={<>Every conversation stays here until you delete it. Kept ones are never removed to make room; past the limit in <SettingsLink tab="system" />, the oldest others go first. A bot's conversation and its runs are with the bot.</>} />
+    <PageHeader title="History" description={<>Chats you marked Done, and every other conversation, until you delete it. Send a message in one to bring it back to Chats. Pinned ones are never removed to make room; past the limit in <SettingsLink tab="system" />, the oldest others go first. A bot's conversation and its runs are with the bot.</>} />
     <div className="page-toolbar">
       <SearchField inputRef={search} value={query} onChange={setQuery} placeholder="Search titles and conversations" label="Search conversations" />
     </div>
     {searchNote && <p className="session-search-note" role="status">{searchNote}</p>}
     {groups.map(group => <section key={group.name} className="session-group" aria-label={group.name}>
       <h2 className="section-title">{group.name}</h2>
-      <ul className="session-list">{group.items.map(item => <SessionRow key={item.id} item={item} open={isOpen(item)} words={words}
+      <ul className="session-list">{group.items.map(item => <SessionRow key={item.id} item={item} place={placeOf(item)} words={words}
         onResume={open} onDelete={onDelete} onRename={onRename} onKeep={onKeep} />)}</ul>
     </section>)}
     {unreadable && !query && <p className="store-notice" role="status"><span>{unreadable}</span></p>}
