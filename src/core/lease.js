@@ -33,6 +33,8 @@
 // (c) Connecting is asynchronous, store locks (src/store-file.js) are
 //     synchronous. Callers that must answer synchronously (schedulerStatus,
 //     runningDaemon) keep reading the lock file's PID and beat.
+// (d) A holder whose process lives but whose event loop is stuck keeps its
+//     lease: held means connectable. 27.1 does not take it over (#871).
 import { createServer, connect } from "node:net";
 import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
