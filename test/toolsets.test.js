@@ -83,7 +83,7 @@ test("every group names real tools, and core tools stay in the default set", nee
   }
   const visible = toolsets.visibleToolDefinitions(TOOL_DEFINITIONS, []).map((tool) => tool.function.name);
   for (const core of ["read_file", "edit_file", "run_shell", "web_search", "memory_search", "update_plan", "use_skill", "save_skill",
-    "delegate_task", "view_image", "read_clipboard", "notify", "computer", "session_search", "shell_session", "load_tools"]) {
+    "delegate_task", "view_image", "read_clipboard", "notify", "session_search", "shell_session", "load_tools"]) {
     assert.ok(visible.includes(core), core);
   }
   for (const grouped of ["schedule_task", "list_scheduled_tasks", "health_check_run", "change_plan", "event_log_query", "script_run", "check_script", "batch_begin"]) {
@@ -201,13 +201,34 @@ test("loaded groups persist through save and resume, and /new resets them", need
   agent.quit();
 });
 
-test("a scheduled-run style agent (headless, computer excluded) can load groups too", needsHealthGroup, async () => {
+// #828: the clipboard tools use Electron's clipboard; without it they are absent, not broken.
+test("the clipboard tools are offered only where Electron's clipboard was handed over", async () => {
+  const { useClipboard } = await import("../src/clipboard.js");
+  const terminal = scripted(final("done"));
+  const plain = (await agentWith(terminal.api)).agent;
+  await plain.submit("What is on my clipboard?");
+  assert.ok(!toolNames(terminal.sent[0]).some((name) => /clipboard/.test(name)));
+  plain.quit();
+
+  const board = { text: "copied" };
+  useClipboard({ readText: () => board.text, writeText: (text) => { board.text = text; } });
+  try {
+    const flow = scripted(call("native", "write_clipboard", { text: "pasted" }), final("done"));
+    const { agent } = await agentWith(flow.api);
+    await agent.submit("Put 'pasted' on my clipboard");
+    assert.ok(toolNames(flow.sent[0]).includes("read_clipboard") && toolNames(flow.sent[0]).includes("write_clipboard"));
+    assert.equal(board.text, "pasted");
+    agent.quit();
+  } finally { useClipboard(null); }
+});
+
+test("a scheduled-run style agent (headless, clipboard excluded) can load groups too", needsHealthGroup, async () => {
   const flow = scripted(call("native", "load_tools", { groups: ["health"] }), final("done"));
   const agent = createAgent(mockUi(), { executeLlmCall: flow.api, loadCustomTools: async () => [], headless: true,
-    excludeTools: ["computer", "read_clipboard", "write_clipboard"] });
+    excludeTools: ["read_clipboard", "write_clipboard"] });
   await agent.start();
   await agent.submit("Daily health summary");
-  assert.ok(!toolNames(flow.sent[0]).includes("computer"));
+  assert.ok(!toolNames(flow.sent[0]).includes("read_clipboard"));
   assert.ok(toolNames(flow.sent[1]).includes("health_check_run"));
   agent.quit();
 });
