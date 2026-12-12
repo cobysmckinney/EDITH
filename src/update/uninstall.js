@@ -285,7 +285,7 @@ export function adminRemovalScript(paths, pid) {
     `Wait-Process -Id ${Number(pid)} -Timeout 120 -ErrorAction SilentlyContinue`,
     "Start-Sleep -Seconds 2",
     `foreach ($path in @(${paths.map(powerShellLiteral).join(", ")})) { if (Test-Removable $path) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue } }`,
-    "if ((Test-Path -LiteralPath $wingman) -and -not (Get-ChildItem -LiteralPath $wingman -Force | Where-Object { $_.Name -notlike '.elevated-*.ps1' })) { Remove-Item -LiteralPath $wingman -Recurse -Force -ErrorAction SilentlyContinue }",
+    "if ((Test-Path -LiteralPath $wingman) -and -not (Get-ChildItem -LiteralPath $wingman -Force | Where-Object { $_.Name -notlike '.elevated-*' })) { Remove-Item -LiteralPath $wingman -Recurse -Force -ErrorAction SilentlyContinue }",
   ].join("\r\n");
 }
 

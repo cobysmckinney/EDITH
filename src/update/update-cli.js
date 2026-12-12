@@ -17,6 +17,7 @@ import { installRelease } from "./install-release.js";
 import { updateBaseUrl } from "./updater.js";
 import { installRoot, validCommit, versionsDir } from "./versions.js";
 import { windowsSystemTool } from "../windows-system.js";
+import { progressLine } from "./progress-lines.js";
 
 export const UP_TO_DATE = 3;
 // BUILTIN\Users, by SID so it works in any language.
@@ -67,18 +68,36 @@ export function letUsersRecordRunning(root, { platform = process.platform, run =
 }
 
 // What the update says: one line per finished step. Run as an administrator
-// nobody sees a console, so the desktop reads these lines back.
-const lineReporter = (write) => ({
-  start() {}, update() {}, stop() {},
-  done(label, detail = "") { write(detail ? `${label}  ${detail}` : label); },
-  fail(message) { write(message); },
-  note(text) { write(`  ${text}`); },
-});
+// nobody sees a console, so the desktop reads these lines back; with
+// progress, also the running step and each whole percent of it
+// (src/update/progress-lines.js).
+function lineReporter(write, { progress = false } = {}) {
+  let step = "", shown = null;
+  return {
+    start(label) {
+      if (!progress) return;
+      step = label; shown = null;
+      write(progressLine(step));
+    },
+    update(_text, fraction) {
+      if (!progress || !Number.isFinite(fraction)) return;
+      const percent = Math.max(0, Math.min(100, Math.floor(fraction * 100)));
+      if (percent === shown) return;
+      shown = percent;
+      write(progressLine(step, percent));
+    },
+    stop() {},
+    done(label, detail = "") { write(detail ? `${label}  ${detail}` : label); },
+    fail(message) { write(message); },
+    note(text) { write(`  ${text}`); },
+  };
+}
 
+// progress: also write progress lines (when the output is not a terminal).
 export async function runUpdate(args, { root = installRoot(PACKAGE_ROOT), write = (line) => console.log(line), install = installRelease, platform = process.platform, run,
-  warn = (line) => console.error(line) } = {}) {
+  warn = (line) => console.error(line), progress = false } = {}) {
   const options = parseUpdateArguments(args, { warn });
-  const report = lineReporter(write);
+  const report = lineReporter(write, { progress });
   const result = await install({ directory: root, installed: true, channel: options.channel, base: updateBaseUrl(), report,
     runtimeDirectory: options.runtimeDirectory, keep: options.keep });
   letUsersRecordRunning(root, { platform, ...(run ? { run } : {}) });
@@ -91,7 +110,7 @@ export async function runUpdate(args, { root = installRoot(PACKAGE_ROOT), write 
 }
 
 export function runUpdateCli(args) {
-  return runUpdate(args).then((code) => { process.exitCode = code; }, (error) => {
+  return runUpdate(args, { progress: !process.stdout.isTTY }).then((code) => { process.exitCode = code; }, (error) => {
     console.error(`Wingman: ${error.message}`);
     process.exitCode = 1;
   });

@@ -30,7 +30,8 @@ import { startupTour } from './tour-steps.js';
 import { useLoader, useStableCallback, NavigationContext } from './ui.jsx';
 import { readStoredFlag as readFlag, writeStoredFlag as writeFlag, readStoredText, writeStoredText } from './stored-flag.js';
 import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, unsentInput, awaitingUserNotice, waitingOnUser, errorNeedsToast } from './chat-store.js';
-import { fallbackHeadline } from './updates-view.js';
+import { fallbackHeadline, settingsDot, updateBar } from './updates-view.js';
+import { Icon } from './Icons.jsx';
 
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
@@ -180,18 +181,37 @@ function useStartupTour(ready, startTour) {
   }, [ready]);
 }
 
-// A downloaded update, ready to start. Restarting keeps working chats going
-// in the background; they open in the new window when their tasks end.
-function UpdateReadyBar({ view, onError }) {
+// The update bar (updates-view.js updateBar): a downloaded update ready to
+// start, one that needs an administrator to install it, or that install
+// under way. Restarting keeps working chats going in the background; they
+// open in the new window when their tasks end. The sidebar's update line
+// replaces it in a later release (#736).
+function UpdateBar({ view, onStatus, onError }) {
   const [hidden, setHidden] = useState('');
-  const [restarting, setRestarting] = useState(false);
-  const ready = view?.ready;
-  if (!ready || hidden === ready.commit) return null;
-  const restart = () => { setRestarting(true); api.updates.restart().catch(error => { setRestarting(false); onError(error); }); };
+  const [busy, setBusy] = useState(false);
+  const bar = updateBar(view);
+  if (!bar || hidden === bar.key) return null;
+  const restart = () => { setBusy(true); api.updates.restart().catch(error => { setBusy(false); onError(error); }); };
+  // Windows asks first; the view follows the install's progress.
+  const install = () => { setBusy(true); api.updates.install().then(onStatus, onError).finally(() => setBusy(false)); };
+  const later = <button type="button" className="icon-button" onClick={() => setHidden(bar.key)} aria-label="Later">×</button>;
+  if (bar.state === 'installing') {
+    return <div className="update-ready-bar is-admin" role="status">
+      <span><strong>{bar.title}</strong> {bar.detail}</span>
+      {bar.percent !== null && <progress className="update-bar-progress" max="100" value={bar.percent} aria-label="Update progress" />}
+    </div>;
+  }
+  if (bar.state === 'needs-admin') {
+    return <div className="update-ready-bar is-admin" role="status">
+      <span><strong>{bar.title}</strong> {bar.detail}</span>
+      <button type="button" className="outline-button small-button" onClick={install} disabled={busy}><Icon name="shield" size={14} /> Install…</button>
+      {later}
+    </div>;
+  }
   return <div className="update-ready-bar" role="status">
-    <span><strong>Wingman {ready.version} is ready.</strong> Restart to use it; running tasks keep going and open here when they finish.</span>
-    <button type="button" className="primary-button small-button" onClick={restart} disabled={restarting}>{restarting ? 'Restarting…' : 'Restart to update'}</button>
-    <button type="button" className="icon-button" onClick={() => setHidden(ready.commit)} aria-label="Later">×</button>
+    <span><strong>{bar.title}</strong> {bar.detail}</span>
+    <button type="button" className="primary-button small-button" onClick={restart} disabled={busy}>{busy ? 'Restarting…' : 'Restart to update'}</button>
+    {later}
   </div>;
 }
 
@@ -788,7 +808,7 @@ export function App() {
       collapsed={collapsed} onToggle={toggleSidebar} onNewChat={newChat} onSelect={select} browserOpen={browserShown} onToggleBrowser={toggleBrowser}
       revealMore={Boolean(tour) && page === 'chat' && tourReveal === MORE_MENU}
       onRename={rename} onClose={close} onSettle={settle} onClearSettled={clearSettled} onNavigate={navigate}
-      onOpenBot={openBot} onRunBot={runBot} onManageBot={manageBot} onNewBot={newBot} />
+      onOpenBot={openBot} onRunBot={runBot} onManageBot={manageBot} onNewBot={newBot} settingsDot={settingsDot(store.updateStatus)} />
     </ErrorBoundary>
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={() => setCollapsed(true)} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="workspace">
@@ -800,7 +820,7 @@ export function App() {
         <div className="main-pane">
           {/* Solo hides this pane: the side pane shows the toast then (ToastBar). */}
           {toast && !browserSolo && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={dismissToast} aria-label="Dismiss">×</button></div>}
-          <UpdateReadyBar view={store.updateStatus} onError={report} />
+          <UpdateBar view={store.updateStatus} onStatus={receiveUpdateStatus} onError={report} />
           <FallbackBar view={store.updateStatus} onError={report} />
           {page === 'chat' && (chat
             ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}

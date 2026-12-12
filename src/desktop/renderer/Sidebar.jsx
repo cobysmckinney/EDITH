@@ -187,12 +187,13 @@ function MoreMenu({ pages, page, revealed, onNavigate }) {
 }
 
 // The foot of the sidebar: the browser and the pinned sections as icons, the
-// other sections under More, and Settings apart on the right.
-function SectionNav({ page, featurePacks, browserOpen, revealMore, onNavigate, onToggleBrowser }) {
+// other sections under More, and Settings apart on the right. settingsDot:
+// an update waits for an administrator (updates-view.js settingsDot).
+function SectionNav({ page, featurePacks, browserOpen, revealMore, settingsDot, onNavigate, onToggleBrowser }) {
   const { pinned, more } = navLayout(featurePacks);
-  const item = ({ id, label, icon }, domId = `nav-${id}`) => <button key={id} type="button" id={domId} className="nav-icon"
-    aria-current={page === id ? 'page' : undefined} aria-label={label} title={tip(label, SHORTCUT_OF[id])} onClick={() => onNavigate(id)}>
-    <Icon name={icon} size={17} />
+  const item = ({ id, label, icon, dot = '' }, domId = `nav-${id}`) => <button key={id} type="button" id={domId} className={`nav-icon${dot ? ' has-dot' : ''}`}
+    aria-current={page === id ? 'page' : undefined} aria-label={dot ? `${label} (${dot})` : label} title={tip(dot ? `${label} · ${dot}` : label, SHORTCUT_OF[id])} onClick={() => onNavigate(id)}>
+    <Icon name={icon} size={17} />{dot && <span className="nav-dot" aria-hidden="true" />}
   </button>;
   return <nav className="page-nav" aria-label="Sections">
     <div className="nav-icons">
@@ -203,11 +204,11 @@ function SectionNav({ page, featurePacks, browserOpen, revealMore, onNavigate, o
       {pinned.map(entry => item(entry))}
       {more.length > 0 && <MoreMenu pages={more} page={page} revealed={revealMore} onNavigate={onNavigate} />}
     </div>
-    {item({ id: 'settings', label: 'Settings', icon: 'settings' }, 'settings')}
+    {item({ id: 'settings', label: 'Settings', icon: 'settings', dot: settingsDot ? 'an update needs an administrator' : '' }, 'settings')}
   </nav>;
 }
 
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, featurePacks, collapsed, onToggle, browserOpen, onToggleBrowser, revealMore,
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, featurePacks, collapsed, onToggle, browserOpen, onToggleBrowser, revealMore, settingsDot = false,
   onNewChat, onSelect, onRename, onClose, onSettle, onClearSettled, onNavigate, onOpenBot, onRunBot, onManageBot, onNewBot }) {
   const now = useMinuteClock();
   // A bot's chat opens from the bot's row, not from the chat sections.
@@ -234,6 +235,6 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots,
           <ChatList id="settled-list" items={settled} {...listProps} /></SidebarGroup>}
       </nav>
     </div>
-    <SectionNav page={page} featurePacks={featurePacks} browserOpen={browserOpen} revealMore={revealMore} onNavigate={onNavigate} onToggleBrowser={onToggleBrowser} />
+    <SectionNav page={page} featurePacks={featurePacks} browserOpen={browserOpen} revealMore={revealMore} settingsDot={settingsDot} onNavigate={onNavigate} onToggleBrowser={onToggleBrowser} />
   </aside>;
 });
