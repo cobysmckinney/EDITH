@@ -135,8 +135,9 @@ export function App() {
   const { bots: sidebarBots, tasks: sidebarTasks, reloadBots } = useBots(refresh);
   // The chats, each with what its browser waits on the user for (#809): a
   // chat out of view whose page needs the user is marked Needs you; the
-  // panel stays with the chat in view.
-  const list = useMemo(() => withBrowserWaits(store.list, browser.view.waiting), [store.list, browser.view.waiting]);
+  // panel stays with the chat in view. A working chat whose tab the user
+  // took over says Paused (#848).
+  const list = useMemo(() => withBrowserWaits(store.list, browser.view.waiting, browser.view.paused), [store.list, browser.view.waiting, browser.view.paused]);
   const layout = useWorkspaceLayout({ store, storeRef, dispatch, report, windowWidth: browser.windowWidth, featurePacks: overview?.featurePacks, list, bots: sidebarBots, shownRef });
   showBrowserRef.current = layout.followBrowser;
   const { page, collapsed, solo } = layout;

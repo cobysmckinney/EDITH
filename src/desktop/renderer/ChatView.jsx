@@ -11,7 +11,7 @@ import { Markdown } from './Markdown.jsx';
 import { SidePanel, SIDE_CLOSE_MS } from './SidePanel.jsx';
 import { ErrorBoundary } from './ErrorBoundary.jsx';
 import { BRAND } from './brand.js';
-import { chatStatusView, chatTitle, canSettle, pendingRestore } from './chat-store.js';
+import { chatStatusView, chatTitle, canSettle, pendingRestore, livePhase } from './chat-store.js';
 import { mayTakeFocus } from './focus-policy.js';
 import { sentMessages } from './composer-input.js';
 import { conversationMarkdown } from './copy-markdown.js';
@@ -110,14 +110,18 @@ const Conversation = memo(function Conversation({ groups, turns, currentTurn, ph
 
 // A follow-up sent while the task runs, until Wingman reads it: it then joins
 // the conversation as the user's message. If the task stops first, its text
-// goes back to the message box.
+// goes back to the message box. A note the user handed back with a browser
+// tab while the chat was idle (next, #848) waits for their next message
+// instead, and is shown as the plain text it is.
 // reader: who reads it (a bot's name in the chat with that bot).
 function QueuedFollowUp({ followUp, reader = BRAND }) {
   if (!followUp) return null;
   return <div className="queued-follow-up">
     <article className="message message-user message-queued" aria-label="Queued follow-up">
-      <p className="queued-label" role="status"><Spinner />Queued · {reader} reads this before its next step</p>
-      <Markdown text={followUp.text} />
+      {followUp.next
+        ? <p className="queued-label" role="status">Queued · {reader} reads this with your next message</p>
+        : <p className="queued-label" role="status"><Spinner />Queued · {reader} reads this before its next step</p>}
+      {followUp.next ? <div className="message-content queued-note">{followUp.text}</div> : <Markdown text={followUp.text} />}
     </article>
   </div>;
 }
@@ -410,7 +414,9 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
   // Problems from this chat's controls go to this chat, also when another
   // chat is shown by the time they arrive.
   const report = useCallback(error => actions.report(error, chat.id), [chat.id]);
-  const phaseText = chat.phase === 'Ready' ? '' : chat.phase;
+  // Paused while the user has one of this chat's browser tabs (#848).
+  const phase = livePhase(chat.phase, summary, busy);
+  const phaseText = phase === 'Ready' ? '' : phase;
   // Delete in the "⋯" menu asks first.
   const [deleting, setDeleting] = useState(false);
   const settled = summary?.settled === true;
@@ -444,7 +450,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
             onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} onOpenRun={actions.openRun} />)}
         {/* A reply that cannot be shown leaves the composer and the prompt working (#771). */}
         <ErrorBoundary area="conversation">
-        <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
+        <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
           onLearnedAction={onLearnedAction} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} author={bot?.name}
           onRetry={busy || waiting ? null : retry} onHelp={onHelp} />
         </ErrorBoundary>
