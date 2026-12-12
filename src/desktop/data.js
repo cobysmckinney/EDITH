@@ -350,7 +350,6 @@ export function overviewView(since = null, now = Date.now()) {
     recentRuns: runsSince(stored, after),
     newResults: stored.filter(job => !isBotJob(job)).reduce((count, job) => count + (newResultCount(job.id) > 0 ? 1 : 0), 0),
     memories: listMemories().length,
-    skills: readBuiltInSkills().length + readUserSkills().length,
     // The user's own skills, which the welcome brief counts (#753).
     personalSkills: readUserSkills().length,
     // Optional packs this platform has; the renderer shows their pages

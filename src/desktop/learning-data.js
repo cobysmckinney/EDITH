@@ -1,8 +1,7 @@
 // Learning-loop data and actions for the desktop Skills page and the chat's
 // "learned" notices. Every argument from the renderer is validated here.
-import { saveConfigAsync } from '../config.js';
 import { readUserSkillFiles, skillLoadFailuresView } from '../extensions.js';
-import { readLearningConfig, listSuggestions, LEARNING_MODES } from '../learning/state.js';
+import { readLearningConfig, listSuggestions } from '../learning/state.js';
 import { skillHistory, undoSkillChange, restoreSkillVersion, listArchivedSkills, restoreArchivedSkill, archiveSkill, skillStats, SKILL_FILE_NAME, ARCHIVED_SKILL_ID } from '../learning/skill-store.js';
 import { approveSuggestion, rejectSuggestion } from '../learning/apply.js';
 import { renderSkillBody } from '../learning/skill-file.js';
@@ -68,15 +67,6 @@ export function learningView() {
 // theirs in their own file and arrive with the skill list).
 export function statsFor(name) {
   try { return skillStats(name); } catch { return null; }
-}
-
-export function setLearningMode(mode) {
-  if (!LEARNING_MODES.includes(mode)) throw new Error('Choose auto, suggest or off.');
-  // Saved without holding up the window while another process has the file (resolves the view).
-  return saveConfigAsync({ LEARNING: mode }).then(() => {
-    recordDiagnostic('learning_mode', { mode });
-    return learningView();
-  });
 }
 
 export function historyView(name) {
