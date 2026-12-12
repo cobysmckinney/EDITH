@@ -1360,14 +1360,20 @@ try {
     smokeOtherTab = handedTab;
     const portalJob = addJob({ name: 'Portal run check', schedule: 'every 1h', prompt: 'Portal run check: read the account page of the supplier website.', workspace: fixture });
     // The run's process finds ~/.edith through its environment: the fixture's.
+    const homeVariables = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
     // It works on its own: after first-run setup a new install asks first
-    // (#751), and an unattended run then refuses what would ask.
-    const homeVariables = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, CONFIRM_TOOLS: process.env.CONFIRM_TOOLS };
+    // (#751), and an unattended run then refuses what would ask. The run reads
+    // the configuration file, so it is set there for this run only.
+    const { CONFIG_PATH } = await import('../src/constants.js');
+    const { saveConfig } = await import('../src/config.js');
+    const asksFirst = existsSync(CONFIG_PATH) && /^CONFIRM_TOOLS=1\s*$/m.test(readFileSync(CONFIG_PATH, 'utf8'));
+    if (asksFirst) saveConfig({ CONFIRM_TOOLS: '0' });
     let running;
-    process.env.HOME = fixture; process.env.USERPROFILE = fixture; process.env.CONFIRM_TOOLS = '0';
+    process.env.HOME = fixture; process.env.USERPROFILE = fixture;
     try { running = spawnJobProcess(portalJob, { serve: browserRunServer(browserHost), timeoutMs: 90_000 }); }
     finally { for (const [key, value] of Object.entries(homeVariables)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
     const portalRun = await running;
+    if (asksFirst) saveConfig({ CONFIRM_TOOLS: '1' });
     removeJob(portalJob.id);
     assert.equal(portalRun.reply, 'Run report: Signed in as Ada; tabs 1; other tab hidden; show refused.', JSON.stringify(portalRun));
     assert.deepEqual((await browserState()).tabs.map(tab => tab.id), tabsBefore, "the run's tab closed when it ended; the other tabs are untouched");
