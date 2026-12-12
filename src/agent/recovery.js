@@ -8,6 +8,7 @@ import { reportIncident } from "../incidents.js";
 import { createTaskEvidence } from "../task-evidence.js";
 import { featureSessionFields, pickFeatureSessionFields, restoreFeatureSessionFields } from "../features/index.js";
 import { normalizeTaskNotes } from "../task-notes.js";
+import { RECOVERY_BOUNDARY } from "../context.js";
 
 export function installRecovery(ctx) {
   const { ui, dependencies, recoveryOwner, activeSkills } = ctx;
@@ -116,7 +117,7 @@ export function installRecovery(ctx) {
     const snapshot = history.slice();
     for (let index = nextIndex; index < tools.length; index++) {
       snapshot[resultStart + index] = toolResultMessage(tools[index], {
-        error: "Recovery boundary: execution outcome unconfirmed. This operation may or may not have run. Inspect state before retrying; do not replay saved requests.",
+        error: `${RECOVERY_BOUNDARY} execution outcome unconfirmed. This operation may or may not have run. Inspect state before retrying; do not replay saved requests.`,
         outcome_unknown: true,
       }, mode);
     }

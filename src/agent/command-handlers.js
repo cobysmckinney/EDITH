@@ -25,7 +25,7 @@ import { readJobs, findJob, setJobEnabled, queueJobRun, isBotJob, describeJob } 
 import { deleteBot } from "../bots.js";
 import { schedulerStatus, removeScheduledJob } from "../scheduler.js";
 import { storeAttachmentFromPath, MAX_ATTACHMENTS } from "../attachments.js";
-import { historyEntries, resumeSummary } from "./history-view.js";
+import { historyEntries, interruptedOperations, resumeSummary } from "./history-view.js";
 import { DATA_DIR_LABEL } from "../data-dir.js";
 
 export function installCommandHandlers(ctx) {
@@ -107,7 +107,7 @@ export function installCommandHandlers(ctx) {
       // about saved requests (ctx.resumeNotice) is for the model.
       for (const entry of historyEntries(ctx.conversation, { bridge: ctx.toolMode === "bridge" })) ui.message(entry.role, entry.text);
       ui.message("SESSION", resumeSummary({ savedModel: saved.model, currentModel: ctx.currentModel(), savedWorkspace: saved.workspace,
-        foreignWorkspace: mismatch, toolMode: ctx.toolMode, previousToolMode }));
+        foreignWorkspace: mismatch, toolMode: ctx.toolMode, previousToolMode, interrupted: interruptedOperations(ctx.conversation) }));
       ui.activity(`Resumed ${saved.id}: tool mode ${ctx.toolMode} (in memory only); endpoint and key unchanged.`);
       if (directoryWarning) ui.message("SYSTEM", directoryWarning);
       // What features show beside the conversation (its artifacts) comes back.
