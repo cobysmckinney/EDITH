@@ -1,37 +1,49 @@
-// The section pages reached from the foot of the sidebar, and where each one
-// sits there. Bots have their own group at the top of the sidebar.
+// The places of the window and where the sidebar lists them (#746, board M1).
+// A place opens in the main area over the chat, replaces the place open
+// before it and never becomes a tab (useWorkspaceLayout). The sidebar lists
+// them as labelled rows: Skills, Memory and History under the chats (with
+// Scripts and Changes when the Windows admin pack is present), then Help and
+// Settings at its foot. There is no More menu.
 
-// pinned: keeps its own icon at the foot; the others are in the More menu.
-// pack: shown only when the overview says this platform has that feature pack.
-export const NAV_PAGES = [
-  { id: 'history', label: 'History', icon: 'save', pinned: true },
-  { id: 'schedule', label: 'Schedule', icon: 'clock' },
+// pack: listed only when the overview says this platform has that feature pack.
+export const PLACES = [
   { id: 'skills', label: 'Skills', icon: 'layers' },
+  { id: 'memory', label: 'Memory', icon: 'memory' },
+  { id: 'history', label: 'History', icon: 'clock' },
   { id: 'scripts', label: 'Scripts', icon: 'code', pack: 'windowsAdmin' },
   { id: 'changes', label: 'Changes', icon: 'shield', pack: 'windowsAdmin' },
-  { id: 'memory', label: 'Memory', icon: 'memory' },
-  { id: 'usage', label: 'Usage', icon: 'chart' },
-  { id: 'help', label: 'Help', icon: 'help' },
 ];
 
-// What a tour step's `reveal` names to have the More menu held open.
-export const MORE_MENU = 'more';
+// At the foot of the sidebar.
+export const FOOT_PLACES = [
+  { id: 'help', label: 'Help', icon: 'help' },
+  { id: 'settings', label: 'Settings', icon: 'settings' },
+];
 
-// The section pages this platform offers (featurePacks from the overview).
-const navPagesFor = featurePacks => NAV_PAGES.filter(item => !item.pack || featurePacks?.[item.pack] === true);
+// Places reached from the Bots band of the sidebar, not from a row of their
+// own: the Bots page and Schedule (one list with the bots once #757 lands).
+export const BOT_PLACES = [
+  { id: 'bots', label: 'All bots' },
+  { id: 'schedule', label: 'Schedule' },
+];
 
-// The pages with their own icon, and the pages in the More menu.
-export function navLayout(featurePacks) {
-  const pages = navPagesFor(featurePacks);
-  return { pinned: pages.filter(item => item.pinned), more: pages.filter(item => !item.pinned) };
+// Every place the window can show in its main area.
+export const PLACE_IDS = Object.freeze([...PLACES, ...FOOT_PLACES, ...BOT_PLACES].map(place => place.id));
+export const isPlace = id => PLACE_IDS.includes(id);
+
+// Usage is a report, not a place: it is a tab of Settings. A request for the
+// old page opens that tab.
+export const USAGE_SETTINGS_TAB = 'usage';
+
+// Whether this platform offers a place. featurePacks: the overview's; until
+// it arrives every place is offered (the page itself checks again).
+export function placeOffered(id, featurePacks) {
+  const pack = PLACES.find(place => place.id === id)?.pack;
+  return !pack || !featurePacks || featurePacks[pack] === true;
 }
 
-// The menu item an arrow key moves to: wraps around, and Home/End jump.
-export function menuIndexAfterKey(key, index, count) {
-  if (count <= 0) return -1;
-  if (key === 'Home') return 0;
-  if (key === 'End') return count - 1;
-  if (key === 'ArrowDown') return (index + 1) % count;
-  if (key === 'ArrowUp') return index <= 0 ? count - 1 : index - 1;
-  return index;
+// The rows of the sidebar's places (featurePacks from the overview: rows
+// that need a pack wait for it).
+export function navLayout(featurePacks) {
+  return { places: PLACES.filter(item => !item.pack || featurePacks?.[item.pack] === true), foot: FOOT_PLACES };
 }

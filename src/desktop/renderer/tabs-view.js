@@ -1,20 +1,21 @@
-// The window's tabs, apart from React: which chats, pages, documents and the
+// The window's tabs, apart from React: which chats, documents and the
 // browser are open as tabs, the one in front (active) and the one shown
 // beside it (beside). Pure functions over a plain state, unit-tested in Node.
 //
 // A tab is named by a key:
 //   chat:<chat id>                          a chat (closing the tab only hides it)
-//   page:<page id>                          a section page: Settings, History...
 //   browser                                 Wingman's browser (its own page tabs inside)
 //   artifact:<chat id>:<conversation>:<id>  a document a chat made
 // Only the browser and artifacts can sit beside: each is one native view of
 // the main process, laid over its pane, and the chat's controls have one
 // place in the window.
-import { NAV_PAGES } from './nav-view.js';
+// Places (Settings, History, Skills...) are not tabs: they open in the main
+// area over the chat and replace each other (useWorkspaceLayout). Releases
+// before 27 kept them as page:<page id> tabs; such a key names no tab now, so
+// a saved layout loads without them.
 
 export const BROWSER_TAB = 'browser';
-export const PAGE_IDS = Object.freeze([...NAV_PAGES.map(page => page.id), 'bots', 'settings']);
-// lastMain: the chat or page last in front; lastBeside: what the side pane
+// lastMain: the chat last in front; lastBeside: what the side pane
 // showed before the tab beside took its place, which comes back when that closes.
 export const EMPTY_TABS = Object.freeze({ keys: [], active: null, beside: null, lastMain: null, lastBeside: null });
 // More open tabs than this close the oldest hidden chat tab first.
@@ -24,7 +25,6 @@ const CHAT_ID = /^chat-[0-9a-f]{12}$/;
 const ARTIFACT_ID = /^a[1-9][0-9]{0,5}$/;
 
 export const chatTab = chatId => `chat:${chatId}`;
-export const pageTab = pageId => `page:${pageId}`;
 export const artifactTab = (chatId, conversation, id) => `artifact:${chatId}:${conversation}:${id}`;
 
 // A key's parts, or null when it names no tab.
@@ -33,7 +33,6 @@ export function parseTab(key) {
   if (typeof key !== 'string') return null;
   const [kind, ...rest] = key.split(':');
   if (kind === 'chat' && rest.length === 1 && CHAT_ID.test(rest[0])) return { kind, chatId: rest[0] };
-  if (kind === 'page' && rest.length === 1 && PAGE_IDS.includes(rest[0])) return { kind, page: rest[0] };
   if (kind === 'artifact' && rest.length === 3 && CHAT_ID.test(rest[0]) && /^(0|[1-9][0-9]{0,6})$/.test(rest[1]) && ARTIFACT_ID.test(rest[2])) {
     return { kind, chatId: rest[0], conversation: Number(rest[1]), artifactId: rest[2] };
   }
@@ -43,16 +42,11 @@ export function parseTab(key) {
 export const tabKind = key => parseTab(key)?.kind ?? null;
 // The browser and documents are native views: they can sit beside the chat.
 export const canSitBeside = key => ['browser', 'artifact'].includes(tabKind(key));
-// Chats and pages are drawn by the window itself, in the main pane.
-const isMain = key => ['chat', 'page'].includes(tabKind(key));
+// Chats are drawn by the window itself, in the main pane.
+const isMain = key => tabKind(key) === 'chat';
 
-// What the window calls the shown place, as the rest of the app knew it:
-// 'chat', a page id, 'browser' or 'artifact'; null with no tab open.
-export function pageOf(key) {
-  const tab = parseTab(key);
-  if (!tab) return null;
-  return tab.kind === 'page' ? tab.page : tab.kind;
-}
+// What the tab in front shows: 'chat', 'browser' or 'artifact'; null with no tab open.
+export const pageOf = key => tabKind(key);
 
 // Keeps the state's rules: keys known and unique, active and beside open,
 // never the same tab twice on screen, and never two documents at once (the
@@ -60,10 +54,10 @@ export function pageOf(key) {
 function settle(state) {
   const keys = [...new Set(state.keys.filter(key => parseTab(key)))];
   let active = keys.includes(state.active) ? state.active : null;
+  if (!active && keys.length) active = keys.find(isMain) ?? keys[0];
   let beside = keys.includes(state.beside) && canSitBeside(state.beside) ? state.beside : null;
   if (beside === active) beside = null;
   if (beside && tabKind(beside) === 'artifact' && tabKind(active) === 'artifact') beside = null;
-  if (!active && keys.length) active = keys[0];
   const lastMain = keys.includes(state.lastMain) && isMain(state.lastMain) ? state.lastMain : null;
   const lastBeside = keys.includes(state.lastBeside) && canSitBeside(state.lastBeside) && state.lastBeside !== beside ? state.lastBeside : null;
   return { keys, active, beside, lastMain, lastBeside };
@@ -99,7 +93,7 @@ export function addTab(state, key) {
 
 // Shows the browser or a document beside the tab in front, in place of the
 // one there (which comes back when this one closes). With one of them in
-// front, the chat or page last in front comes back there.
+// front, the chat last in front comes back there.
 export function showBeside(state, key) {
   if (!canSitBeside(key)) return state;
   let next = withTab(state, key);
@@ -115,7 +109,7 @@ export function hideBeside(state) {
   return state.beside ? { ...state, beside: null } : state;
 }
 
-// Closes a tab. The front goes back to the chat or page last in front, else
+// Closes a tab. The front goes back to the chat last in front, else
 // to the neighbouring tab; the side pane, to what it showed before.
 export function closeTab(state, key) {
   const at = state.keys.indexOf(key);
@@ -158,7 +152,8 @@ export function storedTabs(state) {
   return { keys: state.keys.filter(keep), active: kept(state.active), beside: kept(state.beside), lastMain: state.lastMain, lastBeside: kept(state.lastBeside) };
 }
 
-// A stored state, checked: anything not a known tab is dropped.
+// A stored state, checked: anything not a known tab is dropped (a page:
+// key saved by an earlier release among them).
 export function restoredTabs(value) {
   if (!value || typeof value !== 'object' || !Array.isArray(value.keys)) return EMPTY_TABS;
   const keys = value.keys.filter(key => typeof key === 'string' && tabKind(key) && tabKind(key) !== 'artifact').slice(0, MAX_TABS);

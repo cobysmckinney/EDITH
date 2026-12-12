@@ -1,19 +1,12 @@
 import React, { memo, useRef } from 'react';
 import { Icon } from './Icons.jsx';
 import { ShowSidebarButton } from './Sidebar.jsx';
-import { NAV_PAGES } from './nav-view.js';
 import { parseTab } from './tabs-view.js';
 import { chatStatusView, chatTitle } from './chat-store.js';
 import { kindIcon } from './artifact-view.js';
 import { tabLabel } from './browser-panel-view.js';
 import { withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
-
-const PAGE_VIEW = Object.fromEntries([
-  ...NAV_PAGES.map(page => [page.id, { label: page.label, icon: page.icon }]),
-  ['bots', { label: 'Bots', icon: 'bot' }],
-  ['settings', { label: 'Settings', icon: 'settings' }],
-]);
 
 // What the browser's tab says: a page waiting on the user, loading, or
 // Wingman at work in one of its pages.
@@ -30,7 +23,6 @@ function browserState(view) {
 function tabView(key, { list, chats, bots, browserView }) {
   const tab = parseTab(key);
   if (!tab) return null;
-  if (tab.kind === 'page') return { ...PAGE_VIEW[tab.page], tone: 'idle' };
   if (tab.kind === 'browser') {
     const state = browserState(browserView);
     const shown = browserView?.tabs.find(item => item.id === browserView.activeTabId);
@@ -68,15 +60,18 @@ function moveFocus(event) {
   all[(next + all.length) % all.length]?.focus();
 }
 
-// The strip of open tabs above the main pane: chats, pages, the browser and
-// documents. Closing a chat's tab only hides it; the chat stays in the
-// sidebar. state: tabs-view.js; front: the tab that has the main place (the
-// one beside has it when the window is too narrow for both); shownBeside:
-// whether the beside tab is on screen beside the one in front.
+// The strip of open tabs above the main pane: chats, the browser and
+// documents (places such as Settings are never tabs). Closing a chat's tab
+// only hides it; the chat stays in the sidebar. state: tabs-view.js; front:
+// the tab that has the main place (the one beside has it when the window is
+// too narrow for both; null while a place is shown); shownBeside: whether
+// the beside tab is on screen beside the one in front.
 export const WorkspaceTabs = memo(function WorkspaceTabs({ state, front, shownBeside, list, chats, bots, browserView, collapsed, waitingOnYou,
   onActivate, onClose, onNewChat, onShowSidebar }) {
   const strip = useRef(null);
   const known = { list, chats, bots, browserView };
+  // The tab the keyboard reaches the strip on: the one in front, else the first.
+  const reachable = state.keys.includes(front) ? front : state.keys.find(key => tabView(key, known));
   return <div className="workspace-bar">
     {collapsed && <ShowSidebarButton className="icon-button show-sidebar" waiting={waitingOnYou} onClick={onShowSidebar}><Icon name="panel" size={17} /></ShowSidebarButton>}
     <div ref={strip} id="workspace-tabs" className="workspace-tabs" role="tablist" aria-label="Open tabs" onKeyDown={moveFocus}>
@@ -87,7 +82,7 @@ export const WorkspaceTabs = memo(function WorkspaceTabs({ state, front, shownBe
         const beside = key === state.beside && shownBeside;
         return <div key={key} className={`workspace-tab${selected ? ' selected' : ''}${beside ? ' beside' : ''} tone-${view.tone}`} data-tab-key={key}
           onAuxClick={event => { if (event.button === 1) { event.preventDefault(); onClose(key); } }}>
-          <button type="button" role="tab" aria-selected={selected} tabIndex={selected ? 0 : -1} className="workspace-tab-open"
+          <button type="button" role="tab" aria-selected={selected} tabIndex={key === reachable ? 0 : -1} className="workspace-tab-open"
             title={beside ? `${view.title ?? view.label} (shown beside)` : view.title ?? view.label} onClick={() => onActivate(key)}>
             <TabMark view={view} />
             <span className="workspace-tab-title">{view.label}</span>

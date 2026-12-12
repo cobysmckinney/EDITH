@@ -75,34 +75,50 @@ test("the message box: Send when idle, Follow up while a task runs, closed while
   assert.doesNotMatch(bot, /mode-switch/);
 });
 
-test("the sidebar groups chats by what they need, and a chat's title is text", () => {
-  const props = { selectedChatId: waiting.chatId, page: "chat", bots: [], featurePacks: { windowsAdmin: false }, collapsed: false, browserOpen: false, revealMore: false,
-    onToggle: NOOP, onToggleBrowser: NOOP, onNewChat: NOOP, onSelect: NOOP, onRename: NOOP, onClose: NOOP, onSettle: NOOP, onClearSettled: NOOP, onNavigate: NOOP,
+test("the sidebar has Needs you, Chats and Bots, then labelled places, and a chat's title is text", () => {
+  const props = { selectedChatId: waiting.chatId, page: "chat", bots: [], featurePacks: { windowsAdmin: false }, collapsed: false,
+    onToggle: NOOP, onSearch: NOOP, onNewChat: NOOP, onSelect: NOOP, onRename: NOOP, onClose: NOOP, onSettle: NOOP, onClearSettled: NOOP, onNavigate: NOOP,
     onOpenBot: NOOP, onRunBot: NOOP, onManageBot: NOOP, onNewBot: NOOP };
-  // The recorded chat waiting at its approval is under Needs attention.
+  // The recorded chat waiting at its approval is under Needs you.
   const list = waiting.store.list;
   assert.equal(list.find((item) => item.id === waiting.chatId).status, "awaiting_approval");
   const html = markup(Sidebar, { ...props, list });
-  assert.match(html, /<aside id="sidebar" class="sidebar" aria-label="Chats and sections">/);
+  assert.match(html, /<aside id="sidebar" class="sidebar" aria-label="Chats and places">/);
+  assert.match(html, /<button type="button" id="sidebar-search" class="sidebar-search"[^>]*><svg[^]*?<span class="sidebar-search-label">Search chats<\/span><kbd aria-hidden="true">Ctrl K<\/kbd><\/button>/);
   assert.match(html, /<button id="new-chat" type="button" class="new-chat"/);
   const attention = html.slice(html.indexOf('<ul id="attention-list"'), html.indexOf("</ul>", html.indexOf('<ul id="attention-list"')));
-  assert.match(attention, new RegExp(`<li class="chat-item status-awaiting_approval selected" data-chat-id="${waiting.chatId}">`), "the waiting chat is under Needs attention");
+  assert.match(attention, new RegExp(`<li class="chat-item status-awaiting_approval selected" data-chat-id="${waiting.chatId}">`), "the waiting chat is under Needs you");
   assert.match(attention, /<span class="chat-title">Clear out last year&#x27;s build folders under builds\.<\/span><span class="chat-sub">Needs approval/);
-  // Working, open and settled chats each have their group; settled starts folded.
+  assert.match(html, /<span>Needs you<\/span><span class="chat-badge"/);
+  // One Chats band: working, unread and idle chats together, pinned first, then newest. Settled stays apart (until Done, #748), folded.
   const chat = (id, over) => ({ id, title: `Chat ${id.slice(-1)}`, status: "idle", createdAt: 1, lastActivity: 1, ready: true, ...over });
   const grouped = markup(Sidebar, { ...props, selectedChatId: null, list: [
-    chat("chat-00000000000a", { status: "working" }), chat("chat-00000000000b"), chat("chat-00000000000c", { settled: true, settledAt: new Date(0).toISOString() }),
-    chat("chat-00000000000d", { title: '<img src=x onerror="alert(1)">' }),
+    chat("chat-00000000000a", { status: "working", createdAt: 2 }), chat("chat-00000000000b", { createdAt: 3 }),
+    chat("chat-00000000000c", { settled: true, settledAt: new Date(0).toISOString() }),
+    chat("chat-00000000000d", { title: '<img src=x onerror="alert(1)">' }), chat("chat-00000000000e", { status: "done", createdAt: 4 }),
+    chat("chat-00000000000f", { pinned: true, createdAt: 0 }),
   ] });
   const groups = [...grouped.matchAll(/<section class="side-group (\w+)-group" aria-label="([^"]+)">/g)].map((match) => match[2]);
-  assert.deepEqual(groups, ["Bots", "Working", "Open", "Settled"]);
-  assert.match(grouped, /data-chat-id="chat-00000000000a"><button type="button" class="chat-open" title="Chat a — Working">/);
+  assert.deepEqual(groups, ["Chats", "Settled", "Bots"], "no Needs you while nothing waits");
+  const chatsBand = grouped.slice(grouped.indexOf('<ul id="chats-list"'), grouped.indexOf("</ul>", grouped.indexOf('<ul id="chats-list"')));
+  assert.deepEqual([...chatsBand.matchAll(/data-chat-id="chat-00000000000(\w)"/g)].map((match) => match[1]), ["f", "e", "b", "a", "d"]);
+  assert.match(grouped, /data-chat-id="chat-00000000000a"><button type="button" class="chat-open" title="Chat a — Working"><span class="chat-icon chat-icon-working" aria-hidden="true"><span class="spinner"><\/span><\/span>/);
+  assert.match(grouped, /data-chat-id="chat-00000000000e"><button type="button" class="chat-open" title="Chat e — Finished"><span class="chat-icon chat-icon-done" aria-hidden="true">✓<\/span>/, "a result not read yet has its check");
   assert.match(grouped, /aria-expanded="false" aria-controls="settled-list"><svg[^]*?<span>Settled<\/span><span class="group-count">1<\/span>/);
   assert.doesNotMatch(grouped, /<img/);
   assert.match(grouped, /<span class="chat-title">&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;<\/span>/);
-  // The Windows admin pages are in the More menu only with that pack.
-  const more = (featurePacks) => markup(Sidebar, { ...props, list: [], featurePacks, revealMore: true });
-  assert.match(more({ windowsAdmin: false }), /id="nav-menu"/);
-  assert.doesNotMatch(more({ windowsAdmin: false }), />Scripts</);
-  assert.match(more({ windowsAdmin: true }), />Scripts</);
+  // Bots link to all bots and to Schedule by name.
+  assert.match(grouped, /<button type="button" id="nav-bots" class="side-link">All bots<\/button><button type="button" id="nav-schedule" class="side-link">Schedule<\/button>/);
+  // Places are labelled rows; Help and Settings at the foot; no More menu and no icon row.
+  const rows = (navHtml) => [...navHtml.matchAll(/<button type="button" id="([\w-]+)" class="place-row"[^>]*><svg[^]*?<\/svg><span>([^<]+)<\/span><\/button>/g)].map((match) => `${match[1]}:${match[2]}`);
+  const places = (featurePacks) => { const out = markup(Sidebar, { ...props, list: [], featurePacks }); return out.slice(out.indexOf('<nav id="places"')); };
+  assert.deepEqual(rows(places({ windowsAdmin: false })), ["nav-skills:Skills", "nav-memory:Memory", "nav-history:History", "nav-help:Help", "settings:Settings"]);
+  assert.deepEqual(rows(places({ windowsAdmin: true })), ["nav-skills:Skills", "nav-memory:Memory", "nav-history:History", "nav-scripts:Scripts", "nav-changes:Changes",
+    "nav-help:Help", "settings:Settings"]);
+  assert.deepEqual(rows(places(undefined)).length, 5, "the admin places wait for the overview");
+  assert.doesNotMatch(html, /nav-more|nav-menu|role="menu"|nav-icon|nav-browser/);
+  // The place shown is marked; a chat row is not then.
+  const onHistory = markup(Sidebar, { ...props, list, page: "history" });
+  assert.match(onHistory, /<button type="button" id="nav-history" class="place-row" aria-current="page"/);
+  assert.doesNotMatch(onHistory, /class="chat-open" aria-current="page"/);
 });
