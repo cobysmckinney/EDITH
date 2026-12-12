@@ -32,7 +32,8 @@ test("a release is tested, uploaded and checked live before the site and GitHub 
 // comes from master with its PowerShell scripts signed.
 test("beta is cut from next, and stable is never rebuilt unsigned", () => {
   const script = read("wingman-release");
-  assert.match(script, /nightly\) [^\n]*publish_beta origin\/next nightly/);
+  assert.match(script, /nightly\) [^\n]*logged nightly nightly/);
+  assert.match(body(script, "nightly"), /publish_beta origin\/next nightly/);
   assert.match(script, /beta\) [^\n]*publish_beta "\$\{1:-origin\/next\}"/);
   assert.match(body(script, "fetch"), /refs\/heads\/master:[^\n]*refs\/heads\/next:/);
   assert.match(body(script, "publish_beta"), /on_branch "\$sha" next \|\| on_branch "\$sha" master \|\| fail/);
@@ -91,11 +92,12 @@ test("a branch name given to beta or site means the branch on GitHub, not the ch
   for (const name of ["publish_beta", "deploy_site_ref"]) assert.match(body(script, name), /sha=\$\(resolve_ref "\$(ref|1)"\) \|\| fail "unknown ref/, name);
 });
 
-// #682 (a): beta copies run whichever of beta and stable was released later
-// (the commit's date), so the install check after uploading an older commit
-// installed stable and failed, with the release already live and unrecorded.
-test("a commit the live stable release is not older than is not published to beta", { skip: process.platform === "win32" }, (t) => {
+// #725: a release's date is when it is signed, so a nightly is always newer
+// than the live stable release. The check that refused a commit older than
+// stable (#682 (a)) is gone, and so is the merge of master into next it needed.
+test("a nightly is published whatever the date of the live stable release", { skip: process.platform === "win32" }, (t) => {
   const script = read("wingman-release");
+  assert.equal(script.includes("stable_overtakes"), false);
   const home = mkdtempSync(join(tmpdir(), "wingman-release-test-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const remote = join(home, "remote"), checkout = join(home, "EDITH");
@@ -104,40 +106,65 @@ test("a commit the live stable release is not older than is not published to bet
   git(remote, "commit", "--quiet", "--allow-empty", "-m", "first", { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at });
   git(remote, "branch", "master");
   git(home, "clone", "--quiet", remote, checkout);
-  const sha = git(checkout, "rev-parse", "--short=12", "origin/next");
   const harness = [
     "set -euo pipefail",
     `CHECKOUT='${checkout}'`,
     "say() { printf '%s\\n' \"$*\"; }; fail() { say \"$*\" >&2; exit 1; }",
-    `node() { '${process.execPath}' "$@"; }`,
     "require_secrets() { :; }; fetch() { :; }; checkout() { :; }; serving() { :; }",
-    "live_field() { case \"$1.$2\" in stable.commit) say \"$STABLE_COMMIT\";; stable.releasedAt) say \"$STABLE_DATE\";; esac; }",
+    "live_field() { case \"$1.$2\" in stable.commit) say fedcba987654;; stable.releasedAt) say 2026-12-02T00:00:00Z;; esac; }",
     "run_tests() { say tests; }; upload() { say \"upload $*\"; }; deploy_site() { say site; }; verify_install() { say \"verify $*\"; }; record() { say \"record $2\"; }",
     ...["short", "remote_tag", "released_tags", "on_branch"].map((name) => oneLine(script, name)),
-    ...["resolve_ref", "stable_overtakes", "nightly_tag", "publish_beta"].map((name) => `${body(script, name)}\n}`),
+    ...["resolve_ref", "nightly_tag", "publish_beta"].map((name) => `${body(script, name)}\n}`),
     'publish_beta "$@"',
   ].join("\n");
-  const beta = (stable, ...args) => spawnSync("bash", ["-c", harness, "bash", ...args],
-    { encoding: "utf8", env: { ...process.env, STABLE_COMMIT: stable.commit ?? "", STABLE_DATE: stable.releasedAt ?? "" } });
-  const newerStable = { commit: "fedcba987654", releasedAt: "2026-12-01T03:00:00-08:00" };
-
-  const nightly = beta(newerStable, "origin/next", "nightly");
-  assert.equal(nightly.status, 0, nightly.stderr);
-  assert.match(nightly.stdout, new RegExp(`^Nothing published: ${sha} is from 2026-12-01T10:00:00(Z|\\+00:00), not later than the live stable release \\(2026-12-01T03:00:00-08:00\\)`));
-  assert.doesNotMatch(nightly.stdout, /tests|upload|record/, "the nightly has nothing to do, and does not fail");
-
-  const byHand = beta(newerStable, "next");
-  assert.equal(byHand.status, 1);
-  assert.match(byHand.stderr, /not later than the live stable release[^\n]*Publish a newer commit/);
-  assert.doesNotMatch(byHand.stdout, /tests|upload|record/, "nothing is tested or uploaded");
-
-  for (const [why, stable] of [["stable is older", { commit: "fedcba987654", releasedAt: "2026-12-01T09:59:59+00:00" }],
-    ["stable serves this commit", { commit: sha, releasedAt: at }], ["no stable release yet", {}]]) {
-    const published = beta(stable, "next");
-    assert.equal(published.status, 0, `${why}: ${published.stderr}`);
+  for (const args of [["origin/next", "nightly"], ["next"]]) {
+    const published = spawnSync("bash", ["-c", harness, "bash", ...args], { encoding: "utf8" });
+    assert.equal(published.status, 0, published.stderr);
     // master is this commit here, so the website is deployed too.
-    assert.match(published.stdout, /tests\nupload beta\nsite\nverify beta site\nrecord beta\n$/, why);
+    assert.match(published.stdout, /tests\nupload beta\nsite\nverify beta site\nrecord beta\n$/, args.join(" "));
   }
+});
+
+// #724: the nightly renews any channel within 45 days of expiry before it
+// publishes, so stable, which has no nightly, never reaches its expiry.
+test("the nightly renews manifests close to expiry, then publishes beta", () => {
+  const script = read("wingman-release");
+  assert.match(script, /^RENEW_DAYS=45$/m);
+  const nightly = body(script, "nightly");
+  assert.ok(nightly.indexOf('renew_manifests stable,beta "$RENEW_DAYS"') > 0 && nightly.indexOf("renew_manifests") < nightly.indexOf("publish_beta origin/next nightly"));
+  assert.match(body(script, "renew_manifests"), /release_manifests --renew "\$channels" \$\{days:\+--within "\$days"\}/);
+  for (const name of ["release_manifests", "upload"]) assert.match(body(script, name), /WINGMAN_RELEASE_MANIFESTS=\$MANIFESTS/, `${name} keeps what it signs`);
+  assert.match(body(script, "release_manifests"), /node scripts\/release-ftp\.js "\$@" --upload "\$UPLOAD_URL"/);
+  assert.match(script, /^MANIFESTS=\$STATE_DIR\/manifests$/m);
+  assert.match(body(script, "manifest_tool"), /checkout origin\/next\n[^\n]*grep -q -- '"--renew"'/);
+});
+
+// Runs the command's own functions around stand-ins that print what they get.
+function runFunctions(script, names, stubs, call) {
+  const harness = ["set -euo pipefail", "say() { printf '%s\\n' \"$*\"; }; step() { say \"== $*\"; }; fail() { say \"$*\" >&2; exit 1; }",
+    `node() { '${process.execPath}' "$@"; }`, stubs, ...names.map((name) => `${body(script, name)}\n}`), call].join("\n");
+  return spawnSync("bash", ["-c", harness], { encoding: "utf8" });
+}
+
+test("pause and rollback pass the channel, a commit and --force to the release script", { skip: process.platform === "win32" }, () => {
+  const script = read("wingman-release");
+  const stubs = "require_secrets() { :; }; manifest_tool() { :; }; release_manifests() { say \"release-ftp $*\"; }; live_field() { say \"<$1 $2>\"; }; CONTENT_URL=https://example.test/content/";
+  const run = (...args) => runFunctions(script, ["withdraw"], stubs, `withdraw ${args.join(" ")}`);
+  assert.match(run("pause", "stable").stdout, /^== pause stable\nrelease-ftp --pause stable\nhttps:\/\/example\.test\/content\/channels\/stable\.json now names <stable commit>, released <stable releasedAt>\n$/);
+  assert.match(run("rollback", "beta", "abcdef123456", "--force").stdout, /release-ftp --rollback beta --to abcdef123456 --force\n/);
+  assert.match(run("rollback", "beta", "--force").stdout, /release-ftp --rollback beta --force\n/);
+  assert.match(script, /pause\|rollback\) [^\n]*case \$1 in stable\|beta\) ;; \*\) usage ;; esac\n\s+logged "\$command" withdraw "\$command" "\$@"/, "only a channel, then the arguments as given");
+});
+
+test("status shows when each channel's manifest expires", { skip: process.platform === "win32" }, () => {
+  const script = read("wingman-release");
+  const soon = new Date(Date.now() + 10.5 * 864e5).toISOString(), past = new Date(Date.now() - 2.5 * 864e5).toISOString();
+  const stubs = [`live_field() { case "$1.$2" in *.version) say 6.4.0;; *.commit) say ebf3893fa462;; *.releasedAt) say 2026-12-10T00:00:00Z;; stable.expires) say ${soon};; beta.expires) say ${past};; esac; }`,
+    "HISTORY=/nonexistent; systemctl() { :; }"].join("\n");
+  const result = runFunctions(script, ["expiry", "status"], stubs, "status");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, new RegExp(`^stable  6\\.4\\.0 ebf3893fa462 \\(released 2026-12-10T00:00:00Z; expires ${soon.slice(0, 10)}, in 10 days\\)$`, "m"));
+  assert.match(result.stdout, new RegExp(`^beta    6\\.4\\.0 ebf3893fa462 \\(released 2026-12-10T00:00:00Z; expires ${past.slice(0, 10)}, EXPIRED 3 days ago\\)$`, "m"));
 });
 
 // #682 (b): docs/maintaining.md has the maintainer push a vendored-v* tag for
@@ -164,7 +191,7 @@ test("wingman-release without a command lists its commands", { skip: process.pla
     assert.equal(result.status, 2);
     const lines = result.stdout.split("\n");
     assert.match(lines[0], /^ {2}wingman-release stable {2,}\S/);
-    assert.deepEqual(lines.filter((line) => /^ {2}wingman-release /.test(line)).map((line) => line.trim().split(/\s+/)[1]), ["stable", "beta", "nightly", "site", "status", "check"]);
+    assert.deepEqual(lines.filter((line) => /^ {2}wingman-release /.test(line)).map((line) => line.trim().split(/\s+/)[1]), ["stable", "beta", "nightly", "renew", "pause", "rollback", "site", "status", "check"]);
     assert.ok(lines.filter(Boolean).every((line) => /^ {2}(wingman-release | {10,})/.test(line)), result.stdout);
     assert.equal(lines.at(-1), "");
     assert.doesNotMatch(result.stdout, /README|signing key/);
