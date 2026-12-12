@@ -1,0 +1,16 @@
+{
+  "about": "What /content/ serves to copies up to 6.4 (scripts/release-state.js). keep: earlier targets whose files stay until `until`.",
+  "targets": {
+    "stable": {
+      "commit": "ebf3893fa462",
+      "version": "6.4.0",
+      "releasedAt": "2026-12-11T12:46:41-08:00"
+    },
+    "beta": {
+      "commit": "b96b4cdf92a0",
+      "version": "6.2.0",
+      "releasedAt": "2026-12-01T17:47:16-08:00"
+    }
+  },
+  "keep": []
+}
