@@ -16,11 +16,18 @@
 // ~/.edith-release/azure-signing.json (signingIdentity, below), which needs
 // no interactive sign-in. Without it, as whoever `az login` signed in. AZURE_
 // variables already in the environment win over the file.
+//
+// Elsewhere (the release server) the scripts are signed with jsign and
+// checked with osslsigncode, through the same account and identity
+// (scripts/code-signing-jsign.js). scriptSigningSetup picks the one this
+// computer has; the Electron runtime (scripts/sign-electron.js) is signed
+// with SignTool only.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, extname, join } from "node:path";
+import { jsignEnvironment, jsignSetup, jsignSigner } from "./code-signing-jsign.js";
 
 export const SIGNED_EXTENSIONS = [".ps1", ".psm1", ".psd1"];
 export const TIMESTAMP_URL = "http://timestamp.acs.microsoft.com";
@@ -66,9 +73,10 @@ export function signingSetup({ env = process.env, platform = process.platform, e
 // from ~/.edith-release/azure-signing.json, or null when there is none. The
 // file holds the AZURE_ variables by name (a certificate's path, never the
 // key itself) and "expires", the day its credential ends. It stays beside
-// the release key, outside the repository.
-export function signingIdentity({ home = homedir(), read = readFileSync } = {}) {
-  const path = join(home, ".edith-release", "azure-signing.json");
+// the release key, outside the repository; WINGMAN_SIGNING_IDENTITY names
+// another place (the release server's /etc/wingman-release).
+export function signingIdentity({ home = homedir(), read = readFileSync, env = process.env } = {}) {
+  const path = env.WINGMAN_SIGNING_IDENTITY || join(home, ".edith-release", "azure-signing.json");
   let saved;
   try { saved = JSON.parse(read(path, "utf8").replace(/^\uFEFF/, "")); }
   catch (error) {
@@ -134,14 +142,42 @@ export function signFilesInPlace(paths, setup, { run = spawnSync, env = signingE
 }
 
 // A signed script is the unsigned one with a signature block appended, and
-// SignTool accepts it (chain to a trusted root, timestamp included).
-function checkSigned(setup, path, unsigned, run, env) {
+// the signing tools accept it (chain to a trusted root, timestamp included).
+function checkSigned(signer, path, unsigned) {
   const signed = readFileSync(path);
   if (signed.length <= unsigned.length || !signed.subarray(0, unsigned.length).equals(unsigned)) {
     throw new Error(`Signing changed ${path} beyond appending a signature.`);
   }
-  if (!hasValidSignature(setup, path, { run, env })) throw new Error(`The signature on ${path} does not verify.`);
+  if (!signer.verify(path)) throw new Error(`The signature on ${path} does not verify.`);
   return signed;
+}
+
+// The PowerShell signing tools on this computer: SignTool on Windows
+// (signingSetup), jsign and osslsigncode elsewhere, which sign only as a
+// service principal. { missing } names what is not there.
+export function scriptSigningSetup({ env = process.env, platform = process.platform, identity = () => signingIdentity({ env }), ...options } = {}) {
+  if (platform === "win32") return signingSetup({ env, platform, ...options });
+  const setup = jsignSetup({ env, ...options });
+  if (setup.missing || env.AZURE_CLIENT_ID || identity()) return setup;
+  return { missing: "no signing identity (azure-signing.json; see Code signing in docs/maintaining.md)" };
+}
+
+// The environment the setup's tools sign in: for jsign, with an access token
+// fetched for the identity (scripts/code-signing-jsign.js).
+export async function scriptSigningEnvironment(setup, { env = process.env, identity = signingIdentity({ env }), ...options } = {}) {
+  if (setup.backend !== "jsign") return signingEnvironment(setup, env, existsSync, identity);
+  const variables = env.AZURE_CLIENT_ID ? Object.fromEntries(Object.entries(env).filter(([name]) => name.startsWith("AZURE_"))) : identity?.variables;
+  return jsignEnvironment(variables, { env, ...options });
+}
+
+// sign(paths) -> { ok, output } and verify(path) -> boolean for the setup's
+// tools.
+function scriptSigner(setup, run, env) {
+  if (setup.backend === "jsign") return jsignSigner(setup, { run, env });
+  return {
+    sign: (paths) => runSigntool(setup, signArguments(setup, paths), run, env),
+    verify: (path) => hasValidSignature(setup, path, { run, env }),
+  };
 }
 
 // files: [{ path, content }]. Returns the same list with every PowerShell
@@ -150,6 +186,7 @@ function checkSigned(setup, path, unsigned, run, env) {
 // unchanged script keeps the same bytes (and object name) across releases.
 export function signScripts(files, setup, { cacheDirectory, run = spawnSync, env = signingEnvironment(setup) } = {}) {
   const targets = files.filter((file) => needsSignature(file.path));
+  const signer = scriptSigner(setup, run, env);
   const signedByHash = new Map();
   let reused = 0;
   const work = mkdtempSync(join(tmpdir(), "edith-sign-"));
@@ -161,7 +198,7 @@ export function signScripts(files, setup, { cacheDirectory, run = spawnSync, env
       const name = `${key}${extname(file.path).toLowerCase()}`;
       const cached = join(cacheDirectory, name);
       if (existsSync(cached)) {
-        try { signedByHash.set(key, checkSigned(setup, cached, file.content, run, env)); reused += 1; continue; }
+        try { signedByHash.set(key, checkSigned(signer, cached, file.content)); reused += 1; continue; }
         catch { rmSync(cached, { force: true }); }
       }
       const path = join(work, name);
@@ -169,12 +206,12 @@ export function signScripts(files, setup, { cacheDirectory, run = spawnSync, env
       pending.push({ key, name, path, content: file.content });
     }
     if (pending.length) {
-      const signed = runSigntool(setup, signArguments(setup, pending.map((item) => item.path)), run, env);
-      if (!signed.ok) throw new Error(`SignTool could not sign the release's PowerShell scripts:\n${signed.output}`);
+      const signed = signer.sign(pending.map((item) => item.path));
+      if (!signed.ok) throw new Error(`${setup.backend === "jsign" ? "jsign" : "SignTool"} could not sign the release's PowerShell scripts:\n${signed.output}`);
       mkdirSync(cacheDirectory, { recursive: true });
       // checkSigned verifies each one.
       for (const item of pending) {
-        signedByHash.set(item.key, checkSigned(setup, item.path, item.content, run, env));
+        signedByHash.set(item.key, checkSigned(signer, item.path, item.content));
         copyFileSync(item.path, join(cacheDirectory, item.name));
       }
     }
