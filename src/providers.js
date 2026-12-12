@@ -3,10 +3,9 @@
 // config file (MODEL_RUNTIME, API_URL, API_KEY, MODEL, TOOL_MODE), which the rest of Wingman
 // and scheduled runs read, so providers.json only adds the choices.
 // Keys stay in the main process; views sent to a UI never include them.
-import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { PROVIDERS_PATH } from "./constants.js";
-import { replaceStoreFile, withStoreLock } from "./store-file.js";
+import { defineStore } from "./core/store.js";
 import { readSavedConfig, normalizeConfigValue, normalizeToolMode } from "./config.js";
 import { isRecord } from "./is-record.js";
 import { DEFAULT_TOOL_MODE, sameAddress } from "./provider-presets.js";
@@ -118,23 +117,19 @@ function providerFromConfig(config) {
     toolMode: config.TOOL_MODE ?? DEFAULT_TOOL_MODE, models: config.MODEL ? [config.MODEL] : [] });
 }
 
-// What providers.json holds, or null when there is no such file. A file that
-// is there but cannot be read as a provider list is an error, never "no
-// providers": read as empty, the next change replaced it with the one
-// provider from the config file, and every other provider and key was lost.
-function readStoredProviders(path) {
-  let text;
-  try { text = readFileSync(path, "utf8"); }
-  catch (error) { if (error.code === "ENOENT") return null; throw error; }
-  let stored;
-  // The parser's own message quotes the file, which holds keys: not passed on.
-  try { stored = JSON.parse(text.replace(/^\uFEFF/, "")); }
-  catch { throw new Error(`The saved providers file ${path} is not valid JSON; fix or remove it. It was left unchanged.`); }
-  if (!isRecord(stored) || (stored.providers !== undefined && !Array.isArray(stored.providers))) {
-    throw new Error(`The saved providers file ${path} has an unexpected format; fix or remove it. It was left unchanged.`);
-  }
+// providers.json as stored, or null when there is no such file. A file that
+// cannot be read as a provider list is damaged (src/core/store.js): it is
+// set aside as it is, keys and all, and its last good copy takes its place.
+// It is never read as "no providers" and then written over: the next change
+// would have replaced it with the one provider from the config file (#79).
+// The parser's own message quotes the file, which holds keys: it goes nowhere.
+function parseProviders(text) {
+  const stored = JSON.parse(text);
+  if (!isRecord(stored) || (stored.providers !== undefined && !Array.isArray(stored.providers))) throw new Error("Not a provider list.");
   return stored;
 }
+
+const providersStore = (path) => defineStore({ name: "providers", path, parse: parseProviders, empty: () => null });
 
 // The file's provider entries: the ones this version shows, and the rest (an
 // entry it cannot read, such as a newer version's or a hand edit gone wrong,
@@ -159,29 +154,31 @@ function providerState(stored, config) {
   return { providers, active, balance };
 }
 
-// Throws when providers.json exists but cannot be read (see readStoredProviders).
 export function readProviders(path = PROVIDERS_PATH, config = readSavedConfig()) {
-  return providerState(readStoredProviders(path), config);
+  return providerState(providersStore(path).read(), config);
 }
 
-// stored: the file as it was read, for the parts this version does not use.
-function writeProviders(state, path, stored) {
-  const saved = { ...stored, version: 1, providers: [...state.providers, ...storedEntries(stored).kept], active: state.active,
+// The file to save for a state. stored: the file as it was read, for the
+// parts this version does not use.
+function storedProviders(state, stored) {
+  return { ...stored, version: 1, providers: [...state.providers, ...storedEntries(stored).kept], active: state.active,
     balance: { enabled: state.balance?.enabled === true } };
-  replaceStoreFile(path, `${JSON.stringify(saved, null, 2)}\n`);
-  return state;
 }
 
 // Every change reads the file and writes it back while holding the store's
 // lock, so two Wingman processes (the desktop, a terminal session, a scheduled
 // run) cannot undo each other's change. `change` gets the saved state and
-// returns the state to save, or null to leave the file as it is.
+// returns the state to save, or null to leave the file as it is. Returns the
+// state saved, or null.
 function changeProviders(path, change) {
-  return withStoreLock(path, () => {
-    const stored = readStoredProviders(path);
+  let saved = null;
+  providersStore(path).update((stored) => {
     const next = change(providerState(stored, readSavedConfig()));
-    return next ? writeProviders(next, path, stored) : null;
+    if (!next) return undefined;
+    saved = next;
+    return storedProviders(next, stored);
   });
+  return saved;
 }
 
 function replaceProvider(state, updated) {

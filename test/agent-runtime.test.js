@@ -411,7 +411,8 @@ test("an API key supplied by the environment is never written to the config file
 });
 
 test("first-run setup does not persist an API key supplied by the environment", async () => {
-  writeFileSync(CONFIG_PATH, "");
+  // No settings yet (an empty file with a good copy beside it is a damaged one).
+  rmSync(CONFIG_PATH, { force: true }); rmSync(`${CONFIG_PATH}.bak`, { force: true });
   const url = process.env.API_URL; delete process.env.API_URL;
   try {
     const ui = mockUi();

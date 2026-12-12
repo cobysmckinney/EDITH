@@ -337,10 +337,14 @@ test("desktop first-run setup is the Settings form, not prompt cards", async () 
   assert.deepEqual(asked, []);
 });
 
+// No settings yet: an empty config file beside a good copy (config.bak) is a
+// damaged one, which the store layer restores.
+const noSettings = () => { rmSync(CONFIG_PATH, { force: true }); rmSync(`${CONFIG_PATH}.bak`, { force: true }); };
+
 test("terminal setup takes a service name, and the connection check chooses the tool mode", async () => {
   for (const key of ["API_URL", "API_KEY", "MODEL", "TOOL_MODE", "MODEL_RUNTIME"]) delete process.env[key];
   process.env.MODEL = "vendor/model";
-  writeFileSync(CONFIG_PATH, "");
+  noSettings();
   const events = [];
   const answers = ["openrouter", "sk-setup-fixture"];
   const ui = { pickSetting: async () => "api", ask: async () => answers.shift() ?? "", setState() {}, activity() {},
@@ -354,7 +358,7 @@ test("terminal setup takes a service name, and the connection check chooses the 
 
   // A keyless local server takes Enter for its key; a failed check keeps the preset's mode.
   for (const key of ["API_URL", "API_KEY", "TOOL_MODE"]) delete process.env[key];
-  writeFileSync(CONFIG_PATH, "");
+  noSettings();
   answers.push("ollama", "");
   const local = await interactiveSetup(ui, { check: async () => { throw new Error("check failed"); } });
   assert.deepEqual([local.API_URL, local.API_KEY, local.TOOL_MODE], ["http://localhost:11434/v1", "not-needed", "bridge"]);
