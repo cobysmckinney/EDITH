@@ -105,6 +105,8 @@ const say = (response, text) => sse(response, { choices: [{ index: 0, delta: { c
 let screenshotSeen = false;
 // A tab of the user's that the scheduled run must not see.
 let smokeOtherTab = 't1';
+// The tab the user takes over while Wingman reads it ("Pause check", #848).
+let smokePauseTab = 't1';
 // The file the "Write the summary file" reply creates: an absolute path.
 let summaryPath = '';
 function browserScript(messages, response, site) {
@@ -113,7 +115,14 @@ function browserScript(messages, response, site) {
   const tabOf = id => /"tab":\s*"(t\d+)"/.exec(results.get(id) ?? '')?.[1];
   const refOf = (id, label) => new RegExp(`\\[(e\\d+)\\] ${label}`).exec(results.get(id) ?? '')?.[1];
   // The newest request this script answers (Wingman adds messages of its own after it).
-  const lastUser = users.findLast(text => /Hand the browser to me|Portal run check|Use the browser/.test(text)) ?? '';
+  const lastUser = users.findLast(text => /Hand the browser to me|Portal run check|Pause check|Use the browser/.test(text)) ?? '';
+  // A read in a tab the user has taken over: it waits for the hand-back
+  // (#848). The note handed back while the chat was idle came with the message.
+  if (lastUser.includes('Pause check')) {
+    if (!results.has('call_pause_read')) return toolCall(response, 'call_pause_read', 'browser', { operation: 'read', tab: smokePauseTab });
+    const read = results.get('call_pause_read');
+    return say(response, `Pause check: first note sent: ${lastUser.includes('Use the blue folder')}; second note in result: ${/"note":\s*"Second note"/.test(read)}.`);
+  }
   // Wingman hands a tab to the user for a sign-in and waits for it back.
   if (lastUser.includes('Hand the browser to me')) {
     if (!results.has('call_ho_open')) return toolCall(response, 'call_ho_open', 'browser', { operation: 'open', url: `${site}/site/login` });
@@ -254,6 +263,15 @@ function fakeProvider(request, response, body) {
     if (!messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_write')) {
       toolCall(response, 'call_write', 'edit_file', { path: summaryPath, old_str: '', new_str: '# Summary\n' });
     } else say(response, 'Saved **smoke-summary.md**.');
+    return;
+  }
+  // Done by Wingman (#748): the final reply marks the work finished, with
+  // mark_done beside its text, when the chat is offered it.
+  if (lastText.includes('Finish the smoke errand')) {
+    const offered = (() => { try { return (JSON.parse(body).tools ?? []).some(tool => tool.function?.name === 'mark_done'); } catch { return false; } })();
+    sse(response, { choices: [{ index: 0, delta: { content: 'The errand is finished.' } }] },
+      ...(offered ? [{ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_done', type: 'function', function: { name: 'mark_done', arguments: '{}' } }] } }] },
+        { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }] : [{ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }]));
     return;
   }
   if (lastText.includes('Wait for cancellation') && !answeredTool) {
@@ -690,7 +708,7 @@ try {
       throw new Error('The browser run did not finish.');
     };
     assert.equal(window.contentView.children.length, 0, 'no page is shown before the panel opens');
-    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [] });
+    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [], maxAgentTabs: 8, waiting: [], paused: [] });
     assert.match(await js("window.edith.browser.navigate('tab-1', 'x').then(() => 'accepted', error => error.message)"), /Invalid tab/);
     assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 999999, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
     assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
@@ -824,6 +842,26 @@ try {
     const savedVisits = JSON.parse(readFileSync(join(fixture, '.edith', 'browser-visits.json'), 'utf8'));
     assert.ok(savedVisits.visits.some(visit => visit.url === `${site}/site/form` && visit.title === 'Smoke portal'), 'the visit is in its own file');
     await shotAcross('browser-library-history');
+    // The data export (Settings, Move to another computer) carries the
+    // history, the bookmarks and the desktop preferences, never the browser
+    // profile with its cookies and site data (#757).
+    {
+      const exportParent = join(fixture, 'Smoke exports');
+      mkdirSync(exportParent, { recursive: true });
+      const realOpenDialog = dialog.showOpenDialog;
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [exportParent] });
+      let exported;
+      try { exported = JSON.parse(await js('window.edith.dataExport(false).then(JSON.stringify)')); }
+      finally { dialog.showOpenDialog = realOpenDialog; }
+      const labels = exported.categories.map(category => category.label);
+      for (const label of ['Browser history', 'Browser bookmarks', 'Desktop preferences']) assert.ok(labels.includes(label), `the export holds ${label}: ${labels.join(', ')}`);
+      const exportedData = readdirSync(exported.folder).find(name => /-data$/.test(name));
+      const exportedVisits = JSON.parse(readFileSync(join(exported.folder, exportedData, 'browser-visits.json'), 'utf8'));
+      assert.ok(exportedVisits.visits.some(visit => visit.url === `${site}/site/form`), 'the exported history lists the visit');
+      assert.equal(typeof JSON.parse(readFileSync(join(exported.folder, exportedData, 'desktop-preferences.json'), 'utf8')).showUsage, 'boolean');
+      assert.equal(existsSync(join(exported.folder, exportedData, 'browser')), false, 'never the browser profile');
+      rmSync(exportParent, { recursive: true, force: true });
+    }
     // Escape (or "Page") brings the page back.
     await js("document.querySelector('#browser-library input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
     await until("!document.getElementById('browser-library')");
@@ -1347,6 +1385,38 @@ try {
     await until("!document.getElementById('browser-hand-back-strip') && document.getElementById('browser-status')?.dataset.kind !== 'yours'");
     assert.equal(JSON.stringify((await import('../src/diagnostics.js')).diagnosticEvents()).includes('order list next'), false, 'the note never reaches diagnostics');
 
+    // Owner decisions 2026-12-12 (#848): a note handed back while nothing of
+    // Wingman's waits in the tab is the user's message in the tab's chat,
+    // queued while the chat is idle and sent with their next message (it
+    // starts no turn by itself); while the user has a working chat's tab,
+    // its status line and sidebar row say Paused.
+    await until(idle);
+    const quotedTab = JSON.stringify(handedTab);
+    assert.equal(await js(`window.edith.browser.takeOver(${quotedTab})`), true);
+    assert.equal(await js(`window.edith.browser.handBack(${quotedTab}, 'Use the blue folder')`), true);
+    await until("document.querySelector('.queued-follow-up .queued-note')?.textContent === 'Use the blue folder'");
+    assert.match(await js("document.querySelector('.queued-follow-up .queued-label').textContent"), /reads this with your next message$/);
+    assert.equal(await js(idle), true, 'the note starts no turn');
+    await shot('browser-hand-back-note-queued');
+    smokePauseTab = handedTab;
+    assert.equal(await js(`window.edith.browser.takeOver(${quotedTab})`), true);
+    await js("document.getElementById('input').focus()");
+    await send('Pause check');
+    await until("!document.querySelector('.queued-follow-up')");
+    await until(`${stateOf(handedTab)}.then(tab => tab?.takenOver?.waiting === true)`);
+    const pausedLine = "lastTurn().querySelector('.live-status span:not(.spinner):not(.live-time)')?.textContent";
+    await until(`${pausedLine} === 'Paused: you have the browser'`);
+    await until(`${chatItem(browserChat)}?.querySelector('.chat-sub')?.textContent.startsWith('Paused: you have the browser')`);
+    await shot('browser-paused-chat');
+    assert.equal(await js(`window.edith.browser.handBack(${quotedTab}, 'Second note')`), true);
+    await until(`(${answerText}).includes('Pause check')`);
+    assert.equal(await js(answerText), 'Pause check: first note sent: true; second note in result: true.');
+    await until(idle);
+    assert.equal(await js("!!document.querySelector('.queued-follow-up')"), false, 'the note a read waited for is not posted as well');
+    assert.notEqual(await js(`${chatItem(browserChat)}?.querySelector('.chat-sub')?.textContent ?? ''`), 'Paused: you have the browser');
+    const diagnosticsNow = JSON.stringify((await import('../src/diagnostics.js')).diagnosticEvents());
+    assert.equal(diagnosticsNow.includes('blue folder') || diagnosticsNow.includes('Second note'), false, 'the notes never reach diagnostics');
+
     // A scheduled run the desktop app starts works in this browser, in a tab
     // of its own: it has the user's sign-in but not their tabs, its tab does
     // not open the panel and closes when it ends, and nobody can take over
@@ -1358,22 +1428,18 @@ try {
     const { addJob, removeJob } = await import('../src/schedule.js');
     const tabsBefore = (await browserState()).tabs.map(tab => tab.id);
     smokeOtherTab = handedTab;
-    const portalJob = addJob({ name: 'Portal run check', schedule: 'every 1h', prompt: 'Portal run check: read the account page of the supplier website.', workspace: fixture });
+    // The task works on its own (its own approval mode): after first-run
+    // setup a new install asks first (#751), which the job's mode replaces
+    // for its runs, so the run does not refuse what would ask.
+    const portalJob = addJob({ name: 'Portal run check', schedule: 'every 1h', prompt: 'Portal run check: read the account page of the supplier website.', workspace: fixture,
+      approvalMode: 'auto' });
     // The run's process finds ~/.edith through its environment: the fixture's.
     const homeVariables = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-    // It works on its own: after first-run setup a new install asks first
-    // (#751), and an unattended run then refuses what would ask. The run reads
-    // the configuration file, so it is set there for this run only.
-    const { CONFIG_PATH } = await import('../src/constants.js');
-    const { saveConfig } = await import('../src/config.js');
-    const asksFirst = existsSync(CONFIG_PATH) && /^CONFIRM_TOOLS=1\s*$/m.test(readFileSync(CONFIG_PATH, 'utf8'));
-    if (asksFirst) saveConfig({ CONFIRM_TOOLS: '0' });
     let running;
     process.env.HOME = fixture; process.env.USERPROFILE = fixture;
     try { running = spawnJobProcess(portalJob, { serve: browserRunServer(browserHost), timeoutMs: 90_000 }); }
     finally { for (const [key, value] of Object.entries(homeVariables)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
     const portalRun = await running;
-    if (asksFirst) saveConfig({ CONFIRM_TOOLS: '1' });
     removeJob(portalJob.id);
     assert.equal(portalRun.reply, 'Run report: Signed in as Ada; tabs 1; other tab hidden; show refused.', JSON.stringify(portalRun));
     assert.deepEqual((await browserState()).tabs.map(tab => tab.id), tabsBefore, "the run's tab closed when it ended; the other tabs are untouched");
@@ -1622,6 +1688,17 @@ try {
   assert.ok(sawBots, 'the tour points at Bots');
   await until("window.edith.tour.status().then(view => view.seenVersion === view.version)");
   await until("document.activeElement?.id === 'input'");
+  // The fixture provider's model list was never listed, so the model picker
+  // stays and can list it (#749). It lists one model: once the providers are
+  // read again (after the next run) the picker goes, checked further down.
+  await until("!!document.querySelector('#composer .model-picker .model-trigger')");
+  await js("document.querySelector('#composer .model-picker .model-trigger').click()");
+  await until("[...document.querySelectorAll('.model-menu button')].some(button => button.textContent === 'Show all models')");
+  await js("[...document.querySelectorAll('.model-menu button')].find(button => button.textContent === 'Show all models').click()");
+  await until("!!document.querySelector('.model-menu') && ![...document.querySelectorAll('.model-menu button')].some(button => button.textContent === 'Show all models') && !document.querySelector('.model-menu .spinner')");
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await until("!document.querySelector('.model-menu')");
+  assert.equal(await js(`window.edith.providers().then(view => view.providers.find(provider => provider.id === ${JSON.stringify(fixtureProvider)})?.modelCount)`), 1, 'the listed catalog is counted');
   await js("document.getElementById('new-chat').click()");
   assert.equal(await js('typeof window.require'), 'undefined');
   assert.equal(await js('typeof window.process'), 'undefined');
@@ -1681,8 +1758,10 @@ try {
   assert.equal(await js("document.getElementById('activity').hidden"), true);
   await shot('conversation');
 
-  // With one model to choose there is no model picker beside Send (#749).
-  assert.equal(await js("!!document.querySelector('#composer .model-picker')"), false, 'no picker with one model');
+  // With one model in the provider's full list there is no model picker
+  // beside Send (#749): the list was loaded above, and the runs since have
+  // read the providers again.
+  await until("!!document.getElementById('input') && !document.querySelector('#composer .model-picker')");
 
   // Sessions: pin, clear the chat, resume from History, rename, delete.
   await chooseInMenu('keep-conversation');
@@ -2043,6 +2122,14 @@ try {
   // wait to be run; off, it is a scheduled task, which needs a schedule.
   await js(`[...document.querySelectorAll('${botsPage} .page-actions button')].at(-1).click()`);
   await until(`document.querySelector('${botsPage} .editor select')?.value === 'manual' && document.getElementById('bot-learns')?.checked === true`);
+  // Its unattended runs work on its own unless the user picks Asks first;
+  // the line under the choice says what that means with nobody watching.
+  const modeHint = "document.getElementById('bot-approval-mode').closest('label').querySelector('small').textContent";
+  assert.equal(await js("document.getElementById('bot-approval-mode').value"), 'auto');
+  assert.equal(await js("[...document.getElementById('bot-approval-mode').options].map(option => option.textContent).join('|')"), 'Works on its own|Asks first');
+  assert.match(await js(modeHint), /Risky and Administrator actions are still skipped and reported/);
+  await js("(() => { const select = document.getElementById('bot-approval-mode'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'ask'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  await until(`(${modeHint}).includes('steps that would ask are skipped and reported')`);
   await js("document.getElementById('bot-learns').click()");
   await until(`document.querySelector('${botsPage} .editor select')?.value === 'weekdays' && ![...document.querySelectorAll('${botsPage} .editor select option')].some(option => option.value === 'manual')`);
   assert.equal(await js(`document.querySelector('${botsPage} .editor button[type=submit]').textContent`), 'Schedule task');
@@ -2057,13 +2144,28 @@ try {
   await until(`!!${taskButton('Edit')}`);
   await js(`${taskButton('Edit')}.click()`);
   await until(`document.querySelector('${botsPage} .editor input')?.value === 'Morning inbox summary' && document.getElementById('bot-learns')?.checked === false`);
+  // A task saved before jobs had a mode shows what the Settings default
+  // makes it now; saving gives it the mode chosen, which it keeps as a bot.
+  assert.match(await js(modeHint), /Until you save, it follows the default in Settings\./);
+  await js("(() => { const select = document.getElementById('bot-approval-mode'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'ask'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  await until("document.getElementById('bot-approval-mode').value === 'ask'");
   await js("document.getElementById('bot-learns').click()");
   await until(`document.querySelector('${botsPage} .editor button[type=submit]')?.textContent === 'Save as a bot'`);
   await js(`document.querySelector('${botsPage} .editor button[type=submit]').click()`);
+  // Save as a bot opens the new bot's chat, as "Make this a bot" did; All
+  // bots goes back to the list.
+  await until("!!document.querySelector('.bot-bar') && document.getElementById('chat-title')?.textContent === 'Morning inbox summary'");
+  await until("document.querySelector('.bot-item[data-bot-id=f1f1f1f1]')?.classList.contains('selected') === true");
+  await js("document.querySelector('.bot-bar-close').click()");
+  await until("!document.querySelector('.bot-bar')");
+  await js("document.getElementById('nav-bots').click()");
   await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-sub')?.textContent.startsWith('Bot · learns from each run · Weekdays at')`);
   assert.equal(await js(`document.querySelectorAll('${botsPage} .rows > .row').length`), 3, 'still listed once');
+  await js(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-head').click()`);
+  await until(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
   await until("!!document.querySelector('#bots-list .bot-item[data-bot-id=f1f1f1f1]') && !document.querySelector('#bots-list [data-task-id]')");
-  assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.id === 'f1f1f1f1').kind, 'bot');
+  const madeBot = JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.id === 'f1f1f1f1');
+  assert.deepEqual([madeBot.kind, madeBot.approval_mode], ['bot', 'ask']);
   // A bot's row opens the chat with that bot: its bar and intro, and no row
   // among the other chats. Closing it goes back to the chat shown before.
   assert.ok(await js("[...document.querySelectorAll('main[aria-label=Bots] .row-actions button')].some(button => button.textContent.trim() === 'Chat')"));
@@ -2293,6 +2395,22 @@ try {
   assert.match(await js("document.getElementById('input').placeholder"), /to continue this chat/);
   await send('Back to this one');
   await until(`!!${chatItem(settledChat)} && !document.querySelector('.done-banner') && ${idle}`);
+  // Done by Wingman (#748): a reply that marks the work finished leaves the
+  // shown chat in Chats; once the user goes to another chat it moves to
+  // History and the notice offers Undo. Never
+  // a pinned chat: this one is pinned, so it is unpinned first.
+  await js(`window.edith.chats.keep(${JSON.stringify(settledChat)}, false)`);
+  await send('Finish the smoke errand');
+  await until(`${idle} && [...document.querySelectorAll('#messages .answer')].some(answer => answer.textContent.includes('The errand is finished.'))`);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(await js(`!!${chatItem(settledChat)}`), 'the chat stays while it is shown');
+  await js("document.querySelector('.chat-item:not(.selected) .chat-open').click()");
+  await until(`!${chatItem(settledChat)} && (document.querySelector('.done-toast')?.textContent ?? '').includes('Wingman marked')`);
+  assert.equal((await js("window.edith.chats.list()")).chats.find(chat => chat.id === settledChat).settledByModel, true);
+  // Undo brings the chat back and shows it.
+  await js("document.getElementById('done-undo').click()");
+  await until(`!!${chatItem(settledChat)} && document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(settledChat)} && !document.querySelector('.done-toast')`);
+  await js(`window.edith.chats.keep(${JSON.stringify(settledChat)}, true)`);
   // Usage limit: the only provider switched off for the day fails a message
   // at once with the reason; Settings shows it and Re-enable restores it.
   const { disableProvider } = await import('../src/providers.js');

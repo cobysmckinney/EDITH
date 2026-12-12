@@ -23,13 +23,13 @@ function dataFolder(files = {}) {
 test("a new install starts with usage hidden and idle chats Done after seven days", async () => {
   const data = dataFolder();
   const preferences = createPreferences(data);
-  assert.deepEqual(await preferences.ensure(), { autoDoneDays: DEFAULT_AUTO_DONE_DAYS, showUsage: false });
+  assert.deepEqual(await preferences.ensure(), { autoDoneDays: DEFAULT_AUTO_DONE_DAYS, showUsage: false, modelDone: true });
   assert.equal(DEFAULT_AUTO_DONE_DAYS, 7);
   // Setup and a first conversation later make the folder look used; the
   // choice was written on the first start and stays.
   writeFileSync(join(data.folder, "config"), "MODEL=fixture\n");
   writeFileSync(join(data.folder, "sessions", "s-1.json"), "{}");
-  assert.deepEqual(await createPreferences(data).ensure(), { autoDoneDays: 7, showUsage: false });
+  assert.deepEqual(await createPreferences(data).ensure(), { autoDoneDays: 7, showUsage: false, modelDone: true });
 });
 
 test("an upgraded install keeps its usage figures on", async () => {
@@ -47,17 +47,17 @@ test("changes are checked whole, saved, and keep fields another release wrote", 
   const preferences = createPreferences(data);
   await preferences.ensure();
   writeFileSync(data.path, JSON.stringify({ ...JSON.parse(readFileSync(data.path, "utf8")), laterField: "kept" }));
-  assert.deepEqual(await preferences.set({ showUsage: true, autoDoneDays: 0 }), { autoDoneDays: 0, showUsage: true });
-  assert.deepEqual(preferences.read(), { autoDoneDays: 0, showUsage: true });
+  assert.deepEqual(await preferences.set({ showUsage: true, autoDoneDays: 0 }), { autoDoneDays: 0, showUsage: true, modelDone: true });
+  assert.deepEqual(preferences.read(), { autoDoneDays: 0, showUsage: true, modelDone: true });
   assert.equal(JSON.parse(readFileSync(data.path, "utf8")).laterField, "kept");
   for (const bad of [{ autoDoneDays: 5 }, { autoDoneDays: "7" }, { showUsage: "yes" }, { other: 1 }, null, []]) {
     assert.throws(() => checkPreferenceChanges(bad), Error, JSON.stringify(bad));
   }
   await assert.rejects(preferences.set({ showUsage: false, autoDoneDays: 2 }));
-  assert.deepEqual(preferences.read(), { autoDoneDays: 0, showUsage: true }, "nothing of a refused change is saved");
+  assert.deepEqual(preferences.read(), { autoDoneDays: 0, showUsage: true, modelDone: true }, "nothing of a refused change is saved");
 });
 
 test("unusable saved values read as the defaults", () => {
-  assert.deepEqual(preferencesView({ autoDoneDays: 9, showUsage: "on" }, { fresh: true }), { autoDoneDays: 7, showUsage: false });
-  assert.deepEqual(preferencesView({}, { fresh: false }), { autoDoneDays: 7, showUsage: true });
+  assert.deepEqual(preferencesView({ autoDoneDays: 9, showUsage: "on" }, { fresh: true }), { autoDoneDays: 7, showUsage: false, modelDone: true });
+  assert.deepEqual(preferencesView({}, { fresh: false }), { autoDoneDays: 7, showUsage: true, modelDone: true });
 });

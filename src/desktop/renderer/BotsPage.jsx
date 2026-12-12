@@ -4,9 +4,10 @@ import { Markdown } from './Markdown.jsx';
 import { PageHeader, Field, Empty, ConfirmButton, ExpandableRow, SearchField, Toggle, useLoader, whenLabel } from './ui.jsx';
 import { RunItem, WhenFields, SchedulerLine, NotebookDiff, ScheduleFileNotice } from './ScheduleParts.jsx';
 import { TaskRow } from './TaskRow.jsx';
+import { MODE_NAMES, JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES } from '../../approval-wording.js';
 import { scheduleLoadError, DEFAULT_WHEN, scheduleFrom, whenFromSchedule, describeSchedule, isHealthJob, canBecomeBot } from './schedule-view.js';
 import { botStatus, botScheduleText, waitingReportsText, notebookAuthorText, diffCountText, botListEntries, entryKindText, filterEntries,
-  upcomingDays, botsPageNotice } from './bots-view.js';
+  upcomingDays, botsPageNotice, botChatAfterSave } from './bots-view.js';
 
 const api = window.edith;
 
@@ -42,8 +43,12 @@ function NotebookHistory({ bot, onAction, onClose }) {
 // each run" is what makes it a bot: on for a new one, and for a task off,
 // where turning it on makes the task a bot when it is saved (the task's
 // "Make this a bot"). A bot stays a bot. A health check, which runs without
-// a model, offers only its name and timing. onSave({ learns, name,
-// instructions, schedule }) resolves once saved.
+// a model, offers only its name and timing. The approval mode is the one
+// its unattended runs work in: a new one starts in Works on its own, since
+// nobody is there to approve; one saved without a mode shows what the
+// Settings default makes it now, and saving gives it that mode for good.
+// onSave({ learns, name, instructions, schedule, approvalMode }) resolves
+// once saved (approvalMode undefined for a health check).
 function ItemEditor({ entry, limits, onSave, onCancel }) {
   const item = entry?.item ?? null;
   const health = entry?.type === 'task' && isHealthJob(item);
@@ -52,6 +57,7 @@ function ItemEditor({ entry, limits, onSave, onCancel }) {
     name: item?.name ?? '',
     instructions: (entry?.type === 'bot' ? item?.mission : item?.prompt) ?? '',
     learns: entry ? entry.type === 'bot' : true,
+    approvalMode: JOB_APPROVAL_MODES.includes(item?.approvalMode) ? item.approvalMode : 'auto',
     ...(item ? whenFromSchedule(item.schedule) : { ...DEFAULT_WHEN, kind: 'manual' }),
   }));
   const [error, setError] = useState('');
@@ -61,7 +67,8 @@ function ItemEditor({ entry, limits, onSave, onCancel }) {
   const schedule = scheduleFrom(form);
   const submit = event => {
     event.preventDefault();
-    onSave({ learns: form.learns, name: form.name, instructions: form.instructions, schedule }).catch(problem => setError(problem.message));
+    onSave({ learns: form.learns, name: form.name, instructions: form.instructions, schedule, approvalMode: health ? undefined : form.approvalMode })
+      .catch(problem => setError(problem.message));
   };
   const becomesBot = entry?.type === 'task' && form.learns;
   return <form className="editor" onSubmit={submit}>
@@ -76,6 +83,12 @@ function ItemEditor({ entry, limits, onSave, onCancel }) {
         <textarea rows={5} value={form.instructions} onChange={event => change('instructions', event.target.value)} maxLength={limits?.mission ?? 8000} required
           placeholder="Go through my unread email. Archive newsletters and receipts, flag anything from clients, and list what needs a reply today with who it's from." />
       </Field></div>}
+      {!health && <Field label="Approval mode"
+        hint={`${UNATTENDED_MODE_NOTES[form.approvalMode]}${item && !item.approvalModeOwn ? ' Until you save, it follows the default in Settings.' : ''}`}>
+        <select id="bot-approval-mode" value={form.approvalMode} onChange={event => change('approvalMode', event.target.value)}>
+          {JOB_APPROVAL_MODES.map(id => <option key={id} value={id}>{MODE_NAMES[id].label}</option>)}
+        </select>
+      </Field>}
       {canLearn && <div className="wide editor-toggle"><Toggle id="bot-learns" label="Learns from each run" checked={form.learns} onChange={setLearns}
         description={becomesBot
           ? 'Saving makes it a bot: it keeps its runs, gets a notebook and a chat of its own, and cannot be made a scheduled task again.'
@@ -206,24 +219,28 @@ export const BotsPage = memo(function BotsPage({ refresh, focus, view = 'all', o
   const entries = botListEntries(bots.data?.bots, tasks.data?.jobs);
   const shown = filterEntries(entries, query, describeSchedule);
   const changed = () => onChanged?.();
-  const save = async ({ learns, name, instructions, schedule }) => {
+  const save = async ({ learns, name, instructions, schedule, approvalMode }) => {
+    let made = null;
     if (editing === 'new') {
-      if (learns) bots.setData(await api.bots.create({ name, mission: instructions, schedule }));
-      else tasks.setData(await api.createScheduledTask({ name, schedule, prompt: instructions }));
+      if (learns) bots.setData(await api.bots.create({ name, mission: instructions, schedule, approvalMode }));
+      else tasks.setData(await api.createScheduledTask({ name, schedule, prompt: instructions, approvalMode }));
     } else if (editing.type === 'bot') {
-      bots.setData(await api.bots.action(editing.id, 'edit', { name, mission: instructions, schedule }));
+      bots.setData(await api.bots.action(editing.id, 'edit', { name, mission: instructions, schedule, approvalMode }));
     } else {
       const health = isHealthJob(editing.item);
-      tasks.setData(await api.scheduleAction(editing.id, 'edit', health ? { name, schedule } : { name, schedule, prompt: instructions }));
-      // "Learns from each run" turned on: the task becomes a bot with the same id and runs.
+      tasks.setData(await api.scheduleAction(editing.id, 'edit', health ? { name, schedule } : { name, schedule, prompt: instructions, approvalMode }));
+      // "Learns from each run" turned on: the task becomes a bot with the same id, runs and mode.
       if (learns && !health) {
-        tasks.setData(await api.scheduleAction(editing.id, 'make-bot'));
+        made = await api.scheduleAction(editing.id, 'make-bot');
+        tasks.setData(made);
         await bots.reload();
-        show(editing.id);
       }
     }
     setEditing(null);
     changed();
+    // "Save as a bot" opens the new bot's chat; other saves stay on the page.
+    const botChat = botChatAfterSave(editing, made);
+    if (botChat) onChat(botChat);
   };
   const act = (id, action, payload) => api.bots.action(id, action, payload).then(next => { bots.setData(next); changed(); }, problem => { onError(problem); throw problem; });
   const quietAct = (id, action, payload) => act(id, action, payload).catch(() => {});

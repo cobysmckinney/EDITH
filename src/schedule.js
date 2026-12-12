@@ -10,6 +10,7 @@ import { workspaceDirectory } from "./workspace.js";
 import { SCHEDULE_PATH } from "./constants.js";
 import { defineStore } from "./core/store.js";
 import { oneLine } from "./plain-text.js";
+import { JOB_APPROVAL_MODES, UNATTENDED_MODE_NOTES, modeName } from "./approval-wording.js";
 
 const MAX_JOBS = 100;
 const MIN_INTERVAL_MINUTES = 5;
@@ -249,6 +250,37 @@ export function checkJobPrompt(value, { field = "prompt", max = MAX_PROMPT_CHARS
   return value.trim();
 }
 
+// A job Wingman carries out with a model (a scheduled task or a bot) may
+// carry approval_mode, the mode its unattended runs work in: "auto" (Works on
+// its own) or "ask" (Asks first: what would ask is refused, nobody being
+// there). A job without it follows CONFIRM_TOOLS, as every job did before
+// the field existed. 6.4 keeps fields of a job it does not know (each of its
+// writers copies the job), so a job it edits keeps its mode. Direct jobs run
+// no model and never carry one.
+export function checkJobApprovalMode(value) {
+  if (!JOB_APPROVAL_MODES.includes(value)) throw new Error(`approval mode must be ${JOB_APPROVAL_MODES.join(" or ")}.`);
+  return value;
+}
+
+// The job's own mode, or null when it follows CONFIRM_TOOLS.
+export const jobApprovalMode = (job) => (!isDirectKind(job?.kind) && JOB_APPROVAL_MODES.includes(job?.approval_mode) ? job.approval_mode : null);
+
+// The mode a job created from a chat gets: the chat's own. Plans first, or
+// a mode that cannot be told, is Asks first: a job never works more freely
+// than the chat that made it.
+export const jobModeFromChat = (chatMode) => (chatMode === "auto" ? "auto" : "ask");
+
+// What the approval for a new job from a chat (schedule_task, bot_create)
+// shows: its name, when it runs, the mode its runs will work in (the chat's,
+// jobModeFromChat) and its instruction. The user's view only; the model
+// never reads it. A definition's approvalDetail (src/agent/tool-dispatch.js).
+export function newJobApproval({ name, schedule, instruction }, context = {}) {
+  const mode = jobModeFromChat(context.approvalMode?.());
+  const when = typeof schedule === "string" && schedule.trim() ? oneLine(schedule, 120) : "only when it is run";
+  return { approval_text: [`Name: ${oneLine(String(name ?? ""), MAX_NAME_CHARS)}`, `When: ${when}`,
+    `Unattended runs: ${modeName(mode)}. ${UNATTENDED_MODE_NOTES[mode]}`, "", String(instruction ?? "").slice(0, MAX_PROMPT_CHARS)].join("\n") };
+}
+
 // kind "bot" jobs are persistent task bots (src/bots.js): `prompt` is the
 // bot's mission, and their schedule is optional (null: runs on demand).
 // Any other kind is a direct job kind a feature declares (jobKinds in
@@ -256,18 +288,20 @@ export function checkJobPrompt(value, { field = "prompt", max = MAX_PROMPT_CHARS
 // validated by that feature, are passed and stored under the kind's own name
 // (fields[kind]), and `prompt` describes them.
 function createJob(fields, now = Date.now()) {
-  const { name, schedule, prompt, workspace = workspaceDirectory(), kind } = fields;
+  const { name, schedule, prompt, workspace = workspaceDirectory(), kind, approvalMode } = fields;
   const title = checkJobName(name);
   const instruction = checkJobPrompt(prompt);
   if (kind !== undefined && (typeof kind !== "string" || !JOB_KIND.test(kind) || JOB_FIELDS.has(kind))) throw new Error(`Unknown job kind ${kind}.`);
   const options = isDirectKind(kind) ? fields[kind] : undefined;
   if (isDirectKind(kind) && (!options || typeof options !== "object" || Array.isArray(options))) throw new Error(`Jobs of kind ${kind} need their options.`);
+  if (isDirectKind(kind) && approvalMode !== undefined) throw new Error(`Jobs of kind ${kind} run without a model and have no approval mode.`);
+  const mode = approvalMode === undefined ? undefined : checkJobApprovalMode(approvalMode);
   const parsed = kind === "bot" && isOnDemand(schedule) ? null : parseSchedule(schedule);
   const next = parsed ? nextRunAfter(parsed, now) : null;
   if (parsed && !next) throw new Error("That schedule never runs in the future.");
   return {
     id: randomUUID().slice(0, 8), name: title, ...(kind ? { kind } : {}), ...(options ? { [kind]: options } : {}),
-    schedule: parsed ? parsed.spec : null, prompt: instruction, workspace,
+    schedule: parsed ? parsed.spec : null, prompt: instruction, workspace, ...(mode ? { approval_mode: mode } : {}),
     // Desktop control is gone (27.1); the field stays false so 6.4 reads the job as it wrote them.
     allow_computer: false, enabled: true, created_at: new Date(now).toISOString(),
     next_run_at: next ? new Date(next).toISOString() : null, last_run_at: null, last_status: null, runs: 0,
@@ -317,9 +351,10 @@ function oneOffRan(job) {
 }
 
 // Changes a scheduled task in place: its id, run count and run history stay.
-// changes: { name?, schedule?, prompt? }, checked as on
-// creation. A direct job kind takes only name and schedule (what it runs
-// is its options). Only a real schedule change moves the next run, so renaming a
+// changes: { name?, schedule?, prompt?, approvalMode? }, checked as on
+// creation; approvalMode comes from the Bots page only, never from a tool. A
+// direct job kind takes only name and schedule (what it runs is its
+// options). Only a real schedule change moves the next run, so renaming a
 // task does not push it out and a queued Run now survives; the same schedule
 // spelled another way is not a change, and stays as it was written
 // (sameSchedule). Bots are changed through updateBot (src/bots.js).
@@ -331,6 +366,7 @@ export function updateJob(id, changes = {}, path = SCHEDULE_PATH, now = Date.now
     const next = { ...job };
     if (changes.name !== undefined) next.name = checkJobName(changes.name);
     if (changes.prompt !== undefined && !isDirectKind(job.kind)) next.prompt = checkJobPrompt(changes.prompt);
+    if (changes.approvalMode !== undefined && !isDirectKind(job.kind)) next.approval_mode = checkJobApprovalMode(changes.approvalMode);
     if (changes.schedule !== undefined) {
       const parsed = parseSchedule(changes.schedule);
       if (!sameSchedule(parsed.spec, job.schedule)) {
@@ -435,9 +471,11 @@ export function describeJob(job) {
   return `${job.id}  ${job.name}${isBotJob(job) ? " (bot)" : ""}\n  ${job.schedule ?? "on demand"} · next: ${next} · last: ${last}\n  ${job.workspace}`;
 }
 
-export function scheduleTaskTool(args = {}) {
+// context.approvalMode(): the creating chat's mode (the dispatch context);
+// the task runs in it (jobModeFromChat), never in a freer one.
+export function scheduleTaskTool(args = {}, context = {}) {
   try {
-    const job = addJob({ name: args.name, schedule: args.schedule, prompt: args.prompt });
+    const job = addJob({ name: args.name, schedule: args.schedule, prompt: args.prompt, approvalMode: jobModeFromChat(context.approvalMode?.()) });
     return { action: "task_scheduled", id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at,
       note: "Runs while Wingman is open, or while it is closed when Settings, General has \"Run scheduled tasks and bots when Wingman is closed\" on. Results are saved as sessions and announced with a notification." };
   } catch (error) { return { error: error.message }; }
@@ -554,5 +592,6 @@ export const SCHEDULE_TOOL_DEFINITIONS = [
 ];
 
 for (const definition of SCHEDULE_TOOL_DEFINITIONS) {
+  if (definition.function.name === "schedule_task") definition.approvalDetail = (args = {}, context) => newJobApproval({ name: args.name, schedule: args.schedule, instruction: args.prompt }, context);
   if (["schedule_task", "update_scheduled_task", "cancel_scheduled_task"].includes(definition.function.name)) definition.subagents = false;
 }

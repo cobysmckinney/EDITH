@@ -40,6 +40,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or, with recovery off, an automatic save that a later one of the same conversation replaces), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
 | `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
 | `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Done: marks the chat's work complete (its conversation saved to History; the sidebar leaves it out of Chats) or, with `false`, brings it back (Undo). Done on the active chat shows a new chat: an empty one already in Chats, else a new one. Rejects for a bot's chat, while the chat works or when it has no conversation. Sending a message in a Done chat brings it back. A Done chat stays in the open-chat list until room is needed: at the 24-chat limit the one made Done longest ago (idle, not shown) closes. |
+| `inView(showing)` | `showing` | Whether the window shows the chat (`true`) or a page over it, such as Settings or History (`false`): a boolean, validated in the preload and main. Showing a page leaves the chat, which may let Wingman mark it Done (see Done by Wingman). |
 | `delete(chatId)` | `{ deleted, activeChatId }` | Delete in the chat's menu, after the renderer has asked the user: closes the chat without saving it and deletes every saved record of its conversation (as History's Delete does). The active chat is replaced by a new chat first. Rejects for a bot's chat or while the chat works; rejects after closing when a record could not be deleted. |
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
 | `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
@@ -292,7 +293,7 @@ and cannot call any of this.
 | `chooseCertificate(tabId, requestId, index = null)` | boolean | Answers a site's request for a client certificate (a smart card's, or one installed on this computer): `index` is the chosen one's place in the request's `choices`, `null` continues without a certificate. `false` when that request is no longer waiting. Only the user answers; the browser tool cannot. |
 | `handoff(tabId, done)` | boolean | Hands back a tab Wingman handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
 | `takeOver(tabId)` | boolean | Take over (#848): Wingman pauses in the tab; its next operations there (and `close_tab`, `show`) wait until `handBack`, the hand-off limit (10 minutes, then they report that nothing was done), the tab closing or Stop. Its other tabs go on. `false` when the tab is already the user's or a hand-off waits there. |
-| `handBack(tabId, note = '')` | boolean | Ends a take-over. `note`: optional, one plain line of at most 500 characters, for Wingman: the operation that waited gets it in its result's `taken_over` (`{ by, handed_back, paused_ms, note? }`); when none waited, it comes once with Wingman's next browser result in that chat. It never reaches diagnostics. `false` when the tab is not taken over. |
+| `handBack(tabId, note = '')` | boolean | Ends a take-over. `note`: optional, one plain line of at most 500 characters, for Wingman: the operation that waited gets it in its result's `taken_over` (`{ by, handed_back, paused_ms, note? }`). When none waited, it is the user's message in the tab's own chat and no other (`chats.handBackNote` in main): a running task reads it before its next step (a `follow-up` event, as `updateTask`); an idle chat shows it queued (`follow-up` with `next: true`) and sends it in front of the user's next message, without starting a turn by itself. It never reaches diagnostics. `false` when the tab is not taken over. |
 | `clearData()` | `true` | Clears the browser's cookies, site data and cache, and Wingman's list of visited pages and the chats' timelines, then reloads the tabs. |
 | `history(query = '', limit = 50)` | `Visit[]` | Wingman's own list of the pages visited in its browser (#848, `src/browser/visits.js`, `~/.edith/browser-visits.json`), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats' tabs (not a run's), never from the profile's stored site data; kept 90 days. For the Library and the address bar's suggestions only: the browser tool cannot read it and diagnostics never get it. |
 | `clearHistory()` | `true` | Forgets the visited pages and the chats' timelines, nothing else. |
@@ -311,7 +312,10 @@ BrowserView = { tabs: Tab[], activeTabId,
                 maxAgentTabs, // how many tabs Wingman may have open in a chat (8); the user's do not count
                 downloads: [{ id, name, state, received, total, // this chat's, newest first (at most 20 in all chats)
                               host,       // the site it came from, or ''
-                              byAgent }] } // Wingman's action started it
+                              byAgent }],  // Wingman's action started it
+                waiting: [{ chat, kind }], // every chat whose browser waits on the user: 'certificate', 'handoff' or 'dialog'
+                paused: [chatId] }         // every chat with a tab the user took over (#848): while it works,
+                                           // its status line and sidebar row say "Paused: you have the browser"
 Tab = { id, title, url, loading, canGoBack, canGoForward,
         agent,      // Wingman acted in this tab moments ago
         activity,   // while agent: what Wingman is doing there (#848), or null:
@@ -666,6 +670,18 @@ batched per chat). Events without `chatId` are global.
 
 ### Global
 
+- `done-by-wingman` -> `{ id, title }`: Wingman marked that chat Done (it is
+  `settled` with `settledByModel` in the next `chats:status`). The window
+  shows the Done notice with Undo (`settle(id, false)`). Done by Wingman: the
+  model calls `mark_done` with its final reply (src/agent/mark-done.js; only
+  desktop chats that are not a bot's are offered it, and only while
+  Settings has "Wingman may mark finished chats Done" on). The chat moves
+  only after the reply was on screen (the chat shown, the window visible
+  and not minimized, no page over it) and the user then left it (another
+  chat or page shown, or the window closed); never while it is pinned,
+  working, waiting on the user (a prompt, its browser), unread or a bot's.
+  A new message or any run in the chat before then cancels it, and so does
+  a prompt after the signal. Pending signals are kept in memory only.
 - `chats:status` -> `ChatsView`, sent whenever a chat's status, phase, title,
   prompt kind or the active chat changes:
   ```
@@ -674,6 +690,7 @@ batched per chat). Events without `chatId` are global.
                   createdAt, lastActivity, sessionId, ready, admin,
                   settled, settledAt, // Done (and when); the sidebar leaves it out of Chats
                   settledAuto,  // it became Done by itself after days idle
+                  settledByModel, // Wingman marked it Done (see Done by Wingman)
                   kept,         // pinned: first in Chats, never removed from History
                   background,   // true while another Wingman process finishes this chat's task
                   selection,    // the chat's own { providerId, model }, or null
@@ -717,7 +734,7 @@ batched per chat). Events without `chatId` are global.
 | `state` | `{ phase, busy }` live status line |
 | `run-start` / `finished` | `finished: { outcome }` e.g. `Finished`, `Stopped`, `Needs attention`, `Verified`, `Partial`, `Paused` (out of quota; the task continues by itself after the reset, see the following SYSTEM message) |
 | `message` | `{ entry: { id, role, text, retry? } }` (`YOU`, `EDITH`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, `RUN REPORT`, ...); `retry: true` on an `ERROR` marks a chat turn that failed (not one that was stopped or paused): while the chat is idle and it is the last message, offer Try again, which submits `/continue` (the ordinary request path, with its own retries). `EDITH` is Wingman's reply, and `WINGMAN`, which a later release sends instead, means the same (src/ui-roles.js). Render as text/safe Markdown, never raw HTML. After a `reset` from `/resume`, the saved conversation arrives as `HISTORY` (the user's messages) and `EDITH` (replies, without their host requests) entries outside any run, with host results and notes as `TOOL HISTORY` (diagnostics), then one `SESSION` entry: `Conversation resumed. Nothing from it was run again.`, followed by a line each only when the saved model, workspace or tool mode differs. Show `SESSION` as a quiet divider. |
-| `follow-up` | `{ status, text }` a follow-up sent while the task runs (`updateTask`). `queued`: show `text` as waiting; a newer `queued` replaces it. `applied`: Wingman read it; remove the waiting copy (the same text follows as a `YOU` message). `cancelled`: the task stopped first; remove it and put `text` back in the message box if that is empty. A `finished` with one still waiting does the same, except for outcome `Paused` (the task continues by itself and still reads it). Replayed with the chat; a replayed `cancelled` must not refill the message box. |
+| `follow-up` | `{ status, text }` a follow-up sent while the task runs (`updateTask`). `queued`: show `text` as waiting; a newer `queued` replaces it. `applied`: Wingman read it; remove the waiting copy (the same text follows as a `YOU` message). `cancelled`: the task stopped first; remove it and put `text` back in the message box if that is empty. A `finished` with one still waiting does the same, except for outcome `Paused` (the task continues by itself and still reads it). Replayed with the chat; a replayed `cancelled` must not refill the message box. `next: true` marks a note the user handed back with a browser tab while the chat was idle (#848): it waits for the user's next message, not a step of a task, so a `finished` leaves it, and its `applied` comes as that message is sent (the message, notes first, follows as a `YOU` message). |
 | `side` | `{ id, phase, question?, text? }` the answer to a side question (`sideQuestion`). `start` (`question`) opens the answer panel, `delta` (`text`, batched like `append`) adds to it, `done` ends it, `error` (`text`) ends it with a message. `id` is unique within the chat; ignore events whose `id` is not the question shown. Render as safe Markdown in a panel over the message box, never in the conversation. Not replayed (see Replay). |
 | `append` | `{ id, text }` streamed text for a message entry |
 | `step-start` / `step-finish` | `{ id, label, parent?, agent? }` / `{ id, ok, summary, detail, duration_ms }`. A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A message outside the run (`SYSTEM`, `ERROR`, a `learned` notice) can arrive while a step is running, for example a subagent's approval saved as a rule: place it after the running steps have finished, so the reply is not cut in two between a step and the steps nested under it. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |

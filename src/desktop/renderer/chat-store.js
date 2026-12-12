@@ -59,6 +59,7 @@ export function createStore() {
     sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
     globalActivity: [], drawerOpen: false, activitySerial: 0,
     showChatRequest: 0,   // counts 'show-chat' events: the window shows the chat page
+    doneByWingman: null,  // { chatId, title, serial }: Wingman marked that chat Done (offer Undo)
   };
 }
 
@@ -225,8 +226,10 @@ function finishTurn(chat, event, now) {
 // A queued follow-up that will not be read (the task stopped or ended first)
 // goes back to the message box, unless something else was typed there since.
 // Not when rebuilding from a snapshot: that stop happened earlier.
+// A hand-back note held for the user's next message (next) is not a step
+// of the task: it stays.
 function releaseFollowUp(chat, nonce, replay) {
-  if (!chat.followUp) return chat;
+  if (!chat.followUp || chat.followUp.next) return chat;
   const next = { ...chat, followUp: null };
   return replay ? next : { ...next, restoreInput: { text: chat.followUp.text, nonce, ifEmpty: true } };
 }
@@ -234,7 +237,7 @@ function releaseFollowUp(chat, nonce, replay) {
 // 'queued': waiting for Wingman to read it. 'applied': it was read and follows
 // as the user's own message. 'cancelled': the task stopped first.
 function applyFollowUp(chat, event, now, replay) {
-  if (event.status === 'queued') return { ...chat, followUp: { text: String(event.text ?? '') } };
+  if (event.status === 'queued') return { ...chat, followUp: { text: String(event.text ?? ''), ...(event.next === true ? { next: true } : {}) } };
   if (event.status === 'applied') return chat.followUp ? { ...chat, followUp: null } : chat;
   if (event.status === 'cancelled') return releaseFollowUp(chat, event.seq ?? now, replay);
   return chat;
@@ -426,6 +429,9 @@ export function receiveEvent(store, event, now = Date.now()) {
     case 'activity': return addGlobalActivity(store, event, now);
     // A notification about this chat was clicked.
     case 'show-chat': return store.chats[event.id] ? { ...store, selectedChatId: event.id, showChatRequest: store.showChatRequest + 1 } : store;
+    // Wingman marked a chat Done once it had been seen and left (#748).
+    case 'done-by-wingman': return typeof event.id === 'string'
+      ? { ...store, doneByWingman: { chatId: event.id, title: String(event.title ?? ''), serial: (store.doneByWingman?.serial ?? 0) + 1 } } : store;
     default: return store;
   }
 }
@@ -534,8 +540,20 @@ export function chatStatusView(summary) {
   const status = STATUS_VIEW[summary?.status] ? summary.status : 'idle';
   const view = { status, ...STATUS_VIEW[status] };
   if (status === 'awaiting_approval' && summary.promptKind && summary.promptKind !== 'confirm') view.label = 'Needs your answer';
-  if (status === 'working' && summary.phase && !['Ready', 'Starting', 'Streaming'].includes(summary.phase)) view.detail = String(summary.phase).slice(0, 80);
+  if (status === 'working' && summary.browserPaused === true) view.detail = BROWSER_PAUSED;
+  else if (status === 'working' && summary.phase && !['Ready', 'Starting', 'Streaming'].includes(summary.phase)) view.detail = String(summary.phase).slice(0, 80);
   return view;
+}
+
+// What a working chat says while the user has one of its browser tabs
+// (Take over, #848), in its status line and its sidebar row; the Browser
+// panel says the same in its own words under the page.
+export const BROWSER_PAUSED = 'Paused: you have the browser';
+
+// The phase a chat's live status line shows: Paused while the user has one
+// of its browser tabs and it works (summary.browserPaused), else its own.
+export function livePhase(phase, summary, busy) {
+  return busy && summary?.browserPaused === true ? BROWSER_PAUSED : phase;
 }
 
 export function chatTitle(summary) {
@@ -599,6 +617,7 @@ export function foldSummary(entries, turn, { showUsage = true } = {}) {
 export function liveLabel(entries, phase) {
   const value = String(phase ?? '').trim();
   if (value === 'Ready') return null;
+  if (value === BROWSER_PAUSED) return value;
   if (value === 'Streaming') return entries.at(-1)?.role === 'THINKING' ? 'Thinking' : 'Writing';
   const running = entries.filter((entry) => entry.role === 'STEP' && entry.status === 'running' && !entry.parent);
   const agents = running.filter((entry) => String(entry.label ?? '').startsWith('Subagent ')).length;
@@ -709,11 +728,17 @@ const byUrgency = (a, b) => (urgency(a) - urgency(b)) || byNewest(a, b);
 
 // The chats' summaries with what each one's browser waits on the user for
 // (browserWait), from the browser's state (browser-panel-view.js:
-// [{ chat, kind }]). The list itself when no browser waits.
-export function withBrowserWaits(list, waiting) {
-  if (!Array.isArray(waiting) || !waiting.length) return list;
-  const kinds = new Map(waiting.map(item => [item.chat, item.kind]));
-  return list.map(summary => (kinds.has(summary.id) ? { ...summary, browserWait: kinds.get(summary.id) } : summary));
+// [{ chat, kind }]), and whether the user has taken over one of its tabs
+// (browserPaused; paused: [chatId], #848). The list itself when neither.
+export function withBrowserWaits(list, waiting, paused = []) {
+  const hasWaits = Array.isArray(waiting) && waiting.length > 0, hasPaused = Array.isArray(paused) && paused.length > 0;
+  if (!hasWaits && !hasPaused) return list;
+  const kinds = new Map(hasWaits ? waiting.map(item => [item.chat, item.kind]) : []);
+  const pausedIds = new Set(hasPaused ? paused : []);
+  return list.map(summary => {
+    if (!kinds.has(summary.id) && !pausedIds.has(summary.id)) return summary;
+    return { ...summary, ...(kinds.has(summary.id) ? { browserWait: kinds.get(summary.id) } : {}), ...(pausedIds.has(summary.id) ? { browserPaused: true } : {}) };
+  });
 }
 
 // How many open chats wait on the user (the sidebar's Needs you, and bots'

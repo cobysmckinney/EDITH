@@ -143,8 +143,9 @@ export function installTurnLoop(ctx) {
           if (next?.continue) continue;
           return next?.value;
         }
-        // A frame may take some calls itself (a subagent's submit_report).
-        const handled = policy.onCalls?.(turn, tools, round);
+        // A frame may take some calls itself (a subagent's submit_report,
+        // the root's mark_done with its final reply).
+        const handled = policy.onCalls?.(turn, tools, round, reply);
         if (handled?.done) return handled.value;
         if (handled?.continue) continue;
         turn.ranTools = true;

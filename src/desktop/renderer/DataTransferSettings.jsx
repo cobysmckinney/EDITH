@@ -17,7 +17,7 @@ export function DataTransferSettings({ onError }) {
   const runExport = () => api.dataExport(withKeys).then(result => { if (result) { setExported(result); setPreview(null); } }, onError);
   const runPreview = () => api.dataImportPreview().then(result => { if (result) { setPreview(result); setExported(null); setPreviews(count => count + 1); } }, onError);
   return <SettingsGroup id="settings-transfer" title="Move to another computer"
-    description="Export copies your memories, skills, custom tools, subagents, scripts, conversations, schedule, bots, permission rules, usage totals and settings into a folder. Import it with Wingman on the other computer."
+    description="Export copies your memories, skills, custom tools, subagents, scripts, conversations, schedule, bots, permission rules, usage totals, browser bookmarks and history, and settings into a folder. Import it with Wingman on the other computer."
     action={<span className="folder-list">
       <button type="button" className="outline-button small-button" onClick={runExport}><Icon name="folder" size={14} /> Export…</button>
       <button type="button" className="outline-button small-button" onClick={runPreview}>Import…</button>

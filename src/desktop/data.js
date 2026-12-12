@@ -6,7 +6,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
 import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
-import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, updateJob, isWaitingForNetwork, scheduleFileNotice } from '../schedule.js';
+import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, updateJob, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode } from '../schedule.js';
+import { JOB_APPROVAL_MODES } from '../approval-wording.js';
 import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';
 import { recentRuns, botFromScheduledTask } from '../bots.js';
 import { schedulerStatus, removeScheduledJob } from '../scheduler.js';
@@ -136,13 +137,34 @@ function taskRuns(id) {
   try { return recentRuns(id, 8).map(({ notebookVersion: _none, ...run }) => run); } catch { return []; }
 }
 
+// The approval mode a job's unattended runs work in, for the Bots page
+// editor: approvalMode is the job's own, or for a job without one what
+// CONFIRM_TOOLS resolves it to now (approvalModeOwn false). Direct jobs run
+// no model and have none.
+export function jobModeView(job) {
+  if (job.kind && !isBotJob(job)) return {};
+  const own = jobApprovalMode(job);
+  if (own) return { approvalMode: own, approvalModeOwn: true };
+  let confirm = true;
+  try { confirm = Boolean(readTunables().tunables.confirmTools); } catch { /* reads as asking first */ }
+  return { approvalMode: confirm ? 'ask' : 'auto', approvalModeOwn: false };
+}
+
+// A mode the editor sent: undefined (the field was not sent) or one of
+// JOB_APPROVAL_MODES. Anything else is refused.
+export function editorApprovalMode(value) {
+  if (value === undefined) return undefined;
+  if (!JOB_APPROVAL_MODES.includes(value)) throw new Error('Invalid approval mode.');
+  return value;
+}
+
 function jobView(job) {
   return {
     id: job.id, name: job.name, schedule: job.schedule, prompt: job.prompt, workspace: job.workspace,
     enabled: job.enabled, nextRunAt: job.next_run_at, lastRunAt: job.last_run_at, waitingForNetwork: isWaitingForNetwork(job),
     lastStatus: job.last_status, lastError: typeof job.last_error === 'string' ? job.last_error : null, lastSession: job.last_session ?? null, runs: job.runs ?? 0, lastReport: lastReport(job.id),
     recentRuns: taskRuns(job.id), newResults: newResultCount(job.id), createdAt: job.created_at ?? null,
-    ...(job.kind ? directJobView(job) : {}),
+    ...jobModeView(job), ...(job.kind ? directJobView(job) : {}),
   };
 }
 
@@ -188,12 +210,12 @@ export function createJobFromDesktop(fields, workspace) {
   if (!record(fields) || !shortText(fields.name, 200) || !shortText(fields.schedule, 200) || !shortText(fields.prompt, 8_000)) {
     throw new Error('Invalid scheduled task.');
   }
-  addJob({ name: fields.name, schedule: fields.schedule, prompt: fields.prompt, workspace });
+  addJob({ name: fields.name, schedule: fields.schedule, prompt: fields.prompt, workspace, approvalMode: editorApprovalMode(fields.approvalMode) });
   return scheduleView();
 }
 
 // action: pause | resume | remove | run | seen (the user looked at its runs) |
-// edit (payload: { name, schedule, prompt }, checked as on
+// edit (payload: { name, schedule, prompt, approvalMode? }, checked as on
 // creation; a direct job, which runs without a model, takes name and
 // schedule only) | make-bot (the
 // task becomes a bot with the same id; the view's `bot` is its id).
@@ -206,7 +228,7 @@ export function jobActionFromDesktop(id, action, payload = null) {
       throw new Error('Invalid scheduled task.');
     }
     updateJob(id, direct ? { name: payload.name, schedule: payload.schedule }
-      : { name: payload.name, schedule: payload.schedule, prompt: payload.prompt });
+      : { name: payload.name, schedule: payload.schedule, prompt: payload.prompt, approvalMode: editorApprovalMode(payload.approvalMode) });
     return scheduleView();
   }
   if (action === 'make-bot') { botFromScheduledTask(id); return { ...scheduleView(), bot: id }; }

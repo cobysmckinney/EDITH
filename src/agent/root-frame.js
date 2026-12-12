@@ -6,7 +6,8 @@
 //   applyPendingUpdate(...)   a follow-up sent while the task runs
 // The root policy decides what happens at the loop's decision points: task
 // updates, the bridge access clarification, the one verification follow-up,
-// the last-round wrap-up and the final reply's warnings.
+// the last-round wrap-up, a final reply that marks the work done and the
+// final reply's warnings.
 import { randomUUID } from "node:crypto";
 import { CONFIG_PATH, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES } from "../constants.js";
 import { CLIENT_NOTE_PREFIX } from "../context.js";
@@ -18,6 +19,7 @@ import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachm
 import { featureRequiredGroups, restoreFeatureSessionFields } from "../features/index.js";
 import { DELEGATE_TOOL_NAME } from "./tool-dispatch.js";
 import { frameState } from "./turn-loop.js";
+import { endsTurnWithDone, withoutDoneCalls } from "./mark-done.js";
 
 // The final reply's note on what is still open, naming each action by tool
 // and target (never its arguments).
@@ -172,6 +174,16 @@ export function installRootFrame(ctx) {
     },
     afterTools(turn, round) {
       if (applyPendingUpdate(turn.current, turn) && round === ctx.maxToolRounds) throw updateBudgetError();
+    },
+    // A final reply that also marks the work done (mark_done and nothing
+    // else, with text): the call is taken off the stored reply and the round
+    // ends the turn like any final reply, so the signal costs no extra round.
+    onCalls(turn, tools, round, reply) {
+      if (!endsTurnWithDone(tools, reply, turn.mode)) return null;
+      turn.history[turn.history.length - 1] = withoutDoneCalls(turn.history.at(-1), turn.mode);
+      ctx.signalDone();
+      const next = rootPolicy.onFinal(turn, reply, round);
+      return next?.continue ? { continue: true } : { done: true, value: next?.value };
     },
     onFinal(turn, reply, round) {
       if (clarifyLocalAccess(turn, reply, round)) return { continue: true };

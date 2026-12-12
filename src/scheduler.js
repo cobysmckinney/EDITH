@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
-import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, isBotJob, isRunNow } from "./schedule.js";
+import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, isBotJob, isRunNow, jobApprovalMode } from "./schedule.js";
 import { writeRunRecord, runRecordSince, removeRunRecords } from "./run-records.js";
 import { isSuccess, isCompleted } from "./outcomes.js";
 import { readTunables } from "./config.js";
@@ -1004,6 +1004,10 @@ export async function runJobHere(jobId, { createAgent, notify, limitMs = schedul
   try {
     await agent.start();
     startedAgent = true;
+    // The job's own approval mode replaces CONFIRM_TOOLS for this run; a job
+    // without one follows it. What always asks is refused either way.
+    const mode = jobApprovalMode(job);
+    if (mode) { const problem = agent.setApprovalMode(mode); if (problem) throw new Error(problem); }
     stoppedAtLimit = await submitWithinLimit(agent, desktopControlNote(job) + await runPrompt(job), limitMs - RESULT_MARGIN_MS - (Date.now() - startedAt), stopWaitMs);
     if (stoppedAtLimit) errors.push(stoppedAtLimitNote(limitMs));
     const snapshot = agent.sessionSnapshot();
@@ -1043,7 +1047,9 @@ export async function runJobHere(jobId, { createAgent, notify, limitMs = schedul
   const outcome = stoppedAtLimit ? "Timed out" : ui.outcome ?? (errors.length ? "Needs attention" : coverage?.partial ? "Partial" : "Finished");
   const reply = ui.finalReply ?? "";
   errors.push(...ui.errors);
-  const runRecord = writeRunRecord(job, { started, finished: new Date().toISOString(), outcome, reply, errors, sessionId, evidence, coverage });
+  // The mode the run worked in and how many steps it refused (counts only).
+  const approval = startedAgent ? { mode: agent.approvalMode, refused: ui.refusedSteps } : null;
+  const runRecord = writeRunRecord(job, { started, finished: new Date().toISOString(), outcome, reply, errors, sessionId, evidence, coverage, approval });
   const message = runNoticeMessage(outcome, reply || (errors[0] ?? ""), coverage);
   if (notify) {
     try { await notify({ title: noticeTitle(job), message }); } catch {}

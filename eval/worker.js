@@ -88,7 +88,9 @@ async function runTask({ taskFile, taskId, vars = {}, verbose = false }) {
     setBrowserHost(createRunBrowserHost());
   }
   const ui = await evalUI(task);
-  const agent = createAgent(ui, {});
+  // Offered mark_done as a desktop chat is (src/agent/mark-done.js): the
+  // signal is recorded and has no effect here.
+  const agent = createAgent(ui, { chatDone: { offered: () => true } });
   activeAgent = agent;
   const workspace = process.cwd();
   let wallMs = 0;

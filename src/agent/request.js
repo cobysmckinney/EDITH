@@ -4,7 +4,7 @@
 import { readTunables } from "../config.js";
 import { taskOutcome } from "../task-evidence.js";
 import { reportIncident } from "../incidents.js";
-import { partialOutcome } from "../outcomes.js";
+import { partialOutcome, isSuccess } from "../outcomes.js";
 
 // How long a step may still run once the deadline has passed before the
 // request is aborted (a tool or model call that never returns).
@@ -190,7 +190,9 @@ export function installRequests(ctx) {
         if (request.checkpointAfter) checkpointAfter(current);
         ctx.operation = null;
         ui.setState("Ready");
-        ui.endRun?.(outcome);
+        // done: the model marked the work finished and the request ended as a
+        // success (src/agent/mark-done.js); the desktop decides the rest.
+        ui.endRun?.(outcome, current.doneSignal === true && isSuccess(outcome) ? { done: true } : {});
         ui.focusInput();
       }
       // Background work after the request (the learning loop); never awaited.

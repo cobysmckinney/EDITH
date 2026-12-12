@@ -16,7 +16,7 @@ import {
   recentRuns, getActiveBotRun, activeBotRunStarted, botChatBrief, recordChatExchange, pendingChat, MAX_NOTEBOOK_CHARS, isBotId,
 } from "../bots.js";
 import { createChatReviewer } from "../bot-chat-review.js";
-import { SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool, updateScheduledTaskTool } from "../schedule.js";
+import { SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool, updateScheduledTaskTool, jobModeFromChat, newJobApproval } from "../schedule.js";
 import { removeScheduledJob } from "../scheduler.js";
 
 const SCHEDULE_HELP = "Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), " +
@@ -61,6 +61,8 @@ const definitions = [
     ["id", "notebook"], { approval: "never", evidence: false }),
   definition("bot_delete", "Delete a bot with its notebook and run records. Its chat and saved run conversations move to History. Confirm with the user first.", ID, ["id"]),
 ];
+// The approval of a new bot shows the mode its runs will work in.
+definitions[0].approvalDetail = (args = {}, context) => newJobApproval({ name: args.name, schedule: args.schedule, instruction: args.mission }, context);
 // Subagents never create, change, run or delete bots (src/features/index.js).
 for (const entry of definitions) if (entry.function.name !== "bot_list" && entry.function.name !== "bot_get") entry.subagents = false;
 
@@ -104,8 +106,10 @@ function requireBot(id) {
 }
 
 const handlers = {
-  bot_create: guarded((args) => {
-    const bot = createBot({ name: args.name, mission: args.mission, schedule: args.schedule });
+  // The bot works in the mode of the chat that created it (jobModeFromChat):
+  // the model has no say in it, and only the Bots page changes it.
+  bot_create: guarded((args, context) => {
+    const bot = createBot({ name: args.name, mission: args.mission, schedule: args.schedule, approvalMode: jobModeFromChat(context.approvalMode?.()) });
     return { action: "bot_created", ...botSummary(bot),
       note: "Runs while Wingman is open, or while it is closed when Settings has \"Run when Wingman is closed\" on. Offer to teach it now in this chat, or run it with bot_run." };
   }),

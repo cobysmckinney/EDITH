@@ -1,7 +1,8 @@
 // Take over and hand back (#848): the user takes a tab over in the Browser
 // panel, Wingman's operations in that tab wait until they hand it back, and
-// the note they hand back with reaches Wingman in the browser tool's result,
-// never diagnostics. The manager runs on a stand-in for Electron
+// the note they hand back with reaches Wingman in the browser tool's result
+// (or, when nothing waited, the tab's chat: onHandBackNote), never
+// diagnostics. The manager runs on a stand-in for Electron
 // (test/helpers/browser-stand-in.js).
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
@@ -78,24 +79,75 @@ test("Wingman's operations in a tab the user took over wait, and the hand-back n
   } finally { browser.dispose(); }
 });
 
-test("a note handed back while Wingman was not working there comes with its next browser result in the chat", { skip }, async () => {
-  const browser = manager("take-over-later");
+test("a note handed back while no operation waited there goes into the tab's own chat as the user's message, and only there", { skip }, async () => {
+  const posted = [];
+  // A chat that cannot take a note (it closed meanwhile) throws.
+  const browser = manager("take-over-later", { onHandBackNote: (post) => { if (post.note.startsWith("lost")) throw new Error("That chat is closed."); posted.push(post); } });
   try {
     const opened = await browser.run("open", { url: "https://contoso.example/pricing" }, chat);
     browser.user.takeOver(opened.tab);
-    browser.user.handBack(opened.tab, NOTE);
-    const listed = await browser.run("tabs", {}, chat);
-    assert.deepEqual(listed.taken_over, { by: "the user", tab: opened.tab, handed_back: true, note: NOTE });
-    assert.equal((await browser.run("status", {}, chat)).taken_over, undefined, "once");
-    // Another chat's results never carry it.
+    browser.user.handBack(opened.tab, ` ${NOTE}\n`);
+    assert.deepEqual(posted, [{ chat: "chat-a", tab: opened.tab, note: NOTE }], "one plain line, to the tab's chat");
+    // It is the chat's message now: no browser result carries it as well.
+    assert.equal((await browser.run("tabs", {}, chat)).taken_over, undefined);
+    assert.equal((await browser.run("status", {}, chat)).taken_over, undefined);
+
+    // Another chat's tab posts to that chat, never to the one that was in view before.
+    browser.showChat("chat-b");
+    const other = await browser.run("open", { url: "https://b.example/" }, { chat: "chat-b" });
+    browser.user.takeOver(other.tab);
+    browser.user.handBack(other.tab, "for chat b only");
+    assert.deepEqual(posted.at(-1), { chat: "chat-b", tab: other.tab, note: "for chat b only" });
+    assert.equal((await browser.run("tabs", {}, chat)).taken_over, undefined);
+    browser.showChat("chat-a");
+
+    // An operation that waits there gets the note instead, and it is not posted too.
     browser.user.takeOver(opened.tab);
-    browser.user.handBack(opened.tab, "for chat a only");
-    assert.equal((await browser.run("tabs", {}, { chat: "chat-b" })).taken_over, undefined);
-    assert.equal((await browser.run("tabs", {}, chat)).taken_over.note, "for chat a only");
+    const waiting = browser.run("scroll", { tab: opened.tab, delta_y: 50 }, chat);
+    assert.equal(await settled(waiting), false);
+    browser.user.handBack(opened.tab, "to the waiting one");
+    assert.equal((await waiting).taken_over.note, "to the waiting one");
+    assert.equal(posted.length, 2, "not posted as well");
+
     // A hand-back without a note leaves nothing to tell.
     browser.user.takeOver(opened.tab);
     browser.user.handBack(opened.tab, "");
-    assert.equal((await browser.run("tabs", {}, chat)).taken_over, undefined);
+    assert.equal(posted.length, 2);
+
+    // A chat that cannot take it does not break the hand-back, and nothing logs the text.
+    browser.user.takeOver(opened.tab);
+    assert.equal(browser.user.handBack(opened.tab, "lost in a closed chat"), true);
+    assert.equal(tabOf(browser, opened.tab).takenOver, null);
+    assert.equal(posted.length, 2);
+    assert.equal((await browser.run("tabs", {}, chat)).taken_over, undefined, "and not kept for a result either");
+    const logged = JSON.stringify(diagnosticEvents());
+    for (const text of [NOTE, "for chat b only", "lost in a closed chat"]) assert.equal(logged.includes(text), false, "never in diagnostics");
+  } finally { browser.dispose(); }
+});
+
+test("the browser's state names the chats with a tab the user has taken over, until it is handed back", { skip }, async () => {
+  const browser = manager("take-over-paused");
+  try {
+    const first = await browser.run("open", { url: "https://a.example/" }, chat);
+    const second = await browser.run("open", { url: "https://b.example/" }, chat);
+    await browser.run("open", { url: "https://c.example/" }, { chat: "chat-b" });
+    assert.deepEqual(browser.view().paused, []);
+    browser.user.takeOver(first.tab);
+    browser.user.takeOver(second.tab);
+    assert.deepEqual(browser.view().paused, ["chat-a"], "each chat once, and only the one whose tab it is");
+    // Done by Wingman holds a taken-over chat as waiting on the user (src/desktop/main.js browserWaiting).
+    assert.deepEqual(browser.pausedChats(), ["chat-a"]);
+    browser.showChat("chat-b");
+    assert.deepEqual(browser.view().paused, ["chat-a"], "whichever chat is in view");
+    browser.showChat("chat-a");
+    browser.user.handBack(first.tab);
+    assert.deepEqual(browser.view().paused, ["chat-a"], "one tab is still the user's");
+    browser.user.handBack(second.tab);
+    assert.deepEqual(browser.view().paused, []);
+    assert.deepEqual(browser.pausedChats(), []);
+    const parsed = browserViewOf({ tabs: [], paused: ["chat-aaaaaaaaaaaa", "chat-aaaaaaaaaaaa", "not a chat", 7] });
+    assert.deepEqual(parsed.paused, ["chat-aaaaaaaaaaaa"]);
+    assert.deepEqual(browserViewOf({ tabs: [] }).paused, []);
   } finally { browser.dispose(); }
 });
 
