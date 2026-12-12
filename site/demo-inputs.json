@@ -39,7 +39,7 @@
     "src/desktop/renderer/MemoryPage.jsx": "4df50accb5499a0a09797a949e963f845baaf35bd8f70ea6c36a551b98f07612",
     "src/desktop/renderer/Message.jsx": "1b4ac14e5dacc22c6607fc4536fc3502c8f18610e386474d6b228e6da1e61f42",
     "src/desktop/renderer/ModelPicker.jsx": "b9bdd8c017b4a49ac3074ca05a6593c00dcef79fd6c6a8c244fa5a764344b48e",
-    "src/desktop/renderer/ProvidersSettings.jsx": "e6b2afcb2d4a267446133f50e871c2656c30ee4070ab93f8d8c30a3ca59800e5",
+    "src/desktop/renderer/ProvidersSettings.jsx": "3770057a019ae5093b259370c10a41e76d24520918956e90d1c260d1bc61e788",
     "src/desktop/renderer/SchedulePage.jsx": "2aefe5fed906a0d56fa095ae4270b3ece6c492ca85573df1b57c8dee229162d2",
     "src/desktop/renderer/ScheduleParts.jsx": "272c40d7231f7329dccb261f60e26daf10e1875b5b5e73a04b0af65b2f67e2e1",
     "src/desktop/renderer/ScriptsPage.jsx": "6f19b420f2a499e162552d77ebb7960cb27ed2fe0fd6bbdc03a92de14f89d4fe",
@@ -100,16 +100,19 @@
     "src/desktop/step-progress.js": "d640de2dc665c4cd78f529bbe450fb5ed9f3d425fe0a832c5f37f248c86cf67f",
     "src/desktop/style.css": "27d1cf399bb54a3dc31f5ea88df11adcc81e3010d3dc321422b93b07a1c76964",
     "src/outcomes.js": "1b6304d5abd241d1f121c30d3508c30e9c98acbb5ee0897c29e84fbf947303a9",
-    "src/provider-presets.js": "7f52d07ed4179202106eafda3622cf853fbc77df2b07a4f165c1642b782bf14f",
+    "src/provider-presets.js": "7db01a9907af8316738046972cf05d182d97a73f2f1d449dda5c6cace62d6512",
     "src/search-terms.js": "eb1caaa0b6a66d75261386ca4058d5bf90ca075dc80e2b4b6435a2fd0cd15675"
   },
   "packages": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "rolldown": "1.3.4",
+    "scheduler": "0.27.0",
     "vite": "8.4.0"
   },
   "outputs": {
-    "assets/index-G96T_0hl.js": "d30bda35452c504cae224721acd0d1f184f2138c889dbe81e8b9fd55f870e98e",
+    "assets/index-DRaAvpHp.js": "4192540893c8a733a33e8290ccfcf22113745b458099dc74ba5bb3c7a2e149f4",
     "assets/index-H92ji0-L.css": "2a35284b06145b0e8d51e8927c519782a08c15617db7c7e38854d0201c54e657",
-    "index.html": "2ed08796dc8519d39dced33413c5124b6d8b3c3d1c33e1b85084834430fc7291"
+    "index.html": "b809be6f9c4781b73d5dacaf93e4af34a32e79a5a8b3bbd199afdd6952dae6a9"
   }
 }
