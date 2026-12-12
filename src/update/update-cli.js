@@ -7,7 +7,8 @@
 // where Wingman is installed under Program Files, which it cannot change
 // itself. --runtime-dir puts a new desktop runtime in that folder (the one
 // under Program Files) instead of this user's own; --keep keeps a release a
-// running Wingman uses. Exit codes: 0 updated, 3 already up to date, 1 failed.
+// running Wingman uses. An option a newer release added is skipped with a
+// warning. Exit codes: 0 updated, 3 already up to date, 1 failed.
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -21,11 +22,25 @@ export const UP_TO_DATE = 3;
 // BUILTIN\Users, by SID so it works in any language.
 const USERS_SID = "*S-1-5-32-545";
 
-export function parseUpdateArguments(args) {
+// The options this release knows. Releases up to 6.4 throw on any other,
+// so code that may start an older release's update passes only these
+// (src/update/boot-guard.js).
+export const UPDATE_OPTIONS = Object.freeze(["--channel", "--runtime-dir", "--keep"]);
+
+// An option a newer release added (a newer desktop or task may call this
+// one, for example after a fallback or a channel switch) is skipped with a
+// warning, together with its value when one follows. warn(line): where the
+// warning goes.
+export function parseUpdateArguments(args, { warn = () => {} } = {}) {
   const options = { channel: null, runtimeDirectory: null, keep: [] };
   for (let index = 0; index < args.length; index++) {
     const name = args[index], value = args[index + 1];
-    if (!["--channel", "--runtime-dir", "--keep"].includes(name)) throw new Error(`Unknown option: ${name}`);
+    if (!UPDATE_OPTIONS.includes(name)) {
+      if (!/^--[a-z0-9][a-z0-9-]*$/i.test(name)) throw new Error(`Unknown option: ${name}`);
+      warn(`Wingman: ignoring ${name}, which this release does not know.`);
+      if (value !== undefined && !value.startsWith("--")) index++;
+      continue;
+    }
     if (value === undefined || value.startsWith("--")) throw new Error(`${name} needs a value.`);
     index++;
     if (name === "--channel") {
@@ -60,8 +75,9 @@ const lineReporter = (write) => ({
   note(text) { write(`  ${text}`); },
 });
 
-export async function runUpdate(args, { root = installRoot(PACKAGE_ROOT), write = (line) => console.log(line), install = installRelease, platform = process.platform, run } = {}) {
-  const options = parseUpdateArguments(args);
+export async function runUpdate(args, { root = installRoot(PACKAGE_ROOT), write = (line) => console.log(line), install = installRelease, platform = process.platform, run,
+  warn = (line) => console.error(line) } = {}) {
+  const options = parseUpdateArguments(args, { warn });
   const report = lineReporter(write);
   const result = await install({ directory: root, installed: true, channel: options.channel, base: updateBaseUrl(), report,
     runtimeDirectory: options.runtimeDirectory, keep: options.keep });
