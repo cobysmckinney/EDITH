@@ -40,6 +40,35 @@ the install command; buttons are solid ink. The colours are the custom
 properties at the top of `styles.css`. The logo is `favicon.svg`, the
 small-size variant of `src/desktop/icons/wingman.svg`.
 
+## After the cut-over: GitHub Pages and GitHub Releases
+
+Everything from "The host" to "Publishing by hand" describes the release
+server and the web host, which publish until the cut-over (phase P5 of
+[the GitHub Releases plan](../docs/github-releases-plan.md)). Afterwards:
+
+- **The site** is deployed by `.github/workflows/pages.yml` to GitHub Pages:
+  `site/public` from `master`, plus `releases/<channel>.json` (the format-3
+  envelopes) and the `/content/` bridge for copies up to 6.4, both taken
+  from the `release-state` branch (`scripts/release-pages.js`). It runs on a
+  push to `master` that changes `site/`, daily, and after every release or
+  management action. Pages sets no security headers and serves the
+  installers by their extension's type (plan, 4.4).
+- **Releases** are made by `.github/workflows/release.yml` (nightly beta from
+  `next`; stable from `master` by hand, after the owner approves) and are
+  GitHub Releases: `v<version>` and `nightly-YYYYMMDD[-<sha7>]`, each with the
+  source archive, `SHA256SUMS`, the signed format-2 manifest and the format-3
+  envelope. Dependencies archives are in `deps-<fingerprint:12>` releases,
+  uploaded once per lockfile. See
+  [Releases on GitHub](../docs/maintaining.md#releases-on-github-after-the-cut-over).
+- **Taking a release back**: `.github/workflows/release-manage.yml` with
+  `pause` or `rollback` (the same rules as below), and `bridge-target` to
+  choose what `/content/` serves to copies up to 6.4. The beta manifest there
+  stays what the old host serves (owner decision H) and is only renewed.
+  `/content/` stays at least 6 months after 27.1.0 (owner decision F).
+- Until the cut-over every run of these workflows is a dry run: it builds,
+  signs, drafts and tests, then deletes its drafts, and Pages builds the site
+  without deploying it.
+
 ## The host
 
 One Linux host serves the site and the release tree and takes release
@@ -102,7 +131,7 @@ way round.
 
 ## Deploying the site
 
-The site follows `master`: a release the release server publishes from
+Until the cut-over (then: [GitHub Pages](#after-the-cut-over-github-pages-and-github-releases)), the site follows `master`: a release the release server publishes from
 master's own commit deploys the site from it too (below). To deploy the site
 without a release, for example after a change to the landing page, run this
 on the release server:
@@ -145,7 +174,7 @@ as `edith-release`, or on the host owned by `edith-release`.
 
 ## Publishing a release
 
-A release is the signed upload of one commit to one channel (the branches
+Until the cut-over ([after it](#after-the-cut-over-github-pages-and-github-releases)), a release is the signed upload of one commit to one channel (the branches
 are in [docs/maintaining.md](../docs/maintaining.md#branches)):
 
 - **stable**: what installers and the app get by default, from `master`.
