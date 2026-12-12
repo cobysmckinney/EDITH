@@ -64,6 +64,7 @@ Wingman saves a debug pack to `~/.edith/debug` whenever something fails. Packs h
 - [Commands](docs/commands.md): every slash command (generated)
 - [Terminal](docs/terminal.md): the terminal interface, a maintenance tool
 - [Maintaining Wingman](docs/maintaining.md): development, tests, built files and releases
+- [Releases on GitHub (plan)](docs/github-releases-plan.md): moving releases to GitHub Releases and the website to GitHub Pages
 
 ## License
 
