@@ -15,7 +15,7 @@ import { Tour } from './Tour.jsx';
 import { UpdateBar, FallbackBar } from './UpdateBars.jsx';
 import { settingsDot } from './updates-view.js';
 import { startupTour } from './tour-steps.js';
-import { useStableCallback, NavigationContext } from './ui.jsx';
+import { useStableCallback, NavigationContext, PreferencesContext } from './ui.jsx';
 import { createStore, awaitingUserNotice, waitingOnUser } from './chat-store.js';
 import { storeReducer, useChatEvents, useSnapshots, useProblems, useOverview, useBots, useProviders } from './window-store.js';
 import { useWorkspaceLayout } from './workspace-layout.js';
@@ -95,6 +95,25 @@ function useUncleanExitNotice(onDetails) {
   return { notice, dismiss, details };
 }
 
+// The window's own preferences (automatic Done, usage figures), read once
+// and replaced by what Settings saves.
+function useWindowPreferences() {
+  const [preferences, setPreferences] = useState({ autoDoneDays: 7, showUsage: false });
+  useEffect(() => { api.preferences().then(setPreferences, () => { /* the defaults stay */ }); }, []);
+  const save = useCallback(changes => api.setPreferences(changes).then(view => { setPreferences(view); return view; }), []);
+  return { preferences, save };
+}
+
+// "<title>" is Done and in History, with Undo (board M2).
+function DoneNotice({ notice, onUndo, onDismiss }) {
+  if (!notice) return null;
+  return <div className="toast done-toast" role="status">
+    <span>"{notice.title}" is Done and in History.</span>
+    <button id="done-undo" type="button" className="text-button small-button" onClick={onUndo}>Undo</button>
+    <button type="button" className="icon-button" onClick={onDismiss} aria-label="Dismiss">×</button>
+  </div>;
+}
+
 export function App() {
   const [store, dispatch] = useReducer(storeReducer, undefined, createStore);
   // A debug pack the Activity drawer opens on: { name, nonce }.
@@ -124,6 +143,7 @@ export function App() {
   const summary = store.list.find(item => item.id === selectedId) ?? null;
   const { providers, setProviders, loadProviders } = useProviders(report, chat?.model, refresh);
   const handlers = useChatHandlers({ storeRef, dispatch, report, layout, pages: requests, reloadBots, setProviders });
+  const windowPreferences = useWindowPreferences();
   // An update view a request returned, held like one main sent (the one
   // copy: the bar and Settings, Updates both read store.updateStatus).
   const receiveUpdateStatus = useCallback(view => dispatch({ type: 'events', events: [{ type: 'update-status', view }], now: Date.now() }), []);
@@ -180,7 +200,10 @@ export function App() {
       default: break;
     }
   });
-  const openSessionIds = useMemo(() => new Set(store.list.map(item => item.sessionId).filter(Boolean)), [store.list]);
+  // The conversations open in a chat, for History: session id -> { done, auto }
+  // (done: the chat is Done; auto: it became Done by itself).
+  const openSessionIds = useMemo(() => new Map(store.list.filter(item => item.sessionId)
+    .map(item => [item.sessionId, { done: item.settled === true, auto: item.settledAuto === true }])), [store.list]);
   const activity = useMemo(() => {
     const own = (chat?.activity ?? []).filter(entry => chat?.reasoning || entry.role !== 'THINKING');
     return [...store.globalActivity, ...own].sort((a, b) => a.at - b.at);
@@ -189,10 +212,10 @@ export function App() {
   // The drawer is memoized: its handlers keep one identity, so a streamed
   // frame (a new store) does not re-render it.
   // Closing the drawer with its own button gives the keyboard back to the
-  // header button that opens it (on the chat page), not to the page body.
+  // header's "⋯" button, whose menu opens it (on the chat page), not to the page body.
   const closeActivity = useCallback(() => {
     dispatch({ type: 'drawer', open: false });
-    document.getElementById('activity-toggle')?.focus();
+    document.getElementById('chat-menu-toggle')?.focus();
   }, []);
   const openUsage = useCallback(() => navigate('usage'), []);
   const changeReasoning = useStableCallback(visible => handlers.setReasoningVisible(selectedId, visible));
@@ -211,14 +234,14 @@ export function App() {
   // A request for approval is in a chat, which solo mode hides: the panel says so.
   const hiddenRequest = useMemo(() => (browserSolo ? awaitingUserNotice(store.list, selectedId, sidebarBots) : null), [browserSolo, store.list, selectedId, sidebarBots]);
   const chatArtifactShown = Boolean(artifactShown && chat && artifactChat?.id === chat.id);
-  return <NavigationContext.Provider value={navigate}><ChatActionsContext.Provider value={handlers.chatActions}>
+  return <NavigationContext.Provider value={navigate}><PreferencesContext.Provider value={windowPreferences.preferences}><ChatActionsContext.Provider value={handlers.chatActions}>
     <div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}${sideKey ? ' browser-open' : ''}${browserSolo ? ' browser-solo' : ''}`}>
     <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>
     {/* Each part of the window fails on its own (#771): the rest, and the composer, keep working. */}
     <ErrorBoundary area="sidebar">
     <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots} featurePacks={overview?.featurePacks}
       collapsed={collapsed} onToggle={layout.toggleSidebar} onNewChat={handlers.newChat} onSelect={select} onSearch={requests.searchHistory}
-      onRename={handlers.rename} onClose={handlers.closeChat} onSettle={handlers.settle} onClearSettled={handlers.clearSettled} onNavigate={navigate}
+      onRename={handlers.rename} onSettle={handlers.settle} onPin={handlers.pin} onNavigate={navigate}
       onOpenBot={handlers.openBot} onRunBot={handlers.runBot} onManageBot={handlers.manageBot} onNewBot={handlers.newBot} settingsDot={settingsDot(store.updateStatus)} />
     </ErrorBoundary>
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={layout.hideSidebar} aria-label="Hide sidebar" tabIndex={-1} />}
@@ -231,6 +254,7 @@ export function App() {
         <div className="main-pane">
           {/* Solo hides this pane: the side pane shows the toast then (ToastBar). */}
           {toast && !browserSolo && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={dismissToast} aria-label="Dismiss">×</button></div>}
+          {!toast && <DoneNotice notice={handlers.doneNotice} onUndo={handlers.undoDone} onDismiss={handlers.dismissDone} />}
           <UpdateBar view={store.updateStatus} onStatus={receiveUpdateStatus} onError={report} />
           <FallbackBar view={store.updateStatus} onError={report} />
           <UncleanExitBar notice={unclean.notice} onDetails={unclean.details} onDismiss={unclean.dismiss} />
@@ -250,7 +274,8 @@ export function App() {
           <ErrorBoundary area="page" resetKey={page}>
           <SectionPage page={page} onBack={layout.back} refresh={refresh} featurePacks={overview?.featurePacks} sessions={store.sessions} openSessionIds={openSessionIds}
             requests={requests} handlers={handlers} onError={report} onBotsChanged={reloadBots}
-            providers={providers} onProvidersChanged={setProviders} updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} onStartTour={startTour} />
+            providers={providers} onProvidersChanged={setProviders} updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} onStartTour={startTour}
+            preferences={windowPreferences.preferences} onPreferences={windowPreferences.save} />
           </ErrorBoundary>
         </div>
         {browserShown && <ErrorBoundary area="browser"><BrowserPanel view={browser.view} bookmarks={browser.bookmarks} solo={browserSolo} canSplit={browserFits} wide={browserSolo} focusAddress={browser.focusAddress}
@@ -270,5 +295,5 @@ export function App() {
     {handlers.workspacePrompt && <WorkspacePrompt onCancel={handlers.cancelWorkspacePrompt}
       onResumeHere={() => handlers.resume(handlers.workspacePrompt.sessionId, true, handlers.workspacePrompt.query)} />}
     {tour && page === 'chat' && <ErrorBoundary area="tour" overlay><Tour tour={tour} onStep={tourStep} onClose={closeTour} /></ErrorBoundary>}
-  </div></ChatActionsContext.Provider></NavigationContext.Provider>;
+  </div></ChatActionsContext.Provider></PreferencesContext.Provider></NavigationContext.Provider>;
 }

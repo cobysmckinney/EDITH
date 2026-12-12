@@ -145,7 +145,9 @@ export function createChatManager(options) {
       // A chat not opened yet (only the shown chat starts at launch) is not
       // ready; it names the session it will reopen, and starts when shown.
       sessionId: chat.agent?.conversation.length ? chat.agent.recoveryId : chat.restoreSessionId ?? null, ready: Boolean(chat.agent?.ready),
-      kept: Boolean(chat.agent?.conversation.length && chat.agent.kept),
+      // Pin; a chat not opened yet says what its saved conversation says.
+      kept: chat.agent?.conversation.length ? Boolean(chat.agent.kept)
+        : Boolean(chat.restoreSessionId && savedSessionInfo(chat.restoreSessionId)?.kept === true),
       // settled is Done; settledAuto: it became Done by itself (autoDone).
       admin: chat.admin === true, settled: chat.settled, settledAt: chat.settledAt, settledAuto: chat.settledAuto === true,
       selection: chat.agent?.selection ?? chat.pendingSelection ?? null,
