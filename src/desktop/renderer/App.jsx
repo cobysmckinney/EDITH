@@ -30,7 +30,7 @@ import { startupTour } from './tour-steps.js';
 import { useLoader, useStableCallback, NavigationContext } from './ui.jsx';
 import { readStoredFlag as readFlag, writeStoredFlag as writeFlag, readStoredText, writeStoredText } from './stored-flag.js';
 import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, unsentInput, awaitingUserNotice, waitingOnUser, errorNeedsToast } from './chat-store.js';
-import { fallbackHeadline } from './updates-view.js';
+import { fallbackHeadline, releaseName } from './updates-view.js';
 
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
@@ -189,7 +189,7 @@ function UpdateReadyBar({ view, onError }) {
   if (!ready || hidden === ready.commit) return null;
   const restart = () => { setRestarting(true); api.updates.restart().catch(error => { setRestarting(false); onError(error); }); };
   return <div className="update-ready-bar" role="status">
-    <span><strong>Wingman {ready.version} is ready.</strong> Restart to use it; running tasks keep going and open here when they finish.</span>
+    <span><strong>{releaseName(ready)} is ready.</strong> Restart to use it; running tasks keep going and open here when they finish.</span>
     <button type="button" className="primary-button small-button" onClick={restart} disabled={restarting}>{restarting ? 'Restarting…' : 'Restart to update'}</button>
     <button type="button" className="icon-button" onClick={() => setHidden(ready.commit)} aria-label="Later">×</button>
   </div>;

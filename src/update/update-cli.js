@@ -16,6 +16,7 @@ import { PACKAGE_ROOT } from "../constants.js";
 import { installRelease } from "./install-release.js";
 import { updateBaseUrl } from "./updater.js";
 import { installRoot, validCommit, versionsDir } from "./versions.js";
+import { displayVersion } from "./version-scheme.js";
 import { windowsSystemTool } from "../windows-system.js";
 
 export const UP_TO_DATE = 3;
@@ -83,10 +84,10 @@ export async function runUpdate(args, { root = installRoot(PACKAGE_ROOT), write 
     runtimeDirectory: options.runtimeDirectory, keep: options.keep });
   letUsersRecordRunning(root, { platform, ...(run ? { run } : {}) });
   if (result.status === "up-to-date") {
-    write(`Wingman ${result.version} is up to date  ${result.channel} channel`);
+    write(`Wingman ${displayVersion(result.version)} is up to date  ${result.channel} channel`);
     return UP_TO_DATE;
   }
-  write(`Updated Wingman${result.from ? ` ${result.from}` : ""} to ${result.version}  ${result.channel} channel`);
+  write(`Updated Wingman${result.from ? ` ${displayVersion(result.from)}` : ""} to ${displayVersion(result.version)}  ${result.channel} channel`);
   return 0;
 }
 

@@ -2,11 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BRAND } from './brand.js';
 import { LogoMark } from './Logo.jsx';
 import { readStoredText, writeStoredText } from './stored-flag.js';
+import { lineOrVersion } from '../../update/version-scheme.js';
 
 // Storage keys keep the name from before the rename to Wingman, so a copy
 // that played this release's intro does not play it again.
 const SHOWN_KEY = 'edith.splashShown';
-// The release whose intro this computer has played in full.
+// The release whose intro this computer has played in full: its line
+// ("27.2") for a calendar version, so a nightly or a fix does not play it
+// again; the whole version before 27 (lineOrVersion).
 const INTRO_KEY = 'edith.introVersion';
 // The first launch of a release (after an install or an update) plays the
 // intro for at least MIN_MS. Later launches leave as soon as the app is
@@ -18,9 +21,9 @@ const BRIEF_MS = 400;
 const MAX_MS = 4500;
 const EXIT_MS = 450;
 
-const introPlayed = version => Boolean(version) && readStoredText(INTRO_KEY) === version;
+const introPlayed = version => Boolean(version) && readStoredText(INTRO_KEY) === lineOrVersion(version);
 // Storage unavailable: it plays in full again.
-const recordIntro = version => writeStoredText(INTRO_KEY, version);
+const recordIntro = version => writeStoredText(INTRO_KEY, lineOrVersion(version));
 
 // Plays once per window: a renderer reload (crash recovery) skips it.
 // Storage unavailable: play it.

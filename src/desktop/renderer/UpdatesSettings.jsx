@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { SettingsGroup } from './ui.jsx';
 import { fullTour, latestNews } from './tour-steps.js';
-import { updateStatus, progressPercent, progressText } from './updates-view.js';
+import { updateStatus, progressPercent, progressText, releaseDetails, releaseName } from './updates-view.js';
+import { displayVersion } from '../../update/version-scheme.js';
 
 const api = window.edith;
 
@@ -38,8 +39,8 @@ function StatusCard({ view, working, onCheck, onRestart, onRetry, onInstall, res
       </span>
       <div className="update-hero-copy">
         <h3 id="settings-updates-title">{status.title}</h3>
-        <p className="update-hero-running"><span>Running: Wingman {current.version}</span>
-          {current.commit && <code>{shortCommit(current.commit)}</code>}
+        <p className="update-hero-running"><span>Running: {releaseName(current)}</span>
+          {releaseDetails(current, view.channel) && <code className="update-hero-details">{releaseDetails(current, view.channel)}</code>}
           {current.releasedAt && <span>Released {day(current.releasedAt)}</span>}
           {current.checkout && <span className="tag">git checkout</span>}
         </p>
@@ -63,7 +64,7 @@ function StatusCard({ view, working, onCheck, onRestart, onRetry, onInstall, res
     </div>
     {['downloading', 'installing'].includes(view.phase) && <ProgressMeter progress={view.progress} />}
     {notes && <div className="update-notes-block">
-      <strong>What's new in {notes.version}</strong>
+      <strong>What's new in Wingman {notes.version}</strong>
       <p className="update-notes">{notes.text}</p>
     </div>}
     {status.state === 'ready' && <small className="update-hero-foot">Chats that are working keep going and open in the new window when they finish.</small>}
@@ -96,7 +97,7 @@ function UpdateDetails({ view }) {
       <div><dt>Release server</dt><dd><code>{view.server}</code></dd></div>
       <div><dt>Last checked</dt><dd>{view.checkedAt ? `${day(view.checkedAt)}, ${time(view.checkedAt)}` : 'Not yet since Wingman started'}</dd></div>
       {last && <div><dt>Last update</dt><dd>{last.ok
-        ? <>{last.version ? `Wingman ${last.version}` : 'A release'} {last.to && <code>{shortCommit(last.to)}</code>} downloaded {day(last.at)}</>
+        ? <>{last.version ? `Wingman ${displayVersion(last.version)}` : 'A release'} {last.to && <code>{shortCommit(last.to)}</code>} downloaded {day(last.at)}</>
         : <span className="form-error" role="alert">Did not install: {last.error}</span>}</dd></div>}
     </dl>
   </SettingsGroup>;

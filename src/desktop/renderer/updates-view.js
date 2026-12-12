@@ -2,6 +2,7 @@
 // (src/desktop/updates.js): one state, its headline and the next step.
 // Plain functions so they can be tested without a window.
 import { byteLabel } from './text-format.js';
+import { displayVersion } from '../../update/version-scheme.js';
 
 const PHASES = {
   downloading: 'Downloading changed files',
@@ -27,7 +28,15 @@ export function progressText(progress) {
   return percent === null ? `${label}…` : `${label}… ${percent}% of ${byteLabel(progress.total)}`;
 }
 
-const version = release => `Wingman ${release.version}`;
+// "Wingman 27.1", "Wingman 27.2 beta (Apr 15)" (src/update/version-scheme.js).
+export const releaseName = release => `Wingman ${displayVersion(release.version, release)}`;
+const version = releaseName;
+
+// Everything about the running release on one line, as Settings, Updates
+// shows under its name: "27.1.2 · stable · ebf3893fa462".
+export function releaseDetails(release, channel = null) {
+  return [release?.version, release?.channel ?? channel, release?.commit ? release.commit.slice(0, 12) : null].filter(Boolean).join(' · ');
+}
 
 // The release notes worth showing: the newest release's, while it is the
 // one on its way or the one ready to start.
@@ -35,13 +44,13 @@ function notesFor(view, state) {
   const { latest, ready } = view;
   if (!latest?.notes) return null;
   const relevant = state === 'ready' ? latest.commit === ready.commit : ['downloading', 'installing', 'available', 'needs-admin', 'blocked'].includes(state);
-  return relevant ? { version: latest.version, text: latest.notes } : null;
+  return relevant ? { version: displayVersion(latest.version), text: latest.notes } : null;
 }
 
 // The boot guard started this release because the active one did not
 // start (view.fallback; src/update/boot-guard.js).
 export function fallbackHeadline(view) {
-  const from = view.fallback.from.version;
+  const from = view.fallback.from.version && displayVersion(view.fallback.from.version);
   return `Wingman${from ? ` ${from}` : ''} did not start, so you are on ${version(view.current)}`;
 }
 
