@@ -137,7 +137,7 @@ function taskRuns(id) {
 function jobView(job) {
   return {
     id: job.id, name: job.name, schedule: job.schedule, prompt: job.prompt, workspace: job.workspace,
-    enabled: job.enabled, allowComputer: Boolean(job.allow_computer), nextRunAt: job.next_run_at, lastRunAt: job.last_run_at,
+    enabled: job.enabled, nextRunAt: job.next_run_at, lastRunAt: job.last_run_at,
     lastStatus: job.last_status, lastError: typeof job.last_error === 'string' ? job.last_error : null, lastSession: job.last_session ?? null, runs: job.runs ?? 0, lastReport: lastReport(job.id),
     recentRuns: taskRuns(job.id), newResults: newResultCount(job.id), createdAt: job.created_at ?? null,
     ...(job.kind ? directJobView(job) : {}),
@@ -171,16 +171,15 @@ export function scheduleView() {
 }
 
 export function createJobFromDesktop(fields, workspace) {
-  if (!record(fields) || !shortText(fields.name, 200) || !shortText(fields.schedule, 200) || !shortText(fields.prompt, 8_000) ||
-      typeof fields.allowComputer !== 'boolean') {
+  if (!record(fields) || !shortText(fields.name, 200) || !shortText(fields.schedule, 200) || !shortText(fields.prompt, 8_000)) {
     throw new Error('Invalid scheduled task.');
   }
-  addJob({ name: fields.name, schedule: fields.schedule, prompt: fields.prompt, allowComputer: fields.allowComputer, workspace });
+  addJob({ name: fields.name, schedule: fields.schedule, prompt: fields.prompt, workspace });
   return scheduleView();
 }
 
 // action: pause | resume | remove | run | seen (the user looked at its runs) |
-// edit (payload: { name, schedule, prompt, allowComputer }, checked as on
+// edit (payload: { name, schedule, prompt }, checked as on
 // creation; a direct job, which runs without a model, takes name and
 // schedule only) | make-bot (the
 // task becomes a bot with the same id; the view's `bot` is its id).
@@ -189,11 +188,11 @@ export function jobActionFromDesktop(id, action, payload = null) {
   if (action === 'edit') {
     const direct = Boolean(findJob(id).kind);
     if (!record(payload) || !shortText(payload.name, 200) || !shortText(payload.schedule, 200) ||
-        (!direct && (!shortText(payload.prompt, 8_000) || typeof payload.allowComputer !== 'boolean'))) {
+        (!direct && !shortText(payload.prompt, 8_000))) {
       throw new Error('Invalid scheduled task.');
     }
     updateJob(id, direct ? { name: payload.name, schedule: payload.schedule }
-      : { name: payload.name, schedule: payload.schedule, prompt: payload.prompt, allowComputer: payload.allowComputer });
+      : { name: payload.name, schedule: payload.schedule, prompt: payload.prompt });
     return scheduleView();
   }
   if (action === 'make-bot') { botFromScheduledTask(id); return { ...scheduleView(), bot: id }; }

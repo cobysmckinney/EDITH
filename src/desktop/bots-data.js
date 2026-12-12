@@ -53,7 +53,7 @@ function botView(bot) {
   const notebook = notebookInfo(bot.id);
   return {
     id: bot.id, name: bot.name, mission: bot.prompt, schedule: bot.schedule ?? null, workspace: bot.workspace,
-    enabled: bot.enabled, allowComputer: Boolean(bot.allow_computer), nextRunAt: bot.next_run_at, lastRunAt: bot.last_run_at,
+    enabled: bot.enabled, nextRunAt: bot.next_run_at, lastRunAt: bot.last_run_at,
     lastStatus: bot.last_status, lastError: typeof bot.last_error === 'string' ? bot.last_error : null,
     lastSession: bot.last_session ?? null, runs: bot.runs ?? 0, createdAt: bot.created_at ?? null,
     notebook: notebook.text, notebookUpdated: notebook.updated, notebookHasPrevious: notebook.hasPrevious,
@@ -72,14 +72,14 @@ export function botsView() {
 
 function checkFields(fields) {
   if (!record(fields) || !shortText(fields.name, 200) || !shortText(fields.mission, MAX_MISSION_CHARS) ||
-      !(fields.schedule === null || shortText(fields.schedule, 200)) || typeof fields.allowComputer !== 'boolean') {
+      !(fields.schedule === null || shortText(fields.schedule, 200))) {
     throw new Error('Invalid bot.');
   }
 }
 
 export function createBotFromDesktop(fields, workspace) {
   checkFields(fields);
-  const bot = createBot({ name: fields.name, mission: fields.mission, schedule: fields.schedule, allowComputer: fields.allowComputer, workspace });
+  const bot = createBot({ name: fields.name, mission: fields.mission, schedule: fields.schedule, workspace });
   return { ...botsView(), created: bot.id };
 }
 
@@ -95,7 +95,7 @@ export function botActionFromDesktop(id, action, payload) {
   else if (action === 'remove') deleteBot(id);
   else if (action === 'edit') {
     checkFields(payload);
-    updateBot(id, { name: payload.name, mission: payload.mission, schedule: payload.schedule, allowComputer: payload.allowComputer });
+    updateBot(id, { name: payload.name, mission: payload.mission, schedule: payload.schedule });
   } else if (action === 'notebook') {
     if (!shortText(payload, MAX_NOTEBOOK_CHARS + 1_000)) throw new Error('Invalid notebook.');
     writeNotebook(id, payload, { by: 'user' });
