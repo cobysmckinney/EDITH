@@ -818,6 +818,9 @@ try {
     await until(`document.querySelector('.browser-failed h2')?.textContent === "This site didn't connect"`);
     for (let i = 0; i < 80 && window.contentView.children.length !== 0; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(window.contentView.children.length, 0, 'the message about the failed load stays in view');
+    // The address reaches the bar with the tab's next state, which can come
+    // after the message on a slow machine.
+    for (let i = 0; i < 200 && await js("document.getElementById('browser-address').value") !== unreachable; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(await js("document.getElementById('browser-address').value"), unreachable, 'the address bar keeps the address that failed');
     assert.equal((await browserState()).tabs.find(tab => tab.id === failedTab).failed.error, 'ERR_CONNECTION_REFUSED');
     await shot('browser-failed');
