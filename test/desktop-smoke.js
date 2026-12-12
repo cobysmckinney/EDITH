@@ -1474,7 +1474,7 @@ try {
       } catch (error) { console.error(`No screenshot of ${name}: ${error.message}`); }
     };
     const viewCount = async count => { for (let i = 0; i < 80 && window.contentView.children.length !== count; i++) await new Promise(resolve => setTimeout(resolve, 25)); return window.contentView.children.length; };
-    assert.equal(await js("!!document.getElementById('artifact-toggle')"), false, 'a chat without artifacts has no Artifacts button');
+    assert.equal(await js("!!document.getElementById('artifact-toggle')"), false, 'a chat without documents has no Files button');
     workbookPath = join(fixture, 'Supplier spend.xlsx');
     await send('Make the artifacts');
     try { await until(`(${answerText}).includes('Made the documents')`, 1600); }
@@ -1485,7 +1485,8 @@ try {
     assert.deepEqual(await js("[...lastTurn().querySelectorAll('.artifact-card .artifact-card-title')].map(node => node.textContent)"),
       ['Supplier summary', 'Supplier spend.xlsx', 'Supplier review', 'Supplier report']);
     assert.match(await js("lastTurn().querySelector('.artifact-card .artifact-card-detail').textContent"), /^Page · \d+ (B|KB)$/);
-    assert.equal(await js("document.getElementById('artifact-toggle').textContent"), '4');
+    assert.equal(await js("document.querySelector('#artifact-toggle .artifact-count').textContent"), '4');
+    assert.equal(await js("document.getElementById('artifact-toggle').getAttribute('aria-label')"), 'Files (4)');
     for (const name of ['Supplier summary.html', 'Supplier review.pptx', 'Supplier report.pdf']) {
       assert.ok(existsSync(join(fixture, '.edith/artifacts', name)), `${name} is a file in Wingman's artifacts folder`);
     }
@@ -1569,7 +1570,7 @@ try {
     await until(`(${answerText}).includes('Revised: artifact_updated.')`, 800);
     await until(idle);
     assert.match(await js("lastTurn().querySelector('.artifact-card .artifact-card-detail').textContent"), /version 2$/);
-    assert.equal(await js("document.getElementById('artifact-toggle').textContent"), '4');
+    assert.equal(await js("document.querySelector('#artifact-toggle .artifact-count').textContent"), '4');
     await pageUntil("document.getElementById('title')?.textContent === 'Supplier summary v2'");
 
     // In Ask mode the approval names the document and its file, not its content.
@@ -1670,12 +1671,8 @@ try {
   assert.equal(await js("document.getElementById('activity').hidden"), true);
   await shot('conversation');
 
-  // The chat model picker lists the provider's models and marks the current one.
-  await js("document.querySelector('.model-picker .model-trigger').click()");
-  await until("document.querySelector('.model-option[aria-selected=true]')?.textContent.includes('fixture')");
-  await shot('model-picker');
-  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
-  await until("!document.querySelector('.model-menu')");
+  // With one model to choose there is no model picker beside Send (#749).
+  assert.equal(await js("!!document.querySelector('#composer .model-picker')"), false, 'no picker with one model');
 
   // Sessions: pin, clear the chat, resume from History, rename, delete.
   await chooseInMenu('keep-conversation');
@@ -1779,6 +1776,13 @@ try {
   assert.deepEqual(JSON.parse(await selectionOf(secondChat)), { providerId: fixtureProvider, model: 'fixture-two' });
   assert.deepEqual(JSON.parse(await selectionOf(firstChat)), { providerId: fixtureProvider, model: 'fixture' });
   await until("document.querySelector('.model-trigger .model-name')?.textContent === 'fixture-two'");
+  // With two, the picker beside Send lists them and marks the current one.
+  assert.ok(await js("!!document.querySelector('#composer .composer-tools .model-picker')"), 'the picker sits under the message box');
+  await js("document.querySelector('.model-picker .model-trigger').click()");
+  await until("document.querySelector('.model-option[aria-selected=true]')?.textContent.includes('fixture-two')");
+  await shot('model-picker');
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await until("!document.querySelector('.model-menu')");
   assert.match(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(firstChat)}).then(() => 'changed', error => error.message)`), /Finish or stop the current task in this chat/);
   await shot('per-chat-model');
   assert.equal(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
@@ -2196,12 +2200,18 @@ try {
   await shot('done');
   await js("document.getElementById('done-undo').click()");
   await until(`!!${chatItem(settledChat)} && document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(settledChat)} && !document.querySelector('.done-toast')`);
-  const doneSession = (await js("window.edith.chats.list()")).chats.find(chat => chat.id === settledChat).sessionId;
+  const doneTitle = (await js("window.edith.chats.list()")).chats.find(chat => chat.id === settledChat).title;
   await js("document.getElementById('settle-chat').click()");
   await until(`!${chatItem(settledChat)}`);
+  // History lists the conversation (the newest row with its title: with
+  // recovery off, as in this fixture, it is saved under an id of its own).
+  const rowOfDone = `window.edith.sessions().then(items => items.filter(item => item.title === ${JSON.stringify(doneTitle)}).sort((a, b) => b.savedAt.localeCompare(a.savedAt))[0]?.id ?? null)`;
+  await until(rowOfDone);
+  const doneRow = await js(rowOfDone);
   await js("document.getElementById('nav-history').click()");
-  await until(`!!document.querySelector('.session-row[data-session-id=${JSON.stringify(doneSession)}] .session-open')`);
-  await js(`document.querySelector('.session-row[data-session-id=${JSON.stringify(doneSession)}] .session-open').click()`);
+  await until(`!!document.querySelector('.session-row[data-session-id=${JSON.stringify(doneRow)}] .session-open')`);
+  assert.equal(await js(`!!document.querySelector('.session-row[data-session-id=${JSON.stringify(doneRow)}] .tag')`), false, 'a Done row is not tagged In Chats');
+  await js(`document.querySelector('.session-row[data-session-id=${JSON.stringify(doneRow)}] .session-open').click()`);
   await until("!!document.querySelector('.done-banner') && !document.getElementById('settle-chat')");
   assert.match(await js("document.getElementById('input').placeholder"), /to continue this chat/);
   await send('Back to this one');
