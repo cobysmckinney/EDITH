@@ -370,6 +370,11 @@ try {
   for (let i = 0; !BrowserWindow.getAllWindows().length && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 25));
   const window = BrowserWindow.getAllWindows()[0];
   if (window.webContents.isLoading()) await new Promise(resolve => window.webContents.once('did-finish-load', resolve));
+  // A window other windows cover is hidden to its page (Chromium tracks what
+  // is covered): it draws nothing, and a resize never reaches it, so the
+  // layout checks would wait forever. Without --os-focus another window may
+  // be in front, so the page keeps drawing; CI keeps the app's own setting.
+  if (!osFocus) window.webContents.setBackgroundThrottling(false);
   // --window-in-front: an empty window of the smoke test's own over the app's,
   // as another program would be, for the whole run. It loads nothing.
   // stayBehind() waits until it is in front, before the checks that would notice.
