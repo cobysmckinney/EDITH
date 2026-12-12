@@ -37,7 +37,7 @@ export const LOCAL_HOST = "localhost";
 export const MAX_JOB_HOST_ENTRIES = 50;
 // ...and checks at most this many hosts, a few at a time, so a run with
 // slow or unreachable hosts (each batch may take BATCH_TIMEOUT_MS) still
-// finishes well inside the scheduler's job timeout (35 minutes).
+// finishes well inside the scheduler's job timeout (35 minutes at least).
 export const MAX_JOB_HOSTS = 30;
 const HOST_CONCURRENCY = 5;
 const MAX_RUNS_PER_HISTORY_FILE = 500;

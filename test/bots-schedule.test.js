@@ -251,14 +251,15 @@ test("a bot run that times out is recorded by the scheduler, reaches the bot's c
   assert.match(record, /^- Session: not saved$/m);
   assert.match(record, /\n## Errors\n\n- Job process exited with code null\.\n/);
   // The chat with the bot is owed this run like any other, chat open or not.
+  // 37 minutes: the default 30-minute REQUEST_DEADLINE_MS, its 5-minute grace and 2 to report.
   const owed = bots.unreportedRuns(bot.id).runs;
   assert.equal(owed.length, 1);
   assert.equal(owed[0].outcome, "Timed out");
-  assert.match(owed[0].report, /^Wingman stopped this run after 35 minutes, the limit for an unattended run, before it reported\. Check what it changed/);
+  assert.match(owed[0].report, /^Wingman stopped this run after 37 minutes, the limit for an unattended run, before it reported\. Check what it changed/);
   assert.equal(owed[0].started, bots.findBot(bot.id).last_run_at, "the record is the one of the run the scheduler started");
   assert.match(bots.runReportPost(owed[0]).text, /^\*\*Unattended run: Timed out\*\* · .*\n\nWingman stopped this run/);
   assert.deepEqual(notifications.map((sent) => sent.title), ["Wingman · Supplier portal"]);
-  assert.match(notifications[0].message, /^Timed out\. Wingman stopped this run after 35 minutes/);
+  assert.match(notifications[0].message, /^Timed out\. Wingman stopped this run after 37 minutes/);
   // The app is told the run has a record, so it does not report it a second way.
   const finished = events.find((event) => event.type === "finished");
   assert.equal(finished.result.outcome, "Timed out");

@@ -2,7 +2,7 @@ import { isRecord } from "./is-record.js";
 import { localReply, localModels } from "./model-runtimes/index.js";
 import { runtimeKind } from "./model-runtimes/common.js";
 import {
-  MAX_RESPONSE_CHARS, MAX_TOOL_CALLS, CHAT_TIMEOUT_MS,
+  MAX_RESPONSE_CHARS, MAX_TOOL_CALLS, CHAT_TIMEOUT_MS, STREAM_GAP_TIMEOUT_MS, SILENCE_NOTICE_MS,
   RETRY_BASE_DELAY_MS, RETRY_MAX_DELAY_MS, MAX_RETRY_AFTER_MS, DEFAULT_REQUEST_RETRIES,
 } from "./constants.js";
 import { TOOL_DEFINITIONS, providerToolDefinitions } from "./tool-definitions.js";
@@ -27,16 +27,39 @@ const isSdkError = (error, name) => OpenAI !== null && error instanceof OpenAI[n
 // A long reply that keeps streaming must not be cut off by a fixed timeout.
 // The idle timer restarts on every streamed chunk; the overall cap still
 // bounds a stream that trickles forever. User cancellation passes through.
+// Until the reply's first output (touch(true)) the idle limit is idleMs, so
+// a reasoning model may think first; after it, a pause may last gapMs at
+// most (#777). onSilence(ms) is told each time noticeMs more pass with
+// nothing from the provider, and onSilence(null) when it is heard from again.
 export const OVERALL_TIMEOUT_FACTOR = 4;
-export function streamDeadline(signal, idleMs, totalMs = idleMs * OVERALL_TIMEOUT_FACTOR) {
+export function streamDeadline(signal, idleMs, totalMs = idleMs * OVERALL_TIMEOUT_FACTOR, { gapMs = idleMs, noticeMs = SILENCE_NOTICE_MS, onSilence = null } = {}) {
   const controller = new AbortController();
-  const expire = (message) => controller.abort(new DOMException(message, "TimeoutError"));
   let idleTimer = null;
-  function touch() {
+  let noticeTimer = null;
+  let started = false;
+  let silentMs = 0;
+  const expire = (message) => { clearTimeout(noticeTimer); controller.abort(new DOMException(message, "TimeoutError")); };
+  function notice() {
+    silentMs += noticeMs;
+    try { onSilence(silentMs); } catch { /* a status line must not end the reply */ }
+    noticeTimer = setTimeout(notice, noticeMs);
+    noticeTimer.unref?.();
+  }
+  function touch(output = false) {
     if (controller.signal.aborted) return;
+    if (output) started = true;
+    const limit = started ? Math.min(gapMs, idleMs) : idleMs;
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => expire(`The model sent nothing for ${Math.round(idleMs / 1000)} seconds.`), idleMs);
+    idleTimer = setTimeout(() => expire(`The model sent nothing for ${Math.round(limit / 1000)} seconds.`), limit);
     idleTimer.unref?.();
+    if (!onSilence || !(noticeMs > 0)) return;
+    clearTimeout(noticeTimer);
+    if (silentMs) {
+      silentMs = 0;
+      try { onSilence(null); } catch { /* as above */ }
+    }
+    noticeTimer = setTimeout(notice, noticeMs);
+    noticeTimer.unref?.();
   }
   const totalTimer = setTimeout(() => expire(`The model reply exceeded ${Math.round(totalMs / 1000)} seconds.`), totalMs);
   totalTimer.unref?.();
@@ -45,10 +68,19 @@ export function streamDeadline(signal, idleMs, totalMs = idleMs * OVERALL_TIMEOU
     signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
     touch,
     // Ends this attempt only (a hedged request that lost the race).
-    cancel() { controller.abort(new DOMException("Another provider answered first.", "AbortError")); },
+    cancel() { clearTimeout(noticeTimer); controller.abort(new DOMException("Another provider answered first.", "AbortError")); },
     get cancelled() { return controller.signal.aborted && controller.signal.reason?.name === "AbortError"; },
-    dispose() { clearTimeout(idleTimer); clearTimeout(totalTimer); },
+    dispose() { clearTimeout(idleTimer); clearTimeout(totalTimer); clearTimeout(noticeTimer); },
   };
+}
+
+// Whether a streamed chunk carries some of the reply: text, reasoning or a
+// tool call. A chunk with only the role, or an empty keep-alive, does not.
+function carriesOutput(chunk) {
+  const delta = Array.isArray(chunk?.choices) ? chunk.choices.find((item) => item && (item.index ?? 0) === 0)?.delta : null;
+  if (!isRecord(delta)) return false;
+  if (["content", "refusal", "reasoning_content", "reasoning"].some((field) => typeof delta[field] === "string" && delta[field] !== "")) return true;
+  return Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0;
 }
 
 // A transport failure while the stream is read (a connection reset after
@@ -59,7 +91,7 @@ export function streamDeadline(signal, idleMs, totalMs = idleMs * OVERALL_TIMEOU
 async function* touchEach(chunks, touch) {
   try {
     for await (const chunk of chunks) {
-      touch();
+      touch(carriesOutput(chunk));
       yield chunk;
     }
   } catch (error) {
@@ -329,6 +361,12 @@ function usageLimitReached(error, target, options) {
   return Object.assign(error, { usageLimit: true });
 }
 
+// How the live status line names a provider: its name, or its host.
+function providerLabel(target) {
+  if (target?.name) return String(target.name);
+  try { return new URL(target?.apiUrl || OPENAI_API_URL).host; } catch { return "the provider"; }
+}
+
 function isRetryableNetworkError(error) {
   return isSdkError(error, "APIConnectionError") && !isSdkError(error, "APIConnectionTimeoutError");
 }
@@ -466,6 +504,9 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   const onUsage = typeof options.onUsage === "function" ? options.onUsage : () => {};
   const onRetry = typeof options.onRetry === "function" ? options.onRetry : () => {};
   const onNotice = typeof options.onNotice === "function" ? options.onNotice : () => {};
+  // { provider, seconds } after SILENCE_NOTICE_MS and every such span with
+  // nothing from the provider; null once it is heard from again.
+  const onSilence = typeof options.onSilence === "function" ? options.onSilence : null;
   // options.endpoint: a chat's own provider; otherwise the configured default.
   const endpoint = options.endpoint ?? null;
   const mode = normalizeToolMode(options.mode ?? endpoint?.toolMode ?? process.env.TOOL_MODE ?? "bridge");
@@ -517,7 +558,8 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   // A failure is recorded for the balancer here, so a hedged attempt that
   // fails counts too.
   function open(target) {
-    const deadline = streamDeadline(signal, timeoutMs);
+    const silence = onSilence && ((ms) => onSilence(ms === null ? null : { provider: providerLabel(target), seconds: Math.round(ms / 1000) }));
+    const deadline = streamDeadline(signal, timeoutMs, undefined, { gapMs: STREAM_GAP_TIMEOUT_MS, onSilence: silence });
     const release = balancer?.begin(target) ?? (() => {});
     const started = Date.now();
     const promise = (async () => {
