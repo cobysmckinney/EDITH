@@ -30,6 +30,7 @@ const definition = {
     description:
       "Work in Wingman's own browser, built into the desktop app. It keeps the user's sign-ins, and the user can open the Browser panel " +
       "to watch a tab or take over (sign in, pass a CAPTCHA). Use it for websites instead of the user's browser. " +
+      "Each chat has its own tabs; the sign-ins and bookmarks are shared by every chat, so signing out of a site here signs the other chats out too. " +
       "Flow: open a url (returns a tab id); snapshot the tab (an outline in which each control has a ref such as [e12]); act on a ref with " +
       "click, type, select or press; read the result (url, navigated, now, dialog, downloads) and snapshot again only when you need new refs. " +
       "An action's result comes once the page has stopped changing for a moment. Frames from other sites (sign-in, payment, embedded apps) are " +
@@ -119,14 +120,16 @@ export async function browserTool(args = {}, context = {}) {
   // request's time budget (src/agent/request.js).
   const handoff = call.operation === "show" && call.args.wait === true;
   const release = handoff ? context.holdDeadline?.() : null;
-  try { return await host.run(call.operation, call.args, { signal: context.signal, unattended: context.headless?.() === true }); }
+  // The chat asking is the one the host created this agent for (chatId),
+  // never anything in the call: each chat has its own tabs.
+  try { return await host.run(call.operation, call.args, { signal: context.signal, chat: context.chatId ?? null, unattended: context.headless?.() === true }); }
   finally { release?.(); }
 }
 
 // What an approval prompt shows: the control and page behind the ids.
-async function approvalDetail(args = {}) {
+async function approvalDetail(args = {}, context = {}) {
   const { operation, args: checked } = validateBrowserCall(args);
-  const text = await browserHost()?.describe?.(operation, checked);
+  const text = await browserHost()?.describe?.(operation, checked, { chat: context?.chatId ?? null });
   return { approval_text: String(text || operation) };
 }
 definition.approvalDetail = approvalDetail;

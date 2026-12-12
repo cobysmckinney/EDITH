@@ -266,7 +266,11 @@ function createChats() {
     onSessionsChanged: () => sendSessions(),
     // Save and Delete find their conversations here (History's grouping).
     conversations: { history: () => sessionList() },
-    onStatus: view => attention.status(view),
+    // The Browser panel shows the tabs of the chat in view (#808): which chat
+    // that is comes from here, never from the renderer's browser calls.
+    onStatus: view => { attention.status(view); browser?.showChat(view.activeChatId); },
+    // A chat settled (Done) or closed: its browser tabs close (#810).
+    onChatEnd: chatId => browser?.endChat(chatId),
     onRun: event => attention.run(event),
     // A report placed in a bot's chat no longer waits: the bots view changed.
     bots: { ...bots.botChatDirectory, reported(id, started) { bots.botChatDirectory.reported(id, started); sendEvent({ type: 'schedule-changed' }); } },
@@ -640,8 +644,11 @@ function installDictationHandlers() {
 function installBrowserHandlers() {
   browser = createBrowserManager({ profilePath: BROWSER_PROFILE_DIR, send: sendEvent,
     // Wingman handed a tab to the user and waits: get their attention.
-    onHandoff: () => { if (window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true); } });
+    onHandoff: () => { if (window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true); },
+    // A chat at work keeps its tabs loaded (#810).
+    chatWorking: chatId => chats.busy(chatId) });
   browser.attachWindow(window);
+  browser.showChat(chats.list().activeChatId);
   setBrowserHost({ run: browser.run, describe: browser.describe, endRun: browser.endRun });
   onQuit(() => { setBrowserHost(null); browser.dispose(); });
   const tab = id => {

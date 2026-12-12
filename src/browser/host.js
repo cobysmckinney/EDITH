@@ -4,10 +4,12 @@
 // app which started it (src/browser/run-channel.js); the terminal has none,
 // and the browser tool then says so instead of failing.
 //
-// A host is { run(operation, args, { signal, unattended }) => result } and may
-// have describe(operation, args) => text: the call in words for an approval
-// prompt (the control behind a ref, the page it is on), and endRun(runId):
-// close the tabs a scheduled run opened (src/browser/run-channel.js).
+// A host is { run(operation, args, { signal, chat, unattended }) => result }
+// and may have describe(operation, args, { chat }) => text: the call in words
+// for an approval prompt (the control behind a ref, the page it is on), and
+// endRun(runId): close the tabs a scheduled run opened
+// (src/browser/run-channel.js). chat: the desktop chat whose agent asks
+// (its tabs are its own, #808), assigned by the desktop and never by the call.
 let host = null;
 
 export function setBrowserHost(next) {
