@@ -11,10 +11,17 @@ Stored formats and exchanged names: a reader that accepts a new name lands
 before anything writes it, and every release must run on data the next
 release wrote. Until 27.1.0 ships, whatever new code writes must stay
 readable by 6.4 or be kept where 6.4 does not look (#826).
-The data folder comes only from src/data-dir.js (CONFIG_DIR in
-src/constants.js): code never builds `~/.edith` itself, and text that names
-the folder uses DATA_DIR_LABEL (test/wingman-names.test.js checks). Checks
-that protect the folder by name match every name it has had or will have.
+The data folder is `~/.wingman`. 27.1 moves an existing `~/.edith` there
+at a host's start and leaves a junction (a symlink on macOS and Linux) at
+`~/.edith`, which keeps 6.4 and every absolute path saved under the old name
+working (#765, src/data-folder-move.js); a copy that cannot move yet keeps
+`~/.edith`. Only that module renames the folder or touches the link; code
+that removes the folder takes each link out first and never goes through
+one (src/update/uninstall.js, src/core/remove-tree.js). The
+data folder comes only from src/data-dir.js (CONFIG_DIR in src/constants.js):
+code never builds `~/.wingman` or `~/.edith` itself, and text that names the
+folder uses DATA_DIR_LABEL (test/wingman-names.test.js checks). Checks that
+protect the folder by name match every name it has had or will have.
 
 ## Code
 - Prefer small functions with one responsibility.
@@ -58,13 +65,13 @@ that protect the folder by name match every name it has had or will have.
   module src/features/browser.js, validated by src/browser/operations.js). Web
   work goes there, never to the user's own browser. The user watches and
   takes over in the Browser panel. Keep its pages locked down: sandboxed, no
-  preload or IPC bridge, web URLs only, its own profile in ~/.edith/browser.
+  preload or IPC bridge, web URLs only, its own profile in ~/.wingman/browser.
   Never read cookies or stored site data, never return a password field's
   value, and never let a page open a native window (dialogs are held by
   src/browser/page-dialogs.js). Input goes through the tab's DevTools
   connection so it never takes the keyboard from the user; every operation is
   validated before dispatch and its result says where the page ended up.
-  Bookmarks (src/browser/bookmarks.js, ~/.edith/bookmarks.json) are one list
+  Bookmarks (src/browser/bookmarks.js, ~/.wingman/bookmarks.json) are one list
   for the user's star in the panel and the browser tool: addresses without
   credentials, titles and notes, never page content, kept apart from the
   profile. Show a bookmark's host beside its title.
@@ -170,7 +177,7 @@ that protect the folder by name match every name it has had or will have.
 - Diagnostics must omit credentials, cookies, conversation/page content and tool
   arguments. Base64 is transport encoding, not encryption. Keep debug packs bounded.
   Record events through recordDiagnostic (src/diagnostics.js): it feeds the
-  ~/.edith/logs event log and the automatic incident packs in ~/.edith/debug.
+  ~/.wingman/logs event log and the automatic incident packs in ~/.wingman/debug.
 - The terminal interface is a maintenance tool for fixing the desktop app, not
   a primary interface. At a real terminal it is the Ink TUI in src/tui/: the
   controller (src/tui/controller.js) holds all state and implements the UI
@@ -212,7 +219,7 @@ that protect the folder by name match every name it has had or will have.
   On macOS and Linux scripts/install-wingman.sh creates shortcuts that run
   `node src/main.js desktop`. Their remove option runs `src/main.js
   uninstall` (src/update/uninstall.js) in an installed copy, which keeps
-  ~/.edith unless asked and never touches Node.js or a git checkout.
+  ~/.wingman unless asked and never touches Node.js or a git checkout.
 - Branches: pull requests go to `next` (the default branch, cut nightly to
   beta). `master` holds only stable releases: `next` is merged into it, and
   stable released, only when the maintainer says so. See docs/maintaining.md.
@@ -238,7 +245,7 @@ that protect the folder by name match every name it has had or will have.
   version. People see "Wingman 27.1"; read, show and compare versions
   through src/update/version-scheme.js. Inside a channel releases are
   ordered by publish time (`releasedAt`), never by version.
-- The small files Wingman keeps in ~/.edith are stores (src/core/store.js):
+- The small files Wingman keeps in ~/.wingman are stores (src/core/store.js):
   define one with defineStore and change it with update(), which reads and
   writes under the file's lock (updateAsync in the desktop's main process, so
   another process's lock never holds up the window). Never read, change and
@@ -280,8 +287,8 @@ that protect the folder by name match every name it has had or will have.
   src/agent/host-posts.js; src/bots.js records which runs it was given), and
   History leaves out a bot's conversation and its runs' sessions while the bot
   exists. Runs still send their notification.
-- Built-in tools live in src/; user extensions live in ~/.edith/skills and
-  ~/.edith/tools
+- Built-in tools live in src/; user extensions live in ~/.wingman/skills and
+  ~/.wingman/tools
 - `/learn <source>` (src/learning/from-source.js) has Wingman read a folder of
   SOPs, a document, a page or a described workflow and save skills from it. It
   is an ordinary turn of the one engine, not an importer: the chat shows what
@@ -302,7 +309,7 @@ that protect the folder by name match every name it has had or will have.
   src/graph/): sign-in in the user's own browser (authorization code with PKCE
   on a loopback redirect, or device code), then Graph REST with `fetch`. No
   MSAL or Graph SDK. Tokens stay in the main process and the DPAPI store
-  (~/.edith/graph); they never reach tool results, the renderer or
+  (~/.wingman/graph); they never reach tool results, the renderer or
   diagnostics, and the access token goes only to the signed-in cloud's Graph
   host. src/graph/policy.js decides what a request does: reads run, routine
   writes to the user's own data follow the approval mode, and anything that
@@ -314,7 +321,7 @@ that protect the folder by name match every name it has had or will have.
   scheduler processes) all go through it. The renderer starts and ends
   sign-ins and reads a plain view; it never chooses the client id or
   permissions and never sees a token.
-  Never read ~/.edith/connections.json (the retired connector's tokens).
+  Never read ~/.wingman/connections.json (the retired connector's tokens).
 - Windows IT-admin features (changes, health, Windows events, scripts,
   elevation, remote hosts) form the Windows admin pack: feature modules with
   `platforms: ["win32"]`, imported only by src/features/windows-admin.js and

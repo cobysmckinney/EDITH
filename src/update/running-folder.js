@@ -147,7 +147,10 @@ function copyLiveRecords(folder, shared, root, isAlive) {
     } catch { continue; }
     if (record?.pid !== Number(pid) || !validCommit(record.commit) || !isAlive(record.pid)) continue;
     try {
-      writeFileSync(join(shared.folder, name), JSON.stringify({ pid: record.pid, commit: record.commit, install: resolve(root) }), { flag: "wx" });
+      // The user's home tag goes along (versions.js homeTag), so the data
+      // folder's move still tells whose process it is.
+      const home = typeof record.home === "string" && /^[0-9a-f]{16}$/.test(record.home) ? { home: record.home } : {};
+      writeFileSync(join(shared.folder, name), JSON.stringify({ pid: record.pid, commit: record.commit, install: resolve(root), ...home }), { flag: "wx" });
       copied++;
     } catch { /* one there already */ }
   }

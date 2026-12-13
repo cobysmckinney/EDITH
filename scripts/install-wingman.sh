@@ -75,7 +75,7 @@ Creates shortcuts that run Wingman's desktop app with Node.js from this folder.
              (release.json, no .git) this runs "node src/main.js uninstall",
              which also removes the wingman and edith commands and the
              install folder.
-  --data     With --remove in an installed copy: also delete ~/.edith.
+  --data     With --remove in an installed copy: also delete ~/.wingman (and the ~/.edith link to it).
   --no-deps  Don't run "npm ci" when node_modules is missing.
 Environment overrides (mainly for tests; the EDITH_ names they had before still work):
   WINGMAN_NODE            Path to node (default: node on PATH, then the standard install folder)
@@ -163,7 +163,7 @@ find_node() {
 }
 
 if (( remove )); then
-  # An installed copy is removed whole; it asks first and keeps ~/.edith.
+  # An installed copy is removed whole; it asks first and keeps ~/.wingman.
   if [[ -f $repo/release.json && ! -e $repo/.git && -z $shortcut_setting ]]; then
     node=$(find_node) || fail 'Node.js was not found. Set WINGMAN_NODE to node, or run: node src/main.js uninstall'
     cd -- "${HOME:?HOME must be set}"

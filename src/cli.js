@@ -219,6 +219,9 @@ const MODES = {
   // node src/main.js export <folder> [--with-keys] / import <folder> [--replace]
   export: loading(["./data-transfer.js"], (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("export", argv.slice(3))).catch(failed)),
   import: loading(["./data-transfer.js"], (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("import", argv.slice(3))).catch(failed)),
+  // node src/main.js data-folder [--revert|--move]: where the data folder is;
+  // move it back to its old name, or forward again (src/data-folder-cli.js)
+  "data-folder": loading(["./data-folder-cli.js"], (argv) => import("./data-folder-cli.js").then(({ runDataFolderCli }) => runDataFolderCli(argv.slice(3))).catch(failed)),
   // node src/main.js uninstall [--data] [--yes] (installed copies only)
   uninstall: loading(["./update/uninstall.js"], (argv) => import("./update/uninstall.js").then(({ runUninstallCli }) => runUninstallCli(argv.slice(3))).catch(failed)),
   // node src/main.js update [--channel stable|beta] [--runtime-dir <folder>] [--keep <commit>]

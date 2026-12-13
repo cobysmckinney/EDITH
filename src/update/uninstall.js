@@ -32,6 +32,7 @@ import { installRoot, versionsDir } from "./versions.js";
 import { removeTreeSync } from "../core/remove-tree.js";
 import { DATA_DIR_LABEL, dataDir } from "../data-dir.js";
 import { processAlive } from "../process-owner.js";
+import { dataFolders, entryKind, removeLink } from "../data-folder-move.js";
 import { elevatedPowerShellHost, knownMachineFolders, POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, windowsSystemTool } from "../windows-system.js";
 import { posixCommandPath, TERMINAL_COMMAND_NAMES, terminalCommandPath } from "../desktop/app-identity.js";
 import { readEnv } from "../env-names.js";
@@ -229,6 +230,10 @@ function within(path, folder, platform) {
 
 // systemFolders: stand-ins for Program Files and ProgramData (tests); else
 // the ones Windows names, never %ProgramFiles% (#945).
+const realOrNull = (path) => {
+  try { const real = realpathSync.native(path); return process.platform === "win32" ? real.toLowerCase() : real; } catch { return null; }
+};
+
 export function planUninstall({ root, home = homedir(), env = process.env, platform = process.platform, withData = false,
   folders = shortcutFolders({ env, platform, home }), readLnk, canChange = canChangeFolder, execPath = process.execPath, systemFolders = null } = {}) {
   if (!isInstalledCopy(root)) {
@@ -262,7 +267,19 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
   // never deleted for the user, not even with --data.
   const chosen = data !== dataDir({ home, env: {} });
   if (chosen && existsSync(data)) kept.push(`Your data in ${data} (WINGMAN_HOME: chats, memory, skills, bots, settings). Delete it yourself if you no longer need it.`);
-  else if (withData && existsSync(data)) remove.push({ label: "Your Wingman data (chats, memory, skills, bots, settings, keys, window preferences)", path: data, bytes: pathSize(data), own: true, data: true });
+  else if (withData && existsSync(data)) {
+    // After the move to ~/.wingman (#765), ~/.edith is a junction or symlink
+    // to it (after a revert, ~/.wingman to ~/.edith): each link to the data
+    // goes first, removed itself and never followed, then the folder. A link
+    // to anywhere else is not Wingman's and stays.
+    const real = realOrNull(data);
+    const { legacy, moved } = dataFolders(home);
+    for (const name of [legacy, moved]) {
+      if (resolve(name) === resolve(data) || entryKind(name) !== "link" || !real || realOrNull(name) !== real) continue;
+      remove.push({ label: "A link to your data under its other name", path: name, link: true });
+    }
+    remove.push({ label: "Your Wingman data (chats, memory, skills, bots, settings, keys, window preferences)", path: data, bytes: pathSize(data), own: true, data: true });
+  }
   else if (existsSync(data)) kept.push(`Your data in ${data} (chats, memory, skills, bots, settings). Delete it too with: uninstall --data`);
   const underProgramFiles = Boolean(machineFolder) && [programFiles, machineFolder].some((folder) => sameText(platform)(resolve(root, "..")) === sameText(platform)(resolve(folder)));
   if (canChange(root)) remove.push({ label: "Install folder", path: root, bytes: pathSize(root), last: true });
@@ -446,7 +463,9 @@ function realFolder(path) {
 // through them; they are removed in the user's own context. An install
 // folder in the profile: { refusal }.
 export function keepOwnFolders(plan, { home, platform = process.platform }) {
-  const own = plan.remove.filter((item) => (item.own || within(item.path, home, platform)) && realFolder(item.path));
+  const folders = plan.remove.filter((item) => (item.own || within(item.path, home, platform)) && realFolder(item.path));
+  // A data folder that stays keeps the links to it (#765), so either name still finds it.
+  const own = folders.some((item) => item.data) ? [...folders, ...plan.remove.filter((item) => item.link)] : folders;
   if (own.some((item) => item.last)) {
     return { refusal: `${plan.remove.find((item) => item.last).path} is in your own folders, so it is not removed as an administrator: run the uninstall from a window that is not an administrator's. Nothing was removed.` };
   }
@@ -472,12 +491,18 @@ function removeWithoutWalking(path) {
 // in it; any other item only when it is a file, a link or an empty folder
 // (removeWithoutWalking). Returns
 // { removed: [paths], failed: [{ path, error }], deferred: [paths], afterExit: [paths] }.
-export function removePlanned(plan, { env = process.env, platform = process.platform, remove = removeTreeSync, later = removeAfterExit, walk = true } = {}) {
+export function removePlanned(plan, { env = process.env, platform = process.platform, remove = removeTreeSync, unlink = removeLink,
+  later = removeAfterExit, walk = true } = {}) {
   const removed = [], failed = [], deferred = [], afterExit = [];
   for (const item of plan.remove) {
     if (item.afterExit && platform === "win32") { afterExit.push(item.path); continue; }
     try {
-      if (walk || item.last) remove(item.path, { maxRetries: 3, retryDelay: 200 });
+      // A link to the data folder goes first, by removeLink, which refuses
+      // anything that is not a link; everything else through remove-tree.js,
+      // which never follows a link or junction, and as an administrator
+      // (walk false) only the install folder is walked.
+      if (item.link) unlink(item.path);
+      else if (walk || item.last) remove(item.path, { maxRetries: 3, retryDelay: 200 });
       else removeWithoutWalking(item.path);
       removed.push(item.path);
     } catch (error) {
@@ -509,7 +534,7 @@ async function askYes(question, input = terminalInput()) {
   try { return /^y(es)?$/i.test((await prompt.question(question)).trim()); } finally { prompt.close(); releaseTerminalInput(input); }
 }
 
-// options (tests): root, home, env, platform, write, ask, processes, folders, readLnk, canChange, remove, later, execPath, elevate, runAdmin,
+// options (tests): root, home, env, platform, write, ask, processes, folders, readLnk, canChange, remove, unlink, later, execPath, elevate, runAdmin,
 // systemFolders (stand-ins for Program Files and ProgramData).
 export async function runUninstall(args = [], options = {}) {
   const write = options.write ?? ((text) => process.stdout.write(`${text}\n`));
@@ -552,7 +577,7 @@ export async function runUninstall(args = [], options = {}) {
   if (sameText(platform)(join(resolve(process.cwd()), "")).startsWith(sameText(platform)(join(root, "")))) {
     try { process.chdir(home); } catch { /* stays where it is */ }
   }
-  const outcome = removePlanned(plan, { env, platform, remove: options.remove, later: options.later, walk: !runsAsAdministrator });
+  const outcome = removePlanned(plan, { env, platform, remove: options.remove, unlink: options.unlink, later: options.later, walk: !runsAsAdministrator });
   for (const { path, error } of outcome.failed) write(`Could not remove ${path} (${error}).`);
   for (const path of outcome.deferred) write(`Windows still had ${path} open; it is removed once this window closes. If it is still there afterwards, delete it.`);
   for (const path of outcome.afterExit) write(`${path} is in use by this command; it is removed a few seconds after it ends.`);

@@ -13,7 +13,7 @@ import {
   attachLaunch, beginLaunch, clearFallback, EVERY_RELEASE_UPDATE_OPTIONS, fallbackInEffect, fallbackTarget, launchRecordPath, launchRelease,
   launchRole, markLaunchHealthy, readFallback, readLaunchRecord, startsNeverHealthy, updateArgumentsEveryReleaseKnows, UNHEALTHY_STARTS,
 } from "../src/update/boot-guard.js";
-import { folderId, readActive, runningDir, versionPath, writeActive } from "../src/update/versions.js";
+import { folderId, homeTag, readActive, runningDir, versionPath, writeActive } from "../src/update/versions.js";
 import { runningPointerText } from "../src/update/running-folder.js";
 import { createUpdateController } from "../src/desktop/updates.js";
 
@@ -77,7 +77,7 @@ test("a release records itself as running where the install keeps its records; a
   const quiet = async () => {};
   const pid = 4242_4242;
   await launchBad(root, dataDir, ["node", "main.js"], quiet, { pid });
-  assert.deepEqual(JSON.parse(readFileSync(join(shared, `${pid}.json`), "utf8")), { pid, commit: BAD, install: resolve(root) });
+  assert.deepEqual(JSON.parse(readFileSync(join(shared, `${pid}.json`), "utf8")), { pid, commit: BAD, install: resolve(root), home: homeTag() });
   rmSync(join(shared, `${pid}.json`));
   await launchBad(root, dataDir, ["node", "main.js", "update"], quiet, { pid });
   assert.equal(existsSync(join(shared, `${pid}.json`)), false, "the update records nothing (it may remove releases)");

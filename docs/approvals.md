@@ -29,7 +29,7 @@ Unattended runs (bots and scheduled tasks) have no one to ask: anything that wou
 
 ## Approval rules
 
-`~/.edith/approvals.json` refines when tools need approval:
+`~/.wingman/approvals.json` refines when tools need approval:
 
 ```json
 { "rules": [

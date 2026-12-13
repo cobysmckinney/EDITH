@@ -14,7 +14,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ID_PATTERNS, BOOKMARK_FIELDS, MAX_BOUNDS, MAX_DICTATION_SAMPLES, ERROR_AREA, SIGN_IN_CLOUDS, SIGN_IN_METHODS, RENDERER_ERROR_KINDS } from '../src/desktop/ipc/contract.js';
 import { IPC_METHODS, PROTOCOL_TABLES } from '../src/desktop/ipc/index.js';
-import { LEGACY_DATA_FOLDER_NAME } from '../src/data-dir.js';
+import { DATA_FOLDER_NAME } from '../src/data-dir.js';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const PRELOAD = 'src/desktop/preload.cjs';
@@ -76,7 +76,7 @@ export const END_MARK = '<!-- END GENERATED ipc -->';
 
 // The tables name the data folder as {dataDir} (no source file spells it
 // out, test/wingman-names.test.js); the protocol shows where it is by default.
-export const DATA_DIR_DOC = `~/${LEGACY_DATA_FOLDER_NAME}`;
+export const DATA_DIR_DOC = `~/${DATA_FOLDER_NAME}`;
 const docText = (text) => String(text).replaceAll('{dataDir}', DATA_DIR_DOC);
 
 const literal = (value) => (typeof value === 'string' ? `'${value}'` : JSON.stringify(value));

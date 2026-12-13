@@ -11,9 +11,12 @@
 // On Windows the shortcuts run this file with the desktop runtime
 // (electron.exe) instead of Node.js; run(argv) then hands the mode to
 // src/desktop/electron-launcher.js. Node built-ins, versions.js,
-// entry-point.js, boot-guard.js and data-dir.js only before run() (a test checks).
+// entry-point.js, boot-guard.js and data-dir.js only before run() (a test
+// checks); run() then moves the data folder (src/data-folder-move.js)
+// before it loads anything else.
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { settleDataDir } from "./data-dir.js";
 import { isEntryPoint } from "./entry-point.js";
 import { fallbackTarget, launchRelease, launchRole, updateArgumentsEveryReleaseKnows } from "./update/boot-guard.js";
 import { activeVersionEntry, registerRunningVersion } from "./update/versions.js";
@@ -21,11 +24,42 @@ import { activeVersionEntry, registerRunningVersion } from "./update/versions.js
 const PACKAGE_ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 export async function run(argv = process.argv) {
+  await settleDataFolder(argv);
   return launchRelease(argv, { packageRoot: PACKAGE_ROOT, report: reportFallback, showNotice: showFallbackNotice, relaunch: relaunchDesktop,
     start: async (args, hooks) => {
       const { runCli } = await import("./cli.js");
       return runCli(args, hooks);
     } });
+}
+
+// The data folder's move to ~/.wingman (#765, src/data-folder-move.js), at
+// the start of a host, before anything opens a file in the folder: the
+// modules that read it (src/constants.js and the rest) load only after this.
+// Once per process (a release the boot guard hands over to runs this
+// again), and never in the way of a start: code that does not load, or any
+// failure, leaves the folder where it is until the next start.
+const DATA_FOLDER_SETTLED = Symbol.for("wingman.dataFolderSettled");
+
+async function settleDataFolder(argv) {
+  if (globalThis[DATA_FOLDER_SETTLED]) return;
+  globalThis[DATA_FOLDER_SETTLED] = true;
+  const role = launchRole(argv);
+  let move = null, result = null;
+  try {
+    move = await import("./data-folder-move.js");
+    result = await move.settleDataFolderAtStart({ role, packageRoot: PACKAGE_ROOT });
+  } catch { /* the folder stays where it is */ }
+  const folder = settleDataDir();
+  // Not a host, or a test's process on this computer's own home
+  // (realHomeUnderTest): nothing is recorded in the folder.
+  if (!move?.MOVE_ROLES.has(role) || result?.reason === "test_home") return;
+  move.recordHostProcess(folder, { role });
+  const fields = move.moveDiagnostic(result);
+  if (!fields) return;
+  try {
+    const { recordDiagnostic } = await import("./diagnostics.js");
+    recordDiagnostic("data_folder_move", fields);
+  } catch { /* best effort */ }
 }
 
 // For the boot guard, from this release's own modules, which may be the

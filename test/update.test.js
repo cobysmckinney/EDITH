@@ -11,7 +11,7 @@ import { generateReleaseKeyPair, signRelease, verifyRelease } from "../src/updat
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
 import { currentRelease, isNewer, parseChannelManifest, safeReleasePath, sameCommit } from "../src/update/release.js";
 import { activateVersion, channelManifest, checkChannel, downloadRelease, extractZip, installBlocker, lockFingerprint, pruneVersions, removeTree, selectChannel, stageVersion } from "../src/update/updater.js";
-import { activeVersionEntry, channelCommit, installRoot, lockStaging, readActive, registerRunningVersion, registerThisRelease, releaseCommitOf, runningCommits, runningRecordsKnown, versionPath, writeActive } from "../src/update/versions.js";
+import { activeVersionEntry, channelCommit, homeTag, installRoot, lockStaging, readActive, registerRunningVersion, registerThisRelease, releaseCommitOf, runningCommits, runningRecordsKnown, versionPath, writeActive } from "../src/update/versions.js";
 import { runningPointerText } from "../src/update/running-folder.js";
 import { createUpdateController } from "../src/desktop/updates.js";
 import { zipFiles } from "../scripts/zip.js";
@@ -450,7 +450,7 @@ test("a desktop process started detached keeps its release installed until it ex
   // background; its launcher, which registered the release, has exited.
   const desktopPid = 515151;
   registerThisRelease(oldRelease, desktopPid);
-  assert.deepEqual(JSON.parse(readFileSync(join(root, "versions", "running", `${desktopPid}.json`), "utf8")), { pid: desktopPid, commit: "aaaaaaaaaaaa" });
+  assert.deepEqual(JSON.parse(readFileSync(join(root, "versions", "running", `${desktopPid}.json`), "utf8")), { pid: desktopPid, commit: "aaaaaaaaaaaa", home: homeTag() });
   writeActive(root, { channel: "stable", stable: "bbbbbbbbbbbb", beta: null });
   pruneVersions(root, { isAlive: (pid) => pid === desktopPid });
   assert.ok(existsSync(oldRelease), "the release a live desktop process runs is not removed");
@@ -508,7 +508,7 @@ test("running records are read, written and removed only in the folder itself, a
   victimUnchanged("nothing is written through a link under the record's name");
   write("888.json", { pid: 888, commit: "000000000000" });
   registerRunningVersion(root, "abcdef123456", 888);
-  assert.deepEqual(JSON.parse(readFileSync(join(running, "888.json"), "utf8")), { pid: 888, commit: "abcdef123456" });
+  assert.deepEqual(JSON.parse(readFileSync(join(running, "888.json"), "utf8")), { pid: 888, commit: "abcdef123456", home: homeTag() });
 });
 
 test("the launcher starts the active release, and the install folder's copy when it cannot load", (t) => {

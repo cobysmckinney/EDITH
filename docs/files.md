@@ -2,7 +2,15 @@
 
 <!-- help: administrators -->
 
-Everything Wingman stores for you is in `~/.edith` (on Windows, `%USERPROFILE%\.edith`). Updates never change it, uninstalling keeps it unless you ask, and `node src/main.js export` copies what can move to another computer (see [Installing and updating](installing.md#moving-to-another-computer)). Settings, Tools and folders shows how much is in use.
+Everything Wingman stores for you is in `~/.wingman` (on Windows, `%USERPROFILE%\.wingman`). Updates never change what is in it, uninstalling keeps it unless you ask, and `node src/main.js export` copies what can move to another computer (see [Installing and updating](installing.md#moving-to-another-computer)). Settings, Tools and folders shows how much is in use.
+
+## The folder before Wingman 27.1
+
+Before Wingman 27.1 the folder was `~/.edith`. Wingman 27.1 renames it to `~/.wingman` the first time it starts with no other Wingman running, and leaves `~/.edith` behind as a link to it (a junction on Windows, a symbolic link on macOS and Linux). Nothing is copied: it is the same folder under its new name. A new install starts in `~/.wingman` and gets the same `~/.edith` link, so every copy ends the same way; if the link cannot be made, the data is in `~/.wingman` all the same and the next start makes it. Through the link, an earlier release you go back to, and anything that saved a path under the old name, still find everything. The folder stays where it is, and Wingman tries again at its next start, when any of its files is in use, when it is on another drive than your home folder or synced by OneDrive, or when a `~/.wingman` that is not Wingman's is already there. A folder chosen with `WINGMAN_HOME` is never moved. `~/.wingman` holds a file named `.wingman-data`, by which Wingman knows it as its own: do not delete it.
+
+`wingman data-folder` says where your data is. For support, `wingman data-folder --revert` (with Wingman closed) moves it back to `~/.edith` and leaves a link at `~/.wingman`; Wingman then leaves it there until `wingman data-folder --move`. `wingman uninstall --data` removes the link itself, never what it points to, then the folder.
+
+## What is in it
 
 | Path | What it holds |
 | --- | --- |
@@ -36,7 +44,7 @@ Everything Wingman stores for you is in `~/.edith` (on Windows, `%USERPROFILE%\.
 | `connections.json` | Legacy only: the retired Microsoft connector's tokens, if present. Never opened by Wingman and refused to the model's file tools. |
 | `notes.md` | Legacy only: old notes, no longer sent with requests; Settings offers to import them into AGENTS.md. |
 
-Outside `~/.edith`:
+Outside `~/.wingman`:
 
 - `AGENTS.md` in a workspace (and the folders above it): project guidance; see [Skills and subagents](skills-and-subagents.md#project-guidance-agentsmd).
 - `%ProgramFiles%/Wingman`: all of Wingman, shared by every user of the computer. `app` is the program, where the website installer puts it (it asks for an administrator once); `electron` is the unpacked desktop runtime.

@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeLink, settleDataFolderAtStart } from "../src/data-folder-move.js";
 import { planUninstall, removePlanned, runsElevated, runUninstall, runsThisCopy, scannedEdithProcesses, sharedElectronProfile, sizeLabel } from "../src/update/uninstall.js";
 import { removeTreeSync } from "../src/core/remove-tree.js";
 
@@ -96,6 +97,42 @@ test("uninstall --data deletes the data folder the resolver finds, never one WIN
   assert.equal(second.code, 0, second.output);
   assert.equal(existsSync(join(folder, "config")), true);
   assert.match(second.output, /WINGMAN_HOME[\s\S]*Delete it yourself/);
+});
+
+test("uninstall --data after the move removes the ~/.edith link itself, never through it, then ~/.wingman", async () => {
+  const fixture = installed();
+  // The move (#765): the data in ~/.wingman, ~/.edith a link to it.
+  const result = await settleDataFolderAtStart({ role: "desktop", home: fixture.home, env: {}, inUse: async () => null, place: () => null });
+  assert.equal(result.outcome, "moved");
+  const legacy = join(fixture.home, ".edith"), moved = join(fixture.home, ".wingman");
+  const order = [];
+  const { code, output } = await run(fixture, ["--data", "--yes"], {
+    unlink: (path) => { order.push(["link", path]); removeLink(path); },
+    remove: (path, options) => {
+      if (path === moved) {
+        order.push(["tree", path]);
+        assert.equal(existsSync(legacy), false, "the link is gone before the folder is removed");
+      }
+      removeTreeSync(path, options);
+    } });
+  assert.equal(code, 0, output);
+  assert.deepEqual(order, [["link", legacy], ["tree", moved]]);
+  assert.equal(existsSync(legacy), false);
+  assert.equal(existsSync(moved), false);
+  assert.match(output, /A link to your data under its other name/);
+  // A link of the user's own to another folder is not Wingman's: kept.
+  const own = installed();
+  const elsewhere = join(own.base, "Elsewhere");
+  mkdirSync(elsewhere);
+  writeFileSync(join(elsewhere, "keep.txt"), "mine\n");
+  await settleDataFolderAtStart({ role: "desktop", home: own.home, env: {}, inUse: async () => null, place: () => null });
+  removeLink(join(own.home, ".edith"));
+  symlinkSync(elsewhere, join(own.home, ".edith"), process.platform === "win32" ? "junction" : "dir");
+  const second = await run(own, ["--data", "--yes"]);
+  assert.equal(second.code, 0, second.output);
+  assert.equal(existsSync(join(own.home, ".wingman")), false);
+  assert.equal(readFileSync(join(elsewhere, "keep.txt"), "utf8"), "mine\n");
+  removeLink(join(own.home, ".edith"));
 });
 
 test("uninstall from a git checkout refuses and changes nothing", async () => {
@@ -384,6 +421,20 @@ test("as an administrator, uninstall --data keeps the user's own folders and say
   assert.equal(existsSync(join(own.home, ".edith")), false);
   assert.equal(existsSync(own.runtime), false);
   assert.match(second.output, /Wingman was removed\.$/);
+});
+
+test("as an administrator, uninstall --data after the move keeps ~/.wingman and the ~/.edith link to it", async () => {
+  const fixture = installed();
+  const result = await settleDataFolderAtStart({ role: "desktop", home: fixture.home, env: {}, inUse: async () => null, place: () => null });
+  assert.equal(result.outcome, "moved");
+  const unlinked = [];
+  const { code, output } = await run(fixture, ["--data", "--yes"], { platform: "win32", elevated: true, later: () => {}, unlink: (path) => unlinked.push(path) });
+  assert.equal(code, 0, output);
+  assert.deepEqual(unlinked, [], "no link to the kept data is removed");
+  assert.equal(readFileSync(join(fixture.home, ".wingman", "memory", "office.md"), "utf8"), "kept\n");
+  assert.equal(readFileSync(join(fixture.home, ".edith", "memory", "office.md"), "utf8"), "kept\n", "6.4's name still finds the data");
+  assert.match(output, /A link to your data under its other name: [^\n]+: kept, since this runs as an administrator/);
+  removeLink(join(fixture.home, ".edith"));
 });
 
 test("as an administrator, a copy in the user's own profile is not removed at all", async () => {

@@ -11,6 +11,7 @@ export const PROCESS_LANE = Object.freeze([
   "alongside.test.js",
   "change-snapshots.test.js",
   "changes.test.js",
+  "data-folder-move.test.js",
   "elevated-temp.test.js",
   "elevation.test.js",
   "health.test.js",

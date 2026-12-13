@@ -268,7 +268,7 @@ test("the installer unpacks the release's prebuilt dependencies for this platfor
 test("the installer does not report a copy that lost a release file while its dependencies were added", async (t) => {
   const site = await server(t, release(FILES));
   const parent = folder(t);
-  const losing = async (directory) => { rmSync(join(directory, "src"), { recursive: true }); mkdirSync(join(directory, "node_modules")); };
+  const losing = async (directory) => { rmSync(join(directory, "src"), { recursive: true, maxRetries: 5, retryDelay: 100 }); mkdirSync(join(directory, "node_modules")); };
   await assert.rejects(install({ directory: join(parent, "EDITH"), base: site.base, ...quiet, install: losing }),
     /lost src\/.+ while its dependencies were added, so nothing was installed/);
   assert.deepEqual(readdirSync(parent), [], "nothing is left behind");

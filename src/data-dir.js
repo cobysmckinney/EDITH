@@ -3,8 +3,11 @@
 // DATA_DIR) and names it to people as DATA_DIR_LABEL, so the folder can
 // move (#765) without a hard-coded path left behind.
 //
-// Nothing here creates or moves a folder. Today the answer is ~/.edith on
-// every copy that has not been told otherwise.
+// Nothing here creates or moves a folder: src/data-folder-move.js moves
+// ~/.edith to ~/.wingman at a host's start, before anything opens a file in
+// it, and leaves a junction (a symlink on macOS and Linux) at ~/.edith, which
+// keeps 6.4 and every absolute path saved under the old name working. A copy
+// that has not moved yet, or never can, keeps ~/.edith.
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -56,8 +59,18 @@ export function dataDirLabel(dir, { home = homedir() } = {}) {
   return `~/${rest.split(sep).join("/")}`;
 }
 
-export const DATA_DIR = dataDir();
-export const DATA_DIR_LABEL = dataDirLabel(DATA_DIR);
+// Resolved when this module loads, and again (settleDataDir) right after the
+// move at a host's start: src/main.js loads this module before run(), and
+// the move happens in run(), before any module that reads these
+// (src/constants.js and the rest) is loaded.
+export let DATA_DIR = dataDir();
+export let DATA_DIR_LABEL = dataDirLabel(DATA_DIR);
+
+export function settleDataDir() {
+  DATA_DIR = dataDir();
+  DATA_DIR_LABEL = dataDirLabel(DATA_DIR);
+  return DATA_DIR;
+}
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
