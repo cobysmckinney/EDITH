@@ -11,7 +11,7 @@ import { LAUNCHED_AT_ENV } from './launch-timings.js';
 import { isEntryPoint } from '../entry-point.js';
 import { downloadRelease } from '../update/updater.js';
 import { POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, powerShellHost, windowsSystemTool } from '../windows-system.js';
-import { asNodeEnvironment } from '../launcher-executable.js';
+import { asNodeEnvironment, isElectronExecutable } from '../launcher-executable.js';
 import { envSource, readEnv, setEnv } from '../env-names.js';
 import { updateDownloads } from './updates.js';
 import { HIDDEN_FLAG } from './tray-host.js';
@@ -687,7 +687,7 @@ function existingDirectory(read) {
 export function relaunchCommand({ node, root, hidden = false, cwd = () => process.cwd(), env = process.env }) {
   const options = { detached: true, stdio: 'ignore', windowsHide: true, cwd: existingDirectory(cwd) ?? homedir() };
   return [node, [join(root, 'src', 'main.js'), 'desktop', DETACH_FLAG, ...(hidden ? [HIDDEN_FLAG] : [])],
-    node && asNodeEnvironment(node, env).ELECTRON_RUN_AS_NODE ? { ...options, env: asNodeEnvironment(node, env) } : options];
+    isElectronExecutable(node) ? { ...options, env: asNodeEnvironment(node, env) } : options];
 }
 
 // node src/desktop/launch.js --check [--runtime-dir <folder>] [--every-percent]

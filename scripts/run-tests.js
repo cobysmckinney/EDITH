@@ -12,9 +12,9 @@
 //   npm test -- --report results.json          also write what ran and failed (CI's nightly, #803)
 //   npm test -- --test-name-pattern=PDF        other options go to node --test
 //
-// On Windows, CI runs it on the desktop runtime's Node, as Wingman runs:
-// ELECTRON_RUN_AS_NODE=1 electron.exe scripts/run-tests.js. Each lane runs
-// on the same executable (process.execPath).
+// On Windows, CI runs it on the desktop runtime's Node, as Wingman runs
+// (.github/workflows/ci.yml). Each lane runs on the same executable
+// (process.execPath), so it starts no other runtime.
 //
 // To run some files, name them to node --test (node --test test/x.test.js);
 // node --test "test/*.test.js" still runs everything in one pass.

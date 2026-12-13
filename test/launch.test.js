@@ -98,8 +98,9 @@ test('two launches that unpack at the same moment both end with the one complete
 
 // Starts a program that idles (this Node.js, or a copy of it) and resolves a
 // function that ends it and waits until it is gone.
-async function startIdleProgram(executable, cwd) {
-  const child = spawn(executable, ['-e', 'setTimeout(() => {}, 120000)'], { cwd, stdio: 'ignore', windowsHide: true });
+const IDLE_NODE = ['-e', 'setTimeout(() => {}, 120000)'];
+async function startIdleProgram(executable, cwd, args = IDLE_NODE) {
+  const child = spawn(executable, args, { cwd, stdio: 'ignore', windowsHide: true });
   const exited = new Promise(resolve => child.once('exit', resolve));
   await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
   return () => { child.kill(); return exited; };
@@ -116,13 +117,24 @@ async function assertRuntimeInUseIsKept(t, use) {
   const release = await use(executable);
   try {
     await assert.rejects(resolveElectronExecutable({ ...options, download: download() }), IN_USE);
-    assert.deepEqual(readdirSync(dirname(executable)).sort(), RUNTIME_FILES, 'every file is still there');
+    // Every file is still there. (A copy of Electron, when the tests run on
+    // it, may add its own debug.log beside itself.)
+    const present = readdirSync(dirname(executable));
+    assert.deepEqual(RUNTIME_FILES.filter(name => !present.includes(name)), [], 'every file is still there');
   } finally { await release(); }
 }
 
+// A program that runs alone from a copy: this Node.js; when the tests run on
+// the desktop runtime's Node, ping.exe, since a lone copy of electron.exe
+// cannot start without the files beside it.
+const lonePrograms = () => process.versions.electron
+  ? { source: join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'PING.EXE'), args: ['-n', '120', '127.0.0.1'] }
+  : { source: process.execPath, args: IDLE_NODE };
+
 test('a runtime whose electron.exe is running is never left half-deleted', windowsOnly, t => assertRuntimeInUseIsKept(t, executable => {
-  copyFileSync(process.execPath, executable);
-  return startIdleProgram(executable, tmpdir());
+  const program = lonePrograms();
+  copyFileSync(program.source, executable);
+  return startIdleProgram(executable, tmpdir(), program.args);
 }));
 
 test('a runtime folder that is a running program\'s working folder is never left half-deleted', windowsOnly, t => assertRuntimeInUseIsKept(t, executable => {
