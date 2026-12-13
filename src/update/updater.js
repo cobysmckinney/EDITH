@@ -339,14 +339,21 @@ function linkDirectory(target, path) {
 }
 
 // Copies a file from a release already on disk when one has the same path
-// and content; the copy is verified, not the source.
+// and content. A source of the right size but other content (a version
+// number changed in place) is passed over before anything is copied: a
+// copy removed again can stay pending deletion on Windows while another
+// program (an antivirus scan) holds it, and the next copy to that name then
+// fails (EPERM, seen with the desktop runtime's Node). The copy is verified
+// too, not only the source.
 async function copyFromLocal(file, trees, destination) {
   for (const tree of trees) {
     const source = join(tree, ...file.path.split("/"));
     try { if (!statSync(source).isFile() || statSync(source).size !== file.size) continue; } catch { continue; }
+    try { if ((await hashFile(source)).sha256 !== file.sha256) continue; } catch { continue; }
     copyFileSync(source, destination);
     if ((await hashFile(destination)).sha256 === file.sha256) return true;
     rmSync(destination, { force: true });
+    return false;
   }
   return false;
 }

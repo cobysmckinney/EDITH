@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync,
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, utimesSync,
   writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, win32 } from "node:path";
@@ -276,8 +276,9 @@ test("an inbox other than the recorded one, or reached through a junction, is no
   mkdirSync(elsewhere);
   symlinkSync(elsewhere, inbox, "junction");
   assert.equal(verifiedInbox(root, env), null);
-  // The real folder back: used again.
-  rmSync(inbox);
+  // The real folder back: used again. A junction goes with rmdir: the
+  // desktop runtime's Node refuses rmSync on one (EISDIR).
+  rmdirSync(inbox);
   renameSync(`${inbox}-old`, inbox);
   assert.equal(verifiedInbox(root, env), inbox);
   // No record (or an unreadable one): nothing is used.
