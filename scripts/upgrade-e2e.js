@@ -286,11 +286,14 @@ export function testFolders(work) {
   const home = at("home");
   return { work: win32.resolve(work), home, appData: at("appdata", "Roaming"), localAppData: at("appdata", "Local"), temp: at("temp"),
     legacy: win32.join(home, LEGACY_DATA_FOLDER_NAME), moved: win32.join(home, DATA_FOLDER_NAME), releases: at("releases"), exports: at("exports"),
-    // Windows finds the Desktop and Start Menu through the home and AppData
-    // (%USERPROFILE%\Desktop, %APPDATA%\...\Programs), and names no folder that
-    // does not exist: they are made, as every profile has them, so the
-    // shortcuts go there too.
-    shortcuts: [win32.join(home, "Desktop"), at("appdata", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs")] };
+    // Windows finds the Desktop and the Start Menu through the home
+    // (%USERPROFILE%\Desktop, %USERPROFILE%\AppData\Roaming\...\Programs) and
+    // names no folder that does not exist: they are made, as every profile
+    // has them, so the shortcuts go there too. The Start Menu under APPDATA
+    // too, for what reads it from there. Nothing is installed in the home's
+    // AppData, which an administrator's uninstall would keep.
+    shortcuts: [win32.join(home, "Desktop"), win32.join(home, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs"),
+      at("appdata", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs")] };
 }
 
 // The environment every Wingman process of the test gets: its own home and
