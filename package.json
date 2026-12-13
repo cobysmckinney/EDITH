@@ -1,5 +1,5 @@
 {
-  "name": "EDITH",
+  "name": "wingman",
   "version": "27.1.0-beta",
   "description": "Wingman: a general-purpose personal and workflow agent",
   "main": "src/main.js",
