@@ -3,7 +3,7 @@
 // own icon and taskbar identity, the detached launch, and the window settings.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAttentionNotifier, outcomeText } from "../src/desktop/attention.js";
@@ -244,6 +244,17 @@ test("a shortcut gets the ID, the icon, --detach and the Wingman description, an
   assert.equal(update.target, undefined, "the target is never changed");
   assert.equal(shortcutUpdate({ target: node, args: `"${mainJs}" desktop --detach`, icon, appUserModelId: APP_USER_MODEL_ID, description: SHORTCUT_DESCRIPTION }, { launcherRoot: root, icon }), null);
   assert.equal(shortcutUpdate({ target: node, args: "other.js", icon }, { launcherRoot: root, icon }), null);
+});
+
+test("an icon reached through the ~/.edith link the data folder's move leaves is re-pointed at ~/.wingman, once", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "edith-icon-link-"));
+  t.after(() => { try { rmdirSync(join(home, ".edith")); } catch { try { unlinkSync(join(home, ".edith")); } catch {} } rmSync(home, { recursive: true, force: true }); });
+  mkdirSync(join(home, ".wingman"));
+  symlinkSync(join(home, ".wingman"), join(home, ".edith"), process.platform === "win32" ? "junction" : "dir");
+  const icon = stableIconPath({ configDir: join(home, ".wingman") });
+  const link = { target: node, args: `"${mainJs}" desktop --detach`, appUserModelId: APP_USER_MODEL_ID, description: SHORTCUT_DESCRIPTION };
+  assert.deepEqual(shortcutUpdate({ ...link, icon: join(home, ".edith", "wingman.ico") }, { launcherRoot: root, icon }), { icon, iconIndex: 0 });
+  assert.equal(shortcutUpdate({ ...link, icon }, { launcherRoot: root, icon }), null);
 });
 
 // A stand-in for Electron's shell whose shortcuts are JSON files, so a

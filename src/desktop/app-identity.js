@@ -19,8 +19,8 @@
 // folder keep the old name so existing installs, pins and notification
 // settings carry on (src/legacy-names.js); a shortcut an earlier version made
 // (EDITH.lnk) is renamed to Wingman.lnk and gets the new icon.
-import { copyFileSync, existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { copyFileSync, existsSync, lstatSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isElectronExecutable, samePath } from "../launcher-executable.js";
 import { readEnv } from "../env-names.js";
@@ -85,6 +85,14 @@ export function startsThisInstall(link, launcherRoot) {
   return Boolean(match) && samePath(match[1] ?? match[2], join(launcherRoot, "src", "main.js"));
 }
 
+// Whether a file's path reaches it through a link: its folder is a link or
+// junction, as ~/.edith is after the data folder's move (#765). Such an icon
+// path is the same file today, but is re-pointed at the folder itself, so the
+// shortcut keeps its icon if the link is ever removed.
+function reachedThroughLink(path) {
+  try { return lstatSync(dirname(String(path))).isSymbolicLink(); } catch { return false; }
+}
+
 // The changes that bring one of this install's shortcuts up to date, or null:
 // the ID, the icon, --detach for node and a description that still says
 // EDITH. Its script stays this install's src\main.js. launcher (Windows: the
@@ -101,7 +109,7 @@ export function shortcutUpdate(link, { launcherRoot, icon, appId = APP_USER_MODE
     update.args = launcherArguments(launcherRoot, link.target).map(quoteWindowsArgument).join(" ");
   }
   if (link.appUserModelId !== appId) update.appUserModelId = appId;
-  if (icon && (!link.icon || !samePath(link.icon, icon))) Object.assign(update, { icon, iconIndex: 0 });
+  if (icon && (!link.icon || !samePath(link.icon, icon) || reachedThroughLink(link.icon))) Object.assign(update, { icon, iconIndex: 0 });
   return Object.keys(update).length ? update : null;
 }
 
