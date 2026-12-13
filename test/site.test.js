@@ -170,7 +170,7 @@ test("symbols follow what the terminal can draw", () => {
 test("the installer scripts are plain ASCII, however they are downloaded and read", () => {
   // irm, curl.exe and Windows PowerShell (a .ps1 without a byte-order mark)
   // each assume a different encoding for anything else.
-  for (const file of ["../site/public/install.ps1", "../site/public/install.sh", "../site/public/install.mjs", "../scripts/install-edith.ps1", "../scripts/install-edith.sh"]) {
+  for (const file of ["../site/public/install.ps1", "../site/public/install.sh", "../site/public/install.mjs", "../scripts/install-wingman.ps1", "../scripts/install-wingman.sh", "../scripts/install-edith.ps1", "../scripts/install-edith.sh"]) {
     assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /[^\x09\x0A\x0D\x20-\x7E]/, file);
   }
 });
@@ -201,13 +201,14 @@ test("the PowerShell installers use no syntax or parameter only one of Windows P
     ["New-WebServiceProxy", /\bNew-WebServiceProxy\b/i],
     ["Add-PSSnapin", /\bAdd-PSSnapin\b/i],
   ];
-  for (const file of ["../site/public/install.ps1", "../scripts/install-edith.ps1"]) {
+  for (const file of ["../site/public/install.ps1", "../scripts/install-wingman.ps1", "../scripts/install-edith.ps1"]) {
     const code = readFileSync(new URL(file, import.meta.url), "utf8").replace(/<#[\s\S]*?#>/g, "")
       .split(/\r?\n/).filter((line) => !/^\s*#/.test(line)).join("\n");
     for (const [what, pattern] of sevenOnly) assert.doesNotMatch(code, pattern, `${file} uses ${what}, which Windows PowerShell 5.1 does not have`);
     for (const [what, pattern] of fiveOnly) assert.doesNotMatch(code, pattern, `${file} uses ${what}, which PowerShell 7 does not have`);
     // pwsh 7 already drops its module folders; 5.1 started from pwsh must.
-    assert.match(code, /if \(\$PSVersionTable\.PSVersion\.Major -lt 6 -and \$env:PSModulePath\) \{ \$env:PSModulePath = Remove-PowerShell7ModulePaths \$env:PSModulePath \}/, file);
+    // The forwarder runs install-wingman.ps1 in its own session, which does.
+    if (!file.endsWith("install-edith.ps1")) assert.match(code, /if \(\$PSVersionTable\.PSVersion\.Major -lt 6 -and \$env:PSModulePath\) \{ \$env:PSModulePath = Remove-PowerShell7ModulePaths \$env:PSModulePath \}/, file);
   }
   // The check itself finds each of them.
   for (const sample of ["$a = $b ?? 'c'", "${a}?.Name", "$x = $y ? 1 : 2", "git pull && npm ci", "Get-Content $p -AsByteStream",

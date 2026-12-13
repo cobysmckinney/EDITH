@@ -95,7 +95,7 @@ const crashPage = new URL('./crashed.html', import.meta.url).href;
 // The app icon (scripts/make-icon.js draws it): Windows takes the .ico, with
 // a size for each scaling; Linux and the macOS dock take the PNG. Without it
 // the window and taskbar show the Electron runtime's own icon.
-const appIcon = fileURLToPath(new URL(`./icons/edith.${process.platform === 'win32' ? 'ico' : 'png'}`, import.meta.url));
+const appIcon = fileURLToPath(new URL(`./icons/wingman.${process.platform === 'win32' ? 'ico' : 'png'}`, import.meta.url));
 // inBackground: the window closed while chats were working; they finish
 // here, then Wingman exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
@@ -1130,7 +1130,7 @@ function installContextMenu() {
   });
 }
 
-// Linux: the menu entry scripts/install-edith.sh made shows Wingman's name
+// Linux: the menu entry scripts/install-wingman.sh made shows Wingman's name
 // and icon (an entry from before the rename said EDITH). Best effort.
 function refreshLinuxMenuEntry() {
   const applications = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'applications');

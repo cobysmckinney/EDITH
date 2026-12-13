@@ -82,7 +82,7 @@ function runPowerShell(script, env, options = {}) {
 }
 
 // Folders the installers put shortcuts in: [{ folder, admin }]. admin marks
-// the all-users folders (install-edith.ps1, unless -PerUser).
+// the all-users folders (install-wingman.ps1, unless -PerUser).
 function windowsShortcutFolders(env) {
   const script = "[Environment]::GetFolderPath('Desktop'); [Environment]::GetFolderPath('Programs'); " +
     "[Environment]::GetFolderPath('CommonDesktopDirectory'); [Environment]::GetFolderPath('CommonPrograms')";
@@ -213,7 +213,7 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
   folders = shortcutFolders({ env, platform, home }), readLnk, canChange = canChangeFolder, execPath = process.execPath } = {}) {
   if (!isInstalledCopy(root)) {
     return { refusal: `${root} is not an installed copy of Wingman (it has no release.json, or it is a git checkout), so nothing was removed. ` +
-      "To remove a checkout's shortcuts, run its scripts/install-edith script with --remove (-Remove on Windows)." };
+      "To remove a checkout's shortcuts, run its scripts/install-wingman script with --remove (-Remove on Windows)." };
   }
   const remove = [], admin = [], kept = [];
   for (const shortcut of findShortcuts(root, { folders, env, platform, readLnk })) {
@@ -232,7 +232,7 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
       ...(platform === "win32" && within(execPath, runtime, platform) ? { afterExit: true } : {}) });
   }
   // Program Files\Wingman\electron: an administrator put it there (the website's install.ps1 asks
-  // for one, as does install-edith.ps1), and the launcher looks for it.
+  // for one, as does install-wingman.ps1), and the launcher looks for it.
   const machineFolder = platform === "win32" && env.ProgramFiles ? join(env.ProgramFiles, "Wingman") : null;
   const machine = machineFolder ? join(machineFolder, "electron") : null;
   if (machine && existsSync(machine)) admin.push({ label: "Desktop runtime under Program Files (shared by every user of this computer)", path: machine, bytes: pathSize(machine), machineRuntime: true });

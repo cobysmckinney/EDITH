@@ -138,7 +138,7 @@ export function glyphsFor(isTerminal, env = process.env, platform = process.plat
 // The installer's output: one line per finished step. On a terminal the
 // running step is a single line that redraws (spinner, progress bar);
 // anywhere else only finished steps are written. install.ps1, install.sh and
-// scripts/install-edith.ps1 print their steps in the same shape. The
+// scripts/install-wingman.ps1 print their steps in the same shape. The
 // release's installer reports through it too.
 export function createReporter(stream = process.stdout, env = process.env) {
   const live = Boolean(stream.isTTY);

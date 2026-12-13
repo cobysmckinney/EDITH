@@ -156,9 +156,12 @@ main() {
 
   if [[ $os == linux && -n $electron ]]; then
     # The installed copy's setup prints its own step (SETUP_NESTED: no
-    # heading). Both names: the copy may be a release before 27.1.
+    # heading). Both names: the copy may be a release before 27.1, whose
+    # setup is install-edith.sh only.
+    local setup="$directory/scripts/install-wingman.sh"
+    [[ -f $setup ]] || setup="$directory/scripts/install-edith.sh"
     WINGMAN_SETUP_NESTED=1 EDITH_SETUP_NESTED=1 WINGMAN_NODE=$node EDITH_NODE=$node \
-      WINGMAN_ELECTRON_PATH=$electron EDITH_ELECTRON_PATH=$electron bash "$directory/scripts/install-edith.sh" --no-deps ||
+      WINGMAN_ELECTRON_PATH=$electron EDITH_ELECTRON_PATH=$electron bash "$setup" --no-deps ||
       printf '    The applications-menu entry could not be created; `%s desktop` still works.\n' "$command"
   fi
 

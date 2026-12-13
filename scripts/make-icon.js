@@ -1,5 +1,5 @@
 // Draws the Wingman app icon from the logo's SVG masters and writes
-// src/desktop/icons/edith.ico (Windows shortcut and window) and edith.png
+// src/desktop/icons/wingman.ico (Windows shortcut and window) and wingman.png
 // (Linux menu entry, window and macOS dock). The file names stay as they
 // were so installers and shortcuts made by earlier versions find them.
 // It runs in the desktop runtime so Chromium rasterises the SVG:
@@ -71,9 +71,9 @@ async function main() {
   const pngs = [];
   for (const size of ICO_SIZES) pngs.push({ size, data: await render(page, size) });
   mkdirSync(iconDir, { recursive: true });
-  writeFileSync(join(iconDir, 'edith.ico'), packIco(pngs));
-  writeFileSync(join(iconDir, 'edith.png'), await render(page, PNG_SIZE));
-  console.log(`Wrote ${join(iconDir, 'edith.ico')} (${ICO_SIZES.join(', ')} px) and edith.png (${PNG_SIZE} px)`);
+  writeFileSync(join(iconDir, 'wingman.ico'), packIco(pngs));
+  writeFileSync(join(iconDir, 'wingman.png'), await render(page, PNG_SIZE));
+  console.log(`Wrote ${join(iconDir, 'wingman.ico')} (${ICO_SIZES.join(', ')} px) and wingman.png (${PNG_SIZE} px)`);
 }
 
 main().then(() => app.exit(0), (error) => { console.error(error); app.exit(1); });
