@@ -57,6 +57,7 @@
   "src/desktop/renderer/SubagentsSettings.jsx": 1,
   "src/desktop/renderer/tour-steps.js": 1,
   "src/desktop/renderer/UpdateBars.jsx": 1,
+  "src/desktop/renderer/UpdateLine.jsx": 1,
   "src/desktop/renderer/UpdatesSettings.jsx": 1,
   "src/desktop/renderer/UsageSettings.jsx": 1,
   "src/desktop/renderer/window-store.js": 1,

@@ -23,12 +23,12 @@
 // guard, src/update/boot-guard.js), the view says so (fallback), once as a
 // notice, and "Try again" (retryRelease) starts the active release again.
 // Restarting into that release is not offered as an update meanwhile.
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join, resolve, win32 } from "node:path";
 import { PACKAGE_ROOT } from "../constants.js";
 import { currentRelease } from "../update/release.js";
 import { activateVersion, checkChannel, installBlocker, lastUpdateResult, pruneVersions, selectChannel, stageVersion, updateBaseUrl } from "../update/updater.js";
-import { activeVersionRoot, CHANNELS, COMPLETE_MARKER, installRoot, isCompleteVersion, lockStaging, readActive, releaseCommitOf, validCommit, versionPath, versionsDir } from "../update/versions.js";
+import { activePath, activeVersionRoot, CHANNELS, COMPLETE_MARKER, installRoot, isCompleteVersion, lockStaging, readActive, releaseCommitOf, validCommit, versionPath, versionsDir } from "../update/versions.js";
 import { queryUpdateTask, readTaskStatus, startUpdateTask } from "../update/system-task.js";
 import { envelopeChannel, inboxForDesktop, putInboxBlob, putInboxEnvelope, removeOwnInboxFiles } from "../update/update-inbox.js";
 import { clearFallback, fallbackInEffect, markFallbackNoticed } from "../update/boot-guard.js";
@@ -89,6 +89,18 @@ export function updateDownloads({ platform = process.platform, curl = platform =
   }
   return { via: "fetch", download: (url, options) => downloadBuffer(url, { ...options, ...transport }),
     retrieve: (url, onChunk, options) => retrieve(url, onChunk, { ...options, ...transport }) };
+}
+
+// Since when a staged release waits for a restart (ISO), or null: the later
+// of its completion (its marker) and the channel's last switch to a release
+// (active.json), so a release kept on disk and chosen again starts afresh.
+// The update line grows more insistent with it (#736).
+function stagedAt(directory, root) {
+  const times = [join(directory, COMPLETE_MARKER), activePath(root)].map((path) => {
+    try { return statSync(path).mtimeMs; } catch { return 0; }
+  });
+  const latest = Math.max(...times);
+  return latest > 0 ? new Date(latest).toISOString() : null;
 }
 
 const runtimeManifest = (directory) => join(directory, "src", "desktop", "electron-runtime.json");
@@ -192,7 +204,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     if (blocker) return null;
     const directory = activeVersionRoot(root);
     if (directory === resolve(packageRoot) || fallback()) return null;
-    return currentRelease(directory);
+    return { ...currentRelease(directory), since: stagedAt(directory, root) };
   }
 
   function view() {
@@ -205,7 +217,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
       channel: readActive(root).channel, channels: CHANNELS,
       current: { version: current.version, commit: current.commit, releasedAt: current.releasedAt, checkout: current.checkout, channel: current.channel ?? null },
       latest: latest && { version: latest.version, commit: latest.commit, releasedAt: latest.releasedAt, channel: latest.channel, notes: latest.notes ?? "" },
-      ready: ready && { version: ready.version, commit: ready.commit, releasedAt: ready.releasedAt },
+      ready: ready && { version: ready.version, commit: ready.commit, releasedAt: ready.releasedAt, since: ready.since },
       fallback: fallbackView(),
       server: updateBaseUrl(env), last: lastUpdateResult(),
     };

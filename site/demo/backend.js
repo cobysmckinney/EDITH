@@ -403,12 +403,12 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     skills: value(() => data.skills),
     learning: { view: value(() => data.learning), history: value(() => []) },
     usageReport: guarded(period => data[`usage-${period}`] ?? data['usage-7d']),
-    tour: { status: value(() => ({ version, seenVersion: version })), markSeen: value(() => ({ version, seenVersion: version })) },
+    tour: { status: value(() => ({ version, seenVersion: version, notes: '' })), markSeen: value(() => ({ version, seenVersion: version, notes: '' })) },
     updates: {
       status: value(() => ({ ...data.updates, blocker: null, available: false, phase: 'idle', checkedAt: new Date(now()).toISOString() })),
       check: value(() => ({ ...data.updates, blocker: null, available: false, phase: 'idle', checkedAt: new Date(now()).toISOString() })),
     },
-    // Settings, Connections: the demo is not signed in anywhere, and signing in is refused like any other change.
+    // Settings, Accounts: the demo is not signed in anywhere, and signing in is refused like any other change.
     connections: { status: value(() => ({ microsoft: { signedIn: false, account: null, problem: '', saved: true, phase: 'idle', method: null, code: null,
       error: '', refreshedAt: null, refreshHours: 4, refreshError: '', clouds: ['Global', 'USGov', 'USGovDoD'], cloud: 'Global' } })) },
     getSettings: value(() => data.settings),

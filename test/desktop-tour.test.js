@@ -126,8 +126,8 @@ test("the tour store records the installed release and ignores a damaged file", 
   try {
     const path = join(directory, "desktop-tour.json");
     const store = createTourStore(path, "5.1.0");
-    assert.deepEqual(store.view(), { version: "5.1.0", seenVersion: null });
-    assert.deepEqual(store.markSeen(), { version: "5.1.0", seenVersion: "5.1.0" });
+    assert.deepEqual(store.view(), { version: "5.1.0", seenVersion: null, notes: "" });
+    assert.deepEqual(store.markSeen(), { version: "5.1.0", seenVersion: "5.1.0", notes: "" });
     assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { version: 1, seenVersion: "5.1.0" });
     writeFileSync(path, "{not json");
     assert.equal(store.view().seenVersion, null);

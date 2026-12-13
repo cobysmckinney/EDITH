@@ -542,6 +542,8 @@ test("the Updates controller checks, downloads in the background, switches chann
   await settle();
   const ready = controller.view();
   assert.equal(ready.ready.commit, "aaaaaaaaaaaa", "a newer release downloads by itself and is ready");
+  // Since when it waits (the update line grows more insistent with it, #736).
+  assert.ok(Math.abs(Date.parse(ready.ready.since) - Date.now()) < 60_000, ready.ready.since);
   assert.equal(ready.phase, "idle");
   assert.ok(phases.includes("downloading"));
   assert.equal(JSON.stringify(ready).includes("sha256"), false, "the view carries no transfer details");

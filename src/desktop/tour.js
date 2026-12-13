@@ -1,6 +1,7 @@
 // Which release's feature tour the user has seen, kept in
 // ~/.edith/desktop-tour.json. The renderer decides what to show from it:
-// the full tour when none was seen, what is new after an update.
+// the full tour when none was seen, the What's new card after an update
+// (#736), with the release notes the installed release carries.
 import { readFileSync } from "node:fs";
 import { writeJsonAtomic } from "./json-file.js";
 
@@ -14,9 +15,10 @@ function readSeenVersion(path) {
 }
 
 // version: the installed release. markSeen() records it; the renderer never
-// chooses which version is written.
-export function createTourStore(path, version) {
-  const view = () => ({ version, seenVersion: readSeenVersion(path) });
+// chooses which version is written. notes: that release's notes
+// (releaseNotesOf in src/update/release.js), "" when it has none.
+export function createTourStore(path, version, notes = "") {
+  const view = () => ({ version, seenVersion: readSeenVersion(path), notes: typeof notes === "string" ? notes : "" });
   return {
     view,
     markSeen() {
