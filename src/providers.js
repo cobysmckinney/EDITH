@@ -102,6 +102,13 @@ function chosenProfile(profile, kind) {
   return isProfileId(profile) && profileChoices(kind).length > 1 && profileChoices(kind).includes(profile) ? { profile } : {};
 }
 
+// How a provider takes Wingman's instructions (#791): "user" when it refuses
+// system and developer messages (found by the connection check), else
+// nothing. Releases up to 6.4 ignore the field (#826).
+function instructionRoleField(role) {
+  return role === "user" ? { instructionRole: "user" } : {};
+}
+
 function validProvider(entry) {
   if (!entry || typeof entry !== "object" || typeof entry.id !== "string" || !PROVIDER_ID.test(entry.id)) return null;
   try {
@@ -114,7 +121,8 @@ function validProvider(entry) {
       id: entry.id, kind, name: cleanName(entry.name, apiUrl), apiUrl,
       apiKey: typeof entry.apiKey === "string" ? entry.apiKey : "",
       toolMode: normalizeToolMode(entry.toolMode ?? DEFAULT_TOOL_MODE), models: cleanModels(entry.models),
-      catalog: cleanCatalog(entry.catalog), windows: cleanWindows(entry.windows), ...chosenProfile(entry.profile, kind), ...disabledFields(entry),
+      catalog: cleanCatalog(entry.catalog), windows: cleanWindows(entry.windows), ...chosenProfile(entry.profile, kind),
+      ...instructionRoleField(entry.instructionRole), ...disabledFields(entry),
     };
   } catch { return null; }
 }
@@ -336,6 +344,7 @@ function editedProvider(fields, state) {
     catalog: existing?.kind === kind && existing.apiUrl === apiUrl ? existing.catalog : [],
     windows: editedWindows(fields, existing, kind, apiUrl),
     ...editedProfile(fields, existing, kind),
+    ...editedInstructionRole(fields, existing, kind, apiUrl),
     // A usage limit belongs to the account: a new endpoint or key clears it.
     ...(existing?.kind === kind && existing.apiUrl === apiUrl && existing.apiKey === apiKey ? disabledFields(existing) : {}),
   };
@@ -348,6 +357,15 @@ function editedProfile(fields, existing, kind) {
   const value = fields.profile.trim();
   if (value && !profileChoices(kind).includes(value)) throw new Error("Choose a model profile this kind of provider can use.");
   return chosenProfile(value, kind);
+}
+
+// How a saved edit says the provider takes instructions: the connection
+// check's finding when the form sent one ("" when it took a system
+// message), else the saved one while the address stays.
+function editedInstructionRole(fields, existing, kind, apiUrl) {
+  if (kind !== "api") return {};
+  if (typeof fields.instructionRole === "string") return instructionRoleField(fields.instructionRole);
+  return existing?.kind === kind && sameEndpoint(existing.apiUrl, apiUrl) ? instructionRoleField(existing.instructionRole) : {};
 }
 
 // The windows a saved edit keeps: the server's (same address), with the

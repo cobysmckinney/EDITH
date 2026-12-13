@@ -50,6 +50,16 @@ function providerText(error) {
   return parts.join(" ");
 }
 
+// Whether a request was refused (400, 422) for its system or developer
+// message (#791), in the provider's own words: "Unsupported value:
+// 'messages[0].role' does not support 'system' with this model",
+// "developer messages are not supported".
+const INSTRUCTION_ROLE_TEXT = /\b(?:system|developer)\b[^]{0,80}\b(?:role|messages?)\b|\brole\b[^]{0,80}\b(?:system|developer)\b/i;
+export function refusesInstructionRole(error) {
+  const failure = classifyRequestFailure(error);
+  return failure.kind === "bad_request" && INSTRUCTION_ROLE_TEXT.test(providerText(error.cause ?? error));
+}
+
 // The window a context-overflow reply states, in tokens, or null.
 export function statedContextLimit(text) {
   for (const pattern of LIMIT_PATTERNS) {

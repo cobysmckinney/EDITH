@@ -33,7 +33,11 @@ after(() => {
   rmSync(fixture, { recursive: true, force: true });
 });
 
-const TODAY = { native: { role: "user", at: "first" }, bridge: { role: "user", at: "final" } };
+// The API profiles (#791): Wingman's instructions as a system message in
+// native mode; the text bridge keeps each request self-contained.
+const API = { native: { role: "system", at: "first" }, bridge: { role: "user", at: "final" } };
+// The 6.4 native layout, for a provider that refuses system messages.
+const USER_FIRST = { role: "user", at: "first" };
 // The sign-in runtimes' bridge layout (#789): the static context as the
 // runtime's system prompt, the turn context as its own marked part.
 const RUNTIME_BRIDGE = { role: "system", at: "first" };
@@ -65,7 +69,7 @@ test("openai-api: a known cloud API reuses an identical prefix and takes an outp
   assert.equal(profile.id, "openai-api");
   assert.equal(profile.cache, "prefix");
   assert.equal(profile.acceptsOutputCap, true);
-  assert.deepEqual(profile.layout, TODAY.native);
+  assert.deepEqual(profile.layout, API.native);
 });
 
 test("gateway: an unknown address, no caching assumed, today's self-contained bridge layout", () => {
@@ -73,7 +77,7 @@ test("gateway: an unknown address, no caching assumed, today's self-contained br
   assert.equal(profile.id, "gateway");
   assert.equal(profile.cache, "none");
   assert.equal(profile.acceptsOutputCap, true);
-  assert.deepEqual(profile.layout, TODAY.bridge);
+  assert.deepEqual(profile.layout, API.bridge);
 });
 
 test("local: a server on this computer or network keeps its cache for an identical prefix", () => {
@@ -81,10 +85,10 @@ test("local: a server on this computer or network keeps its cache for an identic
   assert.equal(profile.id, "local");
   assert.equal(profile.cache, "local-prefix");
   assert.equal(profile.acceptsOutputCap, true);
-  assert.deepEqual(profile.layout, TODAY.native);
+  assert.deepEqual(profile.layout, API.native);
 });
 
-test("the API profiles keep the 6.4 layout in both tool modes; the runtimes change only the bridge's (#789)", () => {
+test("API profiles: a system message natively and a self-contained bridge request; the runtimes: a system prompt (#789, #791)", () => {
   const endpoints = { "runtime-claude": { kind: "claude" }, "runtime-codex": { kind: "codex" }, "openai-api": { apiUrl: "https://api.openai.com/v1" },
     gateway: { apiUrl: "https://gateway.example/v1" }, local: { apiUrl: "http://localhost:11434/v1" } };
   assert.deepEqual(Object.keys(endpoints).sort(), [...PROFILE_IDS].sort());
@@ -94,11 +98,36 @@ test("the API profiles keep the 6.4 layout in both tool modes; the runtimes chan
       assert.equal(profile.id, id);
       assert.equal(profile.toolMode, toolMode);
       const runtime = id.startsWith("runtime-");
-      assert.deepEqual(profile.layout, runtime && toolMode === "bridge" ? RUNTIME_BRIDGE : TODAY[toolMode], `${id} ${toolMode}`);
+      assert.deepEqual(profile.layout, runtime ? RUNTIME_BRIDGE : API[toolMode], `${id} ${toolMode}`);
       assert.equal(profile.turnTail, runtime ? "part" : "text");
       assert.ok(Object.isFrozen(profile));
     }
   }
+});
+
+test("OpenAI's reasoning models at OpenAI's own address get a developer message; elsewhere a system one (#791)", () => {
+  const native = (endpoint) => modelProfile({ kind: "api", ...endpoint }, { toolMode: "native" }).layout;
+  assert.deepEqual(native({ apiUrl: "https://api.openai.com/v1", model: "o3" }), { role: "developer", at: "first" });
+  assert.deepEqual(native({ apiUrl: "https://api.openai.com/v1", model: "gpt-5-mini" }), { role: "developer", at: "first" });
+  assert.deepEqual(native({ apiUrl: "https://api.openai.com/v1", model: "gpt-4.1" }), API.native);
+  assert.deepEqual(native({ apiUrl: "https://openrouter.ai/api/v1", model: "openai/o3" }), API.native);
+  assert.deepEqual(modelProfile({ kind: "api", apiUrl: "https://api.openai.com/v1", model: "o3" }, { toolMode: "bridge" }).layout, API.bridge);
+});
+
+test("a provider that refuses system messages gets the instructions as user text; a runtime is unaffected", () => {
+  for (const endpoint of [{ apiUrl: "https://api.openai.com/v1", model: "o3" }, { apiUrl: "http://localhost:11434/v1", model: "llama3.1" },
+    { apiUrl: "https://gateway.example/v1" }]) {
+    assert.deepEqual(modelProfile({ kind: "api", ...endpoint, instructionRole: "user" }, { toolMode: "native" }).layout, USER_FIRST, endpoint.apiUrl);
+    assert.deepEqual(modelProfile({ kind: "api", ...endpoint, instructionRole: "user" }, { toolMode: "bridge" }).layout, API.bridge, endpoint.apiUrl);
+  }
+  assert.deepEqual(modelProfile({ kind: "claude", instructionRole: "user" }, { toolMode: "bridge" }).layout, RUNTIME_BRIDGE);
+  // From the provider's saved flag, or from a refusal in this process.
+  const plan = { endpoint: { kind: "api", apiUrl: "http://localhost:11434/v1", toolMode: "native" }, model: "llama3.1",
+    provider: { kind: "api", instructionRole: "user" } };
+  assert.deepEqual(planProfile(plan, {}, {}).layout, USER_FIRST);
+  const plain = { ...plan, provider: { kind: "api" } };
+  assert.deepEqual(planProfile(plain, {}, {}).layout, API.native);
+  assert.deepEqual(planProfile(plain, {}, { refusesInstructions: true }).layout, USER_FIRST);
 });
 
 // ----------------------------------------------------------- detection --
@@ -169,6 +198,26 @@ test("a provider keeps the profile chosen for it; blank goes back to the detecte
   assert.equal(view.modelProfile.chosen, null);
 });
 
+test("a provider keeps what the connection check found about system messages while its address stays (#791)", () => {
+  const saved = providers.saveProvider({ name: "Strict", apiUrl: "http://localhost:8080/v1", apiKey: "k", toolMode: "native", model: "m", instructionRole: "user" });
+  assert.equal(saved.instructionRole, "user");
+  // Other edits keep it; a check that found the system message taken clears it.
+  providers.saveProvider({ id: saved.id, name: "Renamed", apiUrl: "http://localhost:8080/v1", apiKey: "", toolMode: "native" });
+  providers.updateActiveProvider({ toolMode: "native" }, undefined, saved.id);
+  let stored = JSON.parse(readFileSync(PROVIDERS_PATH, "utf8")).providers.find((entry) => entry.id === saved.id);
+  assert.equal(stored.instructionRole, "user");
+  providers.saveProvider({ id: saved.id, name: "Renamed", apiUrl: "http://localhost:8080/v1", apiKey: "", instructionRole: "" });
+  stored = JSON.parse(readFileSync(PROVIDERS_PATH, "utf8")).providers.find((entry) => entry.id === saved.id);
+  assert.equal("instructionRole" in stored, false);
+  // A new address drops it: the finding belonged to the old one.
+  providers.saveProvider({ id: saved.id, name: "Renamed", apiUrl: "http://localhost:8080/v1", apiKey: "", instructionRole: "user" });
+  providers.saveProvider({ id: saved.id, name: "Moved", apiUrl: "http://localhost:9090/v1", apiKey: "k2" });
+  stored = JSON.parse(readFileSync(PROVIDERS_PATH, "utf8")).providers.find((entry) => entry.id === saved.id);
+  assert.equal("instructionRole" in stored, false);
+  // Only "user" is kept; anything else is dropped when read.
+  assert.equal(providers.saveProvider({ name: "Odd", apiUrl: "http://localhost:7070/v1", apiKey: "k", instructionRole: "system" }).instructionRole, undefined);
+});
+
 test("a profile that does not suit the provider is refused when saved and ignored when read", () => {
   assert.throws(() => providers.saveProvider({ name: "Gateway", apiUrl: "https://gateway.example/v1", apiKey: "k", profile: "runtime-claude" }), /model profile/);
   // A sign-in runtime has one profile: nothing is saved for it.
@@ -232,8 +281,14 @@ test("an API profile builds exactly what the tool mode alone built", () => {
 
 test("the layout field decides where the client context goes", () => {
   const native = build(defaultProfile("native"));
-  assert.equal(native.length, 1);
+  assert.equal(native.length, 2);
+  assert.equal(native[0].role, "system");
   assert.ok(text(native[0]).startsWith("WINGMAN LOCAL CLIENT CONTEXT"));
+  // The 6.4 layout: merged into the first user message.
+  const userFirst = build({ ...defaultProfile("native"), layout: USER_FIRST });
+  assert.equal(userFirst.length, 1);
+  assert.ok(text(userFirst[0]).startsWith("WINGMAN LOCAL CLIENT CONTEXT"));
+  assert.match(text(userFirst[0]), /Read notes\.txt/);
   const bridge = build(defaultProfile("bridge"));
   assert.match(text(bridge.at(-1)), /CURRENT USER REQUEST[^]*Read notes\.txt$/);
   assert.ok(text(bridge.at(-1)).includes(BRIDGE_REMINDER));
