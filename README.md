@@ -58,6 +58,7 @@ Wingman saves a debug pack to `~/.edith/debug` whenever something fails. Packs h
 - [Tools](docs/tools.md): every built-in tool, tool modes, custom tools
 - [Context and recovery](docs/context-and-recovery.md): the request budget, compaction, recovery, saved conversations
 - [Installing and updating](docs/installing.md): installers, shortcuts, updates, uninstalling, moving computers
+- [Deploying in an organization](docs/deploying.md): silent install from Intune or Configuration Manager, detection, updates, silent uninstall, hosts to allow
 - [Troubleshooting](docs/troubleshooting.md): debug packs, logs and common problems
 - [Where Wingman keeps things](docs/files.md): every file in `~/.edith`
 - [Configuration](docs/configuration.md): every configuration key and environment variable (generated)
