@@ -619,10 +619,16 @@ function Install-Edith {
     New-Item -ItemType Directory -Force -Path $work | Out-Null
     try {
       $output = New-ElevatedOutput
-      $files = @{ Output = (Join-Path $output.Path 'output.txt'); Errors = (Join-Path $output.Path 'errors.txt'); Code = (Join-Path $output.Path 'exit-code.txt'); Runtime = (Join-Path $output.Path 'runtime.txt') }
+      $files = @{ Output = (Join-Path $output.Path 'output.txt'); Errors = (Join-Path $output.Path 'errors.txt'); Code = (Join-Path $output.Path 'exit-code.txt'); Runtime = (Join-Path $output.Path 'runtime.txt'); Task = (Join-Path $output.Path 'task.txt') }
       $hash = (Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash
       # Arguments as Windows reads them; a trailing backslash would escape the closing quote.
       $quoted = ($Arguments | ForEach-Object { "`"$($_ -replace '(\\+)$', '$1$1')`"" }) -join ' '
+      # Then the Wingman Update task (src\update\system-task.js), so later
+      # updates need no administrator: the installed copy's own launcher, on
+      # the runtime under Program Files, and only those (checked again in the
+      # elevated steps against the Program Files Windows names).
+      $taskLauncher = Join-Path $directory 'src\main.js'
+      $taskArguments = (@($taskLauncher, 'update-task', 'on', '--runtime-dir', $runtimes) | ForEach-Object { "`"$($_ -replace '(\\+)$', '$1$1')`"" }) -join ' '
       $lines = @(
         "function Remove-PowerShell7ModulePaths {${function:Remove-PowerShell7ModulePaths}}",
         "function Install-RuntimeArchive {${function:Install-RuntimeArchive}}",
@@ -653,7 +659,14 @@ function Install-Edith {
         "    `$process = Start-Process -FilePath $(ConvertTo-Literal $runtime.Path) -ArgumentList ('`"' + `$installerCopy + '`" ' + $(ConvertTo-Literal $quoted)) -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path `$elevatedOutput 'output.txt') -RedirectStandardError (Join-Path `$elevatedOutput 'errors.txt')",
         '    $null = $process.Handle',
         '    $process.WaitForExit()',
-        '    if ($process.ExitCode -eq 0 -or $process.ExitCode -eq 3) { try { Protect-RunningFolder $running } catch { } }',
+        '    if ($process.ExitCode -eq 0 -or $process.ExitCode -eq 3) {',
+        '      try { Protect-RunningFolder $running } catch { }',
+        "      if (($(ConvertTo-Literal $taskLauncher) -ieq (Join-Path `$wingmanFolder 'app\src\main.js')) -and ($(ConvertTo-Literal $runtime.Path) -like (Join-Path `$wingmanFolder 'electron\*\electron.exe'))) {",
+        "        `$task = Start-Process -FilePath $(ConvertTo-Literal $runtime.Path) -ArgumentList $(ConvertTo-Literal $taskArguments) -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path `$elevatedOutput 'task.txt') -RedirectStandardError (Join-Path `$elevatedOutput 'task-errors.txt')",
+        '        $null = $task.Handle',
+        '        $task.WaitForExit()',
+        '      }',
+        '    }',
         "    Set-Content -LiteralPath (Join-Path `$elevatedOutput 'exit-code.txt') -Encoding ASCII -Value `$process.ExitCode",
         '  } finally { Remove-Item -LiteralPath $installerCopy -Force -ErrorAction SilentlyContinue }',
         '}')
@@ -670,6 +683,11 @@ function Install-Edith {
         Write-StepLine $marks.Ok 'Green' 'Desktop runtime' "Electron $($runtimePin.Version), signed by $(Get-RuntimeSigner $runtime.Path)"
       }
       $code = "$(Get-Content -LiteralPath $files.Code -TotalCount 1 -ErrorAction SilentlyContinue)".Trim()
+      if ($code -eq '0' -or $code -eq '3') {
+        $taskSaid = "$(Get-Content -LiteralPath $files.Task -TotalCount 1 -Encoding UTF8 -ErrorAction SilentlyContinue)".Trim()
+        if ($taskSaid.StartsWith('Automatic updates are on')) { Write-StepLine $marks.Ok 'Green' 'Automatic updates' 'Windows installs new releases with the Wingman Update task' }
+        else { Write-Host '    Automatic updates are not on: turn them on in Settings, Updates.' -ForegroundColor DarkGray }
+      }
       if ($code -match '^-?\d+$') { return [int]$code }
       $said = @(Get-Content -LiteralPath $files.Errors -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { "$_".Trim() } | Select-Object -Last 5)
       foreach ($line in $said) { Write-Host "    $line" }
