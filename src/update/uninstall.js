@@ -241,16 +241,28 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
   // never deleted for the user, not even with --data.
   const chosen = data !== dataDir({ home, env: {} });
   if (chosen && existsSync(data)) kept.push(`Your data in ${data} (WINGMAN_HOME: chats, memory, skills, bots, settings). Delete it yourself if you no longer need it.`);
-  else if (withData && existsSync(data)) remove.push({ label: "Your Wingman data (chats, memory, skills, bots, settings, keys)", path: data, bytes: pathSize(data) });
+  else if (withData && existsSync(data)) remove.push({ label: "Your Wingman data (chats, memory, skills, bots, settings, keys, window preferences)", path: data, bytes: pathSize(data) });
   else if (existsSync(data)) kept.push(`Your data in ${data} (chats, memory, skills, bots, settings). Delete it too with: uninstall --data`);
   if (canChange(root)) remove.push({ label: "Install folder", path: root, bytes: pathSize(root), last: true });
   else admin.push({ label: "Install folder (installed by an administrator; shared by every user of this computer)", path: root, bytes: pathSize(root), installFolder: true,
     underProgramFiles: Boolean(machineFolder) && [env.ProgramFiles, machineFolder].some((folder) => sameText(platform)(resolve(root, "..")) === sameText(platform)(resolve(folder))) });
   if (platform !== "win32") kept.push("Node.js stays installed.");
-  if (platform === "win32" && env.APPDATA && existsSync(join(env.APPDATA, "Electron"))) {
-    kept.push(`${join(env.APPDATA, "Electron")}: the desktop runtime's own cache, which other Electron apps run from source may share. Delete it yourself if nothing else uses it.`);
+  // Wingman's own Electron profile is in the data folder (src/desktop/profile.js)
+  // and goes with it. Releases before 27.1 used Electron's shared one.
+  const sharedProfile = sharedElectronProfile({ env, platform, home });
+  if (sharedProfile && existsSync(sharedProfile)) {
+    kept.push(`${sharedProfile}: the desktop runtime's shared profile, which Wingman used before 27.1 and other Electron apps run from source may use. Delete it yourself if nothing else uses it.`);
   }
   return { remove, admin, kept };
+}
+
+// The profile Electron gives an app it does not know the name of: Wingman's
+// before 27.1, and any other Electron app's run from source.
+export function sharedElectronProfile({ env = process.env, platform = process.platform, home = homedir() } = {}) {
+  if (platform === "win32") return env.APPDATA?.trim() ? join(env.APPDATA.trim(), "Electron") : null;
+  if (platform === "darwin") return join(home, "Library", "Application Support", "Electron");
+  const config = env.XDG_CONFIG_HOME?.trim();
+  return join(config && config.startsWith("/") ? config : join(home, ".config"), "Electron");
 }
 
 // The per-user unpacked runtime (src/desktop/launch.js), outside the install

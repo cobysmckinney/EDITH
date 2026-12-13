@@ -26,7 +26,8 @@ import { BROWSER_PROFILE_DIR, CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '
 import { recordDiagnostic, RUN_ID } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
-import { installRoot, registerThisRelease, releaseCommitOf } from '../update/versions.js';
+import { installRoot, registerThisRelease, releaseCommitOf, runningCommits } from '../update/versions.js';
+import { adoptOwnProfile } from './profile.js';
 import { attachLaunch, closeLaunch, markLaunchHealthy, noteLaunchAlive, takeUncleanExit, HEALTHY_AFTER_MS } from '../update/boot-guard.js';
 import { pruneCrashDumps, startCrashDumps } from '../crash-dumps.js';
 import { reportUncleanExit } from './unclean-exit.js';
@@ -193,8 +194,16 @@ async function notifyRun({ title, message, job, result }) {
   return { ok: true };
 }
 
+// Wingman's own name and Electron profile (./profile.js, #763), before the
+// single-instance lock, which follows the profile. A desktop of another
+// release still running from this install (a 6.x finishing chats) keeps the
+// old profile for this start, so the lock still finds it.
+adoptOwnProfile(app, {
+  otherReleaseRunning: () => [...runningCommits(LAUNCHED_RELEASE.install)].some(commit => commit !== LAUNCHED_RELEASE.commit),
+  record: (outcome, error) => recordDiagnostic('desktop_profile', { outcome, ...(error ? { error } : {}) }),
+});
 // A second Wingman desktop would run its own agent and scheduler against the
-// same ~/.edith state; it quits and the existing window comes forward.
+// same data folder; it quits and the existing window comes forward.
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 // The release this process runs stays installed until it exits, also after

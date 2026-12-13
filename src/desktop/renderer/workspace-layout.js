@@ -15,15 +15,16 @@ import { placeToShow } from './workspace-view.js';
 import { placeOffered } from './nav-view.js';
 
 const api = window.edith;
-const SIDEBAR_KEY = 'edith.sidebarCollapsed';
+const SIDEBAR_KEY = 'wingman.sidebarCollapsed';
 const NARROW = '(max-width: 760px)';
 // The right panel: open or not, Browser or Files, and whether it has the whole place.
-const PANEL_KEY = 'edith.panel';
-// The tabs releases before 27.1 kept (never written now): the panel starts
-// from the browser's place in them until it has a saved state of its own.
-const LEGACY_TABS_KEY = 'edith.tabs';
+const PANEL_KEY = 'wingman.panel';
+// The tabs releases before 27.1 kept as edith.tabs (never written now; read
+// through readStoredText's fallback): the panel starts from the browser's
+// place in them until it has a saved state of its own.
+const LEGACY_TABS_KEY = 'wingman.tabs';
 // '0' once the user closes the browser: Wingman opening a page then no longer opens it.
-const BROWSER_FOLLOW_KEY = 'edith.browserFollow';
+const BROWSER_FOLLOW_KEY = 'wingman.browserFollow';
 
 function readCollapsed() {
   return readFlag(SIDEBAR_KEY, null) ?? window.matchMedia?.(NARROW).matches ?? false;

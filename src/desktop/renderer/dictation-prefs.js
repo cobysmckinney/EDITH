@@ -4,7 +4,7 @@
 // microphone's id only means something to the page that listed it.
 import { readStoredText, writeStoredText } from './stored-flag.js';
 
-const DICTATION_PREFS_KEY = 'edith.dictation';
+const DICTATION_PREFS_KEY = 'wingman.dictation';
 export const PAUSE_CHOICES = [0, 2, 3, 5, 10];
 export const DEFAULT_DICTATION_PREFS = Object.freeze({ microphone: null, removeFillers: true, autoStopSeconds: 3 });
 

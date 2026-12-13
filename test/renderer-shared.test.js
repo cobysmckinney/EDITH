@@ -7,7 +7,8 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SETTINGS_TABS, settingsPointer } from "../src/desktop/renderer/settings-tabs.js";
-import { readStoredFlag, writeStoredFlag } from "../src/desktop/renderer/stored-flag.js";
+import { readStoredFlag, readStoredText, writeStoredFlag } from "../src/desktop/renderer/stored-flag.js";
+import { legacyStorageKey } from "../src/legacy-names.js";
 import { filterByWords, searchWords, offeredFilter } from "../src/desktop/renderer/search-view.js";
 import { filterChanges, statusesOf } from "../src/desktop/renderer/changes-view.js";
 import { toneTagClass, outcomeTagClass, outcomeBadgeTone, RUNNING_TAG, PAUSED_TAG } from "../src/desktop/renderer/outcome-tags.js";
@@ -31,16 +32,31 @@ test("a Settings pointer names a tab by its id", () => {
 test("remembered flags are '1' or '0', and survive storage that is missing or throws", () => {
   const saved = new Map();
   const storage = { getItem: (key) => (saved.has(key) ? saved.get(key) : null), setItem: (key, value) => saved.set(key, value) };
-  assert.equal(readStoredFlag("edith.x", true, storage), true, "nothing saved: the fallback");
-  writeStoredFlag("edith.x", false, storage);
-  assert.equal(saved.get("edith.x"), "0");
-  assert.equal(readStoredFlag("edith.x", true, storage), false);
-  writeStoredFlag("edith.x", "yes", storage);
-  assert.equal(readStoredFlag("edith.x", false, storage), true);
-  assert.equal(readStoredFlag("edith.x", null, undefined), null);
+  assert.equal(readStoredFlag("wingman.x", true, storage), true, "nothing saved: the fallback");
+  writeStoredFlag("wingman.x", false, storage);
+  assert.equal(saved.get("wingman.x"), "0");
+  assert.equal(readStoredFlag("wingman.x", true, storage), false);
+  writeStoredFlag("wingman.x", "yes", storage);
+  assert.equal(readStoredFlag("wingman.x", false, storage), true);
+  assert.equal(readStoredFlag("wingman.x", null, undefined), null);
   const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); } };
-  assert.equal(readStoredFlag("edith.x", false, broken), false);
-  assert.doesNotThrow(() => writeStoredFlag("edith.x", true, broken));
+  assert.equal(readStoredFlag("wingman.x", false, broken), false);
+  assert.doesNotThrow(() => writeStoredFlag("wingman.x", true, broken));
+});
+
+test("a wingman.* key falls back to the edith.* key releases before 27.1 saved, and writes only the new one", () => {
+  const saved = new Map([["edith.sidebarCollapsed", "1"], ["edith.panel", "old"]]);
+  const storage = { getItem: (key) => (saved.has(key) ? saved.get(key) : null), setItem: (key, value) => saved.set(key, value) };
+  assert.equal(readStoredFlag("wingman.sidebarCollapsed", false, storage), true, "the old value is read");
+  writeStoredFlag("wingman.sidebarCollapsed", false, storage);
+  assert.equal(readStoredFlag("wingman.sidebarCollapsed", true, storage), false, "the new value wins");
+  assert.equal(saved.get("edith.sidebarCollapsed"), "1", "the old key is left as it was");
+  assert.equal(readStoredText("wingman.panel", null, storage), "old");
+  assert.equal(readStoredText("wingman.missing", "fallback", storage), "fallback");
+  // Only wingman.* keys have an older name.
+  assert.equal(readStoredText("panel", "fallback", storage), "fallback");
+  assert.equal(legacyStorageKey("wingman.tabs"), "edith.tabs");
+  assert.equal(legacyStorageKey("other.tabs"), null);
 });
 
 // Every source file outside the built output.
