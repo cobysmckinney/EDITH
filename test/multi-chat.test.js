@@ -424,6 +424,21 @@ test("each bot has one chat: bound to the bot, reported to by its runs, and reop
   await restarted.manager.quitAll({ timeoutMs: 2000 });
 });
 
+test("a bot deleted during a run in its own chat leaves that chat an ordinary one at once (#920)", async () => {
+  const botStore = await import("../src/bots.js");
+  const { botChatDirectory } = await import("../src/desktop/bots-data.js");
+  const bot = botStore.createBot({ name: "Short lived", mission: "Be deleted." });
+  const deleteDuringRun = custom("fixture_delete_bot", () => { botStore.deleteBot(bot.id); return { ok: true }; });
+  const { manager } = await managerWith(async (messages) => (messages.some((message) => message.role === "tool") ? final("deleted") : call("fixture_delete_bot")),
+    { tools: [deleteDuringRun], bots: botChatDirectory });
+  const opened = manager.openBot(bot.id);
+  await manager.whenStarted(opened.id);
+  await manager.submit(opened.id, "delete yourself").done;
+  assert.equal(manager.list().chats.find((chat) => chat.id === opened.id).botId, null, "no visit to the Bots page needed");
+  assert.equal((await manager.deleteChat(opened.id)).deleted, true, "Delete is no longer refused as a bot's chat");
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
 test("a run report that arrives while the bot's chat works is placed after the reply", async () => {
   const botStore = await import("../src/bots.js");
   const { botChatDirectory } = await import("../src/desktop/bots-data.js");
@@ -667,6 +682,85 @@ test("Delete closes the chat without saving it and deletes every record of its c
   assert.equal(existsSync(join(SESSION_DIR, `${record}.json`)), false, "its record is gone");
   assert.ok(!manager.list().chats.some((chat) => chat.id === first));
   await assert.rejects(manager.deleteChat(first), /closed/);
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("with recovery off, Delete also deletes the conversation's /save from History (#908)", async () => {
+  config("RECOVERY_ENABLED=0\n");
+  const { listSessions, groupSessionsByConversation } = await import("../src/sessions.js");
+  // History as the desktop lists it: grouped, without the conversation id.
+  const history = () => groupSessionsByConversation(listSessions()).map(({ id, ids }) => ({ id, ids }));
+  const { manager, first } = await managerWith(async () => final("done"), { conversations: { history } });
+  await manager.submit(first, "a private conversation").done;
+  await manager.command(first, "/save");
+  const { conversationId } = manager.get(first).agent;
+  const records = () => listSessions().filter((item) => item.conversationId === conversationId).map((item) => item.id);
+  assert.equal(records().length, 1, "the /save is in History");
+  assert.equal((await manager.deleteChat(first)).deleted, true);
+  assert.deepEqual(records(), [], "nothing of the conversation is left in History");
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("a conversation held while recovery was off is kept when recovery is turned on before quitting (#908)", async () => {
+  config("RECOVERY_ENABLED=0\n");
+  let saved = null;
+  const store = { load: () => saved && structuredClone(saved), save: (data) => { saved = structuredClone(data); } };
+  const { manager, first } = await managerWith(async () => final("noted"), { store });
+  await manager.submit(first, "a long unsaved conversation").done;
+  const { recoveryId } = manager.get(first).agent;
+  assert.equal(existsSync(join(SESSION_DIR, `${recoveryId}.json`)), false, "nothing written while recovery was off");
+  config("RECOVERY_ENABLED=1\n");
+  await manager.quitAll({ timeoutMs: 2000 });
+  const listed = saved.chats.find((chat) => chat.id === first).sessionId;
+  assert.ok(listed && existsSync(join(SESSION_DIR, `${listed}.json`)), "the open-chat list names a session that exists");
+  const restarted = await managerWith(async () => final("noted"), { store });
+  await restarted.manager.whenStarted(first);
+  assert.ok(restarted.manager.get(first).agent.conversation.some((message) => userSaid([message], "a long unsaved conversation")));
+  await restarted.manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("whenStarted waits until a reopened chat's conversation is restored, so a message sent at once is taken (#913)", async () => {
+  let saved = null;
+  const store = { load: () => saved && structuredClone(saved), save: (data) => { saved = structuredClone(data); } };
+  const { manager, first } = await managerWith(async () => final("reply"), { store });
+  await manager.submit(first, "a conversation to reopen").done;
+  await manager.quitAll({ timeoutMs: 2000 });
+  // The agent is ready before its conversation is restored: hold the restore.
+  const restore = deferred();
+  let restoring = false;
+  const slowRestore = (ui, dependencies) => {
+    const agent = createAgent(ui, dependencies);
+    const submit = agent.submit;
+    agent.submit = async (text, options) => {
+      if (String(text).startsWith("/resume")) { restoring = true; await restore.promise; }
+      return submit(text, options);
+    };
+    return agent;
+  };
+  const restarted = await managerWith(async () => final("reply"), { store, createAgent: slowRestore });
+  await until(() => restoring, "restore started");
+  let started = false;
+  const waiting = restarted.manager.whenStarted(first).then(() => { started = true; });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(started, false, "still restoring the conversation");
+  restore.resolve();
+  await waiting;
+  await restarted.manager.submit(first, "sent straight away").done;
+  const conversation = restarted.manager.get(first).agent.conversation;
+  assert.ok(userSaid(conversation, "a conversation to reopen") && userSaid(conversation, "sent straight away"));
+  await restarted.manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("a working chat's provider is reported in use; one on the default is too (#901)", async () => {
+  const gate = deferred();
+  const { manager, first } = await managerWith(async (messages, signal) => { await abortable(gate.promise, signal); return final("done"); });
+  assert.deepEqual(manager.providersInUse(), { ids: new Set(), usesDefault: false }, "nothing while idle");
+  const run = manager.submit(first, "hold").done;
+  await until(() => manager.get(first).agent.busy, "first chat working");
+  assert.deepEqual(manager.providersInUse(), { ids: new Set(), usesDefault: true });
+  assert.deepEqual(manager.providersInUse({ except: first }), { ids: new Set(), usesDefault: false });
+  gate.resolve();
+  await run;
   await manager.quitAll({ timeoutMs: 2000 });
 });
 

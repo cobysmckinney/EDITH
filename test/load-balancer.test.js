@@ -279,10 +279,15 @@ test("each chat's own provider is used for its requests, with that provider's ke
   await balancedLlmCall([], () => {}, undefined, { retries: 0, timeoutMs: 1000, selection: { providerId: "b", model: "m2" } }, { env, read: () => state });
   assert.deepEqual(seen, [["b.invalid", "Bearer b-key", "m2", false]], "B's key and model, in B's bridge tool mode");
   assert.deepEqual(routingView({ providerId: "b", model: "m2" }, { env, read: () => state }), { providerId: "b", model: "m2", activeDisabled: false, providers: [] });
-  // A provider deleted since falls back to the default.
+  // A provider deleted while the chat works is never replaced by the default
+  // (an idle chat's selection is cleared by syncSettings instead).
   seen.length = 0;
   process.env.API_URL = "https://a.invalid/v1"; process.env.API_KEY = "a-key"; process.env.MODEL = "m1"; process.env.MODEL_RUNTIME = "api";
-  await balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, selection: { providerId: "gone", model: "x" } }, { env, read: () => state });
+  await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, selection: { providerId: "gone", model: "x" } }, { env, read: () => state }),
+    /no longer saved.*not sent to the default one/s);
+  assert.deepEqual(seen, []);
+  // Without a selection the default endpoint is still used.
+  await balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000 }, { env, read: () => state });
   assert.equal(seen[0][0], "a.invalid");
 });
 

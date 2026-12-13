@@ -516,7 +516,7 @@ function installChatHandlers() {
     await chats.whenStarted(chatId);
     return chats.setDirectory(chatId, filePaths[0]);
   });
-  handle('chats:clear-directory', chatId => chats.setDirectory(chatId, null));
+  handle('chats:clear-directory', async chatId => { await chats.whenStarted(chatId); return chats.setDirectory(chatId, null); });
   // The folder bar's Open folder: the chat's folder (or the default workspace)
   // in the file manager. The folder is the chat's own, never one from the renderer.
   handle('chats:open-directory', async chatId => {

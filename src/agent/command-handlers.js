@@ -42,6 +42,9 @@ export function installCommandHandlers(ctx) {
         // budget never removes it, and its later records are kept too.
         ctx.conversationKept = true;
         const saved = saveSession({ ...ctx.sessionState(), kept: true });
+        // With recovery off, this save is the session a host reopens or
+        // deletes the conversation by (reopenSessionId).
+        ctx.noteConversationSaved(saved.id);
         ui.activity(`Conversation saved to ${saved.file}`);
         return display("Sessions", `Conversation saved as ${saved.id}.`);
       }

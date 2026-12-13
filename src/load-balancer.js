@@ -211,10 +211,12 @@ function selectedEndpoint(state, selection) {
 //   blocked:  the provider, when it is switched off by a usage limit and no
 //             other provider serves the model (the request fails at once);
 //   provider: the saved provider the request's endpoint is (null: none is);
-//   readError: why providers.json could not be read, if it could not.
+//   readError: why providers.json could not be read, if it could not;
+//   selectionMissing: the chat chose a provider that is no longer saved
+//             (deleted while it worked); the plan shows the default.
 export function requestPlan(env = process.env, read = readProviders, selection = null) {
   const { state, error: readError } = safeRead(read);
-  if (!state) return { state: null, activeId: null, endpoint: null, model: env.MODEL, routes: [], blocked: null, provider: null, readError };
+  if (!state) return { state: null, activeId: null, endpoint: null, model: env.MODEL, routes: [], blocked: null, provider: null, readError, selectionMissing: false };
   const endpoint = selectedEndpoint(state, selection);
   const view = endpoint ? { ...state, active: endpoint.id } : state;
   const model = endpoint?.model ?? env.MODEL;
@@ -224,7 +226,7 @@ export function requestPlan(env = process.env, read = readProviders, selection =
   // Without routes the request goes to its own endpoint: the chat's provider or the default one.
   const target = endpoint ? view.providers.find((provider) => provider.id === endpoint.id) : defaultProvider(state, env);
   return { state, activeId: view.active, endpoint, model, routes, blocked: isProviderDisabled(target) && !routes.length ? target : null,
-    provider: target ?? null, readError: null };
+    provider: target ?? null, readError: null, selectionMissing: Boolean(selection && !endpoint) };
 }
 
 // The model profile (src/model-profiles.js) of a request with this plan:
@@ -273,6 +275,11 @@ function unreadableProvidersError(cause) {
   return new Error(`${reason}This chat uses its own provider, so the request was not sent to the default one.`, { cause });
 }
 
+function missingProviderError() {
+  return new Error("The provider this chat uses is no longer saved (it was deleted in Settings, Models), so the request was not " +
+    "sent to the default one. Choose a provider and model for this chat in the model picker.");
+}
+
 // The saved provider whose usage limit an endpoint reported: a route or a
 // chat's provider by id, the default endpoint by its address (or runtime).
 function limitedProvider(state, target, env) {
@@ -293,8 +300,9 @@ export async function balancedLlmCall(messages, onText, signal, options = {}, { 
     : requestPlan(env, read, selection);
   // A chat that chose its own provider is never sent to the default one
   // (perhaps a cloud service instead of a local model) because the saved
-  // providers could not be read.
+  // providers could not be read or its provider was deleted while it worked.
   if (selection && plan.readError) throw unreadableProvidersError(plan.readError);
+  if (plan.selectionMissing) throw missingProviderError();
   if (plan.blocked) throw blockedError(plan.blocked, plan.model);
   const balancer = rest.balancer ?? providerBalancer;
   // A provider this process switched off is among the routes again: its limit
