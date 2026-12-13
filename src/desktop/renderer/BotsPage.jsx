@@ -131,7 +131,7 @@ function Notebook({ bot, limits, onAction }) {
           : <p className="row-text">Empty. The bot writes down how it did the task after its first run, or teach it in its chat.</p>}
         <div className="row-actions">
           <button type="button" className="outline-button small-button" onClick={start}><Icon name="pencil" size={14} /> Edit notebook</button>
-          {bot.notebookHasPrevious && <button type="button" className="outline-button small-button" onClick={() => onAction(bot.id, 'restore-notebook')}>
+          {bot.notebookHasPrevious && <button type="button" className="outline-button small-button" onClick={() => onAction(bot.id, 'restore-notebook').catch(() => { /* the action reported it */ })}>
             <Icon name="back" size={14} /> Undo last change</button>}
           {!history && <button type="button" className="outline-button small-button" onClick={() => setHistory(true)}>History</button>}
         </div>

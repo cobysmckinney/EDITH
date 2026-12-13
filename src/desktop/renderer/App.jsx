@@ -222,11 +222,14 @@ export function App() {
 
   // The drawer is memoized: its handlers keep one identity, so a streamed
   // frame (a new store) does not re-render it.
-  // Closing the drawer with its own button gives the keyboard back to the
-  // header's "⋯" button, whose menu opens it (on the chat page), not to the page body.
+  // Closing the drawer with its own button or Escape gives the keyboard back to
+  // the header's "⋯" button, whose menu opens it (on a place, to "Back to
+  // chat"), not to the page body. Escape pressed elsewhere leaves focus there.
   const closeActivity = useCallback(() => {
+    const active = document.activeElement;
+    const held = !active || active === document.body || Boolean(active.closest('#activity'));
     dispatch({ type: 'drawer', open: false });
-    document.getElementById('chat-menu-toggle')?.focus();
+    if (held) (document.getElementById('chat-menu-toggle') ?? document.getElementById('place-back'))?.focus();
   }, []);
   const openUsage = useCallback(() => navigate('usage'), []);
   const changeReasoning = useStableCallback(visible => handlers.setReasoningVisible(selectedId, visible));

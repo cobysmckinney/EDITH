@@ -511,7 +511,7 @@ test("Enter sends a command typed in full that needs no argument", async () => {
   assert.equal(sendsAsTyped("/mod", commandSuggestions("/mod", commands, false)[1]), false);
   assert.equal(sendsAsTyped("/stop", undefined), false);
   const composer = await rendererSource("Composer.jsx");
-  assert.match(composer, /if \(suggestions\.length && !sendsAsTyped\(text, suggestions\[selected\]\)\) choose\(selected\);/);
+  assert.match(composer, /if \(suggestions\.length && !sendsAsTyped\(text, suggestions\[highlighted\]\)\) choose\(highlighted\);/);
 });
 
 test("a chat's context menu closes on any press outside it and on Escape", async () => {
@@ -614,7 +614,7 @@ test("focus comes back after a prompt is answered, a rename ends, Escape closes 
   const ui = await rendererSource("ui.jsx");
   const dismiss = componentBody(ui, "useDismiss");
   assert.match(dismiss, /returnTo = null/);
-  assert.match(dismiss, /const lost = !focused \|\| focused === document\.body \|\| ref\.current\?\.contains\(focused\);\n\s+close\.current\(\);\n\s+if \(lost\) returnTo\?\.current\?\.focus\(\);/,
+  assert.match(dismiss, /const lost = !focused \|\| focused === document\.body \|\| ref\.current\?\.contains\(focused\);\n(?:\s+\/\/.*\n)?\s+event\.preventDefault\(\);\n\s+close\.current\(\);\n\s+if \(lost\) returnTo\?\.current\?\.focus\(\);/,
     "Escape returns focus only when it was in the menu (a press outside leaves it where it landed)");
   const picker = await rendererSource("ModelPicker.jsx");
   assert.match(picker, /useDismiss\(open, root, \(\) => setOpen\(false\), \{ escape: true, returnTo: trigger \}\);/);
@@ -640,7 +640,7 @@ test("focus comes back after a prompt is answered, a rename ends, Escape closes 
 
   const app = await rendererSource("App.jsx");
   // Activity opens from the chat's "⋯" menu (#749): focus goes back to that menu's button.
-  assert.match(app, /dispatch\(\{ type: 'drawer', open: false \}\);\n\s+document\.getElementById\('chat-menu-toggle'\)\?\.focus\(\);/);
+  assert.match(app, /dispatch\(\{ type: 'drawer', open: false \}\);\n\s+if \(held\) \(document\.getElementById\('chat-menu-toggle'\) \?\? document\.getElementById\('place-back'\)\)\?\.focus\(\);/);
   assert.match(app, /<ActivityDrawer open=\{store\.drawerOpen\} chatId=\{selectedId\} onClose=\{closeActivity\}/);
 });
 

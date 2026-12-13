@@ -16,7 +16,7 @@ export function PanelHead({ head, scope }) {
   const { kind, files, solo, canSplit, wide, onKind, onWide, onClose, onChat } = head;
   return <div className="panel-head">
     {solo && <><SidebarOpener />
-      <button type="button" id="panel-chat" className="text-button panel-chat" onClick={onChat} title="Back to the chat"><Icon name="back" size={15} />Chat</button></>}
+      <button type="button" id="panel-chat" className="text-button panel-chat" onClick={() => onChat(null)} title="Back to the chat"><Icon name="back" size={15} />Chat</button></>}
     <div id="panel-switch" className="panel-switch" role="group" aria-label="Show in the panel">
       <button type="button" id="panel-browser" aria-pressed={kind === 'browser'} onClick={() => onKind('browser')}><Icon name="globe" size={15} />Browser</button>
       <button type="button" id="panel-files" aria-pressed={kind === 'files'} onClick={() => onKind('files')}

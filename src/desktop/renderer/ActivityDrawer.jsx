@@ -1,4 +1,6 @@
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
+import { trappedTabTarget } from './focus-policy.js';
+import { escapeClosesDrawer } from './place-keys.js';
 import { Icon } from './Icons.jsx';
 import { useLoader, formatTokens, whenLabel, CopyButton, SettingsLink } from './ui.jsx';
 import { cachedPercent, clockLabel, contextSegments, entryParts, formatCost, logView } from './activity-view.js';
@@ -149,11 +151,47 @@ function DiagnosticsBar({ refresh, packRequest, onPackShown, onError }) {
   </section>;
 }
 
+// The widths at which style.css lays the drawer over the window.
+const OVERLAY_QUERY = '(max-width: 1100px)';
+const TABBABLE = 'button:not(:disabled), input:not(:disabled), summary, a[href], [tabindex]:not([tabindex="-1"])';
+
+// Tab goes round the drawer while it covers the window.
+function trapOverlayTab(event, drawer) {
+  if (event.key !== 'Tab' || !window.matchMedia(OVERLAY_QUERY).matches) return;
+  const focusable = [...drawer.querySelectorAll(TABBABLE)];
+  const active = document.activeElement;
+  // Something else that takes Tab (a scrolling box) goes on as it would.
+  if (active !== drawer && !focusable.includes(active)) return;
+  const target = trappedTabTarget(focusable, active, event.shiftKey);
+  if (target) { event.preventDefault(); target.focus(); }
+}
+
+// Opening the drawer moves the keyboard into it (the menu item that opened it
+// is gone), and Escape closes it.
+function useDrawerKeys(open, drawer, first, onClose) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (!open) return undefined;
+    first.current?.focus();
+    const onKey = event => {
+      if (!escapeClosesDrawer(event, drawer.current, document)) return;
+      event.preventDefault();
+      close.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+}
+
 export const ActivityDrawer = memo(function ActivityDrawer({ open, chatId, onClose, onOpenUsage, entries, reasoning, onReasoningChange, refresh, packRequest, onPackShown, onError }) {
-  return <aside id="activity" className="drawer" hidden={!open} aria-label="Activity">
+  const drawer = useRef(null);
+  const closeButton = useRef(null);
+  useDrawerKeys(open, drawer, closeButton, onClose);
+  return <aside ref={drawer} id="activity" className="drawer" hidden={!open} tabIndex={-1} aria-label="Activity" onKeyDown={event => trapOverlayTab(event, drawer.current)}>
     <div className="drawer-head">
       <h2>Activity</h2>
-      <button className="icon-button" onClick={onClose} aria-label="Close activity">×</button>
+      <button ref={closeButton} className="icon-button" onClick={onClose} aria-label="Close activity">×</button>
     </div>
     {open && <>
       <div className="drawer-body">

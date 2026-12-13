@@ -110,7 +110,7 @@ const majorMinor = version => versionLine(version) ?? String(version).split(/[-+
 
 function welcomeStep() {
   return { id: 'welcome', title: 'Welcome to Wingman',
-    body: 'A personal agent for research, admin and work in the apps on your screen. Here is a quick look around; it takes about a minute.' };
+    body: 'A personal agent for research, admin and work on websites, files and documents. Here is a quick look around; it takes about a minute.' };
 }
 
 function newsIntro(version, steps) {

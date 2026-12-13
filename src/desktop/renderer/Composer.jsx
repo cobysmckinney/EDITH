@@ -5,7 +5,7 @@ import { DictationButton } from './Dictation.jsx';
 import { useDismiss } from './ui.jsx';
 import { insertDictation } from './dictation-recorder.js';
 import { MODE_NAMES } from '../../approval-wording.js';
-import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, busyInputAction, canSend, commandSuggestions, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
+import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, activeSuggestion, busyInputAction, canSend, commandSuggestions, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
 
 const api = window.edith;
 
@@ -155,9 +155,15 @@ export function Composer({ chatId, busy, waiting, commands, sentHistory = () => 
 
   // While a task runs only /stop and /btw apply, so only they are suggested.
   const suggestions = useMemo(() => commandSuggestions(text, commands, busy), [busy, commands, text]);
+  // The list can shrink under the highlight (a task starts, the commands change).
+  const highlighted = activeSuggestion(selected, suggestions.length);
   // The highlighted command stays in view while the arrows move through a long list.
-  useEffect(() => { document.getElementById(`suggestion-${selected}`)?.scrollIntoView?.({ block: 'nearest' }); }, [selected, suggestions.length]);
-  const choose = index => { setText(`${suggestions[index].command} `); setSelected(0); input.current?.focus(); };
+  useEffect(() => { document.getElementById(`suggestion-${highlighted}`)?.scrollIntoView?.({ block: 'nearest' }); }, [highlighted, suggestions.length]);
+  const choose = index => {
+    const item = suggestions[index];
+    if (!item) return;
+    setText(`${item.command} `); setSelected(0); input.current?.focus();
+  };
   const pasteFiles = event => {
     const files = Array.from(event.clipboardData?.files ?? []);
     const action = pasteAction({ hasFiles: files.length > 0, text: event.clipboardData?.getData('text/plain'), busy });
@@ -248,11 +254,11 @@ export function Composer({ chatId, busy, waiting, commands, sentHistory = () => 
     if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && recall(event)) return;
     if (suggestions.length && ['ArrowDown', 'ArrowUp', 'Tab'].includes(event.key)) {
       event.preventDefault();
-      if (event.key === 'Tab') choose(selected);
-      else setSelected((selected + (event.key === 'ArrowDown' ? 1 : -1) + suggestions.length) % suggestions.length);
+      if (event.key === 'Tab') choose(highlighted);
+      else setSelected((highlighted + (event.key === 'ArrowDown' ? 1 : -1) + suggestions.length) % suggestions.length);
     } else if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      if (suggestions.length && !sendsAsTyped(text, suggestions[selected])) choose(selected);
+      if (suggestions.length && !sendsAsTyped(text, suggestions[highlighted])) choose(highlighted);
       else event.currentTarget.form?.requestSubmit();
     } else if (event.key === 'Escape' && suggestions.length) {
       event.preventDefault(); setText('');
@@ -274,7 +280,7 @@ export function Composer({ chatId, busy, waiting, commands, sentHistory = () => 
       else addAttachments(api.chats.attachFiles(chatId, Array.from(event.dataTransfer.files)));
     }}>
     {suggestions.length > 0 && <div id="suggestions" role="listbox" aria-label="Commands">
-      {suggestions.map((item, index) => <button type="button" role="option" id={`suggestion-${index}`} aria-selected={index === selected} key={item.command} onClick={() => choose(index)}>
+      {suggestions.map((item, index) => <button type="button" role="option" id={`suggestion-${index}`} aria-selected={index === highlighted} key={item.command} onClick={() => choose(index)}>
         <strong>{item.command}</strong>{item.usage && <code className="suggestion-usage">{item.usage}</code>}<span>{item.description}</span>
       </button>)}
     </div>}
@@ -283,7 +289,7 @@ export function Composer({ chatId, busy, waiting, commands, sentHistory = () => 
       <textarea id="input" ref={input} rows={1} maxLength={100000} value={text}
         onChange={event => { setText(event.target.value); setSelected(0); recalled.current = null; }} onKeyDown={keyDown} onPaste={pasteFiles}
         aria-label={inputLabel} aria-controls={suggestions.length ? 'suggestions' : undefined} aria-autocomplete="list"
-        aria-activedescendant={suggestions.length ? `suggestion-${selected}` : undefined} placeholder={placeholder} disabled={waiting} readOnly={dictating} />
+        aria-activedescendant={suggestions.length ? `suggestion-${highlighted}` : undefined} placeholder={placeholder} disabled={waiting} readOnly={dictating} />
       <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy} disabled={dictating || (!text.trim() && !attachments.length)}><Icon name="arrow" /></button>
       <button id="update-task" className="send-button update-button" type="submit" hidden={!busy} disabled={dictating || !text.trim()}
         aria-label={aside ? 'Ask the side question' : 'Send follow-up'}

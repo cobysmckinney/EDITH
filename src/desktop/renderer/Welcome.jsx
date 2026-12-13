@@ -30,7 +30,7 @@ const STARTERS = [
   { label: 'Research a question', text: 'Research ' },
   { label: 'Remember something', text: 'Remember that ' },
   { label: 'Schedule a daily briefing', text: 'Every weekday at 8:00, ' },
-  { label: 'Work in an app on screen', text: 'On my screen, ' },
+  { label: 'Do something on a website', text: 'On the web, ' },
 ];
 
 function BriefRow({ icon, title, detail, onClick, upcoming }) {
@@ -48,7 +48,7 @@ export function Welcome({ overview, onStart, onNavigate, onAttach, onOpenRun }) 
   return <section id="welcome" className="welcome">
     <p className="welcome-date">{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p>
     <h1>{greeting(now.getHours())}</h1>
-    <p className="welcome-lead">Ask for research, admin work or something on your screen. {BRAND} shows its steps as it works.</p>
+    <p className="welcome-lead">Ask for research, admin work, or help with websites, files and documents. {BRAND} shows its steps as it works.</p>
     {overview && <div className="brief">
       <BriefRow icon={next?.bot ? 'bot' : 'clock'} upcoming={Boolean(next)} onClick={() => onNavigate(next ? 'schedule' : 'bots')}
         title={next ? next.name : 'Nothing scheduled'} detail={next ? whenLabel(next.at) : 'Set up a recurring task'} />

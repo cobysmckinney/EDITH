@@ -412,6 +412,10 @@ function updateChat(store, chatId, update) {
 export function receiveEvent(store, event, now = Date.now()) {
   if (!event || typeof event !== 'object') return store;
   if (typeof event.chatId === 'string') {
+    // An event for a chat the list does not hold creates none: the chat was
+    // closed (its run still counts as finished), or its status has not come
+    // yet and its snapshot will hold what it needs.
+    if (!store.chats[event.chatId]) return event.type === 'finished' ? { ...store, runsFinished: store.runsFinished + 1 } : store;
     let next = updateChat(store, event.chatId, (chat) => receiveChatEvent(chat, event, now));
     if (event.type === 'finished' && next !== store) next = { ...next, runsFinished: store.runsFinished + 1 };
     // The drawer is shared: only the shown chat may open or close it.
@@ -510,6 +514,15 @@ export function setReasoning(store, chatId, visible) {
 
 export function chatsNeedingSnapshot(store) {
   return Object.values(store.chats).filter((chat) => !chat.hydrated).map((chat) => chat.id);
+}
+
+// Which snapshot to fetch now: `shown`, the selected chat, at once; else
+// `next`, another one while the page is idle. A chat in `failed` (its last
+// request just failed) waits, so it does not hold up the others.
+export function snapshotTargets(waiting, selectedChatId, failed) {
+  const ready = waiting.filter((id) => !failed.has(id));
+  const shown = ready.includes(selectedChatId) ? selectedChatId : null;
+  return { shown, next: shown ? null : ready[0] ?? null };
 }
 
 // ------------------------------------------------------------ view data --
