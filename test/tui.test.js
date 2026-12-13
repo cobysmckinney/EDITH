@@ -334,7 +334,22 @@ test("steps show live, fold into the outcome, and errors stay visible", () => {
   assert.equal(t.snapshot().run, null);
 });
 
-test("reasoning stays collapsed until shown", () => {
+test("reasoning shown while it is still collapsed and streaming keeps the rest of it", async () => {
+  const t = harness();
+  const thinking = t.ui.message("THINKING", "");
+  t.ui.append(thinking, "first thought\nsecond ");
+  t.controller.handleKey("t", { ctrl: true });
+  assert.equal(t.snapshot().thinking, null, "no longer counted as hidden reasoning");
+  t.ui.append(thinking, "thought\nthird thought");
+  await flush();
+  assert.equal(stripVTControlCharacters(t.snapshot().partial), "third thought");
+  t.ui.message("EDITH", "done");
+  await flush();
+  const shown = t.items().filter((item) => item.kind === "stream" && item.tone === "dim").map((item) => stripVTControlCharacters(item.text));
+  assert.deepEqual(shown.join("\n").split("\n"), ["first thought", "second thought", "third thought"]);
+});
+
+test("reasoning stays collapsed until shown", async () => {
   const t = harness();
   const thinking = t.ui.message("THINKING", "");
   t.ui.append(thinking, "private reasoning");
@@ -342,6 +357,9 @@ test("reasoning stays collapsed until shown", () => {
   assert(!t.texts().some((text) => text.includes("private reasoning")));
   t.press("t", "t");
   t.controller.handleKey("t", { ctrl: true });
+  await flush();
+  assert(stripVTControlCharacters(t.snapshot().partial).includes("private reasoning"), "still streaming: on the live line");
+  t.ui.message("EDITH", "done");
   assert(t.texts().some((text) => text.includes("private reasoning")));
 });
 
