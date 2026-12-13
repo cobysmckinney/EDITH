@@ -27,7 +27,7 @@ From a git checkout instead: `npm ci`, then `npm start desktop`. More in [Instal
 ## Your first chat
 
 1. Open Wingman from its shortcut (or `npm start desktop`). The first launch downloads the desktop runtime (about 158 MB) once.
-2. Three short screens set Wingman up: what it is, connecting a model, and how much it should ask (Asks first is chosen for you). To connect, choose your service and paste its key, or:
+2. Three short screens set Wingman up: what it is, connecting a model, and how much it should ask (Asks first is chosen for you, or Works on its own; Plans first is in each chat's message box). To connect, choose your service and paste its key, or:
    - **Other server**: any OpenAI-compatible endpoint; enter its base URL without `/chat/completions` (for example `https://example.com/v1`) and its key.
    - **Codex or Claude Code**: install it on this computer and sign in first (`codex login`, or run `claude` once); Wingman uses that sign-in and needs no key. Wingman does not include either program.
    - **I don't have a key**: says what to ask whoever runs your model server for, ready to copy.

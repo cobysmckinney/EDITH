@@ -98,18 +98,19 @@ export const NO_KEY_REQUEST = [
   'Wingman keeps the key on this computer and sends my requests only to that service.',
 ].join('\n');
 
-// How much Wingman asks, chosen on the third screen. Asks first is chosen
-// for you (#751).
-export const FIRST_RUN_MODES = Object.freeze(['ask', 'auto', 'plan'].map(id => Object.freeze({
+// How much Wingman asks, chosen on the third screen: the same two choices as
+// Settings' "New chats start in". Asks first is chosen for you (#751).
+// Plans first is a chat's mode, chosen in each chat's message box, not a
+// default (PLANS_FIRST_NOTE says so on the screen).
+export const FIRST_RUN_MODES = Object.freeze(['ask', 'auto'].map(id => Object.freeze({
   id, label: MODE_NAMES[id].label, description: id === 'ask' ? `${MODE_NAMES[id].description} Recommended.` : MODE_NAMES[id].description,
 })));
 export const DEFAULT_FIRST_RUN_MODE = 'ask';
+export const PLANS_FIRST_NOTE = `${MODE_NAMES.plan.label}, where Wingman looks around and shows a plan before it changes anything, is in each chat's message box.`;
 
 // What the third screen saves: new chats start in Asks first unless
-// Works on its own was chosen (CONFIRM_TOOLS, as Settings, General saves
-// it). Plans first is a chat's mode, not a default: new chats ask first and
-// the first chat plans first.
+// Works on its own was chosen (CONFIRM_TOOLS, as Settings, Asking and
+// safety saves it). No other setting.
 export function modeSettings(mode) {
   return { confirmTools: mode !== 'auto' };
 }
-export const firstChatMode = mode => (mode === 'plan' ? 'plan' : null);

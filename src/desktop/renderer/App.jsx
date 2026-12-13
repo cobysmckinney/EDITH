@@ -12,7 +12,7 @@ import { ErrorBoundary } from './ErrorBoundary.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { FirstRun } from './FirstRun.jsx';
-import { modeSettings, firstChatMode } from './first-run-view.js';
+import { modeSettings } from './first-run-view.js';
 import { FallbackBar } from './UpdateBars.jsx';
 import { settingsMark } from './updates-view.js';
 import { saveRestartRestore, takeRestartRestore } from './restart-restore.js';
@@ -90,24 +90,16 @@ function useStartupNotice(ready, startTour, offerTour, showCard) {
 
 // First-run setup (#755): the three screens take the window until setup is
 // done, unless the person chose Settings instead (guided: false). The
-// mode chosen on the last screen is saved as the default for new chats;
-// Plans first is put on the first chat once it is ready.
-function useFirstRun({ store, summary, selectedId, handlers, navigate, report }) {
+// mode chosen on the last screen (Asks first or Works on its own) is saved
+// as the default for new chats, as Settings saves it.
+function useFirstRun({ store, handlers, navigate }) {
   const [guided, setGuided] = useState(true);
-  const pendingMode = useRef(null);
   const finish = useCallback(async mode => {
     await api.saveSettings(modeSettings(mode));
-    pendingMode.current = firstChatMode(mode);
     await handlers.finishSetup();
   }, []);
   const openSettings = useCallback(() => { setGuided(false); navigate('settings', 'models'); }, []);
   const resumeGuided = useCallback(() => setGuided(true), []);
-  useEffect(() => {
-    if (!pendingMode.current || !summary?.ready || !selectedId) return;
-    const mode = pendingMode.current;
-    pendingMode.current = null;
-    api.chats.setMode(selectedId, mode).catch(report);
-  }, [summary?.ready, selectedId]);
   return { shown: store.setupRequired && guided, finish, openSettings, resumeGuided };
 }
 
@@ -259,7 +251,7 @@ export function App() {
     onShow: () => { setTourOffered(false); startTour(fullTour()); },
     onDismiss: () => { setTourOffered(false); api.tour.markSeen().catch(() => { /* offered again next launch */ }); },
   } : null), [tourOffered]);
-  const firstRun = useFirstRun({ store, summary, selectedId, handlers, navigate, report });
+  const firstRun = useFirstRun({ store, handlers, navigate });
 
   const shownBot = summary?.botId ? sidebarBots?.find(bot => bot.id === summary.botId) ?? null : null;
   // Keyboard shortcuts (src/desktop/shortcuts.js): Ctrl+Tab and Ctrl+1..9

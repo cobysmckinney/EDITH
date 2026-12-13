@@ -2,9 +2,10 @@
 // "I don't have a key" says, and what the last screen saves.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   FIRST_RUN_SCREENS, FIRST_RUN_SERVICES, BLANK_CONNECTION, serviceOf, connectionAddress, missingForCheck, checkFields, saveFields, checkPassed,
-  NO_KEY_REQUEST, FIRST_RUN_MODES, DEFAULT_FIRST_RUN_MODE, modeSettings, firstChatMode,
+  NO_KEY_REQUEST, FIRST_RUN_MODES, DEFAULT_FIRST_RUN_MODE, PLANS_FIRST_NOTE, modeSettings,
 } from "../src/desktop/renderer/first-run-view.js";
 import { PROVIDER_PRESETS, PLACEHOLDER_KEY } from "../src/provider-presets.js";
 
@@ -64,14 +65,20 @@ test("\"I don't have a key\" says what to ask for, and nothing about an employer
   assert.doesNotMatch(NO_KEY_REQUEST, /help desk|employer|government|organization/i);
 });
 
-test("the last screen preselects Asks first; Works on its own is the only default that does not ask", () => {
+test("the last screen offers Settings' two choices, Asks first preselected, and says where Plans first is", () => {
   assert.equal(DEFAULT_FIRST_RUN_MODE, "ask");
-  assert.deepEqual(FIRST_RUN_MODES.map((mode) => [mode.id, mode.label]), [["ask", "Asks first"], ["auto", "Works on its own"], ["plan", "Plans first"]]);
+  // The same choices as Settings' "New chats start in": Plans first is a
+  // chat's mode, chosen in its message box, never a saved default.
+  assert.deepEqual(FIRST_RUN_MODES.map((mode) => [mode.id, mode.label]), [["ask", "Asks first"], ["auto", "Works on its own"]]);
   assert.match(FIRST_RUN_MODES[0].description, /Recommended\.$/);
+  assert.match(PLANS_FIRST_NOTE, /^Plans first\b.*each chat's message box\.$/);
   assert.deepEqual(modeSettings("ask"), { confirmTools: true });
   assert.deepEqual(modeSettings("auto"), { confirmTools: false });
-  assert.deepEqual(modeSettings("plan"), { confirmTools: true }, "new chats ask first");
-  assert.equal(firstChatMode("plan"), "plan");
-  assert.equal(firstChatMode("ask"), null);
-  assert.equal(firstChatMode("auto"), null);
+  const settings = readFileSync(new URL("../src/desktop/renderer/SettingsPanel.jsx", import.meta.url), "utf8");
+  const newChatMode = /<select id="new-chat-mode"[\s\S]*?<\/select>/.exec(settings)?.[0] ?? "";
+  const offered = /\{\[([^\]]*)\]\.map/.exec(newChatMode)?.[1] ?? "";
+  assert.deepEqual([...offered.matchAll(/'(\w+)'/g)].map((match) => match[1]), FIRST_RUN_MODES.map((mode) => mode.id),
+    "Settings' New chats start in offers the same modes");
+  const app = readFileSync(new URL("../src/desktop/renderer/App.jsx", import.meta.url), "utf8");
+  assert.doesNotMatch(app, /setMode\([^)]*'plan'|firstChatMode/, "setup puts no chat in Plans first");
 });

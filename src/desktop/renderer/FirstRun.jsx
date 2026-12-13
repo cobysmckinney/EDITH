@@ -6,7 +6,7 @@ import { CheckResult, ModelChoices, ClaudeCodeNote } from './ProvidersSettings.j
 import { findPreset, hasResource, OTHER_PRESET } from '../../provider-presets.js';
 import {
   FIRST_RUN_SERVICES, BLANK_CONNECTION, serviceOf, missingForCheck, checkFields, saveFields, checkPassed,
-  NO_KEY_REQUEST, FIRST_RUN_MODES, DEFAULT_FIRST_RUN_MODE,
+  NO_KEY_REQUEST, FIRST_RUN_MODES, DEFAULT_FIRST_RUN_MODE, PLANS_FIRST_NOTE,
 } from './first-run-view.js';
 
 const api = window.wingman;
@@ -194,6 +194,7 @@ function AskScreen({ onFinish }) {
         <span><strong>{entry.label}</strong><small>{entry.description}</small></span>
       </label>)}
     </fieldset>
+    <p id="first-run-plans-note" className="first-run-hint">{PLANS_FIRST_NOTE}</p>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="first-run-actions">
       <button id="first-run-finish" type="button" className="primary-button" disabled={finishing} onClick={finish}>{finishing ? 'Starting…' : 'Start using Wingman'}</button>

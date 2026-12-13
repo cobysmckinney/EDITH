@@ -1570,10 +1570,13 @@ try {
     assert.equal(await js("document.body.innerText.includes('smoke-fixture')"), false, 'the key is never shown');
     await shot('setup-checked');
     // Continue saves the provider with what the check found; the last screen
-    // has Asks first chosen (#751).
+    // has Asks first chosen (#751), and offers Settings' two choices; Plans
+    // first is named as each chat's own.
     await js("document.getElementById('first-run-continue').click()");
     await screen('ask');
     assert.equal(await js("document.querySelector('input[name=\"first-run-mode\"]:checked')?.value"), 'ask');
+    assert.equal(await js("[...document.querySelectorAll('input[name=\"first-run-mode\"]')].map(input => input.value).join()"), 'ask,auto');
+    assert.match(await js("document.getElementById('first-run-plans-note')?.textContent ?? ''"), /Plans first.*message box/);
     assert.equal(await js(`window.wingman.providers().then(view => view.providers.find(provider => provider.apiUrl === ${JSON.stringify(endpoint)})?.toolMode)`), 'native');
     await shot('setup-ask');
     await js("document.getElementById('first-run-finish').click()");
