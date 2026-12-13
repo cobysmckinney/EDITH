@@ -136,7 +136,10 @@ const onQuit = createQuitTeardown({ app, decided: () => !window || window.isDest
 function handle(name, handler) {
   const method = methodForChannel(name);
   ipcMain.handle(`${CHANNEL_PREFIX}${name}`, (event, ...args) => {
-    if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== page) {
+    // A request that arrives while the window closes runs nothing: its
+    // answer has nowhere to go, and a destroyed window cannot be read.
+    if (!window || window.isDestroyed()) return undefined;
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== page) {
       throw new Error('Untrusted desktop request.');
     }
     return handler(...checkArguments(method, args));

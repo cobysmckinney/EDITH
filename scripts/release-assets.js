@@ -137,7 +137,8 @@ export function hashFile(path) {
     const hash = createHash("sha256");
     let size = 0;
     createReadStream(path, { highWaterMark: 8 << 20 }).on("data", (chunk) => { hash.update(chunk); size += chunk.length; })
-      .once("error", fail).once("end", () => done({ size, sha256: hash.digest("hex") }));
+      // Settled once the file is closed (an error rejects first).
+      .once("error", fail).once("close", () => done({ size, sha256: hash.digest("hex") }));
   });
 }
 
