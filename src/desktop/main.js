@@ -47,6 +47,7 @@ import { SESSION_ID_PATTERN } from './ids.js';
 import { activityFields } from './activity-event.js';
 import { createUpdateController, updateDownloads } from './updates.js';
 import { createTourStore } from './tour.js';
+import { releaseNotesOf } from '../update/release.js';
 import { createConnectionsController } from './connections.js';
 import { createProvidersController, settingsGuards } from './providers-controller.js';
 import { startFeatureBackground } from '../features/index.js';
@@ -730,12 +731,12 @@ function installUpdateHandlers() {
   // Turns on the Wingman Update task (src/update/system-task.js): Windows asks once.
   handle('update-automatic', () => updates.turnOnAutomatic());
   // The feature tour: which release's tour was seen; marking records the installed one.
-  const tour = createTourStore(join(CONFIG_DIR, 'desktop-tour.json'), updates.view().current.version);
+  const tour = createTourStore(join(CONFIG_DIR, 'desktop-tour.json'), updates.view().current.version, releaseNotesOf(PACKAGE_ROOT));
   handle('tour-status', () => tour.view());
   handle('tour-seen', () => tour.markSeen());
 }
 
-// Settings, Connections: the Microsoft 365 sign-in. Options are checked in
+// Settings, Accounts: the Microsoft 365 sign-in. Options are checked in
 // the controller; the renderer only ever receives its plain view.
 function installConnectionHandlers() {
   const connections = createConnectionsController();
@@ -1091,7 +1092,7 @@ function installDataHandlers() {
   });
   // Settings, Custom tools: a plain view of ~/.edith/tools.
   handle('custom-tools', () => data.customToolsSettingsView());
-  // Settings, Storage: moving Wingman's data to another computer. Folders come
+  // Settings, Tools and folders: moving Wingman's data to another computer. Folders come
   // from dialogs shown here, never from the renderer; null when cancelled.
   handle('data-export', async includeKeys => {
     if (typeof includeKeys !== 'boolean') throw new Error('Invalid export.');

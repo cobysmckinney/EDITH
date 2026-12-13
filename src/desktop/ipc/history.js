@@ -43,7 +43,7 @@ export default [
     doc: {
       table: 'history',
       returns: '`{ conversations, kept, bytes, limits: { conversations, bytes } }`',
-      notes: 'What History holds and its budget (Settings, Storage). A scheduled run\'s session takes space but is not a conversation.',
+      notes: 'What History holds and its budget (Settings, Tools and folders). A scheduled run\'s session takes space but is not a conversation.',
     },
   }),
   // The window's own preferences: { autoDoneDays, showUsage, modelDone, theme }.

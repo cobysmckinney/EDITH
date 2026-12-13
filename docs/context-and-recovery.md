@@ -22,7 +22,7 @@ A resume keeps the logical conversation id but gets a new checkpoint file, so si
 
 ## How long conversations are kept
 
-Every conversation with a message is kept until you delete it, within one budget: 1,000 conversations and 1 GB of session files (Settings, Storage shows both and what is in use). Past either limit, the oldest conversations that may go are removed, whole, until both hold again. Never removed to make room: a kept conversation (the pin in History or in a chat's header, or `/save`), the record an open desktop chat reopens from, the newest conversation of a bot's chat, and records a running or unknown owner holds. A save made before Keep existed counts as kept.
+Every conversation with a message is kept until you delete it, within one budget: 1,000 conversations and 1 GB of session files (Settings, Tools and folders shows both and what is in use). Past either limit, the oldest conversations that may go are removed, whole, until both hold again. Never removed to make room: a kept conversation (the pin in History or in a chat's header, or `/save`), the record an open desktop chat reopens from, the newest conversation of a bot's chat, and records a running or unknown owner holds. A save made before Keep existed counts as kept.
 
 A scheduled or bot run is kept as its own scheduled session (pruned per job, not counted as a conversation) and leaves no recovery record. A record Wingman wrote by itself (a closed checkpoint, or an automatic save made when a chat closes with recovery off) is removed once a newer record of the same conversation holds all of it; a save you made stays. Temporary files from writers that are gone are cleaned up too. Startup and release recheck ownership before removing anything.
 

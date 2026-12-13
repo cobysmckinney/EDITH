@@ -19,14 +19,20 @@ import { botStatus, botListEntries, filterEntries } from "../src/desktop/rendere
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 test("a Settings pointer names a tab by its id", () => {
-  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "models", "subagents", "connections", "web", "permissions", "system", "updates", "usage"]);
-  assert.equal(settingsPointer("models"), "Settings, Models");
-  assert.equal(settingsPointer("system"), "Settings, System");
+  assert.deepEqual(SETTINGS_TABS.map(([id]) => id), ["general", "safety", "models", "connections", "updates",
+    "model-details", "subagents", "web", "permissions", "system", "usage", "learning"]);
+  // Five plain tabs, then Advanced (#756, board M6).
+  assert.deepEqual(SETTINGS_TABS.filter((entry) => entry[3] === "plain").map(([, label]) => label),
+    ["General", "Asking and safety", "AI model", "Accounts", "Updates"]);
+  assert.equal(settingsPointer("connections"), "Settings, Accounts");
+  assert.equal(settingsPointer("permissions"), "Settings, Rules");
+  assert.equal(settingsPointer("models"), "Settings, AI model");
+  assert.equal(settingsPointer("system"), "Settings, Tools and folders");
   assert.equal(settingsPointer("updates"), "Settings, Updates");
   assert.throws(() => settingsPointer("providers"), /Unknown Settings tab/);
   // The panel shows the same list.
   const panel = readFileSync(join(root, "src/desktop/renderer/SettingsPanel.jsx"), "utf8");
-  assert.match(panel, /import \{ SETTINGS_TABS \} from '\.\/settings-tabs\.js';/);
+  assert.match(panel, /import \{ SETTINGS_TABS, settingsTab, tabAfterKey \} from '\.\/settings-tabs\.js';/);
 });
 
 test("remembered flags are '1' or '0', and survive storage that is missing or throws", () => {
@@ -70,7 +76,7 @@ function sources(folder) {
 
 test("no user-facing text names a Settings tab that does not exist", () => {
   const labels = SETTINGS_TABS.map(([, label]) => label);
-  const stale = /Settings, (Providers|Model providers|Context and cost|Scheduling|Scheduled tasks|Dictation|Storage and updates)\b/;
+  const stale = /Settings, (Providers|Model providers|Context and cost|Scheduling|Scheduled tasks|Dictation|Storage and updates|Models|Connections|Permissions|System|Storage|Guidance)\b/;
   const found = [];
   for (const file of sources(join(root, "src"))) {
     readFileSync(file, "utf8").split(/\r?\n/).forEach((line, index) => {
@@ -79,7 +85,7 @@ test("no user-facing text names a Settings tab that does not exist", () => {
     });
   }
   assert.deepEqual(found, []);
-  assert.ok(labels.includes("Models") && labels.includes("General"));
+  assert.ok(labels.includes("AI model") && labels.includes("General"));
 });
 
 test("pointers in the renderer are SettingsLinks to real tabs", () => {

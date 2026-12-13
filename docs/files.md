@@ -1,6 +1,6 @@
 # Where Wingman keeps things
 
-Everything Wingman stores for you is in `~/.edith` (on Windows, `%USERPROFILE%\.edith`). Updates never change it, uninstalling keeps it unless you ask, and `node src/main.js export` copies what can move to another computer (see [Installing and updating](installing.md#moving-to-another-computer)). Settings, Storage shows how much is in use.
+Everything Wingman stores for you is in `~/.edith` (on Windows, `%USERPROFILE%\.edith`). Updates never change it, uninstalling keeps it unless you ask, and `node src/main.js export` copies what can move to another computer (see [Installing and updating](installing.md#moving-to-another-computer)). Settings, Tools and folders shows how much is in use.
 
 | Path | What it holds |
 | --- | --- |

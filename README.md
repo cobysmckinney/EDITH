@@ -27,12 +27,12 @@ From a git checkout instead: `npm ci`, then `npm start desktop`. More in [Instal
 ## Your first chat
 
 1. Open Wingman from its shortcut (or `npm start desktop`). The first launch downloads the desktop runtime (about 158 MB) once.
-2. Set up a model provider when asked (later: Settings, Models, Add a provider). Either:
+2. Set up a model provider when asked (later: Settings, AI model, Add a provider). Either:
    - **An API**: enter the endpoint's base URL without `/chat/completions` (for example `https://api.openai.com/v1`), your API key and a model. Any OpenAI-compatible endpoint works; for a local server that needs no key, enter any placeholder.
    - **Codex or Claude Code**: choose it under Connection. Install it on this computer and sign in first (`codex login`, or run `claude` once); Wingman uses that sign-in and needs no key. Wingman does not include either program.
 3. Type what you want done in the message box and press Enter. For example:
    - "Compare the three best-reviewed 27-inch monitors under $300 and summarize the trade-offs."
-   - "Every weekday at 8, summarize my unread email." (after signing in to Microsoft 365 under Settings, Connections)
+   - "Every weekday at 8, summarize my unread email." (after signing in to Microsoft 365 under Settings, Accounts)
    - "Rename the photos in my Downloads folder by the date they were taken."
 4. Watch the work as it happens: each step shows in the reply, and changes ask for your approval in Ask mode (the buttons under the message box switch to Auto or Plan).
 

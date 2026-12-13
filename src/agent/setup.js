@@ -16,7 +16,7 @@ const SERVICE_NAMES = PROVIDER_PRESETS.map((preset) => preset.id).join(", ");
 // A setup that belongs in Settings (the desktop: the provider form with its
 // presets and connection check) ends here; the window then asks for it.
 function setupElsewhere() {
-  return Object.assign(new Error("Add a model provider in Settings, Models, to start."), { setupInSettings: true });
+  return Object.assign(new Error("Add a model provider in Settings, AI model, to start."), { setupInSettings: true });
 }
 
 // The base URL, or a service name (openai, openrouter, ...) for its URL.

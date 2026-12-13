@@ -70,7 +70,7 @@ export const CHECKS = Object.freeze({
     && BOUNDS_KEYS.every(key => Number.isSafeInteger(value[key]) && value[key] >= 0 && value[key] <= MAX_BOUNDS)),
   bookmarkFields: value => isPlainObject(value)
     && Object.entries(value).every(([key, text]) => Object.hasOwn(BOOKMARK_FIELDS, key) && typeof text === 'string' && text.length <= BOOKMARK_FIELDS[key]),
-  // A sign-in request from Settings, Connections: a cloud, optionally a tenant,
+  // A sign-in request from Settings, Accounts: a cloud, optionally a tenant,
   // a method and whether to ask only for permissions already granted.
   signIn: value => isPlainObject(value) && SIGN_IN_CLOUDS.includes(value.cloud)
     && (value.tenant === undefined || (typeof value.tenant === 'string' && value.tenant.length <= 253))

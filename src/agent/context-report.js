@@ -77,10 +77,10 @@ export function installContextReport(ctx) {
   function windowCommand(value) {
     const plan = ctx.contextEndpoints();
     if (plan.kind !== "api") return "A local sign-in runtime keeps its own context window.";
-    if (plan.endpoints.length !== 1) return "This model is balanced across several providers. Set each one's window in Settings → Models.";
+    if (plan.endpoints.length !== 1) return "This model is balanced across several providers. Set each one's window in Settings, AI model.";
     const [endpoint] = plan.endpoints;
     const provider = endpointProvider(plan.state, endpoint);
-    if (!provider || !endpoint.model) return "Add this endpoint as a provider in Settings → Models first.";
+    if (!provider || !endpoint.model) return "Add this endpoint as a provider in Settings, AI model first.";
     if (!value) {
       const saved = providerWindow(provider, endpoint.model);
       return saved ? `${endpoint.model} on ${provider.name}: ${saved.toLocaleString("en-US")} tokens, saved for this model.`

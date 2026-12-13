@@ -50,8 +50,10 @@ export function installContextBudget(ctx) {
     ctx.refreshLimits();
     for (const warning of ctx.newConfigWarnings(warnings)) {
       ui.activity(`Configuration warning: ${warning}`, "warning");
-      ui.message("SYSTEM", warning);
+      // The desktop shows them in Settings (#756), not in the chat.
+      if (!ui.configWarnings) ui.message("SYSTEM", warning);
     }
+    ui.configWarnings?.(warnings);
     return tunables;
   }
 
@@ -142,7 +144,7 @@ export function installContextBudget(ctx) {
   // An unknown window is assumed small. It is never a message in the chat
   // (#742): the activity line above says so and how to set it (a warning in
   // the terminals), and the desktop marks the model picker and lists the
-  // model in Settings, Models, where its window is set.
+  // model in Settings, AI model, where its window is set.
   function unknownWindow(plan) {
     const [endpoint] = plan.endpoints;
     if (plan.endpoints.length !== 1 || !endpoint?.model) return null;

@@ -12,6 +12,7 @@ import { activityFields } from './activity-event.js';
 import { createFileRecord } from './turn-files.js';
 import { isArtifactType } from '../artifacts/kinds.js';
 import { ARTIFACT_ID } from '../artifacts/store.js';
+import { configWarningList } from './config-warnings.js';
 
 // A subagent's report counts as a failed step when it failed or was stopped.
 function stepFailed(result) {
@@ -118,6 +119,8 @@ const SIDE_PHASES = new Set(['start', 'delta', 'done', 'error']);
 export function createDesktopUI(send, onClose = () => {}) {
   let closed = false, viewMode = 'splash', serial = 0, pending = null, meta = null;
   let phase = 'Starting', collapsed = true;
+  // The settings-file problems last sent (ui.configWarnings), as JSON.
+  let sentConfigWarnings = '[]';
   // Streamed tokens are batched into at most one IPC message per entry every
   // APPEND_FLUSH_MS. Any other event flushes them first, so order is kept.
   let appendBuffer = new Map(), appendTimer = null;
@@ -170,7 +173,7 @@ export function createDesktopUI(send, onClose = () => {}) {
     get closed() { return closed; },
     get viewMode() { return viewMode; },
     get prompting() { return pending !== null; },
-    // First-run setup happens in Settings, Models (the provider form with
+    // First-run setup happens in Settings, AI model (the provider form with
     // its service presets and connection check), not in prompt cards.
     setupInSettings: true,
     // meta.model is this chat's own model when it has one.
@@ -180,8 +183,18 @@ export function createDesktopUI(send, onClose = () => {}) {
     setUsage(usage) { emit('usage', { text: usage.text || '', sessionText: usage.sessionText || '' }); },
     setPlan(plan) { emit('plan', { plan: plan.map(({ text, status }) => ({ text, status })) }); },
     // The chat's model does not report its context window (#742): the model
-    // picker marks it and Settings, Models lists it. null: the window is known.
+    // picker marks it and Settings, AI model lists it. null: the window is known.
     contextWindow(unknown) { emit('context-window', { unknown: windowNotice(unknown) }); },
+    // The problems in the settings file as each request reads them (#756):
+    // Settings lists them and the sidebar marks Settings. Sent when they
+    // change; never posted in the chat.
+    configWarnings(warnings) {
+      const list = configWarningList(warnings);
+      const key = JSON.stringify(list);
+      if (key === sentConfigWarnings) return;
+      sentConfigWarnings = key;
+      emit('config-warnings', { warnings: list });
+    },
     // done: the model marked the work finished (src/agent/mark-done.js); the
     // chat manager may move the chat to Done once the user has seen it.
     endRun(outcome, { done = false } = {}) {

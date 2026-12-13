@@ -229,10 +229,10 @@ test("each common failure gets its own sentence naming the provider or host and 
   const missing = say({ status: 404, message: "404 The model `vendor/model` does not exist" });
   const refused = say({ message: "Connection error.", cause: connectionFailure("ECONNREFUSED") }, local);
   const dns = say({ message: "Connection error.", cause: connectionFailure("ENOTFOUND") }, { name: "Gateway", apiUrl: "https://nowhere.invalid/v1" });
-  assert.match(auth, /^OpenRouter rejected the API key \(HTTP 401\)\. Open Settings → Models to update the key\.$/);
+  assert.match(auth, /^OpenRouter rejected the API key \(HTTP 401\)\. Open Settings, AI model to update the key\.$/);
   assert.match(missing, /^OpenRouter does not serve the model "vendor\/model" \(HTTP 404\)\. Choose another model with the model picker\.$/);
   assert.match(refused, /^Nothing is answering at localhost:11434 \(connection refused\)\. Check that the server at localhost:11434 is running\.$/);
-  assert.match(dns, /^The address nowhere\.invalid could not be found \(ENOTFOUND\)\. Check the address in Settings → Models/);
+  assert.match(dns, /^The address nowhere\.invalid could not be found \(ENOTFOUND\)\. Check the address in Settings, AI model/);
   assert.equal(new Set([auth, missing, refused, dns]).size, 4);
   assert.match(say({ status: 404, message: "404 Not Found" }), /no chat endpoint at https:\/\/openrouter\.ai\/api\/v1.*end in \/v1/);
 });
@@ -428,7 +428,7 @@ test("a blank key in the check uses the saved key only for the address it was sa
 test("desktop first-run setup is the Settings form, not prompt cards", async () => {
   const asked = [];
   const ui = { setupInSettings: true, pickSetting: async () => { asked.push("choice"); return "api"; }, ask: async () => { asked.push("ask"); return "x"; } };
-  await assert.rejects(interactiveSetup(ui), (error) => error.setupInSettings === true && /Settings, Models/.test(error.message));
+  await assert.rejects(interactiveSetup(ui), (error) => error.setupInSettings === true && /Settings, AI model/.test(error.message));
   assert.deepEqual(asked, []);
 });
 
@@ -505,7 +505,7 @@ test("at the limit of saved windows the newest are kept, and what is written is 
   providers.setProviderWindow(gateway.id, "newer-model", 100_000);
   assert.deepEqual(["model-1", "model-2", "newer-model"].map((model) => providers.providerWindow(saved(), model)), [9_999, null, 100_000]);
 
-  // Settings, Models: the form's window is saved too.
+  // Settings, AI model: the form's window is saved too.
   const edited = providers.saveProvider({ id: gateway.id, name: "Gateway", apiUrl: address, model: "form-model", contextTokens: "64000" });
   assert.equal(edited.windows["form-model"], 64_000);
   assert.deepEqual([providers.providerWindow(saved(), "form-model"), providers.providerWindow(saved(), "model-3")], [64_000, null]);
@@ -571,7 +571,7 @@ test("an unknown window is never a chat message: the activity says how to set it
   assert.equal(told.length, 2, "before each request");
   assert.deepEqual(told[0], { providerId: p.id, provider: "Self-hosted", model: "unknown-window-model", assumedTokens: 32_000 });
   const activity = ui.events.filter(([name]) => name === "activity").map(([, text]) => text);
-  assert.ok(activity.some((text) => /^Context window unknown for unknown-window-model; assuming 32,000 tokens.*\/context window <tokens>.*Settings → Models/.test(text)), activity.join("\n"));
+  assert.ok(activity.some((text) => /^Context window unknown for unknown-window-model; assuming 32,000 tokens.*\/context window <tokens>.*Settings, AI model/.test(text)), activity.join("\n"));
   // The terminals show that line even with the activity log off.
   assert.equal(isWarningActivity(activity.find((text) => text.startsWith("Context window unknown"))), true);
   // Once a window is saved, the UI hears that it is known.

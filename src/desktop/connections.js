@@ -1,4 +1,4 @@
-// Settings, Connections: the Microsoft 365 sign-in, driven from the window.
+// Settings, Accounts: the Microsoft 365 sign-in, driven from the window.
 // The renderer starts, cancels and removes the sign-in and reads a plain,
 // bounded view of it. It never sees a token, and nothing it sends reaches the
 // sign-in without being checked here.

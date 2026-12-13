@@ -342,7 +342,7 @@ export function installToolDispatch(ctx) {
           const rule = await addApprovalRuleAsync(offer.rule);
           sink.activity(`Approval rule added to ${APPROVALS_PATH}: ${describeRule(rule)}`);
           ctx.ui.message("SYSTEM", `Saved an approval rule: this prompt is skipped from now on for ${offer.scope}. `
-            + `Change or remove it in Settings, Permissions (${APPROVALS_PATH}).`);
+            + `Change or remove it in Settings, Rules (${APPROVALS_PATH}).`);
         } catch (err) { ctx.ui.message("SYSTEM", `The approval was applied once, but the rule was not saved: ${err.message}`); }
       } else if (approved !== true) {
         return { error: "User denied this operation; nothing executed. Do not retry without new user direction.", denied: true };

@@ -1,4 +1,4 @@
-// Pure view logic for Settings, Connections, kept out of JSX so it can be tested in Node.
+// Pure view logic for Settings, Accounts, kept out of JSX so it can be tested in Node.
 
 export const CLOUD_LABELS = {
   Global: 'Microsoft 365 (commercial)',

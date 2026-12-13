@@ -24,6 +24,10 @@ export const TOUR_STEPS = [
     body: 'A new name, a new look and a new icon. Everything else is as you left it: your chats, memory, skills, bots and settings are all still here, and your shortcuts now say Wingman.' },
   { id: 'desktop-control', since: '27.1.0', newsOnly: true, area: 'chat', target: '#composer', title: 'Wingman no longer controls desktop apps',
     body: 'Wingman no longer clicks and types in the apps on your screen, so it needs no extra driver that your organization would have to approve. Websites still work in Wingman\'s own browser, and files, documents, commands, Microsoft 365 and the clipboard work as before. A bot or scheduled task that used desktop apps says so in its report.' },
+  { id: 'settings-regrouped', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Settings, regrouped',
+    body: 'Settings has five tabs for everyday choices: General, Asking and safety, AI model, Accounts and Updates. Everything else is under Advanced: model details, subagents, web search, rules, tools and folders, usage and learning. No setting is gone.' },
+  { id: 'update-line', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Updates wait for you',
+    body: 'When an update is ready, a line under Settings says so, with Restart. Working chats keep going, and the open chat and what you typed come back. With a window open Wingman never restarts without your click. After an update, What\'s new shows here on the welcome screen.' },
   { id: 'composer', since: BASELINE, area: 'chat', target: '#composer', title: 'Tell Wingman what you need',
     body: 'Describe a task in plain words: research a question, sort out admin, or work on a website. Attach files or choose a folder with the clip below it, or drop files on it, and type / for commands.' },
   { id: 'conversation', since: BASELINE, area: 'chat', target: '#conversation', title: 'Watch it work',
@@ -131,6 +135,13 @@ export function newsSince(seenVersion, version, steps = TOUR_STEPS) {
 
 function newsTour(version, steps) {
   return steps.length ? { kind: 'news', version, steps: [newsIntro(version, steps), ...steps] } : null;
+}
+
+// The "What's new" tour of the steps added after seenVersion, up to the
+// installed version, or null when none were. After an update the welcome
+// screen's What's new card offers it (whats-new-view.js, #736).
+export function newsTourSince(seenVersion, version, steps = TOUR_STEPS) {
+  return newsTour(version, newsSince(seenVersion, version, steps));
 }
 
 // What to show at startup: the full tour when no tour was seen, what is new

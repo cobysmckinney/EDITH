@@ -344,7 +344,7 @@ export function installCommandHandlers(ctx) {
     const customErrors = ctx.userTools.filter((t) => t.error).map((t) => `${t.filename} (${t.error})`);
     return (
       `Mode: ${ctx.toolMode}\n` +
-      `Model profile: ${ctx.requestProfile(ctx.toolMode, {}).label} (chosen per provider in the desktop app's Settings, Models)\n` +
+      `Model profile: ${ctx.requestProfile(ctx.toolMode, {}).label} (chosen per provider in the desktop app's Settings, AI model)\n` +
       `Built-in tools: ${builtInNames}\n` +
       (groups ? `Tool groups (sent once loaded with load_tools or by calling one of their tools; reset by /new):\n${groups}\n` : "") +
       `Shell (${SHELL_TOOL_NAME}): ${SHELL_DESCRIPTION}. ` +

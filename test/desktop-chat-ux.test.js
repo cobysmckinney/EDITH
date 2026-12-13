@@ -327,7 +327,7 @@ test("the renderer keeps turn files as bounded plain data", () => {
   assert.equal(Object.values(chat.turns)[0].files, undefined, "an empty list adds nothing");
 });
 
-test("Settings, Storage lists Downloads and Outputs among Wingman's own folders", () => {
+test("Settings, Tools and folders lists Downloads and Outputs among Wingman's own folders", () => {
   assert.equal(FOLDERS.downloads, join(CONFIG_DIR, "downloads"));
   assert.equal(FOLDERS.outputs, join(CONFIG_DIR, "outputs"));
   const settings = readFileSync(join(originalCwd, "src/desktop/renderer/SettingsPanel.jsx"), "utf8");

@@ -2045,7 +2045,7 @@ test("an unattended run that finds the sign-in expired notifies the user once an
     assert.equal(result.sign_in_expired, true);
   }
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(notices, [{ title: "Wingman", message: "Your Microsoft 365 sign-in has expired. Open Wingman Settings, Connections, to sign in again." }]);
+  assert.deepEqual(notices, [{ title: "Wingman", message: "Your Microsoft 365 sign-in has expired. Open Wingman Settings, Accounts, to sign in again." }]);
   await request({ path: "/me/messages" }, { headless: () => false });
   assert.equal(notices.length, 1, "an interactive chat is told in the result instead");
   // Even called directly, the handler refuses an always-ask request unattended.
@@ -2097,7 +2097,7 @@ test("the connection refreshes on a timer, shares one attempt, and notifies once
   session.state.refreshOutcome = { state: "expired", message: "Microsoft needs ada@contoso.example to sign in again (invalid_grant): expired" };
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(connection.lastCheck.state, "expired");
-  assert.deepEqual(notices, [{ title: "Wingman", message: "Your Microsoft 365 sign-in has expired. Open Wingman Settings, Connections, to sign in again." }]);
+  assert.deepEqual(notices, [{ title: "Wingman", message: "Your Microsoft 365 sign-in has expired. Open Wingman Settings, Accounts, to sign in again." }]);
   stop();
   const stopped = session.state.refreshes;
   await new Promise((resolve) => setTimeout(resolve, 60));
@@ -2138,7 +2138,7 @@ test("features' background work starts and stops together, and one failure does 
 });
 
 // ---------------------------------------------------------------------------
-// Settings, Connections
+// Settings, Accounts
 
 test("Settings sign-in requests are checked before they reach the sign-in", () => {
   assert.deepEqual(signInOptions({ cloud: "USGovDoD" }), { cloud: "USGovDoD", method: "browser", tenant: undefined, grantedOnly: false });

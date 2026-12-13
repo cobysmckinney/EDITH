@@ -17,7 +17,7 @@ const SCOPE_NOTES = {
   request: "Applies from the next request.",
   window: "The desktop window uses it the next time it needs it.",
   app: "Wingman uses it the next time it needs it.",
-  provider: "Set with /model, /models or Settings, Models.",
+  provider: "Set with /model, /models or Settings, AI model.",
 };
 
 function sourceText(entry, { source, name }) {

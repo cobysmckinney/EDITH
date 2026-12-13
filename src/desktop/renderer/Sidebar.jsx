@@ -8,6 +8,7 @@ import { whenLabel, useStoredFlag, useDismiss, useFocusAfterRender, RenameField 
 import { BOT_LINKS, navLayout } from './nav-view.js';
 import { shortcutKeys, withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
+import { UpdateLine } from './UpdateLine.jsx';
 
 // Shortcut keys shown in the tooltips of the controls that have one.
 const SHORTCUT_OF = { history: 'history', settings: 'settings', help: 'shortcuts' };
@@ -211,9 +212,12 @@ function SearchButton({ onSearch }) {
 // The sidebar (boards M1, M2): search and New chat; then Needs you, Chats
 // (Done chats are in History) and Bots; then the places as labelled rows (Skills, Memory, History, and
 // Scripts and Changes with the Windows admin pack); Help and Settings at the
-// foot. Places open in the main area and are never tabs. settingsDot: an
-// update waits for an administrator (updates-view.js settingsDot).
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, tasks = null, botsView = 'all', featurePacks, collapsed, onToggle, onSearch, settingsDot = false,
+// foot. Places open in the main area and are never tabs. settingsDot: why
+// Settings is marked ('' for no mark): a problem in the settings file, or an
+// update that waits for an administrator (settingsMark in App.jsx). update:
+// { view, onStatus, onError, onBeforeRestart } for the update line under
+// them (UpdateLine.jsx, #736).
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, tasks = null, botsView = 'all', featurePacks, collapsed, onToggle, onSearch, settingsDot = '', update = null,
   onNewChat, onSelect, onRename, onSettle, onPin, onNavigate, onOpenBot, onRunBot, onManageBot, onRunTask, onNewBot }) {
   const now = useMinuteClock();
   // A bot's chat opens from the bot's row, not from the chat bands.
@@ -244,7 +248,8 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots,
     </nav>
     <nav className="sidebar-foot" aria-label="Help and settings">
       {foot.map(place => <PlaceRow key={place.id} {...place} {...placeProps} domId={place.id === 'settings' ? 'settings' : undefined}
-        dot={place.id === 'settings' && settingsDot ? 'an update needs an administrator' : ''} />)}
+        dot={place.id === 'settings' ? settingsDot : ''} />)}
     </nav>
+    {update && <UpdateLine view={update.view} onStatus={update.onStatus} onError={update.onError} onBeforeRestart={update.onBeforeRestart} />}
   </aside>;
 });

@@ -11,9 +11,11 @@ import { Splash } from './Splash.jsx';
 import { ErrorBoundary } from './ErrorBoundary.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
-import { UpdateBar, FallbackBar } from './UpdateBars.jsx';
-import { settingsDot } from './updates-view.js';
-import { startupTour } from './tour-steps.js';
+import { FallbackBar } from './UpdateBars.jsx';
+import { settingsMark } from './updates-view.js';
+import { saveRestartRestore, takeRestartRestore } from './restart-restore.js';
+import { startupNotice } from './whats-new-view.js';
+import { WhatsNewContext } from './Welcome.jsx';
 import { useStableCallback, NavigationContext, PreferencesContext } from './ui.jsx';
 import { createStore, awaitingUserNotice, waitingOnUser, withBrowserWaits, unknownWindows } from './chat-store.js';
 import { storeReducer, useChatEvents, useSnapshots, useProblems, useOverview, useBots, useProviders } from './window-store.js';
@@ -63,15 +65,22 @@ function useBrowserPanel(onShow) {
   return { view, bookmarks, focusAddress, shortcut, findResult, windowWidth };
 }
 
-// Offers the feature tour once per launch, when the shown chat is ready and
-// nothing waits on the user (first-run setup finishes first): the full tour
-// the first time, what is new after an update that added steps.
-function useStartupTour(ready, startTour) {
+// Once per launch, when the shown chat is ready and nothing waits on the
+// user (first-run setup finishes first): the full tour the first time; after
+// an update, the What's new card on the welcome screen (#736), which stays
+// until dismissed; never an automatic tour then. A release with nothing to
+// say is recorded as seen.
+function useStartupNotice(ready, startTour, showCard) {
   const checked = useRef(false);
   useEffect(() => {
     if (!ready || checked.current) return;
     checked.current = true;
-    api.tour.status().then(view => { const tour = startupTour(view); if (tour) startTour(tour); }).catch(() => { /* no tour this launch */ });
+    api.tour.status().then(view => {
+      const notice = startupNotice(view);
+      if (notice?.kind === 'tour') startTour(notice.tour);
+      else if (notice?.kind === 'card') showCard(notice.card);
+      else if (notice?.kind === 'seen') api.tour.markSeen().catch(() => {});
+    }).catch(() => { /* nothing this launch */ });
   }, [ready]);
 }
 
@@ -157,12 +166,12 @@ export function App() {
   const { providers, setProviders, loadProviders } = useProviders(report, chat?.model, refresh);
   const handlers = useChatHandlers({ storeRef, dispatch, report, layout, pages: requests, reloadBots, setProviders });
   const windowPreferences = useWindowPreferences();
-  // Models whose context window is not known, for Settings, Models (#742); a
+  // Models whose context window is not known, for Settings, AI model (#742); a
   // new list only when the models change.
   const windowsKey = unknownWindows(store.chats).map(item => `${item.providerId}\n${item.model}`).join('\n');
   const windowsUnknown = useMemo(() => unknownWindows(storeRef.current.chats), [windowsKey]);
   // An update view a request returned, held like one main sent (the one
-  // copy: the bar and Settings, Updates both read store.updateStatus).
+  // copy: the update line and Settings, Updates both read store.updateStatus).
   const receiveUpdateStatus = useCallback(view => dispatch({ type: 'events', events: [{ type: 'update-status', view }], now: Date.now() }), []);
 
   useChatEvents(dispatch);
@@ -172,7 +181,23 @@ export function App() {
     const view = await api.chats.list();
     dispatch({ type: 'events', events: [{ type: 'chats:status', ...view }], now: Date.now() });
     dispatch({ type: 'select', chatId: activeChatId });
+    // A restart into an update (#736): the chat that was open, with the
+    // text that was in its message box.
+    const restore = takeRestartRestore();
+    if (restore && view.chats?.some(item => item?.id === restore.chatId)) {
+      if (restore.chatId !== activeChatId) layout.select(restore.chatId);
+      if (restore.text) handlers.restoreUnsent(restore.chatId, restore.text);
+    }
   }, []);
+  // Before Restart: what the next window brings back. The open chat's
+  // message box is on screen, or its draft was kept when it went away.
+  const prepareRestart = useCallback(() => {
+    const chatId = storeRef.current.selectedChatId;
+    const input = document.getElementById('input');
+    const text = input && typeof input.value === 'string' ? input.value : handlers.savedDraft(chatId)?.text ?? '';
+    saveRestartRestore({ chatId, text });
+  }, []);
+  const sidebarUpdate = useMemo(() => ({ view: store.updateStatus, onStatus: receiveUpdateStatus, onError: report, onBeforeRestart: prepareRestart }), [store.updateStatus]);
   useEffect(() => {
     handlers.refreshSessions().catch(report);
     loadProviders();
@@ -190,7 +215,15 @@ export function App() {
     else if (step.area === 'chat') layout.closeSidebarIfNarrow();
   }, []);
   const closeTour = useCallback(() => { setTour(null); api.tour.markSeen().catch(() => { /* offered again next launch */ }); }, []);
-  useStartupTour(splashGone && page === 'chat' && Boolean(summary?.ready) && !chat?.prompt && !store.setupRequired, startTour);
+  // What's new after an update (#736): dismissing it, or finishing its tour, records the release as seen.
+  const [whatsNewCard, setWhatsNewCard] = useState(null);
+  useStartupNotice(splashGone && page === 'chat' && Boolean(summary?.ready) && !chat?.prompt && !store.setupRequired, startTour, setWhatsNewCard);
+  const whatsNew = useMemo(() => (whatsNewCard ? {
+    card: whatsNewCard,
+    onDismiss: () => { setWhatsNewCard(null); api.tour.markSeen().catch(() => { /* shown again next launch */ }); },
+    onTour: () => { setWhatsNewCard(null); startTour(whatsNewCard.tour); },
+    onNotes: () => navigate('settings', 'updates'),
+  } : null), [whatsNewCard]);
 
   const shownBot = summary?.botId ? sidebarBots?.find(bot => bot.id === summary.botId) ?? null : null;
   // Keyboard shortcuts (src/desktop/shortcuts.js): Ctrl+Tab and Ctrl+1..9
@@ -262,7 +295,7 @@ export function App() {
   // The sidebar's button where the window's top left is, while it is hidden.
   const waitingCount = waitingOnUser(list);
   const sidebarOpener = useMemo(() => ({ collapsed, waiting: waitingCount, onShow: layout.showSidebar }), [collapsed, waitingCount]);
-  return <NavigationContext.Provider value={navigate}><PreferencesContext.Provider value={windowPreferences.preferences}><ChatActionsContext.Provider value={handlers.chatActions}><SidebarOpenerContext.Provider value={sidebarOpener}>
+  return <NavigationContext.Provider value={navigate}><PreferencesContext.Provider value={windowPreferences.preferences}><ChatActionsContext.Provider value={handlers.chatActions}><SidebarOpenerContext.Provider value={sidebarOpener}><WhatsNewContext.Provider value={whatsNew}>
     <div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}${panelShown ? ' browser-open' : ''}${browserSolo ? ' browser-solo' : ''}`}>
     <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>
     {/* Each part of the window fails on its own (#771): the rest, and the composer, keep working. */}
@@ -270,7 +303,7 @@ export function App() {
     <Sidebar list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} tasks={sidebarTasks} botsView={requests.botsView} featurePacks={overview?.featurePacks}
       collapsed={collapsed} onToggle={layout.toggleSidebar} onNewChat={handlers.newChat} onSelect={layout.select} onSearch={requests.searchHistory}
       onRename={handlers.rename} onSettle={handlers.settle} onPin={handlers.pin} onNavigate={navigate}
-      onOpenBot={handlers.openBot} onRunBot={handlers.runBot} onManageBot={handlers.manageBot} onRunTask={handlers.runTask} onNewBot={handlers.newBot} settingsDot={settingsDot(store.updateStatus)} />
+      onOpenBot={handlers.openBot} onRunBot={handlers.runBot} onManageBot={handlers.manageBot} onRunTask={handlers.runTask} onNewBot={handlers.newBot} settingsDot={settingsMark(requests.configWarnings, store.updateStatus)} update={sidebarUpdate} />
     </ErrorBoundary>
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={layout.hideSidebar} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="workspace">
@@ -279,8 +312,7 @@ export function App() {
           {/* Solo hides this pane: the side pane shows the toast then (ToastBar). */}
           {toast && !browserSolo && <div className="toast" role={toastKind === 'error' ? 'alert' : 'status'}><span>{toast}</span><button type="button" className="icon-button" onClick={dismissToast} aria-label="Dismiss">×</button></div>}
           {!toast && <DoneNotice notice={handlers.doneNotice} onUndo={handlers.undoDone} onDismiss={handlers.dismissDone} />}
-          <UpdateBar view={store.updateStatus} onStatus={receiveUpdateStatus} onError={report} />
-          <FallbackBar view={store.updateStatus} onError={report} />
+          <FallbackBar view={store.updateStatus} onError={report} onBeforeRestart={prepareRestart} />
           <UncleanExitBar notice={unclean.notice} onDetails={unclean.details} onDismiss={unclean.dismiss} />
           {page === 'chat' && (chat
             ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}
@@ -297,7 +329,7 @@ export function App() {
           <ErrorBoundary area="page" resetKey={page}>
           <SectionPage page={page} onBack={layout.back} refresh={refresh} featurePacks={overview?.featurePacks} sessions={store.sessions} openSessionIds={openSessionIds}
             requests={requests} handlers={handlers} onError={report} onBotsChanged={reloadBots}
-            providers={providers} onProvidersChanged={setProviders} updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} onStartTour={startTour}
+            providers={providers} onProvidersChanged={setProviders} updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} onStartTour={startTour} onBeforeRestart={prepareRestart}
             preferences={windowPreferences.preferences} onPreferences={windowPreferences.save} unknownWindows={windowsUnknown}
             textSize={windowPreferences.textSize} onTextSize={windowPreferences.chooseTextSize} />
           </ErrorBoundary>
@@ -318,5 +350,5 @@ export function App() {
     {handlers.workspacePrompt && <WorkspacePrompt onCancel={handlers.cancelWorkspacePrompt}
       onResumeHere={() => handlers.resume(handlers.workspacePrompt.sessionId, true, handlers.workspacePrompt.query)} />}
     {tour && page === 'chat' && <ErrorBoundary area="tour" overlay><Tour tour={tour} onStep={tourStep} onClose={closeTour} /></ErrorBoundary>}
-  </div></SidebarOpenerContext.Provider></ChatActionsContext.Provider></PreferencesContext.Provider></NavigationContext.Provider>;
+  </div></WhatsNewContext.Provider></SidebarOpenerContext.Provider></ChatActionsContext.Provider></PreferencesContext.Provider></NavigationContext.Provider>;
 }

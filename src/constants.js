@@ -154,7 +154,7 @@ export const SESSION_TITLE_CHARS = 60;
 export const CUSTOM_TITLE_CHARS = 80;
 // History keeps every conversation until it is deleted, within one budget:
 // past either limit the oldest conversations that are not kept (Keep) are
-// removed. Shown in Settings, Storage.
+// removed. Shown in Settings, Tools and folders.
 export const HISTORY_MAX_CONVERSATIONS = 1_000;
 export const HISTORY_MAX_BYTES = 1_000_000_000;
 

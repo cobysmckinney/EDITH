@@ -62,7 +62,7 @@ function UsageSection({ chatId, refresh, onOpenUsage }) {
         {data.priced && <td>{formatCost(period.total.cost)}</td>}
       </tr>)}
     </tbody></table>
-    {!data.priced && <p className="drawer-note">Add token prices in <SettingsLink tab="models" /> to see cost estimates.</p>}
+    {!data.priced && <p className="drawer-note">Add token prices in <SettingsLink tab="model-details" /> to see cost estimates.</p>}
   </section>;
 }
 

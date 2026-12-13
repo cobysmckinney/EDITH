@@ -17,7 +17,7 @@ const NOTHING = () => {};
 // The place's page: Memory, Bots (with the scheduled tasks), Skills, Scripts and Changes
 // (Windows admin pack), History, Help or Settings; null for the chat.
 function placeContent({ page, refresh, featurePacks, sessions, openSessionIds, requests, handlers, onError, onBotsChanged,
-  providers, onProvidersChanged, updateStatus, onUpdateStatus, onStartTour, preferences, onPreferences, unknownWindows, textSize, onTextSize }) {
+  providers, onProvidersChanged, updateStatus, onUpdateStatus, onStartTour, onBeforeRestart, preferences, onPreferences, unknownWindows, textSize, onTextSize }) {
   const windowsAdmin = featurePacks?.windowsAdmin === true;
   switch (page) {
     case 'memory': return <MemoryPage refresh={refresh} focus={requests.memoryFocus} onError={onError} onChanged={NOTHING} onOpenSession={handlers.openSession} />;
@@ -30,8 +30,8 @@ function placeContent({ page, refresh, featurePacks, sessions, openSessionIds, r
       onRename={handlers.renameSession} onKeep={handlers.keepSession} onSearch={handlers.searchSessions} focusSearch={requests.historySearch} />;
     case 'help': return <HelpPage request={requests.helpRequest} onError={onError} />;
     case 'settings': return <SettingsPanel initial={requests.settings} tab={requests.settingsTab} onTab={requests.setSettingsTab} onSave={requests.saveSettings} onError={onError}
-      onEditGuidance={handlers.editGuidance} refresh={refresh}
-      providers={providers} onProvidersChanged={onProvidersChanged} onUseModel={handlers.switchModel} onStartTour={onStartTour}
+      onEditGuidance={handlers.editGuidance} refresh={refresh} configWarnings={requests.configWarnings}
+      providers={providers} onProvidersChanged={onProvidersChanged} onUseModel={handlers.switchModel} onStartTour={onStartTour} onBeforeRestart={onBeforeRestart}
       updateStatus={updateStatus} onUpdateStatus={onUpdateStatus} saving={requests.savingSettings} error={requests.settingsError}
       preferences={preferences} onPreferences={onPreferences} unknownWindows={unknownWindows} textSize={textSize} onTextSize={onTextSize} />;
     default: return null;
