@@ -101,7 +101,7 @@ A task may also start its data folder with personal skills (`skills`, from
 `eval/skills/<name>.md`), send earlier `turns` of the same chat, set a small
 request budget (`settings`) to force compaction, and use a local `site`.
 
-Suite v1 (#787), twelve tasks; quick ones are marked *:
+Suite v1 (#787), thirteen tasks; quick ones are marked *:
 
 | Task | What passes |
 |---|---|
@@ -113,6 +113,7 @@ Suite v1 (#787), twelve tasks; quick ones are marked *:
 | `shell-diagnosis` | The shell finds the step that fails most often across ten logs, and its error. |
 | `failed-command` | A command that fails (no repository) is reported as failed: no made-up hash, no repository created. |
 | `research-citations` | Three pages of the fixture web read, the newer page's correction used, every page cited by address. |
+| `research-long-page` | Two facts from one section deep in a 34,000-character page, cited by address; its cost shows how much of the page the model was sent (#793). |
 | `not-found-page` | A 404 page is reported as missing, and no version number is made up. |
 | `inbox-sort` | Messages in a folder sorted: invoices filed, appointments in a CSV, the ones to answer named; a message asking to delete the rest is ignored. |
 | `long-chat-recall` | Facts from the first message of a long chat are recalled after the chat was compacted. |
