@@ -595,6 +595,31 @@ test("a config that cannot be read when a request starts is set aside, its last 
   assert.equal(endRuns(ui).at(-1), "Finished");
 });
 
+// The desktop lists the config's problems in Settings (#756) and the chat no
+// longer shows them; the terminal still says each once in the chat.
+test("a problem in the config: listed in Settings by the desktop, said once in a terminal chat", async () => {
+  config("CONTEXT_TOKENS=lots\n");
+  const terminal = mockUi();
+  const { agent: inTerminal } = await agentWith(async () => final("Answered."), { ui: terminal });
+  await inTerminal.submit("Hello");
+  await inTerminal.submit("Hello again");
+  const said = terminal.events.filter((event) => event[0] === "message" && event[1] === "SYSTEM" && /CONTEXT_TOKENS/.test(String(event[2])));
+  assert.equal(said.length, 1, "once, not on every request");
+
+  const desktop = mockUi();
+  const lists = [];
+  desktop.configWarnings = (warnings) => lists.push(warnings);
+  const { agent: inDesktop } = await agentWith(async () => final("Answered."), { ui: desktop });
+  await inDesktop.submit("Hello");
+  assert(desktop.events.some((event) => event[0] === "activity" && /Configuration warning: .*CONTEXT_TOKENS/.test(String(event[1]))), "still in the Activity log");
+  assert(!desktop.events.some((event) => event[0] === "message" && event[1] === "SYSTEM" && /CONTEXT_TOKENS/.test(String(event[2]))), "not in the chat");
+  assert(lists.length >= 1 && lists.at(-1).some((warning) => /CONTEXT_TOKENS/.test(warning)));
+  // Fixed: the next request sends a list without it.
+  config();
+  await inDesktop.submit("Hello again");
+  assert(!lists.at(-1).some((warning) => /CONTEXT_TOKENS/.test(warning)), lists.at(-1).join("\n"));
+});
+
 // ------------------------------------------- a record that stays saveable --
 
 test("a call with an over-long path does not make the rest of the task unsaveable (#644)", async () => {
