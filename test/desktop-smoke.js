@@ -7,7 +7,7 @@
 // test. --os-focus (CI) also checks what needs the operating system's focus:
 // the system clipboard and typing into a page. --window-in-front puts a
 // window of its own in front of the app's, to check that the run passes so.
-import { app, BrowserWindow, Menu, clipboard, dialog, nativeTheme, webContents } from 'electron';
+import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeTheme, webContents } from 'electron';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -449,6 +449,46 @@ try {
   // The chat's "⋯" menu (#chat-menu-toggle) and the attach menu (#attach)
   // show their items only while open (#749): open the menu if the item is
   // not there yet, then wait for it.
+  // The update line at the foot of the sidebar (#736): a release ready to
+  // start shows without taking the keyboard, and Restart brings back the
+  // chat in view, its unsent text and the side panel. The restart is this
+  // window loading again: the release itself is not started here.
+  async function checkUpdateLineRestart(chatId) {
+    const draft = 'Draft kept across the restart';
+    let restarts = 0;
+    ipcMain.removeHandler('edith:update-restart');
+    ipcMain.handle('edith:update-restart', () => { restarts++; setTimeout(() => window.webContents.reload(), 50); });
+    try {
+      await fill('#input', draft);
+      await js("document.getElementById('input').focus()");
+      await js("document.getElementById('browser-toggle').click()");
+      await until("!!document.getElementById('browser-panel')");
+      await js("document.getElementById('input').focus()");
+      const current = await js('window.edith.updates.status().then(view => view.current)');
+      window.webContents.send('edith:event', { type: 'update-status', view: { phase: 'idle', available: false, blocker: '', error: '', progress: null, checkedAt: null,
+        channel: 'stable', current, latest: null, fallback: null, ready: { version: '27.2.0', commit: 'c'.repeat(40), releasedAt: new Date().toISOString(), since: new Date().toISOString() } } });
+      await until("document.getElementById('update-line')?.dataset.state === 'ready'");
+      assert.match(await js("document.getElementById('update-line').textContent"), /Wingman 27\.2 is ready.*Working chats keep going\./);
+      assert.equal(await js("document.activeElement?.id"), 'input', 'the update line does not take the keyboard');
+      await shot('update-line-ready');
+      await js("window.beforeRestart = true; document.querySelector('#update-line .primary-button').click()");
+      await waitFor(() => restarts === 1);
+      await until("!window.beforeRestart && !!document.getElementById('conversation')");
+      await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(chatId)}`);
+      await until(`document.getElementById('input')?.value === ${JSON.stringify(draft)}`);
+      await until("!!document.getElementById('browser-panel')");
+      await js("document.getElementById('browser-toggle').click()");
+      await until("!document.getElementById('browser-panel')");
+      // The sidebar made room for the panel before the restart; the next
+      // window does not know that, so it is shown again by hand.
+      if (await js("!!document.querySelector('#sidebar.collapsed')")) await js("document.querySelector('.chat-header .show-sidebar').click()");
+      await until("!document.querySelector('#sidebar.collapsed')");
+      await fill('#input', '');
+    } finally {
+      ipcMain.removeHandler('edith:update-restart');
+      ipcMain.handle('edith:update-restart', () => { throw new Error('No update is ready to start.'); });
+    }
+  }
   async function openMenuFor(itemId, toggleId = 'chat-menu-toggle') {
     const item = `document.getElementById(${JSON.stringify(itemId)})`;
     if (!await js(`!!${item}`)) await js(`document.getElementById(${JSON.stringify(toggleId)}).click()`);
@@ -1987,12 +2027,26 @@ try {
   await until("document.querySelectorAll('#settings-panel-general .setting-toggle').length >= 4");
   await shot('settings');
   const recovery = await js("window.edith.getSettings().then(value => value.recoveryEnabled)");
-  const toggleRecovery = "[...document.querySelectorAll('#settings-panel-general .setting-toggle')].find(toggle => toggle.textContent.includes('Session recovery')).click()";
+  const toggleRecovery = "[...document.querySelectorAll('#settings-panel-general .setting-toggle')].find(toggle => toggle.textContent.includes('Save progress so interrupted work can continue')).click()";
   await js(toggleRecovery);
   await until(`window.edith.getSettings().then(value => value.recoveryEnabled === ${!recovery})`);
   await until("document.querySelector('.settings-status')?.textContent.includes('Saved')");
   await js(toggleRecovery);
   await until(`window.edith.getSettings().then(value => value.recoveryEnabled === ${recovery})`);
+  // Five plain tabs, then Advanced (#756); the arrow keys move along both.
+  assert.equal(await js("[...document.querySelectorAll('.settings-tabs [role=tablist]')].map(list => list.querySelectorAll('[role=tab]').length).join()"), '5,7');
+  await js("document.getElementById('settings-tab-general').focus(); document.getElementById('settings-tab-general').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))");
+  await until("document.getElementById('settings-tab-safety')?.getAttribute('aria-selected') === 'true' && document.activeElement?.id === 'settings-tab-safety'");
+  await until("!!document.querySelector('#settings-panel-safety [data-setting=CONFIRM_TOOLS]')");
+  await js("document.getElementById('settings-tab-updates').click()");
+  await until("document.getElementById('settings-tab-updates')?.getAttribute('aria-selected') === 'true'");
+  await js("document.getElementById('settings-tab-updates').focus(); document.getElementById('settings-tab-updates').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))");
+  await until("document.getElementById('settings-tab-model-details')?.getAttribute('aria-selected') === 'true'");
+  await until("!!document.querySelector('#settings-panel-model-details [data-setting=COMPACTION]') && !!document.querySelector('#settings-panel-model-details [data-setting~=PRICE_INPUT_PER_MTOK]')");
+  await js("document.getElementById('settings-tab-learning').click()");
+  await until("!!document.querySelector('#settings-panel-learning [data-setting=LEARNING]')");
+  await js("document.getElementById('settings-tab-general').click()");
+  await until("!!document.querySelector('#settings-panel-general .settings-group h3')");
   // Appearance (#747), first in General: Text size steps the window's zoom
   // (the file 6.4 reads), Theme goes to nativeTheme and the window's own
   // preferences file, which 6.4 does not read.
@@ -2292,7 +2346,7 @@ try {
   assert.equal(await js("!!document.querySelector('main[aria-label=Skills] .row[data-skill-name=smoke-steps] .skill-id')"), false);
   // One Learning control, in Settings: the page names the mode and links there.
   assert.equal(await js("!!document.querySelector('main[aria-label=Skills] select')"), false);
-  assert.equal(await js("document.querySelector('main[aria-label=Skills] .learning-mode .settings-link')?.textContent"), 'Settings, General');
+  assert.equal(await js("document.querySelector('main[aria-label=Skills] .learning-mode .settings-link')?.textContent"), 'Settings, Learning details');
   await shot('skills');
   await fill('main[aria-label=Skills] .search-field input', 'smoke-steps');
   await until("[...document.querySelectorAll('main[aria-label=Skills] .row')].map(row => row.dataset.skillName).join() === 'smoke-steps'");
@@ -2571,6 +2625,7 @@ try {
     await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(shownChat)} && !!document.getElementById('conversation')`);
   }
   await shot('no-tab-strip');
+  await checkUpdateLineRestart(shownChat);
   window.setSize(520, 650);
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
