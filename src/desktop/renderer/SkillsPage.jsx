@@ -5,7 +5,7 @@ import { PageHeader, Empty, ExpandableRow, SearchField, SettingsLink, useLoader,
 import { skillBadge, skillStatsText, skillSourceText, canEditSkill, suggestionChanges, filterSkills, skippedSkillFiles, LEARNING_MODE_LABELS,
   skillTitle, skillIdText, skillSummaryText } from './learning-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 // A text editor for skill Markdown with Save and Cancel. onSave resolves when
 // the text was saved; main checks it and its refusal is shown here.

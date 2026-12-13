@@ -2,7 +2,7 @@ import React, { memo, useState } from 'react';
 import { Empty, useLoader, formatTokens, SettingsLink } from './ui.jsx';
 import { cachedPercent, formatCost } from './activity-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 const PERIODS = [['24h', '24 hours'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days']];
 
 function money(total) {

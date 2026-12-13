@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { fallbackHeadline, updateBar } from './updates-view.js';
 import { Icon } from './Icons.jsx';
 
-const api = window.edith;
+const api = window.wingman;
 
 // The update bar (updates-view.js updateBar): a downloaded update ready to
 // start, one that needs an administrator to install it, or that install

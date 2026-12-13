@@ -1,4 +1,4 @@
-// window.edith.chats: the open chats, addressed by id (PROTOCOL.md,
+// window.wingman.chats: the open chats, addressed by id (PROTOCOL.md,
 // Methods). Every chat id is checked before the call leaves the window.
 import { arg, chat, events, method, v } from './declare.js';
 

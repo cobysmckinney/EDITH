@@ -4,7 +4,7 @@ import { PageHeader, SearchField } from './ui.jsx';
 import { IS_MAC } from './app-shortcuts.js';
 import { SHORTCUTS_TOPIC_ID, shortcutsTopic, withShortcutsTopic } from './help-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 const SEARCH_DELAY_MS = 150;
 
 // The manual, topic by topic: the commands, the keyboard shortcuts and the

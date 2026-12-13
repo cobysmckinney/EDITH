@@ -190,7 +190,7 @@ function useRouting(chatId, selection, providers) {
   useEffect(() => {
     if (!chatId) return undefined;
     let live = true;
-    window.edith.chats.routing(chatId).then(value => { if (live) setRouting(value); }, () => { if (live) setRouting(null); });
+    window.wingman.chats.routing(chatId).then(value => { if (live) setRouting(value); }, () => { if (live) setRouting(null); });
     return () => { live = false; };
   }, [chatId, key, providers]);
   return routing;

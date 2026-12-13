@@ -1,4 +1,4 @@
-// window.edith.browser: Wingman's browser (the Browser panel). Tab ids,
+// window.wingman.browser: Wingman's browser (the Browser panel). Tab ids,
 // addresses and bounds are checked here and again in main; a page in the
 // browser has no bridge at all.
 import { arg, method, tab, v } from './declare.js';

@@ -1,4 +1,4 @@
-// What the window tells main about an error in it (window.edith.reportRendererError,
+// What the window tells main about an error in it (window.wingman.reportRendererError,
 // saved as a renderer_error debug pack): where it happened, the error's
 // type, and the names and bundle positions of the functions and components
 // it passed through. Never its message, a component's props or any text on

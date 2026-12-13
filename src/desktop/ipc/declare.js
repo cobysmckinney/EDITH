@@ -38,7 +38,7 @@ export const tab = () => arg('tabId', v.string({ pattern: 'TAB_ID' }), { message
 // An artifact of the chat named before it.
 export const artifact = () => arg('id', v.string({ pattern: 'ARTIFACT_ID' }), { message: 'Invalid artifact.' });
 
-// A method of window.edith: its dotted path there ("chats.settle"), the
+// A method of window.wingman: its dotted path there ("chats.settle"), the
 // channel main handles (without the bridge's prefix), and
 //   params   its parameters, in order;
 //   invalid  the refusal when a check without its own message fails;
@@ -53,7 +53,7 @@ export function method(path, channel, { params = [], invalid, rules, doc } = {})
   });
 }
 
-// window.edith.chats.onEvent: a subscription to the event channel, not a call.
+// window.wingman.chats.onEvent: a subscription to the event channel, not a call.
 export function events(path, { doc } = {}) {
   return Object.freeze({ path, events: true, params: Object.freeze([arg('cb')]), ...(doc ? { doc } : {}) });
 }

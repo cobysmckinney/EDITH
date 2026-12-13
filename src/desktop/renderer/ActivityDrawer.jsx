@@ -6,7 +6,7 @@ import { useLoader, formatTokens, whenLabel, CopyButton, SettingsLink } from './
 import { cachedPercent, clockLabel, contextSegments, entryParts, formatCost, logView } from './activity-view.js';
 import { plural } from './text-format.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 // How full the next request is against the model's context window, and
 // what fills it. Numbers only; the main process never sends content here.

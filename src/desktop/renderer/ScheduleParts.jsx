@@ -8,7 +8,7 @@ import { schedulerNotice, offerBackground, backgroundOfferText, backgroundOfferD
 import { outcomeTagClass } from './outcome-tags.js';
 import { refusedStepsLine } from '../../approval-wording.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 // The schedule controls of the Bots page's editor, for bots and tasks alike.
 export function WhenFields({ form, change, allowManual = false }) {

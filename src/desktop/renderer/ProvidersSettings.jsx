@@ -4,7 +4,7 @@ import { Field, ConfirmButton, Toggle, SettingsGroup, SettingRow, MODE_LABEL, pr
 import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForUrl, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
 import { profileView } from '../../model-profiles.js';
 
-const api = window.edith;
+const api = window.wingman;
 const FIRST_PRESET = PROVIDER_PRESETS[0];
 const BLANK = { kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, resource: '', apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '', profile: '' };
 const SHOWN_MODELS = 200;

@@ -6,7 +6,7 @@ import {
   SCRIPT_NAME_INPUT_PATTERN,
 } from './scripts-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 // Everything here is rendered as text: script code, diffs and descriptions
 // never become HTML.

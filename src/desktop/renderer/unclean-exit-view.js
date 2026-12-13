@@ -1,5 +1,5 @@
 // The words of the "Wingman closed unexpectedly" notice (#774;
-// window.edith.uncleanExit, src/desktop/unclean-exit.js).
+// window.wingman.uncleanExit, src/desktop/unclean-exit.js).
 import { formatDate } from './date-format.js';
 
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();

@@ -430,7 +430,7 @@ function updateChat(store, chatId, update) {
   return next === chat ? store : { ...store, chats: { ...store.chats, [chatId]: next } };
 }
 
-// Routes one event from window.edith.chats.onEvent.
+// Routes one event from window.wingman.chats.onEvent.
 export function receiveEvent(store, event, now = Date.now()) {
   if (!event || typeof event !== 'object') return store;
   if (typeof event.chatId === 'string') {

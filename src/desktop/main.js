@@ -303,7 +303,7 @@ const quitGracefully = () => {
 };
 process.on('SIGINT', quitGracefully);
 process.on('SIGTERM', quitGracefully);
-process.on('message', message => { if (message?.type === 'edith:quit') quitGracefully(); });
+process.on('message', message => { if (message?.type === 'wingman:quit') quitGracefully(); });
 // Node removes these once it owns the launcher's IPC channel; never pass them
 // on to tool subprocesses.
 delete process.env.NODE_CHANNEL_FD;

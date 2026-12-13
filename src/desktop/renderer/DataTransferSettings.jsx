@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { SettingsGroup, Toggle, CopyButton, SettingsLink } from './ui.jsx';
 
-const api = window.edith;
+const api = window.wingman;
 
 // Settings, System: moving Wingman's data to another computer.
 // Export writes a folder chosen in the main process's dialog. Import refuses

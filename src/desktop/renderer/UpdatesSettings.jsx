@@ -5,7 +5,7 @@ import { fullTour, latestNews } from './tour-steps.js';
 import { automaticUpdates, updateStatus, progressPercent, progressText, releaseDetails, releaseName } from './updates-view.js';
 import { displayVersion } from '../../update/version-scheme.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 const day = iso => (iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
 const time = iso => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });

@@ -3,8 +3,8 @@
 The desktop runs several chats at once in the main process (`src/desktop/chats.js`).
 Each chat owns one agent: its own conversation, recovery record, cancellation,
 usage, approvals and staged attachments. The renderer talks to it only through
-`window.edith` (`src/desktop/preload.cjs`); every call is an `ipcRenderer.invoke`
-on `edith:<channel>` and the main process rejects requests from any other frame.
+`window.wingman` (`src/desktop/preload.cjs`); every call is an `ipcRenderer.invoke`
+on `wingman:<channel>` and the main process rejects requests from any other frame.
 
 ## Ids and validation
 
@@ -19,8 +19,8 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 
 ## Startup
 
-1. Subscribe: `edith.chats.onEvent(cb)` (all events of all chats).
-2. `edith.ready()` -> `{ activeChatId }`. Restores the open-chat list saved in
+1. Subscribe: `wingman.chats.onEvent(cb)` (all events of all chats).
+2. `wingman.ready()` -> `{ activeChatId }`. Restores the open-chat list saved in
    `~/.edith/desktop-chats.json` (or creates one chat) and starts the active chat
    only (first-run setup prompts appear in that chat). Every other chat shows its
    saved title with `ready: false` and starts when it is first activated, sent to
@@ -28,10 +28,10 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
    handed a task another process finished. A chat reopens its conversation with
    `/resume <sessionId>` when it starts. Calling `ready` again (renderer reload,
    setup finished) is safe and re-sends `chats:status`.
-3. For each chat you show, `edith.chats.snapshot(chatId)` (or `activate`) gives
+3. For each chat you show, `wingman.chats.snapshot(chatId)` (or `activate`) gives
    its buffered events to rebuild the view (see Replay).
 
-## Methods (`window.edith.chats`)
+## Methods (`window.wingman.chats`)
 
 <!-- BEGIN GENERATED ipc chats: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
@@ -73,7 +73,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 ### Bot chats
 
 Each bot has one chat: the conversation the user has with that bot.
-`edith.bots.chat(botId)` resolves its `ChatSummary` (with `botId` set) and makes
+`wingman.bots.chat(botId)` resolves its `ChatSummary` (with `botId` set) and makes
 it the active chat: the chat already open for the bot, else a new chat that
 restores the bot's last conversation. It rejects for an unknown bot. The chat's
 agent is bound to the bot (it answers as the bot, from its mission, notebook
@@ -105,7 +105,7 @@ memory for a chat that is open then.
 sessions of its runs while the bot exists; `openSession`/`resume` still open
 them by id (the Bots page's recent runs do).
 
-History (`window.edith`, all on History's rows, so never a bot's):
+History (`window.wingman`, all on History's rows, so never a bot's):
 
 <!-- BEGIN GENERATED ipc history: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
@@ -119,7 +119,7 @@ History (`window.edith`, all on History's rows, so never a bot's):
 | `setPreferences(changes)` | the same view | Saves `{ autoDoneDays?, showUsage?, modelDone?, theme? }` after checking every value; a shorter `autoDoneDays` and a new `theme` apply at once. |
 <!-- END GENERATED ipc -->
 
-Also on `edith.bots`: `view()` (bots with mission, notebook, recent runs and
+Also on `wingman.bots`: `view()` (bots with mission, notebook, recent runs and
 `unreadReports`), `create(fields)`, `action(id, action, payload)`,
 `notebookHistory(id)`. Loading the view gives every open, idle bot chat the
 reports it is still owed.
@@ -169,7 +169,7 @@ sessionId }`: the renderer opens that bot's chat (`botId`), else that
 task's run (`sessionId`), else that task on the Bots page (`jobId`), else the
 Bots page's Upcoming view.
 
-Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
+Global (not per chat) on `window.wingman`: `sessions()`, `getSettings()`,
 `saveSettings(values)`, `providers()`, `saveProvider(fields)`, `deleteProvider(id)`,
 `enableProvider(id)`, `setBalancing(enabled)`, `refreshProviderCatalogs()`,
 `providerModels(id)`, `checkProvider(fields)`, `useModel(providerId, model, chatId)`, `usageReport(period)`,
@@ -205,8 +205,8 @@ also in `diagnostics()`): import itself refuses while Wingman runs, so the page 
 `command` to run in `terminal` ("PowerShell" on Windows, where the command
 runs the desktop runtime as Node; "a terminal" elsewhere) after closing Wingman. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
 own provider and model, and only that chat must be idle; without one it changes
-the process-wide default. `edith.chats.routing(chatId)` and
-`edith.chats.context(chatId)` return the providers a chat's requests use and
+the process-wide default. `wingman.chats.routing(chatId)` and
+`wingman.chats.context(chatId)` return the providers a chat's requests use and
 its context-window numbers.
 
 `openFolder(name)` opens one of Wingman's own folders by name: `skills`,
@@ -275,7 +275,7 @@ it is no longer saved, otherwise `chats.resume`/`openSession` open it.
 the memory had replaced another, that one is current again. Memory text is
 model-influenced: render it as plain text.
 
-### Browser (`window.edith.browser`)
+### Browser (`window.wingman.browser`)
 
 Wingman's own browser (`src/desktop/browser-view.js`). Its tabs are native views
 owned by the main process; the renderer draws the panel around the shown tab
@@ -424,7 +424,7 @@ action as if the key had been pressed there.
 The agent's side of the browser is the `browser` tool (`src/features/browser.js`),
 whose steps arrive as ordinary `step-start`/`step-finish` events.
 
-### Artifacts (`window.edith.artifacts`)
+### Artifacts (`window.wingman.artifacts`)
 
 Documents a chat created or showed (`create_artifact`, `show_artifact`,
 `src/features/artifacts.js`; a workbook from `write_document`): an HTML
@@ -459,7 +459,7 @@ render them as plain text. A new version of a file keeps its `id` and counts
 
 The page runs in its own in-memory session with no network
 (`src/desktop/artifact-session.js`): it is served from the
-`edith-artifact:` scheme, every other request is cancelled, and it has no
+`wingman-artifact:` scheme, every other request is cancelled, and it has no
 preload. An HTML artifact is served as written, with a content security
 policy that allows only its own inline scripts and styles; a PDF is shown by
 Chromium's PDF viewer; a presentation or workbook is a preview page without
@@ -472,7 +472,7 @@ the address and let the user open it in Wingman's browser with
 `browser.open`); `artifact-view` `{ state }` (an `ArtifactView`)
 when the shown page stopped working.
 
-### Subagents (`window.edith.subagents`)
+### Subagents (`window.wingman.subagents`)
 
 Settings, Subagents. Overrides live in `~/.edith/subagents/settings.json`
 (`src/subagents/settings.js`); the engine re-reads them every model round.
@@ -488,7 +488,7 @@ Settings, Subagents. Overrides live in `~/.edith/subagents/settings.json`
 
 `openFolder('subagents')` opens the personal subagents folder.
 
-### Script library (`window.edith`)
+### Script library (`window.wingman`)
 
 Saved PowerShell scripts in `~/.edith/scripts` (see `src/scripts.js`). Names
 match `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`; the preload rejects anything else
@@ -510,7 +510,7 @@ runs a script: "Ask Wingman to run" only prefills the composer with a
 
 `openFolder('scripts')` opens the library folder.
 
-### Recorded changes (`window.edith`)
+### Recorded changes (`window.wingman`)
 
 The Changes page: Wingman's recorded system changes in `~/.edith/changes`
 (see `src/change-records.js`), read by `src/desktop/changes-data.js`, which the main
@@ -531,7 +531,7 @@ composer with a `change_rollback` / `change_verify` request, and
 
 `openFolder('changes')` opens the folder of all records (Windows only).
 
-### Updates (`window.edith.updates`)
+### Updates (`window.wingman.updates`)
 
 Settings, Updates (`src/desktop/updates.js`). Every method resolves the same
 `UpdateView`; the `update-status` event (see Events) carries it whenever it
@@ -580,7 +580,7 @@ release. `notice` is true in the first window that learns of it: show
 "Wingman <from> did not start, so you are on <current>" once, with Try again
 (`retry()`).
 
-### Feature tour (`window.edith.tour`)
+### Feature tour (`window.wingman.tour`)
 
 <!-- BEGIN GENERATED ipc tour: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
@@ -596,7 +596,7 @@ after setup, when the shown chat is ready and no question is waiting.
 Settings, Updates replays the tour or the newest release's "What's new".
 To announce a feature, add a step whose `since` is the release version.
 
-### Unclean exit (`window.edith.uncleanExit`)
+### Unclean exit (`window.wingman.uncleanExit`)
 
 When the run before this one ended without a clean quit (killed, crashed
 hard, or the computer lost power), the boot guard's launch record says so
@@ -615,7 +615,7 @@ Show "Wingman closed unexpectedly at <time>." (and "Your chats were
 restored." when `restored`) once, with Details opening the pack. There is no
 report action: nothing is sent anywhere.
 
-### Connections (`window.edith.connections`)
+### Connections (`window.wingman.connections`)
 
 Settings, Connections: the Microsoft 365 sign-in (`src/desktop/connections.js`
 over `src/graph/connection.js`). The same sign-in serves the `graph_*` tools
@@ -643,7 +643,7 @@ sign-in (the address is https or empty; the page opens it with
 sign-in lives only in memory. `refreshedAt` is when this process last
 renewed the sign-in; main renews it every `refreshHours` on its own.
 
-### Dictation (`window.edith.dictation`)
+### Dictation (`window.wingman.dictation`)
 
 The composer's microphone and Settings, General, Dictation
 (`src/desktop/dictation.js` over `src/dictation/`). Speech becomes text on
@@ -776,7 +776,7 @@ batched per chat). Events without `chatId` are global.
 | `step-start` / `step-finish` | `{ id, label, target?, parent?, agent? }` / `{ id, ok, summary, detail, duration_ms }`. `label` is `<action> · <target>`, where a file or folder shows by its name; `target` (at most 2,000 characters) is then the whole path or address, for the step's details. `update_plan` has no step (the plan has its own panel). A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A message outside the run (`SYSTEM`, `ERROR`, a `learned` notice) can arrive while a step is running, for example a subagent's approval saved as a rule: place it after the running steps have finished, so the reply is not cut in two between a step and the steps nested under it. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
 | `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `script_run`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
 | `plan` | `{ plan: [{ text, status }] }` |
-| `context-window` | `{ unknown: { providerId, provider, model, assumedTokens } }` when the chat's model does not report its context window and none is saved (Wingman assumes `assumedTokens`), or `{ unknown: null }` once it is known. Sent before each of the chat's requests; replayed with the chat. Never a message in the conversation: mark the model picker ("Set context window") and list the model in Settings, Models, where `window.edith.setModelWindow(providerId, model, tokens)` saves it. |
+| `context-window` | `{ unknown: { providerId, provider, model, assumedTokens } }` when the chat's model does not report its context window and none is saved (Wingman assumes `assumedTokens`), or `{ unknown: null }` once it is known. Sent before each of the chat's requests; replayed with the chat. Never a message in the conversation: mark the model picker ("Set context window") and list the model in Settings, Models, where `window.wingman.setModelWindow(providerId, model, tokens)` saves it. |
 | `continuation` | `{ continuation: { objective, outcome } }` or `{ continuation: null }`: the unfinished task the chat's next message continues (`objective` at most 200 characters; `outcome` such as `Stopped`, `Needs attention`, `Partial`), or none when the next message starts a new task. While the chat is idle, show `Continuing: <objective>` above the message box with "Start a new task instead", which submits `/task new`. Replayed with the chat. |
 | `usage` | `{ text, sessionText }` |
 | `turn-files` | `{ files: [{ id, name, folder, kind }], more }` just before a run's `finished`, when its tools reported files they wrote. `kind`: `created`, `changed`, `moved`, `copied` or `saved` (a document `web_fetch` or Graph downloaded). At most 20 files; `more` counts the rest. List them under the finished reply as plain text with "Show in folder" (`revealFile(chatId, id)`); the paths stay in the main process. |
@@ -893,7 +893,7 @@ A window opened while another process is finishing chats restores them with
 
 `forceQuit()`, and Ctrl+C in the launcher's console, still stop everything.
 
-## Learning loop (`window.edith.learning`)
+## Learning loop (`window.wingman.learning`)
 
 After a qualifying task (see `src/learning/digest.js`) each chat runs one background
 reflection model call and sends a `learned` event when it created, updated or
@@ -923,11 +923,11 @@ and versioned save. Its approval text shows the changed lines; it is refused in 
 
 ## Every method
 
-Each method of `window.edith` is declared once, in the tables in
+Each method of `window.wingman` is declared once, in the tables in
 `src/desktop/ipc/` (#772): `npm run build:ipc` writes `src/desktop/preload.cjs`
 and the method tables of this document from them, and main's `handle()`
 checks every call against the same declaration before the handler runs.
-A method is invoked on `edith:<channel>`. A call whose arguments fail a check
+A method is invoked on `wingman:<channel>`. A call whose arguments fail a check
 rejects with the refusal below, in the preload and again in main; a malformed
 chat, tab or artifact id is refused as `Invalid chat.`, `Invalid tab.` or
 `Invalid artifact.`. An argument not listed is checked only by its handler

@@ -35,8 +35,8 @@ function bridgeWith(answer) {
 
 test("a refused call shows only Wingman's own sentence, without Electron's IPC wrapper", async () => {
   const { api } = bridgeWith((channel) => {
-    if (channel === "edith:learning-edit") throw new Error("Error invoking remote method 'edith:learning-edit': SkillEditError: Not saved: it is empty.");
-    if (channel === "edith:sessions") throw new Error("Error invoking remote method 'edith:sessions': Error: History could not be read.");
+    if (channel === "wingman:learning-edit") throw new Error("Error invoking remote method 'wingman:learning-edit': SkillEditError: Not saved: it is empty.");
+    if (channel === "wingman:sessions") throw new Error("Error invoking remote method 'wingman:sessions': Error: History could not be read.");
     throw new Error("Plain refusal.");
   });
   await assert.rejects(api.learning.edit("x", "", 1), (error) => error.message === "Not saved: it is empty.");
@@ -88,7 +88,7 @@ test("the preload passes on only a well-formed report", async () => {
   const report = { kind: "component", area: "activity", name: "TypeError", frames: ["Vt (index.js:1:2)"], components: [], extra: "dropped" };
   assert.equal(await api.reportRendererError(report), true);
   // Made in the preload's own realm: compared as JSON.
-  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ["edith:renderer-error", { kind: "component", area: "activity", name: "TypeError", frames: ["Vt (index.js:1:2)"], components: [] }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ["wingman:renderer-error", { kind: "component", area: "activity", name: "TypeError", frames: ["Vt (index.js:1:2)"], components: [] }]);
   for (const bad of [null, { ...report, kind: "other" }, { ...report, area: "Not An Area" }, { ...report, frames: "Vt" },
     { ...report, frames: Array(26).fill("a") }, { ...report, components: ["x".repeat(201)] }, { ...report, name: 5 }]) {
     await assert.rejects(api.reportRendererError(bad), /Invalid error report\./);

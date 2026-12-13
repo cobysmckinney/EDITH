@@ -11,7 +11,7 @@ import { mayTakeFocus, usePromptFocus } from './focus-policy.js';
 import { IS_MAC } from './app-shortcuts.js';
 import { PanelHead } from './PanelHead.jsx';
 
-const api = window.edith;
+const api = window.wingman;
 const COMMAND = IS_MAC ? 'Cmd' : 'Ctrl';
 // How long a press on Back or Forward is held before its history opens.
 const HOLD_MS = 450;
