@@ -11,6 +11,7 @@ import { MAX_PARALLEL_TOOLS, APPROVALS_PATH } from "../constants.js";
 import { isReadOnlyTool, TOOL_DEFINITIONS } from "../tool-definitions.js";
 import { boundToolResult, toolOperationKey, toolResultFingerprint, awaitWithSignal, isToolFailure } from "../tool-results.js";
 import { toolResultMessage } from "../protocol.js";
+import { referenceLargeResult } from "../result-store.js";
 import { toolStepSummary } from "../tool-presentation.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { modeName, WAITING_FOR_ANSWER } from "../approval-wording.js";
@@ -414,7 +415,12 @@ export function installToolDispatch(ctx) {
       for (const [i, { tool, index }] of batch.entries()) {
         const result = boundToolResult(results[i]);
         recordToolOutcome(turn, tool, result);
-        history[resultStart + index] = toolResultMessage(tool, withGroupNote(withRepeatNote(turn, tool, result), loadedGroups.get(tool)), mode);
+        // What the request carries: a large result is saved in the
+        // conversation's folder and sent as a preview (src/result-store.js).
+        const sent = referenceLargeResult(withGroupNote(withRepeatNote(turn, tool, result), loadedGroups.get(tool)),
+          { conversationId: ctx.conversationId, tool: tool.name });
+        telemetry.toolFinished(tool, sent, Date.now() - (toolStarts.get(tool) ?? Date.now()));
+        history[resultStart + index] = toolResultMessage(tool, sent, mode);
         if (isToolFailure(result) && !result.blocked_by_verification && !readOnly(turn, tool)) sequenceFailure ||= tool.name;
       }
       unsaved = true;
@@ -497,7 +503,6 @@ export function installToolDispatch(ctx) {
   // screenshot and outstanding-verification state.
   function recordToolOutcome(turn, tool, result) {
     const { sink } = turn;
-    telemetry.toolFinished(tool, result, Date.now() - (toolStarts.get(tool) ?? Date.now()));
     // Always close the step, even after /stop, so no UI step keeps spinning;
     // a cancelled result carries its own stopped/not-executed status.
     sink.toolFinished(tool, result);
@@ -576,7 +581,7 @@ export function installToolDispatch(ctx) {
   function queueFeatureImage(turn, tool, result) {
     const path = featureResultImage(tool, result);
     if (!path) return;
-    try { turn.pendingImages.push(imageMessageForFile(path, `Image from the preceding ${tool.name} result. Inspect it for the current task.`)); }
+    try { turn.pendingImages.push(imageMessageForFile(path, `Image from the preceding ${tool.name} result. Inspect it for the current task.`, turn.modelProfile?.imageDetail ?? "auto")); }
     catch { turn.sink.activity(`The image from ${tool.name} could not be read; only its text result was sent to the model.`); }
   }
 

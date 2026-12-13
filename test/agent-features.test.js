@@ -358,11 +358,12 @@ test("the agent asks the model for a summary when the request budget is exceeded
   const { agent, ui } = await agentWith(async (messages) => {
     count++;
     prompts.push(messages);
-    if (count === 1) return callsWith(["large_read"]);
+    // Four results just under what a request carries of one (#793).
+    if (count === 1) return callsWith(...Array.from({ length: 4 }, (_, part) => ["large_read", { part }]));
     if (count === 2) return final("Found the config in etc/app.conf");
     if (count === 3) return final("Goals: audit config. Findings: config lives in etc/app.conf.");
     return final("done");
-  }, [custom("large_read", () => ({ content: "x".repeat(45_000) }), "read-only")]);
+  }, [custom("large_read", ({ part }) => ({ content: `${part} ${"x".repeat(10_000)}` }), "read-only")]);
   await agent.submit("Audit the app config");
   config("MAX_CONTEXT_CHARS=50000\nKEEP_RECENT_MESSAGES=1\nOLD_RESULT_CHARS=0\n");
   await agent.submit("Continue with the next check");
@@ -370,6 +371,27 @@ test("the agent asks the model for a summary when the request budget is exceeded
   assert.match(prompts[2][0].content, /^You are compacting the earlier part/);
   assert.match(agent.conversation[0].content, /config lives in etc\/app\.conf/);
   assert.ok(ui.events.some((event) => String(event[1]).startsWith("Context compacted (model summary)")));
+  agent.quit();
+});
+
+test("a large tool result is saved in the conversation's folder and the request carries a preview (#793)", async () => {
+  const { TOOL_RESULTS_DIR, SENT_RESULT_CHARS } = await import("../src/constants.js");
+  const page = `# Report\n\n${Array.from({ length: 60 }, (_, index) => `## Part ${index}\n${`Finding ${index}. `.repeat(50)}`).join("\n\n")}`;
+  const prompts = [];
+  let count = 0;
+  const { agent } = await agentWith(async (messages) => {
+    prompts.push(messages);
+    count++;
+    if (count === 1) return callsWith(["long_report", {}]);
+    return final("done");
+  }, [custom("long_report", () => ({ content: page }), "read-only")]);
+  await agent.submit("Read the report");
+  const result = prompts[1].find((message) => message.role === "tool");
+  assert.ok(result.content.length <= SENT_RESULT_CHARS, `${result.content.length} characters sent`);
+  const sent = JSON.parse(result.content);
+  assert.equal(join(sent.full_output_path, ".."), join(TOOL_RESULTS_DIR, agent.conversationId));
+  assert.equal(readFileSync(sent.full_output_path, "utf8"), page);
+  assert.equal(agent.conversation.find((message) => message.role === "tool").content, result.content, "history holds what was sent");
   agent.quit();
 });
 

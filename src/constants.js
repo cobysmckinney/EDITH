@@ -29,6 +29,9 @@ export const DOWNLOADS_DIR = join(CONFIG_DIR, "downloads");
 export const BROWSER_PROFILE_DIR = join(CONFIG_DIR, "browser");
 // Documents Wingman creates as artifacts when no other place is given.
 export const ARTIFACTS_DIR = join(CONFIG_DIR, "artifacts");
+// Large tool results saved whole, one folder per conversation
+// (src/result-store.js); 6.4 does not look here (#826).
+export const TOOL_RESULTS_DIR = join(CONFIG_DIR, "tool-results");
 export const SCHEDULE_PATH = join(CONFIG_DIR, "schedule.json");
 export const SCHEDULE_RUNS_DIR = join(CONFIG_DIR, "schedule-runs");
 export const BOTS_DIR = join(CONFIG_DIR, "bots");
@@ -106,6 +109,9 @@ export const DEFAULT_KEEP_RECENT_MESSAGES = 8;
 // Earlier turns' tool results are sent shortened to this many characters.
 export const DEFAULT_OLD_RESULT_CHARS = 3_000;
 export const MAX_TOOL_RESULT_CHARS = 60_000;
+// The most of one tool result a request carries (#793): a larger result is
+// saved whole and sent as a preview with its file's path (src/result-store.js).
+export const SENT_RESULT_CHARS = 12_000;
 
 // Request tuning defaults. Values are optional: Wingman only sends the fields the
 // user configures, so gateways that reject unknown keys keep working.
