@@ -9,7 +9,7 @@
 // same way, and the terminal is never it, even when this runs on Electron as
 // Node (CI on Windows). Both must be set before
 // Wingman's modules load, so everything below imports them dynamically.
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -117,6 +117,35 @@ async function run(mode, runtime = "api") {
   await agent.submit("Now put each line of the report into the CRM's contact form as its own record.");
   agent.quit();
   if (sent.length !== REQUESTS.length) throw new Error(`${mode}: expected ${REQUESTS.length} requests, got ${sent.length}.`);
+  return sent;
+}
+
+// A 50,000-character AGENTS.md in the workspace (#799): one native request,
+// whose guidance must stay within MAX_AGENTS_TOTAL_CHARS. Fifty sections of
+// a heading and a paragraph each, so the shortened file lists the rest by
+// heading.
+const LONG_GUIDANCE = Array.from({ length: 50 }, (_, index) =>
+  `## Rule ${String(index + 1).padStart(2, "0")}\n${"Keep this project's conventions in mind. ".repeat(24).trim()}\n`).join("\n").padEnd(50_000, ".");
+async function runWithGuidance() {
+  writeFileSync(CONFIG_PATH, "MODEL_RUNTIME=api\nAPI_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
+  process.env.TOOL_MODE = "native";
+  process.env.MODEL_RUNTIME = "api";
+  const guidancePath = join(workspace, "AGENTS.md");
+  writeFileSync(guidancePath, LONG_GUIDANCE);
+  const sent = [];
+  const executeLlmCall = async (messages, _onText, _signal, options = {}) => {
+    sent.push(normalized({ messages, tools: options.tools ?? null }));
+    return final("The report has 800 lines.");
+  };
+  const chatDone = surface === "desktop" ? { chatDone: { offered: () => true } } : {};
+  const agent = createAgent(mockUi(), { executeLlmCall, loadCustomTools: async () => [], processHooks: false, ...chatDone });
+  try {
+    await agent.start();
+    await agent.submit(`Read ${BIG_FILE} and tell me what it covers.`);
+  } finally {
+    agent.quit();
+    unlinkSync(guidancePath);
+  }
   return sent;
 }
 
@@ -232,8 +261,13 @@ try {
   // in the runtime's own form (src/model-runtimes/common.js).
   const claude = await run("bridge", "claude");
   const codex = await run("bridge", "codex");
+  const guided = await runWithGuidance();
   const result = { native: measure("native", native), bridge: measure("bridge", bridge),
     "runtime-claude": measure("runtime", claude), "runtime-codex": measure("runtime", codex) };
+  // guidance: what the AGENTS.md adds to the client context of the same first request.
+  const first = measure("native", guided).turn1_round1;
+  result["native-agents-50k"] = { turn1_round1: { chars: first.chars, context: first.context, tail: first.tail,
+    guidance: first.context - result.native.turn1_round1.context, volatile_before_conversation: first.volatile_before_conversation } };
   // REQUEST_BUDGET_DUMP=<folder>: also write each request as measured, to
   // see what a snapshot difference is made of.
   const dump = process.argv[4] || "";
