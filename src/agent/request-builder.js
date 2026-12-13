@@ -15,6 +15,7 @@ import { memorySnapshot, memoryChangesText } from "../memory.js";
 import { featureContextCategories, featureTurnNotes } from "../features/index.js";
 import { LEARN_NOTE_TITLE, learnStandards } from "../learning/from-source.js";
 import { cappedTuning } from "./output-cap.js";
+import { unresolvedStepNotes } from "./unresolved-steps.js";
 
 // Sent in place of a screenshot that does not fit the request.
 export const OMITTED_IMAGE_NOTE = "The image from the previous step could not be attached: the request is at its size limit. " +
@@ -51,7 +52,9 @@ export function installRequestBuilder(ctx) {
     if (ctx.latestTaskUpdate?.taskId === ctx.activeTaskEvidence?.taskId && ctx.latestTaskUpdate.status === 'applied') {
       notes['Task correction (continuation note)'] = `An update was applied. Current correction: ${ctx.latestTaskUpdate.text.slice(0, 500)}${ctx.latestTaskUpdate.text.length > 500 ? ' [note abbreviated; consult saved task history before acting]' : ''}. Do not replay earlier proposed actions.`;
     }
-    return Object.entries(notes).filter(([, text]) => text && String(text).trim()).map(([name, text]) => `\n${name.toUpperCase()}\n${text}`);
+    return [...Object.entries(notes).filter(([, text]) => text && String(text).trim()).map(([name, text]) => `\n${name.toUpperCase()}\n${text}`),
+      // What the task left unresolved, from Wingman's record (#794).
+      ...unresolvedStepNotes(turn.taskEvidence, { mode: turn.mode, plan: ctx.plan })];
   }
 
   // The conversation's request inputs: the client context categories, the
