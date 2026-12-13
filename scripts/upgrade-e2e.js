@@ -563,6 +563,9 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
     await step("Uninstall", async (check) => {
       const removed = await wingman(["uninstall", "--yes"]);
       check.ok(removed.code === 0, `wingman uninstall finished (exit code ${removed.code})`);
+      // The administrator's steps it started (a PowerShell of their own), seen at once.
+      const admins = machine ? adminStepProcesses() : [];
+      if (machine) check.note(`administrator's steps running after the uninstall ended: ${admins.length ? admins.join("; ") : "none"}`);
       const gone = (path) => () => !existsSync(path);
       check.ok(await waitFor(gone(installRoot)), `${installRoot} is removed`);
       check.ok(await waitFor(() => terminalCommands().length === 0, { timeoutMs: 60_000 }), "the edith and wingman commands are removed");
@@ -580,6 +583,7 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
           [!existsSync(data), `${data} is removed${left(data)}`], [taskGone(), `the ${UPDATE_TASK_NAME} task is removed`],
           [detectionGone(), "HKLM\\SOFTWARE\\Wingman is removed"]];
         for (const [, text] of results.filter(([ok]) => !ok)) check.note(`NOT: ${text}`);
+        if (results.some(([ok]) => !ok)) await diagnoseAdminSteps(check, { env, root: installRoot, admins });
         for (const [ok, text] of results) check.ok(ok, text);
       } else {
         const runtimeLeft = existsSync(join(runtimes, runtimeName));
@@ -595,6 +599,33 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
   report.finishedAt = new Date().toISOString();
   report.ok = !failed;
   return report;
+}
+
+// The PowerShell processes started with -EncodedCommand (the uninstall's
+// administrator's steps), as "pid name".
+function adminStepProcesses() {
+  const host = powerShellHost(process.env);
+  const script = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'EncodedCommand' -and $_.Name -match '^(pwsh|powershell)' } | ForEach-Object { \"$($_.ProcessId) $($_.Name)\" }";
+  const listed = spawnSync(host.path, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, env: powerShellChildEnv(host, process.env) });
+  return String(listed.stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+}
+
+// When an uninstall under Program Files left its administrator's parts:
+// the same steps (src/update/uninstall.js adminRemovalScript, in
+// withAdminTemp, as runAdminSteps runs them), run here with their output
+// kept, so the job says whether the steps fail or never ran. The test fails
+// all the same.
+async function diagnoseAdminSteps(check, { env, root, admins }) {
+  const { adminRemovalScript } = await import("../src/update/uninstall.js");
+  const { withAdminTemp } = await import("../src/update/admin-temp.js");
+  const { elevatedPowerShellHost } = await import("../src/windows-system.js");
+  const host = elevatedPowerShellHost();
+  const script = withAdminTemp(adminRemovalScript([join(programFilesFolder(), "Wingman", "electron")], 0,
+    { updateTask: true, updateInbox: true, detectionRoot: root }));
+  const ran = await run(host.path, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+    { env: powerShellChildEnv(host, env), label: "administrator's steps, again", timeoutMs: 180_000 });
+  check.note(`diagnosis: the administrator's steps ${admins.length ? "were running" : "were not running"} after the uninstall; run again here they exit with ${ran.code}` +
+    `${ran.stderr.trim() ? `, saying: ${ran.stderr.trim().split(/\r?\n/).slice(-6).join(" / ")}` : ""}; afterwards Program Files\\Wingman ${existsSync(join(programFilesFolder(), "Wingman")) ? "is still there" : "is gone"}`);
 }
 
 function lastLine(text) {
