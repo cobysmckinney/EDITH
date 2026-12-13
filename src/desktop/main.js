@@ -58,6 +58,8 @@ import { createArtifactManager } from './artifact-view.js';
 import { setArtifactHost } from '../artifacts/host.js';
 import { ARTIFACT_KINDS, artifactKindOf, opensInOwnApp } from '../artifacts/kinds.js';
 import { ARTIFACT_ID } from '../artifacts/store.js';
+import { CHANNEL_PREFIX, EVENT_CHANNEL, checkArguments } from './ipc/contract.js';
+import { methodForChannel } from './ipc/index.js';
 import { browserRunServer } from '../browser/run-channel.js';
 import { createDictationController, microphonePermissions, workerEnvironment } from './dictation.js';
 import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
@@ -125,12 +127,15 @@ const noteAlive = () => { try { noteLaunchAlive('desktop', { ...LAUNCHED_RELEASE
 const closeLaunchRecord = () => { try { closeLaunch('desktop', LAUNCHED_RELEASE); } catch { /* the record is best effort */ } };
 // Teardown on quit, held back while the open window may still cancel it (#499).
 const onQuit = createQuitTeardown({ app, decided: () => !window || window.isDestroyed() || closing || stopEverything });
+// A channel's handler. Its declaration (src/desktop/ipc/) checks every call
+// with the same checks the preload ran before the handler sees it.
 function handle(name, handler) {
-  ipcMain.handle(`edith:${name}`, (event, ...args) => {
+  const method = methodForChannel(name);
+  ipcMain.handle(`${CHANNEL_PREFIX}${name}`, (event, ...args) => {
     if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== page) {
       throw new Error('Untrusted desktop request.');
     }
-    return handler(...args);
+    return handler(...checkArguments(method, args));
   });
 }
 
@@ -150,7 +155,7 @@ function changesData() {
 
 // Sends to the renderer only while the window and its contents are alive.
 function sendEvent(event) {
-  if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('edith:event', event);
+  if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(EVENT_CHANNEL, event);
 }
 // Events that belong to no chat (scheduler, incidents, debug packs).
 const globalActivity = (text, level) => sendEvent({ type: 'activity', ...activityFields(text, level) });
