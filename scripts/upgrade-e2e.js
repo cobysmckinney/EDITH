@@ -275,6 +275,21 @@ function filesUnder(folder, base = folder) {
   });
 }
 
+// Up to limit entries under folder (folders end in /), for a message.
+function entriesUnder(folder, limit = 25, prefix = "") {
+  let entries = [];
+  try { entries = readdirSync(join(folder, prefix), { withFileTypes: true }); } catch { return []; }
+  const found = [];
+  for (const entry of entries) {
+    if (found.length >= limit) break;
+    const name = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const folderEntry = entry.isDirectory() && entryKind(join(folder, name)) === "folder";
+    found.push(folderEntry ? `${name}/` : name);
+    if (folderEntry && name.split("/").length < 3) found.push(...entriesUnder(folder, limit - found.length, name));
+  }
+  return found.slice(0, limit);
+}
+
 const fileHash = (path) => { try { return sha256(readFileSync(path)); } catch { return null; } };
 const realPath = (path) => { try { return realpathSync.native(path); } catch { return null; } };
 
@@ -291,9 +306,10 @@ export function testFolders(work) {
     // names no folder that does not exist: they are made, as every profile
     // has them, so the shortcuts go there too. The Start Menu under APPDATA
     // too, for what reads it from there. Nothing is installed in the home's
-    // AppData, which an administrator's uninstall would keep.
+    // AppData, which an administrator's uninstall would keep. WindowsApps
+    // too: 6.4 writes the edith command only into one that exists.
     shortcuts: [win32.join(home, "Desktop"), win32.join(home, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs"),
-      at("appdata", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs")] };
+      at("appdata", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs"), at("appdata", "Local", "Microsoft", "WindowsApps")] };
 }
 
 // The environment every Wingman process of the test gets: its own home and
@@ -416,7 +432,9 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
       check.ok(existsSync(electron), `the desktop runtime is at ${electron}`);
       const version = await wingman(["--version"]);
       check.ok(version.code === 0 && version.stdout.includes(`Wingman ${sixFour.version}`), `wingman --version says Wingman ${sixFour.version}`);
-      check.note(`Shortcuts: ${shortcuts().filter((path) => !shortcutsBefore.includes(path)).join(", ") || "none new"}; commands: ${terminalCommands().join(", ") || "none"}`);
+      const made = shortcuts().filter((path) => !shortcutsBefore.includes(path));
+      check.ok(made.length > 0, `6.4's setup made its shortcuts: ${made.join(", ")}`);
+      check.ok(terminalCommands().length > 0, `6.4's setup made the edith command: ${terminalCommands().join(", ")}`);
     });
 
     await step(`Stand-in data written by ${sixFour.version}`, async (check) => {
@@ -551,13 +569,18 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
       const left = shortcuts().filter((path) => !shortcutsBefore.includes(path));
       check.ok(left.length === 0, `no Wingman shortcut is left${left.length ? `: ${left.join(", ")}` : ""}`);
       if (machine) {
-        check.ok(await waitFor(gone(machineWingman)), `${machineWingman} is removed`);
+        // The administrator's steps run once the uninstall has ended; each
+        // part is checked, and what is left is named, before any fails.
         const data = join(programDataFolder(), "Wingman");
-        check.ok(await waitFor(gone(data)), `${data} is removed`);
-        const task = spawnSync(windowsSystemTool("schtasks.exe"), ["/query", "/tn", UPDATE_TASK_NAME], { windowsHide: true, stdio: "ignore" });
-        check.ok(task.status !== 0, `the ${UPDATE_TASK_NAME} task is removed`);
-        const detection = spawnSync(windowsSystemTool("reg.exe"), ["query", "HKLM\\SOFTWARE\\Wingman"], { windowsHide: true, stdio: "ignore" });
-        check.ok(detection.status !== 0, "HKLM\\SOFTWARE\\Wingman is removed");
+        const taskGone = () => spawnSync(windowsSystemTool("schtasks.exe"), ["/query", "/tn", UPDATE_TASK_NAME], { windowsHide: true, stdio: "ignore" }).status !== 0;
+        const detectionGone = () => spawnSync(windowsSystemTool("reg.exe"), ["query", "HKLM\\SOFTWARE\\Wingman"], { windowsHide: true, stdio: "ignore" }).status !== 0;
+        await waitFor(() => !existsSync(machineWingman) && !existsSync(data) && taskGone() && detectionGone(), { timeoutMs: 200_000, everyMs: 2000 });
+        const left = (folder) => (existsSync(folder) ? `: left ${entriesUnder(folder).join(", ") || "empty"}` : "");
+        const results = [[!existsSync(machineWingman), `${machineWingman} is removed${left(machineWingman)}`],
+          [!existsSync(data), `${data} is removed${left(data)}`], [taskGone(), `the ${UPDATE_TASK_NAME} task is removed`],
+          [detectionGone(), "HKLM\\SOFTWARE\\Wingman is removed"]];
+        for (const [, text] of results.filter(([ok]) => !ok)) check.note(`NOT: ${text}`);
+        for (const [ok, text] of results) check.ok(ok, text);
       } else {
         const runtimeLeft = existsSync(join(runtimes, runtimeName));
         check.note(`the desktop runtime in this user's AppData ${runtimeLeft ? "is kept: the test runs as an administrator, whose uninstall keeps the user's own folders" : "is removed"}`);
