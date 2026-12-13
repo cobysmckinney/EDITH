@@ -30,7 +30,7 @@ import { posixCommandPath, TERMINAL_COMMAND_NAMES, terminalCommandPath } from ".
 import { readEnv } from "../env-names.js";
 import { terminalInput, releaseTerminalInput } from "../console-input.js";
 import { powerShellLiteral, runElevated } from "./elevate.js";
-import { inboxFolders, UPDATE_TASK_NAME } from "./system-task.js";
+import { UPDATE_TASK_NAME } from "./system-task.js";
 import { DETECTION_KEY_POWERSHELL, detectionRemovalLine } from "./detection.js";
 
 export const UNINSTALL_USAGE = [
@@ -263,7 +263,9 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
   // to a copy under Program Files\Wingman.
   if (machineFolder && sameText(platform)(resolve(root, "..")) === sameText(platform)(resolve(machineFolder))) {
     admin.push({ label: "Wingman Update task (installs updates for every user of this computer)", path: UPDATE_TASK_NAME, updateTask: true });
-    const { parent } = inboxFolders(systemFolders);
+    // ProgramData\Wingman (inboxFolders in system-task.js), joined as
+    // machineFolder is so a stand-in is found on any system.
+    const parent = join(knownMachineFolders(systemFolders).programData, "Wingman");
     if (existsSync(parent)) admin.push({ label: "Update inbox (files the update task had not used yet) and running-copy records", path: parent, bytes: pathSize(parent), updateInbox: true });
   }
   // Removed by the administrator's step once the install folder is gone.
