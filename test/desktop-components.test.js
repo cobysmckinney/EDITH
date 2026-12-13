@@ -11,7 +11,7 @@ import { SCENARIOS } from "../site/demo/scenarios.js";
 
 const { PromptCard } = await import("../src/desktop/renderer/ApprovalCard.jsx");
 const { Composer, MODES } = await import("../src/desktop/renderer/Composer.jsx");
-const { MODE_NAMES } = await import("../src/approval-wording.js");
+const { MODE_NAMES, ANSWER_PLACEHOLDER } = await import("../src/approval-wording.js");
 const { Sidebar } = await import("../src/desktop/renderer/Sidebar.jsx");
 
 const NOOP = () => {};
@@ -130,8 +130,15 @@ test("the message box: Send when idle, Follow up while a task runs, closed while
   assert.match(composerSource, /<button id="folder-pick"[^>]* disabled={locked}/);
   assert.ok(composerSource.includes("<AttachMenu folder={folder} locked={waiting || busy}"));
 
-  const asking = markup(Composer, { ...base, busy: true, waiting: true });
-  assert.match(asking, /<textarea id="input"[^>]* placeholder="Answer the question above first" disabled=""/);
+  // A card waits (#742, board M3): no Send and no Follow up, and the box says where to answer.
+  const asking = markup(Composer, { ...base, busy: true, waiting: true, answering: true });
+  assert.match(asking, new RegExp(`<textarea id="input"[^>]* placeholder="${ANSWER_PLACEHOLDER}" disabled=""`));
+  assert.equal(ANSWER_PLACEHOLDER, "Answer the request above");
+  assert.match(asking, /<button id="send"[^>]* hidden=""/);
+  assert.match(asking, /<button id="update-task"[^>]* hidden=""/);
+  // A chat another Wingman process is finishing waits too, without a card to answer.
+  const background = markup(Composer, { ...base, busy: true, waiting: true });
+  assert.match(background, /placeholder="Wingman is finishing this task in the background…" disabled=""/);
   // A bot's chat names the bot; no mode chip without a mode.
   const bot = markup(Composer, { ...base, busy: false, waiting: false, mode: undefined, recipient: "Inbox bot" });
   assert.match(bot, /aria-label="Message Inbox bot"/);
