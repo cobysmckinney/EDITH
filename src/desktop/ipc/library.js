@@ -17,7 +17,7 @@ export default [
     doc: {
       table: 'learning',
       returns: '`{ mode, dailyLimit, suggestions, memorySuggestions, archived, skillWarnings }`',
-      notes: '`mode`: `auto`, `suggest` or `off` (`LEARNING` in `~/.edith/config`). `suggestions` are for the Skills page; suggested memories are in `memorySuggestions` (`{ id, kind: \'memory\', createdAt, reason, name, title, preview }`), reviewed on the Memory page with `decide`. `skillWarnings`: `[{ file, reason }]`, one per file in `~/.edith/skills` that did not load (too long, a malformed metadata block, unreadable): the file\'s name and the reason, never its text. The same lines go to Activity once per change; the Skills page does not show them yet.',
+      notes: '`mode`: `auto`, `suggest` or `off` (`LEARNING` in `{dataDir}/config`). `suggestions` are for the Skills page; suggested memories are in `memorySuggestions` (`{ id, kind: \'memory\', createdAt, reason, name, title, preview }`), reviewed on the Memory page with `decide`. `skillWarnings`: `[{ file, reason }]`, one per file in `{dataDir}/skills` that did not load (too long, a malformed metadata block, unreadable): the file\'s name and the reason, never its text. The same lines go to Activity once per change; the Skills page does not show them yet.',
     },
   }),
   method('learning.history', 'learning-history', {
@@ -54,7 +54,7 @@ export default [
     doc: {
       table: 'learning',
       returns: '`{ action, name }`',
-      notes: 'Moves to or from `~/.edith/skills/.archive`; never deletes. `unarchive` takes a `name` from the view\'s `archived` list: the skill\'s name, or `<name>.<number>` for a further archived skill of the same name (it comes back as `<name>`).',
+      notes: 'Moves to or from `{dataDir}/skills/.archive`; never deletes. `unarchive` takes a `name` from the view\'s `archived` list: the skill\'s name, or `<name>.<number>` for a further archived skill of the same name (it comes back as `<name>`).',
     },
   }),
   method('learning.unarchive', 'learning-unarchive', {
@@ -116,7 +116,7 @@ export default [
     doc: {
       table: 'scripts',
       returns: '`scripts()` result',
-      notes: 'Moves the script to `~/.edith/scripts/.archive`.',
+      notes: 'Moves the script to `{dataDir}/scripts/.archive`.',
     },
   }),
   method('exportScript', 'script-export', {

@@ -47,7 +47,7 @@ export default [
     doc: {
       table: 'subagents',
       returns: '`view()` result',
-      notes: '`{ name, description, access: \'read-only\'\\|\'act\', tools: \'read-only\'\\|\'all\'\\|\'list\', toolList, instructions }`; writes `~/.edith/subagents/<name>.md`, never over an existing file.',
+      notes: '`{ name, description, access: \'read-only\'\\|\'act\', tools: \'read-only\'\\|\'all\'\\|\'list\', toolList, instructions }`; writes `{dataDir}/subagents/<name>.md`, never over an existing file.',
     },
   }),
   method('subagents.remove', 'subagent-delete', {

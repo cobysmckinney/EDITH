@@ -70,7 +70,7 @@ export default [
     doc: {
       table: 'tour',
       returns: '`{ version, seenVersion }`',
-      notes: 'The installed release and the release whose tour was last finished or skipped (`null` if none), from `~/.edith/desktop-tour.json`.',
+      notes: 'The installed release and the release whose tour was last finished or skipped (`null` if none), from `{dataDir}/desktop-tour.json`.',
     },
   }),
   method('tour.markSeen', 'tour-seen', {

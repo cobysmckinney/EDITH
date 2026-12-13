@@ -194,7 +194,7 @@ export default [
     doc: {
       table: 'browser',
       returns: '`Visit[]`',
-      notes: 'Wingman\'s own list of the pages visited in its browser (#848, `src/browser/visits.js`, `~/.edith/browser-visits.json`), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats\' tabs (not a run\'s), never from the profile\'s stored site data; kept 90 days. For the Library and the address bar\'s suggestions only: the browser tool cannot read it and diagnostics never get it.',
+      notes: 'Wingman\'s own list of the pages visited in its browser (#848, `src/browser/visits.js`, `{dataDir}/browser-visits.json`), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats\' tabs (not a run\'s), never from the profile\'s stored site data; kept 90 days. For the Library and the address bar\'s suggestions only: the browser tool cannot read it and diagnostics never get it.',
     },
   }),
   // Forgets the visited pages.
@@ -238,7 +238,7 @@ export default [
     doc: {
       table: 'browser',
       returns: '`Bookmark[]`',
-      notes: 'The pages saved for later (`src/browser/bookmarks.js`, `~/.edith/bookmarks.json`), newest first, at most 500. Same payload as the `browser-bookmarks` event.',
+      notes: 'The pages saved for later (`src/browser/bookmarks.js`, `{dataDir}/bookmarks.json`), newest first, at most 500. Same payload as the `browser-bookmarks` event.',
     },
   }),
   // Saves the page a tab shows. Resolves the bookmark.

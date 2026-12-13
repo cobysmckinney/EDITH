@@ -29,7 +29,7 @@ export default [
     doc: {
       table: 'dictation',
       returns: '`DictationView`',
-      notes: 'Deletes the model from `~/.edith/models`. Refused while it downloads or transcribes.',
+      notes: 'Deletes the model from `{dataDir}/models`. Refused while it downloads or transcribes.',
     },
   }),
   // A recording started: main loads the model while the user speaks.
