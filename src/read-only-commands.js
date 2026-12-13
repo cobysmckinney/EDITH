@@ -222,6 +222,31 @@ const MUTATING_PARAMETER_OF = { "test-computersecurechannel": /^r/ };
 const isMutatingParameter = (command, parameter) => MUTATING_PARAMETER_OF[command]?.test(parameter) === true
   || MUTATING_PARAMETERS.some((name) => parameter.startsWith(name) || (parameter.length >= 3 && name.startsWith(parameter)));
 
+// Cmdlets with a reading verb that write a file whatever they are given,
+// also by position or by default (#902): Get-WindowsUpdateLog writes
+// WindowsUpdate.log (to the desktop, or over the file -LogPath names),
+// ConvertFrom-CIPolicy the binary policy (-BinaryFilePath), Get-ClusterLog
+// and Get-StorageDiagnosticInfo their log folders; Get-Certificate enrolls
+// and installs a certificate.
+const WRITING_READ_COMMANDS = new Set(["get-windowsupdatelog", "convertfrom-cipolicy", "get-clusterlog", "get-storagediagnosticinfo", "get-certificate"]);
+
+// A reading cmdlet given a file or folder to write to (Get-WindowsCapability
+// -LogPath, -ScratchDirectory): a parameter whose name ends like one, or an
+// abbreviation (three letters or more) of a common output parameter
+// (-Log, -Dest, -Out). Except the parameters that only name what is read,
+// or are switches: Get-Content -Path, Get-ChildItem -File, Join-Path
+// -ChildPath, Get-WinEvent -FilterXPath, -ListLog...
+const OUTPUT_PARAMETER_ENDING = /(path|file|directory|folder|destination|output|log)$/;
+const OUTPUT_PARAMETERS = ["outfile", "outputpath", "outputfile", "outputdirectory", "outputfolder", "destination", "destinationpath",
+  "logpath", "logfile", "logdirectory", "scratchdirectory", "filepath", "binaryfilepath", "exportpath", "targetpath", "savepath", "reportpath"];
+const INPUT_PARAMETERS = new Set(["path", "literalpath", "pspath", "lp", "file", "directory", "childpath", "additionalchildpath", "relativebasepath",
+  "basedirectory", "filterxpath", "xpath", "listlog", "imagepath", "taskpath", "remotepath", "localpath", "catalogfilepath", "schemafile"]);
+// Cmdlets whose -FilePath is the file they read.
+const INPUT_PARAMETERS_OF = { "get-authenticodesignature": ["filepath"], "get-pfxcertificate": ["filepath"], "get-volume": ["filepath"] };
+
+const isOutputParameter = (command, parameter) => !INPUT_PARAMETERS.has(parameter) && !INPUT_PARAMETERS_OF[command]?.includes(parameter)
+  && (OUTPUT_PARAMETER_ENDING.test(parameter) || (parameter.length >= 3 && OUTPUT_PARAMETERS.some((name) => name.startsWith(parameter))));
+
 // -PipelineVariable (-pv, or a prefix) names a variable that holds each
 // object passing by. The name must be written out: a computed one can be
 // $PSDefaultParameterValues. `value` is the parameter's argument.
@@ -379,11 +404,15 @@ function cmdletProblem(command, name) {
   const key = name.toLowerCase();
   const verb = key.slice(0, key.indexOf("-"));
   if (key !== "foreach-object" && !READING_VERBS.has(verb) && !READ_ONLY_VERBS.has(key)) return key;
+  if (WRITING_READ_COMMANDS.has(key)) return `${key} (writes a file)`;
   for (const element of command.elements ?? []) {
     // A splatted table can be changed after it was written, so its
     // parameters cannot be checked.
     if (element.kind === "splat") return `${key} @${element.variable ?? ""} (write the parameters out)`;
-    if (element.kind === "parameter" && isMutatingParameter(key, String(element.name ?? "").toLowerCase())) return `${key} -${element.name}`;
+    if (element.kind !== "parameter") continue;
+    const parameter = String(element.name ?? "").toLowerCase();
+    if (isMutatingParameter(key, parameter)) return `${key} -${element.name}`;
+    if (isOutputParameter(key, parameter)) return `${key} -${element.name} (a file to write)`;
   }
   const variable = pipelineVariableProblem(command);
   if (variable) return `${key} ${variable}`;

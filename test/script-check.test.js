@@ -173,6 +173,35 @@ test("dynamic invocation is reported and flagged; & $exe is reported only", wind
   assert.equal(classifyParsedCommands(variableOnly, { cwd: workspace, workspace }).risky, false);
 });
 
+test("& $v with a name the script builds, aliases, default parameters and shadowing functions are flagged (#903)", windowsOnly, async () => {
+  const context = { cwd: workspace, workspace };
+  const found = async (command) => labels(classifyParsedCommands(await parsePowerShell(command), context).findings);
+  for (const command of ["$c = \"Stop-\" + \"Computer\"; & $c -Force", "$c = 'x'; $c += 'y'; & $c", "Set-Variable c ('Stop-' + 'Computer'); & $c",
+    "function f([string]$cmd) { & $cmd }", "foreach ($t in Get-ChildItem *.exe) { & $t }", "gci *.exe | % { & $_ }", "$r = 'x'; [ref]$r | Out-Null; . $r"]) {
+    assert.ok((await found(command)).includes("Runs dynamically built code"), command);
+  }
+  assert.ok((await found("$c = 'Stop-Computer'; & $c -Force")).includes("Shuts down, restarts or logs off"));
+  // An alias in the assigned text is resolved: ri is Remove-Item.
+  assert.ok((await found("$c = 'ri'; & $c C:\\Windows\\x -Recurse")).includes("Deletes files recursively"));
+  for (const command of ["Set-Alias git Stop-Computer", "function Get-ChildItem { 'x' }", "function dir { 'x' }"]) {
+    assert.ok((await found(command)).includes("Redefines commands or their defaults"), command);
+  }
+  for (const command of ["& $exe --version", "$exe = 'C:\\Program Files\\Git\\cmd\\git.exe'; & $exe status",
+    "foreach ($t in 'git', 'node') { & $t --version }", "function Get-WingmanFixtureSize { 1 }; Get-WingmanFixtureSize",
+    "$exe = 'C:\\tools\\x.exe'; if (Test-Path $exe) { & $exe }"]) {
+    assert.deepEqual(await found(command), [], command);
+  }
+  // Across two calls of one session: the first is flagged, as the second cannot be.
+  const decide = async (command) => {
+    const preflight = await preflightShell({ name: "run_shell", args: { command } }, { shell: "powershell", workspace });
+    return decideApproval({ name: "run_shell", args: { command } }, { readOnly: false, confirmTools: false, rules: [], shell: "powershell", workspace,
+      parsedFindings: preflight?.findings }).decision;
+  };
+  assert.equal(await decide("$PSDefaultParameterValues['Remove-Item:Recurse'] = $true"), "ask");
+  assert.equal(await decide("$c = \"Stop-\" + \"Computer\"; & $c -Force"), "ask");
+  assert.equal(await decide("Set-Alias git Stop-Computer"), "ask");
+});
+
 test(".NET API use is matched against the same rule tables", windowsOnly, async () => {
   const parsed = await parsePowerShell("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('x')");
   assert.ok(parsed.types.some((type) => type.name === "System.Windows.Forms.SendKeys" && type.member === "SendWait"));
