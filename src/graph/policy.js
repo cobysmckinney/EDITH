@@ -6,7 +6,10 @@
 //            undo: drafts, folders, flags, categories, contacts, To Do tasks,
 //            OneDrive files, an appointment without attendees in the default
 //            calendar. Follows the
-//            chat's approval mode like any other change.
+//            chat's approval mode like any other change. A To Do write is
+//            routine only in a list of the user's own that is not shared,
+//            which the path cannot show: src/graph/todo-lists.js asks Graph
+//            before the call is approved.
 //   outward  reaches other people or cannot be taken back: sending, replying,
 //            forwarding, answering or changing meetings, deleting, sharing,
 //            mailbox rules and settings, and every write Wingman does not
