@@ -989,8 +989,10 @@ function Install-Wingman {
 # copies of its built-in modules, which fail to load: Get-FileHash and Get-Acl
 # disappear. pwsh drops these folders only when it starts powershell.exe
 # itself, so a window opened from pwsh another way, or a child of Wingman,
-# keeps them. The same folders as src\shell.js. The elevated step that puts
-# the desktop runtime under Program Files runs this function's text too.
+# keeps them. The Microsoft Store's PowerShell 7 keeps its folder under
+# WindowsApps. The same folders as src\windows-system.js. The elevated step
+# that puts the desktop runtime under Program Files runs this function's text
+# too.
 function Remove-PowerShell7ModulePaths {
   param([string]$ModulePath)
   if (-not $ModulePath) { return $ModulePath }
@@ -998,6 +1000,7 @@ function Remove-PowerShell7ModulePaths {
     $entry = $_.Trim()
     -not ($entry -match '\\powershell\\\d+(\.\d+)*(-preview)?\\modules\\?$' -or
       $entry -match '^[a-z]:\\program files( \(x86\))?\\powershell\\modules\\?$' -or
+      $entry -match '\\windowsapps\\microsoft\.powershell(preview)?_[^\\]+\\modules\\?$' -or
       $entry -match '\\documents\\powershell\\modules\\?$')
   })
   return $kept -join ';'

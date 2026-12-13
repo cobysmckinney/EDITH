@@ -87,10 +87,14 @@ export function powerShellPath(env = process.env, exists = existsSync) {
 // PowerShell 7's copies of built-in modules: Microsoft.PowerShell.Security
 // fails to load and Get-FileHash disappears. pwsh drops these folders when it
 // starts powershell.exe itself; Wingman's children need the same. pwsh adds
-// them back when it starts, so a pwsh run from Wingman is unaffected.
+// them back when it starts, so a pwsh run from Wingman is unaffected. The
+// folders: Program Files' PowerShell 7, the Microsoft Store's (a package
+// folder under WindowsApps) and the user's Documents\PowerShell\Modules.
+// Windows PowerShell 5.1's own folders are named WindowsPowerShell and stay.
 const POWERSHELL_7_MODULE_PATHS = [
   /\\powershell\\\d+(\.\d+)*(-preview)?\\modules\\?$/i,
   /^[a-z]:\\program files( \(x86\))?\\powershell\\modules\\?$/i,
+  /\\windowsapps\\microsoft\.powershell(preview)?_[^\\]+\\modules\\?$/i,
   /\\documents\\powershell\\modules\\?$/i,
 ];
 

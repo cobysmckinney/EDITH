@@ -15,6 +15,7 @@ import { arrivedInstead, checkManifest, createReporter, download, glyphsFor, ins
 import { installerSources, releaseFiles, INSTALLER_ENTRY as RELEASE_INSTALLER } from "./installer-release.js";
 import { zipFiles } from "../scripts/zip.js";
 import { everyPowerShell, spawnPowerShell, spawnPowerShellSync } from "./powershells.js";
+import { withoutPowerShell7ModulePaths } from "../src/windows-system.js";
 import { createDemoBackend, readOnlyFallback, shiftDates, titleFor, SIDE_ANSWER } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
@@ -566,6 +567,36 @@ test("the functions install.ps1 runs as an administrator use nothing else from i
   }
   assert.doesNotMatch(psFunctionBody("Protect-RunningFolder"), /\$env:/, "it finds System32 through Windows, not the environment");
 });
+
+// The installers' own copies of the module folder filter, run under each
+// PowerShell, keep what src/windows-system.js keeps: Windows PowerShell
+// 5.1's folders stay, PowerShell 7's go, the Microsoft Store's included (#968).
+const inheritedModulePath = [
+  String.raw`C:\Users\someone\Documents\PowerShell\Modules`,
+  String.raw`C:\Program Files\PowerShell\Modules`,
+  String.raw`c:\program files\windowsapps\microsoft.powershell_7.7.1.0_x64__8wekyb3d8bbwe\Modules`,
+  String.raw`D:\WindowsApps\Microsoft.PowerShellPreview_7.8.0.0_x64__8wekyb3d8bbwe\Modules\ `,
+  String.raw`C:\Program Files\PowerShell\7\Modules`,
+  String.raw`C:\Users\someone\Documents\WindowsPowerShell\Modules`,
+  String.raw`C:\Program Files\WindowsPowerShell\Modules`,
+  String.raw`C:\Windows\system32\WindowsPowerShell\v1.0\Modules`,
+  String.raw`C:\Program Files (x86)\Microsoft SQL Server\150\Tools\PowerShell\Modules\ `,
+].join(";");
+for (const host of everyPowerShell()) {
+test(`the installers drop the same PowerShell 7 module folders as Wingman (${host.image})`, windowsOnly, () => {
+  const expected = withoutPowerShell7ModulePaths(inheritedModulePath);
+  assert.equal(expected.split(";").length, 4);
+  for (const file of ["site/public/install.ps1", "scripts/install-wingman.ps1"]) {
+    const definition = /^function Remove-PowerShell7ModulePaths\b[\s\S]*?^\}/m.exec(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"))?.[0];
+    assert.ok(definition, file);
+    const script = `${definition}\r\n[Console]::Out.Write((Remove-PowerShell7ModulePaths $env:WINGMAN_TEST_MODULE_PATH))\r\n`;
+    const result = spawnPowerShellSync(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+      "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8", env: { ...process.env, WINGMAN_TEST_MODULE_PATH: inheritedModulePath } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, expected, file);
+  }
+});
+}
 
 // The elevated steps' own text, run under each PowerShell on folders of this
 // user's (no administrator): Protect-RunningFolder (#924), and the lines
