@@ -2188,9 +2188,10 @@ try {
   await until(`!!${taskButton('Edit')}`);
   await js(`${taskButton('Edit')}.click()`);
   await until(`document.querySelector('${botsPage} .editor input')?.value === 'Morning inbox summary' && document.getElementById('bot-learns')?.checked === false`);
-  // A task saved before jobs had a mode shows what the Settings default
-  // makes it now; saving gives it the mode chosen, which it keeps as a bot.
-  assert.match(await js(modeHint), /Until you save, it follows the default in Settings\./);
+  // A task saved before jobs had a mode works on its own, whatever Settings
+  // says (#825 round 5); saving gives it the mode chosen, which it keeps as a bot.
+  assert.equal(await js("document.getElementById('bot-approval-mode').value"), 'auto');
+  assert.doesNotMatch(await js(modeHint), /Settings/);
   await js("(() => { const select = document.getElementById('bot-approval-mode'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'ask'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
   await until("document.getElementById('bot-approval-mode').value === 'ask'");
   await js("document.getElementById('bot-learns').click()");
@@ -2202,8 +2203,26 @@ try {
   await until("document.querySelector('.bot-item[data-bot-id=f1f1f1f1]')?.classList.contains('selected') === true");
   await js("document.querySelector('.bot-bar-close').click()");
   await until("!document.querySelector('.bot-bar')");
+  // Create bot opens the new bot's chat too, as Save as a bot does (#825,
+  // round 5). It works on its own unless Asks first is picked. Removed
+  // afterwards, so the steps below see the fixture's bots.
   await js("document.getElementById('nav-bots').click()");
-  await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-sub')?.textContent.startsWith('Bot · learns from each run · Weekdays at')`);
+  await until(`!!document.querySelector('${botsPage} .page-actions button') && !document.querySelector('${botsPage} .editor')`);
+  await js(`[...document.querySelectorAll('${botsPage} .page-actions button')].at(-1).click()`);
+  await until(`document.querySelector('${botsPage} .editor select')?.value === 'manual' && document.getElementById('bot-learns')?.checked === true`);
+  await fill(`${botsPage} .editor input`, 'Smoke form bot');
+  await fill(`${botsPage} .editor textarea`, 'Check the smoke fixture.');
+  assert.equal(await js(`document.querySelector('${botsPage} .editor button[type=submit]').textContent`), 'Create bot');
+  await js(`document.querySelector('${botsPage} .editor button[type=submit]').click()`);
+  await until("!!document.querySelector('.bot-bar') && document.getElementById('chat-title')?.textContent === 'Smoke form bot'");
+  const formBot = JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.name === 'Smoke form bot');
+  assert.deepEqual([formBot.kind, formBot.approval_mode], ['bot', 'auto']);
+  await until(`document.querySelector('.bot-item[data-bot-id="${formBot.id}"]')?.classList.contains('selected') === true`);
+  await js("document.querySelector('.bot-bar-close').click()");
+  await until("!document.querySelector('.bot-bar')");
+  await js(`window.edith.bots.action(${JSON.stringify(formBot.id)}, 'remove')`);
+  await js("document.getElementById('nav-bots').click()");
+  await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-sub')?.textContent.startsWith('Bot · learns from each run · Weekdays at') && !document.querySelector('${botsPage} .row[data-bot-id="${formBot.id}"]')`);
   assert.equal(await js(`document.querySelectorAll('${botsPage} .rows > .row').length`), 3, 'still listed once');
   await js(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-head').click()`);
   await until(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
@@ -2440,20 +2459,49 @@ try {
   await send('Back to this one');
   await until(`!!${chatItem(settledChat)} && !document.querySelector('.done-banner') && ${idle}`);
   // Done by Wingman (#748): a reply that marks the work finished leaves the
-  // shown chat in Chats; once the user goes to another chat it moves to
-  // History and the notice offers Undo. Never
-  // a pinned chat: this one is pinned, so it is unpinned first.
+  // shown chat in Chats; once the user has seen it and goes to another chat
+  // it moves to History and the notice offers Undo. Never a pinned chat:
+  // this one is pinned, so it is unpinned first. Seen means shown while the
+  // window is focused (#825 round 5): the app's window answers as not
+  // focused at first, as with another program in front, whatever the
+  // operating system's focus is in this run.
   await js(`window.edith.chats.keep(${JSON.stringify(settledChat)}, false)`);
-  await send('Finish the smoke errand');
-  await until(`${idle} && [...document.querySelectorAll('#messages .answer')].some(answer => answer.textContent.includes('The errand is finished.'))`);
-  await new Promise(resolve => setTimeout(resolve, 300));
-  assert.ok(await js(`!!${chatItem(settledChat)}`), 'the chat stays while it is shown');
-  await js("document.querySelector('.chat-item:not(.selected) .chat-open').click()");
-  await until(`!${chatItem(settledChat)} && (document.querySelector('.done-toast')?.textContent ?? '').includes('Wingman marked')`);
+  const appWindowFocused = window.isFocused;
+  let appFocused = false;
+  window.isFocused = () => appFocused;
+  const pause = () => new Promise(resolve => setTimeout(resolve, 300));
+  const selectedIs = id => `document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(id)}`;
+  let otherChat = null;
+  try {
+    await send('Finish the smoke errand');
+    await until(`${idle} && [...document.querySelectorAll('#messages .answer')].some(answer => answer.textContent.includes('The errand is finished.'))`);
+    await pause();
+    assert.ok(await js(`!!${chatItem(settledChat)}`), 'the chat stays while it is shown');
+    otherChat = await js("document.querySelector('.chat-item:not(.selected)')?.dataset.chatId ?? null");
+    assert.ok(otherChat, 'another chat to go to');
+    await js(`${chatItem(otherChat)}.querySelector('.chat-open').click()`);
+    await until(selectedIs(otherChat));
+    await pause();
+    assert.ok(await js(`!!${chatItem(settledChat)}`), 'a reply that finished while the window was not focused was not seen');
+    await js(`${chatItem(settledChat)}.querySelector('.chat-open').click()`);
+    await until(selectedIs(settledChat));
+    await pause();
+    // The window gets focus: the chat on screen has been seen.
+    appFocused = true;
+    window.emit('focus');
+    await pause();
+    assert.ok(await js(`!!${chatItem(settledChat)}`), 'the chat stays while it is shown');
+    await js(`${chatItem(otherChat)}.querySelector('.chat-open').click()`);
+    await until(`!${chatItem(settledChat)} && (document.querySelector('.done-toast')?.textContent ?? '').includes('Wingman marked')`);
+  } finally { window.isFocused = appWindowFocused; }
   assert.equal((await js("window.edith.chats.list()")).chats.find(chat => chat.id === settledChat).settledByModel, true);
-  // Undo brings the chat back and shows it.
+  // Undo brings the chat back to Chats and leaves the user where they are.
   await js("document.getElementById('done-undo').click()");
-  await until(`!!${chatItem(settledChat)} && document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(settledChat)} && !document.querySelector('.done-toast')`);
+  await until(`!!${chatItem(settledChat)} && !document.querySelector('.done-toast')`);
+  await pause();
+  assert.ok(await js(selectedIs(otherChat)), 'Undo after Done by Wingman does not show the chat');
+  await js(`${chatItem(settledChat)}.querySelector('.chat-open').click()`);
+  await until(selectedIs(settledChat));
   await js(`window.edith.chats.keep(${JSON.stringify(settledChat)}, true)`);
   // Usage limit: the only provider switched off for the day fails a message
   // at once with the reason; Settings shows it and Re-enable restores it.

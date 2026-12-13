@@ -591,6 +591,11 @@ export function livePhase(phase, summary, busy) {
   return busy && summary?.browserPaused === true ? BROWSER_PAUSED : phase;
 }
 
+// Whether Undo on a "… is Done" notice shows the chat it brings back: after
+// the user's own Done, yes (they were in that chat); after Wingman marked it
+// Done, no: the user has moved on and stays where they are (#825 round 5).
+export const undoShowsChat = notice => !notice?.byWingman;
+
 export function chatTitle(summary) {
   const title = typeof summary?.title === 'string' ? summary.title.trim() : '';
   return (title || 'New chat').slice(0, MAX_TITLE);

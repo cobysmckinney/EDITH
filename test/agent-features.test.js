@@ -724,7 +724,7 @@ test('scheduled helper gaps stay partial and notification omits private findings
   const job = addJob({ name: 'Research', schedule: 'every 6h', prompt: 'read' });
   const notifications = [];
   const result = await runJobHere(job.id, {
-    createAgent: () => ({ start: async () => {}, submit: async () => {}, quit: async () => {},
+    createAgent: () => ({ start: async () => {}, submit: async () => {}, quit: async () => {}, setApprovalMode: () => null,
       sessionSnapshot: () => ({ messages: [{ role: 'assistant', content: null, tool_calls: [{ id: 'helper-1', type: 'function', function: { name: 'delegate_task', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'helper-1', content: JSON.stringify({ action: 'delegate_findings', status: 'partial', findings: [{ key: 'secret', value: 'PRIVATE BODY', refs: ['/private/file'] }], gaps: ['Missing source'], artifacts: [{ kind: 'document', ref: '/private/file' }], source_verification: 'tool_result_only' }) }] }) }),
     notify: async item => { notifications.push(item); },
   });
@@ -756,7 +756,7 @@ test('failed helper tool result cannot leave a scheduled run marked finished', a
   const { runJobHere } = await import('../src/scheduler.js');
   const job = addJob({ name: 'Failed helper', schedule: 'every 6h', prompt: 'read' });
   const result = await runJobHere(job.id, {
-    createAgent: () => ({ start: async () => {}, submit: async () => {}, quit: async () => {},
+    createAgent: () => ({ start: async () => {}, submit: async () => {}, quit: async () => {}, setApprovalMode: () => null,
       sessionSnapshot: () => ({ messages: [{ role: 'assistant', content: null, tool_calls: [{ id: 'helper-err', type: 'function', function: { name: 'delegate_task', arguments: '{}' } }] },
         { role: 'tool', tool_call_id: 'helper-err', content: JSON.stringify({ error: 'Helper budget exhausted' }) }] }) }),
   });

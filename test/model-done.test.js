@@ -22,10 +22,10 @@ const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { createChatManager, createChatListStore } = await import("../src/desktop/chats.js");
-const { createModelDone } = await import("../src/desktop/chats/model-done.js");
+const { createModelDone, windowInFront } = await import("../src/desktop/chats/model-done.js");
 const { preferencesView, checkPreferenceChanges } = await import("../src/desktop/preferences.js");
 const { rowPlace } = await import("../src/desktop/renderer/history-view.js");
-const { createStore, receiveEvents } = await import("../src/desktop/renderer/chat-store.js");
+const { createStore, receiveEvents, undoShowsChat } = await import("../src/desktop/renderer/chat-store.js");
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => { writeFileSync(CONFIG_PATH, baseConfig); process.env.MODEL = "fixture"; process.env.TOOL_MODE = "native"; });
@@ -269,4 +269,39 @@ test("the window: History says Done by Wingman and the notice event reaches the 
   const store = receiveEvents(createStore(), [{ type: "done-by-wingman", id: "chat-aaaaaaaaaaaa", title: "Report" }]);
   assert.deepEqual(store.doneByWingman, { chatId: "chat-aaaaaaaaaaaa", title: "Report", serial: 1 });
   assert.equal(receiveEvents(store, [{ type: "done-by-wingman", id: "chat-aaaaaaaaaaaa", title: "Report" }]).doneByWingman.serial, 2);
+});
+
+// Owner decisions, #825 round 5: a chat counts as on screen only while the
+// window has focus, and Undo after Done by Wingman leaves the user where they are.
+test("on screen means the window is visible, not minimized and focused", () => {
+  const fake = (state = {}) => ({ isDestroyed: () => false, isVisible: () => true, isMinimized: () => false, isFocused: () => true, ...state });
+  assert.equal(windowInFront(fake()), true);
+  assert.equal(windowInFront(fake({ isFocused: () => false })), false, "another program's window in front");
+  assert.equal(windowInFront(fake({ isMinimized: () => true })), false);
+  assert.equal(windowInFront(fake({ isVisible: () => false })), false, "in the tray");
+  assert.equal(windowInFront(fake({ isDestroyed: () => true })), false);
+  assert.equal(windowInFront(null), false);
+  assert.equal(windowInFront(fake({ isFocused: () => { throw new Error("gone"); } })), false);
+});
+
+test("a reply that finished while the window was not focused is seen once it gets focus", () => {
+  const settled = [];
+  let focused = false;
+  const rule = createModelDone({ enabled: () => true, onScreen: () => focused, activeChatId: () => "chat-a", browserWaiting: () => [],
+    blocked: () => "", settle: (chat) => settled.push(chat.id) });
+  const chat = { id: "chat-a", agent: { kept: false }, botId: null, doneSignal: null };
+  rule.finished(chat, true);
+  rule.shown(chat);
+  assert.equal(rule.left(chat), false, "shown, but behind another window: not seen, so it stays");
+  assert.ok(chat.doneSignal, "the unseen signal waits");
+  focused = true;
+  rule.shown(chat);
+  assert.equal(rule.left(chat), true, "seen once focused, then left: it moves");
+  assert.deepEqual(settled, ["chat-a"]);
+});
+
+test("Undo shows the chat after the user's own Done, not after Done by Wingman", () => {
+  assert.equal(undoShowsChat({ chatId: "chat-a", title: "Report" }), true);
+  assert.equal(undoShowsChat({ chatId: "chat-a", title: "Report", byWingman: true }), false);
+  assert.equal(undoShowsChat(null), true);
 });

@@ -1,6 +1,7 @@
 // Bots and scheduled tasks run in their own approval mode (#751, #757): a
 // job's approval_mode replaces CONFIRM_TOOLS for its unattended runs, a job
-// without one follows CONFIRM_TOOLS, what always asks is refused in every
+// without one (saved before 27.1) works on its own whatever CONFIRM_TOOLS
+// says (owner decision, #825 round 5), what always asks is refused in every
 // mode, and a job made from a chat never works more freely than that chat.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
@@ -128,18 +129,22 @@ test("a deny rule still blocks a job in Works on its own", async () => {
   } finally { rmSync(approvalsPath, { force: true }); }
 });
 
-test("a job without a mode follows CONFIRM_TOOLS, as before", async () => {
+test("a job without a mode keeps working on its own, whatever CONFIRM_TOOLS says", async () => {
   ran.changed = 0;
   const job = newTask();
-  assert.equal("approval_mode" in job, false, "nothing written for a job that follows the setting");
-  const asking = await runJob(job, ["fixture_change"]);
-  assert.equal(ran.changed, 0);
-  assert.match(asking.results[0].error, /tool approval is on \(CONFIRM_TOOLS\)/, "the earlier wording for a job without its own mode");
-  assert.deepEqual(asking.run.approval, { mode: "ask", refused: 1 });
+  assert.equal("approval_mode" in job, false, "nothing written for a job without a mode");
+  confirmTools(true);
+  const withConfirm = await runJob(job, ["fixture_change"]);
+  assert.equal(ran.changed, 1, "CONFIRM_TOOLS=1 does not make an older job refuse");
+  assert.deepEqual(withConfirm.run.approval, { mode: "auto", refused: 0 });
   confirmTools(false);
-  const working = await runJob(job, ["fixture_change"]);
-  assert.equal(ran.changed, 1);
-  assert.deepEqual(working.run.approval, { mode: "auto", refused: 0 });
+  const without = await runJob(job, ["fixture_change"]);
+  assert.equal(ran.changed, 2);
+  assert.deepEqual(without.run.approval, { mode: "auto", refused: 0 });
+  assert.equal("approval_mode" in schedule.findJob(job.id), false, "running it writes no mode");
+  assert.equal(schedule.jobRunMode(job), "auto");
+  assert.equal(schedule.jobRunMode({ ...job, approval_mode: "ask" }), "ask");
+  assert.equal(schedule.jobRunMode({ kind: "health" }), null, "a direct job runs no model");
 });
 
 // A chat whose model calls one tool, with the approvals it showed.
@@ -170,6 +175,8 @@ test("a job made from a chat takes the chat's mode, and its approval says which"
   assert.equal(schedule.findJob(asking.results[0].id).approval_mode, "ask", "a chat in Asks first cannot make a job that works on its own");
   assert.equal(asking.shown.length, 1);
   assert.match(asking.shown[0].approval_text, /^Unattended runs: Asks first\. /m);
+  // The card says the mode and offers no choice of it (#825 round 5).
+  assert.deepEqual(Object.keys(asking.shown[0]).filter((key) => /mode|choice|option/i.test(key)), [], "the card offers no mode choice");
   assert.doesNotMatch(JSON.stringify(asking.results[0]), /approval/, "the tool's result, which the model reads, is unchanged");
 
   const bot = await chatCalls("ask", "bot_create", { name: "Bot from ask", mission: "Check it." });
@@ -224,10 +231,10 @@ test("the store accepts only ask and auto, and never a mode on a direct job", ()
   assert.ok(Array.isArray(stored.jobs) && stored.jobs.some((job) => job.approval_mode === "auto"));
 });
 
-test("the Bots page shows what a job without a mode follows now, and saving writes the mode", async () => {
+test("the Bots page shows Works on its own for a job without a mode, and saving writes the mode", async () => {
   const task = newTask();
   confirmTools(true);
-  assert.deepEqual(jobModeView(schedule.findJob(task.id)), { approvalMode: "ask", approvalModeOwn: false });
+  assert.deepEqual(jobModeView(schedule.findJob(task.id)), { approvalMode: "auto", approvalModeOwn: false });
   confirmTools(false);
   assert.deepEqual(jobModeView(schedule.findJob(task.id)), { approvalMode: "auto", approvalModeOwn: false });
   assert.deepEqual(jobModeView({ kind: "health" }), {}, "a direct job has none");

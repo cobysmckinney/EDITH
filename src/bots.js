@@ -117,7 +117,7 @@ function requireBot(id) {
 }
 
 // approvalMode: "auto" or "ask" for its unattended runs (src/schedule.js),
-// or undefined to follow CONFIRM_TOOLS.
+// or undefined for none (its runs then work on their own; jobRunMode).
 export function createBot(fields) {
   return addJob(newBotJob(fields));
 }

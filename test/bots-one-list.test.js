@@ -84,13 +84,16 @@ test("the Bots page's one footnote names bots and scheduled tasks, and keeps the
   assert.equal(botsPageNotice("Run scheduled tasks and bots when Wingman is closed"), "Run scheduled tasks and bots when Wingman is closed");
 });
 
-test("Save as a bot opens the new bot's chat; every other save stays on the Bots page", () => {
+test("Create bot and Save as a bot open the new bot's chat; every other save stays on the Bots page", () => {
   // A task made a bot: its chat, by the id make-bot answered (the task's own).
   assert.equal(botChatAfterSave({ type: "task", id: "t1" }, { jobs: [], bot: "t1" }), "t1");
   assert.equal(botChatAfterSave({ type: "task", id: "t1" }, { jobs: [] }), "t1", "an answer without the bot's id falls back to the task's");
-  // A task saved as a task, a bot edited, a new bot or task: stay.
+  // A task saved as a task, a bot edited, a new task: stay.
   assert.equal(botChatAfterSave({ type: "task", id: "t1" }, null), null);
   assert.equal(botChatAfterSave({ type: "bot", id: "b1" }, null), null);
-  assert.equal(botChatAfterSave("new", null), null);
+  assert.equal(botChatAfterSave("new", null), null, "a new task opens nothing");
+  assert.equal(botChatAfterSave("new", { bots: [], created: "b9" }), "b9", "Create bot opens the new bot's chat");
+  assert.equal(botChatAfterSave("new", { bots: [] }), null, "an answer without the new bot's id stays on the page");
+  assert.equal(botChatAfterSave({ type: "bot", id: "b1" }, { bots: [], created: "b1" }), null, "an edited bot stays");
   assert.equal(botChatAfterSave(null, { bot: "x" }), null);
 });
