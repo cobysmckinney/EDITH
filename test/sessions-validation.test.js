@@ -631,6 +631,21 @@ test("recovery opt-out skips automatic writes while explicit save/list/delete re
   agent.quit();
 });
 
+test("/sessions says how many conversations could not be read, in History's words (#778)", async () => {
+  config("");
+  const { agent, ui } = await agentWith(async () => final(), []);
+  const kept = sessions.saveSession(state([{ role: "user", content: "kept fixture" }]));
+  const damaged = sessions.saveSession(state([{ role: "user", content: "damaged fixture" }]));
+  fs.writeFileSync(damaged.file, "{ \"version\": ");
+  await agent.submit("/sessions");
+  const shown = ui.events.map((event) => String(event[2] ?? "")).find((text) => text.includes(kept.id));
+  assert.ok(shown, "the readable conversation is listed");
+  assert.ok(shown.startsWith("1 conversation could not be read (kept in "), shown);
+  assert.match(shown, /sessions\/unreadable\)\./);
+  assert.ok(!shown.includes(damaged.id), "the damaged one is not listed");
+  agent.quit();
+});
+
 test("saved session content is not exposed through built-in file content tools", async () => {
   const saved = sessions.saveSession(state([{ role: "user", content: "sensitive-fixture-marker" }]));
   const read = await TOOL_REGISTRY.read_file({ filename: saved.file });
