@@ -481,3 +481,66 @@ test("settling or closing a chat closes its tabs, loaded or not, with no page le
     assert.ok(userTab);
   } finally { browser.dispose(); }
 });
+
+test("a certificate request from anything but a live tab gets no certificate, also while its pages close (#907)", { skip }, async () => {
+  const listeners = () => app.listenerCount("select-client-certificate");
+  const before = listeners();
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-907-certificates") });
+  const card = [{ subjectName: "Card", issuerName: "CA" }];
+  const ask = (contents) => {
+    const asked = { prevented: false, answers: [] };
+    app.emit("select-client-certificate", { preventDefault() { asked.prevented = true; } }, contents, "https://portal-907.example/", card,
+      (...chosen) => asked.answers.push(chosen));
+    return asked;
+  };
+  const none = { prevented: true, answers: [[]] };
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" };
+    const closedTab = (await browser.run("open", { url: "https://closed-907.example/" }, a)).tab;
+    await browser.run("open", { url: "https://open-907.example/" }, a);
+    const closing = contentsOf("https://closed-907.example/"), open = contentsOf("https://open-907.example/");
+    // Pages close in their own time, as Electron's do.
+    const finish = [];
+    for (const contents of [closing, open]) contents.close = () => finish.push(() => { contents.destroyed = true; contents.emit("destroyed"); });
+    await browser.run("close_tab", { tab: closedTab }, a);
+    assert.deepEqual(ask(closing), none, "a tab just closed");
+    assert.deepEqual(ask({}), none, "contents that are not the browser's");
+    browser.dispose();
+    assert.deepEqual(ask(open), none, "while Wingman quits");
+    finish.shift()();
+    assert.deepEqual(ask(open), none, "a page is still closing");
+    finish.shift()();
+    assert.equal(listeners(), before, "the listener goes once every page is gone");
+  } finally { browser.dispose(); }
+});
+
+test("an upload's approval names every file by its full path (#907)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-907-upload") });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" };
+    const tab = (await browser.run("open", { url: "https://upload-907.example/" }, a)).tab;
+    const files = [join(fixture, ".aws", "credentials"), join(fixture, "project", "credentials")];
+    const text = await browser.describe("upload", { tab, ref: "e2", files }, a);
+    assert.match(text, /^Attach 2 files to /);
+    for (const file of files) assert.ok(text.split("\n").includes(file), `${file} is on its own line`);
+  } finally { browser.dispose(); }
+});
+
+test("the page of an unloaded tab gets no certificate while it closes (#907)", { skip }, async () => {
+  const browser = createBrowserManager({ profilePath: join(fixture, "browser-907-unloaded"), maxLoadedTabs: 1 });
+  try {
+    const a = { chat: "chat-aaaaaaaaaaaa" }, b = { chat: "chat-bbbbbbbbbbbb" };
+    await browser.run("open", { url: "https://unloaded-907.example/" }, a);
+    const contents = contentsOf("https://unloaded-907.example/");
+    contents.close = () => {};
+    browser.showChat(b.chat);
+    await browser.run("open", { url: "https://other-907.example/" }, b);
+    assert.equal((await browser.run("tabs", {}, a)).tabs[0].unloaded, true);
+    const answers = [];
+    app.emit("select-client-certificate", { preventDefault() {} }, contents, "https://unloaded-907.example/", [{ subjectName: "Card", issuerName: "CA" }],
+      (...chosen) => answers.push(chosen));
+    assert.deepEqual(answers, [[]]);
+    assert.equal(browser.view().waiting.length, 0, "nothing waits on the user for it");
+    contents.destroyed = true; contents.emit("destroyed");
+  } finally { browser.dispose(); }
+});

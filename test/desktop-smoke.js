@@ -930,7 +930,7 @@ try {
       return asked;
     };
     const fromApp = askForCertificate(window.webContents);
-    assert.deepEqual([fromApp.prevented, fromApp.answers.length], [false, 0], "a request that is not from the browser's tabs is left alone");
+    assert.deepEqual([fromApp.prevented, fromApp.answers], [true, [[]]], "a request that is not from the browser's tabs gets no certificate");
     const fromSite = askForCertificate(page);
     assert.equal(fromSite.prevented, true, 'no certificate is sent without asking');
     await until("document.querySelectorAll('.browser-certificate .browser-certificate-choice').length === 2");

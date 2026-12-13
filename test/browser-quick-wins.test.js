@@ -143,6 +143,26 @@ test("an exported file gives each link's address, text and the user's folders, n
   assert.deepEqual(parseBookmarksHtml("<p>no links</p>"), []);
 });
 
+test("a link or heading that is never closed ends at the next one, not at the end of the file (#919)", () => {
+  const links = Array.from({ length: 500 }, (_, index) => `<DT><A HREF="https://site.example/${index}">Page ${index}\n`).join("");
+  const entries = parseBookmarksHtml(`<DL><p><DT><H3>Work\n<DL><p>${links}</DL><p><A HREF="https://last.example/">Last</DL>`);
+  assert.equal(entries.length, 501);
+  assert.deepEqual(entries[7], { url: "https://site.example/7", title: "Page 7", folder: "Work" });
+  assert.deepEqual(entries.at(-1), { url: "https://last.example/", title: "Last", folder: "" });
+});
+
+test("a hostile bookmarks file is scanned in linear time (#919)", () => {
+  const size = 2 * 1024 * 1024;
+  const filled = (piece) => piece.repeat(Math.ceil(size / piece.length));
+  const started = Date.now();
+  // Tags with no ">", a title of "<", lists and headings far too deep.
+  assert.deepEqual(parseBookmarksHtml(filled("<a ")), []);
+  assert.equal(parseBookmarksHtml(`<A HREF="https://x.example/">${filled("<")}`)[0].title.length, 4_096);
+  const deep = parseBookmarksHtml(`${filled(`<h3>${"f".repeat(100)}</h3><dl>`)}<A HREF="https://x.example/">x</A>`);
+  assert.ok(deep[0].folder.length < 64 * 64, "folders are followed only so deep, and their names kept short");
+  assert.ok(Date.now() - started < 5_000, `took ${Date.now() - started} ms`);
+});
+
 test("an import keeps no credentials or other schemes, end to end", () => {
   const store = createBookmarkStore({ path: newPath("chrome") });
   assert.deepEqual(store.importMany(parseBookmarksHtml(CHROME_EXPORT)), { added: 4, existing: 0, unusable: 1, over_limit: 0 });
