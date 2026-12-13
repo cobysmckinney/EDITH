@@ -37,7 +37,7 @@ Providers are kept in `~/.edith/providers.json`. If that file cannot be read (a 
 
 Each desktop chat has its own provider and model, chosen in that chat's model picker and kept across restarts. Switching needs only that chat to be idle; other chats keep theirs and may keep working. The latest choice is also the default for new chats, the terminal and scheduled runs. `/model` and `/tools` in a chat change that chat's model and its provider's tool mode.
 
-When Wingman cannot detect a model's context window, `/context window <tokens>` (or Settings, Models) saves it for that model on its provider; `CONTEXT_TOKENS` sets one for every model. See [Context and recovery](context-and-recovery.md).
+When Wingman cannot detect a model's context window, it assumes 32,000 tokens and says so in the activity log; in the desktop the model picker shows a mark with "Set context window", and Settings, Models lists the model under Context window. `/context window <tokens>` (or that field) saves it for that model on its provider; `CONTEXT_TOKENS` sets one for every model. See [Context and recovery](context-and-recovery.md).
 
 ## Codex and Claude Code sign-ins
 

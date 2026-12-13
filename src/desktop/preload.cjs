@@ -272,8 +272,12 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     topics: (query = '') => (typeof query === 'string' && query.length <= 100 ? invoke('help:topics', query) : Promise.reject(new Error('Invalid help search.'))),
     topic: id => (typeof id === 'string' && /^[a-z0-9-]{1,64}$/.test(id) ? invoke('help:topic', id) : Promise.reject(new Error('Unknown help topic.'))),
   }),
-  // Text size: 'in', 'out' or 'reset'. Resolves { level, percent }.
+  // Text size: 'in', 'out' or 'reset'. Resolves { level, percent, size }
+  // (size: 'small', 'default', 'large', 'larger', or null between steps).
   zoom: direction => (['in', 'out', 'reset'].includes(direction) ? invoke('zoom', direction) : Promise.reject(new Error('Invalid text size change.'))),
+  // Settings, General, Appearance: the text size now, and choosing a step.
+  textSize: () => invoke('text-size:get'),
+  setTextSize: size => (['small', 'default', 'large', 'larger'].includes(size) ? invoke('text-size:set', size) : Promise.reject(new Error('Choose a text size.'))),
   // Settings, Updates: status, check the release server (a newer release
   // downloads in the background), the channel, and restarting into it.
   updates: Object.freeze({

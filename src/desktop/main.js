@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, crashReporter, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen, Tray, nativeImage } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, crashReporter, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen, Tray, nativeImage, nativeTheme } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
@@ -63,7 +63,8 @@ import { createDictationController, microphonePermissions, workerEnvironment } f
 import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
 import { isExistingDirectory } from '../workspace.js';
 import { helpTopics, helpTopic, MAX_HELP_QUERY_CHARS } from '../help-topics.js';
-import { createZoomStore, nextZoomLevel, scaleBounds, zoomPercent } from './zoom.js';
+import { createZoomStore, nextZoomLevel, scaleBounds, textSizeLevel, textSizeView } from './zoom.js';
+import { applyTheme, windowBackground } from './theme.js';
 import { contextMenuTemplate } from './context-menu.js';
 import { createAttentionNotifier } from './attention.js';
 import { closePromptOptions, closePromptAnswer, onCloseSetting } from './close-prompt.js';
@@ -489,6 +490,7 @@ function installChatHandlers() {
   handle('preferences:set', async changes => {
     const view = await preferences.set(changes);
     if (changes?.autoDoneDays !== undefined) runAutoDone();
+    if (changes?.theme !== undefined) showTheme(view.theme);
     return view;
   });
   handle('chats:activate', chatId => chats.activate(chatId));
@@ -1095,17 +1097,27 @@ function installDataHandlers() {
   handle('subagent-delete', async name => subagents.deleteSubagentFromDesktop(name, undefined, await data.loadedCustomToolDefinitions()));
 }
 
-// Text size (Ctrl+= / Ctrl+- / Ctrl+0): the window's zoom level, remembered
-// in ~/.edith/desktop-zoom.json and applied whenever the page loads.
+// Text size (Ctrl+= / Ctrl+- / Ctrl+0, and Settings, General, Appearance):
+// the window's zoom level, remembered in desktop-zoom.json (the same file
+// and format 6.4 reads), set as the window's first zoom factor and applied
+// again whenever the page loads.
+const textZoom = createZoomStore(join(CONFIG_DIR, 'desktop-zoom.json'));
 function installZoomHandlers() {
-  const zoom = createZoomStore(join(CONFIG_DIR, 'desktop-zoom.json'));
-  window.webContents.on('did-finish-load', () => { if (!window.isDestroyed()) window.webContents.setZoomLevel(zoom.level()); });
+  window.webContents.on('did-finish-load', () => { if (!window.isDestroyed()) window.webContents.setZoomLevel(textZoom.level()); });
+  const show = level => { window.webContents.setZoomLevel(level); return textSizeView(level); };
   handle('zoom', direction => {
     if (!['in', 'out', 'reset'].includes(direction)) throw new Error('Invalid text size change.');
-    const level = zoom.save(nextZoomLevel(window.webContents.getZoomLevel(), direction));
-    window.webContents.setZoomLevel(level);
-    return { level, percent: zoomPercent(level) };
+    return show(textZoom.save(nextZoomLevel(window.webContents.getZoomLevel(), direction)));
   });
+  handle('text-size:get', () => textSizeView(textZoom.level()));
+  handle('text-size:set', size => show(textZoom.save(textSizeLevel(size))));
+}
+
+// The theme chosen in Settings (System, Light or Dark), and the window's
+// background to match it.
+function showTheme(theme) {
+  applyTheme(nativeTheme, theme);
+  if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground(nativeTheme));
 }
 
 // Right-click in the app's own page (Wingman's browser pages are other
@@ -1292,14 +1304,18 @@ app.whenReady().then(async () => {
   useClipboard(clipboard);
   Menu.setApplicationMenu(null);
   app.dock?.setIcon(appIcon);
+  // The theme and text size chosen in Settings, General, from the first frame
+  // (the splash too).
+  try { applyTheme(nativeTheme, preferences.read().theme); } catch { /* follows the system */ }
+  nativeTheme.on('updated', () => { if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground(nativeTheme)); });
   // The size and place it had when it last closed, if still on a display.
   const windowState = createWindowStateStore(join(CONFIG_DIR, 'desktop-window.json'));
   const { maximized, ...placement } = windowState.load(screen.getAllDisplays());
   window = new BrowserWindow({
     ...placement, minWidth: 480, minHeight: 480, title: 'Wingman',
-    backgroundColor: '#161819', show: false, icon: appIcon,
+    backgroundColor: windowBackground(nativeTheme), show: false, icon: appIcon,
     webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)),
-      nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false },
+      nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false, zoomFactor: 1.2 ** textZoom.level() },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   // A crashed renderer leaves a dead window: reload it, and 'ready' plus each

@@ -112,8 +112,8 @@ History (`window.edith`, all on History's rows, so never a bot's):
 | `renameSession(id, title)` | `true` | Names the conversation (1 to 80 characters). A conversation open in a chat is renamed through that chat. Rejects when another Wingman process holds it. |
 | `keepSession(id, kept)` | `true` | Keep or let go, for every record of the conversation (through its chat when one has it open). Rejects when another Wingman process holds it. |
 | `historyStorage()` | `{ conversations, kept, bytes, limits: { conversations, bytes } }` | What History holds and its budget (Settings, Storage). A scheduled run's session takes space but is not a conversation. |
-| `preferences()` | `{ autoDoneDays, showUsage }` | The window's own preferences, from `~/.edith/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot's or is shown. `showUsage`: tokens and cost under replies and in the chat's menu; off for a new install, on for one used before. |
-| `setPreferences(changes)` | the same view | Saves `{ autoDoneDays?, showUsage? }` after checking every value; a shorter `autoDoneDays` applies at once. |
+| `preferences()` | `{ autoDoneDays, showUsage, modelDone, theme }` | The window's own preferences, from `~/.edith/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot's or is shown. `showUsage`: tokens and cost under replies and in the chat's menu; off for a new install, on for one used before. `theme`: `system`, `light` or `dark` (Settings, General, Appearance), applied by main through `nativeTheme.themeSource` before the window opens, so every page that follows `prefers-color-scheme` (the splash too) has it. |
+| `setPreferences(changes)` | the same view | Saves `{ autoDoneDays?, showUsage?, modelDone?, theme? }` after checking every value; a shorter `autoDoneDays` and a new `theme` apply at once. |
 
 Also on `edith.bots`: `view()` (bots with mission, notebook, recent runs and
 `unreadReports`), `create(fields)`, `action(id, action, payload)`,
@@ -222,9 +222,12 @@ shortcuts topic (`shortcuts`) is the renderer's own, from
 `src/desktop/shortcuts.js`.
 
 `zoom(direction)` changes the window's text size: `in`, `out` or `reset`, in
-steps of half a zoom level between -2 and 3. Resolves `{ level, percent }`. The
-level is kept in `~/.edith/desktop-zoom.json` and applied whenever the page
-loads; the browser panel's area (`browser.setBounds`, in page pixels) is
+steps of half a zoom level between -2 and 3. Resolves `{ level, percent, size }`.
+`textSize()` resolves the same view, and `setTextSize(size)` sets one of the four
+steps Settings, General, Appearance offers: `small` (91 %), `default`, `large`
+(120 %) or `larger` (144 %); `size` is that id, or null for a level between steps.
+The level is kept in `~/.edith/desktop-zoom.json` (the format 6.4 reads), is the
+window's first zoom factor and is applied again whenever the page loads; the browser panel's area (`browser.setBounds`, in page pixels) is
 scaled by it in main, so the page still lines up with the panel.
 
 `checkProvider(fields)` checks a provider form's unsaved fields (`id`, `kind`,

@@ -114,6 +114,31 @@ function GeneralSettings({ values, commit, onEditGuidance }) {
 }
 
 const MAX_WORKING_CHOICES = Array.from({ length: 16 }, (_, index) => index + 1);
+const THEMES = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
+const TEXT_SIZES = [['small', 'Small'], ['default', 'Default'], ['large', 'Large'], ['larger', 'Larger']];
+
+// Buttons of which one is pressed: a small segmented choice.
+function Steps({ label, choices, value, onChoose }) {
+  return <span className="setting-steps" role="group" aria-label={label}>
+    {choices.map(([id, name]) => <button key={id} type="button" aria-pressed={value === id} onClick={() => value !== id && onChoose(id)}>{name}</button>)}
+  </span>;
+}
+
+// Appearance (#747, board M6): the theme, saved with the window's
+// preferences, and the text size, which is the window's zoom level.
+export function Appearance({ preferences, onPreferences, textSize, onTextSize, onError }) {
+  if (!preferences || !onPreferences) return null;
+  const between = textSize && !textSize.size ? ` Now ${textSize.percent}%.` : '';
+  return <SettingsGroup title="Appearance">
+    <SettingRow label="Theme" description={preferences.theme === 'system' ? 'Follows your computer\u2019s light or dark setting.' : ''}>
+      <Steps label="Theme" choices={THEMES} value={preferences.theme ?? 'system'} onChoose={theme => onPreferences({ theme }).catch(onError)} />
+    </SettingRow>
+    {onTextSize && <SettingRow label="Text size" description={`Also Ctrl+= and Ctrl+-.${between}`}>
+      <Steps label="Text size" choices={TEXT_SIZES} value={textSize?.size ?? ''} onChoose={size => onTextSize(size).catch(onError)} />
+    </SettingRow>}
+  </SettingsGroup>;
+}
+
 // When an idle chat becomes Done by itself (src/desktop/preferences.js AUTO_DONE_CHOICES).
 const AUTO_DONE_LABELS = [[0, 'Never'], [1, 'After 1 day'], [3, 'After 3 days'], [7, 'After 7 days'], [14, 'After 14 days'], [30, 'After 30 days']];
 
@@ -336,7 +361,7 @@ function SaveStatus({ saving, error, saved }) {
 }
 
 export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, updateStatus, onUpdateStatus, saving, error, onError, refresh,
-  preferences = null, onPreferences = null, unknownWindows = [] }) {
+  preferences = null, onPreferences = null, unknownWindows = [], textSize = null, onTextSize = null }) {
   const [values, setValues] = useState(null);
   const [saved, setSaved] = useState(false);
   const initialRef = useRef(initial);
@@ -373,6 +398,7 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, 
         {id === 'system' && <><Storage onError={onError} /><DataTransferSettings onError={onError} /><CustomToolsSettings onError={onError} /></>}
         {id === 'updates' && <UpdatesSettings status={updateStatus} onStatus={onUpdateStatus} onError={onError} onStartTour={onStartTour} />}
         {id === 'usage' && <UsageSettings refresh={refresh} />}
+        {id === 'general' && <Appearance preferences={preferences} onPreferences={onPreferences} textSize={textSize} onTextSize={onTextSize} onError={onError} />}
         {['general', 'models', 'web'].includes(id) && (!settingsReady ? <p className="page-note">Loading settings…</p> : <>
           {id === 'general' && <GeneralSettings values={values} commit={commit} onEditGuidance={onEditGuidance} />}
           {id === 'models' && <ContextSettings values={values} saved={initial} commit={commit} />}

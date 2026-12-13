@@ -17,7 +17,7 @@ const NOTHING = () => {};
 // The place's page: Memory, Bots (with the scheduled tasks), Skills, Scripts and Changes
 // (Windows admin pack), History, Help or Settings; null for the chat.
 function placeContent({ page, refresh, featurePacks, sessions, openSessionIds, requests, handlers, onError, onBotsChanged,
-  providers, onProvidersChanged, updateStatus, onUpdateStatus, onStartTour, preferences, onPreferences, unknownWindows }) {
+  providers, onProvidersChanged, updateStatus, onUpdateStatus, onStartTour, preferences, onPreferences, unknownWindows, textSize, onTextSize }) {
   const windowsAdmin = featurePacks?.windowsAdmin === true;
   switch (page) {
     case 'memory': return <MemoryPage refresh={refresh} focus={requests.memoryFocus} onError={onError} onChanged={NOTHING} onOpenSession={handlers.openSession} />;
@@ -33,7 +33,7 @@ function placeContent({ page, refresh, featurePacks, sessions, openSessionIds, r
       onEditGuidance={handlers.editGuidance} refresh={refresh}
       providers={providers} onProvidersChanged={onProvidersChanged} onUseModel={handlers.switchModel} onStartTour={onStartTour}
       updateStatus={updateStatus} onUpdateStatus={onUpdateStatus} saving={requests.savingSettings} error={requests.settingsError}
-      preferences={preferences} onPreferences={onPreferences} unknownWindows={unknownWindows} />;
+      preferences={preferences} onPreferences={onPreferences} unknownWindows={unknownWindows} textSize={textSize} onTextSize={onTextSize} />;
     default: return null;
   }
 }

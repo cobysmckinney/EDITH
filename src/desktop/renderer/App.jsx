@@ -98,11 +98,18 @@ function useUncleanExitNotice(onDetails) {
 
 // The window's own preferences (automatic Done, usage figures), read once
 // and replaced by what Settings saves.
+// The window's own preferences, and its text size (the zoom level, which
+// Ctrl+= and Ctrl+- also change): { level, percent, size }.
 function useWindowPreferences() {
-  const [preferences, setPreferences] = useState({ autoDoneDays: 7, showUsage: false, modelDone: true });
-  useEffect(() => { api.preferences().then(setPreferences, () => { /* the defaults stay */ }); }, []);
+  const [preferences, setPreferences] = useState({ autoDoneDays: 7, showUsage: false, modelDone: true, theme: 'system' });
+  const [textSize, setTextSize] = useState(null);
+  useEffect(() => {
+    api.preferences().then(setPreferences, () => { /* the defaults stay */ });
+    api.textSize?.().then(setTextSize, () => { /* shown once it changes */ });
+  }, []);
   const save = useCallback(changes => api.setPreferences(changes).then(view => { setPreferences(view); return view; }), []);
-  return { preferences, save };
+  const chooseTextSize = useCallback(size => api.setTextSize(size).then(view => { setTextSize(view); return view; }), []);
+  return { preferences, save, textSize, setTextSize, chooseTextSize };
 }
 
 // "<title>" is Done and in History, with Undo (board M2).
@@ -206,7 +213,7 @@ export function App() {
       case 'settings': navigate('settings'); break;
       case 'shortcuts': requests.showHelp('shortcuts'); break;
       case 'zoom-in': case 'zoom-out': case 'zoom-reset':
-        api.zoom(id.slice(5)).then(view => setToast(`Text size ${view.percent}%`), report); break;
+        api.zoom(id.slice(5)).then(view => { windowPreferences.setTextSize(view); setToast(`Text size ${view.percent}%`); }, report); break;
       default: break;
     }
   });
@@ -291,7 +298,8 @@ export function App() {
           <SectionPage page={page} onBack={layout.back} refresh={refresh} featurePacks={overview?.featurePacks} sessions={store.sessions} openSessionIds={openSessionIds}
             requests={requests} handlers={handlers} onError={report} onBotsChanged={reloadBots}
             providers={providers} onProvidersChanged={setProviders} updateStatus={store.updateStatus} onUpdateStatus={receiveUpdateStatus} onStartTour={startTour}
-            preferences={windowPreferences.preferences} onPreferences={windowPreferences.save} unknownWindows={windowsUnknown} />
+            preferences={windowPreferences.preferences} onPreferences={windowPreferences.save} unknownWindows={windowsUnknown}
+            textSize={windowPreferences.textSize} onTextSize={windowPreferences.chooseTextSize} />
           </ErrorBoundary>
         </div>
         {browserShown && <ErrorBoundary area="browser"><BrowserPanel view={browser.view} bookmarks={browser.bookmarks} head={panelHead} focusAddress={browser.focusAddress}

@@ -101,7 +101,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   let activeChatId = null;
   let serial = 0;
   let model = data.providers?.model ?? recording.model;
-  const preferences = { autoDoneDays: 7, showUsage: true, modelDone: true };
+  const preferences = { autoDoneDays: 7, showUsage: true, modelDone: true, theme: 'system' };
 
   const deliver = event => { for (const listener of [...listeners]) { try { listener(event); } catch { /* a view's error stays there */ } } };
   const summary = chat => ({
@@ -430,7 +430,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     openExternal: guarded(url => { openLink?.(url); return true; }),
     help: { topics: guarded(query => demoHelpTopics(query)), topic: guarded(demoHelpTopic) },
     // Text size works in the demo's page only by the browser's own zoom.
-    zoom: value(() => ({ level: 0, percent: 100 })),
+    zoom: value(() => ({ level: 0, percent: 100, size: 'default' })),
+    textSize: value(() => ({ level: 0, percent: 100, size: 'default' })),
+    setTextSize: refuse,
     // Dictation runs a speech model on the user's computer: not in a web page.
     dictation: { status: value(() => ({ supported: false })) },
     forceQuit: value(() => true),

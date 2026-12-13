@@ -1973,6 +1973,30 @@ try {
   await until("document.querySelector('.settings-status')?.textContent.includes('Saved')");
   await js(toggleRecovery);
   await until(`window.edith.getSettings().then(value => value.recoveryEnabled === ${recovery})`);
+  // Appearance (#747), first in General: Text size steps the window's zoom
+  // (the file 6.4 reads), Theme goes to nativeTheme and the window's own
+  // preferences file, which 6.4 does not read.
+  assert.equal(await js("document.querySelector('#settings-panel-general .settings-group h3')?.textContent"), 'Appearance');
+  const step = (group, name) => `[...document.querySelectorAll('[aria-label="${group}"] button')].find(button => button.textContent === '${name}').click()`;
+  const pressed = group => `document.querySelector('[aria-label="${group}"] [aria-pressed=true]')?.textContent`;
+  await js(step('Text size', 'Large'));
+  await until(`${pressed('Text size')} === 'Large'`);
+  assert.equal(window.webContents.getZoomLevel(), 1);
+  assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/desktop-zoom.json'), 'utf8')).zoomLevel, 1);
+  await js(step('Text size', 'Default'));
+  await until(`${pressed('Text size')} === 'Default'`);
+  assert.equal(window.webContents.getZoomLevel(), 0);
+  const followed = nativeTheme.themeSource;
+  await js(step('Theme', 'Dark'));
+  await until("window.edith.preferences().then(view => view.theme === 'dark')");
+  assert.equal(nativeTheme.themeSource, 'dark');
+  await until("matchMedia('(prefers-color-scheme: dark)').matches");
+  assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/desktop-preferences.json'), 'utf8')).theme, 'dark');
+  await shot('settings-appearance-dark');
+  await js(step('Theme', 'System'));
+  await until("window.edith.preferences().then(view => view.theme === 'system')");
+  assert.equal(nativeTheme.themeSource, 'system');
+  nativeTheme.themeSource = followed;
   await js("document.getElementById('settings-tab-models').click()");
   await until("!!document.querySelector('#settings-providers')");
   assert.equal(await js("document.querySelectorAll('.provider-row').length"), 1);

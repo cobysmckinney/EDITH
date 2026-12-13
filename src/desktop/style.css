@@ -889,6 +889,11 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .setting-control > select { width: auto; max-width: 280px; }
 .setting-control > input { width: 240px; max-width: 100%; }
 .setting-control > .short-input { width: 130px; }
+/* A choice of a few steps (Theme, Text size; board M6). */
+.setting-steps { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: var(--radius); background: var(--raised); }
+.setting-steps button { height: 30px; padding: 0 12px; border-radius: 5px; color: var(--muted); font-size: var(--t-ui); }
+.setting-steps button:hover { color: var(--ink); }
+.setting-steps button[aria-pressed=true] { background: var(--ground); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px var(--shadow); }
 .switch-only { flex-shrink: 0; }
 .price-grid { display: grid; grid-template-columns: repeat(3, 84px); gap: 8px; }
 .rule-row { display: flex; align-items: center; gap: 12px; font-size: var(--t-ui); }
