@@ -30,12 +30,13 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { LOAD_TOOLS_NAME, toolGroupOf } from "../toolsets.js";
 import { findProfile } from "../subagents/profiles.js";
 import { SUBMIT_REPORT_DEFINITION, SUBMIT_REPORT_NAME, buildReport, changesFrom, readSources } from "../subagents/report.js";
+import { briefFields, briefSections, sendsGuidance } from "../subagents/brief.js";
 import { createToolset } from "./tool-groups.js";
 import { frameState } from "./turn-loop.js";
+import { unresolvedStepNotes } from "./unresolved-steps.js";
 
 // Subagents cannot start subagents of their own.
 export const MAX_SUBAGENT_DEPTH = 1;
-const MAX_TASK_CHARS = 20_000;
 
 // Subagents work on the task, never on Wingman itself: no changes to Wingman's
 // configuration, memory, skills, schedules, saved hosts or scripts, or this
@@ -89,13 +90,9 @@ export function resolveSubagentModel(model, read = readProviders) {
   return { selection: { providerId: provider.id, model: modelName }, mode: providerToolMode(provider), modelName };
 }
 
-function taskText(args) {
-  const clip = (value) => String(value ?? "").trim().slice(0, MAX_TASK_CHARS);
-  return { task: clip(args.task), context: clip(args.context) };
-}
-
-// The child's first message: who it is, the rules it works under, and the task.
-function briefing(profile, { task, context }, { mode }) {
+// The child's first message: who it is, the rules it works under, and its
+// brief (src/subagents/brief.js).
+function briefing(profile, brief, { mode }) {
   return [
     `WINGMAN SUBAGENT: ${profile.name}`,
     `You are the ${profile.name} subagent. Wingman, the user's personal assistant, delegated one task to you. You work on your own:`,
@@ -115,9 +112,7 @@ function briefing(profile, { task, context }, { mode }) {
     "  file paths or URLs you read that show it) and gaps (anything unfinished, uncertain, or needing the user).",
     ...(mode === "bridge" ? [`  In this protocol that is one line: wingman: ${SUBMIT_REPORT_NAME}({JSON}).`] : []),
     "",
-    "TASK",
-    task,
-    ...(context ? ["", "CONTEXT FROM WINGMAN", context] : []),
+    ...briefSections(brief),
   ].join("\n");
 }
 
@@ -207,8 +202,9 @@ export function installSubagents(ctx) {
     return ctx.checkpointAsync(parent.tunables);
   }
 
-  // The child's own request inputs. Guidance (AGENTS.md) applies to it; the
-  // skill index, plan and conversation-level notes do not.
+  // The child's own request inputs. Guidance (AGENTS.md) goes with it where
+  // it helps (child.guidance, src/subagents/brief.js); the skill index, plan
+  // and conversation-level notes do not. Its own unresolved steps do (#794).
   function childRequestContext(child) {
     const { mode, tunables, toolset } = child;
     // A subagent on its own model is built for that model's provider.
@@ -221,10 +217,11 @@ export function installSubagents(ctx) {
       // Read once per subagent, not every round (#532).
       ...(child.featureContext ??= featureContextCategories()),
     };
-    const turnState = { now: new Date(), plan: [], activeSkills: [], currentImages: [], toolGroups: toolset.activeGroups() };
+    const turnState = { now: new Date(), plan: [], activeSkills: [], currentImages: [], toolGroups: toolset.activeGroups(),
+      notes: unresolvedStepNotes(child.taskEvidence, { mode }) };
     // The child's whole history is one task: results outside its working set
     // go shortened, as in the conversation's own task (request-builder.js).
-    return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables, readOnlyCheck(toolset.definitions)), profile, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled,
+    return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables, readOnlyCheck(toolset.definitions)), profile, guidance: child.guidance ? ctx.guidanceText : "", guidanceEnabled: ctx.guidanceEnabled,
       skills: [], toolDefinitions: toolset.definitions, categories, turnState, subagent: true }) };
   }
 
@@ -311,12 +308,14 @@ export function installSubagents(ctx) {
     const mode = model?.mode ?? parent.mode;
     const { definitions, groups, missing } = subagentDefinitions(profile, parent.toolset.definitions);
     if (missing.length) sink.activity(`Tools not available to this subagent: ${missing.join(", ")}`, "warning");
+    const brief = briefFields(args);
     const child = {
       ...frameState(),
       current: parent.current,
       depth: parent.depth + 1,
       agent: { name: profile.name, label, readOnly: profile.readOnly, maxRounds: profile.maxRounds, maxToolCalls: profile.maxToolCalls },
-      history: [{ role: "user", content: briefing(profile, taskText(args), { mode }), sent_at: new Date().toISOString() }],
+      history: [{ role: "user", content: briefing(profile, brief, { mode }), sent_at: new Date().toISOString() }],
+      guidance: sendsGuidance(profile, brief),
       mode,
       signal,
       // A subagent on its own model gets that model's budget (runSubagent).

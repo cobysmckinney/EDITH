@@ -189,15 +189,15 @@ try {
     for (let i = 0; i < tries; i++) { if (await js(code)) return; await pause(25); }
     throw new Error(`Timed out: ${code}`);
   }
-  await until("window.edith.chats.list().then(view => view.chats.some(chat => chat.ready))");
+  await until("window.wingman.chats.list().then(view => view.chats.some(chat => chat.ready))");
   await js(`window.__events = [];
-    window.edith.chats.onEvent(event => window.__events.push({ at: performance.now(), event }));
+    window.wingman.chats.onEvent(event => window.__events.push({ at: performance.now(), event }));
     true`);
 
   // What each page loads. Taken before the scenarios run, so the demo starts
   // from the fixture; usage is taken after, so it has numbers.
   const pageData = keys => js(`(async () => {
-    const api = window.edith, out = {};
+    const api = window.wingman, out = {};
     const chatId = (await api.chats.list()).chats[0].id;
     const calls = {
       overview: () => api.overview(), providers: () => api.providers(), providerModels: () => api.providerModels('default'),
@@ -217,7 +217,7 @@ try {
   // The demo has no saved conversations of its own.
   data.sessions = [];
   // Whether (and where) Claude Code is installed on the recording computer
-  // is not the demo's (#811): its Settings, Models shows the found-install
+  // is not the demo's (#811): its Settings, AI model shows the found-install
   // wording without it.
   if (data.providers) delete data.providers.claudeCode;
   // What a scenario added to memory or the schedule, so the demo's pages
@@ -231,19 +231,19 @@ try {
       console.log(`Recording ${label}...`);
       makeBuilds();
       const before = await pageData(['memories', 'schedule']);
-      const chatId = await js("window.edith.chats.create({ activate: true }).then(chat => chat.id)");
-      await until(`window.edith.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(chatId)})?.ready)`);
-      const startup = (await js(`window.edith.chats.snapshot(${JSON.stringify(chatId)}).then(snapshot => snapshot.events)`))
+      const chatId = await js("window.wingman.chats.create({ activate: true }).then(chat => chat.id)");
+      await until(`window.wingman.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(chatId)})?.ready)`);
+      const startup = (await js(`window.wingman.chats.snapshot(${JSON.stringify(chatId)}).then(snapshot => snapshot.events)`))
         .map(({ chatId: _chat, seq: _seq, ...event }) => event);
       await js("window.__events.length = 0; window.__started = performance.now(); true");
-      await js(`window.edith.chats.submit(${JSON.stringify(chatId)}, ${JSON.stringify(scenario.request)})`);
+      await js(`window.wingman.chats.submit(${JSON.stringify(chatId)}, ${JSON.stringify(scenario.request)})`);
       for (let answered = false; ;) {
         const done = await js(`window.__events.some(item => item.event.chatId === ${JSON.stringify(chatId)} && item.event.type === 'finished')`);
         if (done) break;
         const prompt = await js(`window.__events.find(item => item.event.chatId === ${JSON.stringify(chatId)} && item.event.type === 'prompt')?.event.id ?? null`);
         if (prompt !== null && !answered) {
           await pause(400);
-          await js(`window.edith.chats.answer(${JSON.stringify(chatId)}, ${prompt}, ${branch === 'approve' ? "'approve'" : 'null'})`);
+          await js(`window.wingman.chats.answer(${JSON.stringify(chatId)}, ${prompt}, ${branch === 'approve' ? "'approve'" : 'null'})`);
           answered = true;
         }
         await pause(50);
@@ -251,7 +251,7 @@ try {
       await pause(300);
       const recorded = await js(`window.__events.filter(item => item.event.chatId === ${JSON.stringify(chatId)})
         .map(item => ({ at: Math.round(item.at - window.__started), event: item.event }))`);
-      const view = await js("window.edith.chats.list()");
+      const view = await js("window.wingman.chats.list()");
       const summary = view.chats.find(chat => chat.id === chatId);
       const after = await pageData(['memories', 'schedule']);
       scenarios.push({ id: scenario.id, branch, request: scenario.request, title: summary?.title ?? null, startup,

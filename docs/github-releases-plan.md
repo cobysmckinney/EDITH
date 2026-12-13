@@ -1,5 +1,7 @@
 # Plan: releases on GitHub, the website on GitHub Pages
 
+<!-- help: none -->
+
 Status: proposal, 2026-12-12. Written from `origin/next` at `aff23be` and the
 6.4.0 client as it shipped (`0a05503`). Nothing here is built yet. When the
 work is done, remove this file or move what is still true into

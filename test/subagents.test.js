@@ -5,7 +5,7 @@
 // cancellation.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -75,7 +75,7 @@ const reports = (agent) => toolResults(agent).filter((result) => result.action =
 function subagentOf(messages) {
   const text = JSON.stringify(messages);
   const name = /WINGMAN SUBAGENT: ([a-z0-9_-]+)/.exec(text)?.[1] ?? null;
-  const task = /\\nTASK\\n(.*?)\\n/.exec(text)?.[1] ?? null;
+  const task = /\\nGOAL\\n(.*?)\\n/.exec(text)?.[1] ?? null;
   const rounds = messages.filter((message) => message.role === "assistant").length;
   return name ? { name, task, rounds, text } : null;
 }
@@ -351,7 +351,88 @@ test("a denied change stops that line of work and the report is not complete", a
   assert.match(childResult.content, /User denied/);
   const [result] = reports(agent);
   assert.equal(result.status, "blocked");
+  // The subagent's next request lists its own denied call (#794), and so
+  // does the conversation's answer, as the subagent's.
+  const tail = (entry) => JSON.stringify(entry.messages.at(-1));
+  assert.match(tail(sent.filter((entry) => entry.sub).at(-1)), /UNRESOLVED IN THIS TASK[^"]*make_directory on denied: denied, nothing ran/);
+  assert.match(tail(sent.filter((entry) => !entry.sub).at(-1)), /make_directory on denied \(by a subagent\): denied, nothing ran/);
   agent.quit();
+});
+
+// ----------------------------------------------------- briefs (#799) --
+
+test("a brief's fields reach the subagent in their own sections", async () => {
+  const { api, sent } = router({
+    root: delegating(["delegate_task", { agent: "researcher", task: "Find the opening hours", context: "The depot is in Eastfield.",
+      constraints: "Official pages only.", report: "Hours per weekday." }]),
+    child: () => report({}),
+  });
+  const { agent } = await agentWith(api);
+  await agent.submit("When is the depot open?");
+  const brief = sent.find((entry) => entry.sub).messages.find((message) => message.role === "user").content;
+  assert.match(brief, /\nGOAL\nFind the opening hours\n/);
+  assert.match(brief, /\nCONTEXT FROM WINGMAN \(known facts, paths, what is ruled out\)\nThe depot is in Eastfield\./);
+  assert.match(brief, /\nCONSTRAINTS\nOfficial pages only\./);
+  assert.match(brief, /\nEXPECTED REPORT\nHours per weekday\./);
+  agent.quit();
+});
+
+test("AGENTS.md goes to a worker, and to a read-only subagent only when its brief names a workspace file", async () => {
+  const guidance = "# Project rules\nAlways use tabs.\n";
+  writeFileSync(join(workspace, "AGENTS.md"), guidance);
+  writeFileSync(join(workspace, "notes.md"), "notes\n");
+  try {
+    const { api, sent } = router({
+      root: delegating(["delegate_task", { agent: "researcher", task: "Look up the release date of the product on the web" }],
+        ["delegate_task", { agent: "researcher", task: "Summarize the open questions", context: "They are in notes.md." }],
+        ["delegate_task", { agent: "verifier", task: "Check https://example.com/page.html says 42" }],
+        ["delegate_task", { agent: "worker", task: "Tidy the folder" }]),
+      child: () => report({}),
+    });
+    const { agent } = await agentWith(api);
+    await agent.submit("Several things");
+    const firstRequest = (task) => sent.find((entry) => entry.sub?.task === task).sub.text;
+    assert.doesNotMatch(firstRequest("Look up the release date of the product on the web"), /PROJECT GUIDANCE FROM AGENTS.md/);
+    assert.match(firstRequest("Summarize the open questions"), /PROJECT GUIDANCE FROM AGENTS.md[^]*Always use tabs/);
+    assert.doesNotMatch(firstRequest("Check https://example.com/page.html says 42"), /PROJECT GUIDANCE FROM AGENTS.md/);
+    assert.match(firstRequest("Tidy the folder"), /PROJECT GUIDANCE FROM AGENTS.md[^]*Always use tabs/);
+    // The conversation itself still has it.
+    assert.match(JSON.stringify(sent.find((entry) => !entry.sub).messages), /Always use tabs/);
+    agent.quit();
+  } finally {
+    rmSync(join(workspace, "AGENTS.md"), { force: true });
+    rmSync(join(workspace, "notes.md"), { force: true });
+  }
+});
+
+test("with this repository's AGENTS.md, a researcher's round is at least 4,000 tokens (16,000 characters) smaller than a worker's", async () => {
+  const repository = new URL("../AGENTS.md", import.meta.url);
+  writeFileSync(join(workspace, "AGENTS.md"), readFileSync(repository, "utf8"));
+  try {
+    const { api, sent } = router({
+      root: delegating(["delegate_task", { agent: "researcher", task: "Find the answer on the web" }]),
+      child: () => report({}),
+    });
+    const { agent } = await agentWith(api);
+    await agent.submit("Research it");
+    const researcher = sent.find((entry) => entry.sub);
+    const size = (entry) => JSON.stringify(entry.messages).length + JSON.stringify(entry.options?.tools ?? []).length;
+    assert.match(JSON.stringify(sent.find((entry) => !entry.sub).messages), /PROJECT GUIDANCE FROM AGENTS.md/, "the conversation carries the guidance");
+    assert.doesNotMatch(researcher.sub.text, /PROJECT GUIDANCE FROM AGENTS.md/);
+    // The same researcher brief, naming a workspace file, carries it: the difference is the guidance.
+    const { api: api2, sent: sent2 } = router({
+      root: delegating(["delegate_task", { agent: "researcher", task: "Find the answer on the web", context: "See AGENTS.md" }]),
+      child: () => report({}),
+    });
+    const { agent: agent2 } = await agentWith(api2);
+    await agent2.submit("Research it");
+    const withGuidance = sent2.find((entry) => entry.sub);
+    assert.ok(size(withGuidance) - size(researcher) >= 16_000, `${size(withGuidance) - size(researcher)} characters saved`);
+    agent.quit();
+    agent2.quit();
+  } finally {
+    rmSync(join(workspace, "AGENTS.md"), { force: true });
+  }
 });
 
 test("a read-only subagent's change is refused before anyone is asked", async () => {
@@ -797,11 +878,12 @@ test("a subagent's last reply is steered to submit_report, so its findings survi
 
 test("a subagent over its context budget shortens earlier results as valid tool results and still reports", async () => {
   writeFileSync(CONFIG_PATH, `${baseConfig}MAX_CONTEXT_CHARS=60000\nOLD_RESULT_CHARS=0\n`);
-  for (let index = 1; index <= 3; index++) writeFileSync(join(workspace, `big${index}.txt`), `${index}`.repeat(25_000));
+  // Five files, each within what a request carries of one result (#793).
+  for (let index = 1; index <= 5; index++) writeFileSync(join(workspace, `big${index}.txt`), `${index}`.repeat(11_000));
   let reads = 0;
   const { api, sent } = router({
     root: delegating(["delegate_task", { agent: "researcher", task: "Read the big files" }]),
-    child: () => (++reads <= 3 ? callsWith(["read_file", { path: `big${reads}.txt` }]) : report({ summary: "Read all three." })),
+    child: () => (++reads <= 5 ? callsWith(["read_file", { path: `big${reads}.txt` }]) : report({ summary: "Read all five." })),
   });
   const { agent } = await agentWith(api);
   await agent.submit("Read the big files");

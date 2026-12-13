@@ -9,7 +9,7 @@ import { scheduleLoadError, DEFAULT_WHEN, scheduleFrom, whenFromSchedule, descri
 import { botStatus, botScheduleText, waitingReportsText, notebookAuthorText, diffCountText, botListEntries, entryKindText, filterEntries,
   upcomingDays, botsPageNotice, botChatAfterSave } from './bots-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 // The notebook's kept versions, newest first, each with what changed and Restore.
 function NotebookHistory({ bot, onAction, onClose }) {

@@ -1,5 +1,5 @@
-// Installs the demo backend as window.edith. Imported first by main.jsx:
-// renderer modules read window.edith when they load.
+// Installs the demo backend as window.wingman. Imported first by main.jsx:
+// renderer modules read window.wingman when they load.
 import recording from './recorded.json';
 import { createDemoBackend } from './backend.js';
 import { installFocusGate } from './focus-gate.js';
@@ -15,4 +15,4 @@ installFocusGate(window, HTMLElement.prototype);
 try { sessionStorage.setItem('wingman.splashShown', '1'); } catch { /* storage unavailable: it plays */ }
 
 export const backend = createDemoBackend(recording, { openLink });
-window.edith = backend.api;
+window.wingman = backend.api;

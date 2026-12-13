@@ -160,7 +160,9 @@ jobs:
       # (Windows may give 64-bit children the same folder as ProgramFiles; the
       # tests that use Program Files pass their own). Nothing in production
       # reads an override: the resolver only ever looks where PowerShell 7's
-      # installer puts it. This step starts from pwsh 7 too, so it also covers
+      # installer puts it. Code that may run elevated (elevatedPowerShellHost)
+      # looks under the Program Files Windows names (#945), so this lane does
+      # not hide PowerShell 7 from it; its tests pass stand-ins. This step starts from pwsh 7 too, so it also covers
       # dropping pwsh 7's module folders for the 5.1 children. Only when the
       # pull request touches what starts PowerShell (the changes job).
       - name: Tests that start PowerShell, on Windows PowerShell 5.1

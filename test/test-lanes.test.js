@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { laneArguments, mergeReports, parseArguments, powershellLane, slowestFiles, testLanes, TEST_TIMEOUT_MS } from "../scripts/run-tests.js";
+import { laneArguments, MACHINE_GUARD, mergeReports, parseArguments, powershellLane, slowestFiles, testLanes, TEST_TIMEOUT_MS } from "../scripts/run-tests.js";
 import { POWERSHELL_LANE, PROCESS_LANE, PROCESS_LANE_CONCURRENCY } from "./helpers/lanes.js";
 import { temporaryFolder } from "./helpers/fixture-home.js";
 
@@ -91,12 +91,13 @@ test("each lane has a time limit and a report, unless the options choose their o
   const lane = { name: "main", files: ["test/a.test.js"], options: [] };
   const args = laneArguments(lane, [], "lane.json");
   assert.equal(TEST_TIMEOUT_MS, 120_000);
-  assert.deepEqual(args.slice(0, 2), ["--test", "--test-timeout=120000"]);
+  assert.deepEqual(args.slice(0, 3), ["--test", `--import=${MACHINE_GUARD}`, "--test-timeout=120000"]);
+  assert.match(MACHINE_GUARD, /^file:.*\/test\/helpers\/machine-guard\.js$/, "every test process is guarded");
   assert.ok(args.includes("--test-reporter=spec") && args.includes("--test-reporter-destination=lane.json"));
   assert.match(args.find((arg) => arg.startsWith("--test-reporter=file:")), /scripts\/test-report\.js$/);
   assert.equal(args.at(-1), "test/a.test.js");
   const own = laneArguments(lane, ["--test-timeout=5000", "--test-reporter=tap"], "lane.json");
-  assert.deepEqual(own, ["--test", "--test-timeout=5000", "--test-reporter=tap", "test/a.test.js"]);
+  assert.deepEqual(own, ["--test", `--import=${MACHINE_GUARD}`, "--test-timeout=5000", "--test-reporter=tap", "test/a.test.js"]);
 });
 
 test("the lanes' reports merge into one; a lane without one is incomplete", () => {

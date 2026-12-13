@@ -2,9 +2,9 @@ import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { SettingsGroup, Toggle, CopyButton, SettingsLink } from './ui.jsx';
 
-const api = window.edith;
+const api = window.wingman;
 
-// Settings, System: moving Wingman's data to another computer.
+// Settings, Tools and folders: moving Wingman's data to another computer.
 // Export writes a folder chosen in the main process's dialog. Import refuses
 // while Wingman runs, so choosing an export shows what it holds and the
 // command that imports it once Wingman is closed.

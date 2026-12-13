@@ -14,7 +14,7 @@ import { useStableCallback } from './ui.jsx';
 import { placeToShow } from './workspace-view.js';
 import { placeOffered } from './nav-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 const SIDEBAR_KEY = 'wingman.sidebarCollapsed';
 const NARROW = '(max-width: 760px)';
 // The right panel: open or not, Browser or Files, and whether it has the whole place.

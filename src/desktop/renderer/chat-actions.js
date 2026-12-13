@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { idleChatId, reusableChat } from './workspace-view.js';
 import { chatTitle, undoShowsChat } from './chat-store.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 export const ChatActionsContext = createContext(null);
 // The actions for the shown chat's controls (one object, one identity).
@@ -118,11 +118,14 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
   const searchSessions = useCallback(query => api.searchSessions(query), []);
   const cancelWorkspacePrompt = useCallback(() => setWorkspacePrompt(null), []);
 
+  // Setup is done (Settings, Models or the first-run screens): the chat
+  // starts. Resolves what ready() does ({ activeChatId }), or null when
+  // setup was done already.
   const finishSetup = async () => {
-    if (!storeRef.current.setupRequired) return;
+    if (!storeRef.current.setupRequired) return null;
     dispatch({ type: 'setup-done' });
     openPage('chat');
-    await api.ready();
+    return api.ready();
   };
   // A chat's model (from its picker, or the shown chat from Settings), which
   // also becomes the default for new chats. During first-run setup there is
@@ -165,7 +168,7 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     else if (typeof event.jobId === 'string' && event.jobId) showBots(event.jobId);
     else navigate('schedule');
   }), []);
-  // Settings, Guidance: the instruction file opens for editing in the shown chat.
+  // Settings, General: the instruction file opens for editing in the shown chat.
   const editGuidance = useCallback(() => {
     const chatId = storeRef.current.selectedChatId;
     if (!chatId) return;
@@ -242,7 +245,7 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     chatActions, newChat, rename, settle, pin, closeChat, restoreUnsent, doneNotice, undoDone, dismissDone, showDoneByWingman,
     savedDraft: chatId => drafts.current.get(chatId), savedScroll: chatId => scrolls.current.get(chatId),
     refreshSessions, resume, openSession, resumeFromHistory, deleteSession, renameSession, keepSession, searchSessions,
-    workspacePrompt, cancelWorkspacePrompt, switchModel, setReasoningVisible,
+    workspacePrompt, cancelWorkspacePrompt, switchModel, finishSetup, setReasoningVisible,
     openBot, teachBot, manageBot, newBot, runBot, runTask, editGuidance,
   };
 }

@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { SettingsGroup } from './ui.jsx';
+import { SettingsGroup, useLoader } from './ui.jsx';
+import { whatsNewTitle } from './whats-new-view.js';
 import { fullTour, latestNews } from './tour-steps.js';
 import { automaticUpdates, updateStatus, progressPercent, progressText, releaseDetails, releaseName } from './updates-view.js';
 import { displayVersion } from '../../update/version-scheme.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 const day = iso => (iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
 const time = iso => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -116,6 +117,17 @@ function UpdateDetails({ view }) {
   </SettingsGroup>;
 }
 
+// The notes of the release running now, as its update carried them
+// (tour.status().notes): where the What's new card's "All release notes" goes.
+function RunningNotes({ version }) {
+  const { data } = useLoader(api.tour.status);
+  const notes = typeof data?.notes === 'string' ? data.notes.trim() : '';
+  if (!notes) return null;
+  return <SettingsGroup id="settings-release-notes" title={whatsNewTitle(version)}>
+    <p className="update-notes update-notes-running">{notes}</p>
+  </SettingsGroup>;
+}
+
 // Replays the feature tour, or what the newest release added.
 function TourButtons({ version, onStart }) {
   const news = latestNews(version);
@@ -131,7 +143,7 @@ function TourButtons({ version, onStart }) {
 // downloads that are ready after a restart.
 // status: the app's update view (store.updateStatus, kept current by main's
 // update-status events); onStatus(view) hands it a view a request returned.
-export function UpdatesSettings({ status, onStatus, onError, onStartTour }) {
+export function UpdatesSettings({ status, onStatus, onError, onStartTour, onBeforeRestart }) {
   // What a click changed, shown until the next view arrives.
   const [pending, setPending] = useState(null);
   const [restarting, setRestarting] = useState(false);
@@ -145,13 +157,16 @@ export function UpdatesSettings({ status, onStatus, onError, onStartTour }) {
   const choose = channel => { setPending({ channel, phase: 'checking', error: '' }); api.updates.setChannel(channel).then(onStatus, failed); };
   const install = () => { setPending({ phase: 'installing', error: '', progress: { phase: 'installing' } }); api.updates.install().then(onStatus, failed); };
   const turnOn = () => { setPending({ phase: 'installing', error: '', progress: { phase: 'turning-on' } }); api.updates.turnOnAutomatic().then(onStatus, failed); };
-  const restart = () => { setRestarting(true); api.updates.restart().catch(error => { setRestarting(false); onError(error); }); };
-  const retry = () => { setRestarting(true); api.updates.retry().catch(error => { setRestarting(false); onError(error); }); };
+  // onBeforeRestart: what the next window brings back (restart-restore.js).
+  const beforeRestart = () => { try { onBeforeRestart?.(); } catch { /* restart anyway */ } };
+  const restart = () => { setRestarting(true); beforeRestart(); api.updates.restart().catch(error => { setRestarting(false); onError(error); }); };
+  const retry = () => { setRestarting(true); beforeRestart(); api.updates.retry().catch(error => { setRestarting(false); onError(error); }); };
 
   return <>
     <StatusCard view={view} working={working} onCheck={check} onRestart={restart} onRetry={retry} onInstall={install} restarting={restarting} />
     <AutomaticUpdates view={view} working={working} onTurnOn={turnOn} />
     {!view.blocker && <ChannelChoice view={view} disabled={working} onChoose={choose} />}
+    <RunningNotes version={view.current.version} />
     <UpdateDetails view={view} />
     {onStartTour && <TourButtons version={view.current.version} onStart={onStartTour} />}
   </>;

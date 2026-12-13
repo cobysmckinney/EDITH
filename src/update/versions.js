@@ -7,8 +7,17 @@
 //   <install>/versions/modules/<fp>/ node_modules for one lockfile; each
 //                                    release links to its set
 //   <install>/versions/running/<pid>.json  releases a live process runs
-//   <install>/versions/running/.keep-<id>  keeps that folder from being empty
-//                                    (src/update/update-cli.js, #924)
+//
+// Under Program Files no user may write anywhere in the install folder
+// (#953): AppLocker's default rules let anything there run. There
+// versions/running is a file an administrator wrote instead (the running
+// pointer, src/update/running-folder.js), naming where the records go:
+//
+//   %ProgramData%\Wingman\running\<pid>.json  { pid, commit, install }
+//
+// a folder users may add files to but where those rules run nothing. 6.4
+// cannot make a folder where that file is, so it records nothing there and
+// reads no records (see running-folder.js).
 //
 // One stable and one beta release are kept, so switching channels needs no
 // download, and the release each ran before, to fall back to. A release that a running process still uses (for example one
@@ -20,6 +29,7 @@
 // first installed with, so this file uses Node built-ins only and its format
 // must stay readable by older launchers.
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { win32 } from "node:path";
 import { basename, dirname, join, resolve } from "node:path";
 
 export const CHANNELS = Object.freeze(["stable", "beta"]);
@@ -32,6 +42,9 @@ export const activePath = (root) => join(versionsDir(root), "active.json");
 export const runningDir = (root) => join(versionsDir(root), "running");
 // A record in runningDir: <pid>.json, holding { pid, commit }.
 const RUNNING_RECORD = /^(\d{1,10})\.json$/;
+// The running pointer: versions/running as a file, { format, folder, id }.
+export const RUNNING_POINTER_FORMAT = 1;
+const MAX_POINTER_BYTES = 4096;
 
 // The install folder for code at packageRoot: a release under
 // <install>/versions/<commit> belongs to <install>; any other copy is its own.
@@ -120,15 +133,51 @@ function alive(pid) {
 }
 
 // Whether path is a folder itself: not a link or junction to one elsewhere.
-// Every user may add records to runningDir under Program Files, and an
-// update that runs as an administrator reads and removes them: through a
-// link it would do that in another folder (#924).
+// Users may add records where they are kept, and an update that runs as an
+// administrator reads and removes them: through a link it would do that in
+// another folder (#924).
 export function isPlainDirectory(path) {
   try {
     const stats = lstatSync(path);
     return stats.isDirectory() && !stats.isSymbolicLink();
   } catch { return false; }
 }
+
+// "<volume>:<file id>" of a folder that is itself a folder, else null.
+export function folderId(path) {
+  try {
+    const stats = lstatSync(path, { bigint: true });
+    return stats.isDirectory() && !stats.isSymbolicLink() ? `${stats.dev}:${stats.ino}` : null;
+  } catch { return null; }
+}
+
+// The running pointer at versions/running: { folder, id } (folder and id
+// null: this copy keeps no records), or null when versions/running is not
+// such a file (a folder of records, or nothing).
+export function readRunningPointer(root) {
+  try {
+    const path = runningDir(root);
+    const stats = lstatSync(path);
+    if (!stats.isFile() || stats.isSymbolicLink() || stats.size > MAX_POINTER_BYTES) return null;
+    const value = JSON.parse(readFileSync(path, "utf8"));
+    if (value?.format !== RUNNING_POINTER_FORMAT) return { folder: null, id: null };
+    const folder = typeof value.folder === "string" && win32.isAbsolute(value.folder) ? value.folder : null;
+    const id = typeof value.id === "string" && value.id ? value.id : null;
+    return folder && id ? { folder, id } : { folder: null, id: null };
+  } catch { return null; }
+}
+
+// Where the records of the copy at root are: { folder, shared }. shared:
+// the folder the running pointer names, used only while it is that very
+// folder (the recorded file ID). folder null: nowhere (a pointer that names
+// none, or names a folder that changed).
+function recordsFolder(root) {
+  const pointer = readRunningPointer(root);
+  if (!pointer) return { folder: runningDir(root), shared: false };
+  return { folder: pointer.folder && folderId(pointer.folder) === pointer.id ? pointer.folder : null, shared: true };
+}
+
+const samePath = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
 
 // Creates the file, never writing through one already there (a link put
 // under this name); an earlier process's record under the same pid is
@@ -141,14 +190,18 @@ function createFile(path, text) {
   writeFileSync(path, text, { flag: "wx" });
 }
 
-// Marks a release as in use by this process until it exits.
+// Marks a release as in use by this process until it exits. A folder of
+// records is made when missing; the shared one never is (an administrator
+// makes it).
 export function registerRunningVersion(root, commit, pid = process.pid) {
   if (!validCommit(commit)) return;
-  const path = join(runningDir(root), `${pid}.json`);
   try {
-    mkdirSync(runningDir(root), { recursive: true });
-    if (!isPlainDirectory(runningDir(root))) return;
-    createFile(path, JSON.stringify({ pid, commit }));
+    const { folder, shared } = recordsFolder(root);
+    if (!folder) return;
+    if (!shared) mkdirSync(folder, { recursive: true });
+    if (!isPlainDirectory(folder)) return;
+    const path = join(folder, `${pid}.json`);
+    createFile(path, JSON.stringify(shared ? { pid, commit, install: resolve(root) } : { pid, commit }));
     process.once("exit", () => { try { unlinkSync(path); } catch { /* already gone */ } });
   } catch { /* GC then keeps only the active releases; this one stays active */ }
 }
@@ -173,13 +226,13 @@ function readRunningRecord(path, name) {
   } catch { return null; /* partial write */ }
 }
 
-// Commits that live processes run. Records of exited processes are removed.
-// Only records are read or removed, and only in the folder itself: when it
-// is a link to another folder, nothing is (#924).
-export function runningCommits(root, { isAlive = alive } = {}) {
+// Commits that live processes run, from the records in folder (only those
+// of the copy at root, where the folder is shared). Records of exited
+// processes are removed. Only records are read or removed, and only in the
+// folder itself: when it is a link to another folder, nothing is (#924).
+export function recordedCommits(folder, { root = null, isAlive = alive } = {}) {
   const commits = new Set();
-  const folder = runningDir(root);
-  if (!isPlainDirectory(folder)) return commits;
+  if (!folder || !isPlainDirectory(folder)) return commits;
   let names = [];
   try { names = readdirSync(folder); } catch { return commits; }
   for (const name of names) {
@@ -187,12 +240,29 @@ export function runningCommits(root, { isAlive = alive } = {}) {
     const record = readRunningRecord(path, name);
     if (!record) continue;
     if (isAlive(record.pid)) {
-      if (validCommit(record.commit)) commits.add(record.commit);
+      const ours = !root || typeof record.install !== "string" || samePath(record.install, root);
+      if (ours && validCommit(record.commit)) commits.add(record.commit);
     } else {
       try { unlinkSync(path); } catch { /* raced, or another user's */ }
     }
   }
   return commits;
+}
+
+// Whether the copy at root has running records to rely on: false when its
+// running pointer names no folder (a copy under Program Files outside
+// Program Files\Wingman, or the shared folder could not be made) or a folder
+// that is no longer the one recorded. Then nobody knows which releases are
+// in use, and pruneVersions removes none (owner decision on #965).
+export function runningRecordsKnown(root) {
+  return recordsFolder(root).folder !== null;
+}
+
+// Commits that live processes run from the copy at root: the records in
+// versions/running, or in the folder its running pointer names.
+export function runningCommits(root, { isAlive = alive } = {}) {
+  const { folder, shared } = recordsFolder(root);
+  return recordedCommits(folder, { root: shared ? root : null, isAlive });
 }
 
 // A lock that one process holds while it stages into versions/. Returns a

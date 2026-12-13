@@ -4,7 +4,7 @@ import { Field, ConfirmButton, Toggle, SettingsGroup, SettingRow, MODE_LABEL, pr
 import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForUrl, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
 import { profileView } from '../../model-profiles.js';
 
-const api = window.edith;
+const api = window.wingman;
 const FIRST_PRESET = PROVIDER_PRESETS[0];
 const BLANK = { kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, resource: '', apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '', profile: '' };
 const SHOWN_MODELS = 200;
@@ -24,7 +24,7 @@ function windowOf(provider, model) {
 }
 
 // What the connection check found, in one line.
-function CheckResult({ check }) {
+export function CheckResult({ check }) {
   if (!check) return null;
   if (check.running) return <p className="check-result" role="status">{check.running}</p>;
   const failed = check.error || check.reachable === false || check.auth === 'rejected';
@@ -32,7 +32,7 @@ function CheckResult({ check }) {
 }
 
 // The models a check listed, filtered by what the model field holds.
-function ModelChoices({ models, filter, onPick }) {
+export function ModelChoices({ models, filter, onPick }) {
   const needle = filter.trim().toLowerCase();
   const matching = needle ? models.filter(model => model.toLowerCase().includes(needle)) : models;
   if (!models.length) return null;
@@ -45,7 +45,7 @@ function ModelChoices({ models, filter, onPick }) {
 
 // Claude Code is the user's own install (#811): the editor says whether it
 // was found and, when not, how to get it.
-function ClaudeCodeNote({ status }) {
+export function ClaudeCodeNote({ status }) {
   if (status && !status.installed) return <div className="wide" role="status">
     <p className="form-error">{status.problem}</p>
     {status.setupUrl && <button type="button" className="outline-button small-button" onClick={() => api.openExternal(status.setupUrl).catch(() => {})}>How to install Claude Code</button>}

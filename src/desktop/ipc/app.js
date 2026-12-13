@@ -65,7 +65,7 @@ export default [
   method('uncleanExit.dismiss', 'unclean-exit-dismiss', {
     doc: { table: 'unclean-exit', returns: '`true`', notes: 'Closes the notice for the rest of this run.' },
   }),
-  // Settings, Storage: main shows the folder dialogs; null when cancelled.
+  // Settings, Tools and folders: main shows the folder dialogs; null when cancelled.
   method('dataExport', 'data-export', {
     params: [arg('includeKeys', v.boolean())],
     invalid: 'Invalid export.',
@@ -76,8 +76,8 @@ export default [
   method('tour.status', 'tour-status', {
     doc: {
       table: 'tour',
-      returns: '`{ version, seenVersion }`',
-      notes: 'The installed release and the release whose tour was last finished or skipped (`null` if none), from `{dataDir}/desktop-tour.json`.',
+      returns: '`{ version, seenVersion, notes }`',
+      notes: 'The installed release, the release whose tour or What\'s new was last finished or dismissed (`null` if none), from `{dataDir}/desktop-tour.json`, and the installed release\'s notes (`""` if none).',
     },
   }),
   method('tour.markSeen', 'tour-seen', {

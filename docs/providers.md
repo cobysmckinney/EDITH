@@ -4,7 +4,7 @@ Wingman talks to models through the official `openai` JavaScript SDK, so it work
 
 ## Adding a provider
 
-Several endpoints can be saved, each with its own name, API key, tool mode and recent models: Settings, Models, Add a provider. Existing configurations (`API_URL`, `API_KEY`, `MODEL` in `~/.edith/config`) appear as one provider until another is added.
+Several endpoints can be saved, each with its own name, API key, tool mode and recent models: Settings, AI model, Add a provider. Existing configurations (`API_URL`, `API_KEY`, `MODEL` in `~/.edith/config`) appear as one provider until another is added.
 
 Choose a service to fill in its address; first-run setup in the terminal takes the same names in place of a base URL:
 
@@ -37,14 +37,14 @@ Providers are kept in `~/.edith/providers.json`. If that file cannot be read (a 
 
 Each desktop chat has its own provider and model, chosen in that chat's model picker and kept across restarts. Switching needs only that chat to be idle; other chats keep theirs and may keep working. The latest choice is also the default for new chats, the terminal and scheduled runs. `/model` and `/tools` in a chat change that chat's model and its provider's tool mode.
 
-When Wingman cannot detect a model's context window, it assumes 32,000 tokens and says so in the activity log; in the desktop the model picker shows a mark with "Set context window", and Settings, Models lists the model under Context window. `/context window <tokens>` (or that field) saves it for that model on its provider; `CONTEXT_TOKENS` sets one for every model. See [Context and recovery](context-and-recovery.md).
+When Wingman cannot detect a model's context window, it assumes 32,000 tokens and says so in the activity log; in the desktop the model picker shows a mark with "Set context window", and Settings, AI model lists the model under Context window. `/context window <tokens>` (or that field) saves it for that model on its provider; `CONTEXT_TOKENS` sets one for every model. See [Context and recovery](context-and-recovery.md).
 
 ## Codex and Claude Code sign-ins
 
-In Settings, Models, Add a provider, choose Codex or Claude Code under Connection. No API endpoint or key is needed. Save the provider, use Browse to discover models, then pick a model in the chat's picker.
+In Settings, AI model, Add a provider, choose Codex or Claude Code under Connection. No API endpoint or key is needed. Save the provider, use Browse to discover models, then pick a model in the chat's picker.
 
 - **Codex**: install the official Codex CLI on this computer and run `codex login` with ChatGPT. Wingman starts `codex app-server` over local stdio and asks it for the account and models. API-key-only Codex logins are not accepted for this connection. Codex keeps and refreshes its own tokens.
-- **Claude Code**: install Claude Code yourself (see https://code.claude.com/docs/en/setup) and run `claude` once to sign in. Wingman does not include Claude Code: it starts your own install through the official Claude Agent SDK, with your sign-in. What is available, and the usage limits, depend on the signed-in account. Settings, Models says when Claude Code is not installed, and links to how to install it.
+- **Claude Code**: install Claude Code yourself (see https://code.claude.com/docs/en/setup) and run `claude` once to sign in. Wingman does not include Claude Code: it starts your own install through the official Claude Agent SDK, with your sign-in. What is available, and the usage limits, depend on the signed-in account. Settings, AI model says when Claude Code is not installed, and links to how to install it.
 
 Wingman looks for Claude Code where its installers put it: `~/.local/bin` (the native installer; `%USERPROFILE%\.local\bin\claude.exe` on Windows, even when that folder is not on PATH), the folders on PATH, WinGet's links folder and npm's global folder on Windows, and Homebrew's folders on macOS. Only full paths are searched, never the current folder. If Wingman cannot find the program, set `WINGMAN_CODEX_PATH` or `WINGMAN_CLAUDE_PATH` to its full path (not a shell command; on Windows `WINGMAN_CLAUDE_PATH` names `claude.exe`). On Windows Wingman also resolves the standard npm Codex shim to its JavaScript entry point. In `~/.edith/config` (terminal and scheduled runs), `MODEL_RUNTIME=codex` or `MODEL_RUNTIME=claude` with `MODEL=<model-id>` selects them; first-run setup offers all three.
 
@@ -54,7 +54,7 @@ Protocol references: https://developers.openai.com/codex/app-server/ and https:/
 
 ## Load balancing
 
-Load balancing (Settings, Models) spreads the chosen model across every saved API provider that lists it. Each request goes to the provider expected to answer soonest: the fewest requests in flight (across all chats), weighted by how quickly it usually starts answering. A request's later tool rounds stay on the provider that answered.
+Load balancing (Settings, AI model) spreads the chosen model across every saved API provider that lists it. Each request goes to the provider expected to answer soonest: the fewest requests in flight (across all chats), weighted by how quickly it usually starts answering. A request's later tool rounds stay on the provider that answered.
 
 Rate-limit headers (OpenAI, Anthropic, OpenRouter) rest a provider before it returns 429, until its window resets. A failure rests it briefly (a 429 about 20 s or its retry-after, a server error 30 s), and a rejected key or unknown model for 10 minutes. A request the provider rejects as malformed (HTTP 400, 422) does not rest it, and saving a provider with a new key or endpoint, or re-enabling it, ends its rest.
 

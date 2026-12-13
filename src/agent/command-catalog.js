@@ -56,7 +56,7 @@ export const COMMANDS = [
     "/config all lists every setting. /config <KEY> explains one: what it does, its\n" +
     "value, default and range. /config <KEY> <value> checks the value and saves it;\n" +
     "/config <KEY> default removes it. Secrets are never shown and are set in\n" +
-    "Settings; the model, endpoint and key are set with /model and Settings, Models." },
+    "Settings; the model, endpoint and key are set with /model and Settings, AI model." },
   { name: "/model", description: "Show or change the active model", usage: "[model-id]", help:
     "Show or change the active model." },
   { name: "/models", description: "Browse available models", usage: "[filter]", help:
@@ -163,7 +163,7 @@ export const COMMANDS = [
     "budget the conversation uses (instructions and tools, conversation, tool\n" +
     "results), and how often older turns were compacted. /context window <tokens>\n" +
     "saves the window of this chat's model on its provider when Wingman cannot\n" +
-    "detect it (also in Settings, Models); CONTEXT_TOKENS sets one for every model." },
+    "detect it (also in Settings, AI model); CONTEXT_TOKENS sets one for every model." },
   { name: "/debug", description: "List saved debug packs", usage: "[save]", help:
     `List debug packs saved in ${DATA_DIR_LABEL}/debug, or take a snapshot now. Wingman saves\n` +
     "one automatically whenever a request, tool or the app itself fails." },

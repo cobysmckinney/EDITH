@@ -212,6 +212,10 @@ function installCoreHelpers(ctx) {
 
 export function createAgentContext(ui, dependencies = {}) {
   const ctx = initialState();
+  // The conversation travels with the workspace holder, read at call time
+  // (a /new changes it), so file tools know which saved results are this
+  // chat's (src/paths.js).
+  Object.defineProperty(ctx.workspace, "conversationId", { get: () => ctx.conversationId, enumerable: true });
   ctx.featureStates = createFeatureStates(ctx.agentId, { ui });
   Object.assign(ctx, createServices(ctx, ui, dependencies));
   installCoreHelpers(ctx);

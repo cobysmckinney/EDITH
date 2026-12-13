@@ -7,7 +7,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { useStableCallback } from './ui.jsx';
 import { USAGE_SETTINGS_TAB, SCHEDULE_PLACE } from './nav-view.js';
 
-const api = window.edith;
+const api = window.wingman;
+
+const warningList = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
 
 // page: what the window shows (useWorkspaceLayout); openPage shows a page;
 // closeSidebarIfNarrow makes room for it; storeRef: the chat store, current.
@@ -16,6 +18,10 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   const [settingsError, setSettingsError] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState('general');
+  // Problems in the settings file (#756): from the settings Wingman read
+  // last, or from a chat's request that found them. The sidebar marks Settings.
+  const [configWarnings, setConfigWarnings] = useState([]);
+  const receiveSettings = useCallback(view => { setSettings(view); setConfigWarnings(warningList(view?.configWarnings)); }, []);
   const [composeRequest, setComposeRequest] = useState(null);
   const [revealRequest, setRevealRequest] = useState(null); // { chatId, query, nonce }: a chat opened from History's search, shown at its match
   const [attachRequest, setAttachRequest] = useState(null);
@@ -41,12 +47,12 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
     if (target !== 'settings') return;
     if (tab || storeRef.current.setupRequired) setSettingsTab(tab ?? 'models');
     setSettingsError('');
-    try { setSettings(await api.getSettings()); } catch (error) { setSettingsError(error.message); }
+    try { receiveSettings(await api.getSettings()); } catch (error) { setSettingsError(error.message); }
   }, []);
   const saveSettings = useStableCallback(async values => {
     setSavingSettings(true); setSettingsError('');
     try {
-      setSettings(await api.saveSettings(values));
+      receiveSettings(await api.saveSettings(values));
       return true;
     } catch (error) { setSettingsError(error.message); return false; }
     finally { setSavingSettings(false); }
@@ -79,14 +85,16 @@ export function usePageRequests({ page, openPage, closeSidebarIfNarrow, storeRef
   useEffect(() => { if (page !== 'memory') setMemoryFocus(null); }, [page]);
   // /help and /docs in the shown chat open Help instead of filling the
   // conversation; /schedule opens the Bots page's Upcoming view.
+  useEffect(() => { api.getSettings().then(view => setConfigWarnings(warningList(view?.configWarnings)), () => {}); }, []);
   useEffect(() => api.chats.onEvent(event => {
+    if (event?.type === 'config-warnings') { setConfigWarnings(warningList(event.warnings)); return; }
     if (event?.type === 'open-schedule' && event.chatId === storeRef.current.selectedChatId) { showBots(null, 'upcoming'); return; }
     if (event?.type !== 'open-help' || event.chatId !== storeRef.current.selectedChatId) return;
     showHelp(typeof event.topic === 'string' ? event.topic : null, typeof event.query === 'string' ? event.query.slice(0, 100) : '');
   }), []);
 
   return {
-    navigate, settings, settingsError, savingSettings, settingsTab, setSettingsTab, saveSettings,
+    navigate, settings, settingsError, configWarnings, savingSettings, settingsTab, setSettingsTab, saveSettings,
     composeRequest, compose, consumeCompose, revealRequest, revealIn, consumeReveal, attachRequest, requestAttach,
     botFocus, showBots, botsView, setBotsView, memoryFocus, showMemory, helpRequest, showHelp, historySearch, searchHistory,
   };

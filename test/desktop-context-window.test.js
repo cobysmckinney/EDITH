@@ -1,6 +1,6 @@
 // A model that does not report its context window (#742): never a message
 // in the chat. The chat store keeps what the agent said, the model picker
-// marks the model with "Set context window", and Settings, Models lists it
+// marks the model with "Set context window", and Settings, AI model lists it
 // with the field that saves it.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -39,7 +39,7 @@ test("the model picker marks a model whose window is unknown, until one is saved
   assert.doesNotMatch(markup(ModelPicker, { ...props, view: view({ "qwen3-235b": 131_072 }), unknownWindow: unknown }), /model-window-mark/);
 });
 
-test("Settings, Models lists each model with an unknown window and a field to set it", () => {
+test("Settings, AI model lists each model with an unknown window and a field to set it", () => {
   const html = markup(ContextWindowSettings, { unknown: [unknown], view: view(), onChanged: NOOP, onError: NOOP });
   assert.match(html, /<section id="settings-context-window" class="settings-group"/);
   assert.match(html, /<h3 id="settings-context-window-title">Context window<\/h3>/);

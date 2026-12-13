@@ -23,7 +23,48 @@ export function withShortcutsTopic(topics, query = '', options) {
   const topic = shortcutsTopic(options);
   const needle = String(query ?? '').trim().toLowerCase();
   if (needle && !`${topic.title}\n${topic.markdown}`.toLowerCase().includes(needle)) return list;
-  const entry = { id: topic.id, title: topic.title, headings: [] };
+  const entry = { id: topic.id, title: topic.title, headings: [], section: 'reference' };
   const at = list.findIndex(item => item.id === 'commands');
   return [...list.slice(0, at + 1), entry, ...list.slice(at + 1)];
+}
+
+// Help's home (#758, board M10): six "How do I…" cards, the other guides,
+// the reference (the commands, the shortcuts, the manual) and, folded away
+// at the end, the pages for administrators and developers. Each card is a
+// guide (docs/guide/<id>.md); a card whose guide is not in the list is left
+// out. A topic without a section (the website demo's) is reference.
+export const HELP_CARDS = Object.freeze([
+  { id: 'research', icon: 'search', title: 'Ask for research', text: 'Have Wingman read several sources and compare them.' },
+  { id: 'use-a-website', icon: 'globe', title: 'Have Wingman use a website', text: 'Watch it work in its browser; take over to sign in.' },
+  { id: 'inbox-every-morning', icon: 'bell', title: 'Check my inbox every morning', text: 'Make a bot that reports in its own chat.' },
+  { id: 'teach-a-procedure', icon: 'layers', title: 'Teach it a procedure', text: 'Point it at your SOPs with /learn.' },
+  { id: 'undo-something', icon: 'undo', title: 'Undo something', text: 'What can be undone, and where to look.' },
+  { id: 'what-it-can-see', icon: 'shield', title: 'What it can and cannot see', text: 'Files, the browser, your screen, and what never leaves this computer.' },
+].map(card => Object.freeze(card)));
+
+export const sectionOf = topic => (topic?.section === 'guide' || topic?.section === 'admin' ? topic.section : 'reference');
+
+// The home's parts, from the topic list (with the shortcuts topic joined):
+// { cards, guides, reference, admin }.
+export function helpHome(topics) {
+  const list = Array.isArray(topics) ? topics : [];
+  const ids = new Set(list.map(topic => topic.id));
+  const carded = new Set(HELP_CARDS.map(card => card.id));
+  return {
+    cards: HELP_CARDS.filter(card => ids.has(card.id)),
+    guides: list.filter(topic => sectionOf(topic) === 'guide' && !carded.has(topic.id)),
+    reference: list.filter(topic => sectionOf(topic) === 'reference'),
+    admin: list.filter(topic => sectionOf(topic) === 'admin'),
+  };
+}
+
+// The topic list beside an open topic, in groups with their headings.
+export const HELP_GROUPS = Object.freeze([
+  { section: 'guide', title: 'Guides' },
+  { section: 'reference', title: 'Reference' },
+  { section: 'admin', title: 'For administrators and developers' },
+]);
+export function topicGroups(topics) {
+  const list = Array.isArray(topics) ? topics : [];
+  return HELP_GROUPS.map(group => ({ ...group, topics: list.filter(topic => sectionOf(topic) === group.section) })).filter(group => group.topics.length);
 }

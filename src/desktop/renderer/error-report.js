@@ -1,4 +1,4 @@
-// What the window tells main about an error in it (window.edith.reportRendererError,
+// What the window tells main about an error in it (window.wingman.reportRendererError,
 // saved as a renderer_error debug pack): where it happened, the error's
 // type, and the names and bundle positions of the functions and components
 // it passed through. Never its message, a component's props or any text on
@@ -47,7 +47,7 @@ export function rendererErrorReport({ kind, area, error, componentStack }) {
 // At most MAX_REPORTS a page, each different one once: a view that keeps
 // failing must not flood main.
 const sent = new Set();
-export function reportRendererError(details, bridge = globalThis.window?.edith) {
+export function reportRendererError(details, bridge = globalThis.window?.wingman) {
   try {
     const report = rendererErrorReport(details);
     const key = JSON.stringify(report);

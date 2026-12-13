@@ -6,7 +6,7 @@ import { readStoredText, writeStoredText } from './stored-flag.js';
 import { receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, snapshotTargets, markLearnedUndone, dismissSide, inputRestored, unsentInput,
   errorNeedsToast } from './chat-store.js';
 
-const api = window.edith;
+const api = window.wingman;
 const TOAST_MS = 6000;
 
 export function storeReducer(store, action) {

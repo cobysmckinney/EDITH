@@ -10,7 +10,7 @@ import { recordDiagnostic } from '../diagnostics.js';
 import { LAUNCHED_AT_ENV } from './launch-timings.js';
 import { isEntryPoint } from '../entry-point.js';
 import { downloadRelease } from '../update/updater.js';
-import { POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, powerShellHost, windowsSystemTool } from '../windows-system.js';
+import { elevatedPowerShellHost, POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, powerShellHost, standardMachineFolders, windowsSystemTool } from '../windows-system.js';
 import { asNodeEnvironment, isElectronExecutable } from '../launcher-executable.js';
 import { deleteEnv, envSource, readEnv, setEnv } from '../env-names.js';
 import { updateDownloads } from './updates.js';
@@ -163,8 +163,10 @@ export function unpackElectronArchive(archive, destination, { run = spawnSync, e
   }
   const command = "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:WINGMAN_ZIP -DestinationPath $env:WINGMAN_DEST -Force";
   // PowerShell 7 when installed (src/windows-system.js): Windows PowerShell
-  // 5.1 may be blocked by policy.
-  const host = powerShellHost(env, exists);
+  // 5.1 may be blocked by policy. An elevated update unpacks a runtime under
+  // Program Files with this, so PowerShell 7 is looked for under the Program
+  // Files Windows names (#945).
+  const host = elevatedPowerShellHost(exists);
   const result = run(host.path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
     { ...options, env: powerShellChildEnv(host, { ...env, WINGMAN_ZIP: archive, WINGMAN_DEST: destination }) });
   if (result.error || result.status !== 0) {
@@ -198,10 +200,15 @@ function renameDirectoryWithRetry(source, destination) {
 // own folders, and organizations that only allow programs from Program Files
 // (AppLocker's default rules) can run it. It is beside the copy that
 // installer installs (Program Files\Wingman\app), so all of Wingman is in
-// one folder.
-export function machineRuntimeDirectory(env = process.env) {
-  const programFiles = env.ProgramFiles?.trim();
-  return programFiles ? join(programFiles, 'Wingman', 'electron') : null;
+// one folder. Program Files is the one Windows has on the drive it runs
+// from (standardMachineFolders), never %ProgramFiles% (#945): this runs at
+// every desktop start, so it starts no program to ask. null off Windows.
+// programFiles: a stand-in (tests); an environment is never read (on
+// Windows, process.env.programFiles is %ProgramFiles%).
+export function machineRuntimeDirectory(options = {}) {
+  const { programFiles = null, platform = process.platform } = options === process.env ? {} : options;
+  if (typeof programFiles === 'string' && programFiles) return join(programFiles, 'Wingman', 'electron');
+  return platform === 'win32' ? join(standardMachineFolders().programFiles, 'Wingman', 'electron') : null;
 }
 
 // The folder a runtime is unpacked into: its version and the first 12 of its
@@ -345,9 +352,9 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
 // version it was tested with when it starts; this copy may predate it.
 // Windows x64 only; returns the executable, or null elsewhere.
 export async function prepareElectronRuntime(manifestPath, { env = process.env, platform = process.platform, arch = process.arch,
-  cacheDirectory = resolveDefaultCacheDirectory(env, platform), downloads, onProgress = () => {}, signal } = {}) {
+  cacheDirectory = resolveDefaultCacheDirectory(env, platform), downloads, onProgress = () => {}, signal, programFiles } = {}) {
   if (platform !== 'win32' || arch !== 'x64') return null;
-  return prepareRuntime({ manifestPath, cacheDirectory, searchDirectories: [machineRuntimeDirectory(env)], archiveDirectory: null, anyVersion: true,
+  return prepareRuntime({ manifestPath, cacheDirectory, searchDirectories: [machineRuntimeDirectory({ programFiles })], archiveDirectory: null, anyVersion: true,
     download: (manifest, path, options) => downloadElectronArchive(manifest, path, { ...options, ...(downloads ? { downloads } : {}), signal }),
     unpack: (archive, destination) => unpackElectronArchive(archive, destination, { env }),
     report: { status: () => {}, progress: onProgress } });
@@ -385,14 +392,14 @@ export function pruneElectronRuntimes(manifestPaths, { env = process.env, platfo
 // be prepared first (resolveElectronExecutable); undefined: no pinned
 // runtime on this platform.
 export function preparedDesktopRuntime({ env = process.env, platform = process.platform, arch = process.arch,
-  manifestPath = defaultManifestPath, cacheDirectory } = {}) {
+  manifestPath = defaultManifestPath, cacheDirectory, programFiles } = {}) {
   const explicit = readEnv(env, 'ELECTRON_PATH')?.trim();
   if (explicit) return isFile(resolve(explicit)) ? resolve(explicit) : null;
   if (platform !== 'win32' || arch !== 'x64') return undefined;
   let manifest;
   try { manifest = readRuntimeManifest(manifestPath); } catch { return null; }
   if (!manifest) return undefined;
-  const directories = cacheDirectory ? [cacheDirectory] : [machineRuntimeDirectory(env), resolveDefaultCacheDirectory(env, platform)];
+  const directories = cacheDirectory ? [cacheDirectory] : [machineRuntimeDirectory({ programFiles }), resolveDefaultCacheDirectory(env, platform)];
   for (const directory of directories) {
     const ready = directory && preparedExecutable(directory, manifest);
     if (ready) return ready;
@@ -415,6 +422,7 @@ export async function resolveElectronExecutable({
   download = downloadElectronArchive,
   unpack = (archive, destination) => unpackElectronArchive(archive, destination, { env }),
   report = silentReporter,
+  programFiles,
 } = {}) {
   const explicit = readEnv(env, 'ELECTRON_PATH')?.trim();
   if (explicit) {
@@ -429,7 +437,7 @@ export async function resolveElectronExecutable({
     const common = { manifestPath, archiveDirectory, download, unpack, report };
     const prepared = cacheDirectory
       ? await prepareRuntime({ ...common, cacheDirectory })
-      : await prepareRuntime({ ...common, cacheDirectory: resolveDefaultCacheDirectory(env, platform), searchDirectories: [machineRuntimeDirectory(env)] });
+      : await prepareRuntime({ ...common, cacheDirectory: resolveDefaultCacheDirectory(env, platform), searchDirectories: [machineRuntimeDirectory({ programFiles })] });
     if (prepared) return prepared;
   }
 
@@ -561,7 +569,7 @@ export function createGracefulStop(child, { platform = process.platform, graceMs
     if (requested) { log('Wingman: forcing the desktop app to quit.'); forceKill(); return; }
     requested = true;
     log('Wingman: closing the desktop app. Press Ctrl+C again to force quit.');
-    try { if (child.connected) child.send({ type: 'edith:quit' }); } catch {}
+    try { if (child.connected) child.send({ type: 'wingman:quit' }); } catch {}
     // The console already delivers Ctrl+C to the child; only forward SIGTERM,
     // and never on Windows, where kill() always terminates immediately.
     if (signal === 'SIGTERM' && platform !== 'win32') child.kill('SIGTERM');

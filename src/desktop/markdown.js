@@ -1,7 +1,7 @@
 // A deliberately small, text-only Markdown renderer. No HTML, remote images,
 // navigation or executable URLs from model output enter the DOM. Links are
 // limited to http(s) and mailto addresses; the page opens them through the
-// main process (window.edith.openExternal), never by navigating.
+// main process (window.wingman.openExternal), never by navigating.
 
 // The only link targets that become links; anything else stays text.
 export function safeLinkUrl(value) {

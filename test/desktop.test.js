@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, win32 } from 'node:path';
-import { powerShellPath } from '../src/windows-system.js';
+import { powerShellPath, standardMachineFolders } from '../src/windows-system.js';
 
 function harness() {
   const events = [];
@@ -108,9 +108,11 @@ function runtimeFixture(t) {
     writeFileSync(join(destination, 'electron.exe'), readFileSync(archive));
     writeFileSync(join(destination, 'version'), 'v44.4.5');
   };
-  const env = { ProgramFiles: join(root, 'Program Files'), LOCALAPPDATA: join(root, 'local') };
-  const options = { env, platform: 'win32', arch: 'x64', manifestPath, archiveDirectory: join(root, 'vendor'), download, unpack };
-  return { root, manifest, archiveBytes, calls, env, options };
+  // Program Files is a stand-in passed as one: never %ProgramFiles% (#945).
+  const programFiles = join(root, 'Program Files');
+  const env = { LOCALAPPDATA: join(root, 'local') };
+  const options = { env, programFiles, platform: 'win32', arch: 'x64', manifestPath, archiveDirectory: join(root, 'vendor'), download, unpack };
+  return { root, manifest, archiveBytes, calls, env, programFiles, options };
 }
 
 test('the runtime is downloaded once, unpacked, and its electron.exe hash recorded and checked', async t => {
@@ -252,14 +254,17 @@ test('hashFileSync gives the size and SHA-256 of a file larger than one read blo
 });
 
 test('the launcher prefers a runtime an administrator unpacked under Program Files', async t => {
-  const { env, options } = runtimeFixture(t);
+  const { env, programFiles, options } = runtimeFixture(t);
   const perUser = await resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') });
   assert.equal(await resolveElectronExecutable(options), perUser, 'without a machine copy, the per-user runtime is used');
-  const machine = await resolveElectronExecutable({ ...options, cacheDirectory: join(env.ProgramFiles, 'Wingman', 'electron') });
+  const machine = await resolveElectronExecutable({ ...options, cacheDirectory: join(programFiles, 'Wingman', 'electron') });
   assert.equal(await resolveElectronExecutable(options), machine);
-  assert.equal(machineRuntimeDirectory(env), join(env.ProgramFiles, 'Wingman', 'electron'));
+  assert.equal(machineRuntimeDirectory({ programFiles }), join(programFiles, 'Wingman', 'electron'));
+  // %ProgramFiles% is not where it looks (#945).
+  assert.notEqual(await resolveElectronExecutable({ ...options, programFiles: undefined, env: { ...env, ProgramFiles: programFiles, ProgramW6432: programFiles } }), machine);
+  if (process.platform === 'win32') assert.equal(machineRuntimeDirectory(process.env), join(standardMachineFolders().programFiles, 'Wingman', 'electron'));
   // scripts/install-wingman.ps1 unpacks it in the same folder.
-  assert.match(readFileSync(new URL('../scripts/install-wingman.ps1', import.meta.url), 'utf8'), /\$MachineRuntimeDirectory = Join-Path \$env:ProgramFiles 'Wingman\\electron'/);
+  assert.match(readFileSync(new URL('../scripts/install-wingman.ps1', import.meta.url), 'utf8'), /\$MachineRuntimeDirectory = Join-Path \$ProgramFilesFolder 'Wingman\\electron'/);
   assert.equal(await resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') }), perUser,
     'an explicit runtime folder is the only one used');
   // A machine copy whose electron.exe no longer matches its recorded hash is skipped.

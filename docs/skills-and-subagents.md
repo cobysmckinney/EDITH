@@ -51,7 +51,9 @@ Saves follow the chat's approval mode: in ask mode every skill is shown first; i
 
 ## Subagents
 
-`delegate_task` hands a self-contained task to a subagent. A subagent is a second run of Wingman's engine inside the conversation's request: it has its own context (only the task and context Wingman writes for it), its own tools and budget, and it runs the same model loop, approvals, task evidence and protocol checks as Wingman itself. Only its report enters the conversation, so bulky reading and long tool sequences do not crowd it. Several `delegate_task` calls in one reply run at the same time (at most four).
+`delegate_task` hands a self-contained task to a subagent. A subagent is a second run of Wingman's engine inside the conversation's request: it has its own context (only the brief Wingman writes for it), its own tools and budget, and it runs the same model loop, approvals, task evidence and protocol checks as Wingman itself. Only its report enters the conversation, so bulky reading and long tool sequences do not crowd it. Several `delegate_task` calls in one reply run at the same time (at most four).
+
+The brief has fields, each in its own section of the subagent's first message: `task` (the goal), `context` (known facts, exact paths and addresses, what was tried or ruled out), `constraints` (scope, what not to touch, sources to prefer) and `report` (what the report must answer). Wingman is told to give reading of more than two pages, or of one long document, to the researcher. The project's AGENTS.md goes to a subagent that can make changes, and to a read-only one only when its brief names a file or folder in the workspace: a researcher reading the web does not need it.
 
 Built-in subagents:
 
@@ -68,7 +70,7 @@ What Wingman enforces for every subagent:
 - its budget of replies and tool calls;
 - the desktop: one subagent at a time per request may use the computer and clipboard tools;
 - cancellation: `/stop` stops every subagent; `/update` stops them before their next step so Wingman can re-plan;
-- evidence: its changes are task actions like Wingman's own, so an unknown outcome still blocks a matching retry.
+- evidence: its changes are task actions like Wingman's own, so an unknown outcome still blocks a matching retry; what it left unresolved is listed for it before its report, and for Wingman before its answer.
 
 ### Personal subagents
 
@@ -90,7 +92,7 @@ Without `access`, a tool list that contains a tool able to change something make
 
 ## Project guidance (AGENTS.md)
 
-When it is on (`AGENTS_ENABLED`, `/agents on|off`), Wingman sends the AGENTS.md files from the workspace root down to the current folder before each request, with the closest one last. Use them for project architecture, formatting and task instructions. This is project guidance, not a replacement system prompt: the provider's own identity, policy and formatting instructions remain in force.
+When it is on (`AGENTS_ENABLED`, `/agents on|off`), Wingman sends the AGENTS.md files from the workspace root down to the current folder before each request, with the closest one last. Use them for project architecture, formatting and task instructions. A request carries at most 20,000 characters of them: the closest file whole when it fits (otherwise its opening part), and the files above it whole while the total allows, beyond that by their headings only, with a note to read the rest from the file. Activity names a file that is not sent whole, once. This is project guidance, not a replacement system prompt: the provider's own identity, policy and formatting instructions remain in force.
 
 A desktop chat that works in a chosen folder reads the guidance of that folder and the folders above it, and `/agents` shows and edits that folder's file. `/agents` edits only the current workspace's file; guidance from folders above is not copied into it. The model cannot write any AGENTS.md it is given: `edit_file`, `move_path` and `delete_path` refuse them. Change them with `/agents` or an editor.
 

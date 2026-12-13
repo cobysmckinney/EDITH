@@ -5,7 +5,7 @@ import { PanelHead } from './PanelHead.jsx';
 import { useStage } from './use-stage.js';
 import { artifactDetail, kindIcon, kindLabel, linkView, openLabel, opensInOwnApp } from './artifact-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 const SAVED_NOTICE_MS = 5000;
 
 // A card for an artifact in the conversation: opens it in the panel. People

@@ -1,10 +1,10 @@
 import { realpathSync, statSync, lstatSync, readdirSync } from "node:fs";
 import { join, isAbsolute, resolve as _resolve, dirname, parse, basename, relative } from "node:path";
 import { homedir } from "node:os";
-import { workspaceDirectory } from "./workspace.js";
+import { workspaceDirectory, workspaceConversation } from "./workspace.js";
 import {
   CONFIG_PATH, CONFIG_DIR, LEGACY_NOTES_PATH, AGENTS_FILENAME, SESSION_DIR, SCRATCH_DIR, PROVIDERS_PATH, BROWSER_PROFILE_DIR,
-  CRASH_DIR,
+  CRASH_DIR, TOOL_RESULTS_DIR, SESSION_ID_PATTERN,
 } from "./constants.js";
 import { dataDirCandidates } from "./data-dir.js";
 
@@ -177,6 +177,23 @@ const privateFiles = () => inEveryDataFolder([CONFIG_PATH, PROVIDERS_PATH, LEGAC
 const privateFolders = () => inEveryDataFolder([SESSION_DIR, join(CONFIG_DIR, "graph"), join(CONFIG_DIR, "keys"),
   join(CONFIG_DIR, "credentials"), CRASH_DIR, BROWSER_PROFILE_DIR]);
 
+// Saved tool results (#793, src/result-store.js) are conversation content:
+// the model's file tools may read the current conversation's folder,
+// tool-results/<conversation id>/, and no other: not another chat's folder,
+// not the tool-results folder itself. The check is on the canonical path,
+// so ".." and links are resolved first: a link in the chat's own folder
+// that leads elsewhere is judged by where it leads, and the chat's folder
+// counts only where it really is (not when it is itself a link).
+const toolResultsFolders = () => inEveryDataFolder([TOOL_RESULTS_DIR]);
+function isOtherConversationsResult(target, roots, conversationId) {
+  return roots.some((root) => {
+    if (!containsPath(root, target)) return false;
+    if (!conversationId || !SESSION_ID_PATTERN.test(conversationId)) return true;
+    const own = join(root, process.platform === "win32" ? conversationId.toLowerCase() : conversationId);
+    return !containsPath(own, target);
+  });
+}
+
 // Copies of a private file beside it hold the same keys:
 // - temporaries it is written through until they are renamed:
 //   "providers.json.<id>.tmp" (src/store-file.js), ".config.<id>.tmp"
@@ -238,6 +255,8 @@ function sessionFileIdentities() {
 export function createPrivateFileChecker() {
   const privateCanonicals = privateFiles().flatMap(privateFileForms);
   const folderRoots = privateFolders().map(canonicalRoot);
+  const resultRoots = toolResultsFolders().map(canonicalRoot);
+  const conversationId = workspaceConversation();
   const privateStats = privateFiles().map(statOrNull).filter(Boolean);
   const privateIdentities = new Set(privateStats.map(fileIdentity).filter(Boolean));
   // Rounded inodes are a cheap prefilter for known (Number) stats; a match
@@ -247,7 +266,8 @@ export function createPrivateFileChecker() {
   return function isPrivate(path, knownStats) {
     const target = canonicalPath(resolveAbsPath(path));
     if (privateCanonicals.includes(target) || copyOwners(target).some((owner) => privateCanonicals.includes(owner))
-      || folderRoots.some((root) => containsPath(root, target))) return true;
+      || folderRoots.some((root) => containsPath(root, target))
+      || isOtherConversationsResult(target, resultRoots, conversationId)) return true;
     const stats = knownStats ?? statOrNull(path);
     if (!stats) return false;
     const multiplyLinked = stats.isFile() && stats.nlink > 1;
@@ -381,8 +401,17 @@ export function namesDataStream(path) {
   return absolute.slice(parse(absolute).root.length).includes(":");
 }
 
+// Whether a path is in the saved tool results of a conversation other than
+// the running one (or in the tool-results folder itself).
+export function isOtherConversationResultPath(path) {
+  return isOtherConversationsResult(canonicalPath(resolveAbsPath(path)), toolResultsFolders().map(canonicalRoot), workspaceConversation());
+}
+
 export function describeProtection(path) {
-  if (isPrivateConfigFile(path)) return "Wingman private configuration is not exposed to the model.";
+  if (isPrivateConfigFile(path)) {
+    return isOtherConversationResultPath(path) ? "Saved tool results are readable only from their own chat: this is another chat's, or the folder of every chat's."
+      : "Wingman private configuration is not exposed to the model.";
+  }
   if (namesDataStream(path)) return "A \":\" after the drive names an alternate data stream of another file on Windows, not a file of its own. Wingman's file tools do not write, move or delete streams.";
   if (isSettingsFile(path)) return "Wingman settings and AGENTS.md are user-managed. Use /settings or /agents instead.";
   if (isProtectedPath(path)) return "Wingman's own configuration, skills, tools, and session files are user-managed.";

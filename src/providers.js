@@ -579,7 +579,7 @@ export function setProviderWindow(id, model, tokens, path = PROVIDERS_PATH) {
   return updateProvider(id, windowChange(model, tokens), path);
 }
 
-// setProviderWindow for the desktop's main process (Settings, Models).
+// setProviderWindow for the desktop's main process (Settings, AI model).
 export async function setProviderWindowAsync(id, model, tokens, path = PROVIDERS_PATH) {
   const edit = providerEdit(id, windowChange(model, tokens));
   await changeProvidersAsync(path, edit.apply);

@@ -99,8 +99,8 @@ test("the learning safety check rejects a skill naming ~/.wingman/config", () =>
 
 // Every hard-coded data folder path in the source is gone: the folder comes
 // from src/data-dir.js and is named to people as DATA_DIR_LABEL. Comments may
-// still say ~/.edith; property names (manifest.edith), window.edith, the
-// .edith- temporary-file prefix and dotted identifiers are not paths.
+// still say ~/.edith; property names (manifest.edith), the .edith-
+// temporary-file prefix and dotted identifiers are not paths.
 test("no hard-coded .edith path outside the resolver", () => {
   const allowed = new Set(["src/data-dir.js", "src/legacy-names.js"]);
   const sources = [];

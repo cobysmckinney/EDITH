@@ -1,6 +1,8 @@
 # Where Wingman keeps things
 
-Everything Wingman stores for you is in `~/.edith` (on Windows, `%USERPROFILE%\.edith`). Updates never change it, uninstalling keeps it unless you ask, and `node src/main.js export` copies what can move to another computer (see [Installing and updating](installing.md#moving-to-another-computer)). Settings, Storage shows how much is in use.
+<!-- help: administrators -->
+
+Everything Wingman stores for you is in `~/.edith` (on Windows, `%USERPROFILE%\.edith`). Updates never change it, uninstalling keeps it unless you ask, and `node src/main.js export` copies what can move to another computer (see [Installing and updating](installing.md#moving-to-another-computer)). Settings, Tools and folders shows how much is in use.
 
 | Path | What it holds |
 | --- | --- |
@@ -26,6 +28,7 @@ Everything Wingman stores for you is in `~/.edith` (on Windows, `%USERPROFILE%\.
 | `attachments/` | Copies of attached files, by day (removed after 90 days). |
 | `downloads/` | Documents `web_fetch` and Microsoft 365 saved for `extract_document`. |
 | `outputs/` | Full copies of results too large to show. |
+| `tool-results/<chat>/` | Tool results too long to send whole (over 12,000 characters), one folder per chat, which Wingman reads back in parts. Deleted with the chat; a chat's folder keeps at most 32 MB and the whole at most 256 MB, oldest first. Never put in debug packs or sent out of the computer. |
 | `usage.json` | Daily token and cost totals. |
 | `logs/`, `debug/` | The metadata-only event log and saved debug packs; see [Troubleshooting](troubleshooting.md). |
 | `crashes/` | Crash dumps of the desktop app's processes, newest 10 kept. Never uploaded; they hold process memory, so share one only on purpose. See [Troubleshooting](troubleshooting.md). |

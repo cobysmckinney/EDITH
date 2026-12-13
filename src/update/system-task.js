@@ -25,7 +25,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, win32 } from "node:path";
-import { windowsSystemTool } from "../windows-system.js";
+import { knownMachineFolders, windowsSystemTool } from "../windows-system.js";
 import { versionsDir } from "./versions.js";
 
 export const UPDATE_TASK_NAME = "\\Wingman\\Update";
@@ -45,27 +45,31 @@ const TASK_STATUS_FILE = "update-task.json";
 // characters. A path with one is refused rather than escaped.
 const UNSAFE_PATH = /["%!^&|<>\r\n\t\u0000-\u001f]/;
 
-// Program Files as this process sees it: the task's environment is
-// SYSTEM's, and the elevated update's is an administrator's.
-export function programFilesFolder(env = process.env) {
-  return env.ProgramW6432 || env.ProgramFiles || "C:\\Program Files";
+// Program Files as Windows names it (machineFolders, src/windows-system.js),
+// never %ProgramFiles% or %ProgramW6432%: the elevated update runs with an
+// administrator's environment, which may be the user's own (#945).
+// folders: { programFiles, programData } stand-ins (tests); anything else,
+// an environment included, is not read (knownMachineFolders).
+export function programFilesFolder(folders = null) {
+  return knownMachineFolders(folders).programFiles;
 }
 
 // Program Files\Wingman, which holds app (the install folder) and electron.
-export function machineFolder(env = process.env) {
-  return win32.join(programFilesFolder(env), "Wingman");
+export function machineFolder(folders = null) {
+  return win32.join(programFilesFolder(folders), "Wingman");
 }
 
-// ProgramData as this process sees it (the task: SYSTEM's environment).
-export function programDataFolder(env = process.env) {
-  return env.ProgramData || env.ALLUSERSPROFILE || "C:\\ProgramData";
+// ProgramData as Windows names it, never %ProgramData% (#945).
+export function programDataFolder(folders = null) {
+  return knownMachineFolders(folders).programData;
 }
 
-// The update inbox (src/update/update-inbox.js): { parent:
-// ProgramData\Wingman, inbox: ProgramData\Wingman\inbox }.
-export function inboxFolders(env = process.env) {
-  const parent = win32.join(programDataFolder(env), "Wingman");
-  return { parent, inbox: win32.join(parent, "inbox") };
+// The update inbox (src/update/update-inbox.js) and the running-copy
+// records (src/update/running-folder.js): { parent: ProgramData\Wingman,
+// inbox: ProgramData\Wingman\inbox, running: ProgramData\Wingman\running }.
+export function inboxFolders(folders = null) {
+  const parent = win32.join(programDataFolder(folders), "Wingman");
+  return { parent, inbox: win32.join(parent, "inbox"), running: win32.join(parent, "running") };
 }
 
 const lower = (path) => win32.resolve(path).toLowerCase();
@@ -79,11 +83,12 @@ export function insideFolder(path, folder) {
 // path itself, when it exists, is inside Program Files\Wingman, has no
 // character cmd.exe would read and reaches nothing through a link or
 // junction (its real path is itself). Throws otherwise.
-function checkedMachinePath(path, what, { env, exists = true, realpath = realpathSync.native } = {}) {
+function checkedMachinePath(path, what, { folders = null, exists = true, realpath = realpathSync.native } = {}) {
   const resolved = win32.resolve(String(path ?? ""));
   if (!path || UNSAFE_PATH.test(resolved)) throw new Error(`The ${what} path has characters the update task cannot run: ${resolved}`);
-  if (!insideFolder(resolved, machineFolder(env)) || lower(resolved) === lower(machineFolder(env))) {
-    throw new Error(`The ${what} is not under ${machineFolder(env)}, so the update task would not run it.`);
+  const wingman = machineFolder(folders);
+  if (!insideFolder(resolved, wingman) || lower(resolved) === lower(wingman)) {
+    throw new Error(`The ${what} is not under ${wingman}, so the update task would not run it.`);
   }
   if (exists) {
     let real;
@@ -95,8 +100,9 @@ function checkedMachinePath(path, what, { env, exists = true, realpath = realpat
 
 // The paths the task runs, checked: the runtime (electron.exe), the install
 // folder's launcher (<root>\src\main.js) and where new runtimes go.
-export function machineTaskPaths({ root, runtime, runtimeDirectory, env = process.env, realpath } = {}) {
-  const options = { env, ...(realpath ? { realpath } : {}) };
+// folders: stand-ins for Program Files (tests).
+export function machineTaskPaths({ root, runtime, runtimeDirectory, folders = null, realpath } = {}) {
+  const options = { folders, ...(realpath ? { realpath } : {}) };
   const checked = {
     runtime: checkedMachinePath(runtime, "desktop runtime", options),
     launcher: checkedMachinePath(win32.join(String(root ?? ""), "src", "main.js"), "install folder's launcher", options),

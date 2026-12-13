@@ -1463,19 +1463,21 @@ test('compaction preserves the exact applied correction rather than relying on a
 test("agent compacts completed turns before the next provider request and preserves task state", async () => {
   const { readBuiltInSkills } = await import("../src/extensions.js");
   // Sized from what a request sends (on-demand groups unloaded), so adding a
-  // grouped tool does not widen the budget until the 55,000-character result fits.
+  // grouped tool does not widen the budget until the 44,000 characters of results fit.
   const compactBudget = JSON.stringify({ messages: buildRequestMessages({ history: [{ role: "user", content: "Continue verification" }], mode: "native", guidance: "", guidanceEnabled: false, skills: readBuiltInSkills() }), tools: visibleToolDefinitions(TOOL_DEFINITIONS, []) }).length + 30000;
   // Full earlier results, so this exercises compaction, not OLD_RESULT_CHARS.
   config("MAX_CONTEXT_CHARS=120000\nKEEP_RECENT_MESSAGES=1\nCOMPACTION=deterministic\nOLD_RESULT_CHARS=0\n");
   let count = 0;
+  const reads = [0, 1, 2, 3].map((part) => custom(`large_read_${part}`, () => ({ content: `${part} ${"x".repeat(11_000)}`, revision: "revision" }), "read-only"));
   const { agent, ui } = await agentWith(async (messages, _text, _signal, options) => {
     count++;
-    if (count === 1) return calls("large_read");
+    // Four results just under what a request carries of one (#793).
+    if (count === 1) return calls(...reads.map((tool) => tool.name));
     if (count === 2) return final("Unfinished: verify permissions");
     assert(JSON.stringify({ messages, tools: options.tools }).length <= compactBudget);
     assert(messages.some((m) => m.content?.includes("Unfinished: verify permissions")));
     return final();
-  }, [custom("large_read", () => ({ content: "x".repeat(55000), revision: "revision" }), "read-only")]);
+  }, reads);
   await agent.submit("Preserve permissions while investigating");
   config(`MAX_CONTEXT_CHARS=${compactBudget}\nKEEP_RECENT_MESSAGES=1\nCOMPACTION=deterministic\nOLD_RESULT_CHARS=0\n`);
   await agent.submit("Continue verification");

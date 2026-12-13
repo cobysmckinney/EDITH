@@ -304,7 +304,7 @@ test("a chat's own model leaves the default alone while another chat works on th
   assert.equal(own.env.MODEL, "m2");
 });
 
-test("Settings, Models sets one model's context window, checked first (#742)", async () => {
+test("Settings, AI model sets one model's context window, checked first (#742)", async () => {
   const { controller, calls } = providerFixture();
   assert.deepEqual(await controller.setWindow("local", "m1", 131_072), { active: "local", providers: ["local", "keyless"] });
   assert.deepEqual(await controller.setWindow("local", "m1", null), { active: "local", providers: ["local", "keyless"] });

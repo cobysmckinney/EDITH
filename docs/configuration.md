@@ -1,8 +1,10 @@
 # Configuration
 
+<!-- help: administrators -->
+
 Most settings are in the desktop app's Settings. They are saved in `~/.edith/config` (on every platform, including Windows), one `KEY=value` per line; lines starting with `#` are comments. You can edit the file directly: Wingman re-reads the tuning, confirmation and recovery keys before every request, so a change applies to the next one without a restart.
 
-Every key is defined once in `src/settings-registry.js` (its type, default and range). `/config` lists the settings that are set and where each comes from (the file or the environment), `/config all` lists every one, `/config <KEY>` explains one and `/config <KEY> <value>` checks and saves it (`/config <KEY> default` removes it). Secrets are never shown there and are set in Settings; the model connection is set with `/model` and Settings, Models. A key Wingman does not know (a typo such as `MAX_TOOL_ROUND`) and a value it cannot use are reported once in the chat, naming the likely intended key; the default is used instead.
+Every key is defined once in `src/settings-registry.js` (its type, default and range). `/config` lists the settings that are set and where each comes from (the file or the environment), `/config all` lists every one, `/config <KEY>` explains one and `/config <KEY> <value>` checks and saves it (`/config <KEY> default` removes it). Secrets are never shown there and are set in Settings; the model connection is set with `/model` and Settings, AI model. A key Wingman does not know (a typo such as `MAX_TOOL_ROUND`) and a value it cannot use are listed in Settings in the desktop app (above every tab, with a dot on the Settings button) and reported once in a terminal chat, naming the likely intended key; the default is used instead.
 
 A key can also come from the environment (`API_URL`, `API_KEY`, `MODEL` and the others). A value from the environment is used for that process only: an `API_KEY` given that way is never saved. Saved providers are in `~/.edith/providers.json` (see [Providers and models](providers.md)).
 
@@ -101,13 +103,13 @@ Each `WINGMAN_` variable above, except `WINGMAN_HOME`, still works under the `ED
 
 api calls API_URL. codex and claude use the Codex CLI or Claude Code sign-in on this computer instead, with MODEL naming one of their models; see [Providers and models](providers.md).
 
-*Default: api · Values: one of api, codex, claude · Overridden by the environment variable MODEL_RUNTIME · Changed in: Settings, Models (Connection)*
+*Default: api · Values: one of api, codex, claude · Overridden by the environment variable MODEL_RUNTIME · Changed in: Settings, AI model (Connection)*
 
 ### API_URL
 
 Base URL of the OpenAI-compatible endpoint, without the /chat/completions suffix, for example https://api.openai.com/v1. No user name, password, query or fragment.
 
-*Default: none · Values: an http:// or https:// address · Overridden by the environment variable API_URL · Changed in: Settings, Models*
+*Default: none · Values: an http:// or https:// address · Overridden by the environment variable API_URL · Changed in: Settings, AI model*
 
 ### API_KEY
 
@@ -115,7 +117,7 @@ The endpoint's API key. A key set in the environment is used for that process on
 
 A saved key is only sent to the address it was saved for: change API_URL and Wingman asks for the key again.
 
-*Default: none · Values: text · Overridden by the environment variable API_KEY · Changed in: Settings, Models*
+*Default: none · Values: text · Overridden by the environment variable API_KEY · Changed in: Settings, AI model*
 
 ### MODEL
 
@@ -127,7 +129,7 @@ The model new chats, the terminal and scheduled runs use. Choosing a model in a 
 
 How the model asks for tools: bridge (recommended) has it write machine-readable directives, native uses the API's function calling. See [Tools](tools.md#bridge-and-native-tool-modes).
 
-*Default: bridge · Values: one of bridge, native · Overridden by the environment variable TOOL_MODE · Changed in: Settings, Models*
+*Default: bridge · Values: one of bridge, native · Overridden by the environment variable TOOL_MODE · Changed in: Settings, AI model*
 
 ### TEMPERATURE
 
@@ -163,7 +165,7 @@ Sent only when set, and forwarded to Codex and Claude Code where they support it
 
 1 asks the endpoint for token counts at the end of streamed replies (stream_options.include_usage), 0 never does. Unset, each request decides by the endpoint it goes to, because some gateways reject the field.
 
-*Default: 1 for api.openai.com, else 0 · Values: 1 or 0 · Changed in: Settings, Models*
+*Default: 1 for api.openai.com, else 0 · Values: 1 or 0 · Changed in: Settings, Model details*
 
 ## Tools and approvals
 
@@ -171,7 +173,7 @@ Sent only when set, and forwarded to Codex and Claude Code where they support it
 
 The mode a chat without a chosen approval mode is in: 1 is Asks first (ask mode: each operation that may change something asks, including shell, make_directory and custom tools not declared read-only), 0 is Works on its own (auto: changes run without asking). New installs are written with 1; a configuration without the key keeps 0. Only y approves. See [Approvals and modes](approvals.md).
 
-*Default: 0 · Values: 1 or 0 · Changed in: Settings, General (New chats start in)*
+*Default: 0 · Values: 1 or 0 · Changed in: Settings, Asking and safety (New chats start in)*
 
 ### CONFIRM_TOOLS_SKIP
 
@@ -229,7 +231,7 @@ The request budget in characters; when set it is used as it is. Unset, an API en
 
 The model's context window in tokens, for every model. Overrides MAX_CONTEXT_CHARS and the detected window. It becomes characters with the measured characters-per-token ratio (3.5 until measured, never more than 4), keeping 15% (at most 16000 tokens, or MAX_TOKENS) for the reply. /context window `<tokens>` sets one model's window instead.
 
-*Default: none · Values: a whole number from 4000 to 2000000 · Changed in: Settings, Models*
+*Default: none · Values: a whole number from 4000 to 2000000 · Changed in: Settings, Model details*
 
 ### KEEP_RECENT_MESSAGES
 
@@ -249,7 +251,7 @@ The saved history is never shortened: the model repeats a call when it needs an 
 
 When older turns must be removed, model asks the model to summarize them (goals, findings, what was done, problems, next steps) and keeps a factual record of requests and tool outcomes beside it; deterministic keeps only that record. If summarizing fails, the record is used.
 
-*Default: model · Values: one of model, deterministic · Changed in: Settings, Models*
+*Default: model · Values: one of model, deterministic · Changed in: Settings, Model details*
 
 ### REQUEST_TIMEOUT_MS
 
@@ -303,7 +305,7 @@ What closing the window does while chats have tasks running: ask (the question h
 
 How Wingman learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its chat. See [Skills and subagents](skills-and-subagents.md).
 
-*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, General*
+*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, Learning details*
 
 ### LEARNING_DAILY_LIMIT
 
@@ -373,13 +375,13 @@ Sign in with an application registered in your own tenant instead of the public 
 
 The cloud a new Microsoft 365 sign-in starts with. See [Microsoft 365](microsoft-365.md).
 
-*Default: Global · Values: Global, USGov or USGovDoD · Overridden by the environment variable GRAPH_CLOUD · Changed in: Settings, Connections*
+*Default: Global · Values: Global, USGov or USGovDoD · Overridden by the environment variable GRAPH_CLOUD · Changed in: Settings, Accounts*
 
 ### GRAPH_TENANT
 
 The tenant to sign in to, for guest accounts.
 
-*Default: common (Global), organizations (USGov, USGovDoD) · Values: a tenant ID or verified domain · Overridden by the environment variable GRAPH_TENANT · Changed in: Settings, Connections (More options)*
+*Default: common (Global), organizations (USGov, USGovDoD) · Values: a tenant ID or verified domain · Overridden by the environment variable GRAPH_TENANT · Changed in: Settings, Accounts (More options)*
 
 ## Cost estimates
 
@@ -387,18 +389,18 @@ The tenant to sign in to, for guest accounts.
 
 Price per million input tokens, for the cost estimates in /usage and the desktop. Estimates only.
 
-*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Models*
+*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Model details*
 
 ### PRICE_CACHED_INPUT_PER_MTOK
 
 Price per million cached input tokens.
 
-*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Models*
+*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Model details*
 
 ### PRICE_OUTPUT_PER_MTOK
 
 Price per million output tokens.
 
-*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Models*
+*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Model details*
 
 <!-- END GENERATED -->

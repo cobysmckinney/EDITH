@@ -6,7 +6,7 @@ import { useLoader, formatTokens, whenLabel, CopyButton, SettingsLink } from './
 import { cachedPercent, clockLabel, contextSegments, entryParts, formatCost, logView } from './activity-view.js';
 import { plural } from './text-format.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 // How full the next request is against the model's context window, and
 // what fills it. Numbers only; the main process never sends content here.
@@ -62,7 +62,7 @@ function UsageSection({ chatId, refresh, onOpenUsage }) {
         {data.priced && <td>{formatCost(period.total.cost)}</td>}
       </tr>)}
     </tbody></table>
-    {!data.priced && <p className="drawer-note">Add token prices in <SettingsLink tab="models" /> to see cost estimates.</p>}
+    {!data.priced && <p className="drawer-note">Add token prices in <SettingsLink tab="model-details" /> to see cost estimates.</p>}
   </section>;
 }
 

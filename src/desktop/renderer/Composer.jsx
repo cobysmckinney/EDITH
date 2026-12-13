@@ -7,7 +7,7 @@ import { insertDictation } from './dictation-recorder.js';
 import { ANSWER_PLACEHOLDER, MODE_NAMES } from '../../approval-wording.js';
 import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, activeSuggestion, busyInputAction, canSend, commandSuggestions, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 // note: said under the chips while they cannot be sent (a task is running).
 function AttachmentChips({ attachments, note, onRemove }) {

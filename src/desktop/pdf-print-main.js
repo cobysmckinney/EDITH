@@ -21,7 +21,7 @@ else {
   app.on("window-all-closed", () => {});
   app.whenReady().then(async () => {
     const options = optionsText ? JSON.parse(optionsText) : {};
-    const bytes = await printHtmlToPdf(createArtifactSession("edith-pdf-print"), readFileSync(input, "utf8"), options);
+    const bytes = await printHtmlToPdf(createArtifactSession("wingman-pdf-print"), readFileSync(input, "utf8"), options);
     writeFileSync(output, bytes, { mode: 0o600 });
     app.exit(0);
   }).catch(fail);

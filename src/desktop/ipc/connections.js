@@ -1,4 +1,4 @@
-// window.edith.connections: Settings, Connections, the Microsoft 365
+// window.wingman.connections: Settings, Accounts, the Microsoft 365
 // sign-in. signIn starts it and resolves at once; poll status() while its
 // phase is 'signing-in'. Every method resolves the same view. Main
 // re-validates the options.

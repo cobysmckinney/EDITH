@@ -84,6 +84,7 @@ import { runPowerShellScript } from "./powershell-run.js";
 import { isScreenLocked } from "./screen-lock.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { powerShellHost, windowsFolder, windowsSystemTool } from "./windows-system.js";
+import { refuseElevationUnderTests } from "./test-elevation-guard.js";
 import { readSavedConfig } from "./config.js";
 import { DEFAULT_ADMIN_IDLE_MINUTES, readSetting } from "./settings-registry.js";
 
@@ -164,6 +165,8 @@ function buildHelperArguments({ pipeName, token, serverPid, outName, errName, ho
 // Starts cmd.exe elevated through UAC (Start-Process -Verb RunAs) from a
 // short non-elevated PowerShell. Resolves { pid } of the elevated cmd.exe.
 async function startProcessElevated({ file, args, signal }) {
+  // Tests pass their own launch (configureElevationForTests).
+  refuseElevationUnderTests("The administrator session");
   const script = [
     "$ErrorActionPreference = 'Stop'",
     "try {",

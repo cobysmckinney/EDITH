@@ -11,7 +11,8 @@ import { generateReleaseKeyPair, signRelease, verifyRelease } from "../src/updat
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
 import { currentRelease, isNewer, parseChannelManifest, safeReleasePath, sameCommit } from "../src/update/release.js";
 import { activateVersion, channelManifest, checkChannel, downloadRelease, extractZip, installBlocker, lockFingerprint, pruneVersions, removeTree, selectChannel, stageVersion } from "../src/update/updater.js";
-import { activeVersionEntry, channelCommit, installRoot, lockStaging, readActive, registerRunningVersion, registerThisRelease, releaseCommitOf, runningCommits, versionPath, writeActive } from "../src/update/versions.js";
+import { activeVersionEntry, channelCommit, installRoot, lockStaging, readActive, registerRunningVersion, registerThisRelease, releaseCommitOf, runningCommits, runningRecordsKnown, versionPath, writeActive } from "../src/update/versions.js";
+import { runningPointerText } from "../src/update/running-folder.js";
 import { createUpdateController } from "../src/desktop/updates.js";
 import { zipFiles } from "../scripts/zip.js";
 
@@ -389,6 +390,45 @@ test("channels keep their own release, the launcher picks the active one, and un
   assert.equal(existsSync(join(root, "versions", "running", `${process.pid}.json`)), false);
 });
 
+// Owner decision on #965: a copy with no running records it can rely on
+// (a running pointer naming no folder: under Program Files outside
+// Program Files\Wingman, or the shared folder could not be made; or naming a
+// folder that is no longer the recorded one) removes no release in that run.
+test("without running records to rely on, pruning removes no release", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "wingman unknown running "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const release = (commit) => {
+    const directory = versionPath(root, commit);
+    mkdirSync(join(directory, "src"), { recursive: true });
+    writeFileSync(join(directory, "src", "main.js"), "");
+    writeFileSync(join(directory, ".complete"), "");
+    return directory;
+  };
+  const old = release("aaaaaaaaaaaa"), older = release("cccccccccccc"), current = release("bbbbbbbbbbbb");
+  writeActive(root, { channel: "stable", stable: "bbbbbbbbbbbb", beta: null });
+  mkdirSync(join(root, "versions", ".staging-1"), { recursive: true });
+  const pointer = join(root, "versions", "running");
+  const elsewhere = mkdtempSync(join(tmpdir(), "wingman records "));
+  t.after(() => rmSync(elsewhere, { recursive: true, force: true }));
+  for (const [what, text] of [["a pointer naming no folder", runningPointerText(null)],
+    ["a pointer naming a folder that is no longer the recorded one", runningPointerText({ folder: elsewhere, id: "0:1" })],
+    ["a pointer in a format this release does not know", JSON.stringify({ format: 99, folder: elsewhere, id: "0:1" })]]) {
+    writeFileSync(pointer, text);
+    assert.equal(runningRecordsKnown(root), false, what);
+    const remaining = pruneVersions(root, { isAlive: () => false });
+    assert.ok(existsSync(old) && existsSync(older) && existsSync(current), `${what}: every release is kept`);
+    assert.equal(remaining.length, 3, what);
+  }
+  assert.equal(existsSync(join(root, "versions", ".staging-1")), false, "a half-staged folder is no release: it still goes");
+  // With records to rely on (#924's folder of records), the same prune removes them.
+  rmSync(pointer);
+  mkdirSync(pointer);
+  assert.equal(runningRecordsKnown(root), true);
+  pruneVersions(root, { isAlive: () => false });
+  assert.equal(existsSync(old) || existsSync(older), false, "unused releases go once the records can be relied on");
+  assert.ok(existsSync(current));
+});
+
 test("a desktop process started detached keeps its release installed until it exits (#381)", (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith detached "));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -542,6 +582,8 @@ test("the Updates controller checks, downloads in the background, switches chann
   await settle();
   const ready = controller.view();
   assert.equal(ready.ready.commit, "aaaaaaaaaaaa", "a newer release downloads by itself and is ready");
+  // Since when it waits (the update line grows more insistent with it, #736).
+  assert.ok(Math.abs(Date.parse(ready.ready.since) - Date.now()) < 60_000, ready.ready.since);
   assert.equal(ready.phase, "idle");
   assert.ok(phases.includes("downloading"));
   assert.equal(JSON.stringify(ready).includes("sha256"), false, "the view carries no transfer details");

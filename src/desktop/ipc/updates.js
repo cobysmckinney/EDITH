@@ -1,4 +1,4 @@
-// window.edith.updates: Settings, Updates. Status, checking for a release
+// window.wingman.updates: Settings, Updates. Status, checking for a release
 // (a newer one downloads in the background), the channel, and restarting
 // into it.
 import { arg, method, v } from './declare.js';

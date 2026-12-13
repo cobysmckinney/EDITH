@@ -186,7 +186,7 @@ function unknownWindowOf(value) {
 }
 
 // The models whose context window the open chats found unknown, once each,
-// for Settings, Models (#742).
+// for Settings, AI model (#742).
 export function unknownWindows(chats) {
   const found = new Map();
   for (const chat of Object.values(chats ?? {})) {
@@ -395,6 +395,9 @@ export function hydrateChat(chat, snapshot, now = Date.now()) {
   const seq = Number.isFinite(snapshot?.seq) ? snapshot.seq : 0;
   next = { ...next, seq, hydrated: true, queue: [] };
   for (const event of chat.queue) next = receiveChatEvent(next, event, now);
+  // Text handed back to the message box before the snapshot came (the
+  // draft a restart brings back, #736) is the window's, not the snapshot's.
+  if (chat.restoreInput && !next.restoreInput) next = { ...next, restoreInput: chat.restoreInput };
   return next;
 }
 
@@ -430,7 +433,7 @@ function updateChat(store, chatId, update) {
   return next === chat ? store : { ...store, chats: { ...store.chats, [chatId]: next } };
 }
 
-// Routes one event from window.edith.chats.onEvent.
+// Routes one event from window.wingman.chats.onEvent.
 export function receiveEvent(store, event, now = Date.now()) {
   if (!event || typeof event !== 'object') return store;
   if (typeof event.chatId === 'string') {

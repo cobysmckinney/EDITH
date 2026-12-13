@@ -311,6 +311,24 @@ $WriteRightCodes = @('FA', 'FW', 'GA', 'GW', 'DC', 'LC', 'DT', 'SD', 'WD', 'WO')
 $PerUserAdvice = 'To set it up for you alone instead (the runtime then goes in your own folder): run this with -PerUser.'
 $SidNames = @{ BU = 'Users'; AU = 'Authenticated Users'; WD = 'Everyone'; IU = 'INTERACTIVE'; DU = 'Domain Users'; BG = 'Guests' }
 
+# Program Files and ProgramData as Windows names them, never %ProgramFiles%
+# or %ProgramData% (#945): this runs as an administrator, whose environment
+# may be the user's own. Constrained Language Mode may refuse [Environment];
+# the registry, which only administrators can change, then says (values
+# Windows keeps already expanded).
+function Get-MachineFolder([string]$Name) {
+  try { $folder = [Environment]::GetFolderPath($Name) } catch { $folder = $null }
+  if (-not $folder) {
+    $key, $value = if ($Name -eq 'ProgramFiles') { 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion', 'ProgramFilesDir' } else { 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders', 'Common AppData' }
+    $folder = (Get-ItemProperty -LiteralPath $key -Name $value -ErrorAction SilentlyContinue).$value
+  }
+  if ("$folder" -match '^[A-Za-z]:\\' -and "$folder" -notmatch '%') { return "$folder".TrimEnd('\') }
+  return $null
+}
+$ProgramFilesFolder = Get-MachineFolder 'ProgramFiles'
+$ProgramDataFolder = Get-MachineFolder 'CommonApplicationData'
+if (-not $ProgramFilesFolder -or -not $ProgramDataFolder) { Stop-Setup 'Windows did not say where Program Files and ProgramData are.' }
+
 function Get-CurrentUserSid {
   $line = "$(whoami /user /fo csv /nh)"
   if ($line -match '(S-1-[0-9-]+)') { return $Matches[1] }
@@ -356,7 +374,7 @@ function Assert-AdminOnlyFolders([string[]]$Folders) {
     if ($others.Count) {
       Stop-Setup "Setting Wingman up for every user needs a folder only administrators can change, but $folder can be changed by $($others -join ', ')." @(
         "Every user's shortcut would run what is there. Put Wingman in a folder only administrators can change,",
-        "such as one under $env:ProgramFiles, and run this from there.", $PerUserAdvice)
+        "such as one under $ProgramFilesFolder, and run this from there.", $PerUserAdvice)
     }
   }
 }
@@ -369,7 +387,7 @@ function Get-ShortcutFolders([bool]$Everyone = $ForAllUsers) {
     if ($Everyone) { return @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('CommonPrograms')) }
     return @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))
   } catch {
-    if ($Everyone) { return @("$env:PUBLIC\Desktop", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs") }
+    if ($Everyone) { return @("$env:PUBLIC\Desktop", (Join-Path $ProgramDataFolder 'Microsoft\Windows\Start Menu\Programs')) }
     return @("$env:USERPROFILE\Desktop", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs")
   }
 }
@@ -380,7 +398,7 @@ function Get-ShortcutFolders([bool]$Everyone = $ForAllUsers) {
 # unpacked where src\desktop\launch.js looks for it, in the same layout, so
 # the desktop finds it ready.
 
-$MachineRuntimeDirectory = Join-Path $env:ProgramFiles 'Wingman\electron'
+$MachineRuntimeDirectory = Join-Path $ProgramFilesFolder 'Wingman\electron'
 $RuntimeBlockedAdvice = 'If your organization limits which programs run, ask IT to allow this file by its publisher (Properties, Digital Signatures) or its hash; or run this script as an administrator without -PerUser, which puts the runtime under Program Files.'
 
 # The runtime this copy pins: src\desktop\electron-runtime.json.

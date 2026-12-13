@@ -73,18 +73,24 @@ test('only the runtime archive\'s address moved (decision E); everything else is
 test('the runtime unpacks into the approved folder under Program Files\\Wingman\\electron', () => {
   const manifest = readRuntimeManifest(defaultManifestPath);
   assert.equal(runtimeFolderName(manifest), APPROVED_FOLDER, NEEDS_APPROVAL);
-  const machine = machineRuntimeDirectory({ ProgramFiles: 'C:\\Program Files' });
+  const machine = machineRuntimeDirectory({ programFiles: 'C:\\Program Files' });
   assert.equal(machine, join('C:\\Program Files', 'Wingman', 'electron'), NEEDS_APPROVAL);
   if (process.platform === 'win32') assert.equal(join(machine, runtimeFolderName(manifest), 'electron.exe'), APPROVED_PATH, NEEDS_APPROVAL);
+  // Without a stand-in: the Program Files Windows has on its own drive, never
+  // %ProgramFiles% (#945). On a normal machine (Windows on C:) that is the
+  // approved path.
+  if (process.platform === 'win32' && /^C:/i.test(process.env.SystemRoot ?? '')) {
+    assert.equal(join(machineRuntimeDirectory(), runtimeFolderName(manifest), 'electron.exe'), APPROVED_PATH, NEEDS_APPROVAL);
+  }
 });
 
 // Both installers unpack the runtime themselves, before any JavaScript runs.
 test('the installers name the runtime folder and its Program Files home the same way', () => {
   const setup = read('scripts/install-wingman.ps1');
-  assert.ok(setup.includes("$MachineRuntimeDirectory = Join-Path $env:ProgramFiles 'Wingman\\electron'"), NEEDS_APPROVAL);
+  assert.ok(setup.includes("$MachineRuntimeDirectory = Join-Path $ProgramFilesFolder 'Wingman\\electron'"), NEEDS_APPROVAL);
   assert.ok(setup.includes('"win32-x64-v$($Manifest.version)-$("$($Manifest.sha256)".Substring(0, 12))"'), NEEDS_APPROVAL);
   const site = read('site/public/install.ps1');
-  assert.ok(site.includes("$machineFolder = Join-Path $env:ProgramFiles 'Wingman'"), NEEDS_APPROVAL);
+  assert.ok(site.includes("$machineFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'"), NEEDS_APPROVAL);
   assert.ok(site.includes("$machineRuntimes = Join-Path $machineFolder 'electron'"), NEEDS_APPROVAL);
   assert.ok(site.includes('$runtimeName = "win32-x64-v$($runtimePin.Version)-$($runtimePin.Sha256.Substring(0, 12))"'), NEEDS_APPROVAL);
 });
@@ -94,8 +100,9 @@ test('the installers name the runtime folder and its Program Files home the same
 function unpackedRuntimes(t) {
   const base = mkdtempSync(join(tmpdir(), 'edith-electron-pin-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
-  const env = { ProgramFiles: join(base, 'Program Files'), LOCALAPPDATA: join(base, 'Local') };
-  const folders = [join(env.ProgramFiles, 'Wingman', 'electron'), join(env.LOCALAPPDATA, 'edith-electron')];
+  const programFiles = join(base, 'Program Files');
+  const env = { LOCALAPPDATA: join(base, 'Local') };
+  const folders = [join(programFiles, 'Wingman', 'electron'), join(env.LOCALAPPDATA, 'edith-electron')];
   for (const folder of folders) {
     const destination = join(folder, APPROVED_FOLDER);
     mkdirSync(destination, { recursive: true });
@@ -104,14 +111,14 @@ function unpackedRuntimes(t) {
     const sha256 = createHash('sha256').update(readFileSync(join(destination, 'electron.exe'))).digest('hex');
     writeFileSync(join(destination, 'electron.exe.sha256'), `${sha256}\n`);
   }
-  return { env, approved: join(folders[0], APPROVED_FOLDER, 'electron.exe') };
+  return { env, programFiles, approved: join(folders[0], APPROVED_FOLDER, 'electron.exe') };
 }
 
 test('the desktop starts the runtime under Program Files when it is there, also with a per-user copy', async (t) => {
-  const { env, approved } = unpackedRuntimes(t);
-  assert.equal(preparedDesktopRuntime({ env, platform: 'win32', arch: 'x64' }), approved);
+  const { env, programFiles, approved } = unpackedRuntimes(t);
+  assert.equal(preparedDesktopRuntime({ env, programFiles, platform: 'win32', arch: 'x64' }), approved);
   const download = () => { throw new Error('nothing may be downloaded'); };
-  assert.equal(await resolveElectronExecutable({ env, platform: 'win32', arch: 'x64', archiveDirectory: null, download }), approved);
+  assert.equal(await resolveElectronExecutable({ env, programFiles, platform: 'win32', arch: 'x64', archiveDirectory: null, download }), approved);
 });
 
 // Shortcuts, a taskbar pin, the edith command, the sign-in entry, "Restart to

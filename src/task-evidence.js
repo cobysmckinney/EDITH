@@ -144,6 +144,16 @@ export function taskOutcome(evidence) {
     ? 'Verified' : 'Finished';
 }
 
+// How a changing call's result ended, in Wingman's words, from the result
+// itself (never from the model's reply): denied, did not run, effect
+// unknown, failed with its exit code, or null when it ran.
+function resultEnding(result, state) {
+  if (state === 'not_executed') return result.denied ? 'denied, nothing ran' : 'did not run';
+  if (state === 'outcome_unknown') return 'effect unknown';
+  if (state !== 'failed') return null;
+  return typeof result.exit_code === 'number' && result.exit_code !== 0 ? `failed (exit ${result.exit_code})` : 'failed';
+}
+
 // What an action was, for the user: its tool and target, never its arguments.
 // A file is named by its file name; a command by its kind.
 export function describeAction(action) {
@@ -315,6 +325,11 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
   // The time a result is recorded. Never the same twice within one task, so
   // results in different records of it can be put in order (cameAfter).
   const stamp = () => new Date(family.clock = Math.max(Date.now(), family.clock + 1)).toISOString();
+  // What the host saw of each action's call, for the turn context's list of
+  // unresolved steps (src/agent/unresolved-steps.js): the call's id and how
+  // its result ended. Kept in memory only, never in the saved record, so a
+  // record restored from a checkpoint lists its actions without them.
+  const callNotes = new Map();
   function compact() {
     // Retain unresolved obligations, not unbounded completed history. A count
     // records retired verified receipts without pretending they can be replayed.
@@ -368,6 +383,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
     const [action] = actions.splice(index, 1);
     const excluded = excludedActionIds.indexOf(action.id);
     if (excluded >= 0) excludedActionIds.splice(excluded, 1);
+    callNotes.delete(action.id);
     // A verified action compact() could not archive (one verified after it
     // was dropped from scope) is still a verified receipt.
     if (action.state === 'verified') verifiedCount++;
@@ -478,7 +494,8 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
         return null;
       }
     },
-    record(name, args = {}, result = {}, effect = 'read-only', actionId = null) {
+    // callId: the model's id of the call, when it has one (callNotes).
+    record(name, args = {}, result = {}, effect = 'read-only', actionId = null, callId = null) {
       const observedAt = stamp();
       if (effect === 'read-only') {
         for (const record of familyRecords()) record.observe(name, args, result, observedAt);
@@ -509,8 +526,19 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined, 
         if (candidate && validArtifact(candidate, action)) action.artifact = candidate;
       }
       if (!existing) actions.push(action);
+      callNotes.set(action.id, { callId: typeof callId === 'string' ? callId.slice(0, 64) : null, ending: resultEnding(result, state) });
       return action;
     },
+    // What the host saw of an action's call (callNotes), in any record of
+    // the task; null for one restored from a saved record.
+    callNote(actionId) {
+      for (const record of familyRecords()) {
+        const note = record.ownCallNote(actionId);
+        if (note) return note;
+      }
+      return null;
+    },
+    ownCallNote(actionId) { return callNotes.get(actionId) ?? null; },
     ownUnresolved() { return actions.filter(action => action.state !== 'verified' && !wroteNothing(action) && !excludedActionIds.includes(action.id)); },
     unresolved() { return ledger.records().flatMap(record => record.ownUnresolved()); },
     // An earlier matching action, in any record of the task, whose effect is

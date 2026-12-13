@@ -2,7 +2,7 @@
 // request is laid out, how that provider caches, and what it accepts. The
 // request builder (src/protocol.js) reads only the profile; it has no
 // provider-specific branch of its own. Pure data and lookups: the desktop
-// renderer (Settings, Models) and the main process both import it.
+// renderer (Settings, AI model) and the main process both import it.
 //
 // A profile is chosen by the provider's kind:
 //   runtime-claude  the Claude Code sign-in runtime (src/model-runtimes/claude.js)
@@ -15,7 +15,7 @@
 //   local           a model server on this computer or this network (Ollama,
 //                   LM Studio, an Open WebUI on the LAN)
 // detected from the preset or address (detectProfileId), unless the person
-// chose one for the provider in Settings, Models (its `profile`), and by the
+// chose one for the provider in Settings, AI model (its `profile`), and by the
 // model's family (modelFamily). The tool mode is the chat's own: the
 // connection check (src/provider-check.js) chose it for the provider.
 //
@@ -37,6 +37,16 @@
 //                      (appended to its text) or "part" (its own part, marked
 //                      TURN_TAIL, which a sign-in runtime sends after the
 //                      history the next request repeats)
+//   observationStubs   when a superseded observation (an older snapshot of
+//                      a browser tab) is sent as a stub (#795,
+//                      src/stale-observations.js): "with-rewrite" when the
+//                      next round looks again or where Wingman rewrites the
+//                      history anyway (a runtime that caches at
+//                      breakpoints), "when-superseded" also from the next
+//                      request while it is in the working set
+//   imageDetail        the detail a tool's screenshot is sent at ("auto");
+//                      an image the model asks for (view_image) and the
+//                      user's attachments go at "high"
 // Where the static context goes (#791): native requests to an API address
 // send it as a system message, or a developer message for OpenAI's
 // reasoning models at OpenAI's own address, where providers weigh instructions
@@ -68,11 +78,16 @@ const API_LAYOUT = Object.freeze({ native: SYSTEM_FIRST, bridge: SELF_CONTAINED 
 const RUNTIME_LAYOUT = Object.freeze({ native: SYSTEM_FIRST, bridge: SYSTEM_FIRST });
 
 const PROFILES = Object.freeze({
-  "runtime-claude": Object.freeze({ label: "Claude Code", runtime: "claude", layout: RUNTIME_LAYOUT, cache: "system-prompt", acceptsOutputCap: false, turnTail: "part" }),
-  "runtime-codex": Object.freeze({ label: "Codex", runtime: "codex", layout: RUNTIME_LAYOUT, cache: "system-prompt", acceptsOutputCap: false, turnTail: "part" }),
-  "openai-api": Object.freeze({ label: "Cloud API", runtime: "api", layout: API_LAYOUT, cache: "prefix", acceptsOutputCap: true, turnTail: "text" }),
-  "gateway": Object.freeze({ label: "API gateway", runtime: "api", layout: API_LAYOUT, cache: "none", acceptsOutputCap: true, turnTail: "text" }),
-  "local": Object.freeze({ label: "Local server", runtime: "api", layout: API_LAYOUT, cache: "local-prefix", acceptsOutputCap: true, turnTail: "text" }),
+  "runtime-claude": Object.freeze({ label: "Claude Code", runtime: "claude", layout: RUNTIME_LAYOUT, cache: "system-prompt", acceptsOutputCap: false, turnTail: "part",
+    observationStubs: "with-rewrite", imageDetail: "auto" }),
+  "runtime-codex": Object.freeze({ label: "Codex", runtime: "codex", layout: RUNTIME_LAYOUT, cache: "system-prompt", acceptsOutputCap: false, turnTail: "part",
+    observationStubs: "with-rewrite", imageDetail: "auto" }),
+  "openai-api": Object.freeze({ label: "Cloud API", runtime: "api", layout: API_LAYOUT, cache: "prefix", acceptsOutputCap: true, turnTail: "text",
+    observationStubs: "when-superseded", imageDetail: "auto" }),
+  "gateway": Object.freeze({ label: "API gateway", runtime: "api", layout: API_LAYOUT, cache: "none", acceptsOutputCap: true, turnTail: "text",
+    observationStubs: "when-superseded", imageDetail: "auto" }),
+  "local": Object.freeze({ label: "Local server", runtime: "api", layout: API_LAYOUT, cache: "local-prefix", acceptsOutputCap: true, turnTail: "text",
+    observationStubs: "when-superseded", imageDetail: "auto" }),
 });
 
 // What each preset of the provider editor (src/provider-presets.js) is.
@@ -81,7 +96,7 @@ const PRESET_PROFILES = Object.freeze({
   ollama: "local", lmstudio: "local",
 });
 
-// One line per profile for Settings, Models.
+// One line per profile for Settings, AI model.
 export const PROFILE_DESCRIPTIONS = Object.freeze({
   "runtime-claude": "The Claude Code sign-in on this computer.",
   "runtime-codex": "The Codex sign-in on this computer.",
@@ -160,13 +175,15 @@ function instructionLayout(layout, { id, family, apiUrl, instructionRole }) {
 
 // The profile one request is built with.
 //   endpoint:  { kind, apiUrl, model, profile, instructionRole } (profile:
-//              the one chosen in Settings, Models, if any; instructionRole:
+//              the one chosen in Settings, AI model, if any; instructionRole:
 //              "user" for a provider that refuses system and developer
 //              messages)
 //   toolMode:  the chat's tool mode, "native" or "bridge"
 //   promptCaching: PROMPT_CACHING, which adds cache_control markers
 // Returns a frozen { id, label, detected, chosen, family, toolMode, layout,
-// cache, cacheMarkers, acceptsOutputCap, turnTail }.
+// cache, cacheMarkers, acceptsOutputCap, turnTail, observationStubs,
+// imageDetail }. With cache markers the provider caches at breakpoints too,
+// so stale observations wait for a rewrite.
 export function modelProfile(endpoint = {}, { toolMode = "bridge", promptCaching = false } = {}) {
   const mode = toolMode === "native" ? "native" : "bridge";
   const { id, detected, chosen } = effectiveProfileId(endpoint);
@@ -176,6 +193,7 @@ export function modelProfile(endpoint = {}, { toolMode = "bridge", promptCaching
     id, label: data.label, detected, chosen, family, toolMode: mode,
     layout: checkedLayout(instructionLayout(data.layout[mode], { id, family, apiUrl: endpoint.apiUrl, instructionRole: endpoint.instructionRole }), id, mode), cache: data.cache, cacheMarkers: promptCaching === true,
     acceptsOutputCap: data.acceptsOutputCap, turnTail: data.turnTail,
+    observationStubs: promptCaching === true ? "with-rewrite" : data.observationStubs, imageDetail: data.imageDetail,
   });
 }
 
@@ -185,7 +203,7 @@ export function defaultProfile(toolMode = "bridge", { promptCaching = false } = 
   return modelProfile({ kind: "api", apiUrl: "" }, { toolMode, promptCaching });
 }
 
-// What Settings, Models shows for a provider: the profile in use, whether it
+// What Settings, AI model shows for a provider: the profile in use, whether it
 // was chosen or detected, and the choices. No keys or addresses.
 export function profileView(provider = {}) {
   const kind = provider.kind ?? "api";

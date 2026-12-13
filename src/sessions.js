@@ -26,6 +26,7 @@ import { normalizeDirectory } from './workspace.js';
 import { forgetIndexedSessions } from './learning/session-index-store.js';
 import { readStoredListing, writeStoredListing } from './session-listing-store.js';
 import { isRecord as record } from './is-record.js';
+import { removeConversationResults, sweepToolResults } from './result-store.js';
 
 // The desktop checks session ids with this too (src/desktop/ids.js).
 export { SESSION_ID_PATTERN };
@@ -290,6 +291,16 @@ function writtenMetadata(id, payload) {
     owner: Object.hasOwn(payload, "owner") ? payload.owner : { unknown: true }, kept: keptOf(payload) }, payload.messages.length);
 }
 
+const DIRECTORY_SYNC_UNSUPPORTED = new Set(["EINVAL", "ENOTSUP", "EOPNOTSUPP", "EPERM", "EISDIR", "EBADF"]);
+
+// Flushes a folder's entries to disk, where the file system can.
+function syncDirectory(path) {
+  let fd;
+  try { fd = openSync(path, "r"); fsyncSync(fd); }
+  catch (error) { if (!DIRECTORY_SYNC_UNSUPPORTED.has(error?.code)) throw error; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+
 // Puts a completely written temporary file in place as the file of session id.
 function placeSession(id, temporary, payload, serial, metadata = writtenMetadata(id, payload)) {
   const file = sessionPath(id);
@@ -297,10 +308,10 @@ function placeSession(id, temporary, payload, serial, metadata = writtenMetadata
   markPlaced(id, serial);
   // Persist the directory entry on POSIX. Windows directory fsync is not
   // supported by Node; power-loss durability there requires platform testing.
-  if (process.platform !== "win32") {
-    const fd = openSync(SESSION_DIR, "r");
-    try { fsyncSync(fd); } finally { closeSync(fd); }
-  }
+  // The file is already in place, so a file system that cannot sync a folder
+  // (some network and FUSE mounts; Windows, where the request-budget
+  // scenario stands in for Linux) does not make the save fail.
+  if (process.platform !== "win32") syncDirectory(SESSION_DIR);
   rememberWritten(id, file, metadata);
   return { id, file, payload };
 }
@@ -448,6 +459,19 @@ function forgetIndexed(ids) {
   try { forgetListed(ids); } catch { /* see above */ }
 }
 
+// A conversation's saved tool results (src/result-store.js) go with its
+// last record: conversations is the conversation ids of records just
+// removed, and a folder goes only when no record of it is left.
+function dropStoredResults(conversations) {
+  if (!conversations.length) return;
+  let remaining;
+  try { remaining = new Set(listSessions().map((entry) => entry.conversationId || entry.id)); } catch { return; }
+  for (const id of new Set(conversations)) if (!remaining.has(id)) removeConversationResults(id);
+}
+
+// The conversation a listed record belongs to.
+const conversationOf = (id) => savedSessionInfo(id)?.conversationId || id;
+
 // The checkpoints of a job's runs that no running process holds any more:
 // left by a run that was killed or whose session could not be saved. They
 // are the job's (recoveryPayload) and kept and pruned with its sessions, not
@@ -475,13 +499,15 @@ export function pruneScheduledSessions(jobId, keep) {
   const checkpoints = abandonedRunCheckpoints(jobId).map((id) => ({ id, time: id.slice(id.indexOf("-") + 1), checkpoint: true }));
   const sessions = [...runs, ...checkpoints].sort((a, b) => a.time.localeCompare(b.time));
   const removed = [];
+  const conversations = [];
   try {
     for (const session of sessions.slice(0, Math.max(0, sessions.length - keep))) {
       if (session.checkpoint && !stillAbandonedCheckpoint(session.id, jobId)) continue;
+      conversations.push(conversationOf(session.id));
       try { unlinkSync(sessionPath(session.id)); } catch (err) { if (err.code !== "ENOENT") throw err; }
       removed.push(session.id);
     }
-  } finally { forgetIndexed(removed); }
+  } finally { forgetIndexed(removed); dropStoredResults(conversations); }
 }
 
 // A session file that cannot be read (empty, cut short, garbage: not a JSON
@@ -774,7 +800,7 @@ function removeRedundantCopies(openChats) {
 // none of its records is held by a running Wingman, reopened by an open desktop
 // chat or kept by a feature (a bot's chat conversation).
 
-// What History holds and what the budget allows (Settings, Storage). Scheduled
+// What History holds and what the budget allows (Settings, Tools and folders). Scheduled
 // runs' sessions take space but are not counted as conversations.
 export function historyStorage() {
   const sessions = listSessions();
@@ -811,6 +837,7 @@ function pruneToBudget(openChats, limits) {
     return !openChats.has(id) && !featureKept.has(id) && !entry.scheduled && !(entry.recovery && ownerAlive(entry.owner));
   });
   const removed = [];
+  const conversations = [];
   try {
     // Oldest first: groups come newest first.
     for (const group of [...groups].reverse()) {
@@ -822,9 +849,10 @@ function pruneToBudget(openChats, limits) {
         removed.push(id);
         bytes -= size;
       }
+      conversations.push(group.conversationId || group.id);
       count--;
     }
-  } finally { forgetIndexed(removed); }
+  } finally { forgetIndexed(removed); dropStoredResults(conversations); }
 }
 
 // Housekeeping at startup and whenever a chat lets go of its record: removes
@@ -837,6 +865,7 @@ export function pruneRecoverySessions({ openChats = openChatRecords(), limits = 
   if (openChats === null) return;
   removeRedundantCopies(openChats);
   pruneToBudget(openChats, limits);
+  try { sweepToolResults({ saved: new Set(listSessions().map((entry) => entry.conversationId || entry.id)) }); } catch { /* next time */ }
 }
 
 // Names a saved conversation or keeps it (History): changes { title } (a
@@ -963,5 +992,6 @@ export function deleteSession(id, ownerToken) {
   markPlaced(id, beginSave(id));
   unlinkSync(session.file);
   forgetIndexed([id]);
+  dropStoredResults([session.conversationId || id]);
   return session.file;
 }

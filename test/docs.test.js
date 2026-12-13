@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { COMMANDS } from "../src/agent/command-catalog.js";
+import { SETTINGS_TABS } from "../src/desktop/renderer/settings-tabs.js";
 import { SETTINGS, SETTING_GROUPS } from "../src/settings-registry.js";
 import {
   ROOT, BEGIN_MARK, END_MARK, staleDocs, commandsMarkdown, configurationReference, withConfigurationReference, helpMarkdown, settingDocs,
@@ -14,6 +15,8 @@ import {
 
 const read = (path) => readFileSync(join(ROOT, path), "utf8").replace(/\r\n/g, "\n");
 const docFiles = () => readdirSync(join(ROOT, "docs")).filter((name) => name.endsWith(".md"));
+// The user guide (#758): docs/guide/*.md, indexed by docs/guide/README.md.
+const guideFiles = () => readdirSync(join(ROOT, "docs", "guide")).filter((name) => name.endsWith(".md") && name !== "README.md");
 
 test("the generated command and configuration references are up to date (npm run docs:build)", () => {
   assert.deepEqual(staleDocs().map((path) => relative(ROOT, path)), [], "run npm run docs:build and commit the result");
@@ -89,16 +92,22 @@ test("every setting is documented: a known group, its text, a default and values
   for (const group of SETTING_GROUPS) assert(SETTINGS.some((entry) => entry.group === group), `no setting is listed under ${group}`);
 });
 
-test("README.md indexes every docs file, and the manual's local links resolve", () => {
+test("README.md indexes every docs file and the guide, the guide's index every guide, and the manual's local links resolve", () => {
   const readme = read("README.md");
   const index = readme.slice(readme.indexOf("## Documentation"));
   for (const name of docFiles()) assert(index.includes(`](docs/${name})`), `README.md's index lists docs/${name}`);
-  const pages = [["README.md", readme], ...docFiles().map((name) => [`docs/${name}`, read(`docs/${name}`)])];
+  assert(index.includes("](docs/guide/README.md)"), "README.md's index lists the user guide");
+  const guideIndex = read("docs/guide/README.md");
+  for (const name of guideFiles()) assert(guideIndex.includes(`](${name})`), `docs/guide/README.md lists ${name}`);
+  const docIds = new Set(docFiles().map((name) => name.slice(0, -3)));
+  for (const name of guideFiles()) assert(!docIds.has(name.slice(0, -3)), `docs/guide/${name} has the name of a docs file`);
+  const pages = [["README.md", readme], ...docFiles().map((name) => [`docs/${name}`, read(`docs/${name}`)]),
+    ["docs/guide/README.md", guideIndex], ...guideFiles().map((name) => [`docs/guide/${name}`, read(`docs/guide/${name}`)])];
   // GitHub's heading anchors: lower case, punctuation dropped, spaces as hyphens.
   const anchors = (text) => new Set([...text.replace(/```[\s\S]*?```/g, "").matchAll(/^#{1,6} (.+)$/gm)]
     .map(([, heading]) => heading.trim().toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, "").replace(/ /g, "-")));
   for (const [page, text] of pages) {
-    const base = page.includes("/") ? "docs" : ".";
+    const base = page.includes("/") ? page.slice(0, page.lastIndexOf("/")) : ".";
     for (const [, target, anchor] of text.matchAll(/\]\(((?![a-z]+:)[^)\s#]*)(?:#([^)\s]*))?\)/g)) {
       const path = target ? join(ROOT, base, target) : join(ROOT, page);
       assert(existsSync(path), `${page} links to ${target}, which does not exist`);
@@ -106,6 +115,55 @@ test("README.md indexes every docs file, and the manual's local links resolve", 
     }
   }
   assert(readme.split("\n").length < 200, "README.md stays short; detail goes in docs/");
+});
+
+// Help shows the manual in a narrow column (#758): a paragraph or a list
+// item over 1,200 characters is a wall of text there. Tables and code are
+// not paragraphs.
+const PARAGRAPH_LIMIT = 1200;
+const LIST_ITEM = /^\s*(?:[-*+]|\d{1,3}\.)\s/;
+function longParagraphs(text) {
+  const prose = text.replace(/\r\n/g, "\n").replace(/```[\s\S]*?```/g, "").replace(/<!--[\s\S]*?-->/g, "");
+  return prose.split(/\n\s*\n/).flatMap((block) => {
+    const parts = [];
+    for (const line of block.split("\n").filter((line) => !line.trimStart().startsWith("|"))) {
+      if (LIST_ITEM.test(line) || !parts.length) parts.push(line.trim());
+      else parts[parts.length - 1] += ` ${line.trim()}`;
+    }
+    return parts.filter((part) => part.length > PARAGRAPH_LIMIT);
+  });
+}
+
+// The manual and the guides name Settings' tabs as the window does (#756,
+// #758): "Settings, <tab>" names a tab that exists, and "Settings, <tab>,
+// **<row>**" a row that is on that tab (the registry's changedIn).
+test("the manual and the guides name Settings' tabs and rows where they are", () => {
+  const labels = SETTINGS_TABS.map(([, label]) => label);
+  const rowTab = new Map(SETTINGS.flatMap((setting) => {
+    const match = /^Settings, (.+?) \((.+)\)$/.exec(setting.changedIn ?? "");
+    return match ? [[match[2], match[1]]] : [];
+  }));
+  const pages = ["README.md", ...docFiles().map((name) => `docs/${name}`), "docs/guide/README.md", ...guideFiles().map((name) => `docs/guide/${name}`),
+    ...readdirSync(join(ROOT, "docs", "releases", "unreleased")).filter((name) => name.endsWith(".md")).map((name) => `docs/releases/unreleased/${name}`)];
+  const wrong = [];
+  for (const page of pages) {
+    for (const match of read(page).matchAll(/Settings, (?:Advanced, )?([A-Z][^\n]{0,40})/g)) {
+      const tab = labels.find((label) => match[1].startsWith(label) && !/^[\w]/.test(match[1].slice(label.length)));
+      if (!tab) { wrong.push(`${page}: "${match[0].slice(0, 30)}…" is not a tab`); continue; }
+      const row = /^, \*\*([^*]+)\*\*/.exec(match[1].slice(tab.length))?.[1];
+      if (row && rowTab.has(row) && rowTab.get(row) !== tab) wrong.push(`${page}: ${row} is in Settings, ${rowTab.get(row)}`);
+    }
+  }
+  assert.deepEqual(wrong, []);
+  assert.deepEqual(rowTab.get("New chats start in"), "Asking and safety", "the registry names rows");
+});
+
+test("no paragraph of the manual or the guide is over 1,200 characters", () => {
+  assert.deepEqual(longParagraphs(`Short.\n\n${"x".repeat(1201)}\n\n| ${"y".repeat(1300)} |\n\n\`\`\`\n${"z".repeat(1300)}\n\`\`\`\n`), ["x".repeat(1201)]);
+  assert.equal(longParagraphs(`- ${"a".repeat(700)}\n- ${"b".repeat(700)}\n`).length, 0, "each list item counts on its own");
+  const pages = [...docFiles().map((name) => `docs/${name}`), ...guideFiles().map((name) => `docs/guide/${name}`)];
+  const long = pages.flatMap((page) => longParagraphs(read(page)).map((paragraph) => `${page}: ${paragraph.length} characters, "${paragraph.slice(0, 60)}…"`));
+  assert.deepEqual(long, [], "split these paragraphs");
 });
 
 test("the manual ships with releases and leaves out what was removed", () => {

@@ -116,37 +116,93 @@ export function automaticUpdates(view) {
 }
 
 const NEEDS_ADMIN_DETAIL = 'An administrator needs to install it.';
+const KEEP_GOING = 'Working chats keep going.';
+const DAY_MS = 24 * 60 * 60 * 1000;
+// The update line (#736, board M7): × hides it for SNOOZE_MS; a release
+// ready for INSIST_AFTER_MS turns amber, and after FIRM_AFTER_MS it has no ×.
+export const SNOOZE_MS = 3 * DAY_MS;
+export const INSIST_AFTER_MS = 2 * DAY_MS;
+export const FIRM_AFTER_MS = 7 * DAY_MS;
 
-// The bar above the conversation (UpdateBars.jsx UpdateBar), until the sidebar's
-// update line replaces it (#736). One of, or null for no bar:
-//   ready        a downloaded release, ready to start (Restart to update)
+// How insistent a release ready since `since` (ISO) is at `now`: 0 quiet,
+// 1 amber, 2 amber without ×.
+export function readyLevel(since, now = Date.now()) {
+  const at = Date.parse(since ?? '');
+  if (!Number.isFinite(at)) return 0;
+  const age = now - at;
+  return age >= FIRM_AFTER_MS ? 2 : age >= INSIST_AFTER_MS ? 1 : 0;
+}
+
+function readyDetail(level, since, now) {
+  if (level === 0) return KEEP_GOING;
+  const days = Math.floor((now - Date.parse(since)) / DAY_MS);
+  return `Ready for ${days} days. ${KEEP_GOING}`;
+}
+
+// The update line at the foot of the sidebar (UpdateLine.jsx, #736, board
+// M7). It replaces the bar above the conversation. One of, or null for none:
+//   ready        a downloaded release, ready to start (Restart); level 1
+//                after two days (amber), 2 after seven (no ×)
 //   needs-admin  a newer release that an administrator needs to install
 //                (Install…; the Settings button in the sidebar has a dot)
 //   installing   that install, or the update task's, under way: "Updating… 40%"
-// key: what dismissing the bar hides it for: that state of that release
-// (dismissing "needs an administrator" still shows "ready" later).
-export function updateBar(view) {
+// key: what × snoozes: that state of that release, so dismissing "needs an
+// administrator" still shows "ready" later. snooze: { key, until } (the
+// line's stored snooze, updateSnooze); a snoozed line is null until then,
+// except a release ready for seven days, which no longer waits.
+// With a window open Wingman restarts only on a click (decision D4); with
+// none, the tray host restarts into a ready release by itself (#776).
+export function updateLine(view, { now = Date.now(), snooze = null } = {}) {
+  const line = lineFor(view, now);
+  if (!line || !line.dismissible) return line;
+  const snoozed = snooze?.key === line.key && Number.isFinite(snooze.until) && now < snooze.until;
+  return snoozed ? null : line;
+}
+
+function lineFor(view, now) {
   if (!view) return null;
   const { phase, latest, ready } = view;
   if ((phase === 'installing' && !turningOn(view)) || phase === 'updating') {
     const percent = progressPercent(view.progress);
     const step = view.progress?.step;
     const waiting = phase === 'updating' ? (view.progress?.phase === 'downloading' ? progressText(view.progress) : 'Starting the Wingman Update task…') : APPROVE_PROMPT;
-    return { state: 'installing', key: `installing:${latest?.commit ?? ''}`, percent,
+    return { state: 'installing', key: `installing:${latest?.commit ?? ''}`, percent, level: 0, dismissible: false,
       title: latest ? `Updating to ${version(latest)}…` : 'Updating…',
       detail: step ? `${step}${percent === null ? '' : ` · ${percent}%`}` : waiting };
   }
-  if (ready) return { state: 'ready', key: ready.commit, title: `${version(ready)} is ready.`,
-    detail: 'Restart to use it; running tasks keep going and open here when they finish.' };
+  if (ready) {
+    const level = readyLevel(ready.since, now);
+    return { state: 'ready', key: ready.commit, level, dismissible: level < 2,
+      title: `${version(ready)} is ready`, detail: readyDetail(level, ready.since, now) };
+  }
   if (view.available && latest && view.needsAdmin && !view.blocker) {
-    return { state: 'needs-admin', key: `needs-admin:${latest.commit}`, title: `${version(latest)} is available.`,
+    return { state: 'needs-admin', key: `needs-admin:${latest.commit}`, level: 0, dismissible: true,
+      title: `${version(latest)} is available`,
       detail: phase === 'error' && view.error ? `${NEEDS_ADMIN_DETAIL} ${view.error}` : NEEDS_ADMIN_DETAIL };
   }
   return null;
 }
 
+// The snooze × sets for a line: hidden for SNOOZE_MS from now.
+export const snoozeFor = (line, now = Date.now()) => ({ key: line.key, until: now + SNOOZE_MS });
+
+// A stored snooze ({ key, until }) read back, or null when it is not one.
+export function readSnooze(text) {
+  try {
+    const value = JSON.parse(text ?? 'null');
+    return typeof value?.key === 'string' && Number.isFinite(value.until) ? { key: value.key.slice(0, 120), until: value.until } : null;
+  } catch { return null; }
+}
+
 // Whether the sidebar's Settings button shows a dot: an update is waiting
-// for an administrator (Settings, Updates installs it too).
+// for an administrator (Settings, Updates installs it too), snoozed or not.
 export function settingsDot(view) {
-  return updateBar(view)?.state === 'needs-admin';
+  return lineFor(view, Date.now())?.state === 'needs-admin';
+}
+
+// Why the sidebar marks Settings, or '': a problem in the settings file
+// (#756), or an update that waits for an administrator.
+export function settingsMark(configWarnings, view) {
+  if (Array.isArray(configWarnings) && configWarnings.length) return 'your settings file has a problem';
+  return settingsDot(view) ? 'an update needs an administrator' : '';
 }
