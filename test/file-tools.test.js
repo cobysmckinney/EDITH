@@ -353,30 +353,41 @@ test("guidance in the folders above the chat's folder is protected too", () => {
   assert.equal(readFileSync(join(project, "AGENTS.md"), "utf8"), "Project rules.\n");
 });
 
-test("the total AGENTS.md limit leaves out a parent's file, by name, and keeps the chat folder's (#650)", () => {
+test("the total AGENTS.md limit keeps the chat folder's file and outlines a parent's, by name (#650, #799)", () => {
   const project = folder("project");
   const packages = join(project, "packages");
   const chosen = join(packages, "app");
   mkdirSync(chosen, { recursive: true });
   // Each file is within the limit for one file; together they pass the total.
-  writeFileSync(join(project, "AGENTS.md"), `Project rules.\n${"p".repeat(60_000)}\n`);
+  writeFileSync(join(project, "AGENTS.md"), `# Project rules\n${"p".repeat(30_000)}\n## Releases\nShip on Fridays.\n`);
   writeFileSync(join(packages, "AGENTS.md"), "Package rules.\n");
-  writeFileSync(join(chosen, "AGENTS.md"), `App rules.\n${"a".repeat(40_000)}\n`);
-  // The files a request is given, in order, read from the text's "From <path> (...)" lines.
+  writeFileSync(join(chosen, "AGENTS.md"), `App rules.\n${"a".repeat(15_000)}\n`);
+  // The files a request is given whole, in order, read from the text's "From <path> (...)" lines.
   const sentFiles = (context) => [...context.text.matchAll(/^From (.+) \((?:workspace|parent scope [^)]*), applied (?:last|earlier)\):$/gm)]
     .map((match) => match[1]).filter((path) => path.startsWith(project));
   const guidance = readAgentsContext(chosen);
-  const sent = sentFiles(guidance);
-  assert.deepEqual(sent, [join(packages, "AGENTS.md"), join(chosen, "AGENTS.md")], "closest files first to be kept, still outermost first");
-  assert.ok(guidance.text.includes("App rules.") && guidance.text.includes("Package rules.") && !guidance.text.includes("Project rules."));
-  assert.ok(guidance.text.includes(`From ${join(chosen, "AGENTS.md")} (workspace, applied last)`));
+  assert.ok(guidance.text.length <= constants.MAX_AGENTS_TOTAL_CHARS, `${guidance.text.length} characters`);
+  assert.deepEqual(sentFiles(guidance), [join(packages, "AGENTS.md"), join(chosen, "AGENTS.md")], "closest files first to be kept, still outermost first");
+  assert.ok(guidance.text.includes("App rules.") && guidance.text.includes("Package rules.") && !guidance.text.includes("pppp"));
+  // The parent beyond the limit is listed by its headings, with where to read it.
+  assert.ok(guidance.text.includes(`Outline of ${join(project, "AGENTS.md")} (parent scope`));
+  assert.match(guidance.text, /# Project rules\n## Releases/);
   const warnings = guidance.warnings.filter((warning) => warning.includes(project));
   assert.equal(warnings.length, 1);
-  assert.ok(warnings[0].startsWith(`${join(project, "AGENTS.md")} was left out`), warnings[0]);
-  assert.match(warnings[0], /96,000/);
+  assert.ok(warnings[0].startsWith(`${join(project, "AGENTS.md")} is not sent whole`), warnings[0]);
+  assert.match(warnings[0], /20,000/);
 
-  // Within the limit nothing is left out or reported.
+  // A closest file longer than the limit keeps its opening lines and lists the rest by heading.
+  writeFileSync(join(chosen, "AGENTS.md"), Array.from({ length: 50 }, (_, index) => `## Rule ${index}\n${"r".repeat(999)}\n`).join(""));
+  const long = readAgentsContext(chosen);
+  assert.ok(long.text.length <= constants.MAX_AGENTS_TOTAL_CHARS, `${long.text.length} characters`);
+  assert.ok(long.text.includes(`From ${join(chosen, "AGENTS.md")} (workspace, applied last; shortened`));
+  assert.ok(long.text.includes("## Rule 0\n") && long.text.includes("## Rule 49"));
+  assert.match(long.text, /Read them with read_file when the task needs them/);
+
+  // Within the limit nothing is shortened or reported.
   writeFileSync(join(project, "AGENTS.md"), "Project rules.\n");
+  writeFileSync(join(chosen, "AGENTS.md"), "App rules.\n");
   const all = readAgentsContext(chosen);
   assert.equal(sentFiles(all).length, 3);
   assert.deepEqual(all.warnings.filter((warning) => warning.includes(project)), []);

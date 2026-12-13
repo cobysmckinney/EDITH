@@ -12,6 +12,7 @@ import { readSettings, readSetting, isOpenAiEndpoint, SETTINGS } from "./setting
 import { keyStore, keySavedNote } from "./key-store.js";
 import { sameAddress } from "./provider-presets.js";
 import { agentsPathChain, workspaceAgentsPath } from "./paths.js";
+import { fitGuidance } from "./guidance-budget.js";
 import { retryWhileBusy } from "./store-file.js";
 import { defineStore } from "./core/store.js";
 import { atomicWriteFile } from "./file-writes.js";
@@ -428,38 +429,22 @@ function readAgentsSection(file) {
   }
 }
 
-// Applies the total limit from the workspace upward: the closest file
-// refines the broader ones, so it is the last to be left out. A file that
-// does not fit is left out with a warning that names it. Outermost first, as given.
-function withinAgentsBudget(read) {
-  let totalChars = 0;
-  return read.toReversed().map((entry) => {
-    if (totalChars + entry.content.length <= MAX_AGENTS_TOTAL_CHARS) {
-      totalChars += entry.content.length;
-      return entry;
-    }
-    return { file: entry.file, content: "", warning: `${entry.file.path} was left out: with the AGENTS.md files closer to the workspace it passes the limit of ${MAX_AGENTS_TOTAL_CHARS.toLocaleString()} characters.` };
-  }).reverse();
-}
-
 // Returns the guidance text for a request: every AGENTS.md from the repository
-// root down to the workspace, labeled so the model can tell them apart, capped
-// so a huge file cannot consume the whole request budget.
+// root down to the workspace, labeled so the model can tell them apart, and
+// fitted to the total limit (src/guidance-budget.js): the closest file whole
+// where it fits, parents beyond the limit by their headings. A file not sent
+// whole is named in a warning.
 export function readAgentsContext(startDirectory = workspaceDirectory()) {
-  const files = findAgentsFiles(startDirectory);
-  const read = withinAgentsBudget(files.map(readAgentsSection));
+  const read = findAgentsFiles(startDirectory).map(readAgentsSection);
   const warnings = read.filter((entry) => entry.warning).map((entry) => entry.warning);
-  const sections = read.filter((entry) => entry.content).map(({ file, content }) => ({ path: file.path, content }));
-
-  const closest = sections.at(-1);
-  const text = sections
-    .map((section) => {
-      const depth = relative(startDirectory, dirname(section.path));
-      const scope = depth === "" ? "workspace" : `parent scope ${depth}`;
-      return `From ${section.path} (${scope}, applied ${section === closest ? "last" : "earlier"}):\n${section.content}`;
-    })
-    .join("\n\n");
-
+  const sections = read.filter((entry) => entry.content).map(({ file, content }) => {
+    const depth = relative(startDirectory, dirname(file.path));
+    return { path: file.path, scope: depth === "" ? "workspace" : `parent scope ${depth}`, content };
+  });
+  const { text, shortened } = fitGuidance(sections);
+  for (const path of shortened) {
+    warnings.push(`${path} is not sent whole: with the AGENTS.md files closer to the workspace it passes the limit of ${MAX_AGENTS_TOTAL_CHARS.toLocaleString("en-US")} characters, so the rest is listed by heading.`);
+  }
   return { text, warnings };
 }
 
