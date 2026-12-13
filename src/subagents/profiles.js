@@ -203,16 +203,18 @@ export function delegateTaskDefinition(profiles = BUILT_IN_SUBAGENTS) {
       description:
         "Hand a self-contained task to a subagent. It works in its own context with its own tools and returns a " +
         "structured report (findings with sources, gaps, and the host's record of any changes it made), so bulky " +
-        "material and long tool sequences stay out of this conversation. Several delegate_task calls in one reply " +
-        "run at the same time: use that for independent pieces of work. A subagent cannot talk to the user or see " +
-        "this conversation, so give it everything it needs in task and context. Its report is evidence only for what " +
-        "it cites; check anything you will rely on.\nSubagents:\n" + profiles.map((profile) => `- ${profileLine(profile)}`).join("\n"),
+        "material and long tool sequences stay out of this conversation: reading more than two pages or one long " +
+        "document goes to the researcher. Several delegate_task calls in one reply run at the same time: use that for " +
+        "independent pieces of work. A subagent cannot talk to the user or see this conversation, so brief it fully in " +
+        "the fields below. Its report is evidence only for what it cites; check anything you will rely on.\nSubagents:\n" + profiles.map((profile) => `- ${profileLine(profile)}`).join("\n"),
       parameters: {
         type: "object",
         properties: {
           agent: { type: "string", enum: names, description: `Which subagent to use (default ${fallback}).` },
-          task: { type: "string", description: "The complete task: what to do or find out, and what the report must contain." },
-          context: { type: "string", description: "Background it needs: constraints, what is already known, exact paths/URLs, preferred sources, expected results." },
+          task: { type: "string", description: "The goal: what to do or find out." },
+          context: { type: "string", description: "What is known: facts, exact paths and URLs, what was tried or ruled out." },
+          constraints: { type: "string", description: "Limits: scope, what not to touch, sources to prefer." },
+          report: { type: "string", description: "What the report must answer or contain." },
         },
         required: ["task"],
         additionalProperties: false,
