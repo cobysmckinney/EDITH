@@ -460,6 +460,7 @@ try {
     ipcMain.handle('wingman:update-restart', () => { restarts++; setTimeout(() => window.webContents.reload(), 50); });
     try {
       await fill('#input', draft);
+      assert.equal(await js("!!document.querySelector('#sidebar.collapsed')"), false, 'the sidebar shows before the panel opens');
       await js("document.getElementById('input').focus()");
       await js("document.getElementById('browser-toggle').click()");
       await until("!!document.getElementById('browser-panel')");
@@ -477,11 +478,11 @@ try {
       await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(chatId)}`);
       await until(`document.getElementById('input')?.value === ${JSON.stringify(draft)}`);
       await until("!!document.getElementById('browser-panel')");
+      assert.equal(await js("!!document.querySelector('#sidebar.collapsed')"), true, 'the sidebar still makes room for the panel');
       await js("document.getElementById('browser-toggle').click()");
       await until("!document.getElementById('browser-panel')");
-      // The sidebar made room for the panel before the restart; the next
-      // window does not know that, so it is shown again by hand.
-      if (await js("!!document.querySelector('#sidebar.collapsed')")) await js("document.querySelector('.chat-header .show-sidebar').click()");
+      // The sidebar made room for the panel before the restart: closing the
+      // panel in the next window brings it back as well (#962).
       await until("!document.querySelector('#sidebar.collapsed')");
       await fill('#input', '');
     } finally {
@@ -1803,7 +1804,9 @@ try {
   assert.equal(await js('typeof window.process'), 'undefined');
   // Landmarks: the sidebar, the chat list, the places and the foot are labelled.
   assert.equal(await js("!!document.querySelector('aside#sidebar nav[aria-label=Chats]') && !!document.querySelector('aside#sidebar nav[aria-label=Places]') && !!document.querySelector('aside#sidebar nav[aria-label=\"Help and settings\"]')"), true);
-  assert.equal(await js("document.getElementById('status').getAttribute('aria-live')"), 'polite');
+  // One polite live region for the window (#759); the status line is not one.
+  assert.equal(await js("document.getElementById('announcer').getAttribute('aria-live')"), 'polite');
+  assert.equal(await js("document.getElementById('status').hasAttribute('aria-live') || document.getElementById('status').hasAttribute('role')"), false);
   await shot('empty');
 
   // The chat's working folder, just above the message box. The main process
@@ -1838,8 +1841,12 @@ try {
   assert.match(await js("document.getElementById('input').value"), /^\/save /);
 
   // A reply: safe Markdown with a table, links and a copyable code block.
+  // The live region says it started and finished, not each phase (#759).
+  await js("window.announced = []; new MutationObserver(() => { const text = document.getElementById('announcer').textContent; if (text) window.announced.push(text); })"
+    + ".observe(document.getElementById('announcer'), { childList: true, subtree: true, characterData: true }); true");
   await send('Hello');
   await until(`document.querySelector('#messages .answer strong')?.textContent === 'clean' && ${idle}`);
+  await until("window.announced.join(' | ') === 'Started. | Finished.'");
   assert.equal(await js("document.querySelectorAll('#messages img, #messages script').length"), 0);
   assert.equal(await js("document.querySelectorAll('#messages .answer li').length"), 2);
   assert.equal(await js("document.querySelectorAll('#messages .answer table tbody tr').length"), 2);
@@ -2005,6 +2012,7 @@ try {
   assert.match(await js("document.querySelector('.risk-findings').textContent"), /Deletes files recursively/);
   assert.match(await js("document.querySelector('.risk-findings').textContent"), /recursive delete/);
   assert.equal(await js("document.activeElement?.id"), 'cancel', 'Deny has focus for a risky approval');
+  await until("window.announced.includes('Needs your answer.')");
   assert.match(await js("document.getElementById('prompt-label').textContent"), /edith-smoke-nonexistent/);
   assert.doesNotMatch(await js("document.getElementById('prompt-label').textContent"), /Risky command/);
   await until(`${chatItem(secondChat)}?.classList.contains('status-awaiting_approval') && document.querySelector('.sidebar-heading .chat-badge')?.textContent === '1'`);

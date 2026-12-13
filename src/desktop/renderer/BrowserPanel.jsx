@@ -23,15 +23,20 @@ const FINISHED_DOWNLOAD_MS = 8_000;
 function Tab({ tab, selected, onError }) {
   const label = tabLabel(tab);
   const letter = siteLetter(tab.url);
+  // What the "!" means, also for a screen reader (#759).
+  const alert = tab.dialog ? 'This page is waiting for an answer' : tab.certificate ? 'This site is waiting for you to choose a certificate'
+    : tab.handoff?.waiting ? 'Wingman needs you in this tab' : '';
   // A middle click closes a tab, as in other browsers (and does not start autoscroll).
   return <div className={`browser-tab${selected ? ' selected' : ''}${tab.unloaded ? ' unloaded' : ''}`} data-tab-id={tab.id}
     onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
     onAuxClick={event => { if (event.button === 1) { event.preventDefault(); api.browser.close(tab.id).catch(onError); } }}>
-    <button type="button" role="tab" aria-selected={selected} className="browser-tab-open" title={tabTooltip(tab, label)}
+    {/* A tab is a button marked current, not an ARIA tab: a tab list may hold only tabs, and each tab has its close button (#759). */}
+    <button type="button" aria-current={selected ? 'true' : undefined} className="browser-tab-open" title={tabTooltip(tab, label)}
       onClick={() => api.browser.activate(tab.id).catch(onError)}>
-      {tab.dialog || tab.certificate || tab.handoff?.waiting ? <span className="browser-tab-alert" title={tab.dialog ? 'This page is waiting for an answer' : tab.certificate ? 'This site is waiting for you to choose a certificate' : 'Wingman needs you in this tab'}>!</span>
+      {alert ? <span className="browser-tab-alert" title={alert} aria-hidden="true">!</span>
         : tab.loading && !tab.unloaded ? <span className="spinner" aria-hidden="true" /> : letter ? <span className="browser-site-letter" aria-hidden="true">{letter}</span> : null}
       <span className="browser-tab-title">{label}</span>
+      {alert && <span className="sr-only">, {alert.charAt(0).toLowerCase() + alert.slice(1)}</span>}
       {tab.agent && <span className="browser-agent-dot" aria-hidden="true" />}
     </button>
     <button type="button" className="icon-button browser-tab-close" aria-label={`Close ${label}`} title="Close tab"
@@ -61,7 +66,7 @@ function TabStrip({ view, onAllTabs, onError }) {
   const room = Math.max(1, Math.floor((width - TAB_STRIP_BUTTONS_WIDTH - labels) / MIN_TAB_WIDTH));
   const { wingman, yours, hidden } = groupedTabs(view.tabs, view.activeTabId, room);
   const tab = item => <Tab key={item.id} tab={item} selected={item.id === view.activeTabId} onError={onError} />;
-  return <div ref={strip} className="browser-tabs" role="tablist" aria-label="Browser tabs">
+  return <div ref={strip} className="browser-tabs" role="group" aria-label="Browser tabs">
     {grouped && <span id="browser-group-wingman" className="browser-tab-group" title={`Tabs Wingman opened in this chat: ${agentCount} of the ${view.maxAgentTabs} it may have`}>
       <Icon name="bot" size={13} /><span className="sr-only">Wingman's tabs:</span> {agentCount}/{view.maxAgentTabs}</span>}
     {wingman.map(tab)}

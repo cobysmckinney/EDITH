@@ -583,6 +583,26 @@ export function chatStatusView(summary) {
   return view;
 }
 
+// A sidebar row's second line: what it is doing (or Pinned), then its age;
+// 'Idle' when it has neither. view: chatStatusView.
+export function chatRowLine(summary, view, time = '') {
+  const doing = view.detail || view.label || (summary?.kept === true ? 'Pinned' : '');
+  return doing || time ? { doing, time } : { doing: 'Idle', time: '' };
+}
+
+// A sidebar row's accessible name (#759): its title and line in the order
+// they show ("Inbox digest, needs your answer, 5m"), then what only its icon
+// says (its status beside a step it is on, or that it is pinned), so the
+// status is not only a mark that a screen reader skips.
+export function chatRowName(summary, view, time = '') {
+  const lower = text => (text ? text.charAt(0).toLowerCase() + text.slice(1) : '');
+  const line = chatRowLine(summary, view, time);
+  const parts = [chatTitle(summary), view.detail ? line.doing : lower(line.doing), line.time];
+  if (view.detail) parts.push(lower(view.label));
+  if (summary?.kept === true && line.doing !== 'Pinned') parts.push('pinned');
+  return parts.filter(Boolean).join(', ');
+}
+
 // What a working chat says while the user has one of its browser tabs
 // (Take over, #848), in its status line and its sidebar row; the Browser
 // panel says the same in its own words under the page.

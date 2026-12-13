@@ -186,7 +186,7 @@ function Upcoming({ entries, onShow }) {
   const days = upcomingDays(entries);
   if (!days.length) return <Empty title="Nothing coming up">Bots and scheduled tasks that run on a schedule are listed here by their next run. Paused ones wait until you resume them.</Empty>;
   return <div className="upcoming">{days.map(({ day, entries: due }) => <section key={day} className="upcoming-group" aria-label={day}>
-    <h3 className="upcoming-day">{day}</h3>
+    <h2 className="upcoming-day">{day}</h2>
     <ul className="upcoming-list">{due.map(entry => <li key={entry.id}>
       <button type="button" data-entry-id={entry.id} onClick={() => onShow(entry.id)} title={`Show ${entry.name}`}>
         <time dateTime={entry.at}>{entry.time}</time><span>{entry.name}</span><small>{entry.kind}</small>

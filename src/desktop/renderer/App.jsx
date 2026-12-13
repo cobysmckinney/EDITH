@@ -12,6 +12,7 @@ import { ErrorBoundary } from './ErrorBoundary.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { FirstRun } from './FirstRun.jsx';
+import { Announcer } from './Announcer.jsx';
 import { modeSettings } from './first-run-view.js';
 import { FallbackBar } from './UpdateBars.jsx';
 import { settingsMark } from './updates-view.js';
@@ -329,7 +330,8 @@ export function App() {
   }
   return <NavigationContext.Provider value={navigate}><PreferencesContext.Provider value={windowPreferences.preferences}><ChatActionsContext.Provider value={handlers.chatActions}><SidebarOpenerContext.Provider value={sidebarOpener}><WhatsNewContext.Provider value={whatsNew}>
     <div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}${panelShown ? ' browser-open' : ''}${browserSolo ? ' browser-solo' : ''}`}>
-    <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>
+    {page === 'chat' && chat && <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>}
+    <Announcer list={list} selectedChatId={selectedId} />
     {/* Each part of the window fails on its own (#771): the rest, and the composer, keep working. */}
     <ErrorBoundary area="sidebar">
     <Sidebar list={list} selectedChatId={selectedId} page={page} bots={sidebarBots} tasks={sidebarTasks} botsView={requests.botsView} featurePacks={overview?.featurePacks}

@@ -187,6 +187,11 @@ jobs:
         env:
           WINGMAN_TEST_SCREENSHOT_DIR: ${{ runner.temp }}\wingman-desktop-screenshots
         run: npm run test:desktop -- --setup --os-focus
+      # axe-core on every screen of the built demo, which is the renderer
+      # replaying recorded runs, in both themes, at 200% zoom and by keyboard
+      # (#759). Offline: the demo is served from the checkout on 127.0.0.1.
+      - name: Accessibility check
+        run: npm run test:a11y
       # The app killed mid-task and started again: one "closed unexpectedly"
       # notice and incident, the cut-short command shown as outcome unknown,
       # a local crash dump, and nothing after a clean quit (#774).
