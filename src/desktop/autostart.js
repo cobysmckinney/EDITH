@@ -31,6 +31,7 @@ import { writeWholeFile } from "../core/store.js";
 import { asNodeEnvironment } from "../launcher-executable.js";
 import { backgroundWanted, setBackgroundWanted, runningDaemon } from "../scheduler-daemon.js";
 import { HIDDEN_FLAG, hasTray, trayPlace } from "./tray-host.js";
+import { windowsSystemTool } from "../windows-system.js";
 
 export const ENTRY_NAME = "Wingman scheduler";
 // The Run value's name before the rename to Wingman (5.5). Found under it,
@@ -58,7 +59,7 @@ export function signInCommand({ node, root, platform = process.platform }) {
 export const windowsCommandLine = (command) => command.map((part) => (/[\s"]/.test(part) ? `"${part}"` : part)).join(" ");
 
 function runReg(args) {
-  const reg = join(process.env.SystemRoot || "C:\\Windows", "System32", "reg.exe");
+  const reg = windowsSystemTool("reg.exe");
   return new Promise((resolve) => {
     execFile(reg, args, { windowsHide: true, timeout: 15_000 }, (error, stdout) => resolve({ ok: !error, stdout: String(stdout ?? "") }));
   });

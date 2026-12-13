@@ -151,7 +151,7 @@ function failureText(result) {
 // is missing or fails. Returns the tool that succeeded.
 export function unpackElectronArchive(archive, destination, { run = spawnSync, env = process.env, exists = isFile } = {}) {
   const options = { encoding: 'utf8', windowsHide: true, timeout: 300_000, maxBuffer: 1_000_000 };
-  const tar = windowsSystemTool('tar.exe', env);
+  const tar = windowsSystemTool('tar.exe');
   let tarFailure = 'tar.exe is not available';
   mkdirSync(destination, { recursive: true });
   if (exists(tar)) {

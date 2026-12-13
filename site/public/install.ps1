@@ -193,7 +193,7 @@ function Install-Edith {
   # nothing, or why it could not.
   function Save-RuntimeArchive([string]$Url, [string]$Path) {
     $failures = @()
-    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    $curl = Join-Path ([Environment]::GetFolderPath('System')) 'curl.exe'
     if (Test-Path -LiteralPath $curl) {
       $protocols = if ($Url -like 'https:*') { '=https' } else { '=https,http' }
       $arguments = @('--silent', '--show-error', '--fail', '--location', '--max-redirs', '5', '--proto', $protocols, '--proto-redir', $protocols,
@@ -254,7 +254,7 @@ function Install-Edith {
       }
       $contents = Join-Path $staging 'contents'
       New-Item -ItemType Directory -Path $contents | Out-Null
-      $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+      $tar = Join-Path ([Environment]::GetFolderPath('System')) 'tar.exe'
       $unpacked = $false
       if (Test-Path -LiteralPath $tar) { & $tar -xf $copy -C $contents | Out-Null; $unpacked = $LASTEXITCODE -eq 0 }
       if (-not $unpacked) {
@@ -572,7 +572,7 @@ function Install-Edith {
   # returns why it could not. curl.exe ships with Windows (System32 only, never
   # one from PATH) and uses Windows' TLS and certificate store.
   function Get-WithCurl([string]$Url, [string]$Path) {
-    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    $curl = Join-Path ([Environment]::GetFolderPath('System')) 'curl.exe'
     if (-not (Test-Path -LiteralPath $curl)) { return 'curl.exe is not in System32' }
     $protocols = if ($Url -like 'https:*') { '=https' } else { '=https,http' }
     # Silent: nothing on stderr. The page is saved even when refused, to name it.

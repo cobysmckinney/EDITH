@@ -11,7 +11,7 @@ import { closeSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdir
   renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
-import { powerShellChildEnv, powerShellHost } from "../windows-system.js";
+import { powerShellChildEnv, powerShellHost, windowsSystemTool } from "../windows-system.js";
 import { asNodeEnvironment } from "../launcher-executable.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { renameWithRetry } from "../store-file.js";
@@ -118,7 +118,8 @@ export function extractZip(archive, destination, { run = spawnSync, env = proces
     if (result.error || result.status !== 0) throw new Error(`Could not unpack ${basename(archive)}: ${failure(result)}`);
     return "unzip";
   }
-  const tar = join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "tar.exe");
+  // From System32 as Windows reports it, never %SystemRoot%: this runs elevated (#940).
+  const tar = windowsSystemTool("tar.exe");
   let tarFailure = "tar.exe is not available";
   if (exists(tar)) {
     const result = run(tar, ["-xf", archive, "-C", destination], options);

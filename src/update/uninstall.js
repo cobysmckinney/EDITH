@@ -313,10 +313,12 @@ export function describePlan(plan, { platform = process.platform } = {}) {
 // Windows refuses to delete a folder a process still has open (a console
 // whose current folder is inside it, the runtime this runs on). What is left,
 // a folder or a file, goes a few seconds later, once this has exited.
-function removeAfterExit(path, env) {
-  const command = `ping -n 5 127.0.0.1 >nul & del /f /q "${path}" 2>nul & rmdir /s /q "${path}" 2>nul`;
+// ping by its full path: cmd.exe would look for a bare name in the current
+// folder first.
+function removeAfterExit(path) {
+  const command = `"${windowsSystemTool("PING.EXE")}" -n 5 127.0.0.1 >nul & del /f /q "${path}" 2>nul & rmdir /s /q "${path}" 2>nul`;
   // Verbatim: Node would otherwise escape the inner quotes as \", which cmd.exe does not read.
-  const child = spawn(windowsSystemTool("cmd.exe", env), ["/d", "/s", "/c", `"${command}"`],
+  const child = spawn(windowsSystemTool("cmd.exe"), ["/d", "/s", "/c", `"${command}"`],
     { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true });
   child.unref();
 }

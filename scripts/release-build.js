@@ -77,6 +77,7 @@ import { assetReference, readEnvelope } from "../src/update/release-envelope.js"
 import { lockFingerprint, updateBaseUrl } from "../src/update/updater.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
+import { windowsSystemTool } from "../src/windows-system.js";
 import { hasValidSignature, needsSignature, signingIdentity, signingIdentityWarning, signingSetup, signScripts } from "./code-signing.js";
 import { openRelease, openSigned, readHistory } from "./release-manifests.js";
 import { channelNotes, stableNotes } from "./release-notes.js";
@@ -262,7 +263,7 @@ export function isZipFile(path) {
 // Wingman runs none of them. archive must end in .zip: Windows' tar.exe -a
 // picks the format from the name, and writes a tar under any other.
 export function zipDirectory(parent, name, archive, exclude = []) {
-  const tar = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+  const tar = windowsSystemTool("tar.exe");
   const result = process.platform === "win32"
     ? spawnSync(tar, ["-a", "-c", "-f", archive, "-C", parent, name], { encoding: "utf8" })
     : spawnSync("zip", ["-qr", archive, name, ...exclude.flatMap((path) => ["-x", `${name}/${path}`, "-x", `${name}/${path}/*`])], { cwd: parent, encoding: "utf8" });

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createReplUI } from "../src/repl.js";
 import { editorCommand, editorSpawn } from "../src/terminal-ui-shared.js";
+import { windowsSystemTool } from "../src/windows-system.js";
 import { completeCommand, compactLine, describeTool } from "../src/repl-style.js";
 import { COMMAND_DETAILS } from "../src/agent/command-catalog.js";
 import { readBuiltInSkills, skillsForTask, skillsForConversation } from "../src/built-in-skills.js";
@@ -400,7 +401,7 @@ test("a .cmd editor on Windows runs through cmd.exe with every word quoted", () 
     const env = { PATH: bin, PATHEXT: ".exe;.cmd", ComSpec: "C:\\Windows\\system32\\cmd.exe" };
     const target = join(bin, "notes & more.md");
     const launch = editorSpawn("code", ["--wait", target], "win32", env);
-    assert.equal(launch.file, env.ComSpec);
+    assert.equal(launch.file, windowsSystemTool("cmd.exe"), "System32's cmd.exe, not %ComSpec%");
     assert.deepEqual(launch.args, ["/d", "/v:off", "/s", "/c", `""${join(bin, "code.cmd")}" "--wait" "${target}""`]);
     assert.equal(launch.options.windowsVerbatimArguments, true);
     assert.throws(() => editorSpawn("code", ["%PATH%.md"], "win32", env), /safely/, "a % word is refused, not expanded");
