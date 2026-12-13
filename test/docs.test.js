@@ -2,6 +2,8 @@
 // are generated (scripts/build-docs.js) and must match their sources; every
 // config key the code reads must be in the settings registry
 // (src/settings-registry.js), which the configuration reference is built from.
+// The generated docs are built for a home whose data folder has moved.
+import "../scripts/docs-home.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";

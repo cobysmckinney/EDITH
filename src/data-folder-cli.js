@@ -16,6 +16,16 @@ export const DATA_FOLDER_USAGE = [
   "  --move       move it to its new name now (after --revert)",
 ].join("\n");
 
+// The help docs/commands.md shows (scripts/build-docs.js).
+export function dataFolderHelp({ home = homedir() } = {}) {
+  const { legacy, moved } = dataFolderState({ home, env: {} });
+  const labels = { legacy: dataDirLabel(legacy, { home }), moved: dataDirLabel(moved, { home }) };
+  return [
+    `Says where your data is. Wingman 27.1 moves it from ${labels.legacy} to ${labels.moved} at a start with no other Wingman running, and leaves ${labels.legacy} as a link to it, so earlier releases still find everything; see [Where Wingman keeps things](files.md#the-folder-before-wingman-271).`,
+    `--revert, for support, with Wingman closed: moves the data back to ${labels.legacy} and leaves a link at ${labels.moved}. Wingman then leaves it there until --move, which moves it to ${labels.moved} now.`,
+  ].join("\n\n");
+}
+
 // Why a move or revert did not happen, in plain words.
 function reasonText(reason, labels) {
   if (/^(running_record|host_process|launch_record|background_chats|scheduler|scheduler_lease)/.test(reason ?? "")) {
