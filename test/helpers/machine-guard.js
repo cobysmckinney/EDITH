@@ -16,6 +16,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 export const GUARD = Symbol.for("wingman.machineGuard");
 
@@ -104,13 +105,24 @@ function asksForAdministrator(file, args) {
 function guardSpawn(name) {
   const original = childProcess[name];
   if (typeof original !== "function" || original[GUARD]) return;
-  const guarded = function (file, args, ...rest) {
+  const check = (file, args) => {
     if (asksForAdministrator(file, args)) {
       throw Object.assign(new Error(`A test tried to ask Windows for an administrator (${name}). Pass a stand-in (run, launch) instead; nothing was started.`),
         { code: "EWINGMANGUARD" });
     }
+  };
+  const guarded = function (file, args, ...rest) {
+    check(file, args);
     return original.call(this, file, args, ...rest);
   };
+  // exec and execFile promisify to { stdout, stderr } through their own hook.
+  const custom = original[promisify.custom];
+  if (typeof custom === "function") {
+    guarded[promisify.custom] = function (file, args, ...rest) {
+      check(file, args);
+      return custom.call(this, file, args, ...rest);
+    };
+  }
   guarded[GUARD] = true;
   childProcess[name] = guarded;
 }

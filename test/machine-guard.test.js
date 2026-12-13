@@ -86,6 +86,11 @@ test("the guard refuses a command that asks Windows for an administrator", async
   assert.throws(() => childProcess.spawnSync("powershell-that-is-never-started.exe", ["-NoProfile", "-Command", script]), refused);
   assert.throws(() => childProcess.spawn("powershell-that-is-never-started.exe", ["-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")]), refused);
   assert.throws(() => childProcess.execSync(`powershell-that-is-never-started.exe -Command "${script}"`), refused);
+  const { promisify } = await import("node:util");
+  assert.throws(() => promisify(childProcess.execFile)("powershell-that-is-never-started.exe", ["-Command", script]), refused);
+  // A promisified execFile still resolves { stdout, stderr }.
+  const { stdout } = await promisify(childProcess.execFile)(process.execPath, ["-e", "process.stdout.write('ok')"]);
+  assert.equal(stdout, "ok");
 });
 
 // The lane runner loads it into every test process; CI runs the lanes.
