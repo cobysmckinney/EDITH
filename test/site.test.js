@@ -636,7 +636,15 @@ test(`the elevated output folder is new, and only administrators may change it (
   assert.deepEqual(readdirSync(wingman), [made.split("\\").pop()], "earlier runs' folders are removed");
   const acl = savedAcl(made, programFiles);
   assert.match(acl, /D:P(?:AI)?\(/, `protected: nothing inherited from the folder above: ${acl}`);
-  assert.deepEqual([...acl.matchAll(/\(A;[^)]*\)/g)].map(([ace]) => ace).sort(), ["(A;OICI;0x1200a9;;;BU)", "(A;OICI;FA;;;BA)", "(A;OICI;FA;;;SY)"]);
+  // Beside the three grants, Windows may give the account that made the folder
+  // full control as its creator. Only an administrator runs these steps, so
+  // that account is one (on CI it is the built-in Administrator, "LA").
+  const user = (spawnSync(join(process.env.SystemRoot, "System32", "whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }).stdout
+    .match(/"(S-1-[0-9-]+)"/) ?? [])[1];
+  const creator = new Set([user, ...(user?.endsWith("-500") ? ["LA"] : [])].filter(Boolean));
+  const aces = [...acl.matchAll(/\(A;[^)]*\)/g)].map(([ace]) => ace);
+  assert.deepEqual(aces.filter((ace) => !creator.has(ace.split(";").at(-1).slice(0, -1))).sort(),
+    ["(A;OICI;0x1200a9;;;BU)", "(A;OICI;FA;;;BA)", "(A;OICI;FA;;;SY)"], acl);
 });
 }
 
