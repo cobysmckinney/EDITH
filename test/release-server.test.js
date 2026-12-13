@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -181,6 +181,86 @@ test("a vendored-v* tag does not make the nightly treat a commit as released", {
   git(checkout, "tag", "v6.3.0");
   git(checkout, "tag", "nightly-20261201");
   assert.deepEqual(released(), ["nightly-20261201", "v6.3.0"]);
+});
+
+// #926: a release's version is stamped, so package.json's ("27.1.0-beta")
+// names neither the tag nor the title.
+test("stable's tag and every release title come from the stamped version, not package.json's", () => {
+  const script = read("wingman-release");
+  const stable = body(script, "publish_stable");
+  assert.equal(stable.includes("version_at"), false);
+  assert.match(stable, /version=\$\(stable_version "\$@"\)/);
+  assert.match(stable, /tag="v\$version"/);
+  assert.match(body(script, "stable_version"), /node scripts\/release-ftp\.js --print-version --channel stable "\$@"/);
+  assert.match(body(script, "record"), /version=\$\(live_field "\$channel" version\)/);
+  assert.match(body(script, "release_title"), /node scripts\/release-version\.js title "\$version" "\$channel"/);
+  assert.match(script, /stable\) [^\n]*--fix[^\n]*logged stable publish_stable "\$@"/);
+});
+
+// A checkout whose origin/master holds files.
+function masterCheckout(t, files) {
+  const directory = mkdtempSync(join(tmpdir(), "wingman-release-test-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  git(directory, "init", "--quiet");
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(join(directory, path, ".."), { recursive: true });
+    writeFileSync(join(directory, path), content);
+  }
+  git(directory, "add", "--all");
+  git(directory, "commit", "--quiet", "-m", "release");
+  git(directory, "update-ref", "refs/remotes/origin/master", "HEAD");
+  return { directory, head: git(directory, "rev-parse", "--short=12", "HEAD") };
+}
+
+// publish_stable around stand-ins. live: what stable serves now.
+function publishStable(checkout, { live, node, args = "" }) {
+  const script = read("wingman-release");
+  return runFunctions(script, ["stable_version", "publish_stable"], [
+    `CHECKOUT='${checkout}'; CONTENT_URL=https://example.test/content/; MANIFESTS=/nowhere`,
+    node,
+    `live_field() { case "$1.$2" in stable.commit) say '${live.commit}';; stable.version) say '${live.version}';; esac; }`,
+    "require_secrets() { :; }; fetch() { :; }; checkout() { :; }; require_signing() { :; }; run_tests() { :; }",
+    "upload() { say \"upload $*\"; }; deploy_site() { :; }; verify_install() { :; }; record() { say \"record $1 $2\"; }",
+    ...["short", "remote_tag", "version_at", "stamps_versions"].map((name) => oneLine(script, name)),
+  ].join("\n"), `publish_stable ${args}`);
+}
+
+test("a stable is uploaded and tagged as the version the release scripts stamp", { skip: process.platform === "win32" }, (t) => {
+  const { directory, head } = masterCheckout(t, { "package.json": "{\"version\":\"27.1.0-beta\"}\n", "scripts/release-version.js": "\n" });
+  const stamps = "node() { say \"$*\" >&2; say 27.1.1; }";
+  const fix = publishStable(directory, { live: { commit: "fedcba987654", version: "27.1.0" }, node: stamps, args: "--fix" });
+  assert.equal(fix.status, 0, fix.stderr);
+  assert.match(fix.stderr, /scripts\/release-ftp\.js --print-version --channel stable --fix/);
+  assert.match(fix.stdout, /upload stable --sign --expect-version 27\.1\.1\nrecord v27\.1\.1 stable\n$/);
+  // Uploaded from the desktop: the live version names the tag, and nothing is built.
+  const served = publishStable(directory, { live: { commit: head, version: "27.1.0" }, node: "node() { say unexpected; exit 9; }" });
+  assert.equal(served.status, 0, served.stderr);
+  assert.match(served.stdout, /record v27\.1\.0 stable\n$/);
+  assert.doesNotMatch(served.stdout, /upload|unexpected/);
+  const refused = publishStable(directory, { live: { commit: "fedcba987654", version: "27.1.0" }, node: "node() { return 1; }" });
+  assert.notEqual(refused.status, 0);
+  assert.doesNotMatch(refused.stdout, /upload|record/, "a refused stamp publishes nothing");
+});
+
+test("a commit from before version stamping keeps package.json's version", { skip: process.platform === "win32" }, (t) => {
+  const { directory } = masterCheckout(t, { "package.json": "{\"version\":\"6.4.1\"}\n" });
+  const result = publishStable(directory, { live: { commit: "fedcba987654", version: "6.4.0" }, node: "" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /upload stable --sign\nrecord v6\.4\.1 stable\n$/);
+});
+
+test("the GitHub release is titled as the workflows title it", { skip: process.platform === "win32" }, (t) => {
+  const script = read("wingman-release");
+  const record = (checkout, version, channel) => runFunctions(script, ["release_title", "record"], [
+    `CHECKOUT='${checkout}'; REPO=example/repo`,
+    `live_field() { say '${version}'; }`,
+    "github() { if [ \"$2\" = view ]; then return 1; fi; say \"gh $*\"; }",
+    oneLine(script, "stamps_versions"),
+  ].join("\n"), `record tag ${channel}`);
+  assert.match(record(root, "27.1.0", "stable").stdout, /gh release create tag [^\n]*--title Wingman 27\.1 --generate-notes --latest\n/);
+  assert.match(record(root, "27.2.0-beta.20270415", "beta").stdout, /--prerelease --generate-notes --title Wingman 27\.2 beta 2027-04-15 \([0-9a-f]{7,}\)\n/);
+  const { directory } = masterCheckout(t, { "package.json": "{}\n" });
+  assert.match(record(directory, "6.4.0", "beta").stdout, /--title Wingman 6\.4\.0 nightly \d{4}-\d{2}-\d{2} \([0-9a-f]{7,}\)\n/);
 });
 
 // #682 (d): the usage text is the header's command list, and nothing before it.

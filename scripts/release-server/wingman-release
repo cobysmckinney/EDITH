@@ -1,10 +1,16 @@
 #!/bin/bash
 # wingman-release: publish a Wingman release, deploy the website and record
 # the release on GitHub, in one command. It runs on the release server (see
-# "Publishing a release" in site/README.md), which holds the signing key.
+# "The old release server" in site/README.md), which holds the signing key.
 #
-#   wingman-release stable          publish master to stable (package.json's
-#                                   version must not be released yet)
+# Since the cut-over GitHub Actions publishes releases
+# (.github/workflows/release.yml). This server is kept only to fall back to
+# until it is retired: its nightly timer is to be disabled, and nothing here
+# is run while the workflows publish (docs/maintaining.md, "Releases").
+#
+#   wingman-release stable          publish master to stable, as the version the
+#                                   release scripts stamp ("stable --fix": the
+#                                   live stable's next fix)
 #   wingman-release beta [ref]      publish next (or a ref of next or master) to beta
 #   wingman-release nightly         renew manifests within 45 days of expiry,
 #                                   then beta from next unless next is already
@@ -136,6 +142,34 @@ live_field() {
   curl -fsS "${CONTENT_URL}channels/$1.json" 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s)['$2']??'')}catch{console.log('')}})" || true
 }
 
+# From 27 a release's version is stamped by the release scripts, never typed
+# (scripts/release-version.js). A commit without them (6.x, which master holds
+# until 27.1.0) is released as package.json's version.
+stamps_versions() { [ -f "$CHECKOUT/scripts/release-version.js" ]; }
+
+# stable_version [--fix]: what the checked-out commit is released to stable as:
+# the live version when stable already serves it, else the one
+# scripts/release-ftp.js will stamp.
+stable_version() {
+  if [ "$(live_field stable commit)" = "$(short HEAD)" ]; then live_field stable version
+  elif ! stamps_versions; then version_at HEAD
+  else
+    (cd "$CHECKOUT" && EDITH_UPDATE_URL=$CONTENT_URL WINGMAN_RELEASE_MANIFESTS=$MANIFESTS \
+      node scripts/release-ftp.js --print-version --channel stable "$@")
+  fi
+}
+
+# release_title <version> <channel>: the GitHub release's title for HEAD, as the
+# workflows word it ("Wingman 27.1", "Wingman 27.2 beta 2027-04-15 (abc1234)").
+release_title() {
+  local version=$1 channel=$2 date commit
+  date=$(git -C "$CHECKOUT" log -1 --format=%cs HEAD)
+  commit=$(git -C "$CHECKOUT" rev-parse --short HEAD)
+  if stamps_versions; then (cd "$CHECKOUT" && node scripts/release-version.js title "$version" "$channel" "$date" "$commit")
+  elif [ "$channel" = stable ]; then printf 'Wingman %s' "$version"
+  else printf 'Wingman %s nightly %s (%s)' "$version" "$date" "$commit"; fi
+}
+
 run_tests() {
   step "Install and test $(short HEAD)"
   (cd "$CHECKOUT" && npm ci --no-audit --no-fund --ignore-scripts && npm test)
@@ -194,16 +228,18 @@ deploy_site() {
 }
 
 record() {
-  local tag=$1 channel=$2 sha version
+  local tag=$1 channel=$2 sha version title
   sha=$(git -C "$CHECKOUT" rev-parse HEAD)
-  version=$(version_at HEAD)
   step "Record $tag on GitHub"
   if github release view "$tag" -R "$REPO" >/dev/null 2>&1; then say "Release $tag already exists."; return; fi
+  # The version the channel's signed manifest names (stamped, not package.json's).
+  version=$(live_field "$channel" version)
+  [ -n "$version" ] || fail "channels/$channel.json names no version, so $tag was not recorded."
+  title=$(release_title "$version" "$channel")
   if [ "$channel" = stable ]; then
-    github release create "$tag" -R "$REPO" --target "$sha" --title "Wingman $version" --generate-notes --latest
+    github release create "$tag" -R "$REPO" --target "$sha" --title "$title" --generate-notes --latest
   else
-    github release create "$tag" -R "$REPO" --target "$sha" --prerelease --generate-notes \
-      --title "Wingman $version nightly $(git -C "$CHECKOUT" log -1 --format=%cs HEAD) ($(git -C "$CHECKOUT" rev-parse --short HEAD))"
+    github release create "$tag" -R "$REPO" --target "$sha" --prerelease --generate-notes --title "$title"
   fi
 }
 
@@ -216,21 +252,23 @@ nightly_tag() {
   printf '%s' "$tag"
 }
 
+# publish_stable [--fix]
 publish_stable() {
   require_secrets release-key.pem ftp-password github-token site-key
   fetch
-  local sha version tag existing
+  local sha version tag existing expect=()
   sha=$(git -C "$CHECKOUT" rev-parse origin/master)
-  version=$(version_at "$sha")
+  checkout "$sha"
+  version=$(stable_version "$@")
+  [ -n "$version" ] || fail "could not tell which version $(short HEAD) is released as."
   tag="v$version"
   existing=$(remote_tag "$tag")
   if [ -n "$existing" ] && [ "$existing" != "$sha" ]; then
-    fail "$tag is already released (at $(git -C "$CHECKOUT" rev-parse --short "$existing")). Bump the version on master first: npm version --no-git-tag-version <x.y.z>"
+    fail "$tag is already released (at $(git -C "$CHECKOUT" rev-parse --short "$existing")). Another release of a line is a fix: wingman-release stable --fix"
   fi
-  if [ "$(live_field stable version)" = "$version" ] && [ "$(live_field stable commit)" != "$(git -C "$CHECKOUT" rev-parse --short=12 "$sha")" ]; then
-    fail "stable already has version $version from another commit. Bump the version on master first."
+  if [ "$(live_field stable version)" = "$version" ] && [ "$(live_field stable commit)" != "$(short HEAD)" ]; then
+    fail "stable already has version $version from another commit."
   fi
-  checkout "$sha"
   if [ "$(live_field stable commit)" = "$(short HEAD)" ]; then
     # Rebuilding it here would replace its signed scripts with unsigned ones.
     say "stable already serves $tag ($(short HEAD)): only the website and the GitHub release are left"
@@ -238,7 +276,9 @@ publish_stable() {
     say "Publishing $tag ($(short HEAD)) to stable"
     require_signing
     run_tests
-    upload stable --sign
+    # What is uploaded must be what the tag names.
+    if stamps_versions; then expect=(--expect-version "$version"); fi
+    upload stable --sign "${expect[@]}"
   fi
   deploy_site "$sha"
   verify_install stable site
@@ -385,7 +425,7 @@ main() {
   export HOME=$STATE_DIR npm_config_update_notifier=false
   local command=$1; shift
   case $command in
-    stable) [ $# -eq 0 ] || usage; logged stable publish_stable ;;
+    stable) [ $# -eq 0 ] || { [ $# -eq 1 ] && [ "$1" = --fix ]; } || usage; logged stable publish_stable "$@" ;;
     beta) [ $# -le 1 ] || usage; logged beta publish_beta "${1:-origin/next}" ;;
     nightly) [ $# -eq 0 ] || usage; logged nightly nightly ;;
     renew) [ $# -le 1 ] || usage; case ${1:-stable,beta} in stable|beta|stable,beta) ;; *) usage ;; esac

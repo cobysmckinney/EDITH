@@ -25,7 +25,8 @@
 //        --commit <candidate commit> --work <folder> [--bridge-base <format-2 tree>]
 //     #826 before anything is live: installs what the bridge serves the
 //     channel (a bridge target in bridge.json) with that release's own
-//     installer, from --bridge-base (default: its own, the live /content/),
+//     installer, from --bridge-base (default: the live /content/, read as
+//     format 2 only, so an installer from 27.1 on gets the bridge target too),
 //     then runs that copy's own update with its update address set to the
 //     candidate, and checks it now runs the candidate.
 //   node scripts/release-candidate.js check-signatures --dir <install folder>
@@ -36,7 +37,7 @@ import { createServer } from "node:http";
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assetReference, assetUrl, parseEnvelope, RELEASE_ASSET_URL } from "../src/update/release-envelope.js";
+import { assetReference, assetUrl, DEFAULT_CONTENT_URL, parseEnvelope, RELEASE_ASSET_URL } from "../src/update/release-envelope.js";
 import { hasValidSignature, needsSignature } from "./code-signing.js";
 import { readInstalledRelease, sameCommit } from "./verify-install.js";
 
@@ -91,6 +92,13 @@ export function checkActive(directory, channel, commit) {
   return named;
 }
 
+// The live /content/ tree, written so that no installer takes it for its
+// default address: for that one a 27.x installer reads the website's format-3
+// releases, which name the newest release, not the bridge target. Under any
+// other it looks for releases/ inside the tree, finds none and reads the
+// format-2 manifests, as copies up to 6.4 do.
+export const LIVE_BRIDGE_BASE = DEFAULT_CONTENT_URL.replace("://agent.ascii.computer/", "://agent.ascii.computer:443/");
+
 // The bridge test. run(command, args, options) as spawnSync.
 export function bridgeTest({ state, channel, base, commit, work, bridgeBase = null, run = spawnSync, log = console.log }) {
   const targets = JSON.parse(readFileSync(join(state, "bridge.json"), "utf8")).targets ?? {};
@@ -107,7 +115,8 @@ export function bridgeTest({ state, channel, base, commit, work, bridgeBase = nu
   if (shown.status !== 0) throw new Error(`The bridge target ${target.commit} is not in this checkout (git fetch it first).`);
   writeFileSync(installer, shown.stdout);
   const copy = join(work, "copy");
-  step("Installing the bridge target", process.execPath, [installer, "--dir", copy, "--channel", channel, ...(bridgeBase ? ["--base", bridgeBase] : [])]);
+  const from = !bridgeBase || bridgeBase === DEFAULT_CONTENT_URL ? LIVE_BRIDGE_BASE : bridgeBase;
+  step("Installing the bridge target", process.execPath, [installer, "--dir", copy, "--channel", channel, "--base", from]);
   const installed = readInstalledRelease(copy);
   if (!Object.values(targets).some((entry) => sameCommit(installed.commit, entry.commit))) {
     throw new Error(`The bridge installed ${installed.commit}, which bridge.json does not name.`);
