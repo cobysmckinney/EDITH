@@ -11,10 +11,13 @@ import { Splash } from './Splash.jsx';
 import { ErrorBoundary } from './ErrorBoundary.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
+import { FirstRun } from './FirstRun.jsx';
+import { modeSettings, firstChatMode } from './first-run-view.js';
 import { FallbackBar } from './UpdateBars.jsx';
 import { settingsMark } from './updates-view.js';
 import { saveRestartRestore, takeRestartRestore } from './restart-restore.js';
 import { startupNotice } from './whats-new-view.js';
+import { fullTour } from './tour-steps.js';
 import { WhatsNewContext } from './Welcome.jsx';
 import { useStableCallback, NavigationContext, PreferencesContext } from './ui.jsx';
 import { createStore, awaitingUserNotice, waitingOnUser, withBrowserWaits, unknownWindows } from './chat-store.js';
@@ -66,22 +69,46 @@ function useBrowserPanel(onShow) {
 }
 
 // Once per launch, when the shown chat is ready and nothing waits on the
-// user (first-run setup finishes first): the full tour the first time; after
-// an update, the What's new card on the welcome screen (#736), which stays
-// until dismissed; never an automatic tour then. A release with nothing to
-// say is recorded as seen.
-function useStartupNotice(ready, startTour, showCard) {
+// user (first-run setup finishes first): the first time, the welcome screen
+// offers the tour (offerTour) and nothing starts by itself (#755); after an
+// update, the What's new card on the welcome screen (#736), which stays
+// until dismissed. A release with nothing to say is recorded as seen.
+function useStartupNotice(ready, startTour, offerTour, showCard) {
   const checked = useRef(false);
   useEffect(() => {
     if (!ready || checked.current) return;
     checked.current = true;
     api.tour.status().then(view => {
       const notice = startupNotice(view);
-      if (notice?.kind === 'tour') startTour(notice.tour);
+      if (notice?.kind === 'offer') offerTour();
+      else if (notice?.kind === 'tour') startTour(notice.tour);
       else if (notice?.kind === 'card') showCard(notice.card);
       else if (notice?.kind === 'seen') api.tour.markSeen().catch(() => {});
     }).catch(() => { /* nothing this launch */ });
   }, [ready]);
+}
+
+// First-run setup (#755): the three screens take the window until setup is
+// done, unless the person chose Settings instead (guided: false). The
+// mode chosen on the last screen is saved as the default for new chats;
+// Plans first is put on the first chat once it is ready.
+function useFirstRun({ store, summary, selectedId, handlers, navigate, report }) {
+  const [guided, setGuided] = useState(true);
+  const pendingMode = useRef(null);
+  const finish = useCallback(async mode => {
+    await api.saveSettings(modeSettings(mode));
+    pendingMode.current = firstChatMode(mode);
+    await handlers.finishSetup();
+  }, []);
+  const openSettings = useCallback(() => { setGuided(false); navigate('settings', 'models'); }, []);
+  const resumeGuided = useCallback(() => setGuided(true), []);
+  useEffect(() => {
+    if (!pendingMode.current || !summary?.ready || !selectedId) return;
+    const mode = pendingMode.current;
+    pendingMode.current = null;
+    api.chats.setMode(selectedId, mode).catch(report);
+  }, [summary?.ready, selectedId]);
+  return { shown: store.setupRequired && guided, finish, openSettings, resumeGuided };
 }
 
 // The last run ended without a clean quit (#774): said once, quietly.
@@ -143,6 +170,8 @@ export function App() {
   const [launched, setLaunched] = useState(false);
   const [splashGone, setSplashGone] = useState(false);
   const [tour, setTour] = useState(null);
+  // The welcome screen offers the tour (first launch, until answered).
+  const [tourOffered, setTourOffered] = useState(false);
   const showBrowserRef = useRef(null);
   const browser = useBrowserPanel(requested => showBrowserRef.current(requested));
   const { toast, toastKind, setToast, dismissToast, report, shownRef } = useProblems(storeRef, dispatch);
@@ -215,15 +244,22 @@ export function App() {
     else if (step.area === 'chat') layout.closeSidebarIfNarrow();
   }, []);
   const closeTour = useCallback(() => { setTour(null); api.tour.markSeen().catch(() => { /* offered again next launch */ }); }, []);
+  const offerTour = useCallback(() => setTourOffered(true), []);
   // What's new after an update (#736): dismissing it, or finishing its tour, records the release as seen.
   const [whatsNewCard, setWhatsNewCard] = useState(null);
-  useStartupNotice(splashGone && page === 'chat' && Boolean(summary?.ready) && !chat?.prompt && !store.setupRequired, startTour, setWhatsNewCard);
+  useStartupNotice(splashGone && page === 'chat' && Boolean(summary?.ready) && !chat?.prompt && !store.setupRequired, startTour, offerTour, setWhatsNewCard);
   const whatsNew = useMemo(() => (whatsNewCard ? {
     card: whatsNewCard,
     onDismiss: () => { setWhatsNewCard(null); api.tour.markSeen().catch(() => { /* shown again next launch */ }); },
     onTour: () => { setWhatsNewCard(null); startTour(whatsNewCard.tour); },
     onNotes: () => navigate('settings', 'updates'),
   } : null), [whatsNewCard]);
+  // "Show me" takes the tour; "Not now" records it as seen, as finishing it does.
+  const tourOffer = useMemo(() => (tourOffered ? {
+    onShow: () => { setTourOffered(false); startTour(fullTour()); },
+    onDismiss: () => { setTourOffered(false); api.tour.markSeen().catch(() => { /* offered again next launch */ }); },
+  } : null), [tourOffered]);
+  const firstRun = useFirstRun({ store, summary, selectedId, handlers, navigate, report });
 
   const shownBot = summary?.botId ? sidebarBots?.find(bot => bot.id === summary.botId) ?? null : null;
   // Keyboard shortcuts (src/desktop/shortcuts.js): Ctrl+Tab and Ctrl+1..9
@@ -295,6 +331,10 @@ export function App() {
   // The sidebar's button where the window's top left is, while it is hidden.
   const waitingCount = waitingOnUser(list);
   const sidebarOpener = useMemo(() => ({ collapsed, waiting: waitingCount, onShow: layout.showSidebar }), [collapsed, waitingCount]);
+  if (firstRun.shown) {
+    return <FirstRunWindow firstRun={firstRun} providers={providers} onProvidersChanged={setProviders}
+      launched={launched} version={store.updateStatus?.current?.version} onSplashGone={setSplashGone} />;
+  }
   return <NavigationContext.Provider value={navigate}><PreferencesContext.Provider value={windowPreferences.preferences}><ChatActionsContext.Provider value={handlers.chatActions}><SidebarOpenerContext.Provider value={sidebarOpener}><WhatsNewContext.Provider value={whatsNew}>
     <div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}${panelShown ? ' browser-open' : ''}${browserSolo ? ' browser-solo' : ''}`}>
     <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>
@@ -316,7 +356,7 @@ export function App() {
           <UncleanExitBar notice={unclean.notice} onDetails={unclean.details} onDismiss={unclean.dismiss} />
           {page === 'chat' && (chat
             ? <ErrorBoundary key={chat.id} area="chat"><ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}
-              setupRequired={store.setupRequired} activityOpen={store.drawerOpen} browserOpen={browserShown} artifactOpen={filesShown}
+              setupRequired={store.setupRequired} onGuidedSetup={firstRun.resumeGuided} tourOffer={tourOffer} activityOpen={store.drawerOpen} browserOpen={browserShown} artifactOpen={filesShown}
               savedDraft={handlers.savedDraft(chat.id)} savedScroll={handlers.savedScroll(chat.id)}
               composeRequest={requests.composeRequest} attachRequest={requests.attachRequest?.chatId === chat.id ? requests.attachRequest.nonce : 0}
               revealRequest={requests.revealRequest?.chatId === chat.id ? requests.revealRequest : null} /></ErrorBoundary>
@@ -351,4 +391,13 @@ export function App() {
       onResumeHere={() => handlers.resume(handlers.workspacePrompt.sessionId, true, handlers.workspacePrompt.query)} />}
     {tour && page === 'chat' && <ErrorBoundary area="tour" overlay><Tour tour={tour} onStep={tourStep} onClose={closeTour} /></ErrorBoundary>}
   </div></WhatsNewContext.Provider></SidebarOpenerContext.Provider></ChatActionsContext.Provider></PreferencesContext.Provider></NavigationContext.Provider>;
+}
+
+// The window while first-run setup is shown (#755): only its screens, with no
+// sidebar or chat behind them, and the splash while Wingman starts.
+function FirstRunWindow({ firstRun, providers, onProvidersChanged, launched, version, onSplashGone }) {
+  return <ErrorBoundary area="setup">
+    <FirstRun providers={providers} onProvidersChanged={onProvidersChanged} onFinish={firstRun.finish} onUseSettings={firstRun.openSettings} />
+    <Splash ready={launched} version={version} onGone={() => onSplashGone(true)} />
+  </ErrorBoundary>;
 }

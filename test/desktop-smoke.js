@@ -706,6 +706,17 @@ try {
     // Ctrl+/ shows the shortcuts; Ctrl+K opens History with its search focused.
     await key('window', { key: '/', ctrlKey: true });
     await until("document.querySelector('.help-article .help-title')?.textContent === 'Keyboard shortcuts'");
+    // Help's home (#758): six "How do I…" cards first, and the pages for
+    // administrators and developers folded away at the end. A card opens its
+    // guide, read from the program's own docs folder.
+    await js("document.getElementById('help-home-button').click()");
+    await until("document.querySelectorAll('#help-home .help-card').length === 6");
+    assert.equal(await js("document.querySelector('#help-home .help-admin')?.open"), false, 'the maintainer pages are not on the first screen');
+    assert.equal(await js("[...document.querySelectorAll('#help-home .help-admin .help-link')].some(node => node.textContent === 'Maintaining Wingman')"), true);
+    await shot('help-home');
+    await js("document.querySelector('#help-home .help-card[data-topic=\"research\"]').click()");
+    await until("document.querySelector('.help-article .help-title')?.textContent === 'Ask for research'");
+    assert.equal(await js("document.querySelector('.help-article').innerHTML.includes('<script')"), false);
     await key('window', { key: 'k', ctrlKey: true });
     await until("document.activeElement?.getAttribute('aria-label') === 'Search conversations'");
     await js(`${chatItem(chatId)}.querySelector('.chat-open').click()`);
@@ -1508,71 +1519,97 @@ try {
   }
 
   if (setupMode) {
-    // First run: no prompt cards. The chat says setup is not finished and the
-    // provider form in Settings takes it from there.
-    await until("!!document.getElementById('status')?.textContent.includes('Setup incomplete') && !!document.querySelector('.setup-banner')");
-    assert.equal(await js("!!document.getElementById('prompt')"), false, 'setup is the Settings form, not prompt cards');
+    // First run (#755): three screens take the window, with no prompt cards
+    // and no error: Welcome, Connect (a service, its key, Test, a model) and
+    // how much Wingman asks.
+    const screen = name => until(`document.querySelector('.first-run')?.dataset.screen === ${JSON.stringify(name)}`);
+    await screen('welcome');
+    assert.equal(await js("!!document.getElementById('prompt')"), false, 'setup is the first-run screens, not prompt cards');
+    assert.equal(await js("!!document.getElementById('sidebar')"), false, 'first run takes the window');
+    assert.equal(await js("document.activeElement?.id"), 'first-run-title', 'each screen starts at its heading');
+    await shot('setup-welcome');
+    await js("document.getElementById('first-run-start').click()");
+    await screen('connect');
+    // A preset needs only its key.
+    assert.equal(await js("document.querySelector('.first-run-service[aria-pressed=true]')?.dataset.service"), 'openai');
+    assert.equal(await js("!!document.getElementById('first-run-url')"), false, 'a preset needs no address');
+    assert.equal(await js("!!document.getElementById('first-run-key')"), true, 'a preset asks for its key');
+    // "I don't have a key" says what to ask for, with Copy.
+    await js("document.getElementById('first-run-no-key').click()");
+    await screen('no-key');
+    assert.match(await js("document.getElementById('first-run-request').textContent"), /a key for it[\s\S]*which model to use/);
+    assert.equal(await js("!!document.querySelector('.first-run-copy-button')"), true);
+    await shot('setup-no-key');
+    await js("[...document.querySelectorAll('.first-run button')].find(button => button.textContent === 'Back').click()");
+    await screen('connect');
+    // The Settings path earlier releases had still works: the chat says setup
+    // is not finished and the full provider form is there; "Set up step by
+    // step" comes back to the screens.
+    await js("document.getElementById('first-run-settings').click()");
+    await until("!document.querySelector('.first-run') && !!document.querySelector('#settings-providers form.editor')");
+    assert.equal(await js("!!document.querySelector('#settings-providers #provider-service')"), true, 'the full form offers the services');
+    await js("document.getElementById('place-back').click()");
+    await until("!!document.getElementById('status')?.textContent.includes('Setup incomplete') && !!document.querySelector('.setup-banner #setup-guided')");
     assert.equal(await js("document.querySelectorAll('.message-error').length"), 0, 'an unfinished setup is not an error');
     await shot('setup-banner');
-    await js("document.getElementById('settings').click()");
-    await until("!!document.querySelector('#settings-providers form.editor')");
-    // A service fills the address; "Other" asks for one.
-    const choose = (selector, value) => js(`(() => {
-      const field = document.querySelector(${JSON.stringify(selector)});
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
-      field.dispatchEvent(new Event('change', { bubbles: true }));
-    })()`);
-    assert.equal(await js("!!document.querySelector('#settings-providers input[type=\"url\"]')"), false, 'a preset needs no address');
-    await choose('#provider-service', 'other');
-    await until("!!document.querySelector('#settings-providers input[type=\"url\"]')");
-    await fill('#settings-providers input[type="url"]', endpoint);
-    await fill('#settings-providers input[type="password"]', 'smoke-fixture');
-    // Check connection lists the models before anything is saved; picking
-    // one checks its tool calls and sets the tool mode.
-    await js("[...document.querySelectorAll('#settings-providers button')].find(button => button.textContent === 'Check connection').click()");
-    await until("[...document.querySelectorAll('.model-choices button')].some(button => button.textContent === 'fixture')");
-    await js("[...document.querySelectorAll('.model-choices button')].find(button => button.textContent === 'fixture').click()");
-    await until("document.querySelector('.check-result.form-ok')?.textContent.includes('returned a native tool call')");
-    assert.equal(await js("[...document.querySelectorAll('#settings-providers form.editor select')].find(select => [...select.options].some(option => option.value === 'native')).value"), 'native');
-    assert.equal(await js("document.getElementById('provider-model').value"), 'fixture');
-    assert.equal(await js("document.body.innerText.includes('smoke-fixture')"), false);
+    await js("document.getElementById('setup-guided').click()");
+    await screen('welcome');
+    await js("document.getElementById('first-run-start').click()");
+    await screen('connect');
+    // Another server: its address and key. Test lists the models; picking
+    // one checks its tool calls.
+    await js("document.querySelector('.first-run-service[data-service=\"other\"]').click()");
+    await until("!!document.getElementById('first-run-url')");
+    await fill('#first-run-url', endpoint);
+    await fill('#first-run-key', 'smoke-fixture');
+    await js("document.getElementById('first-run-test').click()");
+    await until("[...document.querySelectorAll('.first-run .model-choices button')].some(button => button.textContent === 'fixture')");
+    await js("[...document.querySelectorAll('.first-run .model-choices button')].find(button => button.textContent === 'fixture').click()");
+    await until("document.querySelector('.first-run .check-result.form-ok')?.textContent.includes('returned a native tool call')");
+    assert.equal(await js("document.getElementById('first-run-model').value"), 'fixture');
+    assert.equal(await js("document.body.innerText.includes('smoke-fixture')"), false, 'the key is never shown');
     await shot('setup-checked');
-    // Adding the first provider also starts the agent.
-    await js("document.querySelector('#settings-providers form.editor').requestSubmit()");
-    await until("!!document.getElementById('conversation') && !document.querySelector('.setup-banner')");
+    // Continue saves the provider with what the check found; the last screen
+    // has Asks first chosen (#751).
+    await js("document.getElementById('first-run-continue').click()");
+    await screen('ask');
+    assert.equal(await js("document.querySelector('input[name=\"first-run-mode\"]:checked')?.value"), 'ask');
+    assert.equal(await js(`window.edith.providers().then(view => view.providers.find(provider => provider.apiUrl === ${JSON.stringify(endpoint)})?.toolMode)`), 'native');
+    await shot('setup-ask');
+    await js("document.getElementById('first-run-finish').click()");
+    await until("!document.querySelector('.first-run') && !!document.getElementById('conversation') && !document.querySelector('.setup-banner')");
   }
   await until(idle);
   // The fixture's provider: 'default' when migrated from the config file
   // above, a new id when first-run setup added it in Settings.
   const fixtureProvider = await js('window.edith.providers().then(view => view.active)');
   assert.ok(fixtureProvider, 'a provider is active');
-  // First launch (after setup, if any): the feature tour opens once the chat
-  // is ready. It points at real controls, keeps focus, and finishing it
-  // records the installed release so it is not offered again.
-  await until("!!document.querySelector('.tour-card[role=dialog]')");
+  // First launch (after setup, if any): the welcome screen offers the
+  // four-step tour and nothing starts by itself (#755). Show me takes it: it
+  // points at real controls and keeps focus, and finishing it records the
+  // installed release so it is not offered again.
+  await until("!!document.getElementById('tour-offer')");
+  assert.equal(await js("!!document.querySelector('.tour-layer')"), false, 'the tour is offered, not started');
+  await shot('tour-offer');
+  await js("document.getElementById('tour-offer-show').click()");
+  await until("document.querySelector('.tour-card[role=dialog]')?.dataset.step === 'composer' && !!document.querySelector('.tour-spotlight')");
   await until("document.querySelector('.tour-card')?.style.opacity !== '0'");
-  assert.equal(await js("document.querySelector('.tour-card').dataset.step"), 'welcome');
   assert.equal(await js("document.activeElement?.classList.contains('tour-next')"), true, 'the tour has focus');
-  await shot('tour-welcome');
-  await js("document.querySelector('.tour-next').click()");
-  await until("document.querySelector('.tour-card')?.dataset.step === 'composer' && !!document.querySelector('.tour-spotlight')");
+  assert.equal(await js("!!document.getElementById('tour-offer')"), false, 'the offer is gone');
   await shot('tour-composer');
-  let sawBots = false;
-  for (let i = 0; i < 40 && await js("!!document.querySelector('.tour-card')"); i++) {
-    if (await js("document.querySelector('.tour-card').dataset.step === 'schedule'")) {
-      // Upcoming (the Schedule page before) has its own labelled link under the bots: the tour points at it.
-      await until("!!document.querySelector('.bots-group #nav-upcoming') && !!document.querySelector('.tour-spotlight')");
+  const tourSteps = [];
+  for (let i = 0; i < 10 && await js("!!document.querySelector('.tour-card')"); i++) {
+    const step = await js("document.querySelector('.tour-card').dataset.step");
+    tourSteps.push(step);
+    if (step === 'sidebar') {
+      await until("!!document.querySelector('#sidebar:not(.collapsed)') && !!document.querySelector('.tour-spotlight')");
       assert.equal(await js("document.activeElement?.classList.contains('tour-next')"), true, 'the tour keeps the keyboard');
       await shot('tour-sidebar');
     }
-    if (await js("document.querySelector('.tour-card').dataset.step === 'bots'")) {
-      sawBots = true;
-      await until("!!document.querySelector('.tour-spotlight')");
-      await shot('tour-bots');
-    }
     await js("document.querySelector('.tour-next').click()");
-    await new Promise(resolve => setTimeout(resolve, 30));
+    await until(`document.querySelector('.tour-card')?.dataset.step !== ${JSON.stringify(step)}`);
   }
+  assert.deepEqual(tourSteps, ['composer', 'conversation', 'answer', 'sidebar'], 'the message box, watching it work, answering, the sidebar');
   assert.equal(await js("!!document.querySelector('.tour-layer')"), false, 'Done closes the tour');
   assert.equal(await js("!!document.querySelector('#sidebar [role=menu]')"), false, 'the sidebar has no menu');
   // Artifacts: documents Wingman creates as files, their cards in the reply
@@ -1745,7 +1782,6 @@ try {
     await fill('#input', '/new'); await js("document.getElementById('composer').requestSubmit()");
     await until("!document.getElementById('artifact-toggle')");
   }
-  assert.ok(sawBots, 'the tour points at Bots');
   await until("window.edith.tour.status().then(view => view.seenVersion === view.version)");
   await until("document.activeElement?.id === 'input'");
   // The fixture provider's model list was never listed, so the model picker
@@ -2124,7 +2160,7 @@ try {
   await shot('settings-updates');
   // The tour can be taken again from Settings; Escape skips it.
   await js("document.querySelector('#settings-tour .tour-replay').click()");
-  await until("document.querySelector('.tour-card')?.dataset.step === 'welcome' && !!document.getElementById('conversation')");
+  await until("document.querySelector('.tour-card')?.dataset.step === 'composer' && !!document.getElementById('conversation')");
   await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
   await until("!document.querySelector('.tour-layer')");
   await js("document.getElementById('settings').click()");

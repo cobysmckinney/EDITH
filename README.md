@@ -27,16 +27,19 @@ From a git checkout instead: `npm ci`, then `npm start desktop`. More in [Instal
 ## Your first chat
 
 1. Open Wingman from its shortcut (or `npm start desktop`). The first launch downloads the desktop runtime (about 158 MB) once.
-2. Set up a model provider when asked (later: Settings, AI model, Add a provider). Either:
-   - **An API**: enter the endpoint's base URL without `/chat/completions` (for example `https://api.openai.com/v1`), your API key and a model. Any OpenAI-compatible endpoint works; for a local server that needs no key, enter any placeholder.
-   - **Codex or Claude Code**: choose it under Connection. Install it on this computer and sign in first (`codex login`, or run `claude` once); Wingman uses that sign-in and needs no key. Wingman does not include either program.
+2. Three short screens set Wingman up: what it is, connecting a model, and how much it should ask (Asks first is chosen for you). To connect, choose your service and paste its key, or:
+   - **Other server**: any OpenAI-compatible endpoint; enter its base URL without `/chat/completions` (for example `https://example.com/v1`) and its key.
+   - **Codex or Claude Code**: install it on this computer and sign in first (`codex login`, or run `claude` once); Wingman uses that sign-in and needs no key. Wingman does not include either program.
+   - **I don't have a key**: says what to ask whoever runs your model server for, ready to copy.
+
+   Every option is also in Settings, AI model (Add a provider), and "Set up in Settings instead" goes there from the start.
 3. Type what you want done in the message box and press Enter. For example:
    - "Compare the three best-reviewed 27-inch monitors under $300 and summarize the trade-offs."
    - "Every weekday at 8, summarize my unread email." (after signing in to Microsoft 365 under Settings, Accounts)
    - "Rename the photos in my Downloads folder by the date they were taken."
-4. Watch the work as it happens: each step shows in the reply, and changes ask for your approval in Ask mode (the buttons under the message box switch to Auto or Plan).
+4. Watch the work as it happens: each step shows in the reply, and in Asks first changes wait for your approval (the chip under the message box switches to Works on its own or Plans first).
 
-Type `/` in the message box for the commands, and open Help (under More, or `/help`) to read this manual inside the app.
+Type `/` in the message box for the commands. Help, at the foot of the sidebar, has short guides for common tasks and this manual, and works offline.
 
 ## Where your data lives
 
@@ -48,6 +51,7 @@ Wingman saves a debug pack to `~/.edith/debug` whenever something fails. Packs h
 
 ## Documentation
 
+- [User guide](docs/guide/README.md): short guides for common tasks, the first pages of the app's Help
 - [Desktop app](docs/desktop.md): the window, chats and folders, live work, Wingman's browser, keyboard shortcuts
 - [Providers and models](docs/providers.md): API endpoints, Codex and Claude Code sign-ins, load balancing, usage limits
 - [Approvals and modes](docs/approvals.md): ask, auto and plan, and approval rules

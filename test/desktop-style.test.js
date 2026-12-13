@@ -33,9 +33,9 @@ test("the check fails on an undefined variable", () => {
 });
 
 const SCALE = { "--t-small": 12, "--t-ui": 13.5, "--t-body": 15, "--t-title": 17, "--t-page": 22 };
-// Large display headings set outside the scale (#747): the welcome and a
-// bot's greeting, page titles and the splash word.
-const DISPLAY = [".bot-welcome h1", ".welcome h1", ".page-header h1", ".splash-word"];
+// Large display headings set outside the scale (#747): the welcome, first-run
+// setup (#755) and a bot's greeting, page titles and the splash word.
+const DISPLAY = [".bot-welcome h1", ".welcome h1", ".first-run-card h1", ".page-header h1", ".splash-word"];
 
 // [selector, size text] for every font-size and font shorthand.
 function fontSizes(text) {

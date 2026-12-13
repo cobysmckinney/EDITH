@@ -23,12 +23,17 @@ test("versions compare numerically and ignore suffixes", () => {
   assert.equal(compareVersions("5.1.0-beta.1", "5.1.0"), 0);
 });
 
-test("first launch shows the whole tour without news-only steps", () => {
-  const tour = startupTour({ version: "5.0.1", seenVersion: null });
+test("first launch offers the tour and starts nothing; the tour is four steps (#755)", () => {
+  assert.deepEqual(startupTour({ version: "5.0.1", seenVersion: null }), { kind: "offer" });
+  const tour = fullTour();
   assert.equal(tour.kind, "tour");
-  assert.equal(tour.steps[0].id, "welcome");
-  assert.deepEqual(tour.steps.slice(1).map(step => step.id), TOUR_STEPS.filter(step => !step.newsOnly).map(step => step.id));
-  assert.deepEqual(fullTour(), tour);
+  assert.deepEqual(tour.steps.map(step => step.id), ["composer", "conversation", "answer", "sidebar"],
+    "the message box, watching it work, answering a request, the sidebar");
+  assert.deepEqual(tour.steps, TOUR_STEPS.filter(step => !step.newsOnly));
+  for (const step of tour.steps) {
+    assert.equal(step.since, BASELINE, `${step.id} is in the tour, never in What's new`);
+    assert.ok(step.target, `${step.id} points at something`);
+  }
 });
 
 test("an update shows only the steps added since the seen release, up to the installed one", () => {

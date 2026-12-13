@@ -1,5 +1,7 @@
 # Deploying Wingman in an organization
 
+<!-- help: administrators -->
+
 How an organization's IT installs Wingman on Windows computers: on one computer at the desk, or silently from a deployment tool such as Microsoft Intune (a Win32 app) or Configuration Manager; how the tool detects it; how it is updated and removed. On macOS and Linux, see [Installing and updating](installing.md).
 
 Wingman has no administrator policy layer: there are no registry or Group Policy settings that lock its options. Each user's settings, chats, keys and data are their own, in `%USERPROFILE%\.edith`. Nothing here installs Node.js: the desktop runtime Wingman runs on contains it. PowerShell is only ever started by its full path, from `Program Files\PowerShell\7` or `System32`.

@@ -33,7 +33,7 @@ const { createReplayBuffer } = await import("../src/desktop/chats.js");
 const { createChat, applyChatEvent, turnFilesView } = await import("../src/desktop/renderer/chat-store.js");
 const { replyMarkdown, conversationMarkdown } = await import("../src/desktop/renderer/copy-markdown.js");
 const { parseDoc, joinWrapped, helpTopics, helpTopic, findTopic, commandsTopic } = await import("../src/help-topics.js");
-const { shortcutsTopic, withShortcutsTopic } = await import("../src/desktop/renderer/help-view.js");
+const { shortcutsTopic, withShortcutsTopic, HELP_CARDS, helpHome, topicGroups } = await import("../src/desktop/renderer/help-view.js");
 const { FOLDERS } = await import("../src/desktop/data.js");
 const { demoHelpTopics, demoHelpTopic } = await import("../site/demo/backend.js");
 
@@ -410,7 +410,14 @@ test("the commands topic leaves out terminal-only commands in the desktop, and t
   assert.doesNotMatch(commandsTopic().markdown, /### \/exit|### \/update/);
   assert.match(commandsTopic({ desktop: false }).markdown, /### \/bye {2}\/exit {2}\/quit/);
   const real = helpTopics("");
-  assert.deepEqual(real.slice(0, 3).map((topic) => topic.id), ["commands", "desktop", "providers"]);
+  // The user guide first, then the commands and the manual, then the pages for administrators (#758).
+  const firstReference = real.findIndex((topic) => topic.section !== "guide");
+  assert.ok(firstReference >= 7, "the guide's pages come first");
+  assert.deepEqual(real.slice(firstReference, firstReference + 3).map((topic) => topic.id), ["commands", "desktop", "providers"]);
+  const firstAdmin = real.findIndex((topic) => topic.section === "admin");
+  assert.ok(real.slice(firstAdmin).every((topic) => topic.section === "admin"), "the administrators' pages come last");
+  for (const id of ["configuration", "terminal", "maintaining", "deploying", "files"]) assert.equal(real.find((topic) => topic.id === id)?.section, "admin", id);
+  for (const card of HELP_CARDS) assert.equal(real.find((topic) => topic.id === card.id)?.section, "guide", `the ${card.title} card has its guide`);
   assert(real.length >= 12, "docs/ has its topics");
   assert(real.find((topic) => topic.id === "desktop").headings.includes("Keyboard shortcuts"));
   const notebook = helpTopics("notebook");
@@ -418,6 +425,50 @@ test("the commands topic leaves out terminal-only commands in the desktop, and t
   assert.match(helpTopic("desktop").markdown, /\| Ctrl\+N \| New chat \|/, "the manual lists the desktop shortcuts");
   assert.equal(findTopic("keyboard")?.id, "desktop");
   assert.equal(findTopic("configuration")?.id, "configuration");
+});
+
+test("the user guide comes first in its index's order, and a page marked for administrators comes last (#758)", () => {
+  const root = join(fixture, "guided");
+  const dir = writeManual(root);
+  mkdirSync(join(dir, "guide"), { recursive: true });
+  writeFileSync(join(dir, "guide", "README.md"), "# User guide\n\n- [Second first](second.md)\n- [First](first.md)\n");
+  writeFileSync(join(dir, "guide", "first.md"), "# First steps\n\nRead [Bots](../bots.md).\n\n## Start\n\nType.\n");
+  writeFileSync(join(dir, "guide", "second.md"), "# Second\n\nMore.\n");
+  writeFileSync(join(dir, "guide", "bots.md"), "# A guide that takes a docs file's id\n");
+  writeFileSync(join(dir, "guide", "extra.md"), "# Extra\n\nNot in the index.\n");
+  writeFileSync(join(dir, "maintaining.md"), "# Maintaining\n\n<!-- help: administrators -->\n\nFor people who change Wingman.\n");
+  const all = helpTopics("", { dir });
+  assert.deepEqual(all.map((topic) => [topic.id, topic.section]), [
+    ["second", "guide"], ["first", "guide"], ["extra", "guide"],
+    ["commands", "reference"], ["scheduled-tasks", "reference"], ["bots", "reference"], ["microsoft-365", "reference"],
+    ["maintaining", "admin"],
+  ], "the guide's index order, then the rest; a guide never takes a docs file's id");
+  const first = helpTopic("first", { dir });
+  assert.equal(first.title, "First steps");
+  assert.equal(first.markdown, "Read Bots.\n\n### Start\n\nType.", "a link to another page reads as its text");
+  assert.doesNotMatch(helpTopic("maintaining", { dir }).markdown, /help: administrators/);
+  assert.equal(findTopic("first", { dir })?.id, "first");
+  assert.equal(findTopic("bots", { dir })?.id, "bots");
+  assert.deepEqual(helpTopics("type", { dir }).map((topic) => topic.id), ["first"]);
+  assert.throws(() => helpTopic("guide/first", { dir }), /Unknown help topic/);
+  assert.throws(() => helpTopic("README", { dir }), /Unknown help topic/);
+});
+
+test("Help's home: the six cards whose guides exist, the other guides, the reference, and the administrators' pages apart", () => {
+  const topics = [
+    { id: "research", title: "Ask for research", section: "guide" }, { id: "getting-started", title: "Getting started", section: "guide" },
+    { id: "commands", title: "Commands", section: "reference" }, { id: "shortcuts", title: "Keyboard shortcuts", section: "reference" },
+    { id: "about-the-demo", title: "About the demo" }, { id: "maintaining", title: "Maintaining Wingman", section: "admin" },
+  ];
+  const home = helpHome(topics);
+  assert.deepEqual(home.cards.map((card) => card.id), ["research"], "a card needs its guide");
+  assert.deepEqual(home.guides.map((topic) => topic.id), ["getting-started"]);
+  assert.deepEqual(home.reference.map((topic) => topic.id), ["commands", "shortcuts", "about-the-demo"], "no section is reference");
+  assert.deepEqual(home.admin.map((topic) => topic.id), ["maintaining"]);
+  assert.deepEqual(HELP_CARDS.map((card) => card.id), ["research", "use-a-website", "inbox-every-morning", "teach-a-procedure", "undo-something", "what-it-can-see"]);
+  assert.deepEqual(topicGroups(topics).map((group) => [group.title, group.topics.length]), [["Guides", 2], ["Reference", 3], ["For administrators and developers", 1]]);
+  assert.deepEqual(topicGroups([]), []);
+  assert.deepEqual(helpHome(null), { cards: [], guides: [], reference: [], admin: [] });
 });
 
 test("the Help page's shortcuts topic joins the list after the commands, when the search mentions it", () => {
