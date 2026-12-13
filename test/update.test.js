@@ -574,6 +574,12 @@ test("the Updates controller checks, downloads in the background, switches chann
 });
 
 // A controller whose check finds `latest` newer; stage and the rest come from `overrides`.
+const noUpdateTask = {
+  query: () => ({ exists: false, enabled: null, definition: null }),
+  start: () => { throw new Error("the update task was not expected to start"); },
+  status: () => null, inbox: () => null, putBlob: async () => { throw new Error("no inbox"); }, putEnvelope: () => { throw new Error("no inbox"); }, removeOwn: () => {},
+};
+
 function controllerFor(t, overrides = {}) {
   const root = mkdtempSync(join(tmpdir(), "edith-update-controller-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -583,6 +589,8 @@ function controllerFor(t, overrides = {}) {
   const controller = createUpdateController({ packageRoot: root, root, env: { EDITH_NODE: process.execPath },
     check: async () => ({ latest, installed: currentRelease(root), available: true }),
     stage: async (manifest, { signal }) => { staged.push({ commit: manifest.commit, signal }); throw new Error("the download was not expected to start"); },
+    // No update task (src/update/system-task.js): a test never asks Windows for the real one.
+    updateTask: noUpdateTask,
     ...overrides });
   return { root, latest, staged, controller, settle: () => new Promise((done) => setTimeout(done, 30)) };
 }
@@ -779,6 +787,163 @@ test("an http:// EDITH_UPDATE_URL is refused for the elevated update", async (t)
   assert.deepEqual(elevations, [], "nothing runs as an administrator");
   assert.equal(controller.view().phase, "error");
   assert.match(controller.view().error, /EDITH_UPDATE_URL is not an https:\/\/ address/);
+  controller.dispose();
+});
+
+// The Wingman Update task (#729, #739) as the desktop drives it: a stand-in
+// for Task Scheduler and the inbox. start() makes the next status reads say
+// what runs(started) returns for each read.
+function taskStandIn({ query = { exists: true, enabled: true }, runs = null, startError = null } = {}) {
+  const calls = { start: 0, envelopes: [], blobs: [], removed: [] };
+  let reads = [];
+  const task = {
+    query: () => query,
+    start: () => {
+      calls.start++;
+      if (startError) return { started: false, error: startError };
+      reads = (runs ?? (({ startedAt }) => [{ state: "running", startedAt, step: "Downloading the release", percent: 40 },
+        { state: "done", result: "updated", startedAt, version: "5.2.0" }]))({ startedAt: new Date().toISOString(), attempt: calls.start });
+      return { started: true, error: null };
+    },
+    status: () => (reads.length > 1 ? reads.shift() : reads[0] ?? null),
+    inbox: () => "C:\\ProgramData\\Wingman\\inbox",
+    putEnvelope: (inbox, channel, bytes) => { calls.envelopes.push({ inbox, channel, bytes: bytes.toString() }); return `envelope-${channel}-1.json`; },
+    putBlob: async (inbox, file, options) => { calls.blobs.push({ inbox, file, baseUrl: options.baseUrl }); options.onProgress({ phase: "downloading", received: 1, total: 2 }); return `blob-${file.sha256}-1`; },
+    removeOwn: (inbox, names = null) => calls.removed.push(names),
+  };
+  return { task, calls, set query(value) { query = value; } };
+}
+
+// Until a check and the task's run it starts have ended (timers are coarse on Windows).
+async function taskSettled(controller) {
+  await new Promise((done) => setTimeout(done, 30));
+  for (let waited = 0; ["checking", "updating", "installing"].includes(controller.view().phase) && waited < 5000; waited += 10) {
+    await new Promise((done) => setTimeout(done, 10));
+  }
+}
+
+const ADMIN = { platform: "win32", canChange: () => false, machineRuntime: "C:\\Program Files\\Wingman\\electron",
+  env: { EDITH_NODE: "C:\\Program Files\\Wingman\\electron\\win32-x64-v1\\electron.exe" } };
+const FINGERPRINT = "f".repeat(64);
+const withArchives = (latest) => ({ ...latest, source: { url: "https://github.com/x/source.zip", size: 10, sha256: "a".repeat(64) },
+  modules: { fingerprint: FINGERPRINT, builds: { "win32-x64": { url: "https://github.com/x/deps.zip", size: 20, sha256: "b".repeat(64) } } } });
+
+test("where the update task is on, a newer release goes into its inbox and the task installs it, with no administrator prompt", async (t) => {
+  const elevations = [], views = [];
+  const stand = taskStandIn();
+  const { root, latest, staged, controller, settle } = controllerFor(t, { ...ADMIN, updateTask: stand.task, taskPollMs: 1, platformKey: "win32-x64",
+    progressIntervalMs: 0, onChange: (view) => views.push(view),
+    downloads: { download: async () => Buffer.from("signed envelope") },
+    // The check reads the channel's release envelope through downloads.download.
+    check: async (folder, channel, { download }) => {
+      await download("https://agent.ascii.computer/releases/stable.json", {});
+      return { latest: withArchives(latest), installed: currentRelease(folder), available: true };
+    },
+    elevate: async (options) => { elevations.push(options); return { approved: true, exitCode: 0 }; } });
+  await controller.checkNow();
+  await taskSettled(controller);
+  assert.deepEqual([elevations, staged], [[], []], "no prompt, and nothing staged by this process");
+  assert.equal(stand.calls.start, 1);
+  assert.deepEqual(stand.calls.envelopes, [{ inbox: "C:\\ProgramData\\Wingman\\inbox", channel: "stable", bytes: "signed envelope" }]);
+  assert.deepEqual(stand.calls.blobs.map((blob) => blob.file.url), ["https://github.com/x/source.zip", "https://github.com/x/deps.zip"]);
+  assert.deepEqual(stand.calls.removed, [null, ["envelope-stable-1.json", `blob-${"a".repeat(64)}-1`, `blob-${"b".repeat(64)}-1`]],
+    "its own earlier files first, then what it placed once the task has run");
+  assert.ok(views.some((view) => view.phase === "updating" && view.progress?.phase === "downloading"), "the downloads into the inbox show");
+  assert.ok(views.some((view) => view.phase === "updating" && view.progress?.step === "Downloading the release" && view.progress.percent === 40), "then the task's progress");
+  const view = controller.view();
+  assert.deepEqual([view.phase, view.available, view.needsAdmin, view.automatic, view.error], ["idle", false, null, "on", ""]);
+  // What the install folder already has is not downloaded again.
+  mkdirSync(join(root, "versions", "modules", FINGERPRINT), { recursive: true });
+  writeFileSync(join(root, "versions", "modules", FINGERPRINT, ".complete"), "");
+  stand.calls.blobs.length = 0;
+  await controller.checkNow();
+  await taskSettled(controller);
+  assert.deepEqual(stand.calls.blobs.map((blob) => blob.file.url), ["https://github.com/x/source.zip"]);
+  controller.dispose();
+});
+
+test("when Windows does not start the task, or its run fails, Install update is offered", async (t) => {
+  const stand = taskStandIn({ startError: "ERROR: Access is denied." });
+  const { controller, settle } = controllerFor(t, { ...ADMIN, updateTask: stand.task, taskPollMs: 1 });
+  await controller.checkNow();
+  await taskSettled(controller);
+  let view = controller.view();
+  assert.deepEqual([view.phase, view.available, view.needsAdmin], ["error", true, "install-folder"]);
+  assert.equal(view.error, "Windows did not start the Wingman Update task: ERROR: Access is denied.");
+  controller.dispose();
+
+  const failing = taskStandIn({ runs: ({ startedAt }) => [{ state: "failed", startedAt, message: "The release is not signed" }] });
+  const second = controllerFor(t, { ...ADMIN, updateTask: failing.task, taskPollMs: 1 });
+  await second.controller.checkNow();
+  await taskSettled(second.controller);
+  view = second.controller.view();
+  assert.deepEqual([view.phase, view.needsAdmin], ["error", "install-folder"]);
+  assert.equal(view.error, "The Wingman Update task did not install it: The release is not signed");
+  second.controller.dispose();
+});
+
+test("a run of the task already going is followed, then the task is started once more", async (t) => {
+  const earlier = new Date(Date.now() - 60_000).toISOString();
+  const stand = taskStandIn({ runs: ({ startedAt, attempt }) => (attempt === 1
+    ? [{ state: "running", startedAt: earlier, step: "Unpacking" }, { state: "done", result: "up-to-date", startedAt: earlier, finishedAt: new Date().toISOString() }]
+    : [{ state: "running", startedAt }, { state: "done", result: "updated", startedAt }]) });
+  const { controller, settle } = controllerFor(t, { ...ADMIN, updateTask: stand.task, taskPollMs: 1 });
+  await controller.checkNow();
+  await taskSettled(controller);
+  assert.equal(stand.calls.start, 2);
+  assert.deepEqual([controller.view().phase, controller.view().available], ["idle", false]);
+  controller.dispose();
+});
+
+test("until the task is on, Install update; Turn on automatic updates runs update-task on as an administrator, once", async (t) => {
+  const elevations = [];
+  let answer = { approved: false, exitCode: null };
+  const stand = taskStandIn({ query: { exists: false } });
+  const { root, controller, settle } = controllerFor(t, { ...ADMIN, updateTask: stand.task, taskPollMs: 1,
+    elevate: async (options) => { elevations.push(options); return answer; } });
+  await controller.checkNow();
+  await taskSettled(controller);
+  let view = controller.view();
+  assert.deepEqual([view.needsAdmin, view.automatic, stand.calls.start], ["install-folder", "missing", 0]);
+  await controller.turnOnAutomatic();
+  assert.deepEqual(elevations[0].args, [join(root, "src", "main.js"), "update-task", "on", "--runtime-dir", "C:\\Program Files\\Wingman\\electron"]);
+  assert.deepEqual(elevations[0].env, { ELECTRON_RUN_AS_NODE: "1" });
+  assert.equal(controller.view().error, "No administrator approved it, so automatic updates are still off.");
+  // Approved: on, and the release already found goes through the task at once.
+  answer = { approved: true, exitCode: 0 };
+  stand.query = { exists: true, enabled: true };
+  await controller.turnOnAutomatic();
+  await taskSettled(controller);
+  view = controller.view();
+  assert.deepEqual([view.automatic, view.phase, view.available, stand.calls.start], ["on", "idle", false, 1]);
+  controller.dispose();
+
+  // Turned off by an administrator: updates need one again, and nothing starts it.
+  const off = taskStandIn({ query: { exists: true, enabled: false } });
+  const second = controllerFor(t, { ...ADMIN, updateTask: off.task });
+  await second.controller.checkNow();
+  await taskSettled(second.controller);
+  assert.deepEqual([second.controller.view().automatic, second.controller.view().needsAdmin, off.calls.start], ["off", "install-folder", 0]);
+  second.controller.dispose();
+  // Where Wingman updates itself there is nothing to turn on.
+  const own = controllerFor(t, { updateTask: off.task });
+  assert.equal(own.controller.view().automatic, null);
+  await assert.rejects(own.controller.turnOnAutomatic(), /automatic updates are for a copy under Program Files/);
+  own.controller.dispose();
+});
+
+test("a release the task staged on its own is offered within a minute", async (t) => {
+  const views = [];
+  const { root, controller } = controllerFor(t, { ...ADMIN, updateTask: taskStandIn().task, firstCheckMs: 60_000, readyPollMs: 5, onChange: (view) => views.push(view) });
+  controller.start();
+  const commit = "bbbbbbbbbbbb";
+  mkdirSync(join(versionPath(root, commit), "src"), { recursive: true });
+  writeFileSync(join(versionPath(root, commit), "src", "main.js"), "");
+  writeFileSync(join(versionPath(root, commit), "release.json"), JSON.stringify({ version: "5.3.0", commit, releasedAt: "2026-12-12T00:00:00Z" }));
+  writeFileSync(join(versionPath(root, commit), ".complete"), "{}");
+  writeActive(root, { channel: "stable", stable: commit, beta: null });
+  for (let waited = 0; !views.length && waited < 2000; waited += 10) await new Promise((done) => setTimeout(done, 10));
+  assert.equal(views.at(-1)?.ready?.commit, commit);
   controller.dispose();
 });
 

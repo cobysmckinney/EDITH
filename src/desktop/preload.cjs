@@ -285,6 +285,8 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     dismissFallback: () => invoke('update-dismiss-fallback'),
     // Installs a release that needs an administrator: Windows asks first.
     install: () => invoke('update-install'),
+    // Turns on automatic updates under Program Files: Windows asks once.
+    turnOnAutomatic: () => invoke('update-automatic'),
   }),
   // Settings, Connections: the Microsoft 365 sign-in. signIn starts it and
   // resolves at once; poll status() while its phase is 'signing-in'. Every
