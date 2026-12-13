@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
-import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, isBotJob, isRunNow, jobApprovalMode } from "./schedule.js";
+import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, removeJobAsync, isBotJob, isRunNow, jobApprovalMode } from "./schedule.js";
 import { writeRunRecord, runRecordSince, removeRunRecords } from "./run-records.js";
 import { isSuccess, isCompleted } from "./outcomes.js";
 import { readTunables } from "./config.js";
@@ -410,7 +410,15 @@ export function stopJobRun(job, { kill = killProcessTree } = {}) {
 // anything (runDue, runJobHere). The records of its runs go with it, for a
 // task as for a bot; the job is removed even when they cannot be deleted.
 export function removeScheduledJob(id) {
-  const job = removeJob(id);
+  return afterJobRemoved(removeJob(id));
+}
+
+// removeScheduledJob for the desktop's main process (#915).
+export async function removeScheduledJobAsync(id) {
+  return afterJobRemoved(await removeJobAsync(id));
+}
+
+function afterJobRemoved(job) {
   stopJobRun(job);
   try { removeRunRecords(job.id); }
   catch (error) { recordDiagnostic("scheduled_run_records_not_removed", { job: job.id, phase: "scheduler", error }); }

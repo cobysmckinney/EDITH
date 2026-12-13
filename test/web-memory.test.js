@@ -475,18 +475,18 @@ test("the Memory page edits a memory the user stated and saves what they type as
   const { saveMemoryFromDesktop } = await import("../src/desktop/data.js");
   const provenance = (name) => memorySearchTool({ name }).memories[0].provenance;
   memorySaveTool({ name: "lives-in-paris", description: "Lives in Paris", type: "user", content: "Lives in Paris.", provenance: "user-explicit" });
-  const edited = saveMemoryFromDesktop({ name: "lives-in-paris", description: "Lives in Lyon", type: "user", content: "Moved to Lyon." });
+  const edited = await saveMemoryFromDesktop({ name: "lives-in-paris", description: "Lives in Lyon", type: "user", content: "Moved to Lyon." });
   assert.equal(edited.find((memory) => memory.name === "lives-in-paris").content, "Moved to Lyon.");
   assert.equal(provenance("lives-in-paris"), "user-explicit");
 
   // Typed into the form: the user's own statement, which a later guess cannot overwrite.
-  saveMemoryFromDesktop({ name: "typed-on-the-page", description: "Typed on the page", type: "fact", content: "The user typed this." });
+  await saveMemoryFromDesktop({ name: "typed-on-the-page", description: "Typed on the page", type: "fact", content: "The user typed this." });
   assert.equal(provenance("typed-on-the-page"), "user-explicit");
   assert.match(memorySaveTool({ name: "typed-on-the-page", description: "Typed on the page", type: "fact", content: "A guess." }).error, /explicit/);
 
   // A guess the user corrects on the page becomes their statement.
   memorySaveTool({ name: "guessed-editor", description: "Uses Vim", type: "preference", content: "Seems to use Vim.", provenance: "inferred" });
-  saveMemoryFromDesktop({ name: "guessed-editor", description: "Uses Helix", type: "preference", content: "Uses Helix." });
+  await saveMemoryFromDesktop({ name: "guessed-editor", description: "Uses Helix", type: "preference", content: "Uses Helix." });
   assert.equal(provenance("guessed-editor"), "user-explicit");
   for (const name of ["lives-in-paris", "typed-on-the-page", "guessed-editor"]) memoryDeleteTool({ name });
 });
@@ -496,14 +496,14 @@ test("the Memory page's Add refuses a name that is taken instead of replacing th
   const { saveMemoryFromDesktop } = await import("../src/desktop/data.js");
   memorySaveTool({ name: "home-address", description: "Home address", type: "user", content: "12 Rue de Lyon, Paris.", provenance: "user-explicit", project: "moving" });
   const added = { name: "home-address", description: "Home address!", type: "fact", content: "Parents live at 4 Elm St." };
-  assert.throws(() => saveMemoryFromDesktop({ ...added, create: true }),
+  await assert.rejects(() => saveMemoryFromDesktop({ ...added, create: true }),
     /^Error: A memory named home-address already exists\. Edit it, or choose another short name\.$/);
   const kept = memorySearchTool({ name: "home-address" }).memories[0];
   assert.deepEqual([kept.content, kept.type, kept.description], ["12 Rue de Lyon, Paris.", "user", "Home address"]);
-  assert.throws(() => saveMemoryFromDesktop({ ...added, create: "yes" }), /Invalid memory/);
+  await assert.rejects(() => saveMemoryFromDesktop({ ...added, create: "yes" }), /Invalid memory/);
   // A free name is created, and an edit (no create) still replaces the text.
-  assert.ok(saveMemoryFromDesktop({ ...added, name: "parents-address", create: true }).some((memory) => memory.name === "parents-address"));
-  assert.equal(saveMemoryFromDesktop({ ...added, create: false }).find((memory) => memory.name === "home-address").content, "Parents live at 4 Elm St.");
+  assert.ok((await saveMemoryFromDesktop({ ...added, name: "parents-address", create: true })).some((memory) => memory.name === "parents-address"));
+  assert.equal((await saveMemoryFromDesktop({ ...added, create: false })).find((memory) => memory.name === "home-address").content, "Parents live at 4 Elm St.");
   for (const name of ["home-address", "parents-address"]) memoryDeleteTool({ name });
 });
 

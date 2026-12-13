@@ -368,37 +368,80 @@ function editedWindows(fields, existing, kind, apiUrl) {
 // while the address stays the same (sameEndpoint); a changed address needs
 // its key, so a saved key never goes to a host it was not entered for.
 export function saveProvider(fields, path = PROVIDERS_PATH) {
+  return runEdit(path, providerSave(fields));
+}
+
+// The *Async writers are for the desktop's main process: waiting for another
+// process's lock on the file never holds up the window (#915).
+export async function saveProviderAsync(fields, path = PROVIDERS_PATH) {
+  return runEditAsync(path, providerSave(fields));
+}
+
+// An edit: { apply, result }. apply is changeProviders's change; result(saved)
+// is what the writer returns once it ran (saved: the state saved, or null).
+function runEdit(path, edit) {
+  return edit.result(changeProviders(path, edit.apply));
+}
+
+async function runEditAsync(path, edit) {
+  return edit.result(await changeProvidersAsync(path, edit.apply));
+}
+
+function providerSave(fields) {
   if (!fields || typeof fields !== "object") throw new Error("Invalid provider.");
   let provider;
-  changeProviders(path, (state) => {
-    provider = editedProvider(fields, state);
-    const saved = state.providers.some((entry) => entry.id === provider.id);
-    const next = saved ? replaceProvider(state, provider) : { ...state, providers: [...state.providers, provider] };
-    return { ...next, active: state.active || provider.id };
-  });
-  return provider;
+  return {
+    apply: (state) => {
+      provider = editedProvider(fields, state);
+      const saved = state.providers.some((entry) => entry.id === provider.id);
+      const next = saved ? replaceProvider(state, provider) : { ...state, providers: [...state.providers, provider] };
+      return { ...next, active: state.active || provider.id };
+    },
+    result: () => provider,
+  };
 }
 
 export function deleteProvider(id, path = PROVIDERS_PATH) {
-  return changeProviders(path, (state) => {
-    if (id === state.active) throw new Error("Switch to another provider before deleting this one.");
-    findProvider(id, state);
-    return { ...state, providers: state.providers.filter((entry) => entry.id !== id) };
-  });
+  return runEdit(path, providerDelete(id));
+}
+
+export async function deleteProviderAsync(id, path = PROVIDERS_PATH) {
+  return runEditAsync(path, providerDelete(id));
+}
+
+function providerDelete(id) {
+  return {
+    apply: (state) => {
+      if (id === state.active) throw new Error("Switch to another provider before deleting this one.");
+      findProvider(id, state);
+      return { ...state, providers: state.providers.filter((entry) => entry.id !== id) };
+    },
+    result: (saved) => saved,
+  };
 }
 
 // Marks a provider active and moves the model to the front of its recent
 // list. Returns the provider (with its key) for the caller to apply.
 export function activateProvider(id, model, path = PROVIDERS_PATH) {
+  return runEdit(path, providerActivation(id, model));
+}
+
+export async function activateProviderAsync(id, model, path = PROVIDERS_PATH) {
+  return runEditAsync(path, providerActivation(id, model));
+}
+
+function providerActivation(id, model) {
   let updated, chosen;
-  changeProviders(path, (state) => {
-    const provider = findProvider(id, state);
-    chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
-    if (!chosen) throw new Error("Choose a model.");
-    updated = { ...provider, models: cleanModels([chosen, ...provider.models]) };
-    return { ...replaceProvider(state, updated), active: id };
-  });
-  return { ...updated, model: chosen };
+  return {
+    apply: (state) => {
+      const provider = findProvider(id, state);
+      chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
+      if (!chosen) throw new Error("Choose a model.");
+      updated = { ...provider, models: cleanModels([chosen, ...provider.models]) };
+      return { ...replaceProvider(state, updated), active: id };
+    },
+    result: () => ({ ...updated, model: chosen }),
+  };
 }
 
 // Keeps the active provider in step when the tool mode or model is changed
@@ -521,13 +564,27 @@ export function disableProvider(id, until, reason = "Usage limit reached", path 
   return updateProvider(id, (provider) => ({ ...provider, ...disabledFields({ disabledUntil: until.toISOString(), disabledReason: reason }) }), path);
 }
 
+const withoutDisabled = ({ disabledUntil, disabledReason, ...provider }) => provider;
+
 export function enableProvider(id, path = PROVIDERS_PATH) {
-  return updateProvider(id, ({ disabledUntil, disabledReason, ...provider }) => provider, path);
+  return updateProvider(id, withoutDisabled, path);
+}
+
+export async function enableProviderAsync(id, path = PROVIDERS_PATH) {
+  const edit = providerEdit(id, withoutDisabled);
+  await changeProvidersAsync(path, edit.apply);
+  return edit.updated;
 }
 
 export function setBalancing(enabled, path = PROVIDERS_PATH) {
-  return changeProviders(path, (state) => {
-    if (!state.providers.length) throw new Error("Add a provider first.");
-    return { ...state, balance: { enabled: enabled === true } };
-  });
+  return changeProviders(path, balancingChange(enabled));
 }
+
+export async function setBalancingAsync(enabled, path = PROVIDERS_PATH) {
+  return changeProvidersAsync(path, balancingChange(enabled));
+}
+
+const balancingChange = (enabled) => (state) => {
+  if (!state.providers.length) throw new Error("Add a provider first.");
+  return { ...state, balance: { enabled: enabled === true } };
+};

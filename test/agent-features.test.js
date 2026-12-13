@@ -758,19 +758,19 @@ test('failed helper tool result cannot leave a scheduled run marked finished', a
 
 test("desktop data layer validates writes from the renderer for memory, schedules and permissions", async () => {
   const data = await import("../src/desktop/data.js");
-  const saved = data.saveMemoryFromDesktop({ name: "likes-tea", description: "Prefers tea", type: "preference", content: "Green tea, no sugar." });
+  const saved = await data.saveMemoryFromDesktop({ name: "likes-tea", description: "Prefers tea", type: "preference", content: "Green tea, no sugar." });
   assert.equal(saved.find((memory) => memory.name === "likes-tea").content, "Green tea, no sugar.");
-  assert.throws(() => data.saveMemoryFromDesktop({ name: "x", description: "y", type: "diary", content: "z" }), /memory type/);
-  assert.throws(() => data.saveMemoryFromDesktop("not an object"), /Invalid memory/);
-  assert.ok(!data.deleteMemoryFromDesktop("likes-tea").some((memory) => memory.name === "likes-tea"));
+  await assert.rejects(() => data.saveMemoryFromDesktop({ name: "x", description: "y", type: "diary", content: "z" }), /memory type/);
+  await assert.rejects(() => data.saveMemoryFromDesktop("not an object"), /Invalid memory/);
+  assert.ok(!(await data.deleteMemoryFromDesktop("likes-tea")).some((memory) => memory.name === "likes-tea"));
 
-  const schedule = data.createJobFromDesktop({ name: "Tea reminder", schedule: "0 15 * * *", prompt: "Remind me to drink tea." }, workspace);
+  const schedule = await data.createJobFromDesktop({ name: "Tea reminder", schedule: "0 15 * * *", prompt: "Remind me to drink tea." }, workspace);
   const job = schedule.jobs.find((entry) => entry.name === "Tea reminder");
   assert.equal(job.workspace, workspace);
-  assert.equal(data.jobActionFromDesktop(job.id, "pause").jobs.find((entry) => entry.id === job.id).enabled, false);
-  assert.throws(() => data.jobActionFromDesktop(job.id, "explode"), /Unknown/);
-  assert.throws(() => data.createJobFromDesktop({ name: "x", schedule: "0 8 * * *" }, workspace), /Invalid scheduled task/);
-  data.jobActionFromDesktop(job.id, "remove");
+  assert.equal((await data.jobActionFromDesktop(job.id, "pause")).jobs.find((entry) => entry.id === job.id).enabled, false);
+  await assert.rejects(() => data.jobActionFromDesktop(job.id, "explode"), /Unknown/);
+  await assert.rejects(() => data.createJobFromDesktop({ name: "x", schedule: "0 8 * * *" }, workspace), /Invalid scheduled task/);
+  await data.jobActionFromDesktop(job.id, "remove");
 
   const permissions = await data.addPermissionFromDesktop({ tool: "run_shell", command: "^ls$", decision: "allow", path: "" });
   assert.deepEqual(permissions.rules.at(0), { tool: "run_shell", command: "^ls$", decision: "allow", note: `Added in Settings, ${today()}` });

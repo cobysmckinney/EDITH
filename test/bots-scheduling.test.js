@@ -65,7 +65,7 @@ function writeRun(id, started, outcome = "Finished", report = "Done.") {
 
 // --- #232: notebook history -------------------------------------------------------
 
-test("after five runs the notebook as it was before run 2 can be viewed and restored, and each run says what it changed", () => {
+test("after five runs the notebook as it was before run 2 can be viewed and restored, and each run says what it changed", async () => {
   const bot = bots.createBot({ name: "Inbox", mission: "Triage the inbox." });
   const starts = [1, 2, 3, 4, 5].map((day) => `2026-11-0${day}T08:00:00.000Z`);
   starts.forEach((started, index) => {
@@ -89,13 +89,13 @@ test("after five runs the notebook as it was before run 2 can be viewed and rest
   assert.match(bots.runReportPost(runs[0]).text, /Notebook changed \(version 5\)/);
   assert.doesNotMatch(bots.runReportPost({ outcome: "Finished", report: "x" }).text, /Notebook changed/);
   // Restore version 1 from the Bots page: a new version of its own.
-  const restored = botsData.botActionFromDesktop(bot.id, "restore-notebook-version", 1);
+  const restored = await botsData.botActionFromDesktop(bot.id, "restore-notebook-version", 1);
   assert.equal(restored.bots[0].notebook, "- Lesson 1");
   const latest = bots.notebookHistory(bot.id)[0];
   assert.deepEqual([latest.version, latest.by, latest.from], [6, "restore", 1]);
   // And the history view main sends.
   assert.equal(botsData.notebookHistoryView(bot.id)[0].version, 6);
-  assert.throws(() => botsData.botActionFromDesktop(bot.id, "restore-notebook-version", "1"), /Invalid notebook version/);
+  await assert.rejects(() => botsData.botActionFromDesktop(bot.id, "restore-notebook-version", "1"), /Invalid notebook version/);
   assert.throws(() => bots.restoreNotebookVersion(bot.id, 99), /no longer kept/);
 });
 
@@ -172,7 +172,7 @@ test("the Bots page labels who wrote a version and counts its changes", () => {
 
 // --- #228: changing a task in place, its runs, and making it a bot -----------------
 
-test("a task's name, timing and instructions change in place, keeping its id, runs and next run", () => {
+test("a task's name, timing and instructions change in place, keeping its id, runs and next run", async () => {
   const now = Date.parse("2026-11-27T10:00:00.000Z");
   const task = schedule.addJob({ name: "Briefing", schedule: "every 1d", prompt: "Summarize my inbox." });
   schedule.updateJobs((jobs) => jobs.map((job) => ({ ...job, runs: 4, next_run_at: "2026-11-28T08:00:00.000Z" })));
@@ -194,13 +194,13 @@ test("a task's name, timing and instructions change in place, keeping its id, ru
   schedule.queueJobRun(task.id, undefined, now);
   assert.equal(schedule.updateJob(task.id, { schedule: "every 2h" }, undefined, now + 1000).next_run_at, new Date(now).toISOString());
   // From the desktop, with the payload checked.
-  const viewAfter = data.jobActionFromDesktop(task.id, "edit", { name: "Briefing", schedule: "every 2h", prompt: "Summarize." });
+  const viewAfter = await data.jobActionFromDesktop(task.id, "edit", { name: "Briefing", schedule: "every 2h", prompt: "Summarize." });
   const job = viewAfter.jobs.find((entry) => entry.id === task.id);
   assert.deepEqual([job.name, job.prompt, job.runs], ["Briefing", "Summarize.", 4]);
   assert.equal(job.recentRuns.length, 1);
   assert.equal(job.recentRuns[0].outcome, "Finished");
   assert.equal(job.recentRuns[0].session, "s-08");
-  assert.throws(() => data.jobActionFromDesktop(task.id, "edit", { name: "x", schedule: 5 }), /Invalid scheduled task/);
+  await assert.rejects(() => data.jobActionFromDesktop(task.id, "edit", { name: "x", schedule: 5 }), /Invalid scheduled task/);
 });
 
 // #671: the task and bot editors always send the schedule, spelled as their
@@ -243,11 +243,11 @@ test("an edit that only re-spells the schedule is not a schedule change, for tas
   assert.equal(schedule.sameSchedule(null, "every 2h"), false);
 });
 
-test("a health check changes only its name and timing; a bot is changed as a bot", () => {
+test("a health check changes only its name and timing; a bot is changed as a bot", async () => {
   const health = schedule.addJob({ kind: "health", health: { checks: null, notify: "changes" }, name: "Health", schedule: "every 1d", prompt: "Health checks." });
-  const after = data.jobActionFromDesktop(health.id, "edit", { name: "Daily health", schedule: "every 2d" }).jobs.find((job) => job.id === health.id);
+  const after = (await data.jobActionFromDesktop(health.id, "edit", { name: "Daily health", schedule: "every 2d" })).jobs.find((job) => job.id === health.id);
   assert.deepEqual([after.name, after.schedule, after.prompt], ["Daily health", "every 2d", "Health checks."]);
-  assert.throws(() => data.jobActionFromDesktop(health.id, "make-bot"), /runs checks directly/);
+  await assert.rejects(() => data.jobActionFromDesktop(health.id, "make-bot"), /runs checks directly/);
   const bot = bots.createBot({ name: "Bot", mission: "Do it." });
   assert.throws(() => schedule.updateJob(bot.id, { name: "x" }), /is a bot/);
   assert.match(schedule.updateScheduledTaskTool({ id: bot.id, name: "x" }).error, /bot_update/);
@@ -279,7 +279,7 @@ test("Make this a bot moves the task to Bots with its runs, and nothing is left 
   const { saveSession, listSessions } = await import("../src/sessions.js");
   saveSession({ title: "[Scheduled] Supplier check", messages: [{ role: "user", content: "x" }] }, { scheduledJob: task.id });
   assert.equal(botsData.withoutBotSessions(listSessions()).length, 1);
-  const result = data.jobActionFromDesktop(task.id, "make-bot");
+  const result = await data.jobActionFromDesktop(task.id, "make-bot");
   assert.equal(result.bot, task.id);
   assert.equal(result.jobs.some((job) => job.id === task.id), false);
   const bot = botsData.botsView().bots.find((entry) => entry.id === task.id);
@@ -287,18 +287,18 @@ test("Make this a bot moves the task to Bots with its runs, and nothing is left 
   assert.equal(bot.recentRuns[0].outcome, "Needs attention");
   assert.equal(bot.unreadReports, 1, "the bot's chat is owed the newest report");
   assert.equal(botsData.withoutBotSessions(listSessions()).length, 0, "its saved runs leave History with it");
-  assert.throws(() => data.jobActionFromDesktop(task.id, "make-bot"), /no longer exists/);
+  await assert.rejects(() => data.jobActionFromDesktop(task.id, "make-bot"), /no longer exists/);
   assert.equal(view.canBecomeBot({ kind: "health" }), false);
   assert.equal(view.canBecomeBot({ lastStatus: "running" }), false);
   assert.equal(view.canBecomeBot({ lastStatus: "Finished" }), true);
 });
 
-test("a task's new results are marked until its row is opened", () => {
+test("a task's new results are marked until its row is opened", async () => {
   const task = schedule.addJob({ name: "Mail", schedule: "every 1h", prompt: "Check mail." });
   assert.equal(data.scheduleView().jobs[0].newResults, 0);
   writeRun(task.id, "2026-11-26T08:00:00.000Z");
   assert.equal(data.scheduleView().jobs[0].newResults, 1);
-  assert.equal(data.jobActionFromDesktop(task.id, "seen").jobs[0].newResults, 0);
+  assert.equal((await data.jobActionFromDesktop(task.id, "seen")).jobs[0].newResults, 0);
   writeRun(task.id, "2026-11-26T09:00:00.000Z");
   writeRun(task.id, "2026-11-26T10:00:00.000Z");
   assert.equal(data.scheduleView().jobs[0].newResults, 2);

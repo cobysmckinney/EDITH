@@ -10,7 +10,7 @@ import { TOOL_DEFINITIONS, isReadOnlyTool } from '../tool-definitions.js';
 import {
   readSubagentProfiles, parseSubagentFile, BUILT_IN_SUBAGENTS, SUBAGENT_NAME_PATTERN, MAX_SUBAGENT_ROUNDS, MAX_SUBAGENT_TOOL_CALLS,
 } from '../subagents/profiles.js';
-import { readSubagentSettings, saveSubagentSettings, normalizeSubagentSettings } from '../subagents/settings.js';
+import { readSubagentSettings, updateSubagentSettingsAsync, normalizeSubagentSettings } from '../subagents/settings.js';
 import { recordDiagnostic } from '../diagnostics.js';
 
 // customTools: the definitions of the loaded custom tools
@@ -69,21 +69,23 @@ function withoutDefaults(override, profile) {
 }
 
 // Saves the whole settings object from the renderer. Overrides for a
-// subagent whose file is missing or broken right now are kept as they were.
-export function saveSubagentsFromDesktop(value, directory = SUBAGENTS_DIR, customTools = []) {
+// subagent whose file is missing or broken right now are kept as they were,
+// read and saved in one step under the file's lock (#915).
+export async function saveSubagentsFromDesktop(value, directory = SUBAGENTS_DIR, customTools = []) {
   const incoming = normalizeSubagentSettings(value);
   const { profiles } = readProfiles(directory, customTools);
-  const { settings: previous } = readSubagentSettings(directory);
   const known = new Map(profiles.map(profile => [profile.name, profile]));
-  const merged = {};
-  for (const [name, override] of Object.entries(previous.profiles)) if (!known.has(name)) merged[name] = override;
-  for (const [name, override] of Object.entries(incoming.profiles)) {
-    if (!known.has(name)) continue;
-    const kept = withoutDefaults(override, known.get(name));
-    if (Object.keys(kept).length) merged[name] = kept;
-  }
-  saveSubagentSettings({ enabled: incoming.enabled, profiles: merged }, directory);
-  recordDiagnostic('subagent_settings_saved', { mode: incoming.enabled ? 'enabled' : 'disabled', count: Object.keys(merged).length });
+  const saved = await updateSubagentSettingsAsync(previous => {
+    const merged = {};
+    for (const [name, override] of Object.entries(previous.profiles)) if (!known.has(name)) merged[name] = override;
+    for (const [name, override] of Object.entries(incoming.profiles)) {
+      if (!known.has(name)) continue;
+      const kept = withoutDefaults(override, known.get(name));
+      if (Object.keys(kept).length) merged[name] = kept;
+    }
+    return { enabled: incoming.enabled, profiles: merged };
+  }, directory);
+  recordDiagnostic('subagent_settings_saved', { mode: incoming.enabled ? 'enabled' : 'disabled', count: Object.keys(saved.profiles).length });
   return subagentsView(directory, customTools);
 }
 
@@ -120,17 +122,17 @@ export function createSubagentFromDesktop(fields, directory = SUBAGENTS_DIR, cus
 
 // Deletes a personal subagent's file and its overrides. Built-in ones can
 // only be switched off.
-export function deleteSubagentFromDesktop(name, directory = SUBAGENTS_DIR, customTools = []) {
+export async function deleteSubagentFromDesktop(name, directory = SUBAGENTS_DIR, customTools = []) {
   if (typeof name !== 'string' || !SUBAGENT_NAME_PATTERN.test(name)) throw new Error('Invalid subagent.');
   const profile = readProfiles(directory, customTools).profiles.find(entry => entry.name === name);
   if (!profile) throw new Error(`No subagent named ${name}.`);
   if (profile.builtIn || !profile.path) throw new Error('Built-in subagents cannot be deleted. Switch them off instead.');
   rmSync(profile.path);
-  const { settings } = readSubagentSettings(directory);
-  if (settings.profiles[name]) {
+  await updateSubagentSettingsAsync(settings => {
+    if (!settings.profiles[name]) return undefined;
     const { [name]: _removed, ...rest } = settings.profiles;
-    saveSubagentSettings({ enabled: settings.enabled, profiles: rest }, directory);
-  }
+    return { enabled: settings.enabled, profiles: rest };
+  }, directory);
   recordDiagnostic('subagent_deleted', {});
   return subagentsView(directory, customTools);
 }

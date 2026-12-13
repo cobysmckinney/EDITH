@@ -3,7 +3,7 @@
 // never trusted.
 import { isRecord as record } from '../is-record.js';
 import {
-  listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, writeNotebook, restorePreviousNotebook, restoreNotebookVersion, notebookHistory,
+  listBots, findBot, createBotAsync, updateBotAsync, queueBotRunAsync, deleteBotAsync, writeNotebook, restorePreviousNotebook, restoreNotebookVersion, notebookHistory,
   notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReported, runReportPost,
   MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS, isBotId,
 } from '../bots.js';
@@ -81,9 +81,11 @@ function checkFields(fields) {
   }
 }
 
-export function createBotFromDesktop(fields, workspace) {
+// The schedule file is changed with the *Async writers: waiting for its
+// lock (a run, the scheduler) never holds up the window (#915).
+export async function createBotFromDesktop(fields, workspace) {
   checkFields(fields);
-  const bot = createBot({ name: fields.name, mission: fields.mission, schedule: fields.schedule, workspace, approvalMode: editorApprovalMode(fields.approvalMode) });
+  const bot = await createBotAsync({ name: fields.name, mission: fields.mission, schedule: fields.schedule, workspace, approvalMode: editorApprovalMode(fields.approvalMode) });
   return { ...botsView(), created: bot.id };
 }
 
@@ -91,15 +93,15 @@ export function createBotFromDesktop(fields, workspace) {
 // notebook (payload: text) | restore-notebook (payload: null, or the version
 // of the notebook a chat notice was about, when its Undo asks) |
 // restore-notebook-version (payload: a version number from the history)
-export function botActionFromDesktop(id, action, payload) {
+export async function botActionFromDesktop(id, action, payload) {
   if (!validBotId(id) || !findBot(id)) throw new Error('That bot no longer exists.');
-  if (action === 'run') queueBotRun(id);
-  else if (action === 'pause') updateBot(id, { enabled: false });
-  else if (action === 'resume') updateBot(id, { enabled: true });
-  else if (action === 'remove') deleteBot(id);
+  if (action === 'run') await queueBotRunAsync(id);
+  else if (action === 'pause') await updateBotAsync(id, { enabled: false });
+  else if (action === 'resume') await updateBotAsync(id, { enabled: true });
+  else if (action === 'remove') await deleteBotAsync(id);
   else if (action === 'edit') {
     checkFields(payload);
-    updateBot(id, { name: payload.name, mission: payload.mission, schedule: payload.schedule, approvalMode: editorApprovalMode(payload.approvalMode) });
+    await updateBotAsync(id, { name: payload.name, mission: payload.mission, schedule: payload.schedule, approvalMode: editorApprovalMode(payload.approvalMode) });
   } else if (action === 'notebook') {
     if (!shortText(payload, MAX_NOTEBOOK_CHARS + 1_000)) throw new Error('Invalid notebook.');
     writeNotebook(id, payload, { by: 'user' });
