@@ -43,11 +43,25 @@
 //   as outside the workspace; a script file run by name (-File x.ps1, ./x.sh)
 //   is not inspected here (on Windows, script-check.js parses .ps1 files a
 //   command runs and feeds them to classifyParsedCommands below).
-// - Heavier obfuscation (string building and invocation through variables)
-//   is caught by the "dynamic code" rules (iex on a non-literal,
-//   [scriptblock]::Create, & (gcm ...)), not by evaluating it. The same goes
-//   for an interpreter fed another command's output (cat x | sh) and eval of
-//   a variable: what runs is not in the command, so it is flagged.
+// - Heavier obfuscation is caught by the "dynamic code" rules (iex on a
+//   non-literal, [scriptblock]::Create, & (gcm ...), & "$built"), not by
+//   evaluating it. The same goes for an interpreter fed another command's
+//   output (cat x | sh) and eval of a variable: what runs is not in the
+//   command, so it is flagged.
+// - "& $v" and ". $v" are judged by what the same command sets $v to: a
+//   constant ($exe = 'C:\x\tool.exe') is classified as the command it names;
+//   a built name ($c = 'Stop-' + 'Computer', +=, Set-Variable c, $_; with
+//   the parser also a foreach over a computed list or a parameter) is
+//   dynamic code. A $v the command does not set at all is NOT flagged: it
+//   is the normal way to run a path kept from an earlier call, and the
+//   classifier does not follow the session's state from call to call.
+// - A chat keeps one PowerShell session, so the classifier flags what
+//   changes later calls: alias definitions (Set-Alias, $alias:x =),
+//   $PSDefaultParameterValues named anywhere, and (with the parser, which
+//   can look names up) a function named like an existing command. A
+//   function under a new name that forwards its arguments to another
+//   command (function f { Remove-Item @args }) is not flagged: its later
+//   call "f x -Recurse" is judged as the unknown command f.
 // - A command run on another machine through ssh is classified like a local
 //   one, except that every delete there is outside the workspace. The hosts
 //   and read-only policy of run_remote are not applied to it.
@@ -79,6 +93,10 @@ const MAX_COMMAND_CHARS = 200_000;
 export const UNREAD_LABEL = "Could not be fully checked";
 // What runs is not written in the command: built, fetched or read at run time.
 const DYNAMIC_LABEL = "Runs dynamically built code";
+// A chat keeps one PowerShell session, so what a command defines there
+// (an alias, a function under a command's name, default parameters) changes
+// what a later, harmless-looking command runs or does (#903).
+const REDEFINES_LABEL = "Redefines commands or their defaults";
 
 export function defaultShell(platform = process.platform) {
   return platform === "win32" ? "powershell" : "bash";
@@ -1033,6 +1051,15 @@ const SEGMENT_RULES = [
   { category: "privilege", commands: START_PROCESS, label: "Requests administrator rights",
     test: (a) => (paramValue(a, "verb", 1) ?? "").replace(/['"]/g, "") === "runas" && "Start-Process -Verb RunAs prompts for elevation" },
 
+  // Commands redefined for later calls of the chat's PowerShell session
+  // ("Set-Alias git Stop-Computer"; an exact allow rule for "git status"
+  // would then approve a shutdown).
+  { category: "remote_code", commands: ["set-alias", "sal", "new-alias", "nal", "import-alias", "ipal"], label: REDEFINES_LABEL,
+    test: (_a, ctx) => ctx.shell === "powershell" && "an alias changes which command a name runs, here and in later calls" },
+  { category: "remote_code", commands: ["set-item", "si", "new-item", "ni", "copy-item", "copy", "cp", "cpi", "move-item", "move", "mv", "mi", "rename-item", "ren", "rni"],
+    label: REDEFINES_LABEL, test: (a, ctx) => ctx.shell === "powershell" && a.some((arg) => /^(?:-\w+:)?(?:microsoft\.powershell\.core\\)?(?:alias|function)::?[\\/]?\S/.test(arg))
+      && "writing to the alias: or function: drive redefines a command for later calls" },
+
   // Download and execute, obfuscation
   { category: "remote_code", commands: ["invoke-expression", "iex"], label: DYNAMIC_LABEL,
     test: (_a, ctx) => !ctx.literalFirstArg && "Invoke-Expression runs text that is not visible in the command" },
@@ -1239,6 +1266,13 @@ const TEXT_RULES = [
     reason: "builds and runs code at run time" },
   { category: "remote_code", label: DYNAMIC_LABEL,
     pattern: /[&.]\s*\(\s*(gcm|get-command|get-alias|gal)\b[^)]*[*?]/, reason: "resolves a hidden command name with wildcards" },
+  // Named anywhere, not only assigned: "$d = $PSDefaultParameterValues"
+  // makes $d the same table.
+  { category: "remote_code", label: REDEFINES_LABEL, pattern: /psdefaultparametervalues/,
+    reason: "$PSDefaultParameterValues gives later commands parameters that are not written on them (Remove-Item:Recurse)" },
+  { category: "remote_code", label: REDEFINES_LABEL,
+    pattern: /\$\{?(?:(?:global|script|local|private):)?(?:alias|function):[^\s=;}]+\}?\s*(?:\?\?|[-+*/%])?=(?!=)/,
+    reason: "assigning to the alias: or function: drive redefines a command for later calls" },
   { category: "remote_code", label: WMI_PROCESS_LABEL,
     pattern: /\bwin32_process\b[^\n]*\bcreate\b|\bcreate\b[^\n]*\bwin32_process\b/, reason: WMI_PROCESS_REASON },
   { category: "remote_code", label: "Calls native Windows APIs (P/Invoke)",
@@ -1746,24 +1780,111 @@ function folderChangeTarget({ list, args }) {
   return null;
 }
 
+// PowerShell's call operator on a variable (& $v, . $v) runs whatever $v
+// holds. variableKey is its name without a scope ($script:v is v).
+const variableKey = (name) => name.toLowerCase().replace(/^(?:global|script|local|private|using):/, "");
+const CALLED_VARIABLE = /^\$\{?((?:(?:global|script|local|private|using):)?\w+)\}?$/i;
+// What PowerShell itself puts in a variable: the pipeline's object, a
+// script's or function's arguments, its input.
+const AUTOMATIC_INPUTS = new Set(["_", "psitem", "args", "input", "this"]);
+
+// The variable a scanned command runs with & or ., and the words after it.
+function calledVariable(command) {
+  const [first, second] = command.tokens;
+  const dotted = first?.value === "." && !first.quoted;
+  const word = dotted ? second : first;
+  if (!(dotted || command.called) || !word || word.quoted) return null;
+  const match = CALLED_VARIABLE.exec(word.value);
+  return match ? { key: variableKey(match[1]), rest: command.tokens.slice(dotted ? 2 : 1) } : null;
+}
+
+// An assignment written at the start of a scanned command ($v = 'x',
+// $v='x', [string]$v += $y, $v.Name = 1): { key, operator, member, value,
+// constant }, value being the words assigned and constant the text of a
+// value that is one quoted string with nothing expanded in it, as written
+// in text ('Stop-'+'Computer' is one word to the scanner, not a constant).
+// null when the command is no assignment.
+const ASSIGNED_VARIABLE = /^(?:\[[^\]]*\])*\$\{?([\w:?]+?)\}?((?:\.\w+|\[[^\]]*\])*)$/;
+const QUOTED_CONSTANT = /^(?:'(?:[^']|'')*'|"(?:[^"$`]|"")*")$/;
+function scannedAssignment(tokens, text) {
+  const [first, second] = tokens;
+  if (!first) return null;
+  // The source of a value that starts inside token (after its operator) or
+  // is the one token after it.
+  const written = (token, after) => (token ? text.slice(token.start, token.end).replace(after ? /^[^=]*=/ : /^/, "").trim() : "");
+  const result = (target, operator, value, source) => ({ key: variableKey(target[1]), operator, member: target[2], value,
+    constant: operator === "=" && !target[2] && value.length === 1 && QUOTED_CONSTANT.test(source) });
+  const glued = ASSIGNMENT.exec(first.value);
+  if (glued && (!first.quoted || first.quotedFrom >= glued[1].length + glued[2].length)) {
+    const target = ASSIGNED_VARIABLE.exec(glued[1]);
+    if (!target) return null;
+    if (!glued[3]) return result(target, glued[2], tokens.slice(1), written(tokens[1], false));
+    return result(target, glued[2], [{ value: glued[3], quoted: first.quoted }, ...tokens.slice(1)], written(first, true));
+  }
+  const target = !first.quoted && ASSIGNED_VARIABLE.exec(first.value);
+  const spaced = target && second && /^((?:\?\?|[-+*/%])?=)(.*)$/s.exec(second.value);
+  if (!spaced || (second.quoted && !(second.quotedFrom >= spaced[1].length))) return null;
+  if (!spaced[2]) return result(target, spaced[1], tokens.slice(2), written(tokens[2], false));
+  return result(target, spaced[1], [{ value: spaced[2], quoted: second.quoted }, ...tokens.slice(2)], written(second, true));
+}
+
+// How a command line sets the variables its & and . calls run: key ->
+// { values, built }. values are the quoted constant texts of plain
+// assignments ($exe = 'C:\x\tool.exe'), checked as the commands they name;
+// built is true when the line sets one any other way ($c = 'Stop-' +
+// 'Computer', +=, a property, Set-Variable c, -OutVariable c, [ref]$c), or
+// it is one PowerShell fills in ($_, $args). A variable the line does not set
+// is not in the map: its value comes from an earlier call, and is not
+// followed (see the header).
+function calledVariableWrites(commands, text) {
+  const writes = new Map();
+  for (const command of commands) {
+    const called = calledVariable(command);
+    if (called) writes.set(called.key, { values: [], built: AUTOMATIC_INPUTS.has(called.key) });
+  }
+  if (!writes.size) return writes;
+  const built = (key) => { if (writes.has(key)) writes.get(key).built = true; };
+  for (const command of commands) {
+    const assignment = scannedAssignment(command.tokens, text);
+    const write = assignment && writes.get(assignment.key);
+    if (write && assignment.constant) write.values.push(assignment.value[0].value);
+    else if (write) write.built = true;
+    // A command given the variable's name can set it (an assignment's value
+    // is a command when it has more than one word).
+    const named = assignment ? (assignment.value.length > 1 ? assignment.value.slice(1) : []) : command.tokens.slice(1);
+    for (const token of named) {
+      built(variableKey(token.value.replace(/^-\w+:/, "").replace(/^variable:\\?/i, "")));
+    }
+  }
+  for (const match of text.matchAll(/\[ref\]\s*\$\{?((?:(?:global|script|local|private):)?\w+)/gi)) built(variableKey(match[1]));
+  return writes;
+}
+
 function classifyInto(text, ctx, depth, add) {
   if (tooDeep(depth, add)) return;
   const shell = ctx.shell;
   const commands = scanCommands(text, shell);
+  const writes = shell === "powershell" ? calledVariableWrites(commands, text) : new Map();
   let cwd = ctx.cwd;
   for (const command of commands) {
     // A command with no input of its own reads what its launcher was given
     // ("ssh host bash <<EOF", "echo ... | sudo sh").
     const stdin = command.inputs?.length || command.feeder
       ? { inputs: command.inputs ?? [], feeder: command.feeder, shell } : ctx.stdin;
-    classifySegment(command.tokens, { ...ctx, cwd, redirects: command.redirects, source: command, stdin }, depth, add);
+    const segmentCtx = { ...ctx, cwd, redirects: command.redirects, source: command, stdin };
+    classifySegment(command.tokens, segmentCtx, depth, add);
+    const called = shell === "powershell" ? calledVariable(command) : null;
+    const write = called && writes.get(called.key);
+    if (write?.built) add("remote_code", DYNAMIC_LABEL, "runs a command whose name is built at run time");
+    else for (const value of write?.values ?? []) classifySegment([{ value, quoted: false }, ...called.rest], segmentCtx, depth, add);
     cwd = workingDirectoryAfter(command.tokens, { ...ctx, cwd });
   }
   // Everything after an unclosed quote was read as one string, not as commands.
   if (commands.incomplete) add("remote_code", UNREAD_LABEL, "a quote or here-string is never closed, so the commands after it could not be checked");
   // The & call operator is a separator to the scanner; a call through a
   // computed expression ("& (...)", ". (...)") is flagged here. "& $exe" is
-  // left alone: it is the normal way to run a path held in a variable.
+  // the normal way to run a path held in a variable: it is judged above by
+  // what the command line assigns to $exe (calledVariableWrites).
   if (shell === "powershell" && /(^|[;|\n{(])\s*[&.]\s*\(/.test(text)) {
     add("remote_code", DYNAMIC_LABEL, "runs a command whose name is computed at run time");
   }
@@ -1872,9 +1993,11 @@ function argumentToken(element) {
   return { value, quoted: Boolean(element.quoted) };
 }
 
-function parsedCommandTokens(command) {
-  if (typeof command?.resolved !== "string" || !command.resolved) return null;
-  const tokens = [{ value: command.resolved, quoted: false }];
+// name replaces the command's own: one of the targets of "& $v" (what the
+// script assigns to $v).
+function parsedCommandTokens(command, name = command?.resolved) {
+  if (typeof name !== "string" || !name) return null;
+  const tokens = [{ value: name, quoted: false }];
   for (const element of command.elements ?? []) {
     if (element.kind === "parameter") {
       if (element.value === undefined) tokens.push({ value: `-${element.name}`, quoted: false });
@@ -1900,16 +2023,28 @@ export function classifyParsedCommands(parsed, { cwd, workspace } = {}) {
   const add = findingAdder(findings);
   let location = ctx.cwd;
   for (const command of parsed.commands ?? []) {
+    // "& $v" runs what the script assigned to $v: each constant is checked
+    // as the command it names.
+    for (const target of command.resolved ? [] : command.targets ?? []) {
+      const tokens = parsedCommandTokens(command, target);
+      if (tokens) classifySegment(tokens, { ...ctx, cwd: location, redirects: [] }, 0, add);
+    }
     const tokens = parsedCommandTokens(command);
     if (!tokens) continue;
     classifySegment(tokens, { ...ctx, cwd: location, redirects: [] }, 0, add);
     location = workingDirectoryAfter(tokens, { ...ctx, cwd: location });
   }
   for (const item of parsed.dynamic ?? []) {
-    // Same tradeoff as the scanner: "& $exe" and iex 'literal' are not flagged.
-    if (item.kind === "call-operator" && item.variable) continue;
+    // Same tradeoff as the scanner: iex 'literal' is not flagged, nor "& $exe"
+    // unless the script builds $exe (item.built; a constant is checked above).
+    if (item.kind === "call-operator" && item.variable && !item.built) continue;
     if (item.kind === "invoke-expression" && item.constant) continue;
     if (DYNAMIC_REASONS[item.kind]) add("remote_code", DYNAMIC_LABEL, DYNAMIC_REASONS[item.kind]);
+  }
+  // A function named like a command that exists replaces it, also for the
+  // later calls of the chat's session (function git { ... }).
+  for (const shadow of parsed.shadows ?? []) {
+    add("remote_code", REDEFINES_LABEL, `function ${shadow.name} replaces the command of that name, here and in later calls`);
   }
   // .NET usage ([System.Windows.Forms.SendKeys]::SendWait...) against the
   // API-name text rules, one type reference at a time.

@@ -365,12 +365,13 @@ const list = (value) => (Array.isArray(value) ? value : value == null ? [] : [va
 // some shapes; make every list a list.
 function normalizeParse(result = {}) {
   const commands = list(result.commands).map((command) => ({ ...command, elements: list(command.elements).map((element) =>
-    (element.kind === "splat" && element.entries !== undefined ? { ...element, entries: list(element.entries) } : element)) }));
+    (element.kind === "splat" && element.entries !== undefined ? { ...element, entries: list(element.entries) } : element)),
+    ...(command.targets !== undefined ? { targets: list(command.targets) } : {}) }));
   const errors = list(result.errors);
   return {
     ok: errors.length === 0, errors, ps7Syntax: list(result.ps7Syntax), commands, functions: list(result.functions),
     scripts: withCliScripts(list(result.scripts), commands),
-    modules: list(result.modules), dynamic: list(result.dynamic), types: list(result.types),
+    modules: list(result.modules), dynamic: list(result.dynamic), types: list(result.types), shadows: list(result.shadows),
     requires: { ...(result.requires ?? {}), modules: list(result.requires?.modules), editions: list(result.requires?.editions) },
     scriptBlocks: result.scriptBlocks ?? { count: 0, maxDepth: 0 }, truncated: Boolean(result.truncated),
     ...(result.members !== undefined ? { members: list(result.members), redirects: list(result.redirects), whatifOverrides: list(result.whatifOverrides),
