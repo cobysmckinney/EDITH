@@ -1,10 +1,11 @@
 # Wingman Development Guidelines
 
 Wingman was called EDITH before 5.5. Names that installed copies or saved
-data depend on keep the old name: the ~/.edith folder, EDITH_* environment
-variables, window.edith, the `edith` command, the AppUserModelID
-EDITH.Desktop, the "EDITH" message role, the signed manifest's name and
-the release file names. Everything people read says Wingman.
+data depend on keep the old name, and src/legacy-names.js lists each of them
+and why: what stays for good, what is read under both names, and what is
+still written under the old one for 6.4. A new EDITH name goes there first
+(test/legacy-names.test.js counts them). Everything people read, and
+everything the model reads, says Wingman.
 
 Stored formats and exchanged names: a reader that accepts a new name lands
 before anything writes it, and every release must run on data the next

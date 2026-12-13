@@ -1,9 +1,12 @@
 // The EDITH names that stay, and why (#764). Wingman was called EDITH before
 // 5.5; everything people read now says Wingman, but installed copies, saved
 // data and other programs still depend on some of the old names. This module
-// is the list: a name below is kept on purpose, and test/legacy-names.test.js
-// fails on an `edith` literal in a prompt, a tool result or a new writer
-// that is not here or in that test's allowlist.
+// is the list: a name below is kept on purpose. test/legacy-names.test.js
+// checks that each one is where its comment says, and freezes how often
+// src/ says "edith" outside comments, file by file, so a new use fails until
+// it is listed here or the count is raised on purpose. The request-budget
+// test checks that no request the model reads says EDITH but the data
+// folder's path.
 //
 // Pure, with no imports: the renderer bundles it too.
 //
@@ -24,8 +27,9 @@ export const KEPT = Object.freeze({
   // Every installed copy rejects a release manifest with another name
   // (src/update/release.js).
   manifestName: "EDITH",
-  // Release asset names installed copies look for (src/update/release-envelope.js).
-  releaseFilePrefix: "edith-",
+  // The repository installed copies download releases from
+  // (src/update/release-envelope.js).
+  releaseRepository: "cobysmckinney/EDITH",
   // The entropy of the Microsoft 365 sign-in's DPAPI protection and its
   // marker: another value signs every user out (src/graph/token-store.js).
   graphSignInEntropy: "EDITH Microsoft Graph sign-in v1",
@@ -37,6 +41,10 @@ export const KEPT = Object.freeze({
   linuxMenuEntry: "edith.desktop",
   // The terminal command people and their scripts type, beside `wingman`.
   terminalCommand: "edith",
+  // The line that marks the command script as Wingman's own, so an installer
+  // replaces it and never a script of the same name it did not write;
+  // installers from 6.4 look for this exact line (scripts/install-wingman.ps1).
+  terminalCommandMark: "rem Wingman's terminal interface, on the desktop runtime's own Node.js (scripts\\install-edith.ps1).",
   // Settings and parent-to-child variables read as WINGMAN_X, then EDITH_X
   // (src/env-names.js).
   environmentPrefix: "EDITH_",
@@ -46,8 +54,6 @@ export const KEPT = Object.freeze({
   // The desktop bridge until #766 renames it: window.edith and its edith:
   // IPC channels ship together with the renderer.
   rendererBridge: "edith",
-  // The UI protocol's role for replies until the role switch: every interface
-  // already reads WINGMAN too (src/ui-roles.js).
   // The per-user desktop runtime folder: shortcuts, pins and the edith
   // command point at electron.exe inside it (src/desktop/launch.js).
   runtimeCacheFolder: "edith-electron",
@@ -56,8 +62,9 @@ export const KEPT = Object.freeze({
   installerForwarder: "install-edith",
 });
 
-// Markers saved conversations from before 5.5 carry; read forever.
-export const PRE_5_5_MARKERS = Object.freeze(["EDITH TURN CONTEXT", "MESSAGE PLACED BY EDITH"]);
+// Markers saved conversations from before 5.5 carry; read forever
+// (src/agent/host-posts.js).
+export const PRE_5_5_MARKERS = Object.freeze(["MESSAGE PLACED BY EDITH, SHOWN AS: "]);
 
 // Read under both names; written under the Wingman one.
 export const DUAL_READ = Object.freeze({
@@ -69,7 +76,7 @@ export const DUAL_READ = Object.freeze({
   // not list wingman-debug-* packs: they are kept where it does not look.
   debugPackPrefix: "edith-debug-",
   debugPackHeader: "EDITH DEBUG PACK",
-  debugPackSchema: "edith-debug-",
+  debugPackSchema: "edith-debug-v",
   debugPackDataField: "edith_dir",
   // The UI role for Wingman's replies (src/ui-roles.js).
   replyRole: "EDITH",
@@ -77,7 +84,9 @@ export const DUAL_READ = Object.freeze({
   // Electron profile before 27.1, copied once into Wingman's own profile
   // (src/desktop/profile.js), read when no wingman.* value is saved.
   storageKeyPrefix: "edith.",
-  // Model-facing result keys a saved conversation may hold.
+  // Model-facing result keys a saved conversation may hold; nothing reads
+  // them back, so the model is the only reader (src/agent/tool-dispatch.js,
+  // src/context.js).
   resultNoteKey: "edith_note",
   truncatedKey: "edith_truncated",
 });

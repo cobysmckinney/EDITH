@@ -102,7 +102,7 @@ test("the learning safety check rejects a skill naming ~/.wingman/config", () =>
 // still say ~/.edith; property names (manifest.edith), window.edith, the
 // .edith- temporary-file prefix and dotted identifiers are not paths.
 test("no hard-coded .edith path outside the resolver", () => {
-  const allowed = new Set(["src/data-dir.js"]);
+  const allowed = new Set(["src/data-dir.js", "src/legacy-names.js"]);
   const sources = [];
   const walk = (folder) => {
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
