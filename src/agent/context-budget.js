@@ -99,7 +99,7 @@ export function installContextBudget(ctx) {
     turn.instructionsAsUser = true;
     refusedInstructions.add(planKey(planFor(selection)));
     turn.modelProfile = null;
-    recordDiagnostic("instruction_role_refused", { role });
+    recordDiagnostic("instruction_role_refused", { mode: role });
     turn.sink.activity(`The provider refused Wingman's ${role} message, so its instructions go as user text from now on.`, "warning");
     return true;
   }
