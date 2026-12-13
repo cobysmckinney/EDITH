@@ -20,6 +20,7 @@ export const PROCESS_LANE = Object.freeze([
   "powershell-run.test.js",
   "ps-session.test.js",
   "remote-hosts.test.js",
+  "running-folder.test.js",
   "script-check.test.js",
   "shell-platform.test.js",
   "shell-session.test.js",

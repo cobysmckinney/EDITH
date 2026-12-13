@@ -497,17 +497,19 @@ async function runRuntimeDownload(t, host, { pin = (archive) => archive, env: ex
   const site = `http://127.0.0.1:${listener.address().port}`;
   const expected = pin({ size: archive.length, sha256: createHash("sha256").update(archive).digest("hex") });
   const directory = folder(t);
+  // Program Files is found through Windows (#945), never %ProgramFiles%: the
+  // test's folder goes in its place, so the installer never asks for an
+  // administrator.
+  const machineFolder = "$machineFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'";
+  assert.ok(installPs1.includes(machineFolder));
   const local = installPs1.replace("$site = 'https://agent.ascii.computer'", `$site = '${site}'`)
+    .replace(machineFolder, `$machineFolder = Join-Path ${psLiteral(join(directory, "Program Files"))} 'Wingman'`)
     .replace(/\$runtimePin = @\{[\s\S]*?\n\s*\}/, `$runtimePin = @{\r\n    Version = '1.2.3'\r\n    Url = '${site}/rt/electron-v1.2.3-win32-x64.zip'\r\n    Size = ${expected.size}\r\n    Sha256 = '${expected.sha256}'\r\n  }`);
   writeFileSync(join(directory, "install.ps1"), local);
   mkdirSync(join(directory, "Temp"));
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !["EDITH_ELECTRON_PATH", "EDITH_PER_USER"].includes(name.toUpperCase())));
   const child = spawnPowerShell(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
-    // Windows sets ProgramFiles from ProgramW6432 when it starts a 64-bit
-    // process, so both point at the test's folder; otherwise the installer
-    // would use the real Program Files and ask for an administrator.
-    { env: { ...env, EDITH_INSTALL_DIR: join(directory, "Wingman"), LOCALAPPDATA: join(directory, "Local"), ProgramFiles: join(directory, "Program Files"),
-      ProgramW6432: join(directory, "Program Files"),
+    { env: { ...env, EDITH_INSTALL_DIR: join(directory, "Wingman"), LOCALAPPDATA: join(directory, "Local"),
       TEMP: join(directory, "Temp"), TMP: join(directory, "Temp"), ...extra }, windowsHide: true });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { output += text; });
@@ -554,17 +556,20 @@ test(`install.ps1 puts the desktop runtime under Program Files, or with EDITH_PE
 }
 
 // Where Program Files needs an administrator, an elevated PowerShell runs
-// the text of three of install.ps1's functions: they must stand on their own.
+// the text of some of install.ps1's functions: they must stand on their own.
 const psFunctionBody = (name) => new RegExp(`^( *)function ${name} \\{\\r?\\n([\\s\\S]*?)\\r?\\n\\1\\}`, "m").exec(installPs1)?.[2] ?? "";
 test("the functions install.ps1 runs as an administrator use nothing else from it", () => {
-  for (const name of ["Install-RuntimeArchive", "Remove-PowerShell7ModulePaths", "Protect-RunningFolder"]) {
+  const elevated = ["Install-RuntimeArchive", "Remove-PowerShell7ModulePaths", "Protect-RunningFolder", "Test-UnderProgramFiles", "Remove-TreeNoFollow", "Lock-RunningFolder"];
+  for (const name of elevated) {
     assert.match(psFunctionBody(name), /^\s*param\(/, `${name} declares its parameters in its body, which is the text that is run`);
     assert.ok(installPs1.includes(`"function ${name} {\${function:${name}}}"`), `${name} is given to the elevated PowerShell`);
   }
-  for (const name of ["Install-RuntimeArchive", "Protect-RunningFolder"]) {
-    assert.doesNotMatch(psFunctionBody(name), /Stop-Install|Write-Running|Write-StepLine|\$runtimePin|\$marks|\$runtimes\b|\$userRuntimes|\$machineRuntimes|\$directory\b/, name);
+  for (const name of elevated.filter((entry) => entry !== "Remove-PowerShell7ModulePaths")) {
+    assert.doesNotMatch(psFunctionBody(name), /Stop-Install|Write-Running|Write-StepLine|\$runtimePin|\$marks|\$runtimes\b|\$userRuntimes|\$machineRuntimes|\$directory\b|\$machineFolder/, name);
   }
-  assert.doesNotMatch(psFunctionBody("Protect-RunningFolder"), /\$env:/, "it finds System32 through Windows, not the environment");
+  for (const name of ["Protect-RunningFolder", "Test-UnderProgramFiles", "Remove-TreeNoFollow", "Lock-RunningFolder"]) {
+    assert.doesNotMatch(psFunctionBody(name), /\$env:/, `${name} finds System32 and Program Files through Windows, not the environment`);
+  }
 });
 
 // The elevated steps' own text, run under each PowerShell on folders of this
@@ -607,6 +612,65 @@ test(`Protect-RunningFolder undoes a junction, keeps the folder filled, and lets
   assert.equal(second.status, 0, second.stdout + second.stderr);
   assert.equal(keepers().length, 1);
   assert.notEqual(keepers()[0], before);
+});
+
+// Under Program Files no user may write in the install folder (#953): what
+// Lock-RunningFolder leaves at versions\running, in this PowerShell, on
+// folders of this user's.
+test(`Lock-RunningFolder leaves a file users cannot write where a folder of records or a junction was, following no link (${host.image})`, windowsOnly, (t) => {
+  const root = folder(t);
+  t.after(() => spawnSync(icaclsPath, [root, "/reset", "/T", "/C", "/Q"]));
+  const victim = join(root, "admin-only");
+  mkdirSync(victim);
+  writeFileSync(join(victim, "active.json"), "{}");
+  const versions = join(root, "app", "versions");
+  const running = join(versions, "running");
+  mkdirSync(running, { recursive: true });
+  // As 6.4 left it: every user may change it; with a junction inside, and records.
+  assert.equal(spawnSync(icaclsPath, [running, "/grant", "*S-1-5-32-545:(OI)(CI)M"]).status, 0);
+  symlinkSync(victim, join(running, "planted"), "junction");
+  writeFileSync(join(running, "123.json"), JSON.stringify({ pid: 123, commit: "abcdef123456" }));
+  mkdirSync(join(running, "sub"));
+  writeFileSync(join(running, "sub", "program.exe"), "MZ");
+  const functions = ["Remove-TreeNoFollow", "Lock-RunningFolder"].map((name) => `function ${name} {\r\n${psFunctionBody(name)}\r\n}`).join("\r\n");
+  const lock = (options = "") => {
+    const result = runPowerShellText(host, `$ErrorActionPreference = 'Stop'\r\n${functions}\r\nLock-RunningFolder ${psLiteral(running)} ${options}\r\n`);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+  };
+  lock("-LinksOnly");
+  assert.ok(lstatSync(running).isDirectory(), "-LinksOnly leaves a folder for the update task to move");
+  lock();
+  assert.ok(lstatSync(running).isFile(), "a file, which 6.4 cannot make a folder of");
+  assert.deepEqual(JSON.parse(readFileSync(running, "utf8")), { format: 1, folder: null, id: null });
+  assert.deepEqual(readdirSync(versions), ["running"], "nothing left aside");
+  assert.deepEqual(readdirSync(victim), ["active.json"], "what the junction pointed to is left as it was");
+  assert.doesNotMatch(savedAcl(running, root), /\(A;[^;]*;[^;]*;;;(?:BU|AU|WD|IU)\)/, "no grant of 6.4's left for users");
+  // A pointer the update task wrote stays as it is.
+  writeFileSync(running, '{"format":1,"folder":"C:\\\\ProgramData\\\\Wingman\\\\running","id":"1:2"}\n');
+  const pointer = readFileSync(running, "utf8");
+  lock();
+  assert.equal(readFileSync(running, "utf8"), pointer);
+  // A junction where the folder was: removed, never followed.
+  rmSync(running);
+  symlinkSync(victim, running, "junction");
+  lock("-LinksOnly");
+  assert.equal(existsSync(running), false);
+  symlinkSync(victim, running, "junction");
+  lock();
+  assert.ok(lstatSync(running).isFile());
+  assert.deepEqual(readdirSync(victim), ["active.json"]);
+});
+
+test(`Test-UnderProgramFiles finds Program Files as Windows names it, whatever the environment says (${host.image})`, windowsOnly, () => {
+  const script = [`function Test-UnderProgramFiles {\r\n${psFunctionBody("Test-UnderProgramFiles")}\r\n}`,
+    "$env:ProgramFiles = 'C:\\Users\\Public\\Planted'; $env:ProgramW6432 = $env:ProgramFiles",
+    "$pf = [Environment]::GetFolderPath('ProgramFiles')",
+    "Write-Output (Test-UnderProgramFiles (Join-Path $pf 'Wingman\\app'))",
+    "Write-Output (Test-UnderProgramFiles ($pf + ' Other\\app'))",
+    "Write-Output (Test-UnderProgramFiles 'C:\\Users\\Public\\Planted\\Wingman\\app')"].join("\r\n");
+  const result = runPowerShellText(host, script);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/), ["True", "False", "False"]);
 });
 
 test(`the elevated output folder is new, and only administrators may change it (${host.image})`, windowsOnly, (t) => {
@@ -674,7 +738,9 @@ test("install.ps1 runs as an administrator only a copy under Program Files with 
 test("install.ps1 installs under Program Files as an administrator, running only the install.mjs it checked", () => {
   const installer = /function Invoke-InstallerElevated[\s\S]*?\n  \}\r?\n/.exec(installPs1)?.[0] ?? "";
   // All of Wingman in one folder: the copy in app, the runtime in electron, where the launcher looks.
-  assert.match(installPs1, /\$machineFolder = Join-Path \$env:ProgramFiles 'Wingman'/);
+  assert.match(installPs1, /\$machineFolder = Join-Path \(\[Environment\]::GetFolderPath\('ProgramFiles'\)\) 'Wingman'/, "Program Files through Windows, not the environment (#945)");
+  // Only Find-Node, which runs as the user (a release's setup from before #565), reads %ProgramFiles%.
+  assert.doesNotMatch(installPs1.replace(/function Find-Node \{[\s\S]*?\n  \}\r?\n/, ""), /\$env:Program(?:Files|W6432|Data)/);
   assert.match(installPs1, /\$default = if \(\$earlier\) \{ \$earlier \} elseif \(\$perUser\) \{ \$userCopy \} else \{ Join-Path \$machineFolder 'app' \}/);
   assert.match(installPs1, /\$machineRuntimes = Join-Path \$machineFolder 'electron'/);
   assert.match(installer, /Join-Path \(\[Environment\]::GetFolderPath\('ProgramFiles'\)\) 'Wingman'\) \('\.installer-'/);
@@ -682,11 +748,16 @@ test("install.ps1 installs under Program Files as an administrator, running only
   assert.match(installer, /Get-FileHash -LiteralPath `\$installerCopy -Algorithm SHA256\)\.Hash -ne '\$hash'\)/);
   assert.match(installer, /Start-Process -FilePath \$\(ConvertTo-Literal \$runtime\.Path\) -ArgumentList \('`"' \+ `\$installerCopy/);
   assert.doesNotMatch(installer, /elevatedStepsCopy|`\$copy\b/);
-  // Every user may record the release they run in versions\running, made
-  // safe before install.mjs reads it and after it installed (#924).
-  assert.ok(installer.includes("'    if (Test-Path -LiteralPath (Split-Path -Parent $running)) { try { Protect-RunningFolder $running } catch { } }',"), installer);
-  assert.match(installer, /'    if \(\$process\.ExitCode -eq 0 -or \$process\.ExitCode -eq 3\) \{',\r?\n\s+'      try \{ Protect-RunningFolder \$running \} catch \{ \}',/, installer);
-  assert.ok(installer.indexOf("Protect-RunningFolder $running } catch") < installer.indexOf("$process = Start-Process"), "before install.mjs runs");
+  // Every Wingman records the release it runs. Outside Program Files in
+  // versions\running, made safe before install.mjs reads it and after it
+  // installed (#924); under Program Files no user may write there (#953): a
+  // link is removed before, and after the update task moved the records to
+  // ProgramData, no folder is left.
+  assert.ok(installer.includes("\"    `$lockRunning = Test-UnderProgramFiles $(ConvertTo-Literal $directory)\","), installer);
+  assert.ok(installer.includes("'    if (Test-Path -LiteralPath (Split-Path -Parent $running)) { try { if ($lockRunning) { Lock-RunningFolder $running -LinksOnly } else { Protect-RunningFolder $running } } catch { } }',"), installer);
+  assert.match(installer, /'    if \(\$process\.ExitCode -eq 0 -or \$process\.ExitCode -eq 3\) \{',\r?\n\s+'      if \(-not \$lockRunning\) \{ try \{ Protect-RunningFolder \$running \} catch \{ \} \}',/, installer);
+  assert.ok(installer.indexOf("Lock-RunningFolder $running -LinksOnly") < installer.indexOf("$process = Start-Process"), "before install.mjs runs");
+  assert.ok(installer.indexOf("'      if ($lockRunning) { try { Lock-RunningFolder $running } catch { } }',") > installer.indexOf("$task.WaitForExit()"), "after update-task on moved the records");
   // Then the Wingman Update task (#729): the installed copy's own launcher on
   // the runtime under Program Files, only after install.mjs succeeded.
   assert.match(installer, /\$taskLauncher = Join-Path \$directory 'src\\main\.js'\r?\n\s+\$taskArguments = \(@\(\$taskLauncher, 'update-task', 'on', '--runtime-dir', \$runtimes\)/);

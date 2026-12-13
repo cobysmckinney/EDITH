@@ -18,9 +18,9 @@ import { signedEnvelope } from "../src/update/release-envelope.js";
 import { machineFolder, machineTaskPaths, queryUpdateTask, readTaskStatus, registerUpdateTask, removeUpdateTask, startUpdateTask, taskStatusPath,
   UPDATE_TASK_NAME, UPDATE_TASK_SECURITY, updateTaskAction, updateTaskXml, writeTaskStatus } from "../src/update/system-task.js";
 import { cleanInbox, copyInboxBlob, ensureUpdateInbox, inboxDownloads, inboxEnvelope, inboxRecordPath, INBOX_CAP_BYTES, putInboxBlob, putInboxEnvelope,
-  removeOwnInboxFiles, verifiedInbox } from "../src/update/update-inbox.js";
+  removeOwnInboxFiles, verifiedInbox, verifiedRunningFolder } from "../src/update/update-inbox.js";
 import { runUpdate, runUpdateTask, UP_TO_DATE } from "../src/update/update-cli.js";
-import { windowsSystemTool } from "../src/windows-system.js";
+import { machineFolders, windowsSystemTool } from "../src/windows-system.js";
 
 const windowsOnly = { skip: process.platform !== "win32" && "Windows paths, junctions and file IDs" };
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -78,8 +78,12 @@ function machine(t) {
   mkdirSync(dirname(runtime), { recursive: true });
   writeFileSync(runtime, "");
   mkdirSync(programData);
-  const env = { ProgramFiles: programFiles, ProgramData: programData, SystemRoot: process.env.SystemRoot ?? "C:\\Windows" };
-  return { base, root, runtime, runtimeDirectory, env, programData, inbox: join(programData, "Wingman", "inbox") };
+  // Stand-ins for the folders Windows names (#945). The environment names
+  // neither: nothing here reads %ProgramFiles% or %ProgramData%.
+  const folders = { programFiles, programData };
+  const env = { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" };
+  return { base, root, runtime, runtimeDirectory, env, folders, programData, inbox: join(programData, "Wingman", "inbox"),
+    running: join(programData, "Wingman", "running") };
 }
 
 // --- The task's definition ----------------------------------------------------
@@ -114,13 +118,16 @@ test("the task runs the pinned runtime and the launcher under Program Files\\Win
 });
 
 test("the task runs nothing outside Program Files\\Wingman, through a link, or with characters cmd.exe reads", () => {
-  const env = { ProgramFiles: PF };
+  const folders = { programFiles: PF, programData: "C:\\ProgramData" };
   const same = (path) => path;
   const paths = (overrides = {}, realpath = same) => machineTaskPaths({ root: `${PF}\\Wingman\\app`, runtime: PATHS.runtime, runtimeDirectory: PATHS.runtimeDirectory,
-    env, realpath, ...overrides });
+    folders, realpath, ...overrides });
   assert.deepEqual(paths(), PATHS);
-  // ProgramW6432 is the 64-bit Program Files, also for a 32-bit process.
-  assert.equal(machineFolder({ ProgramW6432: PF, ProgramFiles: `${PF} (x86)` }), `${PF}\\Wingman`);
+  assert.equal(machineFolder(folders), `${PF}\\Wingman`);
+  // Program Files is the one Windows names, never an environment variable (#945).
+  const named = win32.join(machineFolders().programFiles, "Wingman");
+  assert.equal(machineFolder({ ProgramW6432: "D:\\Planted", ProgramFiles: "D:\\Planted" }), named);
+  assert.equal(machineFolder(process.env), named);
   assert.throws(() => paths({ runtime: "C:\\Users\\me\\AppData\\Local\\edith-electron\\v1\\electron.exe" }), /not under C:\\Program Files\\Wingman/);
   assert.throws(() => paths({ root: "C:\\Users\\me\\Wingman" }), /launcher is not under/);
   assert.throws(() => paths({ runtimeDirectory: `${PF}\\Wingman` }), /runtime folder is not under/, "not the folder itself");
@@ -208,38 +215,42 @@ const GRANTS = {
 };
 
 test("the inbox is made where only administrators can change it, then moved into ProgramData whole and recorded", windowsOnly, (t) => {
-  const { root, env, inbox, base } = machine(t);
+  const { folders, root, inbox, running, base } = machine(t);
   const tools = standIn();
-  const made = ensureUpdateInbox({ root, env, run: tools.run, platform: "win32" });
-  assert.deepEqual(made, { status: "created", inbox, reason: null });
+  const made = ensureUpdateInbox({ root, folders, run: tools.run, platform: "win32" });
+  const id = (path) => { const stats = lstatSync(path, { bigint: true }); return `${stats.dev}:${stats.ino}`; };
+  assert.deepEqual(made, { status: "created", inbox, running: { folder: running, id: id(running) }, reason: null });
   // Its permissions were set, and its owner made Administrators, in Program Files\Wingman, before it moved.
   const calls = tools.icacls();
-  assert.equal(calls.length, 3);
-  const building = calls[1][0];
+  assert.equal(calls.length, 4);
+  const building = calls[2][0];
   assert.match(building, /\\PF\\Wingman\\\.inbox-new-[0-9a-f-]{36}$/);
-  assert.deepEqual(calls, [[join(building, "inbox"), ...GRANTS.inbox], [building, ...GRANTS.parent], [building, ...GRANTS.owner]]);
+  assert.deepEqual(calls, [[join(building, "inbox"), ...GRANTS.inbox], [join(building, "running"), ...GRANTS.inbox], [building, ...GRANTS.parent],
+    [building, ...GRANTS.owner]]);
   assert.deepEqual(readdirSync(join(base, "PF", "Wingman")).sort(), ["app", "electron"], "nothing is left where it was built");
-  const keepers = readdirSync(inbox);
-  assert.equal(keepers.length, 1);
-  assert.match(keepers[0], /^\.keep-[0-9a-f-]{36}$/, "never empty, so never a junction (#924)");
+  for (const drop of [inbox, running]) {
+    const keepers = readdirSync(drop);
+    assert.equal(keepers.length, 1);
+    assert.match(keepers[0], /^\.keep-[0-9a-f-]{36}$/, "never empty, so never a junction (#924)");
+  }
   const record = JSON.parse(readFileSync(inboxRecordPath(root), "utf8"));
-  const id = (path) => { const stats = lstatSync(path, { bigint: true }); return `${stats.dev}:${stats.ino}`; };
-  assert.deepEqual(record, { format: 1, parent: id(dirname(inbox)), inbox: id(inbox) });
-  assert.equal(verifiedInbox(root, env), inbox);
+  assert.deepEqual(record, { format: 1, parent: id(dirname(inbox)), inbox: id(inbox), running: id(running) });
+  assert.equal(verifiedInbox(root, folders), inbox);
+  assert.deepEqual(verifiedRunningFolder(root, folders), { folder: running, id: id(running) });
   // Made once.
-  assert.deepEqual(ensureUpdateInbox({ root, env, run: tools.run, platform: "win32" }), { status: "ready", inbox, reason: null });
-  assert.equal(tools.icacls().length, 3);
-  assert.deepEqual(ensureUpdateInbox({ root, env, run: tools.run, platform: "linux" }).status, "unavailable");
+  assert.deepEqual(ensureUpdateInbox({ root, folders, run: tools.run, platform: "win32" }), { status: "ready", inbox, running: made.running, reason: null });
+  assert.equal(tools.icacls().length, 4);
+  assert.deepEqual(ensureUpdateInbox({ root, folders, run: tools.run, platform: "linux" }).status, "unavailable");
 });
 
 test("whatever else is at ProgramData\\Wingman is moved aside, never opened, used or removed", windowsOnly, (t) => {
-  const { root, env, inbox, programData, base } = machine(t);
+  const { folders, root, inbox, programData, base } = machine(t);
   const tools = standIn();
   // A user made the folder first, with an inbox of their own in it.
   mkdirSync(join(programData, "Wingman", "inbox"), { recursive: true });
   writeFileSync(join(programData, "Wingman", "inbox", "blob-planted"), "mine");
-  assert.equal(verifiedInbox(root, env), null);
-  assert.equal(ensureUpdateInbox({ root, env, run: tools.run, platform: "win32" }).status, "created");
+  assert.equal(verifiedInbox(root, folders), null);
+  assert.equal(ensureUpdateInbox({ root, folders, run: tools.run, platform: "win32" }).status, "created");
   const aside = readdirSync(programData).filter((name) => name.startsWith("Wingman.replaced-"));
   assert.equal(aside.length, 1);
   assert.deepEqual(readdirSync(join(programData, aside[0], "inbox")), ["blob-planted"], "moved, not changed");
@@ -252,44 +263,44 @@ test("whatever else is at ProgramData\\Wingman is moved aside, never opened, use
   rmSync(join(programData, "Wingman"), { recursive: true });
   rmSync(inboxRecordPath(root));
   symlinkSync(victim, join(programData, "Wingman"), "junction");
-  assert.equal(ensureUpdateInbox({ root, env, run: tools.run, platform: "win32" }).status, "created");
+  assert.equal(ensureUpdateInbox({ root, folders, run: tools.run, platform: "win32" }).status, "created");
   assert.deepEqual(readdirSync(victim), ["inbox"]);
   assert.deepEqual(readdirSync(join(victim, "inbox")), ["secret.txt"]);
   const links = readdirSync(programData).filter((name) => name.startsWith("Wingman.replaced-") && lstatSync(join(programData, name)).isSymbolicLink());
   assert.equal(links.length, 1);
   assert.equal(lstatSync(join(programData, "Wingman")).isSymbolicLink(), false);
-  assert.equal(verifiedInbox(root, env), inbox);
+  assert.equal(verifiedInbox(root, folders), inbox);
 });
 
 test("an inbox other than the recorded one, or reached through a junction, is not used", windowsOnly, (t) => {
-  const { root, env, inbox, base } = machine(t);
+  const { folders, root, inbox, base } = machine(t);
   const tools = standIn();
-  ensureUpdateInbox({ root, env, run: tools.run, platform: "win32" });
-  assert.equal(verifiedInbox(root, env), inbox);
+  ensureUpdateInbox({ root, folders, run: tools.run, platform: "win32" });
+  assert.equal(verifiedInbox(root, folders), inbox);
   // The same names, another folder.
   renameSync(inbox, `${inbox}-old`);
   mkdirSync(inbox);
-  assert.equal(verifiedInbox(root, env), null);
+  assert.equal(verifiedInbox(root, folders), null);
   // A junction where the inbox was.
   rmSync(inbox, { recursive: true });
   const elsewhere = join(base, "elsewhere");
   mkdirSync(elsewhere);
   symlinkSync(elsewhere, inbox, "junction");
-  assert.equal(verifiedInbox(root, env), null);
+  assert.equal(verifiedInbox(root, folders), null);
   // The real folder back: used again. A junction goes with rmdir: the
   // desktop runtime's Node refuses rmSync on one (EISDIR).
   rmdirSync(inbox);
   renameSync(`${inbox}-old`, inbox);
-  assert.equal(verifiedInbox(root, env), inbox);
+  assert.equal(verifiedInbox(root, folders), inbox);
   // No record (or an unreadable one): nothing is used.
   writeFileSync(inboxRecordPath(root), "{");
-  assert.equal(verifiedInbox(root, env), null);
+  assert.equal(verifiedInbox(root, folders), null);
 });
 
 test("when the inbox's permissions cannot be set, nothing reaches ProgramData", windowsOnly, (t) => {
-  const { root, env, programData, base } = machine(t);
+  const { folders, root, programData, base } = machine(t);
   const tools = standIn({ icaclsStatus: 5 });
-  const made = ensureUpdateInbox({ root, env, run: tools.run, platform: "win32" });
+  const made = ensureUpdateInbox({ root, folders, run: tools.run, platform: "win32" });
   assert.equal(made.status, "unavailable");
   assert.match(made.reason, /could not make its update inbox/);
   assert.deepEqual(readdirSync(programData), []);
@@ -300,16 +311,16 @@ test("when the inbox's permissions cannot be set, nothing reaches ProgramData", 
 // The grants as icacls makes them, on folders of this user's (the owner
 // needs an administrator, so it is left out here; CI runs as one).
 test("icacls leaves users listing the inbox and adding files, changing only their own, and reading the folder above", windowsOnly, (t) => {
-  const { root, env, inbox } = machine(t);
+  const { folders, root, inbox } = machine(t);
   const icacls = windowsSystemTool("icacls.exe");
   const run = (program, args, options) => (args.includes("/setowner") ? { status: 0 } : spawnSync(program, args, options));
-  try { checkInboxGrants({ root, env, inbox, icacls, run }); }
+  try { checkInboxGrants({ root, folders, inbox, icacls, run }); }
   // Its folders are this user's: give them back their usual access, so they can be removed.
   finally { spawnSync(icacls, [dirname(inbox), "/reset", "/T", "/C", "/Q"]); }
 });
 
-function checkInboxGrants({ root, env, inbox, icacls, run }) {
-  assert.equal(ensureUpdateInbox({ root, env, run, platform: "win32" }).status, "created");
+function checkInboxGrants({ root, folders, inbox, icacls, run }) {
+  assert.equal(ensureUpdateInbox({ root, folders, run, platform: "win32" }).status, "created");
   const sddl = (path) => {
     const saved = join(dirname(root), `acl-${Date.now()}.txt`);
     assert.equal(spawnSync(icacls, [path, "/save", saved, "/Q"]).status, 0);
@@ -466,9 +477,9 @@ test("the desktop puts a file in the inbox only once it matches the signed manif
 // --- The update as the task runs it ------------------------------------------------
 
 test("the update as the task runs it: only under Program Files, with the inbox, its progress and result in the status file", windowsOnly, async (t) => {
-  const { root, runtime, runtimeDirectory, env, inbox } = machine(t);
+  const { folders, root, runtime, runtimeDirectory, env, inbox } = machine(t);
   const tools = standIn();
-  ensureUpdateInbox({ root, env, run: tools.run, platform: "win32" });
+  ensureUpdateInbox({ root, folders, run: tools.run, platform: "win32" });
   const bytes = Buffer.from("the release");
   writeFileSync(join(inbox, `blob-${sha(bytes)}-00000000-0000-0000-0000-000000000003`), bytes);
   const taskEnv = { ...env, WINGMAN_UPDATE_TASK: "1" };
@@ -485,7 +496,7 @@ test("the update as the task runs it: only under Program Files, with the inbox, 
   const detections = [];
   const detect = (where, options) => { detections.push({ where, state: readTaskStatus(root).state, platform: options.platform }); return "27.1.5"; };
   const code = await runUpdate(["--runtime-dir", runtimeDirectory], { root, write: (line) => lines.push(line), install, platform: "win32", run: tools.run,
-    env: taskEnv, execPath: runtime, now: later, detect });
+    env: taskEnv, folders, execPath: runtime, now: later, detect });
   assert.equal(code, 0);
   assert.deepEqual(detections, [{ where: root, state: "done", platform: "win32" }]);
   assert.ok(lines.includes("Detection value: 27.1.5"), lines.join("\n"));
@@ -503,50 +514,50 @@ test("the update as the task runs it: only under Program Files, with the inbox, 
   assert.match(tools.state.task, new RegExp(runtime.replaceAll("\\", "\\\\")));
 
   // A failed update: said in the status file, and the exit code says so.
-  await assert.rejects(runUpdate(["--runtime-dir", runtimeDirectory], { root, write: () => {}, platform: "win32", run: tools.run, env: taskEnv, execPath: runtime,
+  await assert.rejects(runUpdate(["--runtime-dir", runtimeDirectory], { root, write: () => {}, platform: "win32", run: tools.run, env: taskEnv, folders, execPath: runtime,
     install: async () => { throw new Error("The release is not signed"); }, detect }), /not signed/);
   assert.deepEqual([readTaskStatus(root).state, readTaskStatus(root).message], ["failed", "The release is not signed"]);
   assert.equal(detections.length, 1, "not after a failed run");
   // Up to date.
-  assert.equal(await runUpdate(["--runtime-dir", runtimeDirectory], { root, write: () => {}, platform: "win32", run: tools.run, env: taskEnv, execPath: runtime,
+  assert.equal(await runUpdate(["--runtime-dir", runtimeDirectory], { root, write: () => {}, platform: "win32", run: tools.run, env: taskEnv, folders, execPath: runtime,
     install: async () => ({ status: "up-to-date", version: "27.1.5", channel: "stable" }), detect }), UP_TO_DATE);
   assert.equal(readTaskStatus(root).result, "up-to-date");
   assert.equal(detections.length, 2, "and after one that found the copy up to date, as the other writers do");
 });
 
 test("the task refuses to run a copy, or a runtime, outside Program Files\\Wingman", windowsOnly, async (t) => {
-  const { root, runtime, runtimeDirectory, env } = machine(t);
+  const { folders, root, runtime, runtimeDirectory, env } = machine(t);
   const elsewhere = folder(t, "wingman-user-");
   mkdirSync(join(elsewhere, "src"));
   writeFileSync(join(elsewhere, "src", "main.js"), "");
   const installs = [];
   const install = async () => { installs.push(true); return { status: "updated", version: "1", channel: "stable" }; };
   const taskEnv = { ...env, WINGMAN_UPDATE_TASK: "1" };
-  await assert.rejects(runUpdate(["--runtime-dir", runtimeDirectory], { root: elsewhere, write: () => {}, install, platform: "win32", run: standIn().run, env: taskEnv, execPath: runtime }),
+  await assert.rejects(runUpdate(["--runtime-dir", runtimeDirectory], { root: elsewhere, write: () => {}, install, platform: "win32", run: standIn().run, env: taskEnv, folders, execPath: runtime }),
     /launcher is not under/);
-  await assert.rejects(runUpdate(["--runtime-dir", runtimeDirectory], { root, write: () => {}, install, platform: "win32", run: standIn().run, env: taskEnv,
+  await assert.rejects(runUpdate(["--runtime-dir", runtimeDirectory], { root, write: () => {}, install, platform: "win32", run: standIn().run, env: taskEnv, folders,
     execPath: join(elsewhere, "electron.exe") }), /desktop runtime is not under/);
   assert.deepEqual(installs, []);
   assert.equal(readTaskStatus(root), null, "nothing written");
 });
 
 test("an update an administrator approves turns the task on; update-task on, off and status", windowsOnly, async (t) => {
-  const { root, runtime, runtimeDirectory, env, inbox } = machine(t);
+  const { folders, root, runtime, runtimeDirectory, env, inbox } = machine(t);
   const tools = standIn();
   const lines = [];
   const install = async () => ({ status: "updated", version: "27.1.5", from: "27.1.0", channel: "stable" });
-  assert.equal(await runUpdate(["--runtime-dir", runtimeDirectory], { root, write: (line) => lines.push(line), install, platform: "win32", run: tools.run, env, execPath: runtime }), 0);
+  assert.equal(await runUpdate(["--runtime-dir", runtimeDirectory], { root, write: (line) => lines.push(line), install, platform: "win32", run: tools.run, env, folders, execPath: runtime }), 0);
   assert.ok(lines.includes("Automatic updates are on: Windows installs new releases without asking an administrator."), lines.join("\n"));
   assert.ok(tools.state.task, "registered");
-  assert.equal(verifiedInbox(root, env), inbox);
+  assert.equal(verifiedInbox(root, folders), inbox);
   // Turned off by an administrator: an update does not turn it on again.
   tools.state.task = tools.state.task.replace("<Enabled>true</Enabled>\r\n    <Hidden>", "<Enabled>false</Enabled>\r\n    <Hidden>");
   lines.length = 0;
-  await runUpdate(["--runtime-dir", runtimeDirectory], { root, write: (line) => lines.push(line), install, platform: "win32", run: tools.run, env, execPath: runtime });
+  await runUpdate(["--runtime-dir", runtimeDirectory], { root, write: (line) => lines.push(line), install, platform: "win32", run: tools.run, env, folders, execPath: runtime });
   assert.ok(lines.includes("Automatic updates stay off: an administrator turned the Wingman Update task off."), lines.join("\n"));
   // update-task on: an administrator asks for it.
   lines.length = 0;
-  const cli = (args) => runUpdateTask(args, { root, write: (line) => lines.push(line), env, platform: "win32", run: tools.run, execPath: runtime });
+  const cli = (args) => runUpdateTask(args, { root, write: (line) => lines.push(line), env, folders, platform: "win32", run: tools.run, execPath: runtime });
   assert.equal(await cli(["on", "--runtime-dir", runtimeDirectory]), 0);
   assert.match(lines.join("\n"), /^Automatic updates are on: Windows installs/);
   assert.equal(queryUpdateTask({ run: tools.run, platform: "win32", env }).enabled, true);

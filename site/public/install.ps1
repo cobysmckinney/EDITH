@@ -111,8 +111,9 @@ function Install-Wingman {
   }
 
   # Wingman and its desktop runtime go in Program Files\Wingman (app and
-  # electron), or for this user alone (Select-InstallMode).
-  $machineFolder = Join-Path $env:ProgramFiles 'Wingman'
+  # electron), or for this user alone (Select-InstallMode). Program Files is
+  # the one Windows names, never %ProgramFiles% (#945).
+  $machineFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'
   $tokenGroups = Get-TokenGroups
   $perUser = (Select-InstallMode -PerUser "$(Get-Setting 'PER_USER')" -Groups $tokenGroups) -eq 'user'
   # Chosen here, not by WINGMAN_PER_USER: said under the heading.
@@ -338,10 +339,11 @@ function Install-Wingman {
     finally { if ($staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue } }
   }
 
-  # versions\running in an install folder under Program Files, where every
-  # Wingman records the release it runs (src\update\update-cli.js does the
-  # same for updates): every user may add files to it and change the ones
-  # they added, and nothing more. Whoever may add files to an empty folder
+  # versions\running in an install folder outside Program Files, where every
+  # Wingman records the release it runs (src\update\running-folder.js does
+  # the same for updates): every user may add files to it and change the ones
+  # they added, and nothing more. Under Program Files Lock-RunningFolder
+  # applies instead (#953). Whoever may add files to an empty folder
   # may turn it into a junction to any other, where an update run as an
   # administrator would then read and remove files (#924). So the folder
   # always holds a file of the administrator's that users cannot remove, and
@@ -366,6 +368,60 @@ function Install-Wingman {
     Get-ChildItem -LiteralPath $Folder -Force -Filter '.keep-*' | Where-Object { -not $_.PSIsContainer -and $_.Name -ne $keeper } |
       ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
     & (Join-Path $system 'icacls.exe') $Folder /remove:g '*S-1-5-32-545' /grant '*S-1-5-32-545:(RX,WD)' '*S-1-3-0:(OI)(IO)M' /L /Q | Out-Null
+  }
+
+  # Whether $Directory is in Program Files or Program Files (x86), as Windows
+  # names them: AppLocker's default rules let anything there run, so no user
+  # may write anywhere in it (#953). Like Install-RuntimeArchive, it uses
+  # nothing else from this file.
+  function Test-UnderProgramFiles {
+    param([string]$Directory)
+    $inner = "$Directory".TrimEnd('\').ToLower() + '\'
+    foreach ($name in @('ProgramFiles', 'ProgramFilesX86')) {
+      $folder = "$([Environment]::GetFolderPath($name))".TrimEnd('\')
+      if ($folder -and $inner.StartsWith($folder.ToLower() + '\')) { return $true }
+    }
+    return $false
+  }
+
+  # Removes $Path and what is in it, never following a link or junction: a
+  # link's own reparse point is removed, then the empty folder or file it
+  # leaves. Windows PowerShell's Remove-Item -Recurse would go through one.
+  function Remove-TreeNoFollow {
+    param([string]$Path)
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if ("$($item.Attributes)" -match 'ReparsePoint') { & (Join-Path ([Environment]::GetFolderPath('System')) 'fsutil.exe') reparsepoint delete $Path | Out-Null }
+    elseif ($item.PSIsContainer) { Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue | ForEach-Object { Remove-TreeNoFollow $_.FullName } }
+    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+  }
+
+  # versions\running in an install folder under Program Files (#953): no
+  # user may write there, so the records go to ProgramData\Wingman\running
+  # and versions\running is a file of the administrator's (the running
+  # pointer, src\update\running-folder.js), which 6.4 cannot make a folder
+  # of. The installed release's `update-task on` moves a copy in Program
+  # Files\Wingman over first, records and all; this makes sure no folder is
+  # left for any copy: a link or junction is removed (never what it points
+  # to), a folder of records removed, and a pointer that names no folder put
+  # in its place (a later update names the folder). -LinksOnly: only the
+  # link, before the release's installer reads the records. Like
+  # Install-RuntimeArchive, it uses nothing else from this file but
+  # Remove-TreeNoFollow.
+  function Lock-RunningFolder {
+    param([string]$Folder, [switch]$LinksOnly)
+    $item = Get-Item -LiteralPath $Folder -Force -ErrorAction SilentlyContinue
+    if ($item -and "$($item.Attributes)" -match 'ReparsePoint') {
+      Remove-TreeNoFollow $Folder
+      $item = Get-Item -LiteralPath $Folder -Force -ErrorAction SilentlyContinue
+    }
+    if ($LinksOnly -or ($item -and -not $item.PSIsContainer)) { return }
+    if ($item) {
+      $aside = Join-Path (Split-Path -Parent $Folder) ('.running-old-' + [guid]::NewGuid())
+      Rename-Item -LiteralPath $Folder -NewName (Split-Path -Leaf $aside) -ErrorAction Stop
+      Remove-TreeNoFollow $aside
+    }
+    Set-Content -LiteralPath $Folder -Encoding ASCII -Value '{"format":1,"folder":null,"id":null}'
   }
 
   # The detection value deployment tools check (Intune, Configuration
@@ -742,6 +798,9 @@ function Install-Wingman {
         "function Remove-PowerShell7ModulePaths {${function:Remove-PowerShell7ModulePaths}}",
         "function Install-RuntimeArchive {${function:Install-RuntimeArchive}}",
         "function Protect-RunningFolder {${function:Protect-RunningFolder}}",
+        "function Test-UnderProgramFiles {${function:Test-UnderProgramFiles}}",
+        "function Remove-TreeNoFollow {${function:Remove-TreeNoFollow}}",
+        "function Lock-RunningFolder {${function:Lock-RunningFolder}}",
         "function Set-DetectionVersion {${function:Set-DetectionVersion}}",
         'if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }') + $output.Lines + @(
         '$reason = $null')
@@ -756,11 +815,13 @@ function Install-Wingman {
         "  Copy-Item -LiteralPath $(ConvertTo-Literal $Installer) -Destination `$installerCopy",
         '  try {',
         "    if ((Get-FileHash -LiteralPath `$installerCopy -Algorithm SHA256).Hash -ne '$hash') { Set-Content -LiteralPath (Join-Path `$elevatedOutput 'errors.txt') -Value 'The installer changed before it ran, so it was not run.'; return }",
-        # Every user records the release they run there, so no update removes
-        # it: made safe before the release's installer reads it, if the copy
-        # has one, and after (#924).
+        # Every Wingman records the release it runs, so no update removes it:
+        # made safe before the release's installer reads the records, if the
+        # copy has them, and after (#924). Under Program Files no user may
+        # write in the install folder (#953): Lock-RunningFolder.
         "    `$running = Join-Path $(ConvertTo-Literal $directory) 'versions\running'",
-        '    if (Test-Path -LiteralPath (Split-Path -Parent $running)) { try { Protect-RunningFolder $running } catch { } }',
+        "    `$lockRunning = Test-UnderProgramFiles $(ConvertTo-Literal $directory)",
+        '    if (Test-Path -LiteralPath (Split-Path -Parent $running)) { try { if ($lockRunning) { Lock-RunningFolder $running -LinksOnly } else { Protect-RunningFolder $running } } catch { } }',
         "    `$env:ELECTRON_RUN_AS_NODE = '1'",
         '    $env:TEMP = $elevatedOutput',
         '    $env:TMP = $elevatedOutput')
@@ -770,12 +831,13 @@ function Install-Wingman {
         '    $null = $process.Handle',
         '    $process.WaitForExit()',
         '    if ($process.ExitCode -eq 0 -or $process.ExitCode -eq 3) {',
-        '      try { Protect-RunningFolder $running } catch { }',
+        '      if (-not $lockRunning) { try { Protect-RunningFolder $running } catch { } }',
         "      if (($(ConvertTo-Literal $taskLauncher) -ieq (Join-Path `$wingmanFolder 'app\src\main.js')) -and ($(ConvertTo-Literal $runtime.Path) -like (Join-Path `$wingmanFolder 'electron\*\electron.exe'))) {",
         "        `$task = Start-Process -FilePath $(ConvertTo-Literal $runtime.Path) -ArgumentList $(ConvertTo-Literal $taskArguments) -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path `$elevatedOutput 'task.txt') -RedirectStandardError (Join-Path `$elevatedOutput 'task-errors.txt')",
         '        $null = $task.Handle',
         '        $task.WaitForExit()',
         '      }',
+        '      if ($lockRunning) { try { Lock-RunningFolder $running } catch { } }',
         '    }',
         # For deployment tools, once installed or found up to date.
         "    if (`$process.ExitCode -eq 0 -or `$process.ExitCode -eq 3) { try { Set-Content -LiteralPath (Join-Path `$elevatedOutput 'detection.txt') -Encoding ASCII -Value (Set-DetectionVersion $(ConvertTo-Literal $directory)) } catch { } }",

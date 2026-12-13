@@ -7,9 +7,11 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, win32 } from "node:path";
 import { DECLINED, elevatedCommand, elevatedOutputFolder, elevatedSteps, elevationHost, lastLine, powerShellLiteral, requestScript, runElevated, windowsArgument } from "../src/update/elevate.js";
-import { KEEPER_PREFIX, letUsersRecordRunning, parseUpdateArguments, runUpdate, UP_TO_DATE } from "../src/update/update-cli.js";
+import { parseUpdateArguments, runUpdate, UP_TO_DATE } from "../src/update/update-cli.js";
+import { KEEPER_PREFIX, letUsersRecordRunning } from "../src/update/running-folder.js";
+import { machineFolders, windowsPowerShell } from "../src/windows-system.js";
 import { isProgressLine, latestProgress, progressLine } from "../src/update/progress-lines.js";
 
 const OUTPUT_ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -99,36 +101,56 @@ function fakePowerShell(answer, { async = false } = {}) {
   return { run, calls };
 }
 
-const systemEnv = { SystemRoot: "C:\\Windows", ProgramW6432: "C:\\Program Files", ProgramFiles: "C:\\Program Files" };
+// Program Files and ProgramData as Windows names them (stand-ins): never
+// from the environment (#945).
+const folders = { programFiles: "C:\\Program Files", programData: "C:\\ProgramData" };
 const PWSH = "C:\\Program Files\\PowerShell\\7\\pwsh.exe";
 const DESKTOP = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
 
 test("runElevated (Windows): falls back to Windows PowerShell only without PowerShell 7, and says when there is neither", { skip: process.platform === "win32" && "writes the result itself only in the stand-in" }, async () => {
   const fallback = fakePowerShell(() => DECLINED);
-  await runElevated({ program: "p.exe", platform: "win32", run: fallback.run, systemEnv, exists: (path) => path === DESKTOP });
+  await runElevated({ program: "p.exe", platform: "win32", run: fallback.run, folders, exists: (path) => path === DESKTOP });
   assert.equal(fallback.calls[0].program, DESKTOP);
   // Windows PowerShell 5.1 would load PowerShell 7's copies of its modules.
   const inherited = process.env.PSModulePath;
   process.env.PSModulePath = "C:\\Users\\me\\Documents\\PowerShell\\Modules;C:\\Program Files\\PowerShell\\7\\Modules;C:\\Windows\\system32\\WindowsPowerShell\\v1.0\\Modules";
   try {
     const scrubbed = fakePowerShell(() => DECLINED);
-    await runElevated({ program: "p.exe", platform: "win32", run: scrubbed.run, systemEnv, exists: (path) => path === DESKTOP });
+    await runElevated({ program: "p.exe", platform: "win32", run: scrubbed.run, folders, exists: (path) => path === DESKTOP });
     assert.equal(scrubbed.calls[0].env.PSModulePath, "C:\\Windows\\system32\\WindowsPowerShell\\v1.0\\Modules");
     const core = fakePowerShell(() => DECLINED);
-    await runElevated({ program: "p.exe", platform: "win32", run: core.run, systemEnv, exists: () => true });
+    await runElevated({ program: "p.exe", platform: "win32", run: core.run, folders, exists: () => true });
     assert.equal(core.calls[0].env.PSModulePath, process.env.PSModulePath, "pwsh is given its own folders as they are");
   } finally { if (inherited === undefined) delete process.env.PSModulePath; else process.env.PSModulePath = inherited; }
   const none = fakePowerShell(() => 0);
-  await assert.rejects(runElevated({ program: "p.exe", platform: "win32", run: none.run, systemEnv, exists: () => false }), /No PowerShell to run as an administrator.*winget install Microsoft\.PowerShell/);
+  await assert.rejects(runElevated({ program: "p.exe", platform: "win32", run: none.run, folders, exists: () => false }), /No PowerShell to run as an administrator.*winget install Microsoft\.PowerShell/);
   assert.equal(none.calls.length, 0);
-  // A pwsh the user's own folders hold is never the one elevated.
-  const onPath = { ...systemEnv, PATH: "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps" };
-  assert.equal(elevationHost(onPath, (path) => path === DESKTOP || path.startsWith("C:\\Users")).path, DESKTOP);
+});
+
+// A pwsh on PATH, or where %ProgramW6432% or %ProgramFiles% point (a user
+// sets those for their own processes, which then ask to elevate), is never
+// the one elevated (#945).
+test("the PowerShell that is elevated is found under the Program Files Windows names, whatever the environment says", () => {
+  const saved = { PATH: process.env.PATH, ProgramW6432: process.env.ProgramW6432, ProgramFiles: process.env.ProgramFiles };
+  const planted = "C:\\Users\\me\\AppData\\Local\\Planted";
+  Object.assign(process.env, { PATH: "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps", ProgramW6432: planted, ProgramFiles: planted });
+  try {
+    const desktop = windowsPowerShell();
+    const userCopies = (path) => path === desktop || path.startsWith("C:\\Users");
+    assert.equal(elevationHost(userCopies, folders).path, desktop);
+    assert.equal(elevationHost(userCopies).path, desktop, "nor without stand-ins");
+    assert.equal(elevationHost(userCopies, process.env).path, desktop, "an environment is never taken for the folders");
+    assert.equal(elevationHost(() => true, folders).path, PWSH);
+    assert.equal(elevationHost(() => true).path, win32.join(machineFolders().programFiles, "PowerShell", "7", "pwsh.exe"));
+    assert.equal(elevatedOutputFolder(OUTPUT_ID, process.env), join(machineFolders().programFiles, "Wingman", `.elevated-${OUTPUT_ID}`));
+  } finally {
+    for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+  }
 });
 
 test("runElevated says when nobody approved, and returns what the program said", { skip: process.platform === "win32" && "writes the result itself only in the stand-in" }, async () => {
   const declined = fakePowerShell(() => DECLINED);
-  assert.deepEqual(await runElevated({ program: "p.exe", platform: "win32", run: declined.run, systemEnv, exists: (path) => path === PWSH }),
+  assert.deepEqual(await runElevated({ program: "p.exe", platform: "win32", run: declined.run, folders, exists: (path) => path === PWSH }),
     { approved: false, exitCode: null, output: "", errors: "" });
   assert.equal(declined.calls[0].program, PWSH, "PowerShell 7 from Program Files when it is installed");
   assert.deepEqual(declined.calls[0].args.slice(0, 5), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"]);
@@ -142,7 +164,7 @@ test("runElevated says when nobody approved, and returns what the program said",
       writeFileSync(join(folder, "exit-code.txt"), "1\r\n");
       return 0;
     });
-    const result = await runElevated({ program: "p.exe", args: ["a"], platform: "win32", run: ran.run, systemEnv, exists: () => true, outputFolder: folderOf });
+    const result = await runElevated({ program: "p.exe", args: ["a"], platform: "win32", run: ran.run, folders, exists: () => true, outputFolder: folderOf });
     assert.equal(result.approved, true);
     assert.equal(result.exitCode, 1);
     assert.equal(lastLine(result.errors, result.output), "The release is not signed");
@@ -228,7 +250,7 @@ test("runElevated reads the program's output from the elevated folder while it r
         done(0);
       }; });
     }, { async: true });
-    const running = runElevated({ program: "p.exe", args: ["update"], platform: "win32", run: ran.run, systemEnv, exists: () => true,
+    const running = runElevated({ program: "p.exe", args: ["update"], platform: "win32", run: ran.run, folders, exists: () => true,
       outputFolder: folderOf, pollMs: 5, onOutput: (text) => seen.push(text) });
     while (!seen.length) await new Promise((done) => setTimeout(done, 5));
     assert.deepEqual(latestProgress(seen.at(-1)), { step: "Downloading", percent: 40 });
@@ -242,16 +264,20 @@ test("runElevated reads the program's output from the elevated folder while it r
     assert.throws(() => readFileSync(stepsPath), /ENOENT/);
   } finally { rmSync(outputRoot, { recursive: true, force: true }); }
   // Where it is read by default: Program Files\Wingman, as the steps find it.
-  assert.equal(elevatedOutputFolder(OUTPUT_ID, { ProgramW6432: "D:\\Programs", ProgramFiles: "D:\\Programs (x86)" }),
+  assert.equal(elevatedOutputFolder(OUTPUT_ID, { programFiles: "D:\\Programs", programData: "D:\\ProgramData" }),
     join("D:\\Programs", "Wingman", `.elevated-${OUTPUT_ID}`));
+  assert.equal(elevatedOutputFolder(OUTPUT_ID, { ProgramW6432: "D:\\Programs", ProgramFiles: "D:\\Programs (x86)" }),
+    join(machineFolders().programFiles, "Wingman", `.elevated-${OUTPUT_ID}`), "never from environment variables");
 });
 
-// Users may add files to versions/running and change only their own (#924):
+// Outside Program Files (src/update/running-folder.js; a copy under it keeps
+// its records in ProgramData, #953), users may add files to versions/running
+// and change only their own (#924):
 // never Modify on the folder, which let them empty it and turn it into a
 // junction that the elevated update then read and removed files through.
 const RUNNING_GRANT = ["/remove:g", "*S-1-5-32-545", "/grant", "*S-1-5-32-545:(RX,WD)", "*S-1-3-0:(OI)(IO)M", "/L", "/Q"];
 
-test("update lets every user record the release they run, under Program Files, before it prunes", async () => {
+test("update lets every user record the release they run, in a copy outside Program Files, before it prunes", async () => {
   const runs = [];
   const root = mkdtempSync(join(tmpdir(), "wingman-update-cli-"));
   try {

@@ -65,7 +65,7 @@ function machineUpdateTask(root, env, platform) {
     query: () => queryUpdateTask({ env, platform }),
     start: () => startUpdateTask({ env, platform }),
     status: () => readTaskStatus(root),
-    inbox: () => inboxForDesktop(env),
+    inbox: () => inboxForDesktop(),
     putBlob: putInboxBlob,
     putEnvelope: putInboxEnvelope,
     removeOwn: removeOwnInboxFiles,

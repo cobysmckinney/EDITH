@@ -146,13 +146,14 @@ function programFilesCopy() {
   writeFileSync(join(root, "release.json"), "{}\n");
   const home = join(base, "home");
   mkdirSync(home);
-  return { base, root, home, programFiles, env: { ProgramFiles: programFiles, LOCALAPPDATA: join(base, "Local") } };
+  // Program Files and ProgramData as Windows names them: stand-ins, never the environment (#945).
+  return { base, root, home, programFiles, systemFolders: { programFiles, programData: join(base, "PD") }, env: { LOCALAPPDATA: join(base, "Local") } };
 }
 
 test("uninstall lists the detection value for a copy under Program Files, and asks Windows for an administrator", async () => {
   const fixture = programFilesCopy();
   const lines = [], asked = [], direct = [];
-  const code = await runUninstall(["--yes"], { root: fixture.root, home: fixture.home, env: fixture.env, folders: [], readLnk: () => new Map(), processes: [],
+  const code = await runUninstall(["--yes"], { root: fixture.root, home: fixture.home, env: fixture.env, systemFolders: fixture.systemFolders, folders: [], readLnk: () => new Map(), processes: [],
     platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {}, write: (text) => lines.push(text),
     elevate: async (options) => { asked.push(options); return { approved: true }; }, runAdmin: async (options) => { direct.push(options); return { approved: true }; } });
   assert.equal(code, 0, lines.join("\n"));
@@ -166,7 +167,7 @@ test("uninstall lists the detection value for a copy under Program Files, and as
 test("run as an administrator already (SYSTEM, from a deployment tool), uninstall asks nobody", async () => {
   const fixture = programFilesCopy();
   const lines = [], asked = [], direct = [];
-  const code = await runUninstall(["--yes"], { root: fixture.root, home: fixture.home, env: fixture.env, folders: [], readLnk: () => new Map(), processes: [],
+  const code = await runUninstall(["--yes"], { root: fixture.root, home: fixture.home, env: fixture.env, systemFolders: fixture.systemFolders, folders: [], readLnk: () => new Map(), processes: [],
     platform: "win32", canChange: () => true, later: () => {}, remove: () => {}, write: (text) => lines.push(text),
     elevate: async (options) => { asked.push(options); return { approved: true }; }, runAdmin: async (options) => { direct.push(options); return { approved: true }; } });
   assert.equal(code, 0, lines.join("\n"));
@@ -282,7 +283,11 @@ async function runInstall(t, host, { groups, refuse = null, env: extra = {} }) {
   await new Promise((done) => listener.listen(0, "127.0.0.1", done));
   t.after(() => listener.close());
   const directory = scratch();
+  // Program Files is found through Windows (#945): the stand-in goes in its place.
+  const machineFolder = "$machineFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'";
+  assert.ok(installPs1.includes(machineFolder));
   let local = installPs1.replace("$site = 'https://agent.ascii.computer'", `$site = 'http://127.0.0.1:${listener.address().port}'`)
+    .replace(machineFolder, `$machineFolder = Join-Path ${psLiteral(join(directory, "Program Files"))} 'Wingman'`)
     .replace("$tokenGroups = Get-TokenGroups", `$tokenGroups = ${psLiteral(groups)}`);
   if (refuse !== null) {
     local = local.replace("  function Invoke-AsNode([string]$Program, [string[]]$Arguments) {\r\n",
@@ -294,7 +299,7 @@ async function runInstall(t, host, { groups, refuse = null, env: extra = {} }) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(EDITH|WINGMAN)_/i.test(name)));
   const child = spawnPowerShell(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(directory, "install.ps1")],
     { env: { ...env, EDITH_ELECTRON_PATH: process.execPath, EDITH_CHANNEL: "stable", LOCALAPPDATA: join(directory, "Local"),
-      ProgramFiles: join(directory, "Program Files"), ProgramW6432: join(directory, "Program Files"), TEMP: join(directory, "Temp"), TMP: join(directory, "Temp"), ...extra },
+      TEMP: join(directory, "Temp"), TMP: join(directory, "Temp"), ...extra },
     windowsHide: true });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { output += text; });

@@ -20,7 +20,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { powerShell7, powerShellChildEnv, powerShellHost } from "../windows-system.js";
+import { elevatedPowerShellHost, knownMachineFolders, powerShell7, powerShellChildEnv } from "../windows-system.js";
 import { isProgressLine } from "./progress-lines.js";
 
 // ERROR_CANCELLED: nobody approved the prompt.
@@ -52,10 +52,11 @@ export function windowsArgument(text) {
 
 // The folder the elevated steps write into, as this process reads it:
 // Program Files\Wingman\.elevated-<outputId>. The steps find Program Files
-// through Windows themselves; this path only says where to read.
-export function elevatedOutputFolder(outputId, systemEnv = process.env) {
-  const programFiles = systemEnv.ProgramW6432 || systemEnv.ProgramFiles || "C:\\Program Files";
-  return join(programFiles, "Wingman", `${OUTPUT_FOLDER_PREFIX}${outputId}`);
+// through Windows themselves, and so does this (#945): never through
+// %ProgramFiles%, which could send it to read another folder. folders:
+// stand-ins (tests).
+export function elevatedOutputFolder(outputId, folders = null) {
+  return join(knownMachineFolders(folders).programFiles, "Wingman", `${OUTPUT_FOLDER_PREFIX}${outputId}`);
 }
 
 // The steps' lines that make the output folder: earlier runs' folders are
@@ -137,13 +138,15 @@ export function requestScript(powershell, command, { wait = true } = {}) {
 // The PowerShell that asks for, and then is, the administrator: PowerShell 7
 // from Program Files when it is installed, else Windows PowerShell 5.1 from
 // System32 (src/windows-system.js). Both folders only an administrator can
-// change; a pwsh on PATH or in the user's own folders is never elevated.
-// The same program does both, so the steps run in the PowerShell the
-// unelevated one was. Throws when neither is there.
-export function elevationHost(systemEnv = process.env, exists = existsSync) {
-  const host = powerShellHost(systemEnv, exists);
+// change, and both are found through Windows, never through an environment
+// variable (#940, #945); a pwsh on PATH or in the user's own folders is never
+// elevated. The same program does both, so the steps run in the PowerShell
+// the unelevated one was. Throws when neither is there. folders: stand-ins
+// for Program Files (tests).
+export function elevationHost(exists = existsSync, folders = null) {
+  const host = elevatedPowerShellHost(exists, folders);
   if (!host.installed) {
-    throw new Error(`No PowerShell to run as an administrator: neither ${powerShell7(systemEnv)} nor ${host.path} is there. ` +
+    throw new Error(`No PowerShell to run as an administrator: neither ${powerShell7({}, { programFiles: knownMachineFolders(folders).programFiles })} nor ${host.path} is there. ` +
       "Install PowerShell 7 (winget install Microsoft.PowerShell).");
   }
   return host;
@@ -164,15 +167,16 @@ const readText = (path) => {
 // yet. after: lines run once the program has ended (elevatedSteps).
 // outputFolder (tests): where the output folder is read. Windows only.
 export async function runElevated({ program, args = [], env = {}, after = [], script = null, wait = true, onOutput = null, platform = process.platform, run = spawn,
-  systemEnv = process.env, exists = existsSync, outputFolder = elevatedOutputFolder, pollMs = OUTPUT_POLL_MS } = {}) {
+  folders = null, exists = existsSync, outputFolder = elevatedOutputFolder, pollMs = OUTPUT_POLL_MS } = {}) {
   if (platform !== "win32") throw new Error("Running as an administrator is only for Windows.");
+  const known = knownMachineFolders(folders);
   // Before anything is written: without a PowerShell there is nothing to ask.
-  const host = elevationHost(systemEnv, exists);
+  const host = elevationHost(exists, known);
   const work = mkdtempSync(join(tmpdir(), "wingman-elevated-"));
   let keep = false, poll = null;
   try {
     const outputId = randomUUID();
-    const folder = outputFolder(outputId, systemEnv);
+    const folder = outputFolder(outputId, known);
     const files = Object.fromEntries(Object.entries(OUTPUT_FILES).map(([name, file]) => [name, join(folder, file)]));
     // UTF-8 with a byte-order mark: Windows PowerShell reads a file without
     // one in the ANSI code page, which would garble other characters in paths.

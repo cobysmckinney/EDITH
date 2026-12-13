@@ -13,7 +13,8 @@ import {
   attachLaunch, beginLaunch, clearFallback, EVERY_RELEASE_UPDATE_OPTIONS, fallbackInEffect, fallbackTarget, launchRecordPath, launchRelease,
   launchRole, markLaunchHealthy, readFallback, readLaunchRecord, startsNeverHealthy, updateArgumentsEveryReleaseKnows, UNHEALTHY_STARTS,
 } from "../src/update/boot-guard.js";
-import { readActive, versionPath, writeActive } from "../src/update/versions.js";
+import { folderId, readActive, runningDir, versionPath, writeActive } from "../src/update/versions.js";
+import { runningPointerText } from "../src/update/running-folder.js";
 import { createUpdateController } from "../src/desktop/updates.js";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
@@ -64,6 +65,23 @@ async function launchBad(root, dataDir, argv, start, options = {}) {
   delete globalThis[HANDED_OVER];
   return { ran, logs, started, result };
 }
+
+// Under Program Files a launcher an older release installed records the
+// release only where that release kept records, which users can no longer
+// write (#953): the release records itself, where the running pointer says.
+test("a release records itself as running where the install keeps its records; an elevated role does not", async (t) => {
+  const root = install(t), dataDir = folder(t);
+  const shared = join(folder(t), "running");
+  mkdirSync(shared);
+  writeFileSync(runningDir(root), runningPointerText({ folder: shared, id: folderId(shared) }));
+  const quiet = async () => {};
+  const pid = 4242_4242;
+  await launchBad(root, dataDir, ["node", "main.js"], quiet, { pid });
+  assert.deepEqual(JSON.parse(readFileSync(join(shared, `${pid}.json`), "utf8")), { pid, commit: BAD, install: resolve(root) });
+  rmSync(join(shared, `${pid}.json`));
+  await launchBad(root, dataDir, ["node", "main.js", "update"], quiet, { pid });
+  assert.equal(existsSync(join(shared, `${pid}.json`)), false, "the update records nothing (it may remove releases)");
+});
 
 test("src/main.js loads only Node built-ins, versions.js, entry-point.js, boot-guard.js and data-dir.js before run()", () => {
   const allowed = new Set(["src/main.js", "src/entry-point.js", "src/update/versions.js", "src/update/boot-guard.js", "src/data-dir.js"]);

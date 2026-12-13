@@ -6,13 +6,13 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { probeWindowsLaunch, relaunchCommand, resolveElectronExecutable, createGracefulStop, unpackElectronArchive } from '../src/desktop/launch.js';
 import { isEntryPoint } from '../src/entry-point.js';
 import { extractZip } from '../src/update/updater.js';
-import { powerShellHost, powerShellPath, windowsFolder, windowsPowerShell, windowsSystemTool } from '../src/windows-system.js';
+import { machineFolders, powerShellHost, powerShellPath, windowsFolder, windowsPowerShell, windowsSystemTool } from '../src/windows-system.js';
 
 function folder(t, prefix = 'edith-launch-test-') {
   const directory = mkdtempSync(join(tmpdir(), prefix));
@@ -212,14 +212,20 @@ test('system programs resolve under the Windows folder by full path, never by ba
   assert.equal(windowsPowerShell(), `${system32}\\WindowsPowerShell\\v1.0\\powershell.exe`);
 });
 
+// The unpack fallbacks run in the elevated update too: their PowerShell 7 is
+// under the Program Files Windows names, never %ProgramW6432% (#945).
 test('the update unpack fallback and the launch probe start PowerShell 7 from Program Files, else System32\'s Windows PowerShell', t => {
   const env = { SystemRoot: String.raw`D:\Windows`, ProgramW6432: String.raw`D:\Program Files`,
     PSModulePath: String.raw`D:\Program Files\PowerShell\7\Modules;D:\Windows\system32\WindowsPowerShell\v1.0\Modules` };
-  const pwsh = String.raw`D:\Program Files\PowerShell\7\pwsh.exe`;
+  const planted = String.raw`D:\Program Files\PowerShell\7\pwsh.exe`;
+  const pwsh = win32.join(machineFolders().programFiles, 'PowerShell', '7', 'pwsh.exe');
   const desktop = windowsPowerShell();
   const started = [];
   const run = (command, args, options) => { started.push({ command, env: options?.env }); return { status: 0, stdout: '{"started":true}' }; };
   const onlyPwsh = (path) => path === pwsh;
+  assert.equal(extractZip('release.zip', join(folder(t), 'out'), { run, env, platform: 'win32', exists: (path) => path === planted }), 'Expand-Archive');
+  assert.equal(unpackElectronArchive('runtime.zip', join(folder(t), 'runtime'), { run, env, exists: (path) => path === planted || path === desktop }), 'Expand-Archive');
+  assert.deepEqual(started.splice(0).map((call) => call.command), [desktop, desktop], 'never a pwsh where the environment points');
   assert.equal(extractZip('release.zip', join(folder(t), 'out'), { run, env, platform: 'win32', exists: onlyPwsh }), 'Expand-Archive');
   assert.equal(unpackElectronArchive('runtime.zip', join(folder(t), 'runtime'), { run, env, exists: onlyPwsh }), 'Expand-Archive');
   for (const call of started.splice(0)) {
@@ -233,8 +239,8 @@ test('the update unpack fallback and the launch probe start PowerShell 7 from Pr
     assert.equal(call.command, desktop);
     assert.equal(call.env.PSModulePath, String.raw`D:\Windows\system32\WindowsPowerShell\v1.0\Modules`);
   }
-  assert.deepEqual(probeWindowsLaunch('electron.exe', run, powerShellHost(env, onlyPwsh)), { started: true });
-  assert.equal(started.pop().command, pwsh);
+  assert.deepEqual(probeWindowsLaunch('electron.exe', run, powerShellHost(env, (path) => path === planted)), { started: true });
+  assert.equal(started.pop().command, planted, 'the probe runs as the user: their own PowerShell 7');
   assert.deepEqual(probeWindowsLaunch('electron.exe', run), { started: true });
   assert.equal(started.pop().command, powerShellPath(process.env));
   assert.match(powerShellPath(process.env), /([\\/]PowerShell[\\/]7[\\/]pwsh\.exe|[\\/]System32[\\/]WindowsPowerShell[\\/]v1\.0[\\/]powershell\.exe)$/);

@@ -12,7 +12,7 @@ import { closeSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdir
 import { basename, dirname, join, resolve } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
 import { removeUnusedModules } from "./unused-modules.js";
-import { powerShellChildEnv, powerShellHost, windowsSystemTool } from "../windows-system.js";
+import { elevatedPowerShellHost, powerShellChildEnv, windowsSystemTool } from "../windows-system.js";
 import { asNodeEnvironment } from "../launcher-executable.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { renameWithRetry } from "../store-file.js";
@@ -135,8 +135,9 @@ export function extractZip(archive, destination, { run = spawnSync, env = proces
     }
   }
   // PowerShell 7 when installed (src/windows-system.js): Windows PowerShell
-  // 5.1 may be blocked by policy.
-  const host = powerShellHost(env, exists);
+  // 5.1 may be blocked by policy. This runs elevated too, so PowerShell 7 is
+  // looked for under the Program Files Windows names (#945).
+  const host = elevatedPowerShellHost(exists);
   const result = run(host.path, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
     "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:WINGMAN_ZIP -DestinationPath $env:WINGMAN_DEST -Force"],
   { ...options, env: powerShellChildEnv(host, { ...env, WINGMAN_ZIP: archive, WINGMAN_DEST: destination }) });
