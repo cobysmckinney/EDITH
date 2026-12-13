@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLoader } from './ui.jsx';
 import { readStoredText, writeStoredText } from './stored-flag.js';
-import { receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, unsentInput,
+import { receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, snapshotTargets, markLearnedUndone, dismissSide, inputRestored, unsentInput,
   errorNeedsToast } from './chat-store.js';
 
 const api = window.edith;
@@ -59,19 +59,33 @@ function whenIdle(run) {
   const handle = requestIdleCallback(run, { timeout: IDLE_SNAPSHOT_MS });
   return () => cancelIdleCallback(handle);
 }
+// A chat whose snapshot fails is left for a while, then asked again; picking
+// it asks at once.
+const SNAPSHOT_RETRY_MS = 30_000;
+function useFailedChats() {
+  const [failed, setFailed] = useState(() => new Set());
+  const mark = useCallback((chatId, isFailed) => setFailed(previous => {
+    if (previous.has(chatId) === isFailed) return previous;
+    const next = new Set(previous);
+    if (isFailed) next.add(chatId); else next.delete(chatId);
+    return next;
+  }), []);
+  return [failed, mark];
+}
 export function useSnapshots(store, dispatch) {
   const pending = useRef(new Set());
+  const [failed, markFailed] = useFailedChats();
   const fetchSnapshot = chatId => {
     if (pending.current.has(chatId)) return;
     pending.current.add(chatId);
     api.chats.snapshot(chatId)
       .then(snapshot => dispatch({ type: 'hydrate', chatId, snapshot, now: Date.now() }))
-      .catch(() => { /* closed meanwhile; its status update removes it */ })
+      // Closed meanwhile (its status update removes it), or it did not answer.
+      .catch(() => { markFailed(chatId, true); setTimeout(() => markFailed(chatId, false), SNAPSHOT_RETRY_MS); })
       .finally(() => pending.current.delete(chatId));
   };
-  const waiting = chatsNeedingSnapshot(store);
-  const shown = waiting.includes(store.selectedChatId) ? store.selectedChatId : null;
-  const next = shown ? null : waiting[0] ?? null;
+  useEffect(() => { markFailed(store.selectedChatId, false); }, [store.selectedChatId]);
+  const { shown, next } = snapshotTargets(chatsNeedingSnapshot(store), store.selectedChatId, failed);
   useEffect(() => { if (shown) fetchSnapshot(shown); }, [shown]);
   useEffect(() => (next ? whenIdle(() => fetchSnapshot(next)) : undefined), [next]);
 }

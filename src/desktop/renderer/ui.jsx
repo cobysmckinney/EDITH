@@ -106,6 +106,8 @@ export function useDismiss(active, ref, onClose, { escape = false, returnTo = nu
       if (event.key !== 'Escape') return;
       const focused = document.activeElement;
       const lost = !focused || focused === document.body || ref.current?.contains(focused);
+      // Taken: what listens further out (the page, the Activity drawer) leaves the key alone.
+      event.preventDefault();
       close.current();
       if (lost) returnTo?.current?.focus();
     };
@@ -291,7 +293,12 @@ export function RenameField({ title, onDone, className, label }) {
 export function ExpandableRow({ title, sub, meta, icon, children, footer, onOpen, focused, ...rest }) {
   const [open, setOpen] = useState(false);
   const row = useRef(null);
-  useEffect(() => { if (focused) { setOpen(true); row.current?.scrollIntoView?.({ block: 'nearest' }); } }, [focused]);
+  useEffect(() => {
+    if (!focused) return;
+    if (!open) onOpen?.();
+    setOpen(true);
+    row.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [focused]);
   const toggle = () => { if (!open) onOpen?.(); setOpen(!open); };
   const body = open && children;
   return <div className="row" ref={row} {...rest}>
