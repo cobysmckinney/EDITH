@@ -285,9 +285,10 @@ function Install-Wingman {
   }
 
   # Puts the runtime in the archive at $Directory\$Name. Returns nothing, or
-  # why it could not. It uses nothing else from this file: where $Directory
-  # needs an administrator, this function's text is what the elevated
-  # PowerShell runs (Install-RuntimeElevated). The archive is copied into
+  # why it could not. It uses nothing else from this file but
+  # Remove-TreeNoFollow: where $Directory needs an administrator, these
+  # functions' text is what the elevated PowerShell runs
+  # (Install-RuntimeElevated). The archive is copied into
   # $Directory first and checked there, so what is unpacked is what was
   # checked, where only those who may change $Directory can change it.
   function Install-RuntimeArchive {
@@ -309,7 +310,7 @@ function Install-Wingman {
       $unpacked = $false
       if (Test-Path -LiteralPath $tar) { & $tar -xf $copy -C $contents | Out-Null; $unpacked = $LASTEXITCODE -eq 0 }
       if (-not $unpacked) {
-        Remove-Item -LiteralPath $contents -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-TreeNoFollow $contents
         Expand-Archive -LiteralPath $copy -DestinationPath $contents -Force
       }
       $exe = Join-Path $contents 'electron.exe'
@@ -324,8 +325,8 @@ function Install-Wingman {
       Set-Content -LiteralPath (Join-Path $contents 'electron.exe.sha256') -Value $hash -Encoding ASCII
       $folder = Join-Path $Directory $Name
       if (Test-Path -LiteralPath $folder) {
-        try { Remove-Item -LiteralPath $folder -Recurse -Force }
-        catch { return "Could not replace $folder. A running Wingman may be using it: close every Wingman window and run this again." }
+        Remove-TreeNoFollow $folder
+        if (Test-Path -LiteralPath $folder) { return "Could not replace $folder. A running Wingman may be using it: close every Wingman window and run this again." }
       }
       Move-Item -LiteralPath $contents -Destination $folder
       # What Wingman records once it has hashed electron.exe (src\desktop\launch.js,
@@ -336,7 +337,7 @@ function Install-Wingman {
       $modified = ($placed.LastWriteTimeUtc.ToFileTimeUtc() - 116444736000000000) * 100
       Set-Content -LiteralPath (Join-Path $folder 'electron.exe.verified') -Value "$hash $($placed.Length) $modified" -Encoding ASCII
     } catch { return "Could not put the desktop runtime in ${Directory}: $($_.Exception.Message)" }
-    finally { if ($staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue } }
+    finally { if ($staging) { Remove-TreeNoFollow $staging } }
   }
 
   # versions\running in an install folder outside Program Files, where every
@@ -385,15 +386,19 @@ function Install-Wingman {
   }
 
   # Removes $Path and what is in it, never following a link or junction: a
-  # link's own reparse point is removed, then the empty folder or file it
-  # leaves. Windows PowerShell's Remove-Item -Recurse would go through one.
+  # link or junction is removed itself (what it points to is left alone), a
+  # folder emptied one entry at a time and then removed. Windows
+  # PowerShell's Remove-Item -Recurse would go through a junction. What
+  # cannot be removed is left, silently. src\update\remove-tree-powershell.js
+  # has the same lines (a test checks). Like Install-RuntimeArchive, it uses
+  # nothing else from this file.
   function Remove-TreeNoFollow {
     param([string]$Path)
     $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
     if (-not $item) { return }
-    if ("$($item.Attributes)" -match 'ReparsePoint') { & (Join-Path ([Environment]::GetFolderPath('System')) 'fsutil.exe') reparsepoint delete $Path | Out-Null }
-    elseif ($item.PSIsContainer) { Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue | ForEach-Object { Remove-TreeNoFollow $_.FullName } }
-    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { try { if ($item.PSIsContainer) { [IO.Directory]::Delete($item.FullName, $false) } else { [IO.File]::Delete($item.FullName) } } catch { }; return }
+    if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $item.FullName -Force -ErrorAction SilentlyContinue | ForEach-Object { Remove-TreeNoFollow $_.FullName }; try { [IO.Directory]::Delete($item.FullName, $false) } catch { }; return }
+    Remove-Item -LiteralPath $item.FullName -Force -ErrorAction SilentlyContinue
   }
 
   # versions\running in an install folder under Program Files (#953): no
@@ -404,10 +409,13 @@ function Install-Wingman {
   # Files\Wingman over first, records and all; this makes sure no folder is
   # left for any copy: a link or junction is removed (never what it points
   # to), a folder of records removed, and a pointer that names no folder put
-  # in its place (a later update names the folder). -LinksOnly: only the
-  # link, before the release's installer reads the records. Like
-  # Install-RuntimeArchive, it uses nothing else from this file but
-  # Remove-TreeNoFollow.
+  # in its place (a later update names the folder). A folder of records is
+  # renamed aside, not walked here: users could change it, so a walk could
+  # meet a junction swapped in mid-way (#974). The release's own update
+  # (src\update\running-folder.js) gives it to Administrators, limits it to
+  # them, and only then removes it. -LinksOnly: only the link, before the
+  # release's installer reads the records. Like Install-RuntimeArchive, it
+  # uses nothing else from this file but Remove-TreeNoFollow.
   function Lock-RunningFolder {
     param([string]$Folder, [switch]$LinksOnly)
     $item = Get-Item -LiteralPath $Folder -Force -ErrorAction SilentlyContinue
@@ -419,7 +427,6 @@ function Install-Wingman {
     if ($item) {
       $aside = Join-Path (Split-Path -Parent $Folder) ('.running-old-' + [guid]::NewGuid())
       Rename-Item -LiteralPath $Folder -NewName (Split-Path -Leaf $aside) -ErrorAction Stop
-      Remove-TreeNoFollow $aside
     }
     Set-Content -LiteralPath $Folder -Encoding ASCII -Value '{"format":1,"folder":null,"id":null}'
   }
@@ -458,7 +465,8 @@ function Install-Wingman {
   # this user could swap what is written or unpacked (#923); src\update\
   # elevate.js does the same for updates (#728). Program Files is found
   # through Windows, here and by the elevated PowerShell. Earlier runs'
-  # folders are removed, and New-Item fails if this one is there already.
+  # folders are removed (Remove-TreeNoFollow, which the elevated steps
+  # define), and New-Item fails if this one is there already.
   # @{ Path (where this PowerShell reads); Lines (the elevated steps that
   # make it, as $elevatedOutput) }.
   function New-ElevatedOutput {
@@ -468,7 +476,7 @@ function Install-Wingman {
       Path = Join-Path (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman') $name
       Lines = @(
         "`$wingmanFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'",
-        "Get-ChildItem -LiteralPath `$wingmanFolder -Directory -Force -ErrorAction SilentlyContinue | Where-Object { `$_.Name -like '.elevated-*' -and `$_.Name -ne '$name' } | ForEach-Object { Remove-Item -LiteralPath `$_.FullName -Recurse -Force -ErrorAction SilentlyContinue }",
+        "Get-ChildItem -LiteralPath `$wingmanFolder -Directory -Force -ErrorAction SilentlyContinue | Where-Object { `$_.Name -like '.elevated-*' -and `$_.Name -ne '$name' } | ForEach-Object { Remove-TreeNoFollow `$_.FullName }",
         "`$elevatedOutput = Join-Path `$wingmanFolder '$name'",
         '$null = New-Item -ItemType Directory -Path $elevatedOutput',
         "& (Join-Path ([Environment]::GetFolderPath('System')) 'icacls.exe') `$elevatedOutput /inheritance:r /grant:r $grants /Q | Out-Null",
@@ -598,6 +606,7 @@ function Install-Wingman {
     Write-Host "    Windows asks for an administrator: the desktop runtime goes in $Directory." -ForegroundColor DarkGray
     $lines = @(
       "function Remove-PowerShell7ModulePaths {${function:Remove-PowerShell7ModulePaths}}",
+      "function Remove-TreeNoFollow {${function:Remove-TreeNoFollow}}",
       "function Install-RuntimeArchive {${function:Install-RuntimeArchive}}",
       'if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }') + $output.Lines + @(
       "`$reason = $call",
@@ -641,7 +650,7 @@ function Install-Wingman {
       } else { $reason = Install-RuntimeElevated $archive $runtimes }
       if ($reason) { Stop-Install $reason }
       return $exe
-    } finally { if ($download) { Remove-Item -LiteralPath $download -Recurse -Force -ErrorAction SilentlyContinue } }
+    } finally { if ($download) { Remove-TreeNoFollow $download } }
   }
 
   # The runtime that runs the installer: WINGMAN_ELECTRON_PATH as it is, else
@@ -681,7 +690,7 @@ function Install-Wingman {
   # ask IT for.
   function Stop-PolicyBlocked([string]$Block, [string]$Program) {
     $folder = Split-Path -Parent $Program
-    if ("$folder".ToLower().StartsWith("$userRuntimes\".ToLower())) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
+    if ("$folder".ToLower().StartsWith("$userRuntimes\".ToLower())) { Remove-TreeNoFollow $folder }
     if ($Block -eq 'folder') {
       Stop-Install 'Your organization only allows programs from Program Files.' @('Ask IT to run, in PowerShell as an administrator:', "  $itCommand",
         'It installs Wingman under Program Files for every user of this computer.')
@@ -869,8 +878,8 @@ function Install-Wingman {
       if (-not $said.Count) { Write-StepLine $marks.Fail 'Red' "The administrator's PowerShell ended before Wingman's installer said how it went." }
       return 1
     } finally {
-      Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
-      if ($pending.Download) { Remove-Item -LiteralPath $pending.Download -Recurse -Force -ErrorAction SilentlyContinue }
+      Remove-TreeNoFollow $work
+      if ($pending.Download) { Remove-TreeNoFollow $pending.Download }
     }
   }
 
@@ -1014,7 +1023,7 @@ function Install-Wingman {
       Write-Host '    Close Wingman and run this again to remove it.'
       return
     }
-    Remove-Item -LiteralPath (Join-Path $userRuntimes $aside) -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-TreeNoFollow (Join-Path $userRuntimes $aside)
     Write-StepLine $marks.Ok 'Green' 'Removed the earlier desktop runtime' $earlierCopy
   }
   $underProgramFiles = "$($runtime.Path)".ToLower().StartsWith("$machineRuntimes\".ToLower())

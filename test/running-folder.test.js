@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, win32 } from "node:path";
-import { lockRunningFolder, moveRunningRecords, OLD_RUNNING_PREFIX, runningPointerText, underProgramFiles } from "../src/update/running-folder.js";
+import { lockOldRecords, lockRunningFolder, moveRunningRecords, OLD_RUNNING_PREFIX, runningPointerText, underProgramFiles } from "../src/update/running-folder.js";
 import { inboxRecordPath, verifiedRunningFolder } from "../src/update/update-inbox.js";
 import { folderId, readRunningPointer, recordedCommits, registerRunningVersion, runningCommits, runningDir } from "../src/update/versions.js";
 import { windowsSystemTool } from "../src/windows-system.js";
@@ -23,6 +23,12 @@ function folder(t, prefix = "wingman-running-") {
   t.after(() => rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   return path;
 }
+
+// icacls as the code calls it: every call recorded, each answered with status.
+const icaclsStandIn = (status = 0) => {
+  const calls = [];
+  return { calls, run: (program, args) => { calls.push({ program, args }); return { status, stdout: "", stderr: status ? "Access is denied." : "" }; } };
+};
 
 // An install folder and a folder of records with the pointer naming it.
 function pointed(t) {
@@ -118,7 +124,9 @@ test("the folder of records is replaced by the pointer: live records move to the
   // A folder an earlier run renamed aside and could not remove.
   mkdirSync(join(root, "versions", `${OLD_RUNNING_PREFIX}earlier`));
   const target = { folder: shared, id: folderId(shared) };
-  const result = lockRunningFolder(root, target, { isAlive: (pid) => pid === 100 });
+  // icacls (which takes the old folders out of users' reach first) is a stand-in.
+  const tools = icaclsStandIn();
+  const result = lockRunningFolder(root, target, { isAlive: (pid) => pid === 100, run: tools.run });
   assert.deepEqual(result, { status: "replaced", copied: 1 });
   assert.equal(lstatSync(running).isFile(), true);
   assert.equal(readFileSync(running, "utf8"), runningPointerText(target));
@@ -127,9 +135,11 @@ test("the folder of records is replaced by the pointer: live records move to the
   assert.deepEqual(readdirSync(join(root, "versions")), ["running"], "nothing left aside");
   assert.deepEqual(readdirSync(victim), ["keep.txt"], "what a link pointed to is left as it was");
   // Again: nothing to do.
-  assert.deepEqual(lockRunningFolder(root, target), { status: "ready", copied: 0 });
+  const calls = tools.calls.length;
+  assert.deepEqual(lockRunningFolder(root, target, { run: tools.run }), { status: "ready", copied: 0 });
   // Another pointer (a folder made again): written over.
-  assert.deepEqual(lockRunningFolder(root, null), { status: "ready", copied: 0 });
+  assert.deepEqual(lockRunningFolder(root, null, { run: tools.run }), { status: "ready", copied: 0 });
+  assert.equal(tools.calls.length, calls, "no folder of records left to lock");
   assert.deepEqual(readRunningPointer(root), { folder: null, id: null });
 });
 
@@ -142,7 +152,9 @@ test("a link or junction at versions\\running is removed, never what it points t
   mkdirSync(victim);
   writeFileSync(join(victim, "100.json"), JSON.stringify({ pid: 100, commit: "abcdef123456" }));
   symlinkSync(victim, runningDir(root), LINK);
-  assert.deepEqual(lockRunningFolder(root, { folder: shared, id: folderId(shared) }, { isAlive: () => true }), { status: "replaced", copied: 0 });
+  const tools = icaclsStandIn();
+  assert.deepEqual(lockRunningFolder(root, { folder: shared, id: folderId(shared) }, { isAlive: () => true, run: tools.run }), { status: "replaced", copied: 0 });
+  assert.deepEqual(tools.calls, [], "a link is removed as it is: nothing to lock");
   assert.deepEqual(readdirSync(victim), ["100.json"]);
   assert.deepEqual(readdirSync(shared), [], "nothing is read through a link");
   assert.equal(lstatSync(runningDir(root)).isFile(), true);
@@ -160,11 +172,6 @@ function machine(t) {
   mkdirSync(folders.programData);
   return { base, root, folders, shared: join(folders.programData, "Wingman", "running") };
 }
-
-const icaclsStandIn = (status = 0) => {
-  const calls = [];
-  return { calls, run: (program, args) => { calls.push({ program, args }); return { status, stdout: "", stderr: status ? "Access is denied." : "" }; } };
-};
 
 test("a copy in Program Files\\Wingman keeps its records in ProgramData\\Wingman\\running", windowsOnly, (t) => {
   const { root, folders, shared } = machine(t);
@@ -220,7 +227,9 @@ test("another copy under Program Files keeps no records; a copy elsewhere keeps 
   const tools = icaclsStandIn();
   assert.deepEqual(moveRunningRecords({ root: other, folders, run: tools.run, platform: "win32" }), { status: "replaced", folder: null, reason: null });
   assert.deepEqual(readRunningPointer(other), { folder: null, id: null });
-  assert.deepEqual(tools.calls, [], "no inbox for a copy outside Program Files\\Wingman");
+  assert.ok(tools.calls.every((call) => win32.basename(call.args[0]).startsWith(OLD_RUNNING_PREFIX)),
+    "no inbox for a copy outside Program Files\\Wingman: icacls only locks the old folder of records");
+  tools.calls.length = 0;
   const x86 = join(`${folders.programFiles} (x86)`, "Wingman", "app");
   assert.equal(underProgramFiles(x86, folders), true);
   const elsewhere = join(dirname(folders.programFiles), "Users", "app");
@@ -291,8 +300,11 @@ function checkNoUserWrites({ base, root, folders, shared, icacls }) {
   assert.equal(spawnSync(icacls, [running, "/grant", "*S-1-5-32-545:(OI)(CI)M"]).status, 0);
   const creator = creatorTrustees();
   assert.notDeepEqual(userWrites(savedAcls(dirname(root), base), creator), [], "the test sees the grant it is about");
-  // The real icacls, but the owner is left alone (setting it needs an administrator; CI runs as one).
-  const run = (program, args, options) => (args.includes("/setowner") ? { status: 0 } : spawnSync(program, args, options));
+  // The real icacls, but the owner is left alone (setting it needs an
+  // administrator; CI runs as one), and the old folder of records is not
+  // locked (its own test below): limited to administrators, this test,
+  // which is not one here, could no longer remove it.
+  const run = (program, args, options) => (args.includes("/setowner") || win32.basename(args[0]).startsWith(OLD_RUNNING_PREFIX) ? { status: 0 } : spawnSync(program, args, options));
   assert.equal(moveRunningRecords({ root, folders, run, platform: "win32" }).status, "replaced");
   assert.deepEqual(userWrites(savedAcls(dirname(root), base), creator), []);
   assert.equal(lstatSync(running).isFile(), true);
@@ -302,3 +314,121 @@ function checkNoUserWrites({ base, root, folders, shared, icacls }) {
   assert.ok(sharedAcl.includes("(A;;0x1200ab;;;BU)") && sharedAcl.includes("(A;OIIO;0x1301bf;;;CO)"), sharedAcl);
   assert.equal([...sharedAcl.matchAll(/\(A;[^;]*;[^;]*;;;BU\)/g)].length, 1, sharedAcl);
 }
+
+// --- Old folders of records are locked before they are walked (#974) -------------
+
+// Users could add to versions\running, so while an administrator walks an old
+// folder of records a user could swap a folder in it for a junction. Each
+// folder is first given to Administrators and limited to them, top down,
+// before it is read; a link in it is never entered.
+test("an old folder of records is locked, top down, before it is read or removed; a link in it is never entered", (t) => {
+  const base = folder(t);
+  const root = join(base, "app"), shared = join(base, "running");
+  mkdirSync(shared);
+  const running = runningDir(root);
+  mkdirSync(join(running, "sub", "deeper"), { recursive: true });
+  const victim = join(base, "admin-only");
+  mkdirSync(join(victim, "inside"), { recursive: true });
+  writeFileSync(join(victim, "keep.txt"), "admin data");
+  symlinkSync(victim, join(running, "planted"), LINK);
+  symlinkSync(victim, join(running, "sub", "planted"), LINK);
+  writeFileSync(join(running, "100.json"), JSON.stringify({ pid: 100, commit: "abcdef123456" }));
+  writeFileSync(join(running, "sub", "program.exe"), "MZ");
+  const calls = [];
+  const run = (program, args) => {
+    assert.equal(program, windowsSystemTool("icacls.exe"));
+    // Each folder is locked while it is still there, before any record is copied out of it.
+    calls.push({ folder: args[0], action: args[1], there: existsSync(args[0]), copied: readdirSync(shared).length });
+    assert.deepEqual(args.slice(-2), ["/L", "/Q"], "the folder itself, never what a link would point to");
+    assert.ok(!args.includes("/T"), "never icacls' own walk, which goes through junctions");
+    return { status: 0 };
+  };
+  const target = { folder: shared, id: folderId(shared) };
+  assert.deepEqual(lockRunningFolder(root, target, { isAlive: (pid) => pid === 100, run, platform: "win32" }), { status: "replaced", copied: 1 });
+  const aside = calls[0].folder;
+  assert.match(win32.basename(aside), new RegExp(`^${OLD_RUNNING_PREFIX.replace(".", "\\.")}[0-9a-f-]{36}$`));
+  const order = [aside, join(aside, "sub"), join(aside, "sub", "deeper")];
+  assert.deepEqual(calls.map((call) => [call.folder, call.action]), order.flatMap((path) => [[path, "/setowner"], [path, "/reset"], [path, "/inheritance:r"]]));
+  assert.ok(calls.every((call) => call.there && call.copied === 0), "locked before the records were read");
+  assert.deepEqual(readdirSync(shared), ["100.json"], "the live record, read once the folder was locked");
+  assert.deepEqual(readdirSync(join(root, "versions")), ["running"], "then removed");
+  assert.deepEqual(readdirSync(victim).sort(), ["inside", "keep.txt"], "what the links pointed to is left as it was");
+});
+
+test("an old folder of records that cannot be locked is left renamed aside, not walked, and tried again by the next run", (t) => {
+  const base = folder(t);
+  const root = join(base, "app"), shared = join(base, "running");
+  mkdirSync(shared);
+  const running = runningDir(root);
+  mkdirSync(join(running, "sub"), { recursive: true });
+  const victim = join(base, "admin-only");
+  mkdirSync(victim);
+  writeFileSync(join(victim, "keep.txt"), "admin data");
+  symlinkSync(victim, join(running, "sub", "planted"), LINK);
+  writeFileSync(join(running, "100.json"), JSON.stringify({ pid: 100, commit: "abcdef123456" }));
+  const refused = icaclsStandIn(5);
+  const target = { folder: shared, id: folderId(shared) };
+  assert.deepEqual(lockRunningFolder(root, target, { isAlive: (pid) => pid === 100, run: refused.run, platform: "win32" }), { status: "replaced", copied: 1 });
+  assert.equal(readFileSync(running, "utf8"), runningPointerText(target), "the pointer is in place all the same");
+  const left = readdirSync(join(root, "versions")).filter((name) => name.startsWith(OLD_RUNNING_PREFIX));
+  assert.equal(left.length, 1, "left, renamed aside");
+  assert.deepEqual(readdirSync(join(root, "versions", left[0])).sort(), ["100.json", "sub"], "nothing in it was removed");
+  assert.deepEqual(readdirSync(join(root, "versions", left[0], "sub")), ["planted"]);
+  assert.equal(refused.calls.length, 1, "it stops at the first refusal");
+  assert.equal(lockOldRecords(join(root, "versions", left[0]), { run: refused.run, platform: "win32" }), false);
+  // The next run, whose icacls works: locked, then removed.
+  const tools = icaclsStandIn();
+  assert.deepEqual(lockRunningFolder(root, target, { run: tools.run, platform: "win32" }), { status: "ready", copied: 0 });
+  assert.deepEqual(readdirSync(join(root, "versions")), ["running"]);
+  assert.deepEqual(tools.calls.map((call) => [win32.basename(call.args[0]), call.args[1]]),
+    [[left[0], "/setowner"], [left[0], "/reset"], [left[0], "/inheritance:r"], ["sub", "/setowner"], ["sub", "/reset"], ["sub", "/inheritance:r"]]);
+  assert.deepEqual(readdirSync(victim), ["keep.txt"]);
+  // Only Windows has such folders.
+  assert.equal(lockOldRecords(join(base, "nowhere"), { run: refused.run, platform: "linux" }), true);
+});
+
+// The real icacls on folders of this user's: every folder ends up with no
+// grant of 6.4's for users, protected, for Administrators and SYSTEM only
+// (and, since this test is not an administrator, its own account, which it
+// adds so it can go on reading). The owner is left alone: setting it needs an
+// administrator. What a junction in it points to keeps its permissions.
+test("locking an old folder of records leaves every folder in it to administrators, and what a junction points to as it was", windowsOnly, (t) => {
+  const base = folder(t);
+  t.after(() => spawnSync(windowsSystemTool("icacls.exe"), [base, "/reset", "/T", "/C", "/Q"]));
+  const old = join(base, `${OLD_RUNNING_PREFIX}00000000-0000-0000-0000-000000000000`);
+  mkdirSync(join(old, "sub"), { recursive: true });
+  writeFileSync(join(old, "123.json"), "{}");
+  const victim = join(base, "admin-only");
+  mkdirSync(victim);
+  writeFileSync(join(victim, "keep.txt"), "admin data");
+  symlinkSync(victim, join(old, "sub", "planted"), "junction");
+  const icacls = windowsSystemTool("icacls.exe");
+  // As 6.4 left it: every user may change it.
+  assert.equal(spawnSync(icacls, [old, "/grant", "*S-1-5-32-545:(OI)(CI)M"]).status, 0);
+  const saved = (path) => {
+    const file = join(base, `acl-${Math.random().toString(16).slice(2)}.txt`);
+    assert.equal(spawnSync(icacls, [path, "/save", file, "/L", "/Q"]).status, 0);
+    const sddl = readFileSync(file, "utf16le").replace(/^﻿/, "").split(/\r?\n/)[1];
+    rmSync(file);
+    return sddl;
+  };
+  const victimAcl = saved(victim);
+  const me = (spawnSync(windowsSystemTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }).stdout.match(/"(S-1-[0-9-]+)"/) ?? [])[1];
+  assert.ok(me);
+  const run = (program, args, options) => {
+    if (args.includes("/setowner")) return { status: 0 };
+    const grant = args.includes("/grant:r") ? [...args.slice(0, -2), `*${me}:(OI)(CI)F`, ...args.slice(-2)] : args;
+    return spawnSync(program, grant, options);
+  };
+  assert.equal(lockOldRecords(old, { run, platform: "win32" }), true);
+  for (const path of [old, join(old, "sub")]) {
+    const sddl = saved(path);
+    assert.match(sddl, /^D:PAI?\(/, `protected, nothing inherited: ${sddl}`);
+    const trustees = [...sddl.matchAll(/\(A;[^)]*;;;([^)]+)\)/g)].map((match) => match[1]).sort();
+    // The built-in Administrator (CI runs as it) is written LA.
+    const mine = (trustee) => trustee === me || (trustee === "LA" && me.endsWith("-500"));
+    assert.deepEqual(trustees.filter((trustee) => !mine(trustee)), ["BA", "SY"], sddl);
+  }
+  assert.equal(saved(victim), victimAcl, "the junction's target keeps its permissions");
+  assert.deepEqual(readdirSync(victim), ["keep.txt"]);
+});

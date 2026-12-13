@@ -44,7 +44,13 @@ function standIn({ icaclsStatus = 0, createStatus = 0 } = {}) {
   const run = (program, args) => {
     const tool = win32.basename(program).toLowerCase();
     calls.push({ tool, program, args });
-    if (tool === "icacls.exe") return { status: icaclsStatus, stdout: "", stderr: icaclsStatus ? "Access is denied." : "" };
+    if (tool === "icacls.exe") {
+      // The update's temporary folder (src/update/admin-temp.js) is read back
+      // as icacls saves it: what it was given, administrators only.
+      const save = args.indexOf("/save");
+      if (save > 0 && !icaclsStatus) writeFileSync(args[save + 1], Buffer.from(`﻿${win32.basename(args[0])}\r\nD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)\r\n`, "utf16le"));
+      return { status: icaclsStatus, stdout: "", stderr: icaclsStatus ? "Access is denied." : "" };
+    }
     assert.equal(tool, "schtasks.exe", `only icacls and schtasks run: ${program}`);
     if (args[0] === "/query") return state.task ? { status: 0, stdout: state.task, stderr: "" } : { status: 1, stdout: "", stderr: "ERROR: The system cannot find the file specified.\r\n" };
     if (args[0] === "/create") {
