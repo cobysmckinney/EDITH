@@ -4,11 +4,15 @@
 // Only a copy installed for every user (under Program Files) has it: the
 // website's install.ps1 writes it after installing or updating such a copy
 // (its Set-DetectionVersion), an update from Settings, Updates writes it in
-// the same elevated step (detectionUpdateLines, src/update/elevate.js), and
-// uninstalling the copy removes it (detectionRemovalLine,
-// src/update/uninstall.js). Both are PowerShell run as an administrator, so
-// no program is looked up for them (#940). 6.4 neither reads nor writes it.
+// the same elevated step (detectionUpdateLines, src/update/elevate.js), the
+// Wingman Update task writes it after each run it finishes as SYSTEM
+// (writeDetectionVersion, src/update/update-cli.js), and uninstalling the
+// copy removes it (detectionRemovalLine, src/update/uninstall.js). All of
+// them are PowerShell run as an administrator or SYSTEM, so no program is
+// looked up for them (#940). 6.4 neither reads nor writes it.
+import { spawnSync } from "node:child_process";
 import { powerShellLiteral } from "./elevate.js";
+import { powerShellChildEnv, powerShellHost } from "../windows-system.js";
 
 // The key and value, as deployment tools are told to check them.
 export const DETECTION_KEY = "HKLM\\SOFTWARE\\Wingman";
@@ -48,6 +52,38 @@ export function detectionUpdateLines(root) {
     `function Set-DetectionVersion {\r\n${SET_DETECTION_VERSION.join("\r\n")}\r\n}`,
     `if ($process.ExitCode -eq 0 -or $process.ExitCode -eq 3) { try { $null = Set-DetectionVersion ${powerShellLiteral(root)} } catch { } }`,
   ];
+}
+
+const STAMPED_VERSION = /^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]{1,40})?$/;
+
+// Set-DetectionVersion and its call for the copy in root, as one script.
+// key and programFiles stand in for HKLM\SOFTWARE\Wingman and the Program
+// Files Windows names, for tests (a key of the user's own, a test folder).
+export function detectionScript(root, { key = null, programFiles = null } = {}) {
+  let body = SET_DETECTION_VERSION.join("\r\n");
+  if (key) body = body.replace(`'${DETECTION_KEY_POWERSHELL}'`, powerShellLiteral(key));
+  if (programFiles) body = body.replace("[Environment]::GetFolderPath('ProgramFiles')", powerShellLiteral(programFiles));
+  return ["$ErrorActionPreference = 'Stop'", `function Set-DetectionVersion {\r\n${body}\r\n}`, `Set-DetectionVersion ${powerShellLiteral(root)}`].join("\r\n");
+}
+
+// The Wingman Update task's writer (#950, #952): after a run that installed
+// a release or found the copy up to date, the same Set-DetectionVersion as
+// install.ps1 and the elevated update, in a PowerShell started through
+// powerShellHost. This is how a computer whose copy came from 6.4 (whose
+// elevated update does not write it) gets the value without the installer.
+// Returns the version written, or null; never throws, so the update's
+// outcome stands.
+export function writeDetectionVersion(root, { run = spawnSync, env = process.env, platform = process.platform, script = detectionScript(root) } = {}) {
+  if (platform !== "win32") return null;
+  try {
+    const host = powerShellHost(env);
+    if (!host.installed) return null;
+    const result = run(host.path, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+      { env: powerShellChildEnv(host, env), encoding: "utf8", windowsHide: true, timeout: 120_000 });
+    if (result.error || result.status !== 0) return null;
+    const version = String(result.stdout ?? "").trim().split(/\r?\n/).pop().trim();
+    return STAMPED_VERSION.test(version) ? version : null;
+  } catch { return null; }
 }
 
 // The line an uninstall runs as an administrator once it removed a copy

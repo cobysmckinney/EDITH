@@ -480,9 +480,14 @@ test("the update as the task runs it: only under Program Files, with the inbox, 
     return { status: "updated", version: "27.1.5", from: "27.1.0", channel: "stable" };
   };
   const later = () => Date.now() + 10_000;
+  // The detection value (#950), written once the status says how it went.
+  const detections = [];
+  const detect = (where, options) => { detections.push({ where, state: readTaskStatus(root).state, platform: options.platform }); return "27.1.5"; };
   const code = await runUpdate(["--runtime-dir", runtimeDirectory], { root, write: (line) => lines.push(line), install, platform: "win32", run: tools.run,
-    env: taskEnv, execPath: runtime, now: later });
+    env: taskEnv, execPath: runtime, now: later, detect });
   assert.equal(code, 0);
+  assert.deepEqual(detections, [{ where: root, state: "done", platform: "win32" }]);
+  assert.ok(lines.includes("Detection value: 27.1.5"), lines.join("\n"));
   assert.equal(seen[0].status.state, "running");
   assert.equal(seen[0].channel, null, "the copy keeps its channel");
   assert.equal(seen[0].runtimeDirectory, runtimeDirectory);
@@ -498,12 +503,14 @@ test("the update as the task runs it: only under Program Files, with the inbox, 
 
   // A failed update: said in the status file, and the exit code says so.
   await assert.rejects(runUpdate(["--runtime-dir", runtimeDirectory], { root, write: () => {}, platform: "win32", run: tools.run, env: taskEnv, execPath: runtime,
-    install: async () => { throw new Error("The release is not signed"); } }), /not signed/);
+    install: async () => { throw new Error("The release is not signed"); }, detect }), /not signed/);
   assert.deepEqual([readTaskStatus(root).state, readTaskStatus(root).message], ["failed", "The release is not signed"]);
+  assert.equal(detections.length, 1, "not after a failed run");
   // Up to date.
   assert.equal(await runUpdate(["--runtime-dir", runtimeDirectory], { root, write: () => {}, platform: "win32", run: tools.run, env: taskEnv, execPath: runtime,
-    install: async () => ({ status: "up-to-date", version: "27.1.5", channel: "stable" }) }), UP_TO_DATE);
+    install: async () => ({ status: "up-to-date", version: "27.1.5", channel: "stable" }), detect }), UP_TO_DATE);
   assert.equal(readTaskStatus(root).result, "up-to-date");
+  assert.equal(detections.length, 2, "and after one that found the copy up to date, as the other writers do");
 });
 
 test("the task refuses to run a copy, or a runtime, outside Program Files\\Wingman", windowsOnly, async (t) => {

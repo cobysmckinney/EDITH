@@ -30,6 +30,7 @@ import { latestProgress, progressLine } from "./progress-lines.js";
 import { readEnv } from "../env-names.js";
 import { insideFolder, machineFolder, machineTaskPaths, queryUpdateTask, readTaskStatus, registerUpdateTask, removeUpdateTask, writeTaskStatus } from "./system-task.js";
 import { cleanInbox, ensureUpdateInbox, inboxDownloads, verifiedInbox } from "./update-inbox.js";
+import { writeDetectionVersion } from "./detection.js";
 
 export const UP_TO_DATE = 3;
 // BUILTIN\Users and CREATOR OWNER, by SID so it works in any language.
@@ -198,7 +199,7 @@ function statusProgress(root, status, write, { intervalMs = 500, now = Date.now 
 // The update as the task runs it (WINGMAN_UPDATE_TASK=1, as SYSTEM): only
 // from Program Files\Wingman; files from the inbox when it is the recorded
 // one; its progress and result in the status file every user can read.
-async function runAsTask(options, { root, write, install, platform, run, env, execPath, now }) {
+async function runAsTask(options, { root, write, install, platform, run, env, execPath, now, detect }) {
   const paths = machineTaskPaths({ root, runtime: execPath, runtimeDirectory: options.runtimeDirectory, env });
   const startedAt = now();
   const status = { state: "running", pid: process.pid, startedAt: new Date(startedAt).toISOString() };
@@ -217,6 +218,10 @@ async function runAsTask(options, { root, write, install, platform, run, env, ex
     writeTaskStatus(root, { ...status, state: "done", result: upToDate ? "up-to-date" : "updated", version: result.version ?? null, finishedAt: new Date(now()).toISOString() });
     write(upToDate ? `Wingman ${displayVersion(result.version)} is up to date  ${result.channel} channel`
       : `Updated Wingman${result.from ? ` ${displayVersion(result.from)}` : ""} to ${displayVersion(result.version)}  ${result.channel} channel`);
+    // For deployment tools (#737): HKLM\SOFTWARE\Wingman, Version, the
+    // version the copy now runs, as install.ps1 and the elevated update write it.
+    const detected = detect(root, { env, platform });
+    if (detected) write(`Detection value: ${detected}`);
     // Last, once the status says how it went: a new release may name another
     // runtime, and the task then starts that one (registering it again while
     // it runs may end this run).
@@ -231,9 +236,9 @@ async function runAsTask(options, { root, write, install, platform, run, env, ex
 
 // progress: also write progress lines (when the output is not a terminal).
 export async function runUpdate(args, { root = installRoot(PACKAGE_ROOT), write = (line) => console.log(line), install = installRelease, platform = process.platform, run,
-  warn = (line) => console.error(line), progress = false, env = process.env, execPath = process.execPath, now = Date.now } = {}) {
+  warn = (line) => console.error(line), progress = false, env = process.env, execPath = process.execPath, now = Date.now, detect = writeDetectionVersion } = {}) {
   const options = parseUpdateArguments(args, { warn });
-  if (readEnv(env, "UPDATE_TASK") === "1") return runAsTask(options, { root, write, install, platform, run, env, execPath, now });
+  if (readEnv(env, "UPDATE_TASK") === "1") return runAsTask(options, { root, write, install, platform, run, env, execPath, now, detect });
   const report = lineReporter(write, { progress });
   const machine = platform === "win32" && machineInstall(root, options.runtimeDirectory, env);
   const task = { root, runtimeDirectory: options.runtimeDirectory, env, platform, run, execPath };

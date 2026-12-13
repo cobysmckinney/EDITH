@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { everyPowerShell, spawnPowerShell, spawnPowerShellSync } from "./powershells.js";
-import { DETECTION_KEY, DETECTION_KEY_POWERSHELL, DETECTION_VALUE, SET_DETECTION_VERSION, detectionRemovalLine, detectionUpdateLines } from "../src/update/detection.js";
+import { DETECTION_KEY, DETECTION_KEY_POWERSHELL, DETECTION_VALUE, SET_DETECTION_VERSION, detectionRemovalLine, detectionScript, detectionUpdateLines, writeDetectionVersion } from "../src/update/detection.js";
 import { elevatedSteps } from "../src/update/elevate.js";
 import { adminRemovalScript, runUninstall } from "../src/update/uninstall.js";
 
@@ -199,6 +199,28 @@ test(`install.ps1 tells a policy block from other refusals (${host.image})`, win
   const result = runText(host, script);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(result.stdout.trim().split(/\r?\n/), cases.map(([, , block]) => `[${block}]`));
+});
+
+// The Wingman Update task's writer (#952): the same text, run through
+// powerShellHost, with the same stand-ins.
+test(`the update task writes the detection value with Set-DetectionVersion, through powerShellHost (read back by ${host.image})`, windowsOnly, (t) => {
+  const programFiles = join(scratch(), "Program Files");
+  const root = join(programFiles, "Wingman", "app");
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, "release.json"), JSON.stringify({ version: "27.1.3" }));
+  const key = `HKCU:\\Software\\WingmanDetectionTest-${randomUUID()}`;
+  t.after(() => runText(host, `Remove-Item -LiteralPath ${psLiteral(key)} -Recurse -Force -ErrorAction SilentlyContinue`));
+  const script = detectionScript(root, { key, programFiles });
+  assert.ok(script.includes(SET_DETECTION_VERSION[0]) && !script.includes("HKLM:"), "Set-DetectionVersion's own lines, on the stand-in key");
+  assert.equal(writeDetectionVersion(root, { script }), "27.1.3");
+  const read = runText(host, `(Get-ItemProperty -LiteralPath ${psLiteral(key)} -Name 'Version').Version`);
+  assert.equal(read.stdout.trim(), "27.1.3");
+  // A copy outside Program Files: nothing written, nothing returned.
+  const outside = join(scratch(), "Apps", "Wingman");
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(outside, "release.json"), JSON.stringify({ version: "27.1.4" }));
+  assert.equal(writeDetectionVersion(outside, { script: detectionScript(outside, { key, programFiles }) }), null);
+  assert.equal(runText(host, `(Get-ItemProperty -LiteralPath ${psLiteral(key)} -Name 'Version').Version`).stdout.trim(), "27.1.3");
 });
 
 // Set-DetectionVersion's own text, with HKLM swapped for a key of this
