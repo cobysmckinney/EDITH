@@ -6,7 +6,7 @@
 import { deleteEnv, envPair, readEnv } from "./env-names.js";
 import { spawn } from "node:child_process";
 import { killProcessTree, stopChildTree } from "./process-tree.js";
-import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, unlinkSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, unlinkSync, statSync } from "node:fs";
 import { join, dirname, basename, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -331,6 +331,13 @@ function parseJobResult(stdout) {
   try { return line ? JSON.parse(line.slice(RESULT_MARKER.length)) : null; } catch { return null; }
 }
 
+// Whether the job names a folder to work in that is not there now (renamed,
+// deleted, or on a drive that is not connected).
+function workspaceMissing(job) {
+  if (!job.workspace) return false;
+  try { return !statSync(job.workspace).isDirectory(); } catch { return true; }
+}
+
 // Launches one job in a child process and resolves with its result. Under
 // Electron, ELECTRON_RUN_AS_NODE makes the same executable behave as Node.
 // env: more variables for the run (OWNER_NOTIFIES_ENV when the scheduler's
@@ -342,7 +349,8 @@ export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = scheduled
   return new Promise((settle) => {
     let settled = false;
     const resolve = (result) => { if (!settled) { settled = true; settle(result); } };
-    const cwd = job.workspace && existsSync(job.workspace) ? job.workspace : homedir();
+    // A run whose folder is gone starts at home only to record that and stop (runJobHere).
+    const cwd = job.workspace && !workspaceMissing(job) ? job.workspace : homedir();
     const runEnv = deleteEnv({ ...process.env, ...env }, "BROWSER_CHANNEL");
     const offers = serve ? envPair("BROWSER_CHANNEL", "1") : {};
     const child = spawn(process.execPath, [MAIN_PATH, "run-job", job.id], {
@@ -934,6 +942,24 @@ export async function runDirectJobHere(job, { notify, kind } = {}) {
     ...(message ? { notice: { message: String(message).slice(0, 480) } } : {}) };
 }
 
+// A task whose folder is gone does not run: in another folder, relative paths
+// and the "inside the workspace" approval checks would reach files the task
+// was never meant to work on. The run is recorded and announced as failed.
+async function failMissingWorkspace(job, { notify }) {
+  const error = `The task's folder no longer exists: ${job.workspace}. Nothing was run. Restore or reconnect the folder, ` +
+    "or set the task up again from the folder it should work in.";
+  const started = new Date().toISOString();
+  // The record names the task's folder, not the one this process was started in.
+  const runRecord = writeRunRecord(job, { started, finished: started, outcome: "Failed", reply: error, errors: [error], sessionId: null,
+    workspace: job.workspace, evidence: "not run" });
+  recordDiagnostic("scheduled_job_workspace_missing", { job: job.id, phase: "run-job" });
+  const message = runNoticeMessage("Failed", error);
+  if (notify) {
+    try { await notify({ title: noticeTitle(job), message }); } catch {}
+  }
+  return { outcome: "Failed", sessionId: null, runRecord, reply: error.slice(0, 2_000), error, notice: { message } };
+}
+
 // With LEARNING_SCHEDULED=1 a run starts a learning review as its task ends,
 // and quitting cancels it. The run gives that work time to finish first: not
 // past BACKGROUND_SETTLE_MS, and never so long that the owner's timeout
@@ -991,6 +1017,7 @@ export async function runJobHere(jobId, { createAgent, notify, limitMs = schedul
   const job = findJob(jobId);
   if (!job) return { outcome: "Missing", error: `No scheduled task with id ${jobId}.` };
   if (isDirectJob(job)) return runDirectJobHere(job, { notify });
+  if (workspaceMissing(job)) return failMissingWorkspace(job, { notify });
   const { createHeadlessUI } = await import("./headless-ui.js");
   const started = new Date().toISOString();
   const ui = createHeadlessUI();

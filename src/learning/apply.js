@@ -140,9 +140,14 @@ export function applyProposal(proposal, { mode, sessionId = "", skills = [], see
 // or failed with an error, it stays for another try or a rejection.
 export function approveSuggestion(id) {
   const result = applySuggestion(findSuggestion(id));
-  // The change is made: a queue that cannot be rewritten must not report it as failed.
-  if (result.status === "applied") { try { takeSuggestion(id); } catch { /* stays listed; rejecting it removes it */ } }
+  if (result.status === "applied") removeApplied(id);
   return result;
+}
+
+// Takes a suggestion whose change is made off the queue. A queue that cannot
+// be rewritten must not report the change as failed.
+export function removeApplied(id) {
+  try { takeSuggestion(id); } catch { /* stays listed; rejecting it removes it */ }
 }
 
 function applySuggestion(suggestion) {

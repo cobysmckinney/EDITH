@@ -116,7 +116,7 @@ export function installTurnLoop(ctx) {
         // one-off run_shell) before anything judges or records them.
         policy.prepareCalls?.(turn, tools);
         telemetry.replyReceived({ round, durationMs: Date.now() - requestedAt, chars: reply.text.length, toolCalls: tools.length, usage: reply.usage });
-        if (tools.length && (round === turn.maxRounds() || turn.finalRound) && !policy.acceptsLastCalls?.(tools)) {
+        if (tools.length && (round === turn.maxRounds() || turn.finalRound) && !policy.acceptsLastCalls?.(tools, turn, reply)) {
           throw turn.finalRound === "deadline" ? budgetError(turn) : policy.roundLimitError(turn);
         }
         if (tools.length) await yieldToEventLoop();

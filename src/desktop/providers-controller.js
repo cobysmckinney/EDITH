@@ -56,11 +56,21 @@ export function createProvidersController({ chats, store = providerStore, listMo
   const { assertIdle, settingsChat } = settingsGuards(chats);
   const view = () => store.providersView();
 
+  // A provider a working chat chose changes (or goes) only once that chat
+  // is idle: its next request must not reach another endpoint mid-task.
+  function assertNotInUse(id) {
+    if (!chats.providersInUse().ids.has(id)) return;
+    let name = "This provider";
+    try { name = store.findProvider(id).name; } catch { /* an unknown id is refused by the store */ }
+    throw new Error(`A chat is working with ${name}. Finish or stop its task before changing or deleting this provider.`);
+  }
+
   async function save(fields) {
     if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.keys(fields).some((key) => !PROVIDER_FIELDS.has(key)) ||
         Object.values(fields).some((value) => typeof value !== "string" || value.length > 4096)) throw new Error("Invalid provider.");
     if (fields.id) checkProviderId(fields.id);
     const { active } = store.providersView();
+    if (fields.id) assertNotInUse(fields.id);
     if (fields.id === active) {
       assertIdle({ requireReady: false });
       if (fields.kind && fields.kind !== (store.findProvider(active).kind || "api") && !fields.model?.trim()) {
@@ -78,7 +88,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
     return store.providersView();
   }
 
-  async function remove(id) { checkProviderId(id); await store.deleteProviderAsync(id); chats.afterSettingsChange(); return store.providersView(); }
+  async function remove(id) { checkProviderId(id); assertNotInUse(id); await store.deleteProviderAsync(id); chats.afterSettingsChange(); return store.providersView(); }
   // A provider switched off after a usage limit, back on before the next day.
   async function enable(id) { checkProviderId(id); await store.enableProviderAsync(id); chats.afterSettingsChange(); return store.providersView(); }
 
@@ -127,7 +137,8 @@ export function createProvidersController({ chats, store = providerStore, listMo
   // Switches provider and model together, from the chat picker or Settings.
   // With a chat: that chat's provider and model (other chats keep theirs and
   // may keep working), which also becomes the default for new chats, the
-  // terminal and scheduled runs. Without one (first-run setup): the default.
+  // terminal and scheduled runs (unless a working chat uses the default).
+  // Without one (first-run setup): the default.
   async function useModel(id, model, chatId) {
     checkProviderId(id); checkModelId(model);
     const global = chatId === undefined || !chats.configured;
@@ -141,6 +152,9 @@ export function createProvidersController({ chats, store = providerStore, listMo
       return store.providersView();
     }
     chats.setModel(chatId, { providerId: id, model: model.trim() });
+    // Another chat working on the default keeps it until it is idle: the
+    // default for new chats is left as it was.
+    if (chats.providersInUse({ except: chatId }).usesDefault) { chats.afterSettingsChange(); return store.providersView(); }
     const values = store.providerConfigValues(await store.activateProviderAsync(id, model.trim()));
     await saveConfig(values);
     Object.assign(env, values);

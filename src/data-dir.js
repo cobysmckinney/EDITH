@@ -36,6 +36,17 @@ export function dataDir({ home = homedir(), env = process.env, fileExists = isFi
   return join(home, LEGACY_DATA_FOLDER_NAME);
 }
 
+// Every folder that is Wingman's data folder or that dataDir() could pick on
+// a later start: the one in use, ~/.edith, ~/.wingman (a write of its marker
+// is enough to move there) and an absolute WINGMAN_HOME. The file tools
+// protect them all (src/paths.js), whichever is in use.
+export function dataDirCandidates({ current = DATA_DIR, home = homedir(), env = process.env } = {}) {
+  const chosen = String(env?.[DATA_DIR_VARIABLE] ?? "").trim();
+  const folders = [current, ...DATA_FOLDER_NAMES.map((name) => join(home, name))];
+  if (chosen && isAbsolute(chosen)) folders.push(resolve(chosen));
+  return [...new Set(folders.map((folder) => resolve(folder)))];
+}
+
 // The folder as people read it: relative to ~ with forward slashes
 // ("~/.edith"), or the full path when it is outside the home folder.
 export function dataDirLabel(dir, { home = homedir() } = {}) {

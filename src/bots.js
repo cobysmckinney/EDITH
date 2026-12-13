@@ -47,9 +47,15 @@ export const isBotId = (id) => typeof id === "string" && BOT_ID_PATTERN.test(id)
 // is recorded as that run's.
 let activeBotRun = null;
 let activeRunStarted = null;
+// The notebook the run has been given (its prompt, its own last save, or a
+// refused save), and whether a save was refused and not yet made again.
+let activeRunNotebook = null;
+let activeRunRefused = false;
 export function setActiveBotRun(id, { started = null } = {}) {
   activeBotRun = id ?? null;
   activeRunStarted = activeBotRun && RUN_STARTED.test(started ?? "") ? started : null;
+  activeRunNotebook = null;
+  activeRunRefused = false;
 }
 export function getActiveBotRun() { return activeBotRun; }
 export function activeBotRunStarted() { return activeRunStarted; }
@@ -169,9 +175,12 @@ function botEdit(id, changes, now) {
     if (changes.enabled !== undefined) next.enabled = changes.enabled === true;
     if (changes.approvalMode !== undefined) next.approval_mode = checkJobApprovalMode(changes.approvalMode);
     if (changes.schedule !== undefined) {
-      const spec = isOnDemand(changes.schedule) ? null : parseSchedule(changes.schedule).spec;
+      const parsed = isOnDemand(changes.schedule) ? null : parseSchedule(changes.schedule);
       // The same schedule spelled another way stays as it was written.
-      if (!sameSchedule(spec, job.schedule)) next.schedule = spec;
+      if (!sameSchedule(parsed?.spec ?? null, job.schedule)) {
+        if (parsed && !nextRunAfter(parsed, now)) throw new Error("That schedule never runs in the future.");
+        next.schedule = parsed?.spec ?? null;
+      }
     }
     // Pausing or resuming by hand replaces "pause again after this run".
     if (changes.enabled !== undefined) delete next.pause_after_run;
@@ -409,6 +418,24 @@ export function writeNotebook(id, text, author = { by: "chat" }) {
   return { changed: true, chars: notebook.length, ...(version ? { version } : {}) };
 }
 
+// writeNotebook for the running run, which sends the whole notebook as it
+// rewrote it from the one it was given. When something else changed it since
+// (the user's correction, saved from the bot's chat or the Bots page), saving
+// would drop that change: nothing is written, and the current notebook is
+// returned as { conflict } for the run to merge and save again.
+export function writeRunNotebook(id, text) {
+  const current = readNotebook(id);
+  if (activeRunNotebook !== null && current !== activeRunNotebook && current !== validateNotebook(text)) {
+    activeRunNotebook = current;
+    activeRunRefused = true;
+    return { changed: false, conflict: current };
+  }
+  const result = writeNotebook(id, text, { by: "run", run: activeRunStarted });
+  activeRunNotebook = readNotebook(id);
+  activeRunRefused = false;
+  return result;
+}
+
 // Puts back version n of the history as the current notebook. It is a new
 // change of its own (Undo last change can take it back), recorded as a
 // restore of n. Returns the notebook text.
@@ -633,6 +660,8 @@ export function handOffPendingChat(id) {
   const through = pendingChat(id).at(-1)?.at ?? null;
   const before = readNotebook(id);
   return () => {
+    // A run whose save was refused and never made again has not taken it in.
+    if (activeBotRun === id && activeRunRefused) return;
     try { if (through && readNotebook(id) !== before) clearPendingChat(id, through); } catch { /* stays queued */ }
   };
 }
@@ -648,6 +677,7 @@ function pendingChatSection(id) {
 // The first message of an unattended bot run.
 export function botRunPrompt(bot, now = new Date()) {
   const notebook = readNotebook(bot.id);
+  if (bot.id === activeBotRun) activeRunNotebook = notebook;
   const firstRun = !notebook && !(bot.runs > 0);
   return [
     `BOT RUN: "${bot.name}" (bot id ${bot.id}), run ${(bot.runs ?? 0) + 1}, started by Wingman's scheduler at ${now.toLocaleString()}.`,

@@ -669,6 +669,12 @@ test("the desktop saves only overrides that differ from defaults, and creates an
   assert.throws(() => createSubagentFromDesktop({ name: "drafter", description: "x", access: "read-only", tools: "all", instructions: "x" }), /already exists/);
   assert.throws(() => createSubagentFromDesktop({ name: "worker", description: "x", access: "act", tools: "all", instructions: "x" }), /built-in/);
   assert.throws(() => createSubagentFromDesktop({ name: "x", description: "x", access: "act", tools: "list", toolList: "no_such_tool", instructions: "x" }), /Unknown tool/);
+  // A loaded custom tool may be listed (#920).
+  const lookupTicket = { type: "function", function: { name: "lookup_ticket", description: "Looks up a ticket", parameters: { type: "object", properties: {} } } };
+  view = createSubagentFromDesktop({ name: "triage", description: "Triage", access: "act", tools: "list", toolList: "lookup_ticket, read_file", instructions: "Triage." },
+    undefined, [lookupTicket]);
+  assert.equal(view.profiles.find((profile) => profile.name === "triage").tools, "lookup_ticket, read_file");
+  rmSync(join(SUBAGENTS_DIR, "triage.md"));
   assert.throws(() => createSubagentFromDesktop({ name: "x", description: "x\ntools: all", access: "admin", tools: "all", instructions: "x" }), /Invalid subagent/);
 
   await saveSubagentsFromDesktop({ enabled: true, profiles: { drafter: { enabled: false } } });

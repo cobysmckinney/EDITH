@@ -109,7 +109,7 @@ export function createSubagentFromDesktop(fields, directory = SUBAGENTS_DIR, cus
   const content = subagentFile({ description, access, tools, toolList, instructions });
   const profile = parseSubagentFile(id, content, { isReadOnlyTool: readOnlyTool(customTools) });
   if (Array.isArray(profile.tools)) {
-    const unknown = profile.tools.filter(tool => !TOOL_DEFINITIONS.some(definition => definition.function.name === tool));
+    const unknown = profile.tools.filter(tool => ![...TOOL_DEFINITIONS, ...customTools].some(definition => definition.function.name === tool));
     if (unknown.length) throw new Error(`Unknown tool: ${unknown.join(', ')}.`);
   }
   mkdirSync(directory, { recursive: true, mode: 0o700 });
