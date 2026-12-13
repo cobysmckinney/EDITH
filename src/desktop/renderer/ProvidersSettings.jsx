@@ -43,7 +43,17 @@ function ModelChoices({ models, filter, onPick }) {
   </div>;
 }
 
-function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
+// Claude Code is the user's own install (#811): the editor says whether it
+// was found and, when not, how to get it.
+function ClaudeCodeNote({ status }) {
+  if (status && !status.installed) return <div className="wide" role="status">
+    <p className="form-error">{status.problem}</p>
+    {status.setupUrl && <button type="button" className="outline-button small-button" onClick={() => api.openExternal(status.setupUrl).catch(() => {})}>How to install Claude Code</button>}
+  </div>;
+  return <p className="wide">Wingman uses your own Claude Code{status?.path ? <> ({status.path})</> : null} and its sign-in on this computer. Check the connection to list the available models. Wingman handles tool actions and permissions.</p>;
+}
+
+function ProviderEditor({ provider, onSaved, onCancel, useAfterSave, claudeCode }) {
   const [values, setValues] = useState(() => initialValues(provider));
   const [models, setModels] = useState(null);
   const [check, setCheck] = useState(null);
@@ -142,7 +152,8 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
           <option value={OTHER_PRESET}>Other (OpenAI-compatible)</option>
         </select>
       </Field>}
-      {values.kind !== 'api' && <p className="wide">{values.kind === 'codex' ? 'Install Codex and run codex login on this computer.' : 'Sign in with Claude Code on this computer.'} Wingman uses that local sign-in. Check the connection to list the available models. Wingman handles tool actions and permissions.</p>}
+      {values.kind === 'codex' && <p className="wide">Install Codex and run codex login on this computer. Wingman uses that local sign-in. Check the connection to list the available models. Wingman handles tool actions and permissions.</p>}
+      {values.kind === 'claude' && <ClaudeCodeNote status={claudeCode} />}
       <Field label="Name" hint="How it appears in the model picker.">
         <input value={values.name} onChange={event => change('name', event.target.value)} placeholder={preset?.name ?? (values.kind === 'api' ? 'My server' : '')} />
       </Field>
@@ -250,7 +261,7 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
   return <SettingsGroup id="settings-providers" title="Providers" action={addButton}
     description="The services Wingman can send your messages to. Switch between them from the model picker in the chat.">
       {view.providers.map(provider => editing === provider.id
-        ? <ProviderEditor key={provider.id} provider={provider} onSaved={saved} onCancel={() => setEditing(null)} />
+        ? <ProviderEditor key={provider.id} provider={provider} onSaved={saved} onCancel={() => setEditing(null)} claudeCode={view.claudeCode} />
         : <div key={provider.id} className="provider-row">
           <div className="row-main">
             <div className="row-title"><span>{provider.name}</span>
@@ -259,9 +270,10 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
               <span className="tag">{MODE_LABEL[provider.toolMode]}</span>
               {provider.modelProfile && <span className="tag" title={`Model profile${provider.modelProfile.chosen ? ', chosen in Edit' : ', detected'}: ${provider.modelProfile.description}`}>{provider.modelProfile.label}</span>}
               {(!provider.kind || provider.kind === 'api') && !provider.keyConfigured && <span className="tag tag-rose">No key</span>}
+              {provider.kind === 'claude' && view.claudeCode && !view.claudeCode.installed && <span className="tag tag-rose" title={view.claudeCode.problem}>Claude Code not installed</span>}
               {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit. Wingman uses it again the next day.">Usage limit, off {offUntilLabel(provider)}</span>}
             </div>
-            <div className="row-sub">{provider.kind === 'codex' ? 'Local Codex sign-in' : provider.kind === 'claude' ? 'Local Claude Code sign-in' : provider.apiUrl}{provider.id === view.active && view.model ? `, ${view.model}` : ''}{view.balance?.enabled && provider.catalogSize ? `, ${provider.catalogSize} models listed` : ''}</div>
+            <div className="row-sub">{provider.kind === 'codex' ? 'Local Codex sign-in' : provider.kind === 'claude' ? (view.claudeCode?.installed === false ? 'Claude Code is not installed on this computer. Edit for how to get it' : 'Your Claude Code and its sign-in') : provider.apiUrl}{provider.id === view.active && view.model ? `, ${view.model}` : ''}{view.balance?.enabled && provider.catalogSize ? `, ${provider.catalogSize} models listed` : ''}</div>
           </div>
           <div className="provider-actions">
             {providerOff(provider) && <button type="button" className="outline-button small-button" title="Use it again now, for example after raising its limit"
@@ -271,7 +283,7 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
             {provider.id !== view.active && <ConfirmButton className="text-button small-button" confirmLabel="Confirm delete" onConfirm={() => remove(provider.id)}>Delete</ConfirmButton>}
           </div>
         </div>)}
-    {editing === 'new' && <ProviderEditor onSaved={saved} onCancel={view.providers.length ? () => setEditing(null) : null} useAfterSave={!view.providers.length} />}
+    {editing === 'new' && <ProviderEditor claudeCode={view.claudeCode} onSaved={saved} onCancel={view.providers.length ? () => setEditing(null) : null} useAfterSave={!view.providers.length} />}
     <BalancingSettings view={view} onChanged={onChanged} onError={onError} />
   </SettingsGroup>;
 }
