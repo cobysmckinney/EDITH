@@ -15,7 +15,7 @@ Node.js 24 or newer. Run `npm ci` once, then:
 | `npm test` | The test suite. |
 | `npm run test:desktop` | The desktop smoke test: the real Electron window with an isolated home and a local fake provider (`test/desktop-smoke.js`). `-- --setup` starts without configuration and goes through first-run setup. Its checks use the page's own focus, so it passes with another window in front; `-- --os-focus` (CI) also checks what needs the operating system's focus (the system clipboard, typing into a page), and `-- --window-in-front` puts a window of its own in front of the app's to check that. |
 | `npm run budget:update` | Record the request budget snapshot again (`test/fixtures/request-budget.json`) after a change that makes requests larger or smaller on purpose. |
-| `npm run build` | Rebuild the renderer (`build:desktop`) and the website's demo (`build:site`). |
+| `npm run build` | Regenerate the desktop bridge (`build:ipc`: `src/desktop/preload.cjs` and the method tables in `src/desktop/PROTOCOL.md`, from `src/desktop/ipc/`), then rebuild the renderer (`build:desktop`) and the website's demo (`build:site`). |
 | `npm run docs:build` | Rebuild the generated parts of `docs/`. |
 | `npm run site:record` | Record the demo's runs again (Windows). |
 | `npm run release:vendored` | Build the vendored bundle. |

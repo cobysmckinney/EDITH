@@ -1,19 +1,26 @@
-// The desktop's IPC surface is written in four places: the handlers in the
-// main process (src/desktop/main.js, and history.js which main hands
-// `handle`), the bridge in src/desktop/preload.cjs, its description in
-// src/desktop/PROTOCOL.md and the website demo's stand-in window.edith
-// (site/demo/backend.js). These checks keep them in step (#262).
+// The desktop's IPC surface is declared once, in the tables in
+// src/desktop/ipc/ (#772). From them scripts/build-ipc.js writes the bridge
+// (src/desktop/preload.cjs) and the method tables in PROTOCOL.md, and main's
+// handle() checks every call with them. These checks keep the rest in step:
+// the handlers in the main process (src/desktop/main.js, and history.js which
+// main hands `handle`), the renderer, and the website demo's stand-in
+// window.edith (site/demo/backend.js) (#262).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import vm from "node:vm";
-import { createDemoBackend } from "../site/demo/backend.js";
+import { createDemoBackend, DEMO_REFUSES } from "../site/demo/backend.js";
 import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN } from "../src/desktop/ids.js";
 import { ARTIFACT_ID } from "../src/artifacts/store.js";
+import { IPC_METHODS, IPC_CHANNELS, declarationProblems, methodForChannel } from "../src/desktop/ipc/index.js";
+import * as contract from "../src/desktop/ipc/contract.js";
+import { arg, chat, method, v } from "../src/desktop/ipc/declare.js";
+import { staleIpcFiles, renderPreload, renderProtocol, signature } from "../scripts/build-ipc.js";
 
 const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const preloadSource = source("src/desktop/preload.cjs");
 const protocol = source("src/desktop/PROTOCOL.md");
+const declared = (path) => IPC_METHODS.find((entry) => entry.path === path);
 
 // Every channel main registers: handle('name', ...) calls, plus the browser
 // actions registered in one loop.
@@ -27,11 +34,6 @@ function mainChannels() {
     }
   }
   return channels;
-}
-
-// Every channel the preload invokes (directly, or through its chat and tab helpers).
-function preloadChannels() {
-  return new Set([...preloadSource.matchAll(/\b(?:invoke|callChat|callTab)\('([^']+)'/g)].map((match) => match[1]));
 }
 
 // The preload run as Electron would run it, with a stand-in electron module:
@@ -78,26 +80,84 @@ function rendererCalls() {
 
 const minimalRecording = { recordedAt: "2026-01-01T00:00:00.000Z", model: "demo", data: {}, scenarios: [] };
 
-test("main registers exactly the channels the preload invokes", () => {
-  const main = mainChannels(), preload = preloadChannels();
-  assert.ok(main.size > 80 && preload.size > 80, `found ${main.size} handlers and ${preload.size} preload channels`);
-  assert.deepEqual([...preload].filter((channel) => !main.has(channel)).sort(), [], "invoked by the preload, handled nowhere");
-  assert.deepEqual([...main].filter((channel) => !preload.has(channel)).sort(), [], "handled in main, unreachable from the renderer");
+test("the generated preload and PROTOCOL.md method tables are current", () => {
+  assert.deepEqual(staleIpcFiles(), [], "Run npm run build:ipc and commit the result");
+  const scripts = JSON.parse(source("package.json")).scripts;
+  assert.equal(scripts["build:ipc"], "node scripts/build-ipc.js");
+  assert.match(scripts.build, /^npm run build:ipc && /, "npm run build writes them first");
+});
+
+test("the tables are consistent, and an inconsistent one is caught", () => {
+  assert.deepEqual(declarationProblems(), []);
+  const problems = declarationProblems([
+    method("a.b", "x"), method("a.c", "x"), method("a", "y"),
+    method("d", "z", { params: [arg("n", ["nope"]), arg("m", v.string({ pattern: "NOPE" }), { shape: ["nope"] })], invalid: "No." }),
+    method("e", "w", { params: [arg("n", v.boolean())] }),
+  ]);
+  assert.deepEqual(problems, ["a.c: channel x declared twice", "a: declared twice", 'd(n): unknown check ["nope"]',
+    "d(m): unknown pattern NOPE", "d(m): unknown shape nope", "e(n): checked, but the method has no refusal"]);
+});
+
+test("main registers exactly the channels the tables declare", () => {
+  const main = mainChannels(), channels = new Set(IPC_CHANNELS);
+  assert.ok(main.size > 80 && channels.size > 80, `found ${main.size} handlers and ${channels.size} declared channels`);
+  assert.deepEqual([...channels].filter((channel) => !main.has(channel)).sort(), [], "declared, handled nowhere");
+  assert.deepEqual([...main].filter((channel) => !channels.has(channel)).sort(), [], "handled in main, undeclared");
+  assert.throws(() => methodForChannel("not-a-channel"), /No IPC declaration for not-a-channel/);
+});
+
+// Every handler is registered through handle(), which runs the channel's
+// checks before the handler sees the arguments.
+test("main checks every call with the same table before its handler runs", () => {
+  const main = source("src/desktop/main.js");
+  const handle = main.slice(main.indexOf("function handle(name, handler) {"), main.indexOf("\n}\n", main.indexOf("function handle(name, handler) {")));
+  assert.match(handle, /const method = methodForChannel\(name\);/);
+  assert.match(handle, /ipcMain\.handle\(`\$\{CHANNEL_PREFIX\}\$\{name\}`/);
+  assert.match(handle, /throw new Error\('Untrusted desktop request\.'\);\n {4}\}\n {4}return handler\(\.\.\.checkArguments\(method, args\)\);/);
+  assert.equal(main.match(/ipcMain\.handle\(/g).length, 1, "main.js registers only through handle()");
+  assert.doesNotMatch(source("src/desktop/history.js"), /ipcMain/, "history.js registers through main's handle()");
+  // What main receives has crossed IPC already: the preload's own steps are not run again.
+  const attach = methodForChannel("chats:attach-paths");
+  assert.deepEqual(contract.checkArguments(attach, ["chat-0123456789ab", ["C:/a"]]), ["chat-0123456789ab", ["C:/a"]]);
+  // A call that skipped the preload is refused in main with the preload's sentence.
+  const check = (channel, ...args) => () => contract.checkArguments(methodForChannel(channel), args);
+  assert.throws(check("chats:settle", "chat-0123456789ab", "yes"), /^Error: Invalid settle request\.$/);
+  assert.throws(check("chats:settle", "chat-x", "yes"), /^Error: Invalid settle request\.$/, "the chat is checked last");
+  assert.throws(check("chats:settle", "chat-x"), /^Error: Invalid chat\.$/);
+  assert.throws(check("browser:navigate", "t1", 5), /Invalid address\./);
+  assert.throws(check("artifacts:show", "chat-x", "x1"), /Invalid artifact\./);
+  assert.throws(check("learning-suggestion", "s1", "reject", "edited"), /Invalid suggestion\./);
+});
+
+test("checks fill defaults, send copies and leave out an optional argument not given", () => {
+  const check = (channel, ...args) => contract.checkArguments(methodForChannel(channel), args);
+  assert.deepEqual(check("chats:settle", "chat-0123456789ab"), ["chat-0123456789ab", true]);
+  const first = check("chats:submit", "chat-0123456789ab", "hi"), second = check("chats:submit", "chat-0123456789ab", "hi");
+  assert.deepEqual(first, ["chat-0123456789ab", "hi", []]);
+  assert.notEqual(first[2], second[2], "each call gets its own default");
+  assert.deepEqual(check("browser:bounds", { x: 1, y: 2, width: 3, height: 4, extra: 5 }), [{ x: 1, y: 2, width: 3, height: 4 }]);
+  assert.deepEqual(check("overview", "x".repeat(41)), [null]);
+  assert.deepEqual(check("use-model", "openai", "gpt"), ["openai", "gpt"]);
+  assert.deepEqual(check("use-model", "openai", "gpt", "chat-0123456789ab"), ["openai", "gpt", "chat-0123456789ab"]);
+  assert.deepEqual(check("script-import", "0".repeat(32), { name: "a", description: "", overwrite: 1, path: "C:/x" }),
+    ["0".repeat(32), { name: "a", description: "", overwrite: false }]);
+  assert.deepEqual(check("learning-suggestion", "s1", "approve", "edited"), ["s1", "approve", "edited"]);
 });
 
 test("every window.edith method is described in PROTOCOL.md", () => {
   const { methods } = paths(exposedBridge());
   const undocumented = [...methods].filter((path) => !protocol.includes(`${path.split(".").at(-1)}(`));
   assert.deepEqual(undocumented, []);
+  for (const entry of IPC_METHODS) assert.ok(protocol.includes(`| \`${entry.path.replace(/[^.]+$/, "")}${signature(entry)}\` |`), `${entry.path} is in Every method`);
 });
 
 // #684: a caller written from the document must not be refused by the preload.
 test("PROTOCOL.md gives the permission methods the arguments the preload requires", async () => {
-  for (const method of ["removePermission", "movePermission"]) {
-    const parameters = new RegExp(`\\b${method}: \\(([^)]*)\\) =>`).exec(preloadSource)?.[1];
-    assert.ok(parameters, `${method} is in the preload`);
-    assert.ok(protocol.includes(`\`${method}(${parameters})\``), `PROTOCOL.md lists ${method}(${parameters})`);
+  for (const path of ["removePermission", "movePermission"]) {
+    assert.ok(protocol.includes(`\`${signature(declared(path))}\``), `PROTOCOL.md lists ${signature(declared(path))}`);
   }
+  assert.equal(signature(declared("removePermission")), "removePermission(index, id)");
+  assert.equal(signature(declared("movePermission")), "movePermission(index, direction, id)");
   const bridge = exposedBridge();
   await assert.rejects(bridge.removePermission(0), /Invalid rule removal/);
   await assert.rejects(bridge.movePermission(0, "up"), /Invalid rule move/);
@@ -118,7 +178,7 @@ test("the older single-chat bridge is gone", () => {
     "attachDialog", "openDebugFolder", "chats.shown", "chats.show", "chats.markSeen"]) {
     assert.ok(!methods.has(retired), `${retired} is not on window.edith`);
   }
-  assert.doesNotMatch(preloadSource, /\bshown\b|\bswitching\b/);
+  assert.ok(!IPC_METHODS.some((entry) => /\bshown\b|\bswitching\b/.test(`${entry.path} ${entry.channel}`)));
   assert.doesNotMatch(protocol, /Older single-chat API|chats\.shown\(\)/);
 });
 
@@ -134,6 +194,12 @@ test("ready() makes one IPC call and fetches no snapshot", async () => {
   exposed.chats.onEvent(() => {});
   assert.deepEqual(await exposed.ready(), { activeChatId: "chat-0123456789ab" });
   assert.deepEqual(calls, ["edith:ready"]);
+});
+
+test("the bridge has exactly the declared methods, frozen", () => {
+  const bridge = exposedBridge();
+  assert.deepEqual([...paths(bridge).methods].sort(), IPC_METHODS.map((entry) => entry.path).sort());
+  assert.ok(Object.isFrozen(bridge) && Object.isFrozen(bridge.chats) && Object.isFrozen(bridge.browser));
 });
 
 test("the renderer calls only what the bridge has, and the demo stands in for nothing else", () => {
@@ -154,8 +220,28 @@ const NOT_CALLED_BY_NAME = new Map([
 test("the renderer calls every bridge method, apart from a listed few (#561)", () => {
   const calls = rendererCalls();
   const unused = [...paths(exposedBridge()).methods].filter((path) => !calls.has(path) && !NOT_CALLED_BY_NAME.has(path)).sort();
-  assert.deepEqual(unused, [], "on window.edith but never called: remove them (main's handler, PROTOCOL.md, the demo) or list them here");
+  assert.deepEqual(unused, [], "on window.edith but never called: remove them (its table entry, main's handler, the demo) or list them here");
   for (const path of NOT_CALLED_BY_NAME.keys()) assert.ok(!calls.has(path), `${path} is called now: take it off the list`);
+});
+
+// Every method is answered by the demo or listed as refused there: a method
+// added to a table fails here until the demo covers it.
+test("the demo answers or explicitly refuses every method", async () => {
+  const { api } = createDemoBackend(minimalRecording);
+  const answered = (path) => {
+    let object = api;
+    for (const key of path.split(".")) {
+      if (!object || !Object.keys(object).includes(key)) return false;
+      object = object[key];
+    }
+    return typeof object === "function";
+  };
+  const paths = new Set(IPC_METHODS.map((entry) => entry.path));
+  assert.deepEqual(IPC_METHODS.filter((entry) => !answered(entry.path)).map((entry) => entry.path), [], "neither answered nor listed in DEMO_REFUSES");
+  assert.deepEqual(DEMO_REFUSES.filter((path) => !paths.has(path)), [], "DEMO_REFUSES lists methods the bridge does not have");
+  assert.equal(new Set(DEMO_REFUSES).size, DEMO_REFUSES.length);
+  await assert.rejects(api.browser.navigate("t1", "x"), /demo/);
+  await assert.rejects(api.dictation.transcribe(), /demo/);
 });
 
 test("every method the renderer calls is in the demo, or refused there by its read-only fallback", async () => {
@@ -181,6 +267,9 @@ test("the preload's id patterns are the canonical ones", () => {
   assert.equal(literal("CHAT_ID"), CHAT_ID_PATTERN.source);
   assert.equal(literal("BOT_ID"), BOT_ID_PATTERN.source);
   assert.equal(literal("ARTIFACT_ID"), ARTIFACT_ID.source);
+  assert.equal(contract.CHAT_ID.source, CHAT_ID_PATTERN.source);
+  assert.equal(contract.BOT_ID.source, BOT_ID_PATTERN.source);
+  assert.equal(contract.ARTIFACT_ID.source, ARTIFACT_ID.source);
   // The preload passes session ids on as they are; main checks them.
   assert.doesNotMatch(preloadSource, /A-Za-z0-9_-\]\{1,96\}/);
 });
@@ -197,4 +286,33 @@ test("desktop handlers accept every session id the session store does", async ()
   for (const file of ["src/desktop/main.js", "src/desktop/chats.js", "src/desktop/background.js"]) {
     assert.doesNotMatch(source(file), /\/\^chat-\[0-9a-f\]\{12\}\$\/|\/\^\[A-Za-z0-9\]\[A-Za-z0-9\._-\]\{0,159\}\$\//, `${file} imports its id patterns`);
   }
+});
+
+test("the preload imports nothing but electron and carries no documentation", () => {
+  const preload = renderPreload();
+  assert.doesNotMatch(preload, /^\s*(?:import|export)\b/m, "a sandboxed preload cannot import or export");
+  assert.equal([...preload.matchAll(/\brequire\(/g)].length, 1);
+  assert.doesNotMatch(preload, /"doc":/, "PROTOCOL.md's notes stay out of the window");
+  assert.match(preload, /^contextBridge\.exposeInMainWorld\(BRIDGE_NAME, createBridge\(\{ ipcRenderer, webUtils \}, METHODS\)\);$/m);
+  // The bridge's names are written in one place, for the rename (#766).
+  assert.equal(contract.BRIDGE_NAME, "edith");
+  assert.equal(contract.CHANNEL_PREFIX, "edith:");
+  assert.equal(contract.EVENT_CHANNEL, "edith:event");
+  for (const file of ["src/desktop/main.js", "src/desktop/ipc/bridge.js"]) {
+    assert.doesNotMatch(source(file), /'edith:(?!quit')|`edith:/, `${file} names the bridge through contract.js`);
+  }
+  const count = (text) => text.match(/edith[:'"]/g)?.length ?? 0;
+  assert.equal(count(preloadSource), count(source("src/desktop/ipc/contract.js")), "the preload names the bridge only in contract.js's copy");
+});
+
+test("a generated part of PROTOCOL.md without its markers is an error, not a silent skip", () => {
+  assert.throws(() => renderProtocol("# Desktop chat protocol\n"), /needs exactly one generated part "chats"/);
+  const twice = protocol + protocol.slice(protocol.indexOf("<!-- BEGIN GENERATED ipc chats"));
+  assert.throws(() => renderProtocol(twice), /exactly one generated part "chats"/);
+});
+
+test("a method's signature in PROTOCOL.md comes from its parameters", () => {
+  const settle = method("chats.settle", "chats:settle", { params: [chat(), arg("settled", v.boolean(), { default: true })], invalid: "x" });
+  assert.equal(signature(settle), "settle(chatId, settled = true)");
+  assert.equal(signature(method("a.b", "c", { params: [arg("q", null, { default: "" }), arg("n", null, { optional: true })] })), "b(q = '', n?)");
 });
