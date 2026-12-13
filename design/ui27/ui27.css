@@ -22,7 +22,7 @@
   --ground: #fff; --rail: #fff; --panel: #fff; --raised: #f4f4f5; --control: #f4f4f5; --hover: #f0f0f2;
   --line: #e7e7ea; --line-strong: #d4d4d8; --ink: #0a0a0a; --muted: #52525b; --faint: #6b6b74;
   --primary: #0a0a0a; --primary-hover: #27272a; --on-primary: #fff;
-  --success: #178a52; --success-tint: #e8f6ee; --attention: #a8590a; --attention-tint: #fff4e5;
+  --success: #137a48; --success-tint: #e8f6ee; --attention: #a8590a; --attention-tint: #fff4e5;
   --danger: #c2352b; --danger-tint: #fdecea; --focus: #6d4ae0; --working: #6d4ae0; --working-tint: #f1edfd;
   --well: #fafafa; --shadow: #0000001f; --scrim: #0000004d; --code-tint: #0a0a0a0d; --glow-strength: .6;
 }
