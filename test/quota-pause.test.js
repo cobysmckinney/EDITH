@@ -105,7 +105,8 @@ test("unattended runs and limits without a known reset are not paused", async ()
 });
 
 test("earlier tasks' tool results are sent shortened; the current task's and the saved history stay whole", async () => {
-  writeFileSync(join(workspace, "big.txt"), `START ${"x".repeat(12_000)} END`);
+  // Within what a request carries of one result (#793).
+  writeFileSync(join(workspace, "big.txt"), `START ${"x".repeat(11_000)} END`);
   const sent = [];
   let round = 0;
   const api = async (messages) => {
@@ -123,8 +124,8 @@ test("earlier tasks' tool results are sent shortened; the current task's and the
   assert.doesNotMatch(sent[2], /omitted to save tokens/, "a continued task keeps its own results whole");
   await agent.submit("Something new");
   assert.match(sent[3], /omitted to save tokens/);
-  assert.ok(sent[3].length < sent[2].length - 8_000);
-  assert.match(JSON.stringify(agent.conversation), /x{12000}/, "the saved history is unchanged");
+  assert.ok(sent[3].length < sent[2].length - 7_000);
+  assert.match(JSON.stringify(agent.conversation), /x{11000}/, "the saved history is unchanged");
   agent.quit();
 });
 
