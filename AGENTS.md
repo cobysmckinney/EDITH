@@ -143,6 +143,10 @@ that protect the folder by name match every name it has had or will have.
   The installers (site/public/install.*) never install Node.js.
 - Keep the renderer sandboxed and context-isolated, with Node integration disabled.
   Expose only narrow validated IPC methods; never render model output as raw HTML.
+  Each method is declared once in src/desktop/ipc/<domain>.js (its channel and
+  argument checks, #772); `npm run build:ipc` generates src/desktop/preload.cjs
+  and PROTOCOL.md's method tables from them, and main's handle() runs the same
+  checks before the handler. Never edit the preload by hand.
 - Conversation and composer come first. Show the model's live work inline in each
   reply (thinking indicator, tool steps with status, a live status line) and fold
   it into a one-line summary when the reply finishes. Diagnostics stay on demand.

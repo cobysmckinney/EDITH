@@ -282,6 +282,9 @@ an isolated home folder. Tools really run there. Paths are rewritten to
 details of the computer it ran on.
 
 - After renderer changes: `npm run build:site`.
+- A new bridge method (a table in `src/desktop/ipc/`) needs an answer in
+  `site/demo/backend.js`, or its path in `DEMO_REFUSES` there;
+  test/desktop-ipc-parity.test.js fails until it has one.
 - After changes to the protocol, tools or their output: `npm run site:record`,
   then `npm run build:site`. Windows only (the scenarios use PowerShell).
 - New scenario: add it to `site/demo/scenarios.js` and a task button (the

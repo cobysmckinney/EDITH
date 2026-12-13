@@ -288,10 +288,12 @@ test("credential prompt: the renderer gets no secret back and only answerCredent
   ui.cancelModal();
   assert.equal(await cancelled, null);
 
-  // The preload, main handler and chat manager all expose the narrow channel.
-  const preload = readFileSync(new URL("../src/desktop/preload.cjs", import.meta.url), "utf8");
-  assert.match(preload, /answerCredential: \(chatId, requestId, value\) =>/);
-  assert.match(preload, /chats:answer-credential/);
+  // The bridge's table, main handler and chat manager all expose the narrow channel.
+  const { methodForChannel } = await import("../src/desktop/ipc/index.js");
+  const declared = methodForChannel("chats:answer-credential");
+  assert.equal(declared.path, "chats.answerCredential");
+  assert.deepEqual(declared.params.map((param) => param.name), ["chatId", "requestId", "value"]);
+  assert.deepEqual(declared.params[2].check, ["credential"], "only { username, password } or null leaves the window");
   const main = readFileSync(new URL("../src/desktop/main.js", import.meta.url), "utf8");
   assert.match(main, /handle\('chats:answer-credential'/);
 });
