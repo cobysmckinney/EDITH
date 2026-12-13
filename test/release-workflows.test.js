@@ -221,7 +221,7 @@ test("release.yml: nightly beta from next, stable from master by hand, and the s
   assert.doesNotMatch(on, /\bpush:/);
   const all = jobs(text);
   assert.deepEqual(Object.keys(all), ["plan", "approve", "test-linux", "test-windows", "build", "sign-manifest", "draft", "candidate-linux",
-    "candidate-windows", "publish", "deploy-site", "live-check", "discard"]);
+    "candidate-windows", "upgrade-e2e", "publish", "deploy-site", "live-check", "discard"]);
   assert.match(all.plan, /ref: \$\{\{ steps\.nightly\.outputs\.sha \|\| \(steps\.mode\.outputs\.channel == 'stable' && 'master' \|\| 'next'\) \}\}/);
   // A scheduled beta follows a green nightly of next (#803), from the commit it tested.
   assert.match(all.plan, /- id: nightly\n\s+name: .*\n\s+if: github\.event_name == 'schedule'/);
@@ -241,7 +241,12 @@ test("release.yml: nightly beta from next, stable from master by hand, and the s
   assert.match(all["live-check"], /node scripts\/verify-install\.js --dir "\$RUNNER_TEMP\/live" --commit "\$SHA"/);
   assert.match(all["candidate-windows"], /release-candidate\.js check-signatures/);
   assert.match(all["candidate-windows"], /release-candidate\.js bridge-test --state release\/state --channel "\$CHANNEL" --base "\$BASE" --commit "\$SHA"/);
-  assert.match(all.publish, /needs: \[plan, draft, candidate-linux, candidate-windows\]/);
+  // #826: the 6.4 → 27.1 upgrade test, per user and under Program Files, before anything is published.
+  assert.match(all["upgrade-e2e"], /needs: \[plan, build\]/);
+  assert.match(all["upgrade-e2e"], /mode: \[per-user, per-machine\]/);
+  assert.match(all["upgrade-e2e"], /WINGMAN_E2E_MACHINE: \$\{\{ matrix\.mode == 'per-machine' && '1' \|\| '' \}\}\n\s+run: node scripts\/upgrade-e2e\.js --mode "\$MODE" --release release\/build\/release --deps release\/build\/deps/);
+  assert.match(all.publish, /needs: \[plan, draft, candidate-linux, candidate-windows, upgrade-e2e\]/);
+  assert.match(all.publish, /needs\.upgrade-e2e\.result == 'success'/);
   // The manifest is always last (#725): published and checked assets, then release-state.
   const steps = ["release-github.js publish", "release-github.js check", "release-state.js publish", "git push origin HEAD:release-state"].map((needle) => all.publish.indexOf(needle));
   assert.deepEqual([...steps].sort((a, b) => a - b), steps);

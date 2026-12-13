@@ -145,6 +145,8 @@ test('shortcuts, the sign-in entry and relaunch run the runtime the desktop runs
 const RUNTIME_STARTS = {
   'scripts/install-wingman.ps1': 'unpacks the pinned runtime under Program Files\\Wingman\\electron; shortcuts and edith.cmd run that electron.exe',
   'scripts/install-wingman.sh': 'macOS and Linux: Node.js, no pinned runtime',
+  'scripts/upgrade-e2e.js': 'the upgrade test (GitHub Actions only): the prepared runtime, copied to where 6.4\'s installer finds it, runs every Wingman process',
+  'scripts/upgrade-e2e-probe.js': 'the upgrade test\'s probe: 6.4\'s elevated update of the installed electron.exe, as its desktop runs it',
   'site/public/install.ps1': 'unpacks the pinned runtime (its own copy of the pin, test/site.test.js) under Program Files\\Wingman\\electron',
   'site/public/install.sh': 'macOS and Linux: Node.js, no pinned runtime',
   'src/artifacts/pdf-runtime.js': 'PDF printing: resolveElectronExecutable',

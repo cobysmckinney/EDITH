@@ -12,7 +12,7 @@ import { join, win32 } from "node:path";
 import { ADMIN_TEMP_PREFIX, adminOnlyDacl, adminTempLines, makeAdminTemp, useAdminTemp, withAdminTemp } from "../src/update/admin-temp.js";
 import { REMOVE_TREE_NO_FOLLOW_BODY, removeTreeNoFollowLines } from "../src/update/remove-tree-powershell.js";
 import { runUpdate } from "../src/update/update-cli.js";
-import { runsElevated } from "../src/update/uninstall.js";
+import { adminStepsLauncher, runsElevated } from "../src/update/uninstall.js";
 import { windowsSystemTool } from "../src/windows-system.js";
 import { everyPowerShell, spawnPowerShellSync } from "./powershells.js";
 
@@ -227,6 +227,23 @@ test(`the elevated steps stop before running anything when their temporary folde
   assert.doesNotMatch(result.stdout, /ran/);
   assert.match(result.stdout + result.stderr, /could not limit .* to administrators, so nothing was run/);
 });
+
+// The uninstaller's administrator's steps (#826): started by a PowerShell
+// that ends at once, they run after it, in a PowerShell of their own. A
+// PowerShell started detached (no console) ran nothing.
+test(`the uninstaller's administrator's steps run after the PowerShell that starts them has ended (${host.image})`, windowsOnly, async (t) => {
+  const base = folder(t);
+  const said = join(base, "ran.txt");
+  const steps = `Start-Sleep -Seconds 3\r\nSet-Content -LiteralPath '${said.replaceAll("'", "''")}' -Value $PID`;
+  const started = spawnPowerShellSync(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(adminStepsLauncher(host.path), "utf16le").toString("base64")],
+    { encoding: "utf8", windowsHide: true, env: { ...process.env, WINGMAN_ADMIN_STEPS: Buffer.from(steps, "utf16le").toString("base64") } });
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+  assert.equal(existsSync(said), false, "not yet: the starting PowerShell does not wait for them");
+  for (let waited = 0; waited < 60 && !existsSync(said); waited++) await new Promise((done) => setTimeout(done, 500));
+  assert.match(readFileSync(said, "utf8").trim(), /^\d+$/, "the steps ran");
+  const uninstall = read("src/update/uninstall.js");
+  assert.doesNotMatch(/function runAdminSteps[\s\S]*?\n\}/.exec(uninstall)[0], /detached/, "a detached PowerShell runs nothing");
+});
 }
 
 // --- Remove-TreeNoFollow ------------------------------------------------------------
@@ -291,7 +308,7 @@ test("elevated and SYSTEM code sets TEMP and TMP to the administrators' temporar
   const elevate = read("src/update/elevate.js");
   assert.ok(elevate.includes("withAdminTemp(script ?? elevatedSteps({ program, args, env, outputId, after }))"), "every elevated step, the update's and the uninstaller's");
   const uninstall = read("src/update/uninstall.js");
-  assert.match(uninstall, /function runAdminSteps[\s\S]*?Buffer\.from\(withAdminTemp\(script\), "utf16le"\)/, "the uninstaller's steps when it already runs as an administrator");
+  assert.match(uninstall, /function runAdminSteps[\s\S]*?const steps = Buffer\.from\(withAdminTemp\(script\), "utf16le"\)/, "the uninstaller's steps when it already runs as an administrator");
   const cli = read("src/update/update-cli.js");
   assert.match(cli, /async function runAsTask[\s\S]*?releaseTemp = platform === "win32" \? useAdminTemp\(/, "the update task (SYSTEM)");
   assert.match(cli, /export async function runUpdate\([\s\S]*?const releaseTemp = adminTempFor\(root/, "the elevated update");
