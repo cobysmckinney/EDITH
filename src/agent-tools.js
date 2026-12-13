@@ -47,7 +47,8 @@ export const AGENT_TOOL_DEFINITIONS = [
     subagents: false,
     function: {
       name: "use_skill",
-      description: "Load a workflow from the skill index when the task matches its description. Its full instructions then appear in WINGMAN TURN CONTEXT until the user moves on to a different task.",
+      description: "Load a workflow from SKILLS & WORKFLOWS when the task matches it, in the same reply as your first action " +
+        "(it only reads). Its instructions are then added to the conversation for the current task.",
       parameters: {
         type: "object",
         properties: { name: { type: "string", description: "Skill name from the skill index." } },
@@ -160,7 +161,10 @@ export function createAgentToolHandlers({ setPlan, findSkill, activateSkill, que
       const skill = findSkill(args.name);
       if (!skill) return { error: `No skill named ${args.name}. Check the skill index.` };
       activateSkill(skill.name);
-      return { action: "skill_loaded", name: skill.name, note: "Its instructions are in WINGMAN TURN CONTEXT from the next step on." };
+      // The request builder adds the instructions where this conversation
+      // gets them (src/protocol.js, deliveries): after this result, or in
+      // WINGMAN TURN CONTEXT for a provider that may not see history.
+      return { action: "skill_loaded", name: skill.name, note: "Follow its instructions for the current task." };
     },
     view_image(args = {}) {
       try {

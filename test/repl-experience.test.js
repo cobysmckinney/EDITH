@@ -10,7 +10,7 @@ import { createReplUI } from "../src/repl.js";
 import { editorCommand, editorSpawn } from "../src/terminal-ui-shared.js";
 import { completeCommand, compactLine, describeTool } from "../src/repl-style.js";
 import { COMMAND_DETAILS } from "../src/agent/command-catalog.js";
-import { readBuiltInSkills, skillsForTask, skillsForConversation } from "../src/built-in-skills.js";
+import { readBuiltInSkills, namedSkills, skillIndex } from "../src/built-in-skills.js";
 import { buildSkillsPromptContext } from "../src/extensions.js";
 import { MAX_SKILLS_CHARS } from "../src/constants.js";
 import { createMarkdownRenderer } from "../src/terminal-markdown.js";
@@ -155,57 +155,37 @@ test("completion offers commands and leaves task prose alone", () => {
   assert.deepEqual(completeCommand("triage"), [[], "triage"]);
 });
 
-test("built-in workflows are shipped, relevant workflows expand, and oversized skills stay whole", () => {
+test("built-in workflows are shipped, and the skill index lists them by summary within its budget", () => {
   const skills = readBuiltInSkills();
   assert.equal(skills.length, 6);
   assert.ok(skills.every((skill) => skill.content.length > 500));
-  const selected = skillsForTask(skills, "Triage the support tickets");
-  assert.match(selected.find((skill) => skill.name === "ticket-triage").content, /read-back result/);
-  assert.ok(selected.find((skill) => skill.name === "data-entry").content.length < 300);
-  const full = buildSkillsPromptContext(skills);
+  const full = buildSkillsPromptContext(skillIndex(skills));
   assert.ok(full.length < MAX_SKILLS_CHARS);
-  const bounded = buildSkillsPromptContext([...skills, { name: "too-large", content: "x".repeat(MAX_SKILLS_CHARS) }]);
+  assert.match(full, /- ticket-triage: Use to triage/);
+  assert.doesNotMatch(full, /read-back result/);
+  const bounded = buildSkillsPromptContext([...skillIndex(skills), { name: "too-large", content: "x".repeat(MAX_SKILLS_CHARS) }]);
   assert.ok(bounded.length <= MAX_SKILLS_CHARS);
   assert.doesNotMatch(bounded, /xxx/);
   assert.match(bounded, /1 workflows omitted/);
 });
 
-test("skill routing selects task intent, carries continuations, and drops old topics", () => {
-  const skills = readBuiltInSkills();
-  const selected = request => skillsForTask(skills, request).filter(skill => skill.selected).map(skill => skill.name);
-  assert.deepEqual(selected("Summarize the messages in this log file"), []);
-  assert.deepEqual(selected("Compare these two code branches and fix the error"), ["troubleshooting"]);
-  assert.deepEqual(selected("Research why my inbox is not working"), ["troubleshooting"]);
-  assert.deepEqual(selected("Draft replies to unread email"), ["inbox-triage"]);
-  assert.deepEqual(selected("Triage the support ticket queue"), ["ticket-triage"]);
-  assert.deepEqual(selected("Find three official sources on this policy"), ["browser-research"]);
-  assert.deepEqual(selected("Use the ticket-triage skill to review this queue"), ["ticket-triage"]);
-  assert.deepEqual(selected("Run my weekly review"), ["weekly-review"]);
-  assert.deepEqual(selected("Plan my trip next week to Denver"), []);
-  const conversation = requests => skillsForConversation(skills, requests).filter(skill => skill.selected).map(skill => skill.name);
-  assert.deepEqual(conversation(["Triage the support ticket queue", "Now do the next batch"]), ["ticket-triage"]);
-  assert.deepEqual(conversation(["Research the policy", "Now enter rows from this CSV into the CRM"]), ["data-entry"]);
-  assert.deepEqual(conversation(["Triage the support ticket queue", "Summarize this log", "Continue"]), []);
-});
-
-test("personal skills stay discoverable and expand only when selected", () => {
+test("personal skills stay discoverable by their summary; the host selects one only when it is named", () => {
   const personal = { name: "travel-booking", content: "# Travel booking\n\nPlan approved trips.\n\nDetailed private instructions." };
   const skills = [...readBuiltInSkills(), personal];
-  const unrelated = skillsForTask(skills, "Triage the support tickets");
-  const summary = unrelated.find((skill) => skill.name === personal.name).content;
+  const summary = skillIndex(skills).find((skill) => skill.name === personal.name).content;
   assert.match(summary, /Plan approved trips/);
-  assert.match(summary, /use_skill\(\{"name":"travel-booking"\}\)/);
   assert.doesNotMatch(summary, /Detailed private instructions/);
-  const selected = skillsForTask(skills, "Use the travel-booking skill to plan this trip");
-  assert.equal(selected.find((skill) => skill.name === personal.name).content, personal.content);
-  const natural = skillsForTask(skills, "Please handle travel booking after I approve it");
-  assert.equal(natural.find((skill) => skill.name === personal.name).content, personal.content);
+  assert.deepEqual(namedSkills(skills, "Use the travel-booking skill to plan this trip"), ["travel-booking"]);
+  assert.deepEqual(namedSkills(skills, "Please handle travel booking after I approve it"), ["travel-booking"]);
+  assert.deepEqual(namedSkills(skills, "Plan my trip next week to Denver"), []);
 
   const crowded = [personal, ...Array.from({ length: 150 }, (_, index) => ({
     name: `catalog-${index}`, content: `# Catalog ${index}\n\n${"Other content. ".repeat(100)}`,
   }))];
-  const prioritized = buildSkillsPromptContext(skillsForTask(crowded, "Use travel-booking now"));
-  assert.match(prioritized, /Detailed private instructions/);
+  const index = buildSkillsPromptContext(skillIndex(crowded));
+  assert.ok(index.length <= MAX_SKILLS_CHARS);
+  assert.match(index, /- travel-booking: Plan approved trips/);
+  assert.doesNotMatch(index, /Detailed private instructions/);
 });
 
 test("slash picker filters, navigates and inserts without submitting", async () => {

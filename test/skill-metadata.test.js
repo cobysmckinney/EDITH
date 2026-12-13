@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseSkillMetadata } from '../src/skill-metadata.js';
-import { skillsForTask, skillIndex } from '../src/built-in-skills.js';
+import { namedSkills, skillIndex } from '../src/built-in-skills.js';
 
 const block = metadata => `\`\`\`edith-skill-metadata\n${JSON.stringify(metadata)}\n\`\`\`\n\n# Workflow\nGeneric steps.\n`;
 const valid = { version: 1, summary: 'Review source records safely.', prerequisites: ['Source available'], parameters: { source: { type: 'string', required: true } }, applications: [{ name: 'Example App', version: '2.x' }], steps: ['Collect records', 'Verify outcomes'], verification: ['Read back exact target'], failureRecovery: ['Stop on uncertain writes'], provenance: { level: 'proposed', source: 'user-reviewed' }, helpers: [{ path: 'helpers/check.mjs', tested: true }] };
@@ -18,7 +18,9 @@ test('structured metadata loads selectively with a bounded summary rather than i
   assert.equal(skill.metadata.provenance.level, 'proposed');
   assert.doesNotMatch(skill.content, /edith-skill-metadata/);
   assert.doesNotMatch(skillIndex([skill])[0].content, /Collect records/);
-  assert.match(skillsForTask([skill], 'use record-review')[0].content, /Collect records/);
+  // Named, it is sent whole (src/protocol.js, deliveries).
+  assert.deepEqual(namedSkills([skill], 'use record-review'), ['record-review']);
+  assert.match(skill.content, /Collect records/);
 });
 
 test('malformed, private or untested helper metadata is refused, not silently treated as legacy instructions', () => {

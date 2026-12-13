@@ -18,7 +18,7 @@ const { webFetchTool, webToolDefinitions, unreadablePageReason, clearWebFetchCac
 const { privateTargetNote } = await import("../src/web-guard.js");
 const { buildRuntimeContext, buildRequestMessages } = await import("../src/protocol.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
-const { readBuiltInSkills, skillsForTask, skillsForConversation } = await import("../src/built-in-skills.js");
+const { readBuiltInSkills, namedSkills } = await import("../src/built-in-skills.js");
 const { featureRequiredGroups } = await import("../src/features/index.js");
 const browserFeature = (await import("../src/features/browser.js")).default;
 
@@ -100,8 +100,8 @@ test("web cues load the browser tools, and no built-in skill is about desktop ap
   assert.ok(!skills.some((skill) => skill.name === "computer-use"));
   for (const skill of skills) assert.doesNotMatch(skill.content, /computer tool|set_value|foreground control/, skill.name);
   // A desktop request selects nothing that would send it to a driver.
-  assert.deepEqual(skillsForTask(skills, "Click Save in the Excel window").filter((skill) => skill.selected).map((skill) => skill.name), []);
-  assert.deepEqual(skillsForConversation(skills, ["Open the website and sign in"]).filter((skill) => skill.selected).map((skill) => skill.name), []);
+  assert.deepEqual(namedSkills(skills, "Click Save in the Excel window"), []);
+  assert.deepEqual(namedSkills(skills, "Open the website and sign in"), []);
 });
 
 test("a first request about a site has the browser group loaded; an ordinary request does not", () => {
