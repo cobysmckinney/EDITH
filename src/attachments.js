@@ -2,6 +2,7 @@
 // ~/.edith/attachments so the conversation keeps working after the original
 // moves, and so saved sessions can refer to it later.
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs";
+import { removeTreeSync } from "./core/remove-tree.js";
 import { basename, extname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { ATTACHMENTS_DIR } from "./constants.js";
@@ -73,7 +74,7 @@ export function pruneAttachments(now = Date.now()) {
   try { days = readdirSync(ATTACHMENTS_DIR); } catch { return; }
   const cutoff = new Date(now - RETENTION_DAYS * 86_400_000).toISOString().slice(0, 10);
   for (const day of days) {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(day) && day < cutoff) rmSync(join(ATTACHMENTS_DIR, day), { recursive: true, force: true });
+    if (/^\d{4}-\d{2}-\d{2}$/.test(day) && day < cutoff) removeTreeSync(join(ATTACHMENTS_DIR, day));
   }
 }
 

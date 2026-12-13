@@ -65,6 +65,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -279,7 +280,7 @@ function modulesFingerprint(files) {
   try {
     writeFileSync(join(work, "package-lock.json"), lock.content);
     return lockFingerprint(join(work, "package-lock.json"));
-  } finally { rmSync(work, { recursive: true, force: true }); }
+  } finally { removeTreeSync(work); }
 }
 
 // node_modules for HEAD's lockfile on one platform, cached by fingerprint.
@@ -309,7 +310,7 @@ function buildModules(files, fingerprint, platform) {
       rmSync(building, { force: true });
     }
     return { fingerprint, platform, name, path: cached };
-  } finally { rmSync(work, { recursive: true, force: true }); }
+  } finally { removeTreeSync(work); }
 }
 
 // The archive's name on the server. Two builds of one lockfile differ byte for
@@ -462,7 +463,7 @@ export async function stageRelease({ channel, platforms, versioning = {}, state 
   const stamp = { ...releaseStamp(), version: versioned.version };
   // Before anything is built: a stable without its notes file is refused.
   if (channel === "stable") stableNotes(stamp.version, git, MAX_NOTES_CHARS);
-  rmSync(out, { recursive: true, force: true });
+  removeTreeSync(out);
   const files = releaseFiles();
   for (const file of files) {
     const path = treeFile(out, file.path);
@@ -576,8 +577,8 @@ export function sealRelease({ out = BUILD_DIRECTORY, mode = "auto", verify = nul
   const files = stage.paths.map((path) => ({ path, content: readFileSync(treeFile(out, path)) }));
   const source = sourceArchive(files);
   const release = join(out, "release"), deps = join(out, "deps");
-  rmSync(release, { recursive: true, force: true });
-  rmSync(deps, { recursive: true, force: true });
+  removeTreeSync(release);
+  removeTreeSync(deps);
   mkdirSync(release, { recursive: true });
   // Always there, so a workflow artifact of release/ and deps/ keeps both folders.
   mkdirSync(deps, { recursive: true });

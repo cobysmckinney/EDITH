@@ -126,7 +126,7 @@ export const runtimePin = () => JSON.parse(readFileSync(join(root, "src", "deskt
 export async function assembleSite({ state, site = join(root, "site", "public"), out, cache, maxBytes = MAX_SITE_MB * 1_000_000, runtime = runtimePin(),
   publicKeys, download = downloadTo, extract = extractZip, now = Date.now(), log = console.log }) {
   if (!state || !out || !cache) throw new Error("--state, --out and --cache are required.");
-  rmSync(out, { recursive: true, force: true });
+  removeTreeSync(out);
   cpSync(site, out, { recursive: true });
   const used = new Set();
   const content = join(out, "content");

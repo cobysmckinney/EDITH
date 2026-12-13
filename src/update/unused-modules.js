@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { removeTreeSync } from "../core/remove-tree.js";
 import { join } from "node:path";
 
 // Packages npm installs that Wingman never runs, removed from node_modules
@@ -17,7 +18,7 @@ export function removeUnusedModules(nodeModules) {
     if (!existsSync(folder)) continue;
     for (const name of readdirSync(folder)) {
       if (!name.startsWith(prefix)) continue;
-      rmSync(join(folder, name), { recursive: true, force: true, maxRetries: 5 });
+      removeTreeSync(join(folder, name), { maxRetries: 5 });
       removed.push(`${scope}/${name}`);
     }
   }

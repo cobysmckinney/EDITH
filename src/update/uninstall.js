@@ -17,12 +17,13 @@
 // the terminal, the scheduler), since Windows cannot delete files in use and
 // a running Wingman would lose its work.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { installRoot, versionsDir } from "./versions.js";
+import { removeTreeSync } from "../core/remove-tree.js";
 import { DATA_DIR_LABEL, dataDir } from "../data-dir.js";
 import { processAlive } from "../process-owner.js";
 import { elevatedPowerShellHost, knownMachineFolders, POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, windowsSystemTool } from "../windows-system.js";
@@ -409,12 +410,12 @@ function removeAfterExit(path) {
 // from (afterExit: the runtime, the wingman and edith commands) is left for after it exits,
 // as is an install folder Windows still has open (deferred). Returns
 // { removed: [paths], failed: [{ path, error }], deferred: [paths], afterExit: [paths] }.
-export function removePlanned(plan, { env = process.env, platform = process.platform, remove = rmSync, later = removeAfterExit } = {}) {
+export function removePlanned(plan, { env = process.env, platform = process.platform, remove = removeTreeSync, later = removeAfterExit } = {}) {
   const removed = [], failed = [], deferred = [], afterExit = [];
   for (const item of plan.remove) {
     if (item.afterExit && platform === "win32") { afterExit.push(item.path); continue; }
     try {
-      remove(item.path, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+      remove(item.path, { maxRetries: 3, retryDelay: 200 });
       removed.push(item.path);
     } catch (error) {
       if (item.last && platform === "win32") { later(item.path, env); deferred.push(item.path); }

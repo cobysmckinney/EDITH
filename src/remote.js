@@ -23,7 +23,8 @@
 // as -EncodedCommand to pwsh or powershell (Windows OpenSSH; the host's
 // `shell`, "auto" preferring pwsh).
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { removeTreeSync } from "./core/remove-tree.js";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -415,7 +416,7 @@ export function createWinRmTransport({ sessionFor, credentialDir } = {}) {
       const reason = run.error || String(run.stderr || "").trim().split(/\r?\n/).slice(-3).join(" ") || "The WinRM run reported no results.";
       return hosts.map((host) => ({ host: host.name, error: reason.slice(0, 500), ...(run.timed_out ? { timed_out: true } : {}), ...(run.cancelled ? { cancelled: true } : {}) }));
     } finally {
-      rmSync(directory, { recursive: true, force: true });
+      removeTreeSync(directory);
     }
   };
 }

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { planUninstall, runUninstall, runsThisCopy, scannedEdithProcesses, sharedElectronProfile, sizeLabel } from "../src/update/uninstall.js";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 
 const fixtures = [];
 test.after(() => { for (const path of fixtures) rmSync(path, { recursive: true, force: true }); });
@@ -139,7 +140,7 @@ test("an install folder Windows keeps open is removed after exit", async () => {
   const fixture = installed();
   const later = [];
   const { code, output } = await run(fixture, ["--yes"], { platform: "win32",
-    remove: (path, options) => { if (path === fixture.root) throw Object.assign(new Error("busy"), { code: "EBUSY" }); rmSync(path, options); },
+    remove: (path, options) => { if (path === fixture.root) throw Object.assign(new Error("busy"), { code: "EBUSY" }); removeTreeSync(path, options); },
     later: (path) => later.push(path) });
   assert.equal(code, 0, output);
   assert.deepEqual(later, [fixture.root]);
@@ -184,7 +185,7 @@ test("an install folder this account cannot change is left for an administrator,
   const fixture = installed();
   const later = [], removed = [];
   const { code, output } = await run(fixture, ["--yes"], { platform: "win32", canChange: (path) => path !== fixture.root,
-    remove: (path, options) => { removed.push(path); rmSync(path, options); }, later: (path) => later.push(path) });
+    remove: (path, options) => { removed.push(path); removeTreeSync(path, options); }, later: (path) => later.push(path) });
   assert.equal(code, 1, output);
   assert.equal(existsSync(fixture.root), true);
   assert.ok(!removed.includes(fixture.root));

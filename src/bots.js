@@ -17,6 +17,7 @@
 // about its work, corrects it, or has it do the task while they watch. The
 // report of every unattended run is placed in that chat (unreportedRuns).
 import { readFileSync, rmSync, readdirSync, statSync } from "node:fs";
+import { removeTreeSync } from "./core/remove-tree.js";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
@@ -240,7 +241,7 @@ function removeBotFiles(id, removed) {
   previousNotebookStore(id).remove();
   pendingChatStore(id).remove();
   reportedStore(id).remove();
-  rmSync(historyDirectory(id), { recursive: true, force: true });
+  removeTreeSync(historyDirectory(id));
   return removed;
 }
 

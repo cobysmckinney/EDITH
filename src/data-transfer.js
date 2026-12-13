@@ -16,6 +16,7 @@
 // out, and the import says so.
 import { readEnv } from "./env-names.js";
 import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "./core/remove-tree.js";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -297,12 +298,12 @@ function undoImport(target, backup, copied, movedAside) {
     // A category that was copied into held no files and no link (or it was
     // moved aside first), so removing it removes only what the import wrote.
     for (const category of copied) {
-      rmSync(join(target, category.path), { recursive: true, force: true });
+      removeTreeSync(join(target, category.path));
       // A store write keeps a copy beside a config file; the store makes it again from the file.
       if (CATEGORIES.find((entry) => entry.id === category.id)?.restore) rmSync(join(target, `${category.path}.bak`), { force: true });
     }
     for (const category of [...movedAside].reverse()) renameSync(join(backup, category.path), join(target, category.path));
-    if (backup) rmSync(backup, { recursive: true, force: true });
+    if (backup) removeTreeSync(backup);
     return true;
   } catch { return false; }
 }

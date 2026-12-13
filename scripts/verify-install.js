@@ -14,7 +14,8 @@
 // Node.js built-ins only. It needs no signing key: the installer has already
 // verified the manifest's signature and every file's SHA-256.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -67,7 +68,7 @@ export function loadInstalledCopy(directory, { run = spawnSync, node = process.e
       const reason = String(result.stderr ?? "").split(/\r?\n/).filter((line) => line.trim() && !/^\s+at /.test(line)).slice(0, 12).join("\n");
       throw new Error(`The installed copy does not load (exit code ${result.status}).${reason ? `\n${reason}` : ""}`);
     }
-  } finally { rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
+  } finally { removeTreeSync(home, { maxRetries: 3, retryDelay: 200 }); }
 }
 
 // Unpacks and test-starts the desktop runtime the installed copy pins,

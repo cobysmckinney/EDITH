@@ -19,7 +19,8 @@
 // To run some files, name them to node --test (node --test test/x.test.js);
 // node --test "test/*.test.js" still runs everything in one pass.
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -152,7 +153,7 @@ async function main(args) {
     if (failed.length) console.error(`# Failed: the ${failed.join(" and ")} lane${failed.length > 1 ? "s" : ""}.`);
     else console.log(`# Passed: ${lanes.map((lane) => lane.name).join(" and ")} (Node ${process.versions.node}${process.versions.electron ? `, Electron ${process.versions.electron}` : ""}).`);
     return failed.length ? 1 : 0;
-  } finally { rmSync(work, { recursive: true, force: true }); }
+  } finally { removeTreeSync(work); }
 }
 
 if (isEntryPoint(import.meta.url)) process.exitCode = await main(process.argv.slice(2));

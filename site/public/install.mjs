@@ -35,7 +35,7 @@
 // Node.js built-ins only: this runs before Wingman and its dependencies exist.
 import { spawn } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -499,6 +499,47 @@ async function checkUnpacked(directory, files, report) {
   }
 }
 
+// Removes path and everything in it, one entry at a time, never going
+// through a link or junction: each is removed itself. Never a recursive
+// rmSync: the desktop runtime's Node (24) deletes what a junction inside
+// the tree points to (#967), and this runs as an administrator. The same as
+// src/core/remove-tree.js, copied because this file runs alone. A busy
+// entry is tried again, five times at most.
+export function removeTreeNoFollow(path, { maxRetries = 5, retryDelay = 200 } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    try { return removeEntryNoFollow(path); }
+    catch (error) {
+      if (attempt > maxRetries || !["EBUSY", "EMFILE", "ENFILE", "ENOTEMPTY", "EPERM"].includes(error?.code)) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, retryDelay * attempt);
+    }
+  }
+}
+
+function removeEntryNoFollow(path) {
+  let stats;
+  try { stats = lstatSync(path); }
+  catch (error) { if (["ENOENT", "ENOTDIR"].includes(error.code)) return; throw error; }
+  let link = stats.isSymbolicLink();
+  if (!link && stats.isDirectory()) { try { readlinkSync(path); link = true; } catch { /* a real folder */ } }
+  if (link) {
+    try { unlinkSync(path); }
+    catch (error) { try { rmdirSync(path); } catch (second) { if (second.code !== "ENOENT") throw error; } }
+    return;
+  }
+  if (stats.isDirectory()) {
+    for (const name of readdirSync(path)) removeEntryNoFollow(join(path, name));
+    try { rmdirSync(path); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    return;
+  }
+  try { unlinkSync(path); }
+  catch (error) {
+    // Only a read-only file with no other name (hard links share the bit).
+    if (!["EPERM", "EACCES"].includes(error.code) || (stats.mode & 0o200) || stats.nlink > 1) { if (error.code !== "ENOENT") throw error; return; }
+    chmodSync(path, stats.mode | 0o200);
+    unlinkSync(path);
+  }
+}
+
 // Downloads, checks and unpacks the release's source archive into a
 // temporary folder, checks what was unpacked, then runs the release's own
 // installer from it. Run as an administrator by install.ps1, the temporary
@@ -524,7 +565,7 @@ async function runReleaseInstaller(release, { target, installed, channel, root, 
     if (typeof installRelease !== "function") throw new Error(`Wingman ${displayVersion(release.version)} cannot be installed by this installer. Download the installer again.`);
     const { publicKeys, report: _, fetchImpl, curl, ...passed } = settings;
     return await installRelease({ ...passed, directory: target, installed, channel, base: root, publicKeys, cached, sourceArchive: archive, report, node: process.execPath });
-  } finally { rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  } finally { removeTreeNoFollow(work); }
 }
 
 // Installs the channel's newest release into `directory`, or brings the

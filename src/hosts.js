@@ -2,7 +2,8 @@
 // (~/.edith/hosts/<name>/facts.json). No secrets live here: a host names its
 // credential by credential_ref only; the DPAPI-protected credential file is
 // handled by credentials.js in the main process.
-import { rmSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { removeTreeSync } from "./core/remove-tree.js";
 import { join } from "node:path";
 import { hostname } from "node:os";
 import { CONFIG_DIR } from "./constants.js";
@@ -307,7 +308,7 @@ function changeFacts(name, root, change) {
 export function removeFacts(name, root = HOST_FACTS_DIR) {
   const folder = join(factsPath(name, root), "..");
   if (!existsSync(folder)) return false;
-  rmSync(folder, { recursive: true, force: true });
+  removeTreeSync(folder);
   return true;
 }
 

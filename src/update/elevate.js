@@ -17,7 +17,8 @@
 // folder stays for this process to read; the next run removes it.
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { elevatedPowerShellHost, knownMachineFolders, powerShell7, powerShellChildEnv } from "../windows-system.js";
@@ -208,7 +209,7 @@ export async function runElevated({ program, args = [], env = {}, after = [], sc
     return { approved: true, exitCode: /^-?\d+$/.test(said) ? Number(said) : null, output: readText(files.output), errors: readText(files.errors) };
   } finally {
     clearInterval(poll);
-    if (!keep) rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    if (!keep) removeTreeSync(work, { maxRetries: 3, retryDelay: 200 });
   }
 }
 
