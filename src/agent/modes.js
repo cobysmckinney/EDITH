@@ -26,6 +26,10 @@ export const PROPOSE_PLAN_DEFINITION = {
   // Presenting a plan changes nothing; once approved the chat leaves plan
   // mode, so it is never an action in the task record.
   evidence: false,
+  // Offered in one approval mode only: a sign-in runtime gets it in the
+  // turn context, so switching modes leaves its cached system prompt as it
+  // was (#789; src/protocol.js).
+  modeTool: true,
   function: {
     name: PROPOSE_PLAN_NAME,
     description:

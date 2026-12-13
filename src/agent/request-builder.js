@@ -85,9 +85,11 @@ export function installRequestBuilder(ctx) {
         ? [...items, { role: 'user', content: correction }] : items;
       // Earlier tasks' tool results go shortened, and so do this task's
       // results outside its working set.
-      const lean = leanResults(protectedItems, protectedItems.indexOf(turn.startMessage), tunables, readOnlyCheck(turn.toolset.definitions));
+      const taskStart = protectedItems.indexOf(turn.startMessage);
+      const lean = leanResults(protectedItems, taskStart, tunables, readOnlyCheck(turn.toolset.definitions));
+      // taskStart: where the task's workflows are sent once (#792).
       return buildRequestMessages({ history: lean, profile, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled, skills: ctx.userSkills,
-        toolDefinitions: turn.toolset.definitions, categories, turnState });
+        toolDefinitions: turn.toolset.definitions, categories, turnState, taskStart });
     };
     return { build };
   }
