@@ -107,13 +107,14 @@ export function machineTaskPaths({ root, runtime, runtimeDirectory, env = proces
   return checked;
 }
 
-// What the task starts: cmd.exe from System32 (found through SYSTEM's own
-// environment when it runs; /d: no AutoRun commands) sets
+// What the task starts: cmd.exe from System32, by the full path of the
+// folder Windows started from (windowsSystemTool, #940: never %SystemRoot%;
+// /d: no AutoRun commands) sets
 // ELECTRON_RUN_AS_NODE, so electron.exe runs the launcher as Node, and the
 // task's own variable, then runs the update and waits for it.
 export function updateTaskAction({ runtime, launcher, runtimeDirectory }) {
   return {
-    command: "%SystemRoot%\\System32\\cmd.exe",
+    command: windowsSystemTool("cmd.exe"),
     arguments: `/d /c set ELECTRON_RUN_AS_NODE=1&& set ${UPDATE_TASK_VARIABLE}=1&& "${runtime}" "${launcher}" update --runtime-dir "${runtimeDirectory}"`,
   };
 }
@@ -183,7 +184,7 @@ export function updateTaskXml(paths) {
   ].join("\r\n");
 }
 
-const schtasks = (env) => windowsSystemTool("schtasks.exe", env);
+const schtasks = () => windowsSystemTool("schtasks.exe");
 const textOf = (value) => (Buffer.isBuffer(value) ? value.toString("utf8") : String(value ?? ""));
 const said = (result) => (textOf(result.stderr).trim() || textOf(result.stdout).trim() || result.error?.message || `exit ${result.status}`).split(/\r?\n/)[0].slice(0, 300);
 

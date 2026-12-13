@@ -90,7 +90,7 @@ export function verifiedInbox(root, env = process.env) {
 
 // icacls.exe from System32 on path itself (/L: never through a link).
 function icacls(path, args, { run, env }) {
-  const result = run(windowsSystemTool("icacls.exe", env), [path, ...args, "/L", "/Q"], { windowsHide: true, timeout: 60_000 });
+  const result = run(windowsSystemTool("icacls.exe"), [path, ...args, "/L", "/Q"], { windowsHide: true, timeout: 60_000 });
   if (result.error || result.status !== 0) throw new Error(`Could not set who may change ${path}.`);
 }
 

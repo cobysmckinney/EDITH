@@ -20,6 +20,7 @@ import { machineFolder, machineTaskPaths, queryUpdateTask, readTaskStatus, regis
 import { cleanInbox, copyInboxBlob, ensureUpdateInbox, inboxDownloads, inboxEnvelope, inboxRecordPath, INBOX_CAP_BYTES, putInboxBlob, putInboxEnvelope,
   removeOwnInboxFiles, verifiedInbox } from "../src/update/update-inbox.js";
 import { runUpdate, runUpdateTask, UP_TO_DATE } from "../src/update/update-cli.js";
+import { windowsSystemTool } from "../src/windows-system.js";
 
 const windowsOnly = { skip: process.platform !== "win32" && "Windows paths, junctions and file IDs" };
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -98,7 +99,9 @@ test("the task runs the pinned runtime and the launcher under Program Files\\Win
   assert.doesNotMatch(/<LogonTrigger>[^]*?<\/LogonTrigger>/.exec(xml)[0], /UserId/, "at anyone's sign-in");
   for (const [name, value] of [["MultipleInstancesPolicy", "IgnoreNew"], ["StartWhenAvailable", "true"], ["AllowStartOnDemand", "true"], ["ExecutionTimeLimit", "PT2H"],
     ["DisallowStartIfOnBatteries", "false"], ["Hidden", "false"]]) assert.equal(one(new RegExp(`<${name}>([^<]+)</${name}>`, "g")), value, name);
-  assert.equal(one(/<Command>([^<]+)<\/Command>/g), "%SystemRoot%\\System32\\cmd.exe");
+  // cmd.exe by the full path of the folder Windows started from, never %SystemRoot% (#940).
+  assert.equal(one(/<Command>([^<]+)<\/Command>/g), windowsSystemTool("cmd.exe"));
+  assert.match(windowsSystemTool("cmd.exe"), /^[A-Z]:\\.+\\System32\\cmd\.exe$/i);
   const args = one(/<Arguments>([^<]+)<\/Arguments>/g).replaceAll("&amp;", "&").replaceAll("&quot;", "\"");
   assert.equal(args, updateTaskAction(PATHS).arguments);
   assert.equal(args, `/d /c set ELECTRON_RUN_AS_NODE=1&& set WINGMAN_UPDATE_TASK=1&& "${PATHS.runtime}" "${PATHS.launcher}" update --runtime-dir "${PATHS.runtimeDirectory}"`);
@@ -150,7 +153,7 @@ test("registering the task: a definition in the install folder, removed after; u
   assert.deepEqual(create.args, ["/create", "/tn", UPDATE_TASK_NAME, "/xml", created.file, "/f"]);
 
   assert.deepEqual(queryUpdateTask(common), { exists: true, enabled: true, definition: { description: updateTaskXml(PATHS).match(/<Description>([^<]+)</)[1],
-    command: "%SystemRoot%\\System32\\cmd.exe", arguments: updateTaskAction(PATHS).arguments.replaceAll("&", "&amp;") } });
+    command: windowsSystemTool("cmd.exe"), arguments: updateTaskAction(PATHS).arguments.replaceAll("&", "&amp;") } });
   assert.equal(registerUpdateTask(PATHS, common), "unchanged");
   assert.equal(tasks.state.created.length, 1);
   // A new runtime: registered again for it.
@@ -297,7 +300,7 @@ test("when the inbox's permissions cannot be set, nothing reaches ProgramData", 
 // needs an administrator, so it is left out here; CI runs as one).
 test("icacls leaves users listing the inbox and adding files, changing only their own, and reading the folder above", windowsOnly, (t) => {
   const { root, env, inbox } = machine(t);
-  const icacls = join(process.env.SystemRoot || "C:\\Windows", "System32", "icacls.exe");
+  const icacls = windowsSystemTool("icacls.exe");
   const run = (program, args, options) => (args.includes("/setowner") ? { status: 0 } : spawnSync(program, args, options));
   try { checkInboxGrants({ root, env, inbox, icacls, run }); }
   // Its folders are this user's: give them back their usual access, so they can be removed.
