@@ -36,6 +36,7 @@ export function createGraphSession({
   let access = null;        // { token, expiresAt }
   let renewedAt = 0;        // when this process last got a token from Microsoft
   let loadedVersion = -1;   // the store version `record` matches
+  let unreadVersion = -1;   // the store version that could not be read (`problem` says why)
   let problem = "";         // why the saved sign-in stopped working
   let syncing = null;
   let renewing = null;
@@ -45,19 +46,22 @@ export function createGraphSession({
 
   // Picks up a sign-in, renewal or sign-out made by another Wingman process.
   // While this process is writing the store, the change on disk is its own.
+  // A read that failed (the PowerShell or keyring call can time out once) is
+  // tried again at the next call.
   function sync() {
     if (!store.persistent || writing || store.version() === loadedVersion) return Promise.resolve();
     syncing ??= (async () => {
       const version = store.version();
-      try {
-        record = version ? await store.load() : null;
-        problem = "";
-      } catch (error) {
-        record = null;
-        problem = error.message;
-      }
+      const held = record;
+      let loaded = null;
+      let failure = "";
+      try { loaded = version ? await store.load() : null; } catch (error) { failure = error.message; }
+      // A sign-in made here while the store was being read is newer than what was read.
+      if (record !== held) return;
+      record = loaded;
+      problem = failure;
       access = null;
-      loadedVersion = version;
+      if (failure) unreadVersion = version; else loadedVersion = version;
     })().finally(() => { syncing = null; });
     return syncing;
   }
@@ -65,15 +69,15 @@ export function createGraphSession({
   // Saves are serialized; a record replaced or signed out meanwhile is skipped.
   // `renewal` saves only over the store this process last loaded or wrote:
   // another process may have signed out or saved its own renewal since, and
-  // a renewal must never bring back a sign-in the user removed.
+  // a renewal must never bring back a sign-in the user removed. The store
+  // checks that and writes under one lock (null: it wrote nothing).
   function save(target, { renewal = false } = {}) {
     const run = saving.then(async () => {
       if (record !== target || !store.persistent) return;
-      if (renewal && store.version() !== loadedVersion) return;
       writing = true;
       try {
-        await store.save(target);
-        loadedVersion = store.version();
+        const written = await store.save(target, renewal ? { over: loadedVersion } : {});
+        if (written !== null) loadedVersion = written;
       } finally { writing = false; }
     });
     saving = run.catch(() => {});
@@ -81,7 +85,8 @@ export function createGraphSession({
   }
 
   function status() {
-    const stale = store.persistent && !writing && store.version() !== loadedVersion;
+    const version = store.persistent && !writing ? store.version() : loadedVersion;
+    const stale = version !== loadedVersion && version !== unreadVersion;
     const account = stale ? store.readAccount() : accountSummary(record);
     return { signedIn: Boolean(account) && !(problem && !stale), account, problem: stale ? "" : problem, persistent: store.persistent, ...(store.description ? { storage: store.description } : {}), signingIn, renewedAt };
   }
@@ -271,6 +276,8 @@ export function createGraphSession({
       access = { token: tokens.accessToken, expiresAt: tokens.expiresAt };
       renewedAt = now();
       problem = "";
+      // This sign-in replaces whatever the store holds, so it stays in use when saving it fails.
+      loadedVersion = store.version();
       let saveError = "";
       try { await save(next); } catch (error) { saveError = error.message; }
       return { account: accountSummary(next), saved: store.persistent && !saveError, saveError };
@@ -287,8 +294,9 @@ export function createGraphSession({
     renewedAt = 0;
     problem = "";
     await saving;
-    const removed = store.clear();
-    loadedVersion = store.version();
+    let removed;
+    // The store is read again at the next call, whether or not removing worked.
+    try { removed = await store.clear(); } finally { loadedVersion = -1; }
     return { signedOut: Boolean(account) || removed, account };
   }
 

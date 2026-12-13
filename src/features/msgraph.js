@@ -9,7 +9,8 @@
 // Approval follows what a request does (../graph/policy.js): reads run
 // freely, routine changes to the user's own data follow the chat's approval
 // mode, and anything that reaches other people or cannot be undone always
-// asks the user and is refused in unattended runs.
+// asks the user and is refused in unattended runs. Removing the sign-in always
+// asks too, and subagents can neither sign in nor out.
 import { recordDiagnostic } from "../diagnostics.js";
 import { CLOUD_NAMES, DEFAULT_PERMISSIONS } from "../graph/clouds.js";
 import { SIGN_IN_METHODS } from "../graph/session.js";
@@ -161,8 +162,11 @@ export function createGraphFeature({ connection = sharedGraphConnection() } = {}
       "Sign the user in to Microsoft 365 so graph_request can work with their mail, calendar, contacts, tasks and files. Opens Microsoft's sign-in page in " +
       "the user's own browser and waits for them to finish (up to 10 minutes); passwords, smart cards, MFA and Windows Security prompts happen there, never " +
       "in chat. The sign-in is saved encrypted for this Windows account and used by every chat and bot until graph_sign_out. Signing in again replaces " +
-      "the current account; with scopes it adds permissions to the current account instead. Never ask the user to type a password or code into chat.", SIGN_IN_PARAMETERS),
-    definition("graph_sign_out", "Remove the Microsoft 365 sign-in from this computer. Does not revoke consent in the Microsoft account or organization."),
+      "the current account; with scopes it adds permissions to the current account instead. Never ask the user to type a password or code into chat.", SIGN_IN_PARAMETERS,
+      [], { subagents: false }),
+    // Every chat, bot and scheduled run shares the sign-in, and only the user can restore it.
+    definition("graph_sign_out", "Remove the Microsoft 365 sign-in from this computer. Does not revoke consent in the Microsoft account or organization.",
+      {}, [], { approval: "always", subagents: false }),
     definition("graph_request",
       "Call the Microsoft Graph REST API as the signed-in user: mail, calendar, contacts, To Do, OneDrive, people and the rest of Microsoft 365. " +
       "GET requests are read-only. Routine changes to the user's own data follow the chat's approval mode: creating and editing drafts (createReply, " +

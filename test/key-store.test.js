@@ -376,7 +376,7 @@ test("macOS and Linux keep the Microsoft 365 sign-in in the keyring across resta
   const restarted = createTokenStore({ directory, platform: "linux", backend });
   assert.deepEqual(await restarted.load(), record);
   assert.equal(restarted.readAccount().username, "ada@contoso.example");
-  assert.equal(restarted.clear(), true);
+  assert.equal(await restarted.clear(), true);
   assert.equal(backend.secrets.size, 0);
   assert.equal(await restarted.load(), null);
   // Without a keyring the sign-in stays in memory, as before.

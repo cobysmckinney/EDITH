@@ -26,7 +26,7 @@ An unattended run may take as long as a request's time budget (`REQUEST_DEADLINE
 
 ### What a run can do
 
-Each run is a separate process in the job's workspace, with no one watching: approvals are denied (see [Approval mode](#approval-mode)), questions cannot be asked, and the clipboard tools are unavailable. Wingman does not control desktop apps: a task or bot from 6.4 or earlier that was allowed computer use is told so at the start of each run, and its report says plainly which steps needed a desktop app. Runs started by the desktop app, with its window open or from the tray, can use Wingman's browser, in tabs of their own; others (the terminal, the Linux background scheduler) cannot.
+Each run is a separate process in the job's workspace, with no one watching: approvals are denied (see [Approval mode](#approval-mode)), questions cannot be asked, and the clipboard tools are unavailable. Wingman does not control desktop apps: a task or bot from 6.4 or earlier that was allowed computer use is told so at the start of each run, and its report says plainly which steps needed a desktop app. Runs started by the desktop app, with its window open or from the tray, can use Wingman's browser, in tabs of their own; others (the terminal, the Linux background scheduler) cannot. When the job's workspace folder is gone (renamed, deleted, or on a drive that is not connected), the run does not start: it is recorded as Failed and you are notified.
 
 ### Approval mode
 
@@ -45,7 +45,7 @@ A bot is a task Wingman keeps doing and gets better at: "make a bot that checks 
 
 ### Mission and notebook
 
-Each bot has a mission (set by you) and a notebook (written by the bot): where things are, steps that worked, pitfalls, your corrections, and where the last run left off. Every run starts from the mission, the notebook and the last three run results, and ends by rewriting the notebook with `bot_notebook` (at most 8000 characters; text that looks like a password, token or key is refused). You can edit the notebook directly.
+Each bot has a mission (set by you) and a notebook (written by the bot): where things are, steps that worked, pitfalls, your corrections, and where the last run left off. Every run starts from the mission, the notebook and the last three run results, and ends by rewriting the notebook with `bot_notebook` (at most 8000 characters; text that looks like a password, token or key is refused). You can edit the notebook directly. If it changes while a run is working (a correction you gave in the bot's chat, an edit on the Bots page), the run's save is refused and it merges its notes into the current notebook instead of replacing it.
 
 The previous notebook version is kept, and Undo last change on the Bots page swaps back to it. The last 30 versions are kept in `~/.edith/bots/<id>.history` with who wrote each (a run, the chat, the chat review, you, undo or restore): History on the Bots page shows each version's line diff and restores any of them, and each of the bot's recent runs says whether it changed the notebook, with its diff. Deleting a bot deletes its history.
 

@@ -388,7 +388,14 @@ export async function sendGraphRequest(args = {}, {
     // 401: the token was not accepted and nothing ran. Renew once and resend.
     if (response.status === 401) {
       discard(response);
-      const renewed = await session.accessToken({ force: true });
+      let renewed;
+      try { renewed = await session.accessToken({ force: true }); }
+      catch (error) {
+        if (signal?.aborted || error instanceof SignInRequired) throw error;
+        onRequest({ method: request.method, status: response.status, duration_ms: Date.now() - started, error });
+        return { error: `Not executed: Microsoft Graph did not accept the sign-in, and it could not be renewed (${error.message}). Try again later.`,
+          not_executed: true };
+      }
       // The request was built, checked and approved for the first sign-in.
       if (!sameSignIn(grant, renewed)) {
         return { error: "Not sent: the Microsoft 365 sign-in changed (another account or cloud) while this request was waiting. Check graph_status, then retry if it is still wanted.",

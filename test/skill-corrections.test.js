@@ -283,6 +283,24 @@ test("edit, then approve also covers new skills and merges, but not memories or 
   assert.equal(listSuggestions().length, 3);
 });
 
+test("an edited suggestion stays queued when saving it fails (#910)", async (t) => {
+  const fs = (await import("node:fs")).default;
+  const { syncBuiltinESMExports } = await import("node:module");
+  applyProposal({ action: "create_skill", skill: skill() }, { mode: "suggest", skills: [] });
+  const [{ id, preview }] = learningView().suggestions;
+  const rename = fs.renameSync;
+  t.mock.method(fs, "renameSync", (from, to) => {
+    if (String(to).endsWith("send-invoice.md")) throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => approveEditedSuggestion(id, preview), /EPERM/); }
+  finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.deepEqual(listSuggestions().map((item) => item.id), [id]);
+  assert.equal(approveEditedSuggestion(id, preview).action, "created");
+  assert.deepEqual(listSuggestions(), []);
+});
+
 // --- update_skill -----------------------------------------------------------------------------
 
 const updateSkill = skillEditFeature.handlers.update_skill;
