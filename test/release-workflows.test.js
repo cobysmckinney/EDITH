@@ -227,7 +227,7 @@ test("release.yml: nightly beta from next, stable from master by hand, and the s
   assert.match(all.plan, /- id: nightly\n\s+name: .*\n\s+if: github\.event_name == 'schedule'/);
   assert.match(all.plan, /gh api "repos\/\$REPO\/actions\/workflows\/nightly\.yml\/runs\?branch=next&event=schedule&per_page=1" \| node gate\/scripts\/nightly-gate\.js/);
   assert.equal((all.plan.match(/if: steps\.nightly\.outputs\.green != 'false'/g) ?? []).length, 3, "the checkouts and the plan wait for the gate");
-  assert.match(all["test-windows"], /ELECTRON_RUN_AS_NODE: '1'\n\s+run: '& \$env:WINGMAN_TEST_ELECTRON scripts\/run-tests\.js'/);
+  assert.match(all["test-windows"], /ELECTRON_RUN_AS_NODE: '1'\n\s+run: \|\n\s+& \$env:WINGMAN_TEST_ELECTRON scripts\/run-tests\.js \| Out-Host\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
   assert.match(all.plan, /STATE_DIR=state SHA="\$SHA" node scripts\/release-plan\.js/);
   assert.match(all.build, /node scripts\/release-build\.js --stage --channel "\$CHANNEL" --tag "\$TAG" --platform win32-x64 --state release\/state --expect-version "\$VERSION"/);
   assert.match(all.draft, /node scripts\/release-github\.js body --channel "\$CHANNEL" --version "\$VERSION"/);

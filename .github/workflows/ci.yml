@@ -145,10 +145,14 @@ jobs:
       # (src/windows-system.js, powerShellHost), so these tests run its
       # PowerShell children, and the installer tests run in both. Windows
       # steps start from pwsh 7, as a user's terminal might.
+      # electron.exe is a Windows GUI program: PowerShell runs one without
+      # waiting, and without its exit code, unless its output is piped.
       - name: Tests on the desktop runtime's Node
         env:
           ELECTRON_RUN_AS_NODE: '1'
-        run: '& $env:WINGMAN_TEST_ELECTRON scripts/run-tests.js'
+        run: |
+          & $env:WINGMAN_TEST_ELECTRON scripts/run-tests.js | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Machines without PowerShell 7 fall back to Windows PowerShell 5.1: the
       # files that start PowerShell (the powershell lane, test/helpers/lanes.js),
       # again with PowerShell 7 hidden from the resolver: it looks in
@@ -166,7 +170,8 @@ jobs:
           ProgramW6432: ${{ runner.temp }}\no-powershell-7
         run: |
           New-Item -ItemType Directory -Force -Path $env:ProgramW6432 | Out-Null
-          & $env:WINGMAN_TEST_ELECTRON scripts/run-tests.js --lane powershell
+          & $env:WINGMAN_TEST_ELECTRON scripts/run-tests.js --lane powershell | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The smoke test saves a picture of the window at each stage in
       # WINGMAN_TEST_SCREENSHOT_DIR; they are uploaded when it fails. Nothing
       # else on the runner takes the focus, so --os-focus also checks what

@@ -211,10 +211,14 @@ jobs:
           $electron = node -e "import('./src/desktop/launch.js').then(m => console.log(m.preparedDesktopRuntime() ?? ''))"
           if (-not $electron) { throw 'The desktop runtime is not prepared.' }
           "WINGMAN_TEST_ELECTRON=$electron" >> $env:GITHUB_ENV
+      # electron.exe is a Windows GUI program: PowerShell runs one without
+      # waiting, and without its exit code, unless its output is piped.
       - name: Tests on the desktop runtime's Node
         env:
           ELECTRON_RUN_AS_NODE: '1'
-        run: '& $env:WINGMAN_TEST_ELECTRON scripts/run-tests.js'
+        run: |
+          & $env:WINGMAN_TEST_ELECTRON scripts/run-tests.js | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   build:
     name: Build and sign (windows-2025)
