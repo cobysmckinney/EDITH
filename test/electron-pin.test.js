@@ -80,7 +80,7 @@ test('the runtime unpacks into the approved folder under Program Files\\Wingman\
 
 // Both installers unpack the runtime themselves, before any JavaScript runs.
 test('the installers name the runtime folder and its Program Files home the same way', () => {
-  const setup = read('scripts/install-edith.ps1');
+  const setup = read('scripts/install-wingman.ps1');
   assert.ok(setup.includes("$MachineRuntimeDirectory = Join-Path $env:ProgramFiles 'Wingman\\electron'"), NEEDS_APPROVAL);
   assert.ok(setup.includes('"win32-x64-v$($Manifest.version)-$("$($Manifest.sha256)".Substring(0, 12))"'), NEEDS_APPROVAL);
   const site = read('site/public/install.ps1');
@@ -136,8 +136,8 @@ test('shortcuts, the sign-in entry and relaunch run the runtime the desktop runs
 // package, a per-user copy chosen over Program Files, or a path of its own),
 // then add it here and to the checklist in docs/maintaining.md.
 const RUNTIME_STARTS = {
-  'scripts/install-edith.ps1': 'unpacks the pinned runtime under Program Files\\Wingman\\electron; shortcuts and edith.cmd run that electron.exe',
-  'scripts/install-edith.sh': 'macOS and Linux: Node.js, no pinned runtime',
+  'scripts/install-wingman.ps1': 'unpacks the pinned runtime under Program Files\\Wingman\\electron; shortcuts and edith.cmd run that electron.exe',
+  'scripts/install-wingman.sh': 'macOS and Linux: Node.js, no pinned runtime',
   'site/public/install.ps1': 'unpacks the pinned runtime (its own copy of the pin, test/site.test.js) under Program Files\\Wingman\\electron',
   'site/public/install.sh': 'macOS and Linux: Node.js, no pinned runtime',
   'src/artifacts/pdf-runtime.js': 'PDF printing: resolveElectronExecutable',

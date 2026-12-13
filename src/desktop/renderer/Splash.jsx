@@ -4,13 +4,14 @@ import { LogoMark } from './Logo.jsx';
 import { readStoredText, writeStoredText } from './stored-flag.js';
 import { lineOrVersion } from '../../update/version-scheme.js';
 
-// Storage keys keep the name from before the rename to Wingman, so a copy
-// that played this release's intro does not play it again.
-const SHOWN_KEY = 'edith.splashShown';
+// Per window (sessionStorage): the intro has been shown in this window.
+const SHOWN_KEY = 'wingman.splashShown';
 // The release whose intro this computer has played in full: its line
 // ("27.2") for a calendar version, so a nightly or a fix does not play it
 // again; the whole version before 27 (lineOrVersion).
-const INTRO_KEY = 'edith.introVersion';
+// A copy that played it before 27.1 saved it as edith.introVersion, which
+// readStoredText falls back to.
+const INTRO_KEY = 'wingman.introVersion';
 // The first launch of a release (after an install or an update) plays the
 // intro for at least MIN_MS. Later launches leave as soon as the app is
 // ready, after BRIEF_MS at the earliest so the splash does not flicker. Either

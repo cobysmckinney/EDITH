@@ -558,7 +558,7 @@ export function installToolDispatch(ctx) {
   function withRepeatNote(turn, tool, result) {
     if (isToolFailure(result) || !readOnly(turn, tool)) return result;
     if (turn.repeat?.key !== toolOperationKey(tool) || turn.repeat.sameResults < 2) return result;
-    return { ...result, edith_note: "This exact call already returned this same result earlier in this request, and nothing has changed. " +
+    return { ...result, wingman_note: "This exact call already returned this same result earlier in this request, and nothing has changed. " +
       "Use the earlier result instead of repeating the call; a third identical call stops the request." };
   }
 

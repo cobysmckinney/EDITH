@@ -1701,8 +1701,8 @@ test("a repeated read-only result is flagged once before the third repeat stops 
   await agent.submit("read it");
   const results = agent.conversation.filter((m) => m.role === "tool").map((m) => JSON.parse(m.content));
   assert.equal(reads, 3);
-  assert.equal(results[0].edith_note, undefined);
-  assert.match(results[1].edith_note, /already returned this same result/);
+  assert.equal(results[0].wingman_note, undefined);
+  assert.match(results[1].wingman_note, /already returned this same result/);
   assert.equal(requests, 3, "the third identical result still stops the request");
 });
 

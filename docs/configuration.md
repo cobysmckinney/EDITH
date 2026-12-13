@@ -34,7 +34,7 @@ These are read from the environment only:
 | `WINGMAN_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
 | `WINGMAN_INSTALL_DIR`, `WINGMAN_BIN_DIR` | Where the website installer puts Wingman, and the `wingman` and `edith` commands (Windows: `%LOCALAPPDATA%\Microsoft\WindowsApps` by default). |
 | `WINGMAN_PER_USER` | Windows: `1` has the website installer put Wingman and its desktop runtime in your own folder (`%LOCALAPPDATA%\Programs\Wingman`, `%LOCALAPPDATA%\edith-electron`) instead of under Program Files, so it needs no administrator. |
-| `WINGMAN_SHORTCUT_DIRS` | Folders for the shortcuts `scripts/install-edith.sh` makes, separated by `;`. |
+| `WINGMAN_SHORTCUT_DIRS` | Folders for the shortcuts `scripts/install-wingman.sh` makes, separated by `;`. |
 | `WINGMAN_HOME` | Another folder for Wingman's data, instead of `~/.edith` (an absolute path). |
 | `NO_COLOR` | No colors in the terminal and the installers. |
 | `TERM=dumb` | No interactive rendering in the terminal. |

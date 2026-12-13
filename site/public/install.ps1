@@ -27,7 +27,8 @@
 #      checks the release's Ed25519 signature and every file's SHA-256 before
 #      anything is installed (read it at https://agent.ascii.computer/install.mjs)
 #      in Program Files\Wingman\app;
-#   3. runs the release's scripts\install-edith.ps1, as you, which test-starts
+#   3. runs the release's scripts\install-wingman.ps1 (install-edith.ps1 before
+#      27.1), as you, which test-starts
 #      the runtime and creates your Desktop and Start Menu shortcuts and the
 #      wingman command (the terminal interface; edith, its name before, too).
 # So all of Wingman is in Program Files\Wingman and no program is kept in
@@ -44,7 +45,7 @@
 # agent.ascii.computer, github.com and release-assets.githubusercontent.com
 # (GitHub Releases, where the runtime and releases are kept).
 
-function Install-Edith {
+function Install-Wingman {
   $ErrorActionPreference = 'Stop'
   $site = 'https://agent.ascii.computer'
   # The desktop runtime: the same pin as src\desktop\electron-runtime.json
@@ -94,7 +95,7 @@ function Install-Edith {
   $existing = Test-Path -LiteralPath (Join-Path $directory 'src\main.js')
 
   # What the installer prints: a heading, one line per finished step, closing
-  # lines. install.mjs and scripts\install-edith.ps1 print their steps in the
+  # lines. install.mjs and scripts\install-wingman.ps1 print their steps in the
   # same shape. Marks are built from code points so this file stays ASCII:
   # irm and curl.exe do not agree on how to read anything else.
   function Get-Marks {
@@ -739,7 +740,11 @@ function Install-Edith {
   # checked above. It prints its steps under the ones above
   # (SETUP_NESTED: no heading of its own). It shortcuts to the install
   # folder's launcher, which starts whichever release is active.
-  $setup = Join-Path (Get-ActiveCopy $directory) 'scripts\install-edith.ps1'
+  # install-wingman.ps1 from 27.1 on; a release before it has only
+  # install-edith.ps1 (27.x keeps that name as a forwarder).
+  $activeCopy = Get-ActiveCopy $directory
+  $setup = Join-Path $activeCopy 'scripts\install-wingman.ps1'
+  if (-not (Test-Path -LiteralPath $setup)) { $setup = Join-Path $activeCopy 'scripts\install-edith.ps1' }
   $setupCode = 1
   if (Test-Path -LiteralPath $setup) {
     $setupArguments = @('-Runtime', $runtime.Path)
@@ -849,11 +854,11 @@ function Remove-PowerShell7ModulePaths {
 }
 
 # Piped into iex this runs in the user's own window: their PSModulePath is put
-# back afterwards. scripts\install-edith.ps1 inherits the cleaned one.
+# back afterwards. scripts\install-wingman.ps1 inherits the cleaned one.
 $savedModulePath = $env:PSModulePath
 try {
   if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }
-  Install-Edith
+  Install-Wingman
 }
 catch {
   if ("$($_.Exception.Message)" -ne 'Wingman install stopped') { Write-Host "  Wingman install: $($_.Exception.Message)" -ForegroundColor Red }

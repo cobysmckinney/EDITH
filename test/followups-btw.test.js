@@ -79,8 +79,8 @@ test("a resumed history shows what was said and answered, not the host's own mes
   assert.deepEqual(entries.filter((entry) => entry.role !== "TOOL HISTORY"), [
     { role: "SYSTEM", text: "Earlier messages in this conversation were summarized to save space." },
     { role: "HISTORY", text: "List the invoices" },
-    { role: "EDITH", text: "Let me look." },
-    { role: "EDITH", text: "There are three invoices." },
+    { role: "WINGMAN", text: "Let me look." },
+    { role: "WINGMAN", text: "There are three invoices." },
   ]);
   // Host results, client notes and the summary text stay diagnostic detail.
   assert.equal(entries.filter((entry) => entry.role === "TOOL HISTORY").length, 3);
@@ -91,7 +91,7 @@ test("a resumed history shows what was said and answered, not the host's own mes
     { role: "tool", tool_call_id: "a", content: '{"ok":true}' },
     { role: "assistant", content: "tool: the hammer is in the shed" },
   ]);
-  assert.deepEqual(native.map((entry) => entry.role), ["HISTORY", "TOOL HISTORY", "EDITH"]);
+  assert.deepEqual(native.map((entry) => entry.role), ["HISTORY", "TOOL HISTORY", "WINGMAN"]);
   assert.equal(native.at(-1).text, "tool: the hammer is in the shed", "native replies are shown whole");
   assert.equal(replyProse("edith: list_files({})", true), "");
   assert.equal(replyProse(null, true), "");
@@ -152,7 +152,7 @@ test("/resume leaves one short notice and keeps the model's caution out of the c
   assert.equal(agent.conversation.length, 4);
   assert.deepEqual(messagesOf(ui, "SESSION"), ["Conversation resumed. Nothing from it was run again."]);
   assert.deepEqual(messagesOf(ui, "HISTORY"), ["fixture task"]);
-  assert.deepEqual(messagesOf(ui, "EDITH"), ["All done."]);
+  assert.deepEqual(messagesOf(ui, "WINGMAN"), ["All done."]);
   assert(!ui.events.some((e) => e[0] === "message" && String(e[2]).includes("Historical native tool requests")));
   // The model is still told the history was resumed, not executed.
   await agent.submit("carry on");

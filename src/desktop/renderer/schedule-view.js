@@ -72,7 +72,7 @@ export function whenFromSchedule(spec) {
 
 // --- The scheduler line and the background offer ------------------------------
 
-const OFFER_KEY = 'edith.backgroundOffer';
+const OFFER_KEY = 'wingman.backgroundOffer';
 
 // The offer is made once: dismissing it (or turning it on) keeps it away.
 export function backgroundOfferDismissed(storage = globalThis.localStorage) {
@@ -88,7 +88,7 @@ function text(value) {
 
 // --- A damaged schedule.json (#778) --------------------------------------------
 
-const FILE_NOTICE_KEY = 'edith.scheduleFileNotice';
+const FILE_NOTICE_KEY = 'wingman.scheduleFileNotice';
 
 // The quiet banner for a schedule.json that could not be read and was set
 // aside (main's scheduler.fileNotice: { kept, at, folder }), or '' for none.

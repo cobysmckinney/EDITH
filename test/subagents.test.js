@@ -808,7 +808,7 @@ test("a subagent over its context budget shortens earlier results as valid tool 
   const [result] = reports(agent);
   assert.equal(result.status, "complete");
   const last = sent.filter((entry) => entry.sub).at(-1).messages;
-  const shortened = last.filter((message) => message.role === "tool" && message.content.includes("edith_truncated"));
+  const shortened = last.filter((message) => message.role === "tool" && message.content.includes("wingman_truncated"));
   assert.ok(shortened.length >= 1);
   for (const message of shortened) assert.doesNotThrow(() => JSON.parse(message.content));
   agent.quit();

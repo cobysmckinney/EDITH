@@ -569,7 +569,7 @@ try {
       if (crash < 3) await until("!!document.getElementById('input')");
     }
     assert.match(window.webContents.getURL(), /\/crashed\.html\?pack=/);
-    assert.match(await js("document.getElementById('pack-path').textContent"), /edith-debug-.+-incident-renderer_gone\.txt$/);
+    assert.match(await js("document.getElementById('pack-path').textContent"), /wingman-debug-.+-incident-renderer_gone\.txt$/);
     assert.equal(await js("window.edith.sessions().then(() => 'answered', error => error.message)"), 'Untrusted desktop request.');
     await shot('crash-page');
     const realQuit = app.quit;

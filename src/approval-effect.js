@@ -217,12 +217,12 @@ export function buildApprovalEffect(tool, { detail = null, shellTool = (name) =>
 }
 
 // The model's explanation for a round of calls: the prose of its reply,
-// without the lines that are calls (edith: NAME({...}) in the text
-// protocol), as one line. It travels as the approval's `reason`, apart
-// from the effect.
+// without the lines that are calls (wingman: NAME({...}) in the text
+// protocol, or edith: and tool:, which the parser also reads), as one
+// line. It travels as the approval's `reason`, apart from the effect.
 export function modelReason(text) {
   if (typeof text !== "string" || !text.trim()) return "";
-  const prose = text.split(/\r?\n/).filter((line) => !/^\s*edith:\s*[\w.-]+\s*\(/i.test(line)).join("\n").trim();
+  const prose = text.split(/\r?\n/).filter((line) => !/^\s*(?:wingman|edith|tool):\s*[\w.-]+\s*\(/i.test(line)).join("\n").trim();
   const paragraphs = prose.split(/\n\s*\n/).map((paragraph) => paragraph.trim()).filter(Boolean);
   return plainLine(paragraphs.at(-1) ?? "", 400);
 }

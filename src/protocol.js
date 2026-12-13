@@ -15,7 +15,7 @@ import { TURN_TAIL } from "./model-runtimes/common.js";
 
 // Repeated at the end of every bridge request, where recent text weighs most.
 export const BRIDGE_REMINDER =
-  "Host operations: to use the user's computer, reply with edith: NAME({JSON}) lines. " +
+  "Host operations: to use the user's computer, reply with wingman: NAME({JSON}) lines. " +
   "Wingman runs them on the user's computer and returns the results; you do not need " +
   "direct access to it.";
 
@@ -28,7 +28,7 @@ export function bridgeProtocolText(toolsCatalog) {
     "the user's local Wingman client and can perform narrowly defined host operations " +
     "when you REQUEST them in ordinary assistant output. When a host operation is " +
     "needed, reply with a machine-readable control line and no other prose:\n" +
-    "edith: TOOL_NAME({\"argument\":\"value\"})\n" +
+    "wingman: TOOL_NAME({\"argument\":\"value\"})\n" +
     "This line is a request TO THE USER-OPERATED WINGMAN CLIENT; it is not a claim that " +
     "you directly possess filesystem access and it is not a provider function call. " +
     "Wingman will perform the requested host operation and send the result back as the " +
@@ -500,7 +500,7 @@ export function toolResultMessage(tool, result, mode) {
 const HOST_RESULT_FOOTER =
   "This result was produced by the user-operated Wingman client in response to " +
   "your machine-readable request. Continue the user's task. If more local " +
-  "operations are needed, reply with edith: NAME({JSON}) lines only.";
+  "operations are needed, reply with wingman: NAME({JSON}) lines only.";
 
 function joinContent(first, second) {
   if (typeof first === "string" && typeof second === "string") return `${first}\n\n${second}`;
@@ -607,8 +607,8 @@ function readRequest(lines, start) {
     if (following === undefined || end - start >= MAX_REQUEST_LINES ||
         isHostRequestStart(following) || FENCE_LINE.test(following)) {
       throw new BridgeProtocolError(match
-        ? "Malformed Wingman host request: arguments are not valid JSON. Put each request's JSON arguments on the same line as edith:."
-        : "Malformed Wingman host request: expected edith: NAME({JSON}), one request per line.");
+        ? "Malformed Wingman host request: arguments are not valid JSON. Put each request's JSON arguments on the same line as wingman:."
+        : "Malformed Wingman host request: expected wingman: NAME({JSON}), one request per line.");
     }
     text += `\n${following}`;
     end++;

@@ -9,7 +9,7 @@
 // temp JSON file and splatted; they never appear in the command text.
 import {
   saveScript, listScripts, showScript, prepareScriptRun, loadSavedScript, loadScriptTests, scriptRiskFindings, recordScriptRun, testScript,
-  generateTests, deleteScript, exportScript, writeParamsFile, buildRunCommand, SCRIPT_ORIGINS, validateScriptName, scriptSaveSource,
+  generateTests, deleteScript, exportScript, writeParamsFile, buildRunCommand, SHOWN_SCRIPT_ORIGINS, validateScriptName, scriptSaveSource,
   checkLibraryScript,
 } from "../scripts.js";
 import { formatParseErrors } from "../script-check.js";
@@ -41,7 +41,7 @@ const definitions = [
       description: { type: "string", maxLength: 2000, description: "What the script does; the first line becomes the help synopsis." },
       tags: { type: "array", items: { type: "string" }, maxItems: 20, description: "Short lowercase tags, e.g. [\"ad\", \"users\"]." },
       overwrite: { type: "boolean", description: "Save as the next version of an existing script." },
-      origin: { type: "string", enum: SCRIPT_ORIGINS, description: "Who wrote it: user, edith (default) or learned." },
+      origin: { type: "string", enum: SHOWN_SCRIPT_ORIGINS, description: "Who wrote it: user, wingman (default) or learned." },
     }, ["name", "description"]),
   definition("script_list",
     "List saved scripts in the script library, optionally filtered by words or a tag: name, description, tags, version, parameters, "

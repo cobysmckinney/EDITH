@@ -7,7 +7,7 @@ import { installRoot, readActive } from "./update/versions.js";
 import { DATA_DIR_LABEL } from "./data-dir.js";
 
 // One line per mode. On Windows wingman.cmd (and edith.cmd) runs src\main.js
-// with the desktop runtime as Node (scripts/install-edith.ps1); the shortcuts
+// with the desktop runtime as Node (scripts/install-wingman.ps1); the shortcuts
 // take the same modes.
 export const USAGE = [
   "Usage: wingman [mode]    (or: node src/main.js [mode])",

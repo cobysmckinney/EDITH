@@ -1,10 +1,11 @@
 # Wingman Development Guidelines
 
 Wingman was called EDITH before 5.5. Names that installed copies or saved
-data depend on keep the old name: the ~/.edith folder, EDITH_* environment
-variables, window.edith, the `edith` command, the AppUserModelID
-EDITH.Desktop, the "EDITH" message role, the signed manifest's name and
-the release file names. Everything people read says Wingman.
+data depend on keep the old name, and src/legacy-names.js lists each of them
+and why: what stays for good, what is read under both names, and what is
+still written under the old one for 6.4. A new EDITH name goes there first
+(test/legacy-names.test.js counts them). Everything people read, and
+everything the model reads, says Wingman.
 
 Stored formats and exchanged names: a reader that accepts a new name lands
 before anything writes it, and every release must run on data the next
@@ -170,7 +171,7 @@ that protect the folder by name match every name it has had or will have.
   Wingman runs from
   source: no packaged installer or .exe. On Windows it runs on the Node.js
   inside the pinned, signed desktop runtime and needs no Node.js (#565):
-  scripts/install-edith.ps1 (also checks the runtime starts; for every user
+  scripts/install-wingman.ps1 (also checks the runtime starts; for every user
   unless -PerUser, so it needs an administrator and puts the runtime under
   Program Files\Wingman\electron) creates
   shortcuts that run `electron.exe src\main.js desktop` (the launcher then
@@ -187,7 +188,7 @@ that protect the folder by name match every name it has had or will have.
   (EDITH_PER_USER=1 keeps both per user, with no administrator). Updates
   there run `src/main.js update` elevated (src/update/elevate.js) from
   Settings, Updates; never elevate code from a folder the user can change.
-  On macOS and Linux scripts/install-edith.sh creates shortcuts that run
+  On macOS and Linux scripts/install-wingman.sh creates shortcuts that run
   `node src/main.js desktop`. Their remove option runs `src/main.js
   uninstall` (src/update/uninstall.js) in an installed copy, which keeps
   ~/.edith unless asked and never touches Node.js or a git checkout.

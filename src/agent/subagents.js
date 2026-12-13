@@ -113,7 +113,7 @@ function briefing(profile, { task, context }, { mode }) {
     ...(process.platform === "win32" ? ["- run_shell runs each command in a fresh PowerShell process: nothing carries over between calls."] : []),
     `- Finish by calling ${SUBMIT_REPORT_NAME} once, alone in its reply: status, a short summary, findings (key, value, and refs: the exact`,
     "  file paths or URLs you read that show it) and gaps (anything unfinished, uncertain, or needing the user).",
-    ...(mode === "bridge" ? [`  In this protocol that is one line: edith: ${SUBMIT_REPORT_NAME}({JSON}).`] : []),
+    ...(mode === "bridge" ? [`  In this protocol that is one line: wingman: ${SUBMIT_REPORT_NAME}({JSON}).`] : []),
     "",
     "TASK",
     task,

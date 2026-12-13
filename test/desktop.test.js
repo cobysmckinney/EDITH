@@ -258,8 +258,8 @@ test('the launcher prefers a runtime an administrator unpacked under Program Fil
   const machine = await resolveElectronExecutable({ ...options, cacheDirectory: join(env.ProgramFiles, 'Wingman', 'electron') });
   assert.equal(await resolveElectronExecutable(options), machine);
   assert.equal(machineRuntimeDirectory(env), join(env.ProgramFiles, 'Wingman', 'electron'));
-  // scripts/install-edith.ps1 unpacks it in the same folder.
-  assert.match(readFileSync(new URL('../scripts/install-edith.ps1', import.meta.url), 'utf8'), /\$MachineRuntimeDirectory = Join-Path \$env:ProgramFiles 'Wingman\\electron'/);
+  // scripts/install-wingman.ps1 unpacks it in the same folder.
+  assert.match(readFileSync(new URL('../scripts/install-wingman.ps1', import.meta.url), 'utf8'), /\$MachineRuntimeDirectory = Join-Path \$env:ProgramFiles 'Wingman\\electron'/);
   assert.equal(await resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') }), perUser,
     'an explicit runtime folder is the only one used');
   // A machine copy whose electron.exe no longer matches its recorded hash is skipped.
@@ -275,7 +275,7 @@ test('a refused desktop runtime is explained with the reason Windows gave and wh
   assert.match(policy.message, /Runtime: .*electron\.exe/);
   assert.match(policy.message, /Windows says: This program is blocked by group policy\. \(error 1260\)/);
   assert.match(policy.message, /AppLocker/);
-  assert.match(policy.message, /install-edith\.ps1 as an administrator/);
+  assert.match(policy.message, /install-wingman\.ps1 as an administrator \(install-edith\.ps1 in a copy first installed before Wingman 27\.1\)/);
   assert.equal(policy.windowsCode, 1260);
   // Constrained Language Mode gives a message without a code.
   const constrained = describeLaunchFailure(exe, unknown, { platform: 'win32',
@@ -322,7 +322,7 @@ test('desktop streams the agent response without exposing bridge tool requests',
   // Tokens are batched into one IPC message per entry and flush.
   assert.deepEqual(events.map(e => e.type), ['message', 'append']);
   assert.equal(events[1].text, 'Hello there');
-  assert.equal(events[0].entry.role, 'EDITH');
+  assert.equal(events[0].entry.role, 'WINGMAN');
 });
 
 test('bridge replies stream a leading note and hide the requests, fenced or not', () => {

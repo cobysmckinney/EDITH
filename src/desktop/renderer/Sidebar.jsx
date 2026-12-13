@@ -171,7 +171,7 @@ function BotsGroup({ bots, tasks, botsView, list, selectedChatId, page, onOpenBo
   const waiting = botChatsWaiting(bots, list);
   const jobs = Array.isArray(tasks) ? tasks : [];
   const count = (bots?.length ?? 0) + jobs.length;
-  return <SidebarGroup id="bots" label="Bots" count={waiting || count} urgent={waiting > 0} storageKey="edith.botsOpen" actions={actions}>
+  return <SidebarGroup id="bots" label="Bots" count={waiting || count} urgent={waiting > 0} storageKey="wingman.botsOpen" actions={actions}>
     {count > 0
       ? <ul id="bots-list" className="side-list">{(bots ?? []).map(bot => {
         const chat = botChatOf(list, bot.id);
@@ -230,9 +230,9 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots,
     <button id="new-chat" type="button" className="new-chat" onClick={onNewChat} title={tip('New chat', 'new-chat')}><Icon name="plus" size={16} /> New chat</button>
     <div className="sidebar-scroll">
       <nav className="chat-nav" aria-label="Chats">
-        {attention.length > 0 && <SidebarGroup id="attention" label="Needs you" count={attention.length} urgent storageKey="edith.attentionOpen">
+        {attention.length > 0 && <SidebarGroup id="attention" label="Needs you" count={attention.length} urgent storageKey="wingman.attentionOpen">
           <ChatList id="attention-list" items={attention} {...listProps} /></SidebarGroup>}
-        <SidebarGroup id="chats" label="Chats" count={chats.length} storageKey="edith.openChatsOpen">
+        <SidebarGroup id="chats" label="Chats" count={chats.length} storageKey="wingman.openChatsOpen">
           <ChatList id="chats-list" items={chats} {...listProps} />
         </SidebarGroup>
       </nav>

@@ -22,12 +22,18 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 const MAX_PACK_BYTES = 8_000_000;
 const MAX_SAVED_PACKS = 40;
-export const PACK_BEGIN = "-----BEGIN EDITH DEBUG PACK-----";
-export const PACK_END = "-----END EDITH DEBUG PACK-----";
-// The block markers, file names and schema a later release writes. Packs are
-// read, listed and pruned under either name, so a pack saved by another copy
-// of Wingman, older or newer, still opens and still counts against the bound.
-const PACK_MARKERS = [[PACK_BEGIN, PACK_END], ["-----BEGIN WINGMAN DEBUG PACK-----", "-----END WINGMAN DEBUG PACK-----"]];
+export const PACK_BEGIN = "-----BEGIN WINGMAN DEBUG PACK-----";
+export const PACK_END = "-----END WINGMAN DEBUG PACK-----";
+// What this release writes: wingman-debug-<stamp>-<run>-<trigger>.txt, schema
+// wingman-debug-v3, the data folder's counts as data_dir. Releases before
+// 27.1 wrote edith-debug-* files, EDITH markers, schema edith-debug-v2 and
+// edith_dir (src/legacy-names.js). Packs are read, listed and pruned under
+// either name, so a pack saved by another copy of Wingman, older or newer,
+// still opens and still counts against the bound. 6.4 lists only its own
+// names, so it leaves these alone.
+const PACK_SCHEMA_WRITTEN = "wingman-debug-v3";
+const PACK_FILE_PREFIX = "wingman-debug-";
+const PACK_MARKERS = [[PACK_BEGIN, PACK_END], ["-----BEGIN EDITH DEBUG PACK-----", "-----END EDITH DEBUG PACK-----"]];
 const PACK_FILE = /^(?:edith|wingman)-debug-.*\.txt$/;
 const PACK_FILE_PARTS = /^(?:edith|wingman)-debug-(.+?)-(manual|incident-([a-z0-9_]+))\.txt$/;
 const PACK_SCHEMA = /^(?:edith|wingman)-debug-v\d+$/;
@@ -72,7 +78,7 @@ function countEntries(directory, pattern = /./) {
 }
 
 // Counts only: how much Wingman has stored, never what.
-function edithDirectorySummary(configDir) {
+function dataDirectorySummary(configDir) {
   let scheduleJobs = 0;
   try { scheduleJobs = readJson(join(configDir, "schedule.json")).jobs?.length ?? 0; } catch {}
   let approvalRules = 0;
@@ -207,7 +213,7 @@ export function buildDebugPack({ incident = null } = {}) {
   catch (error) { recordDiagnostic("manifest_probe_failure", { error }); }
   const memory = process.memoryUsage();
   return {
-    schema: "edith-debug-v2", created_at: new Date().toISOString(), version: manifest.version ?? "unknown", run: RUN_ID,
+    schema: PACK_SCHEMA_WRITTEN, created_at: new Date().toISOString(), version: manifest.version ?? "unknown", run: RUN_ID,
     trigger: incident ? "incident" : "manual",
     incident: incident ? { kind: /^[a-z0-9_]{1,40}$/.test(incident.kind) ? incident.kind : 'other',
       phase: ['scheduler', 'terminal', 'run-job', 'checkpoint', 'turn', 'desktop', 'process'].includes(incident.phase)
@@ -226,7 +232,7 @@ export function buildDebugPack({ incident = null } = {}) {
     config_readable: configReadable, settings: safeConfig(configText, process.env, storedKeys(configDir)),
     // Electron run as Node (the edith command on Windows) is the terminal.
     interface: insideElectronMain() ? "desktop" : "terminal",
-    edith_dir: edithDirectorySummary(configDir),
+    data_dir: dataDirectorySummary(configDir),
     agent: agentState(),
     sources: sourceHashes(),
     // This run's events are already in recent_log while the file log is
@@ -318,7 +324,7 @@ export function saveDebugPack(pack) {
   if (process.platform !== "win32") chmodSync(DEBUG_DIR, 0o700);
   const stamp = pack.created_at.replace(/[:.]/g, "-");
   const suffix = pack.incident ? `incident-${pack.incident.kind}` : "manual";
-  const path = join(DEBUG_DIR, `edith-debug-${stamp}-${pack.run}-${suffix}.txt`);
+  const path = join(DEBUG_DIR, `${PACK_FILE_PREFIX}${stamp}-${pack.run}-${suffix}.txt`);
   writeFileSync(path, formatDebugPack(pack), { mode: 0o600, flag: "wx" });
   pruneDebugPacks();
   recordDiagnostic("debug_pack_saved", { kind: pack.incident?.kind ?? "manual", bytes: statSync(path).size });

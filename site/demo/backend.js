@@ -83,7 +83,7 @@ export function genericTurn(text) {
     { at: 2, event: { type: 'message', entry: { id: 1, role: 'YOU', text } } },
     { at: 4, event: { type: 'state', phase: 'Waiting for response', busy: true } },
     { at: 420, event: { type: 'state', phase: 'Streaming', busy: true } },
-    { at: 422, event: { type: 'message', entry: { id: 2, role: 'EDITH', text: '' } } },
+    { at: 422, event: { type: 'message', entry: { id: 2, role: 'WINGMAN', text: '' } } },
   ];
   let at = 422;
   for (const piece of reply.match(/[\s\S]{1,14}/g)) events.push({ at: at += 18, event: { type: 'append', id: 2, text: piece } });

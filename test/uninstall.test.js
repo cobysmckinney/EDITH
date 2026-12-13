@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runUninstall, runsThisCopy, scannedEdithProcesses, sizeLabel } from "../src/update/uninstall.js";
+import { planUninstall, runUninstall, runsThisCopy, scannedEdithProcesses, sharedElectronProfile, sizeLabel } from "../src/update/uninstall.js";
 
 const fixtures = [];
 test.after(() => { for (const path of fixtures) rmSync(path, { recursive: true, force: true }); });
@@ -278,4 +278,27 @@ test("the administrator's removal checks every path again against the folders Wi
   assert.match(script, /foreach \(\$path in @\('C:\\Program Files\\Wingman\\electron', 'C:\\Users\\o''neil\\Desktop\\Wingman\.lnk'\)\) \{ if \(Test-Removable \$path\) \{ Remove-Item/);
   // Program Files\Wingman goes too once only the copy of these steps is left in it.
   assert.match(script, /Get-ChildItem -LiteralPath \$wingman -Force \| Where-Object \{ \$_\.Name -notlike '\.elevated-\*' \}\)\) \{ Remove-Item -LiteralPath \$wingman -Recurse/);
+});
+
+// Wingman's own Electron profile is in the data folder (#763); the shared
+// one releases before 27.1 used is named, and left to the user.
+test("the shared Electron profile of older releases is named and kept; Wingman's own goes with the data", () => {
+  assert.equal(sharedElectronProfile({ platform: "win32", env: { APPDATA: "C:\\Users\\me\\AppData\\Roaming" } }), join("C:\\Users\\me\\AppData\\Roaming", "Electron"));
+  assert.equal(sharedElectronProfile({ platform: "win32", env: {} }), null);
+  assert.equal(sharedElectronProfile({ platform: "darwin", env: {}, home: "/Users/me" }), join("/Users/me", "Library", "Application Support", "Electron"));
+  assert.equal(sharedElectronProfile({ platform: "linux", env: {}, home: "/home/me" }), join("/home/me", ".config", "Electron"));
+  assert.equal(sharedElectronProfile({ platform: "linux", env: { XDG_CONFIG_HOME: "/home/me/conf" }, home: "/home/me" }), join("/home/me/conf", "Electron"));
+  const base = mkdtempSync(join(tmpdir(), "wingman-uninstall-profile-"));
+  try {
+    const root = join(base, "app");
+    mkdirSync(root);
+    writeFileSync(join(root, "release.json"), "{}");
+    const home = join(base, "home");
+    mkdirSync(join(home, ".edith", "desktop"), { recursive: true });
+    const appData = join(base, "Roaming");
+    mkdirSync(join(appData, "Electron"), { recursive: true });
+    const plan = planUninstall({ root, home, env: { APPDATA: appData }, platform: "win32", withData: true, folders: [], readLnk: () => null, canChange: () => true, execPath: join(base, "node.exe") });
+    assert.ok(plan.kept.some((line) => line.startsWith(join(appData, "Electron")) && /before 27\.1/.test(line)), plan.kept.join("\n"));
+    assert.ok(plan.remove.some((item) => item.path === join(home, ".edith") && /window preferences/.test(item.label)));
+  } finally { rmSync(base, { recursive: true, force: true }); }
 });

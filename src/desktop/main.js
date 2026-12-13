@@ -26,7 +26,8 @@ import { BROWSER_PROFILE_DIR, CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '
 import { recordDiagnostic, RUN_ID } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
-import { installRoot, registerThisRelease, releaseCommitOf } from '../update/versions.js';
+import { installRoot, registerThisRelease, releaseCommitOf, runningCommits } from '../update/versions.js';
+import { adoptOwnProfile } from './profile.js';
 import { attachLaunch, closeLaunch, markLaunchHealthy, noteLaunchAlive, takeUncleanExit, HEALTHY_AFTER_MS } from '../update/boot-guard.js';
 import { pruneCrashDumps, startCrashDumps } from '../crash-dumps.js';
 import { reportUncleanExit } from './unclean-exit.js';
@@ -96,7 +97,7 @@ const crashPage = new URL('./crashed.html', import.meta.url).href;
 // The app icon (scripts/make-icon.js draws it): Windows takes the .ico, with
 // a size for each scaling; Linux and the macOS dock take the PNG. Without it
 // the window and taskbar show the Electron runtime's own icon.
-const appIcon = fileURLToPath(new URL(`./icons/edith.${process.platform === 'win32' ? 'ico' : 'png'}`, import.meta.url));
+const appIcon = fileURLToPath(new URL(`./icons/wingman.${process.platform === 'win32' ? 'ico' : 'png'}`, import.meta.url));
 // inBackground: the window closed while chats were working; they finish
 // here, then Wingman exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
@@ -198,8 +199,16 @@ async function notifyRun({ title, message, job, result }) {
   return { ok: true };
 }
 
+// Wingman's own name and Electron profile (./profile.js, #763), before the
+// single-instance lock, which follows the profile. A desktop of another
+// release still running from this install (a 6.x finishing chats) keeps the
+// old profile for this start, so the lock still finds it.
+adoptOwnProfile(app, {
+  otherReleaseRunning: () => [...runningCommits(LAUNCHED_RELEASE.install)].some(commit => commit !== LAUNCHED_RELEASE.commit),
+  record: (outcome, error) => recordDiagnostic('desktop_profile', { outcome, ...(error ? { error } : {}) }),
+});
 // A second Wingman desktop would run its own agent and scheduler against the
-// same ~/.edith state; it quits and the existing window comes forward.
+// same data folder; it quits and the existing window comes forward.
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 // The release this process runs stays installed until it exits, also after
@@ -1126,7 +1135,7 @@ function installContextMenu() {
   });
 }
 
-// Linux: the menu entry scripts/install-edith.sh made shows Wingman's name
+// Linux: the menu entry scripts/install-wingman.sh made shows Wingman's name
 // and icon (an entry from before the rename said EDITH). Best effort.
 function refreshLinuxMenuEntry() {
   const applications = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'applications');

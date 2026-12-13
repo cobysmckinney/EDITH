@@ -92,7 +92,7 @@ export function createCodexClient(signal, { spawnProcess = spawn, resolveCommand
 }
 
 async function initialize(client) {
-  await client.request('initialize', { clientInfo: { name: 'edith', version: '1.0.0' } });
+  await client.request('initialize', { clientInfo: { name: 'wingman', version: '1.0.0' } });
   client.notify('initialized');
   const result = await client.request('account/read', { refreshToken: false });
   if (result?.account?.type !== 'chatgpt') throw new Error('Codex needs a ChatGPT sign-in. Run codex login, then try again.');
