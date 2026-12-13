@@ -7,6 +7,8 @@
 //   <install>/versions/modules/<fp>/ node_modules for one lockfile; each
 //                                    release links to its set
 //   <install>/versions/running/<pid>.json  releases a live process runs
+//   <install>/versions/running/.keep-<id>  keeps that folder from being empty
+//                                    (src/update/update-cli.js, #924)
 //
 // One stable and one beta release are kept, so switching channels needs no
 // download, and the release each ran before, to fall back to. A release that a running process still uses (for example one
@@ -17,7 +19,7 @@
 // versions/<commit>/src/main.js. An installed copy keeps the launcher it was
 // first installed with, so this file uses Node built-ins only and its format
 // must stay readable by older launchers.
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 export const CHANNELS = Object.freeze(["stable", "beta"]);
@@ -27,7 +29,9 @@ export const COMPLETE_MARKER = ".complete";
 export const versionsDir = (root) => join(root, "versions");
 export const versionPath = (root, commit) => join(versionsDir(root), commit);
 export const activePath = (root) => join(versionsDir(root), "active.json");
-const runningDir = (root) => join(versionsDir(root), "running");
+export const runningDir = (root) => join(versionsDir(root), "running");
+// A record in runningDir: <pid>.json, holding { pid, commit }.
+const RUNNING_RECORD = /^(\d{1,10})\.json$/;
 
 // The install folder for code at packageRoot: a release under
 // <install>/versions/<commit> belongs to <install>; any other copy is its own.
@@ -115,13 +119,36 @@ function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
 }
 
+// Whether path is a folder itself: not a link or junction to one elsewhere.
+// Every user may add records to runningDir under Program Files, and an
+// update that runs as an administrator reads and removes them: through a
+// link it would do that in another folder (#924).
+export function isPlainDirectory(path) {
+  try {
+    const stats = lstatSync(path);
+    return stats.isDirectory() && !stats.isSymbolicLink();
+  } catch { return false; }
+}
+
+// Creates the file, never writing through one already there (a link put
+// under this name); an earlier process's record under the same pid is
+// replaced.
+function createFile(path, text) {
+  try { writeFileSync(path, text, { flag: "wx" }); return; }
+  catch (error) { if (error.code !== "EEXIST") throw error; }
+  if (!lstatSync(path).isFile()) throw new Error(`${path} is not a file.`);
+  unlinkSync(path);
+  writeFileSync(path, text, { flag: "wx" });
+}
+
 // Marks a release as in use by this process until it exits.
 export function registerRunningVersion(root, commit, pid = process.pid) {
   if (!validCommit(commit)) return;
   const path = join(runningDir(root), `${pid}.json`);
   try {
     mkdirSync(runningDir(root), { recursive: true });
-    writeFileSync(path, JSON.stringify({ pid, commit }));
+    if (!isPlainDirectory(runningDir(root))) return;
+    createFile(path, JSON.stringify({ pid, commit }));
     process.once("exit", () => { try { unlinkSync(path); } catch { /* already gone */ } });
   } catch { /* GC then keeps only the active releases; this one stays active */ }
 }
@@ -134,19 +161,35 @@ export function registerThisRelease(packageRoot, pid = process.pid) {
   registerRunningVersion(installRoot(packageRoot), releaseCommitOf(packageRoot), pid);
 }
 
+// The record at path: a file (never a link) named <pid>.json that holds that
+// pid. null for anything else, which is left alone.
+function readRunningRecord(path, name) {
+  const pid = RUNNING_RECORD.exec(name)?.[1];
+  if (!pid) return null;
+  try {
+    if (!lstatSync(path).isFile()) return null;
+    const record = JSON.parse(readFileSync(path, "utf8"));
+    return record?.pid === Number(pid) ? record : null;
+  } catch { return null; /* partial write */ }
+}
+
 // Commits that live processes run. Records of exited processes are removed.
+// Only records are read or removed, and only in the folder itself: when it
+// is a link to another folder, nothing is (#924).
 export function runningCommits(root, { isAlive = alive } = {}) {
   const commits = new Set();
+  const folder = runningDir(root);
+  if (!isPlainDirectory(folder)) return commits;
   let names = [];
-  try { names = readdirSync(runningDir(root)); } catch { return commits; }
+  try { names = readdirSync(folder); } catch { return commits; }
   for (const name of names) {
-    const path = join(runningDir(root), name);
-    let record = null;
-    try { record = JSON.parse(readFileSync(path, "utf8")); } catch { /* partial write */ }
-    if (record && Number.isSafeInteger(record.pid) && isAlive(record.pid)) {
+    const path = join(folder, name);
+    const record = readRunningRecord(path, name);
+    if (!record) continue;
+    if (isAlive(record.pid)) {
       if (validCommit(record.commit)) commits.add(record.commit);
-    } else if (record) {
-      try { unlinkSync(path); } catch { /* raced */ }
+    } else {
+      try { unlinkSync(path); } catch { /* raced, or another user's */ }
     }
   }
   return commits;

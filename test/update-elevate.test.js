@@ -4,11 +4,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DECLINED, elevatedCommand, elevatedOutputFolder, elevatedSteps, elevationHost, lastLine, powerShellLiteral, requestScript, runElevated, windowsArgument } from "../src/update/elevate.js";
-import { parseUpdateArguments, runUpdate, UP_TO_DATE } from "../src/update/update-cli.js";
+import { KEEPER_PREFIX, letUsersRecordRunning, parseUpdateArguments, runUpdate, UP_TO_DATE } from "../src/update/update-cli.js";
 import { isProgressLine, latestProgress, progressLine } from "../src/update/progress-lines.js";
 
 const OUTPUT_ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -245,16 +246,79 @@ test("runElevated reads the program's output from the elevated folder while it r
     join("D:\\Programs", "Wingman", `.elevated-${OUTPUT_ID}`));
 });
 
-test("update lets every user record the release they run, under Program Files", async () => {
+// Users may add files to versions/running and change only their own (#924):
+// never Modify on the folder, which let them empty it and turn it into a
+// junction that the elevated update then read and removed files through.
+const RUNNING_GRANT = ["/remove:g", "*S-1-5-32-545", "/grant", "*S-1-5-32-545:(RX,WD)", "*S-1-3-0:(OI)(IO)M", "/L", "/Q"];
+
+test("update lets every user record the release they run, under Program Files, before it prunes", async () => {
   const runs = [];
-  const { mkdtempSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
   const root = mkdtempSync(join(tmpdir(), "wingman-update-cli-"));
   try {
-    await runUpdate([], { root, write: () => {}, install: async () => ({ status: "up-to-date", version: "1", channel: "stable" }), platform: "win32",
+    await runUpdate([], { root, write: () => {}, platform: "win32",
+      install: async () => { runs.push({ program: "install" }); return { status: "up-to-date", version: "1", channel: "stable" }; },
       run: (program, args) => { runs.push({ program, args }); return { status: 0 }; } });
     assert.match(runs[0].program, /System32[\\/]icacls\.exe$/);
-    assert.deepEqual(runs[0].args, [join(root, "versions", "running"), "/grant", "*S-1-5-32-545:(OI)(CI)M"]);
+    assert.deepEqual(runs[0].args, [join(root, "versions", "running"), ...RUNNING_GRANT]);
+    assert.equal(runs[1].program, "install", "the folder is made safe before the update reads it");
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// A user who could change the folder may have made it a junction: it is
+// removed (never what it points to) and the folder made again, with a new
+// file of the administrator's in it that users cannot remove, so it is
+// never empty again (Windows refuses to make a folder that holds a file a
+// junction). Earlier keepers, which a user may have made, are removed.
+test("update replaces a junction at versions/running with a folder that always holds a file", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "wingman update running "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const victim = join(root, "admin-only");
+  mkdirSync(victim);
+  writeFileSync(join(victim, "active.json"), "{}");
+  const running = join(root, "versions", "running");
+  mkdirSync(join(root, "versions"));
+  symlinkSync(victim, running, process.platform === "win32" ? "junction" : "dir");
+  const runs = [];
+  const run = (program, args) => { runs.push(args); return { status: 0 }; };
+  assert.equal(letUsersRecordRunning(root, { platform: "win32", run }), true);
+  assert.equal(lstatSync(running).isSymbolicLink(), false);
+  assert.deepEqual(readdirSync(victim), ["active.json"], "what the junction pointed to is left as it was");
+  const keepers = () => readdirSync(running).filter((name) => name.startsWith(KEEPER_PREFIX));
+  const [first] = keepers();
+  assert.match(first, /^\.keep-[0-9a-f-]{36}$/);
+  assert.deepEqual(runs, [[running, ...RUNNING_GRANT]]);
+  // The next update: a new keeper, and only that one (also when a user put one there).
+  writeFileSync(join(running, ".keep-planted"), "");
+  writeFileSync(join(running, "123.json"), JSON.stringify({ pid: 123, commit: "abcdef123456" }));
+  assert.equal(letUsersRecordRunning(root, { platform: "win32", run }), true);
+  assert.equal(keepers().length, 1);
+  assert.notEqual(keepers()[0], first);
+  assert.ok(readdirSync(running).includes("123.json"), "records stay");
+  assert.equal(letUsersRecordRunning(root, { platform: "linux", run }), false, "Windows only");
+  assert.equal(runs.length, 2);
+});
+
+// The grant as icacls makes it, on a folder of this user's (no
+// administrator needed): Users list and add files, CREATOR OWNER changes
+// what each user adds, and the old Modify for every user is gone, also from
+// files made under it.
+test("update's icacls grant leaves users only adding files to versions/running", { skip: process.platform !== "win32" && "icacls is Windows'" }, (t) => {
+  const root = mkdtempSync(join(tmpdir(), "wingman update acl "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const running = join(root, "versions", "running");
+  mkdirSync(running, { recursive: true });
+  const icacls = join(process.env.SystemRoot || "C:\\Windows", "System32", "icacls.exe");
+  assert.equal(spawnSync(icacls, [running, "/grant", "*S-1-5-32-545:(OI)(CI)M"]).status, 0, "as releases before #924 left it");
+  writeFileSync(join(running, "123.json"), "{}");
+  assert.equal(letUsersRecordRunning(root, { platform: "win32" }), true);
+  const sddl = (path) => {
+    const saved = join(root, "acl.txt");
+    assert.equal(spawnSync(icacls, [path, "/save", saved, "/Q"]).status, 0);
+    return readFileSync(saved, "utf16le");
+  };
+  const folder = sddl(running);
+  assert.ok(folder.includes("(A;;0x1200ab;;;BU)"), folder);
+  assert.ok(folder.includes("(A;OIIO;0x1301bf;;;CO)"), folder);
+  assert.equal([...folder.matchAll(/\(A;[^;]*;[^;]*;;;BU\)/g)].length, 1, `Users have nothing more: ${folder}`);
+  assert.doesNotMatch(sddl(join(running, "123.json")), /;;;BU\)/, "the old grant is gone from files made under it");
 });

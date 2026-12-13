@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -422,6 +422,53 @@ test("a desktop process started detached keeps its release installed until it ex
   // A copy that is not a release registers nothing.
   registerThisRelease(root, desktopPid);
   assert.equal(existsSync(join(root, "versions", "running", `${desktopPid}.json`)), false);
+});
+
+// #924: every user may add records to versions/running under Program Files,
+// and an update run as an administrator reads and removes them. A junction
+// there (or a record that is not one) must never have it read, write or
+// remove anything elsewhere. Junctions need no administrator.
+test("running records are read, written and removed only in the folder itself, and only records", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "wingman running records "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const link = process.platform === "win32" ? "junction" : "dir";
+  const victim = join(root, "admin-only");
+  mkdirSync(victim);
+  const victimFiles = { "active.json": "{}", "settings.json": JSON.stringify({ pid: "x" }), "424242.json": JSON.stringify({ pid: 424242, commit: "dddddddddddd" }) };
+  for (const [name, text] of Object.entries(victimFiles)) writeFileSync(join(victim, name), text);
+  const victimUnchanged = (why) => assert.deepEqual(Object.fromEntries(readdirSync(victim).map((name) => [name, readFileSync(join(victim, name), "utf8")])), victimFiles, why);
+  const running = join(root, "versions", "running");
+  mkdirSync(join(root, "versions"));
+
+  // The folder itself is a junction: nothing is read, removed or written through it.
+  symlinkSync(victim, running, link);
+  assert.deepEqual([...runningCommits(root, { isAlive: () => false })], []);
+  assert.deepEqual([...runningCommits(root, { isAlive: () => true })], [], "a record seen through the link is not one");
+  registerRunningVersion(root, "abcdef123456", 515151);
+  victimUnchanged("nothing removed or written through the junction");
+
+  // A plain folder: only <pid>.json files holding that pid are records.
+  unlinkSync(running);
+  mkdirSync(running);
+  const write = (name, value) => writeFileSync(join(running, name), typeof value === "string" ? value : JSON.stringify(value));
+  write("424242.json", { pid: 424242, commit: "dddddddddddd" });
+  write("434343.json", { pid: 434343, commit: "cccccccccccc" });
+  write("555.json", { pid: 556, commit: "eeeeeeeeeeee" });
+  write("notes.json", { commit: "ffffffffffff" });
+  write(".keep-1", "keeps the folder");
+  symlinkSync(victim, join(running, "777.json"), link);
+  assert.deepEqual([...runningCommits(root, { isAlive: (pid) => pid === 424242 || pid === 556 })], ["dddddddddddd"]);
+  assert.deepEqual(readdirSync(running).sort(), [".keep-1", "424242.json", "555.json", "777.json", "notes.json"],
+    "the exited process's record is removed; what is not a record is left alone");
+  victimUnchanged("a link named like a record is never followed or emptied");
+
+  // A record is created new: never written through a link under this pid,
+  // and a record left by an earlier process with this pid is replaced.
+  registerRunningVersion(root, "abcdef123456", 777);
+  victimUnchanged("nothing is written through a link under the record's name");
+  write("888.json", { pid: 888, commit: "000000000000" });
+  registerRunningVersion(root, "abcdef123456", 888);
+  assert.deepEqual(JSON.parse(readFileSync(join(running, "888.json"), "utf8")), { pid: 888, commit: "abcdef123456" });
 });
 
 test("the launcher starts the active release, and the install folder's copy when it cannot load", (t) => {

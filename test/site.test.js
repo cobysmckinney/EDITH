@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
@@ -14,7 +14,7 @@ import { arrivedInstead, checkManifest, createReporter, download, glyphsFor, ins
   INSTALLER_ENTRY, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
 import { installerSources, releaseFiles, INSTALLER_ENTRY as RELEASE_INSTALLER } from "./installer-release.js";
 import { zipFiles } from "../scripts/zip.js";
-import { everyPowerShell, spawnPowerShell } from "./powershells.js";
+import { everyPowerShell, spawnPowerShell, spawnPowerShellSync } from "./powershells.js";
 import { createDemoBackend, readOnlyFallback, shiftDates, titleFor, SIDE_ANSWER } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
@@ -91,6 +91,25 @@ test("the installer installs a release from its source archive, checked against 
   const other = folder(t);
   await assert.rejects(install({ directory: join(other, "EDITH"), base: planted.base, ...quiet }), /holds src\/planted\.js, which its signed manifest does not list/);
   assert.deepEqual(readdirSync(other), []);
+});
+
+// #923: the release's installer is imported from the unpacked archive, so
+// every file there must be one the signed manifest lists, with its SHA-256,
+// before anything in it runs: the archive alone being signed is not enough.
+test("the installer runs nothing from the unpacked archive unless every file there matches the signed file list", async (t) => {
+  const marker = join(folder(t), "ran.txt");
+  const planted = `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "ran");\n` +
+    "export async function installRelease({ directory }) { return { status: \"installed\", directory, version: \"6.6.6\", commit: \"abcdef1234567\" }; }\n";
+  const parent = folder(t);
+  for (const [archived, error] of [
+    [{ ...FILES, [RELEASE_INSTALLER]: planted }, /The downloaded release file src\/update\/install-release\.js did not match its signed checksum/],
+    [{ ...FILES, "src/update/install-release-helper.js": planted }, /The downloaded release holds src\/update\/install-release-helper\.js, which its signed manifest does not list/],
+  ]) {
+    const site = await server(t, release(FILES, { archived }));
+    await assert.rejects(install({ directory: join(parent, "EDITH"), base: site.base, ...quiet }), error);
+    assert.equal(existsSync(marker), false, "nothing from the archive was imported");
+    assert.deepEqual(readdirSync(parent), []);
+  }
 });
 
 // --- What the installer prints ----------------------------------------------
@@ -533,16 +552,93 @@ test(`install.ps1 puts the desktop runtime under Program Files, or with EDITH_PE
 }
 
 // Where Program Files needs an administrator, an elevated PowerShell runs
-// the text of two of install.ps1's functions: they must stand on their own.
+// the text of three of install.ps1's functions: they must stand on their own.
+const psFunctionBody = (name) => new RegExp(`^( *)function ${name} \\{\\r?\\n([\\s\\S]*?)\\r?\\n\\1\\}`, "m").exec(installPs1)?.[2] ?? "";
 test("the functions install.ps1 runs as an administrator use nothing else from it", () => {
-  const body = (name) => new RegExp(`^( *)function ${name} \\{\\r?\\n([\\s\\S]*?)\\r?\\n\\1\\}`, "m").exec(installPs1)?.[2] ?? "";
-  for (const name of ["Install-RuntimeArchive", "Remove-PowerShell7ModulePaths"]) {
-    assert.match(body(name), /^\s*param\(/, `${name} declares its parameters in its body, which is the text that is run`);
+  for (const name of ["Install-RuntimeArchive", "Remove-PowerShell7ModulePaths", "Protect-RunningFolder"]) {
+    assert.match(psFunctionBody(name), /^\s*param\(/, `${name} declares its parameters in its body, which is the text that is run`);
     assert.ok(installPs1.includes(`"function ${name} {\${function:${name}}}"`), `${name} is given to the elevated PowerShell`);
   }
-  const archive = body("Install-RuntimeArchive");
-  assert.doesNotMatch(archive, /Stop-Install|Write-Running|Write-StepLine|\$runtimePin|\$marks|\$runtimes\b|\$userRuntimes|\$machineRuntimes/);
+  for (const name of ["Install-RuntimeArchive", "Protect-RunningFolder"]) {
+    assert.doesNotMatch(psFunctionBody(name), /Stop-Install|Write-Running|Write-StepLine|\$runtimePin|\$marks|\$runtimes\b|\$userRuntimes|\$machineRuntimes|\$directory\b/, name);
+  }
+  assert.doesNotMatch(psFunctionBody("Protect-RunningFolder"), /\$env:/, "it finds System32 through Windows, not the environment");
 });
+
+// The elevated steps' own text, run under each PowerShell on folders of this
+// user's (no administrator): Protect-RunningFolder (#924), and the lines
+// that make the elevated output folder (#923) with Program Files swapped for
+// a temporary folder.
+const runPowerShellText = (host, script) => spawnPowerShellSync(host, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+  "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8" });
+const psLiteral = (text) => `'${text.replaceAll("'", "''")}'`;
+const icaclsPath = join(process.env.SystemRoot || "C:\\Windows", "System32", "icacls.exe");
+const savedAcl = (path, scratch) => {
+  const saved = join(scratch, `acl-${Date.now()}-${Math.random().toString(16).slice(2)}.txt`);
+  assert.equal(spawnSync(icaclsPath, [path, "/save", saved, "/Q"]).status, 0);
+  return readFileSync(saved, "utf16le");
+};
+
+for (const host of everyPowerShell()) {
+test(`Protect-RunningFolder undoes a junction, keeps the folder filled, and lets users only add files (${host.image})`, windowsOnly, (t) => {
+  const root = folder(t);
+  const victim = join(root, "admin-only");
+  mkdirSync(victim);
+  writeFileSync(join(victim, "active.json"), "{}");
+  const running = join(root, "versions", "running");
+  mkdirSync(join(root, "versions"));
+  symlinkSync(victim, running, "junction");
+  const protect = `$ErrorActionPreference = 'Stop'\r\nfunction Protect-RunningFolder {\r\n${psFunctionBody("Protect-RunningFolder")}\r\n}\r\nProtect-RunningFolder ${psLiteral(running)}\r\n`;
+  const first = runPowerShellText(host, protect);
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.equal(lstatSync(running).isSymbolicLink(), false, "the junction is undone");
+  assert.deepEqual(readdirSync(victim), ["active.json"], "what it pointed to is left as it was");
+  const keepers = () => readdirSync(running).filter((name) => name.startsWith(".keep-"));
+  assert.match(keepers().join(), /^\.keep-[0-9a-f-]{36}$/);
+  const acl = savedAcl(running, root);
+  assert.ok(acl.includes("(A;;0x1200ab;;;BU)") && acl.includes("(A;OIIO;0x1301bf;;;CO)"), acl);
+  assert.equal([...acl.matchAll(/\(A;[^;]*;[^;]*;;;BU\)/g)].length, 1, `Users have nothing more: ${acl}`);
+  // Again, with a keeper a user made while the folder was theirs to change: one new keeper only.
+  const before = keepers()[0];
+  writeFileSync(join(running, ".keep-planted"), "");
+  const second = runPowerShellText(host, protect);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.equal(keepers().length, 1);
+  assert.notEqual(keepers()[0], before);
+});
+
+test(`the elevated output folder is new, and only administrators may change it (${host.image})`, windowsOnly, (t) => {
+  const programFiles = mkdtempSync(join(tmpdir(), "wingman program files "));
+  const wingman = join(programFiles, "Wingman");
+  t.after(() => {
+    // Limited to administrators, the test can remove it only once the folder's own permissions are back.
+    spawnSync(icaclsPath, [wingman, "/reset", "/T", "/Q"]);
+    rmSync(programFiles, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  mkdirSync(join(wingman, ".elevated-earlier"), { recursive: true });
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    `function New-ElevatedOutput {\r\n${psFunctionBody("New-ElevatedOutput")}\r\n}`,
+    "$made = New-ElevatedOutput",
+    `$lines = $made.Lines | ForEach-Object { $_.Replace("[Environment]::GetFolderPath('ProgramFiles')", ${psLiteral(psLiteral(programFiles))}) }`,
+    "Invoke-Expression ($lines -join \"`r`n\")",
+    "Write-Output $elevatedOutput",
+    "Write-Output $made.Path",
+    "try { Invoke-Expression ($lines -join \"`r`n\"); Write-Output 'made twice' } catch { Write-Output 'not made twice' }",
+  ].join("\r\n");
+  const result = runPowerShellText(host, script);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const [made, read, twice] = result.stdout.trim().split(/\r?\n/);
+  assert.match(made, /\\Wingman\\\.elevated-[0-9a-f-]{36}$/);
+  assert.equal(read.split("\\").pop(), made.split("\\").pop(), "this PowerShell reads where the steps write");
+  assert.match(read, /\\Wingman\\\.elevated-/);
+  assert.equal(twice, "not made twice", "New-Item never writes into a folder that is there already");
+  assert.deepEqual(readdirSync(wingman), [made.split("\\").pop()], "earlier runs' folders are removed");
+  const acl = savedAcl(made, programFiles);
+  assert.match(acl, /D:P(?:AI)?\(/, `protected: nothing inherited from the folder above: ${acl}`);
+  assert.deepEqual([...acl.matchAll(/\(A;[^)]*\)/g)].map(([ace]) => ace).sort(), ["(A;OICI;0x1200a9;;;BU)", "(A;OICI;FA;;;BA)", "(A;OICI;FA;;;SY)"]);
+});
+}
 
 // Programs running as the user can change the temporary folder, so what the
 // elevated PowerShell runs is first copied where they cannot and its SHA-256
@@ -576,7 +672,44 @@ test("install.ps1 installs under Program Files as an administrator, running only
   assert.match(installer, /Get-FileHash -LiteralPath `\$installerCopy -Algorithm SHA256\)\.Hash -ne '\$hash'\)/);
   assert.match(installer, /Start-Process -FilePath \$\(ConvertTo-Literal \$runtime\.Path\) -ArgumentList \('`"' \+ `\$installerCopy/);
   assert.doesNotMatch(installer, /elevatedStepsCopy|`\$copy\b/);
-  assert.match(installer, /icacls\.exe''\) \$running \/grant ''\*S-1-5-32-545:\(OI\)\(CI\)M''/, "every user may record the release they run");
+  // Every user may record the release they run in versions\running, made
+  // safe before install.mjs reads it and after it installed (#924).
+  assert.ok(installer.includes("'    if (Test-Path -LiteralPath (Split-Path -Parent $running)) { try { Protect-RunningFolder $running } catch { } }',"), installer);
+  assert.ok(installer.includes("'    if ($process.ExitCode -eq 0 -or $process.ExitCode -eq 3) { try { Protect-RunningFolder $running } catch { } }',"), installer);
+  assert.ok(installer.indexOf("Protect-RunningFolder $running } catch") < installer.indexOf("$process = Start-Process"), "before install.mjs runs");
+  const protect = /function Protect-RunningFolder \{[\s\S]*?\n  \}\r?\n/.exec(installPs1)?.[0] ?? "";
+  assert.ok(protect.includes("& (Join-Path $system 'icacls.exe') $Folder /remove:g '*S-1-5-32-545' /grant '*S-1-5-32-545:(RX,WD)' '*S-1-3-0:(OI)(IO)M' /L /Q"), protect);
+  assert.ok(protect.includes("& (Join-Path $system 'fsutil.exe') reparsepoint delete $Folder"), "a junction is undone, never followed");
+  assert.match(protect, /\$system = \[Environment\]::GetFolderPath\('System'\)/, "System32 through Windows, not the environment");
+  assert.doesNotMatch(installPs1, /\(OI\)\(CI\)M/, "never Modify for every user");
+});
+
+// #923: an administrator's temporary folder is still the user's own, where
+// any program running as the user can change what is written or unpacked.
+// The elevated steps report through a new folder in Program Files\Wingman
+// that only administrators can change, and install.mjs unpacks the release
+// there (its temporary folder).
+test("install.ps1's elevated steps write and unpack only in a new folder under Program Files that users can only read", () => {
+  const part = (name) => new RegExp(`function ${name}[\\s\\S]*?\\n  \\}\\r?\\n`).exec(installPs1)?.[0] ?? "";
+  const output = part("New-ElevatedOutput");
+  assert.ok(output.includes('$name = ".elevated-$([guid]::NewGuid())"'), output);
+  assert.ok(output.includes("Path = Join-Path (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman') $name"), output);
+  assert.ok(output.includes("\"`$wingmanFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Wingman'\""), "the elevated steps find Program Files through Windows too");
+  assert.ok(output.includes("'$null = New-Item -ItemType Directory -Path $elevatedOutput'"), "never a folder that is there already");
+  assert.ok(output.includes("/inheritance:r /grant:r $grants /Q"), output);
+  assert.ok(output.includes("$grants = \"'*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX'\""), output);
+  assert.ok(output.includes("'if ($LASTEXITCODE -ne 0) { throw"), "the steps stop when the folder cannot be limited");
+  const installer = part("Invoke-InstallerElevated"), runtime = part("Install-RuntimeElevated");
+  for (const [name, text] of [["Invoke-InstallerElevated", installer], ["Install-RuntimeElevated", runtime]]) {
+    assert.match(text, /\$output = New-ElevatedOutput/, name);
+    assert.match(text, /\) \+ \$output\.Lines \+ @\(/, name);
+    assert.doesNotMatch(text, /ConvertTo-Literal \$(files|outcome)\b/, `${name} names no path in the temporary folder for the administrator to write`);
+  }
+  for (const file of ["output.txt", "errors.txt", "exit-code.txt", "runtime.txt"]) assert.ok(installer.includes(`(Join-Path \`$elevatedOutput '${file}')`), file);
+  assert.ok(installer.includes("Output = (Join-Path $output.Path 'output.txt')"), "read back from there");
+  assert.ok(runtime.includes("(Join-Path `$elevatedOutput 'install-runtime.txt')") && runtime.includes("$outcome = Join-Path $output.Path 'install-runtime.txt'"));
+  const temp = installer.indexOf("'    $env:TEMP = $elevatedOutput',"), tmp = installer.indexOf("'    $env:TMP = $elevatedOutput')");
+  assert.ok(temp > 0 && tmp > temp && tmp < installer.indexOf("$process = Start-Process"), "install.mjs's temporary folder is the elevated one");
 });
 
 // install.sh with stand-ins for node and curl on PATH: nothing is downloaded
