@@ -890,6 +890,23 @@ test("the demo answers requests it has no recording for, and refuses what it can
   assert.equal(shiftDates({ at: "2026-01-01T00:00:00.000Z", name: "x" }, DAY).at, "2026-01-02T00:00:00.000Z");
 });
 
+// The damaged-file notices (#778) are part of the renderer the demo bundles;
+// the demo's pages get the fields they are drawn from, as the app gives
+// them, and nothing in the demo is damaged, so neither notice shows.
+test("the demo's History, Schedule and Bots pages get the app's damaged-file notice fields, with nothing to report", async () => {
+  const { unreadableSessionsText } = await import("../src/desktop/renderer/history-view.js");
+  const { scheduleFileNoticeText } = await import("../src/desktop/renderer/schedule-view.js");
+  const { api } = createDemoBackend(recording);
+  const storage = await api.historyStorage();
+  assert.deepEqual(Object.keys(storage.unreadable).sort(), ["count", "folder"]);
+  assert.equal(unreadableSessionsText(storage.unreadable), "");
+  assert.equal(unreadableSessionsText({ ...storage.unreadable, count: 2 }), "2 conversations could not be read (kept in sessions/unreadable)");
+  for (const view of [await api.schedule(), await api.bots.view()]) {
+    assert.ok("fileNotice" in view.scheduler, "recorded from the app");
+    assert.equal(scheduleFileNoticeText(view.scheduler.fileNotice), "");
+  }
+});
+
 // The home page's demo buttons name the recorded scenarios by id (#577).
 test("every demo button on the home page names a scenario, and every scenario has a button", () => {
   const page = readFileSync(new URL("../site/public/index.html", import.meta.url), "utf8");
