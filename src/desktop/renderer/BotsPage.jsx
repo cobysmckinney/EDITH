@@ -222,7 +222,7 @@ export const BotsPage = memo(function BotsPage({ refresh, focus, view = 'all', o
   const save = async ({ learns, name, instructions, schedule, approvalMode }) => {
     let made = null;
     if (editing === 'new') {
-      if (learns) bots.setData(await api.bots.create({ name, mission: instructions, schedule, approvalMode }));
+      if (learns) { made = await api.bots.create({ name, mission: instructions, schedule, approvalMode }); bots.setData(made); }
       else tasks.setData(await api.createScheduledTask({ name, schedule, prompt: instructions, approvalMode }));
     } else if (editing.type === 'bot') {
       bots.setData(await api.bots.action(editing.id, 'edit', { name, mission: instructions, schedule, approvalMode }));
@@ -238,7 +238,7 @@ export const BotsPage = memo(function BotsPage({ refresh, focus, view = 'all', o
     }
     setEditing(null);
     changed();
-    // "Save as a bot" opens the new bot's chat; other saves stay on the page.
+    // "Create bot" and "Save as a bot" open the new bot's chat; other saves stay on the page.
     const botChat = botChatAfterSave(editing, made);
     if (botChat) onChat(botChat);
   };
