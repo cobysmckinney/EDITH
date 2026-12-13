@@ -71,14 +71,19 @@ function mockUi() {
 }
 
 const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
-function call(mode, id, name, args) {
-  if (mode === "bridge") return final(`edith: ${name}(${JSON.stringify(args)})`);
-  return finishReply({ role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
+// One reply with several calls ([id, name, args] each), run as one batch.
+function calls(mode, entries) {
+  if (mode === "bridge") return final(entries.map(([, name, args]) => `edith: ${name}(${JSON.stringify(args)})`).join("\n"));
+  return finishReply({ role: "assistant", content: null, tool_calls: entries.map(([id, name, args]) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
 }
+const call = (mode, id, name, args) => calls(mode, [[id, name, args]]);
 
 // Turn 1: read the file (round 1), search it (round 2, after the 40k
-// result), answer (round 3). Turn 2: a follow-up answered at once.
-const REQUESTS = ["turn1_round1", "turn1_round2", "turn1_round3", "turn2_round1"];
+// result), answer (round 3). Turn 2: a follow-up answered at once. Turn 3:
+// a new task; the model loads a workflow and a tool group together (round
+// 1), then answers (round 2) with both sent into the conversation (#789,
+// #792).
+const REQUESTS = ["turn1_round1", "turn1_round2", "turn1_round3", "turn2_round1", "turn3_round1", "turn3_round2"];
 // runtime: "claude" or "codex" for a sign-in runtime's requests, laid out by
 // its model profile (the scripted model stands in for the runtime).
 async function run(mode, runtime = "api") {
@@ -90,6 +95,8 @@ async function run(mode, runtime = "api") {
     call(mode, "call_search", "search_files", { pattern: "Line 0400", path: "." }),
     final("The report lists 800 numbered lines of placeholder text; line 400 is in the middle."),
     final("The second half starts at line 400 and continues the same placeholder text."),
+    calls(mode, [["call_skill", "use_skill", { name: "data-entry" }], ["call_group", "load_tools", { groups: ["batch"] }]]),
+    final("I will enter the 800 lines as records, one batch row each, and read each one back."),
   ];
   const sent = [];
   const executeLlmCall = async (messages, _onText, _signal, options = {}) => {
@@ -102,6 +109,7 @@ async function run(mode, runtime = "api") {
   await agent.start();
   await agent.submit(`Read ${BIG_FILE} and tell me what it covers.`);
   await agent.submit("What does the second half say?");
+  await agent.submit("Now put each line of the report into the CRM's contact form as its own record.");
   agent.quit();
   if (sent.length !== REQUESTS.length) throw new Error(`${mode}: expected ${REQUESTS.length} requests, got ${sent.length}.`);
   return sent;
