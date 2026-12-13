@@ -1,6 +1,6 @@
 // What release this copy of Wingman is, and the release manifest format.
 // An installed copy has release.json at its root (added by
-// scripts/release-ftp.js); a git checkout reports its commit instead and is
+// scripts/release-build.js); a git checkout reports its commit instead and is
 // updated with git, never by overwriting its files.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";

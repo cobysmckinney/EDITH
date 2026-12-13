@@ -12,7 +12,6 @@
     "docs:build": "node scripts/build-docs.js",
     "site:record": "node src/desktop/launch.js site/demo/record.js",
     "release:vendored": "node scripts/bundle.js",
-    "release:ftp": "node scripts/release-ftp.js",
     "release:key": "node scripts/release-key.js",
     "test": "node scripts/run-tests.js",
     "test:desktop": "node src/desktop/launch.js test/desktop-smoke.js",

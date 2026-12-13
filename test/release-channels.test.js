@@ -5,7 +5,6 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { ensureElectronArchive } from '../scripts/bundle.js';
 import { assertRuntimePublished, isZipFile, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, SOURCE_ARCHIVE_TIME, sourceArchive, zipDirectory } from '../scripts/release-build.js';
-import { uploadArgs } from '../scripts/release-ftp.js';
 import { dosDateTime, zipFiles } from '../scripts/zip.js';
 import { checkReleaseTree, extractZip } from '../src/update/updater.js';
 import { tmpdir } from 'node:os';
@@ -118,7 +117,7 @@ test('a release checks the desktop runtime it names is on the server, whole, bef
   const answer = (status, length) => async (url) => { asked.push(url); return new Response(null, { status, headers: length === undefined ? {} : { 'content-length': String(length) } }); };
   await assertRuntimePublished(runtime, { head: answer(200, runtime.size) });
   assert.deepEqual(asked, [runtime.url]);
-  await assert.rejects(assertRuntimePublished(runtime, { head: answer(404, 0) }), /not on the server: .*electron-v.*\.zip answered HTTP 404\. Upload it/);
+  await assert.rejects(assertRuntimePublished(runtime, { head: answer(404, 0) }), /not on the server: .*electron-v.*\.zip answered HTTP 404\. Publish it/);
   await assert.rejects(assertRuntimePublished(runtime, { head: answer(200, runtime.size - 1) }), new RegExp(`is ${runtime.size - 1} bytes, not the ${runtime.size}`));
   await assert.rejects(assertRuntimePublished(runtime, { head: answer(200) }), /did not say its size/);
   await assert.rejects(assertRuntimePublished(runtime, { head: async () => { throw new Error('getaddrinfo ENOTFOUND'); } }), /Could not check .*ENOTFOUND.*Nothing was uploaded/);
@@ -202,8 +201,8 @@ test('the tool that builds the dependencies archive writes a zip the installs un
   assert.equal(readFileSync(join(directory, 'out', 'node_modules', 'dep', 'index.js'), 'utf8'), 'export default 1;');
 });
 
-// The release server is Linux and builds the Windows dependencies with npm's
-// platform selection; the publishing computer's own platform installs as before.
+// A Linux computer builds the Windows dependencies with npm's platform
+// selection; the building computer's own platform installs as before.
 test('dependencies are built for the platforms asked for', () => {
   assert.deepEqual(parsePlatforms('win32-x64, linux-x64,win32-x64'), ['win32-x64', 'linux-x64']);
   assert.deepEqual(parsePlatforms(undefined), [`${process.platform}-${process.arch}`]);
@@ -233,12 +232,4 @@ test('the source archive holds every release file, byte for byte, and the same t
   extractZip(join(directory, 'source.zip'), join(directory, 'release'));
   const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
   await checkReleaseTree(join(directory, 'release'), files.map(file => ({ path: file.path, size: file.content.length, sha256: sha(file.content) })));
-});
-
-test('release uploads require TLS and never put the password on the command line', () => {
-  const args = uploadArgs('release/ftp/edith/channels/stable.json', 'ftp://agent.ascii.computer:2121/content/channels/stable.json');
-  assert.ok(args.includes('--ssl-reqd'));
-  assert.deepEqual(args.slice(args.indexOf('--tls-max'), args.indexOf('--tls-max') + 2), ['--tls-max', '1.2'], 'the server drops TLS 1.3 uploads');
-  assert.deepEqual(args.slice(args.indexOf('-K'), args.indexOf('-K') + 2), ['-K', '-'], 'the account comes from stdin');
-  assert.ok(!args.some(arg => /^(-u|--user)$/.test(arg)));
 });

@@ -1,6 +1,6 @@
-// Release signatures. The update server is plain FTP, so a downloaded release
-// is trusted only if its manifest carries an Ed25519 signature from the
-// release key. The private key stays with whoever publishes releases
+// Release signatures. A downloaded release is trusted only if its manifest
+// carries an Ed25519 signature from the release key, wherever it was served
+// from. The private key stays with whoever publishes releases
 // (~/.edith-release); the public key ships in release-key.js.
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
 import { RELEASE_PUBLIC_KEYS } from "./release-key.js";

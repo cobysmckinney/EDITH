@@ -220,7 +220,7 @@ test("the PowerShell installers use no syntax or parameter only one of Windows P
 });
 
 // A node_modules archive made with this platform's own tool, as
-// scripts/release-ftp.js makes it; null when there is none.
+// scripts/release-build.js makes it; null when there is none.
 function modulesZip(directory) {
   mkdirSync(join(directory, "node_modules", "dep"), { recursive: true });
   writeFileSync(join(directory, "node_modules", "dep", "index.js"), "export default 1;");

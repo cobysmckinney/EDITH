@@ -60,8 +60,6 @@
 //                         default the public server
 //   WINGMAN_RELEASE_MANIFESTS  the kept manifests without --state (default
 //                         release/manifests; scripts/release-manifests.js)
-// scripts/release-ftp.js runs the same steps on the desktop and uploads the
-// result to the old release server, until it is retired.
 // A dependencies archive a published manifest lists for the same lockfile
 // and platform is reused, not built again (publishedModules).
 import { spawnSync } from "node:child_process";
@@ -340,11 +338,11 @@ const headRequest = (url) => fetch(url, { method: "HEAD", redirect: "follow", si
 // Release files carry no Electron; installs and updates download the archive
 // the committed electron-runtime.json names (src/desktop/launch.js), so it
 // must be published, whole, before anything is built.
-// scripts/sign-electron.js without --upload rewrites that file anyway.
+// scripts/sign-electron.js rewrites that file before its archive is published.
 // head(url) resolves to a fetch Response (tests pass their own).
 export async function assertRuntimePublished(runtime, { head = headRequest } = {}) {
   const missing = (why) => new Error(`The desktop runtime this release names is not on the server: ${runtime.url} ${why}. ` +
-    "Upload it (node scripts/sign-electron.js --upload) or commit the electron-runtime.json that names the published one, then release again.");
+    "Publish it in its runtime release (node scripts/sign-electron.js prints the command) or commit the electron-runtime.json that names the published one, then release again.");
   let response;
   try { response = await head(runtime.url); }
   catch (error) { throw new Error(`Could not check that the desktop runtime ${runtime.url} is on the server (${error.message}). Nothing was uploaded.`, { cause: error }); }

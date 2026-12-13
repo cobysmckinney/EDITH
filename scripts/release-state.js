@@ -204,7 +204,7 @@ export const STATE_GITATTRIBUTES = "# Signed files: checked out byte for byte on
 
 // Seeds a checkout from a format-2 tree (read only). download(url, { maxBytes })
 // as src/update/transport.js downloadBuffer. history: a folder of kept
-// manifests (the old server's /var/lib/wingman-release/manifests).
+// manifests (the old release server's, imported once at the cut-over).
 export async function importState(state, { from = DEFAULT_CONTENT_URL, history = null, download = downloadBuffer, publicKeys, now = Date.now(), log = console.log } = {}) {
   if (existsSync(join(state, "live"))) throw new Error(`${state} already has live/: import seeds a new release state only.`);
   const base = from.endsWith("/") ? from : `${from}/`;

@@ -1,4 +1,4 @@
-// The release workflow's build after the split of scripts/release-ftp.js
+// The release workflow's build
 // (docs/github-releases-plan.md 3.2 and 5.1): --stage/--seal
 // (scripts/release-build.js), the manifests signed in their own job
 // (scripts/release-sign.js), the candidate served from this computer in

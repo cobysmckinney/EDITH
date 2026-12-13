@@ -1,6 +1,6 @@
-// Decides what a Publish run (.github/workflows/publish.yml) does, from what
-// the update server already serves rather than from git tags alone: stable
-// releases have been published by hand with --sign (6.0.0 to 6.1.1, no
+// Decides what a release run (.github/workflows/release.yml, the plan job)
+// does, from what the website already serves rather than from git tags alone:
+// stable releases have been published by hand with --sign (6.0.0 to 6.1.1, no
 // tags), and a run that rebuilt one of them on the runner would replace its
 // signed scripts with unsigned ones (#540).
 //
@@ -15,7 +15,7 @@
 // that, every copy on the channel fails its update check (#546).
 //
 // Usage (in Actions): node scripts/release-plan.js
-//   env EVENT, REF_NAME, SHA, and CONTENT_URL (the old release tree) or
+//   env EVENT, REF_NAME, SHA, and CONTENT_URL (a format-2 release tree) or
 //   STATE_DIR (a checkout of the release-state branch, which the release
 //   workflow reads: each channel's envelope, else its format-2 manifest;
 //   scripts/release-build.js stateManifest); writes GITHUB_OUTPUT when set.

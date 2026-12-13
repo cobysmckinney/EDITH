@@ -1,5 +1,5 @@
 // The release scripts stamp every version and refuse one that does not fit
-// the scheme (#732; scripts/release-version.js, used by scripts/release-ftp.js
+// the scheme (#732; scripts/release-version.js, used by scripts/release-build.js
 // and callable from a release workflow).
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -154,15 +154,17 @@ test("the version goes into the manifest only: no release step edits package.jso
     assert.equal(/writeFileSync\((?!join\(work, )[^)]*package/.test(source), false, `${file} writes the checkout's package.json`);
     assert.equal(/npm version|"commit",|"push"/.test(source), false, `${file} bumps or commits`);
   }
-  const ftp = readFileSync(new URL("../scripts/release-build.js", import.meta.url), "utf8");
-  assert.equal((ftp.match(/versioned\.version/g) ?? []).length, 3, "the stamped version is logged and put in the release stamp, nothing else");
-  assert.match(ftp, /const stamp = \{ \.\.\.releaseStamp\(\), version: versioned\.version \};/);
+  const build = readFileSync(new URL("../scripts/release-build.js", import.meta.url), "utf8");
+  assert.equal((build.match(/versioned\.version/g) ?? []).length, 3, "the stamped version is logged and put in the release stamp, nothing else");
+  assert.match(build, /const stamp = \{ \.\.\.releaseStamp\(\), version: versioned\.version \};/);
   // Besides the manifest, it only names the stable's release notes file (scripts/release-notes.js), which is read.
   const notesUses = ['stableNotes(stamp.version, git, MAX_NOTES_CHARS)', 'releaseNotes(channel, stamp.version, previous[channel]?.commit)'];
-  for (const use of notesUses) assert.ok(ftp.includes(use), use);
-  const withoutNotes = notesUses.reduce((text, use) => text.replaceAll(use, ''), ftp);
+  for (const use of notesUses) assert.ok(build.includes(use), use);
+  const withoutNotes = notesUses.reduce((text, use) => text.replaceAll(use, ''), build);
   assert.equal((withoutNotes.match(/stamp\.version/g) ?? []).length, 1, "and the release stamp's version goes only into the manifest");
-  assert.equal(ftp.includes("sourceArchive(files, "), false, "the source archive does not depend on the version");
-  const workflow = readFileSync(new URL("../.github/workflows/publish.yml", import.meta.url), "utf8");
-  assert.equal(/require\('\.\/package\.json'\)\.version/.test(workflow), false, "the Publish workflow reads the stamped version, not package.json's");
+  assert.equal(build.includes("sourceArchive(files, "), false, "the source archive does not depend on the version");
+  for (const name of ["release.yml", "release-manage.yml"]) {
+    const workflow = readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+    assert.equal(/require\('\.\/package\.json'\)\.version/.test(workflow), false, `${name} reads the stamped version, not package.json's`);
+  }
 });
