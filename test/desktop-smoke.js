@@ -2159,17 +2159,11 @@ try {
   await until("document.querySelector('.bot-item[data-bot-id=f1f1f1f1]')?.classList.contains('selected') === true");
   await js("document.querySelector('.bot-bar-close').click()");
   await until("!document.querySelector('.bot-bar')");
-  await js("document.getElementById('nav-bots').click()");
-  await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-sub')?.textContent.startsWith('Bot · learns from each run · Weekdays at')`);
-  assert.equal(await js(`document.querySelectorAll('${botsPage} .rows > .row').length`), 3, 'still listed once');
-  await js(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-head').click()`);
-  await until(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
-  await until("!!document.querySelector('#bots-list .bot-item[data-bot-id=f1f1f1f1]') && !document.querySelector('#bots-list [data-task-id]')");
-  const madeBot = JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.id === 'f1f1f1f1');
-  assert.deepEqual([madeBot.kind, madeBot.approval_mode], ['bot', 'ask']);
   // Create bot opens the new bot's chat too, as Save as a bot does (#825,
   // round 5). It works on its own unless Asks first is picked. Removed
   // afterwards, so the steps below see the fixture's bots.
+  await js("document.getElementById('nav-bots').click()");
+  await until(`!!document.querySelector('${botsPage} .page-actions button') && !document.querySelector('${botsPage} .editor')`);
   await js(`[...document.querySelectorAll('${botsPage} .page-actions button')].at(-1).click()`);
   await until(`document.querySelector('${botsPage} .editor select')?.value === 'manual' && document.getElementById('bot-learns')?.checked === true`);
   await fill(`${botsPage} .editor input`, 'Smoke form bot');
@@ -2183,6 +2177,14 @@ try {
   await js("document.querySelector('.bot-bar-close').click()");
   await until("!document.querySelector('.bot-bar')");
   await js(`window.edith.bots.action(${JSON.stringify(formBot.id)}, 'remove')`);
+  await js("document.getElementById('nav-bots').click()");
+  await until(`!document.querySelector('${botsPage} .editor') && document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-sub')?.textContent.startsWith('Bot · learns from each run · Weekdays at') && !document.querySelector('${botsPage} .row[data-bot-id="${formBot.id}"]')`);
+  assert.equal(await js(`document.querySelectorAll('${botsPage} .rows > .row').length`), 3, 'still listed once');
+  await js(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-head').click()`);
+  await until(`document.querySelector('${botsPage} .row[data-bot-id=f1f1f1f1] .row-head')?.getAttribute('aria-expanded') === 'true'`);
+  await until("!!document.querySelector('#bots-list .bot-item[data-bot-id=f1f1f1f1]') && !document.querySelector('#bots-list [data-task-id]')");
+  const madeBot = JSON.parse(readFileSync(join(fixture, '.edith/schedule.json'), 'utf8')).jobs.find(job => job.id === 'f1f1f1f1');
+  assert.deepEqual([madeBot.kind, madeBot.approval_mode], ['bot', 'ask']);
   // A bot's row opens the chat with that bot: its bar and intro, and no row
   // among the other chats. Closing it goes back to the chat shown before.
   assert.ok(await js("[...document.querySelectorAll('main[aria-label=Bots] .row-actions button')].some(button => button.textContent.trim() === 'Chat')"));
