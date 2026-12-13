@@ -14,8 +14,8 @@ import { fileURLToPath } from "node:url";
 import { removeTree } from "./helpers/fixture-home.js";
 import { dataDir, DATA_FOLDER_MARKER } from "../src/data-dir.js";
 import {
-  completeLink, daemonLeaseName, dataFolderState, entryKind, folderInUse, moveDataFolderNow, moveDiagnostic, moveFolder, NO_MOVE_FILE,
-  placeProblem, recordHostProcess, removeLink, revertDataFolder, schedulerLeaseName, settleDataFolderAtStart,
+  completeLink, createFresh, daemonLeaseName, dataFolders, dataFolderState, entryKind, folderInUse, moveDataFolderNow, moveDiagnostic, moveFolder,
+  NO_MOVE_FILE, placeProblem, realHomeUnderTest, recordHostProcess, removeLink, revertDataFolder, schedulerLeaseName, settleDataFolderAtStart,
 } from "../src/data-folder-move.js";
 import { runDataFolder } from "../src/data-folder-cli.js";
 import { homeTag, runningDir } from "../src/update/versions.js";
@@ -187,6 +187,62 @@ test("a new home gets a marked ~/.wingman and the link, and a stranger's ~/.wing
   legacyData(chosen);
   assert.deepEqual(await settle(chosen, { env: { WINGMAN_HOME: join(chosen, "x") } }), { state: "chosen", outcome: "none" });
   assert.equal(existsSync(join(chosen, ".wingman")), false);
+});
+
+test("a new home whose link cannot be made keeps its data in ~/.wingman, and the next start makes the link", async (t) => {
+  const place = home(t);
+  const denied = () => { throw Object.assign(new Error("denied"), { code: "EPERM" }); };
+  const made = createFresh(dataFolders(place), { link: denied });
+  assert.deepEqual([made.outcome, made.step, made.code], ["unlinked", "link", "EPERM"]);
+  assert.equal(dataDir({ home: place, env: {} }), join(place, ".wingman"));
+  assert.equal(existsSync(join(place, ".wingman", DATA_FOLDER_MARKER)), true);
+  assert.deepEqual(readdirSync(place), [".wingman"], "no ~/.edith of its own, no staging folder");
+  assert.deepEqual(await settle(place), { state: "unlinked", outcome: "repaired" });
+  assert.equal(dataFolderState({ home: place, env: {} }).state, "moved");
+});
+
+test("two hosts starting at once on a new home end with one ~/.wingman and its link", async (t) => {
+  const place = home(t);
+  const folders = dataFolders(place);
+  assert.equal(createFresh(folders, { pid: 1 }).outcome, "created");
+  writeFileSync(join(place, ".wingman", "config"), "MODEL=m\n");
+  // The second one's rename loses: its staging folder goes and the first
+  // one's folder is untouched.
+  const second = createFresh(folders, { pid: 2 });
+  assert.deepEqual([second.outcome, second.reason], ["stayed", "create"]);
+  assert.deepEqual(readdirSync(place).sort(), [".edith", ".wingman"]);
+  assert.equal(read(join(place, ".edith", "config")), "MODEL=m\n");
+  // A link the other start made a moment earlier is the same link: done.
+  assert.equal(completeLink(folders).outcome, "repaired");
+  // Another link at ~/.edith is never taken for it.
+  const other = home(t);
+  const otherFolders = dataFolders(other);
+  assert.equal(createFresh(otherFolders).outcome, "created");
+  removeLink(otherFolders.legacy);
+  mkdirSync(join(other, "Elsewhere"));
+  if (win) (await import("node:fs")).symlinkSync(join(other, "Elsewhere"), otherFolders.legacy, "junction");
+  else (await import("node:fs")).symlinkSync(join(other, "Elsewhere"), otherFolders.legacy);
+  assert.deepEqual([completeLink(otherFolders).outcome, completeLink(otherFolders).reason], ["unlinked", "link"]);
+});
+
+test("under the test runner, a home outside the temporary folder (this computer's own) is never moved, made or reverted", async (t) => {
+  const place = home(t);
+  const temp = home(t); // stands in for the temporary folder, which place is then outside
+  const env = { NODE_TEST_CONTEXT: "child-v8" };
+  assert.equal(realHomeUnderTest({ home: place, env, temp }), true);
+  assert.equal(realHomeUnderTest({ home: place, env: {}, temp }), false, "outside the test runner");
+  assert.equal(realHomeUnderTest({ home: place, env }), false, "a test's own home in the temporary folder");
+  assert.deepEqual(await settle(place, { env, temp }), { state: "fresh", outcome: "none", reason: "test_home" });
+  assert.deepEqual(readdirSync(place), []);
+  legacyData(place);
+  assert.deepEqual(await settle(place, { env, temp }), { state: "legacy", outcome: "none", reason: "test_home" });
+  assert.equal(await moveDataFolderNow({ home: place, env, temp, inUse: noOneElse, place: nowhere }).then((result) => result.reason), "test_home");
+  assert.equal(dataFolderState({ home: place, env: {} }).state, "legacy");
+  assert.equal((await settle(place)).outcome, "moved");
+  assert.deepEqual(await revertDataFolder({ home: place, env, temp, inUse: noOneElse }), { outcome: "refused", reason: "test_home" });
+  assert.equal(dataFolderState({ home: place, env: {} }).state, "moved");
+  // WINGMAN_HOME is the test's own folder: it is still chosen.
+  assert.equal((await settle(place, { env: { ...env, WINGMAN_HOME: join(place, "x") }, temp })).state, "chosen");
 });
 
 test("only hosts move the folder: update, uninstall and one-off modes never do", async (t) => {
@@ -475,6 +531,44 @@ test("a host started through src/main.js moves the folder before it opens anythi
   run("run-job", "no-such-task");
   const after = readdirSync(join(place, ".wingman", "logs")).map((name) => read(join(place, ".wingman", "logs", name))).join("");
   assert.equal(after.split("data_folder_move").length, 2);
+});
+
+test("a brand-new home started through src/main.js ends as a moved one, and a start that finds the link gone makes it again", (t) => {
+  const place = home(t);
+  const env = { ...process.env, HOME: place, USERPROFILE: place, APPDATA: join(place, "AppData", "Roaming"), LOCALAPPDATA: join(place, "AppData", "Local") };
+  delete env.WINGMAN_HOME;
+  delete env.EDITH_HOME;
+  env.WINGMAN_LOG = "1";
+  const run = (...args) => spawnSync(process.execPath, [join(repo, "src", "main.js"), ...args], { env, encoding: "utf8", timeout: 60_000, windowsHide: true });
+  const events = () => readdirSync(join(place, ".wingman", "logs")).map((name) => read(join(place, ".wingman", "logs", name))).join("")
+    .split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((entry) => entry.event === "data_folder_move");
+  const assertMovedShape = () => {
+    assert.equal(dataFolderState({ home: place, env: {} }).state, "moved");
+    assert.equal(lstatSync(join(place, ".wingman")).isSymbolicLink(), false, "the data itself is in ~/.wingman");
+    assert.equal(existsSync(join(place, ".wingman", DATA_FOLDER_MARKER)), true);
+    assert.equal(entryKind(join(place, ".edith")), "link", "~/.edith is the link, never a folder of its own");
+    assert.deepEqual(readdirSync(place).filter((name) => name.startsWith(".")).sort(), [".edith", ".wingman"]);
+  };
+  // A one-off mode on a new home makes nothing.
+  assert.equal(run("--version").status, 0);
+  assert.equal(dataFolderState({ home: place, env: {} }).state, "fresh");
+  // The first host start: the same end state as a moved home.
+  const first = run("run-job", "no-such-task");
+  assert.match(first.stdout, /No scheduled task with id no-such-task/);
+  assertMovedShape();
+  // The event log is not flushed into a logs folder that did not exist when
+  // the process started; from here on it does.
+  mkdirSync(join(place, ".wingman", "logs"), { recursive: true });
+  // What a skill, a note or 6.4 writes under ~/.edith lands in ~/.wingman.
+  writeFileSync(join(place, ".edith", "notes.md"), "kept\n");
+  assert.equal(read(join(place, ".wingman", "notes.md")), "kept\n");
+  // The link gone (removed by hand): the next start makes it again and
+  // never a ~/.edith of its own beside ~/.wingman.
+  removeLink(join(place, ".edith"));
+  run("run-job", "no-such-task");
+  assertMovedShape();
+  assert.equal(read(join(place, ".edith", "notes.md")), "kept\n");
+  assert.deepEqual(events().map((event) => [event.outcome, event.kind]), [["repaired", "unlinked"]]);
 });
 
 // --- Paths saved before the move ----------------------------------------------------------

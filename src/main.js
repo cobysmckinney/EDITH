@@ -50,7 +50,9 @@ async function settleDataFolder(argv) {
     result = await move.settleDataFolderAtStart({ role, packageRoot: PACKAGE_ROOT });
   } catch { /* the folder stays where it is */ }
   const folder = settleDataDir();
-  if (!move?.MOVE_ROLES.has(role)) return;
+  // Not a host, or a test's process on this computer's own home
+  // (realHomeUnderTest): nothing is recorded in the folder.
+  if (!move?.MOVE_ROLES.has(role) || result?.reason === "test_home") return;
   move.recordHostProcess(folder, { role });
   const fields = move.moveDiagnostic(result);
   if (!fields) return;

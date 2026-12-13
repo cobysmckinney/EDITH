@@ -111,7 +111,7 @@
     "src/desktop/shortcuts.js": "ae12280af229eace7b39fc6593ecacd891881caa09e7bfb82c5ffafa3d3ab1fd",
     "src/desktop/step-progress.js": "d640de2dc665c4cd78f529bbe450fb5ed9f3d425fe0a832c5f37f248c86cf67f",
     "src/desktop/style.css": "606fee4b967eb43e590c72df17c026e2a0a763a72f0a874ef00b78fa3f2b2758",
-    "src/legacy-names.js": "9b1ecb84f109f184d1fdef366b1ca6815ed8afecab24997c230c25dfa9c06349",
+    "src/legacy-names.js": "de34aef99477dcde86d3b10901da23e827dae6d02b6d38be4f82b75d9894c565",
     "src/model-profiles.js": "482c04ebed103c8f017e3662bf211b93672ab0486504815a808608d8afc707cd",
     "src/outcomes.js": "1b6304d5abd241d1f121c30d3508c30e9c98acbb5ee0897c29e84fbf947303a9",
     "src/provider-presets.js": "7db01a9907af8316738046972cf05d182d97a73f2f1d449dda5c6cace62d6512",

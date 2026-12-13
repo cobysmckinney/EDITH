@@ -37,7 +37,7 @@
 // ~/.edith.
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DATA_DIR_VARIABLE, DATA_FOLDER_MARKER, DATA_FOLDER_NAME, LEGACY_DATA_FOLDER_NAME } from "./data-dir.js";
 import { readEnv } from "./env-names.js";
@@ -129,6 +129,17 @@ export function dataFolderState({ home = homedir(), env = process.env, platform 
   else if (legacy === "folder") state = "legacy";
   else if (legacy === "link") state = "linked";
   return { state, ...folders };
+}
+
+// Under Node's test runner (NODE_TEST_CONTEXT, set in every test process and
+// inherited by the processes it starts; see src/test-elevation-guard.js), a
+// home outside the temporary folder is this computer's own: a test that
+// starts a host without a home of its own never moves, makes or records
+// anything in it. Test homes are made in the temporary folder.
+export function realHomeUnderTest({ home = homedir(), env = process.env, platform = process.platform, temp = tmpdir() } = {}) {
+  if (!env?.NODE_TEST_CONTEXT) return false;
+  const realHome = realPath(home) ?? resolve(home), realTemp = realPath(temp) ?? resolve(temp);
+  return !within(realHome, realTemp, platform);
 }
 
 // --- Is anything using it? ------------------------------------------------------
@@ -306,14 +317,24 @@ export function moveFolder(folders, { platform = process.platform, rename = rena
 // place whatever happens here.
 export function completeLink(folders, { platform = process.platform, link = symlinkSync, moved = false } = {}) {
   try { makeLink(folders, { platform, link }); }
-  catch (error) { return { outcome: "unlinked", reason: "link", ...failure("link", error) }; }
+  catch (error) {
+    // Another host starting at the same moment (the desktop and the
+    // scheduler at sign-in) may have made it first: the same link is done.
+    if (!linksTo(folders.legacy, folders.moved, platform)) return { outcome: "unlinked", reason: "link", ...failure("link", error) };
+  }
   if (!linksTo(folders.legacy, folders.moved, platform)) return { outcome: "unlinked", reason: "link_mismatch", step: "verify" };
   return { outcome: moved ? "moved" : "repaired" };
 }
 
-// A brand-new home: ~/.wingman is made under a temporary name with its
-// marker, then renamed into place, so it never exists unmarked; then the
-// link. Nothing to lose here, so no liveness check.
+// A brand-new home ends as a moved one does (#765, owner's decision): the
+// real ~/.wingman with its marker, and ~/.edith a link to it, so every state
+// is the same and text that names ~/.edith (skills, notes, scripts, 6.4)
+// keeps working. ~/.wingman is made under a temporary name with its marker,
+// then renamed into place, so it never exists unmarked; then the link. If
+// the link cannot be made, the data is in ~/.wingman all the same and the
+// next start ("unlinked") makes it. Nothing to lose here, so no liveness
+// check. Two starts at once: the second rename fails (the first ~/.wingman
+// is not empty), its staging folder goes, and it uses the first one's.
 export function createFresh(folders, { platform = process.platform, link = symlinkSync, pid = process.pid } = {}) {
   const staging = join(folders.home, `${DATA_FOLDER_NAME}-new-${pid}-${Date.now().toString(36)}`);
   try {
@@ -335,7 +356,7 @@ export function createFresh(folders, { platform = process.platform, link = symli
 // can. Never throws. Returns { state, outcome, reason?, step?, code?, error? }:
 // outcome "moved", "created", "repaired", "stayed", "unlinked" or "none".
 export async function settleDataFolderAtStart({ role, packageRoot = null, home = homedir(), env = process.env, platform = process.platform,
-  pid = process.pid, inUse = folderInUse, place = placeProblem } = {}) {
+  pid = process.pid, inUse = folderInUse, place = placeProblem, temp = tmpdir() } = {}) {
   let current;
   try {
     current = dataFolderState({ home, env, platform });
@@ -343,6 +364,7 @@ export async function settleDataFolderAtStart({ role, packageRoot = null, home =
     // A scheduled run started by a running host (src/scheduler.js,
     // spawnJobProcess): its parent has the folder open, so it never moves.
     if (readEnv(env, "SCHEDULED_CHILD") === "1") return { state: current.state, outcome: "none" };
+    if (current.state !== "chosen" && realHomeUnderTest({ home, env, platform, temp })) return { state: current.state, outcome: "none", reason: "test_home" };
     switch (current.state) {
       case "fresh": return { state: current.state, ...createFresh(current, { platform, pid }) };
       case "unlinked": return { state: current.state, ...completeLink(current, { platform }) };
@@ -390,7 +412,8 @@ export function recordHostProcess(folder, { pid = process.pid, role = null, star
 // a link left at ~/.wingman, so paths saved while the data was there (an
 // artifact's record, a shortcut's icon) still lead to it.
 export async function revertDataFolder({ home = homedir(), env = process.env, platform = process.platform, pid = process.pid,
-  packageRoot = null, inUse = folderInUse } = {}) {
+  packageRoot = null, inUse = folderInUse, temp = tmpdir() } = {}) {
+  if (realHomeUnderTest({ home, env, platform, temp })) return { outcome: "refused", reason: "test_home" };
   const current = dataFolderState({ home, env, platform });
   if (current.state === "pinned") return { outcome: "reverted", already: true };
   if (current.state === "legacy" || current.state === "fresh") return { outcome: "refused", reason: "not_moved" };
@@ -423,7 +446,8 @@ export async function revertDataFolder({ home = homedir(), env = process.env, pl
 // Undoes a revert: the link at ~/.wingman and the no-move file go, and the
 // folder moves now.
 export async function moveDataFolderNow({ home = homedir(), env = process.env, platform = process.platform, pid = process.pid,
-  packageRoot = null, inUse = folderInUse, place = placeProblem } = {}) {
+  packageRoot = null, inUse = folderInUse, place = placeProblem, temp = tmpdir() } = {}) {
+  if (realHomeUnderTest({ home, env, platform, temp })) return { outcome: "stayed", reason: "test_home" };
   const current = dataFolderState({ home, env, platform });
   if (current.state === "pinned") {
     const busy = await inUse(current.legacy, { packageRoot, pid, home });
@@ -431,5 +455,5 @@ export async function moveDataFolderNow({ home = homedir(), env = process.env, p
     if (entryKind(current.moved) === "link" && linksTo(current.moved, current.legacy, platform)) removeLink(current.moved);
     unlinkSync(join(current.legacy, NO_MOVE_FILE));
   }
-  return settleDataFolderAtStart({ role: "terminal", home, env, platform, pid, packageRoot, inUse, place });
+  return settleDataFolderAtStart({ role: "terminal", home, env, platform, pid, packageRoot, inUse, place, temp });
 }
