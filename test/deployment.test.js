@@ -17,7 +17,7 @@ import { elevatedSteps } from "../src/update/elevate.js";
 import { adminRemovalScript, runUninstall } from "../src/update/uninstall.js";
 
 const installPs1 = readFileSync(new URL("../site/public/install.ps1", import.meta.url), "utf8");
-const setupPs1 = readFileSync(new URL("../scripts/install-edith.ps1", import.meta.url), "utf8");
+const setupPs1 = readFileSync(new URL("../scripts/install-wingman.ps1", import.meta.url), "utf8");
 const page = readFileSync(new URL("../docs/deploying.md", import.meta.url), "utf8");
 const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
 const runtimePin = JSON.parse(readFileSync(new URL("../src/desktop/electron-runtime.json", import.meta.url), "utf8"));
@@ -109,7 +109,7 @@ test("Set-DetectionVersion is the same text in install.ps1 and in the elevated u
   assert.match(updates, /after: detectionUpdateLines\(root\) \}\);/, "Settings, Updates passes them");
 });
 
-test("install-edith.ps1 counts SYSTEM as an administrator, so a deployment tool's setup is for every user", () => {
+test("install-wingman.ps1 counts SYSTEM as an administrator, so a deployment tool's setup is for every user", () => {
   assert.match(setupPs1, /return \[bool\]\(\(whoami \/groups\) -match 'S-1-16-\(12288\|16384\)'\)/);
   assert.match(setupPs1, /\[switch\]\$AllUsers/);
   assert.ok(installPs1.includes("if ($administrator -and -not $perUser -and $setupText -match '\\[switch\\]\\$AllUsers') { $setupArguments += '-AllUsers' }"));

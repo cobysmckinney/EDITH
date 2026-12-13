@@ -102,4 +102,4 @@ It runs Wingman's own `uninstall` on the desktop runtime under Program Files (th
 
 ## Without the website
 
-For a computer that cannot reach the hosts above, the vendored bundle carries Wingman's source and its desktop runtime; it still needs Node.js and the npm registry for its dependencies. It is set up with `scripts\install-edith.cmd` from an administrator prompt and has no detection value. See [Maintaining Wingman](maintaining.md#vendored-bundle).
+For a computer that cannot reach the hosts above, the vendored bundle carries Wingman's source and its desktop runtime; it still needs Node.js and the npm registry for its dependencies. It is set up with `scripts\install-wingman.cmd` from an administrator prompt and has no detection value. See [Maintaining Wingman](maintaining.md#vendored-bundle).
