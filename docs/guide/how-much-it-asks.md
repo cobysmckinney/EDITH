@@ -10,7 +10,7 @@ Each chat has a mode that says how much Wingman asks before it acts. The chip be
 
 In every mode, commands Wingman flags as risky, Administrator actions, and anything in Microsoft 365 that reaches other people or cannot be undone still ask.
 
-Settings, General, **New chats start in** sets the mode for new chats.
+Settings, Asking and safety, **New chats start in** sets the mode for new chats.
 
 ## Answering a request
 

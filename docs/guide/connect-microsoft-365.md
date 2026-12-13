@@ -4,9 +4,9 @@ Wingman can read and organize your Microsoft 365 mail, calendar, contacts, To Do
 
 ## Sign in
 
-Open Settings, Connections and choose **Sign in** for Microsoft 365, or ask in any chat: "sign in to Microsoft 365". Microsoft's sign-in page opens in your own browser: your password, smart card and multi-factor prompts happen there, never in the chat. Where no browser can open, choose **Sign in with a code instead**.
+Open Settings, Accounts and choose **Sign in** for Microsoft 365, or ask in any chat: "sign in to Microsoft 365". Microsoft's sign-in page opens in your own browser: your password, smart card and multi-factor prompts happen there, never in the chat. Where no browser can open, choose **Sign in with a code instead**.
 
-Choose your cloud first if your account is a government one. The sign-in is kept on this computer, readable only by your account, and is shared by every chat, bot and scheduled task. **Sign out** in Settings, Connections removes it.
+Choose your cloud first if your account is a government one. The sign-in is kept on this computer, readable only by your account, and is shared by every chat, bot and scheduled task. **Sign out** in Settings, Accounts removes it.
 
 ## Ask
 

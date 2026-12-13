@@ -4,7 +4,7 @@ A bot can read your mail each weekday morning and report what needs you, in its 
 
 ## 1. Connect your mail
 
-For a Microsoft 365 mailbox, sign in under Settings, Connections, or ask in any chat: "sign in to Microsoft 365". The sign-in happens in your own browser. See [Work in Microsoft 365](connect-microsoft-365.md).
+For a Microsoft 365 mailbox, sign in under Settings, Accounts, or ask in any chat: "sign in to Microsoft 365". The sign-in happens in your own browser. See [Work in Microsoft 365](connect-microsoft-365.md).
 
 For other web mail, sign in to it once in Wingman's browser. See [Have Wingman use a website](use-a-website.md).
 

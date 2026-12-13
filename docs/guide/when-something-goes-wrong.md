@@ -11,7 +11,7 @@ Most problems are a task that went the wrong way, a model service that does not 
 
 When a reply ends with an error, **Try again** repeats the request. If it keeps failing:
 
-- Open Settings, Models and check the connection: the service may be down, the key may have changed, or a usage limit may have been reached. When a service reports a usage limit, Wingman pauses it until the limit resets and uses another one you have connected.
+- Open Settings, AI model and check the connection: the service may be down, the key may have changed, or a usage limit may have been reached. When a service reports a usage limit, Wingman pauses it until the limit resets and uses another one you have connected.
 - Try another model from the model picker beside Send.
 
 ## A website does not work

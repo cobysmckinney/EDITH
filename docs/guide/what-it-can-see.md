@@ -18,7 +18,7 @@ Wingman works on this computer with your account. It sees what a task needs, whe
 
 ## What leaves this computer
 
-- **To the AI model services you connected** in Settings, Models: your messages, and what Wingman reads to answer them (file contents, page text, search results, the results of its steps). Nothing goes to a model service you did not connect.
+- **To the AI model services you connected** in Settings, AI model: your messages, and what Wingman reads to answer them (file contents, page text, search results, the results of its steps). Nothing goes to a model service you did not connect.
 - **To the web**: searches go to the search service in Settings, Web search, and pages are fetched from their sites.
 - **To Microsoft**, when you use Microsoft 365.
 

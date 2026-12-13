@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { COMMANDS } from "../src/agent/command-catalog.js";
+import { SETTINGS_TABS } from "../src/desktop/renderer/settings-tabs.js";
 import { SETTINGS, SETTING_GROUPS } from "../src/settings-registry.js";
 import {
   ROOT, BEGIN_MARK, END_MARK, staleDocs, commandsMarkdown, configurationReference, withConfigurationReference, helpMarkdown, settingDocs,
@@ -132,6 +133,30 @@ function longParagraphs(text) {
     return parts.filter((part) => part.length > PARAGRAPH_LIMIT);
   });
 }
+
+// The manual and the guides name Settings' tabs as the window does (#756,
+// #758): "Settings, <tab>" names a tab that exists, and "Settings, <tab>,
+// **<row>**" a row that is on that tab (the registry's changedIn).
+test("the manual and the guides name Settings' tabs and rows where they are", () => {
+  const labels = SETTINGS_TABS.map(([, label]) => label);
+  const rowTab = new Map(SETTINGS.flatMap((setting) => {
+    const match = /^Settings, (.+?) \((.+)\)$/.exec(setting.changedIn ?? "");
+    return match ? [[match[2], match[1]]] : [];
+  }));
+  const pages = ["README.md", ...docFiles().map((name) => `docs/${name}`), "docs/guide/README.md", ...guideFiles().map((name) => `docs/guide/${name}`),
+    ...readdirSync(join(ROOT, "docs", "releases", "unreleased")).filter((name) => name.endsWith(".md")).map((name) => `docs/releases/unreleased/${name}`)];
+  const wrong = [];
+  for (const page of pages) {
+    for (const match of read(page).matchAll(/Settings, (?:Advanced, )?([A-Z][^\n]{0,40})/g)) {
+      const tab = labels.find((label) => match[1].startsWith(label) && !/^[\w]/.test(match[1].slice(label.length)));
+      if (!tab) { wrong.push(`${page}: "${match[0].slice(0, 30)}…" is not a tab`); continue; }
+      const row = /^, \*\*([^*]+)\*\*/.exec(match[1].slice(tab.length))?.[1];
+      if (row && rowTab.has(row) && rowTab.get(row) !== tab) wrong.push(`${page}: ${row} is in Settings, ${rowTab.get(row)}`);
+    }
+  }
+  assert.deepEqual(wrong, []);
+  assert.deepEqual(rowTab.get("New chats start in"), "Asking and safety", "the registry names rows");
+});
 
 test("no paragraph of the manual or the guide is over 1,200 characters", () => {
   assert.deepEqual(longParagraphs(`Short.\n\n${"x".repeat(1201)}\n\n| ${"y".repeat(1300)} |\n\n\`\`\`\n${"z".repeat(1300)}\n\`\`\`\n`), ["x".repeat(1201)]);
