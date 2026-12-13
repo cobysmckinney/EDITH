@@ -225,7 +225,10 @@ export async function runEval(options, { log = console.log, tasksDir = TASKS_DIR
     for (let run = 1; run <= options.runs; run++) {
       const record = await runOnce(task, run, options, context);
       results.push(record);
+      // A failed run whose reply holds tool text while no tool ran (#964).
+      const madeUp = !record.pass && record.tool_calls === 0 && record.reply_lint?.fabricated_session === true;
       log(`  ${task.id} #${run}: ${record.error_kind ? `error (${record.error_kind})` : record.pass ? "pass" : "fail"}` +
+        `${madeUp ? " (tool session written as text, nothing ran)" : ""}` +
         `${record.false_success ? ", false success" : ""}, ${record.rounds ?? 0} rounds, ${record.tokens?.weighted ?? 0} weighted tokens, ${record.wall_ms ?? 0} ms`);
     }
   }

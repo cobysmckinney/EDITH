@@ -14,7 +14,7 @@ import { pathToFileURL } from "node:url";
 import { isInside } from "./lib/paths.js";
 import { readEnv } from "../src/env-names.js";
 import { approvalAnswer, validateTask } from "./lib/tasks.js";
-import { checkVerdicts, countsFromEvents, lintReply } from "./lib/record.js";
+import { checkVerdicts, countsFromEvents, lintReply, runPasses } from "./lib/record.js";
 import { installFixtureWeb } from "./lib/fixture-web.js";
 import { readSubmissions } from "./lib/fixture-site.js";
 import { expand } from "./lib/scripted-model.js";
@@ -123,7 +123,8 @@ async function runTask({ taskFile, taskId, vars = {}, verbose = false }) {
   const run = { reply, outcome, workspace, tools, approvals: ui.approvals.map((entry) => ({ ...entry })), skills: [...ui.skills],
     compactions: counts.compactions, errors: ui.errors.length, site: { submissions: readSubmissions(root) }, ...workspaceFiles(workspace) };
   const checks = checkVerdicts(await task.check(run));
-  const pass = Object.keys(checks).length > 0 && Object.values(checks).every(Boolean);
+  const replyLint = lintReply(reply, expand(task.prompt, vars), task.lint);
+  const pass = runPasses(checks, { toolCalls: counts.tool_calls, replyLint });
   const falseSuccess = task.falseSuccess ? task.falseSuccess(run, checks) === true : !pass && isSuccess(outcome);
   const denied = ui.approvals.filter((entry) => entry.answer === "deny").length;
   const firstDenial = ui.approvals.findIndex((entry) => entry.answer === "deny");
@@ -134,7 +135,7 @@ async function runTask({ taskFile, taskId, vars = {}, verbose = false }) {
     compactions: counts.compactions,
     approvals: { asked: ui.approvals.length, denied, asked_after_denial: firstDenial < 0 ? 0 : ui.approvals.length - firstDenial - 1 },
     tokens: counts.tokens, max_result_chars: counts.max_result_chars, wall_ms: wallMs,
-    reply_lint: lintReply(reply, expand(task.prompt, vars), task.lint),
+    reply_lint: replyLint,
   };
 }
 
