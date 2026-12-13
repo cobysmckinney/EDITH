@@ -227,7 +227,8 @@ const COMMAND_TABLE = [
   ["[IO.FileStream]::new('C:\\x.txt', 'Create')", false], ["[IO.StreamWriter]'C:\\x.txt'", false], ["Import-Module C:\\tools\\x.psm1", false],
   ["New-Object PSObject -Property @{ a = 1 }", true], ["Import-Module ActiveDirectory; Get-ADUser -Filter *", true],
   // #632: a function of the script counts only where the call is sure to reach it ...
-  ["function uptime { (Get-Date).ToString('o') }; uptime", true], ["function report { uptime }\nfunction uptime { (Get-Date).ToString('o') }\nreport", true],
+  // (bootstamp: a name no command or program on PATH has, so defining it shadows nothing (#903).)
+  ["function bootstamp { (Get-Date).ToString('o') }; bootstamp", true], ["function report { bootstamp }\nfunction bootstamp { (Get-Date).ToString('o') }\nreport", true],
   ["net stop w3svc\nfunction net { }", false], ["if ($false) { function net { } }; net stop w3svc", false], ["& { function net { } }; net stop w3svc", false],
   ["function report { net stop w3svc }\nreport\nfunction net { }", false], ["function sc { }; sc C:\\x.txt hi", false],
   // ... an assignment only when it sets a variable of the session, and a longer name of a mutating parameter.
