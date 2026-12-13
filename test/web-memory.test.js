@@ -105,6 +105,31 @@ test("web_fetch follows checked redirects, pages long text and marks it untruste
   });
 });
 
+test("web_fetch with a query returns the page's matching passages and where each is (#793)", async () => {
+  const filler = (topic) => Array.from({ length: 30 }, (_, index) => `<p>${topic} paragraph ${index}: ${"general council information ".repeat(12)}</p>`).join("");
+  const body = `<html><body><main><h1>Handbook</h1><h2>Parking</h2>${filler("Parking")}` +
+    `<h2>Garden waste</h2><p>A garden waste permit costs 46 EUR a year. Bins are emptied every second Thursday.</p>${filler("Libraries")}</main></body></html>`;
+  clearWebFetchCache();
+  await withFetch(async () => new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } }), async () => {
+    const found = await webFetchTool({ url: "https://example.test/handbook", query: "garden waste permit cost" }, { lookup: publicLookup });
+    assert.equal(found.query, "garden waste permit cost");
+    assert.ok(found.passages_shown >= 1);
+    assert.ok(found.page_chars > 20_000);
+    assert.ok(found.content.length < 4_000, `${found.content.length} characters`);
+    const [, from, to, heading] = /^\[characters (\d+)-(\d+), under "([^"]+)"\]/.exec(found.content) ?? [];
+    assert.equal(heading, "Garden waste");
+    assert.match(found.content, /46 EUR/);
+    // The range is the page's: reading from it gives the same passage.
+    const page = await webFetchTool({ url: "https://example.test/handbook", start: Number(from), max_chars: Number(to) - Number(from) }, { lookup: publicLookup });
+    assert.equal(page.from_cache, true);
+    assert.match(page.content, /46 EUR/);
+    const none = await webFetchTool({ url: "https://example.test/handbook", query: "zebra crossing" }, { lookup: publicLookup });
+    assert.match(none.query_note, /No passage matches/);
+    assert.ok(none.content.startsWith("# Handbook"));
+    assert.equal((await webFetchTool({ url: "https://example.test/handbook", query: 7 }, { lookup: publicLookup })).not_executed, true);
+  });
+});
+
 test("web_fetch refuses non-web URLs and reports binary content instead of decoding it", async () => {
   assert.match((await webFetchTool({ url: "file:///etc/hosts" })).error, /http and https/);
   assert.match((await webFetchTool({ url: "https://user:pw@example.test/" }, { lookup: publicLookup })).error, /credentials/);

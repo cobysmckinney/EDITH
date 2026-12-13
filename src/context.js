@@ -321,7 +321,12 @@ function readKeptFields(message) {
 // be read again; an action must not be repeated just to see its output.
 // kept: the action's fields to show beside the note ({} for a read).
 function shortenedResultAdvice(message, call, readOnly) {
-  if (call && readOnly(call.name, parseArguments(call.rawArgs))) return { advice: "Re-read or page it if you need it again.", kept: {} };
+  if (call && readOnly(call.name, parseArguments(call.rawArgs))) {
+    // A read saved whole (src/result-store.js) is paged from its file.
+    const { full_output_path: saved } = keptActionFields(message);
+    return saved ? { advice: "Page it from full_output_path if you need it again.", kept: { full_output_path: saved } }
+      : { advice: "Re-read or page it if you need it again.", kept: {} };
+  }
   return { advice: "This was an action; do not repeat it; inspect the current state if you need more.", kept: keptActionFields(message) };
 }
 

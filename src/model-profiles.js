@@ -37,6 +37,16 @@
 //                      (appended to its text) or "part" (its own part, marked
 //                      TURN_TAIL, which a sign-in runtime sends after the
 //                      history the next request repeats)
+//   observationStubs   when a superseded observation (an older snapshot of
+//                      a browser tab) is sent as a stub (#795,
+//                      src/stale-observations.js): "with-rewrite" when the
+//                      next round looks again or where Wingman rewrites the
+//                      history anyway (a runtime that caches at
+//                      breakpoints), "when-superseded" also from the next
+//                      request while it is in the working set
+//   imageDetail        the detail a tool's screenshot is sent at ("auto");
+//                      an image the model asks for (view_image) and the
+//                      user's attachments go at "high"
 // Where the static context goes (#791): native requests to an API address
 // send it as a system message, or a developer message for OpenAI's
 // reasoning models at OpenAI's own address, where providers weigh instructions
@@ -68,11 +78,16 @@ const API_LAYOUT = Object.freeze({ native: SYSTEM_FIRST, bridge: SELF_CONTAINED 
 const RUNTIME_LAYOUT = Object.freeze({ native: SYSTEM_FIRST, bridge: SYSTEM_FIRST });
 
 const PROFILES = Object.freeze({
-  "runtime-claude": Object.freeze({ label: "Claude Code", runtime: "claude", layout: RUNTIME_LAYOUT, cache: "system-prompt", acceptsOutputCap: false, turnTail: "part" }),
-  "runtime-codex": Object.freeze({ label: "Codex", runtime: "codex", layout: RUNTIME_LAYOUT, cache: "system-prompt", acceptsOutputCap: false, turnTail: "part" }),
-  "openai-api": Object.freeze({ label: "Cloud API", runtime: "api", layout: API_LAYOUT, cache: "prefix", acceptsOutputCap: true, turnTail: "text" }),
-  "gateway": Object.freeze({ label: "API gateway", runtime: "api", layout: API_LAYOUT, cache: "none", acceptsOutputCap: true, turnTail: "text" }),
-  "local": Object.freeze({ label: "Local server", runtime: "api", layout: API_LAYOUT, cache: "local-prefix", acceptsOutputCap: true, turnTail: "text" }),
+  "runtime-claude": Object.freeze({ label: "Claude Code", runtime: "claude", layout: RUNTIME_LAYOUT, cache: "system-prompt", acceptsOutputCap: false, turnTail: "part",
+    observationStubs: "with-rewrite", imageDetail: "auto" }),
+  "runtime-codex": Object.freeze({ label: "Codex", runtime: "codex", layout: RUNTIME_LAYOUT, cache: "system-prompt", acceptsOutputCap: false, turnTail: "part",
+    observationStubs: "with-rewrite", imageDetail: "auto" }),
+  "openai-api": Object.freeze({ label: "Cloud API", runtime: "api", layout: API_LAYOUT, cache: "prefix", acceptsOutputCap: true, turnTail: "text",
+    observationStubs: "when-superseded", imageDetail: "auto" }),
+  "gateway": Object.freeze({ label: "API gateway", runtime: "api", layout: API_LAYOUT, cache: "none", acceptsOutputCap: true, turnTail: "text",
+    observationStubs: "when-superseded", imageDetail: "auto" }),
+  "local": Object.freeze({ label: "Local server", runtime: "api", layout: API_LAYOUT, cache: "local-prefix", acceptsOutputCap: true, turnTail: "text",
+    observationStubs: "when-superseded", imageDetail: "auto" }),
 });
 
 // What each preset of the provider editor (src/provider-presets.js) is.
@@ -166,7 +181,9 @@ function instructionLayout(layout, { id, family, apiUrl, instructionRole }) {
 //   toolMode:  the chat's tool mode, "native" or "bridge"
 //   promptCaching: PROMPT_CACHING, which adds cache_control markers
 // Returns a frozen { id, label, detected, chosen, family, toolMode, layout,
-// cache, cacheMarkers, acceptsOutputCap, turnTail }.
+// cache, cacheMarkers, acceptsOutputCap, turnTail, observationStubs,
+// imageDetail }. With cache markers the provider caches at breakpoints too,
+// so stale observations wait for a rewrite.
 export function modelProfile(endpoint = {}, { toolMode = "bridge", promptCaching = false } = {}) {
   const mode = toolMode === "native" ? "native" : "bridge";
   const { id, detected, chosen } = effectiveProfileId(endpoint);
@@ -176,6 +193,7 @@ export function modelProfile(endpoint = {}, { toolMode = "bridge", promptCaching
     id, label: data.label, detected, chosen, family, toolMode: mode,
     layout: checkedLayout(instructionLayout(data.layout[mode], { id, family, apiUrl: endpoint.apiUrl, instructionRole: endpoint.instructionRole }), id, mode), cache: data.cache, cacheMarkers: promptCaching === true,
     acceptsOutputCap: data.acceptsOutputCap, turnTail: data.turnTail,
+    observationStubs: promptCaching === true ? "with-rewrite" : data.observationStubs, imageDetail: data.imageDetail,
   });
 }
 

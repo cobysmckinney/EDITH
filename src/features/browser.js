@@ -156,6 +156,24 @@ export function formEffect(operation, args, site) {
 }
 definition.approvalDetail = approvalDetail;
 
+// What a call looked at, for the stubs of stale observations: the outline
+// of a tab (snapshot, or an action with snapshot: true) or its text (read),
+// with the same view (query, offset, ref, format). null for anything else
+// and for a call that did not succeed.
+export function browserObservation(args = {}, result) {
+  const tab = typeof result?.tab === "string" ? result.tab : typeof args.tab === "string" ? args.tab : "";
+  if (!tab || !result || typeof result !== "object") return null;
+  const matching = args.query ? ` matching "${String(args.query).slice(0, 60)}"` : "";
+  if (args.operation === "snapshot") return result.ok === true ? `browser tab ${tab} outline${matching}${args.offset ? ` from ${args.offset}` : ""}` : null;
+  if (args.operation === "read") {
+    if (result.ok !== true) return null;
+    const part = [args.ref ? `of ${args.ref}` : "", args.format === "table" ? "as a table" : "", args.offset ? `from ${args.offset}` : ""].filter(Boolean).join(" ");
+    return `browser tab ${tab} text${part ? ` ${part}` : ""}`;
+  }
+  // An action's own outline (snapshot: true) is always the first page.
+  return args.snapshot === true && typeof result.page?.content === "string" ? `browser tab ${tab} outline${matching}` : null;
+}
+
 // Step labels by operation. Typed text is never part of a label.
 const BROWSER_LABELS = {
   status: "Checking browser", tabs: "Listing tabs", open: "Opening page", navigate: "Opening page", back: "Going back",
@@ -201,6 +219,8 @@ export default {
   requiredGroups: (_state, turn) => (mentionsWebWork(turn?.userText) ? ["browser"] : []),
   // A screenshot is shown to the model with its next request.
   resultImage: { [BROWSER_TOOL_NAME]: (args, result) => (args.operation === "screenshot" && result?.ok ? result.image?.path ?? null : null) },
+  // A newer look at the same tab supersedes an older one (#795).
+  observation: { [BROWSER_TOOL_NAME]: browserObservation },
   group: {
     id: "browser",
     title: "Wingman's browser",

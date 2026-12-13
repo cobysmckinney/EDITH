@@ -163,6 +163,13 @@
 //                JPEG file the call produced for the model to look at (a page
 //                screenshot). It is sent with the next model request only and
 //                never stored in the conversation.
+//   observation: { toolName: (args, result) => key | null }, optional. A call
+//                that looks at something that changes (a browser tab's
+//                outline or text) names what it looked at; a later
+//                successful call with the same key supersedes it, and
+//                requests then carry the older result as a one-line stub
+//                (src/stale-observations.js, #795). The key is plain text
+//                the stub names, e.g. "browser tab t1 outline".
 //   actions:     { actionName: (state, ...args) => result }, optional. Named
 //                operations the host calls on a chat's feature state without
 //                importing the feature (runFeatureAction), e.g. the desktop's
@@ -567,6 +574,19 @@ export function featureResultImage(tool, result) {
     try {
       const path = pick(tool.args ?? {}, result);
       return typeof path === "string" && path ? path : null;
+    } catch { return null; }
+  }
+  return null;
+}
+
+// What a feature tool's call looked at (see `observation` above), or null.
+export function featureObservationKey(name, args, result) {
+  for (const feature of FEATURES) {
+    const pick = feature.observation?.[name];
+    if (typeof pick !== "function") continue;
+    try {
+      const key = pick(args ?? {}, result);
+      return typeof key === "string" && key ? key.slice(0, 200) : null;
     } catch { return null; }
   }
   return null;
