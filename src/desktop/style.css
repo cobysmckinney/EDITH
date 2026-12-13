@@ -742,7 +742,8 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .row-error { margin-top: 4px; color: var(--danger); font-size: var(--t-small); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .search-field { flex: 1 1 260px; min-width: 180px; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--faint); }
-.search-field:focus-within { border-color: var(--line-strong); }
+/* The field's own outline is off: the box around it shows the focus (#759). */
+.search-field:focus-within { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
 .search-field input { border: 0; min-height: 0; padding: 0; background: transparent; font-size: var(--t-ui); }
 .search-field input:focus-visible { outline: 0; }
 .session-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -986,7 +987,9 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .channel-option { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--ground); cursor: pointer; transition: border-color .15s ease, background .15s ease; }
 .channel-option:hover:not(.disabled):not(.selected) { border-color: var(--line-strong); }
 .channel-option.selected { border-color: var(--success); background: var(--success-tint); }
-.channel-option.disabled { cursor: default; opacity: .65; }
+/* While a choice is being saved: the radio dims, the words keep their contrast (#759). */
+.channel-option.disabled { cursor: default; }
+.channel-option.disabled .channel-radio { opacity: .5; }
 .channel-option input { position: absolute; opacity: 0; pointer-events: none; }
 .channel-option:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .channel-radio { flex: 0 0 16px; height: 16px; margin-top: 1px; border: 1.5px solid var(--line-strong); border-radius: 50%; }
@@ -1381,6 +1384,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .browser-panel { border-left: 1px solid CanvasText; }
   .browser-tab.selected { border: 1px solid CanvasText; border-bottom: 0; }
   .panel-switch button[aria-pressed=true], .files-item[aria-pressed=true] { border: 1px solid CanvasText; }
+  .search-field:focus-within { outline: 2px solid Highlight; }
 }
 /* Launch splash: the mark settles in over Wingman's glow, the name surfaces
    beneath it, then it all fades into the app. */

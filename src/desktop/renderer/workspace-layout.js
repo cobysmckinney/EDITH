@@ -16,6 +16,10 @@ import { placeOffered } from './nav-view.js';
 
 const api = window.wingman;
 const SIDEBAR_KEY = 'wingman.sidebarCollapsed';
+// '1' while the sidebar is hidden to make room for the panel, not by the
+// user: kept across launches, so closing the panel after a relaunch brings
+// the sidebar back (#962).
+const SIDEBAR_FOR_PANEL_KEY = 'wingman.sidebarHiddenForPanel';
 const NARROW = '(max-width: 760px)';
 // The right panel: open or not, Browser or Files, and whether it has the whole place.
 const PANEL_KEY = 'wingman.panel';
@@ -93,9 +97,18 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
     requestAnimationFrame(() => document.getElementById('input')?.focus());
   }, []);
 
-  const toggleSidebar = useCallback(() => setCollapsed(value => !value), []);
-  const showSidebar = useCallback(() => setCollapsed(false), []);
-  const hideSidebar = useCallback(() => setCollapsed(true), []);
+  // The sidebar hidden to make room for the panel (sidebarForPanel); the
+  // user showing or hiding it themselves ends that.
+  const sidebarHiddenForPanel = useRef(null);
+  if (sidebarHiddenForPanel.current === null) sidebarHiddenForPanel.current = readFlag(SIDEBAR_FOR_PANEL_KEY, false);
+  const hiddenForPanel = value => {
+    if (sidebarHiddenForPanel.current === value) return;
+    sidebarHiddenForPanel.current = value;
+    writeFlag(SIDEBAR_FOR_PANEL_KEY, value);
+  };
+  const toggleSidebar = useCallback(() => { hiddenForPanel(false); setCollapsed(value => !value); }, []);
+  const showSidebar = useCallback(() => { hiddenForPanel(false); setCollapsed(false); }, []);
+  const hideSidebar = useCallback(() => { hiddenForPanel(false); setCollapsed(true); }, []);
   const closeSidebarIfNarrow = useCallback(() => { if (window.matchMedia?.(NARROW).matches) setCollapsed(true); }, []);
   // A chat picked in the sidebar or a list.
   const select = useCallback(chatId => {
@@ -160,13 +173,12 @@ export function useWorkspaceLayout({ store, storeRef, dispatch, report, windowWi
   }, []);
 
   // The sidebar makes room for the panel beside the chat, and comes back
-  // when the panel is closed or has the whole place.
-  const sidebarHiddenForPanel = useRef(false);
+  // when the panel is closed or has the whole place, also after a relaunch.
   const { wantsBeside } = layout;
   useEffect(() => {
     const change = sidebarForPanel({ wantsBeside, collapsed, hiddenForPanel: sidebarHiddenForPanel.current, windowWidth: window.innerWidth });
-    if (change === 'hide') { sidebarHiddenForPanel.current = true; setCollapsed(true); }
-    else if (change === 'show') { sidebarHiddenForPanel.current = false; setCollapsed(false); }
+    if (change === 'hide') { hiddenForPanel(true); setCollapsed(true); }
+    else if (change === 'show') { hiddenForPanel(false); setCollapsed(false); }
   }, [wantsBeside]);
 
   const selectedId = store.selectedChatId;

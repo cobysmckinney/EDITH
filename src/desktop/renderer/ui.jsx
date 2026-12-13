@@ -7,6 +7,7 @@ import { latestOnly } from './latest-only.js';
 import { offeredFilter } from './search-view.js';
 import { formatDate } from './date-format.js';
 import { diffLines } from './learning-view.js';
+import { menuStep } from './focus-policy.js';
 
 // Small pieces shared by the pages.
 
@@ -102,6 +103,16 @@ export function usePoll(active, poll, ms) {
 // back to when Escape closes it with focus inside (or nowhere), so the
 // keyboard is not left on the page body. A press outside leaves focus where
 // it lands.
+// A role="menu" list's keys (#759): the arrow keys, Home and End move
+// between its items, as a menu's do; Tab still leaves it.
+export function onMenuKeys(event) {
+  const items = [...event.currentTarget.querySelectorAll('[role^=menuitem]:not(:disabled)')];
+  const next = menuStep(event.key, items.indexOf(document.activeElement), items.length);
+  if (next === null) return;
+  event.preventDefault();
+  items[next].focus();
+}
+
 export function useDismiss(active, ref, onClose, { escape = false, returnTo = null } = {}) {
   const close = useRef(onClose);
   close.current = onClose;

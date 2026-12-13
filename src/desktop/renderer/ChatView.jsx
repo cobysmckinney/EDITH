@@ -16,7 +16,7 @@ import { mayTakeFocus } from './focus-policy.js';
 import { sentMessages } from './composer-input.js';
 import { conversationMarkdown } from './copy-markdown.js';
 import { copyText } from './clipboard.js';
-import { useCopied, useDismiss, usePreferences, RenameField } from './ui.jsx';
+import { useCopied, useDismiss, usePreferences, RenameField, onMenuKeys } from './ui.jsx';
 import { DeleteChatPrompt } from './Dialogs.jsx';
 import { ModelPicker } from './ModelPicker.jsx';
 import { showsModelPicker } from './model-picker-view.js';
@@ -231,7 +231,7 @@ function ChatMenu({ bot, summary, busy, usage, showUsage, activityOpen, conversa
   return <div className="chat-menu-root" ref={root}>
     <button ref={trigger} id="chat-menu-toggle" type="button" className="icon-button" aria-haspopup="menu" aria-expanded={open}
       aria-label="More for this chat" title="Copy, pin, rename, activity, usage and delete" onClick={() => setOpen(value => !value)}><Icon name="more" size={18} /></button>
-    {open && <div className="header-menu" role="menu" aria-label="This chat">
+    {open && <div className="header-menu" role="menu" aria-label="This chat" onKeyDown={onMenuKeys}>
       <button id="copy-conversation" type="button" role="menuitem" className="header-menu-item" onClick={copy}>
         <Icon name={copied ? 'check' : 'copy'} size={16} /><span>{copied ? 'Copied' : 'Copy conversation'}</span></button>
       {!bot && <button id="keep-conversation" type="button" role="menuitemcheckbox" aria-checked={kept} className="header-menu-item"
@@ -269,7 +269,7 @@ function ChatHeader({ title, summary, bot, busy, usage, activityOpen, browserOpe
   return <header className="chat-header">
     <SidebarOpener />
     <div className="chat-heading">
-      {bot && <span className="chat-heading-bot" title="A chat with one of your bots"><Icon name="bot" size={17} /></span>}
+      {bot && <span className="chat-heading-bot" title="A chat with one of your bots"><Icon name="bot" size={17} /><span className="sr-only">Bot: </span></span>}
       {renaming
         ? <RenameField className="chat-rename header-rename" label="Chat name" title={title} onDone={value => { setRenaming(false); if (value) onRename(value); }} />
         : <h1 id="chat-title">{title}</h1>}
@@ -421,7 +421,7 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
   const [deleting, setDeleting] = useState(false);
   const settled = summary?.settled === true;
 
-  return <section className="chat" aria-labelledby="chat-title">
+  return <main className="chat" aria-labelledby="chat-title">
     <ErrorBoundary area="chat-header">
     <ChatHeader title={title} summary={summary} bot={bot} busy={busy || waiting} usage={chat.sessionUsage} conversation={conversationText}
       activityOpen={activityOpen} browserOpen={browserOpen} artifacts={chat.artifacts.length} artifactOpen={artifactOpen} onToggleArtifacts={() => actions.toggleArtifacts?.(chat.id)}
@@ -466,7 +466,8 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
       {!atBottom && <button type="button" className="jump-latest" onClick={jumpToLatest}><Icon name="chevron" size={14} /> Jump to latest</button>}
       <PlanPanel plan={chat.plan} busy={busy} />
       <StuckStop phase={chat.phase} busy={busy} onForceQuit={actions.forceQuit} />
-      <div id="status" role="status" aria-live="polite" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'}>{phaseText}</div>
+      {/* Not a live region: the window's one (Announcer.jsx) says when a reply starts, needs an answer, ends or fails (#759). */}
+      <div id="status" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'} aria-hidden={activeTurn ? 'true' : undefined}>{phaseText}</div>
       {!busy && !waiting && <ContinuingChip continuation={chat.continuation} onNewTask={() => actions.submit(chat.id, '/task new', []).catch(report)} />}
       <div className="composer-dock">
         <SidePanel key={sideId ?? 'none'} side={chat.side} closing={closingSide !== null && closingSide === sideId} onClose={closeSide} author={bot?.name} />
@@ -483,5 +484,5 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
             onManage={() => actions.navigate('settings', 'models')} onSetWindow={() => actions.navigate('settings', 'models')} />} />
       </div>
     </footer>
-  </section>;
+  </main>;
 });

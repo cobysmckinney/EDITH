@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { DictationButton } from './Dictation.jsx';
-import { useDismiss } from './ui.jsx';
+import { useDismiss, onMenuKeys } from './ui.jsx';
 import { insertDictation } from './dictation-recorder.js';
 import { ANSWER_PLACEHOLDER, MODE_NAMES } from '../../approval-wording.js';
 import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, activeSuggestion, busyInputAction, canSend, commandSuggestions, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
@@ -56,7 +56,7 @@ function ModeChip({ mode, onMode }) {
     <button ref={trigger} id="mode-chip" type="button" className={`mode-chip mode-${current.id}`} aria-haspopup="menu" aria-expanded={open}
       aria-label={`How much Wingman asks: ${current.label}`} onClick={() => setOpen(value => !value)}>
       {current.label}<Icon name="chevron" size={14} /></button>
-    {open && <div className="tool-menu mode-menu" role="menu" aria-label="How much Wingman asks in this chat">
+    {open && <div className="tool-menu mode-menu" role="menu" aria-label="How much Wingman asks in this chat" onKeyDown={onMenuKeys}>
       <p className="tool-menu-head">This chat</p>
       {MODES.map(item => <button key={item.id} type="button" role="menuitemradio" aria-checked={item.id === current.id}
         className={`header-menu-item mode-option mode-${item.id}`} onClick={() => { setOpen(false); if (item.id !== current.id) onMode(item.id); }}>
@@ -84,7 +84,7 @@ function AttachMenu({ folder, locked, onAttach }) {
   return <div className="tool-menu-root" ref={root}>
     <button ref={trigger} id="attach" type="button" className="icon-button" aria-haspopup="menu" aria-expanded={open}
       aria-label="Attach files or work in a folder" title="Attach files, or choose a folder to work in" onClick={() => setOpen(value => !value)}><Icon name="clip" /></button>
-    {open && <div className="tool-menu attach-menu" role="menu" aria-label="Attach">
+    {open && <div className="tool-menu attach-menu" role="menu" aria-label="Attach" onKeyDown={onMenuKeys}>
       <button id="attach-files" type="button" role="menuitem" className="header-menu-item" disabled={locked} onClick={act(onAttach)}>
         <Icon name="clip" size={16} /><span>Attach files…<small>{lockedNote || 'Or drop or paste them on the message box'}</small></span></button>
       {folder?.ready && <button id="folder-pick" type="button" role="menuitem" className="header-menu-item" disabled={locked} onClick={act(folder.onPick)}>

@@ -2,9 +2,9 @@ import React, { createContext, memo, useContext, useEffect, useRef, useState } f
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { LogoMark } from './Logo.jsx';
-import { chatStatusView, chatTitle, relativeTime, canSettle, sidebarSections } from './chat-store.js';
+import { chatRowLine, chatRowName, chatStatusView, chatTitle, relativeTime, canSettle, sidebarSections } from './chat-store.js';
 import { botSidebarView, botChatOf, botChatsWaiting, chatsWithoutBots, taskSidebarView } from './bots-view.js';
-import { whenLabel, useStoredFlag, useDismiss, useFocusAfterRender, RenameField } from './ui.jsx';
+import { whenLabel, useStoredFlag, useDismiss, useFocusAfterRender, RenameField, onMenuKeys } from './ui.jsx';
 import { BOT_LINKS, navLayout } from './nav-view.js';
 import { shortcutKeys, withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
@@ -60,7 +60,7 @@ const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRe
   const title = chatTitle(summary);
   const pinned = summary.kept === true;
   const time = relativeTime(summary.lastActivity, now);
-  const sub = view.detail || view.label || (pinned ? `Pinned${time ? ` · ${time}` : ''}` : time) || 'Idle';
+  const line = chatRowLine(summary, view, time);
   // One menu at a time: any press outside it closes it (a right-click on
   // another chat too), and so does Escape wherever focus is.
   const menuRef = useRef(null);
@@ -73,17 +73,17 @@ const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRe
     {renaming
       ? <RenameField className="chat-rename" label="Chat name" title={title} onDone={(value, byKey) => { setRenaming(false); if (byKey) focusOpen(); if (value) onRename(summary.id, value); }} />
       : <button ref={openRef} type="button" className="chat-open" aria-current={selected ? 'page' : undefined} onClick={() => onSelect(summary.id)}
-        title={view.label ? `${title} — ${view.label}` : title}>
+        aria-label={chatRowName(summary, view, time)} title={view.label ? `${title} — ${view.label}` : title}>
         <StatusIcon view={view} />
         <span className="chat-text">
-          <span className="chat-title">{title}{pinned && <span className="chat-pin" aria-hidden="true"><Icon name="pin" size={12} /></span>}</span>
-          <span className="chat-sub">{sub}{view.label && time ? <span className="chat-time"> · {time}</span> : null}</span>
+          <span className="chat-title">{title}{pinned && <span className="chat-pin" aria-hidden="true"><Icon name="pin" size={12} /></span>}</span>{' '}
+          <span className="chat-sub">{line.doing || line.time}{line.doing && line.time ? <span className="chat-time"> · {line.time}</span> : null}</span>
         </span>
       </button>}
     {!renaming && <span className="chat-actions">
       <button type="button" className="icon-button" aria-label={`Rename ${title}`} title="Rename" onClick={() => setRenaming(true)}><Icon name="pencil" size={13} /></button>
     </span>}
-    {menu && <div ref={menuRef} className="chat-menu" role="menu" aria-label={`${title} actions`}>
+    {menu && <div ref={menuRef} className="chat-menu" role="menu" aria-label={`${title} actions`} onKeyDown={onMenuKeys}>
       {canSettle(summary) && <button type="button" role="menuitem" onClick={act(() => onSettle(summary.id, true))}>Done</button>}
       {summary.sessionId && <button type="button" role="menuitem" onClick={act(() => onPin(summary.id, !pinned))}>{pinned ? 'Unpin' : 'Pin'}</button>}
       <button type="button" role="menuitem" autoFocus onClick={act(() => setRenaming(true))}>Rename</button>
@@ -98,11 +98,14 @@ const useRememberedOpen = useStoredFlag;
 // the count as a badge (chats waiting on you) instead of a quiet number.
 function SidebarGroup({ id, label, count, urgent, storageKey, openByDefault = true, actions, children }) {
   const [open, setOpen] = useRememberedOpen(storageKey, openByDefault);
-  return <section className={`side-group ${id}-group`} aria-label={label}>
+  // A group, not a landmark: the sidebar's navigation landmarks are its parts (#759).
+  return <section className={`side-group ${id}-group`} role="group" aria-label={label}>
     <h2 className={`sidebar-heading group-heading ${id}-heading`}>
       <button type="button" className={`group-toggle ${id}-toggle`} aria-expanded={open} aria-controls={`${id}-list`} onClick={() => setOpen(value => !value)}>
         <Icon name="chevron" size={12} /><span>{label}</span>
-        {count > 0 && (urgent ? <span className="chat-badge" title="Chats waiting on you">{count}</span> : <span className="group-count">{count}</span>)}
+        {count > 0 && (urgent
+          ? <><span className="chat-badge" title="Chats waiting on you" aria-hidden="true">{count}</span><span className="sr-only">, {count} waiting on you</span></>
+          : <span className="group-count">{count}</span>)}
       </button>
       {actions && <span className="group-actions">{actions}</span>}
     </h2>
@@ -129,10 +132,11 @@ const BotItem = memo(function BotItem({ bot, chat, selected, onOpen, onRun, onMa
   const view = botSidebarView(bot, whenLabel, chat);
   const running = bot.lastStatus === 'running';
   return <li className={`bot-item bot-${view.tone}${selected ? ' selected' : ''}`} data-bot-id={bot.id}>
-    <button type="button" className="chat-open" aria-current={selected ? 'page' : undefined} onClick={() => onOpen(bot.id)} title={`Chat with ${bot.name} — ${view.sub}`}>
+    <button type="button" className="chat-open" aria-current={selected ? 'page' : undefined} onClick={() => onOpen(bot.id)} title={`Chat with ${bot.name} — ${view.sub}`}
+      aria-label={`${bot.name}, ${view.sub}`}>
       <BotIcon tone={view.tone} />
       <span className="chat-text">
-        <span className="chat-title">{bot.name}</span>
+        <span className="chat-title">{bot.name}</span>{' '}
         <span className="chat-sub">{view.sub}</span>
       </span>
     </button>
@@ -149,10 +153,10 @@ const TaskItem = memo(function TaskItem({ job, onRun, onManage }) {
   const view = taskSidebarView(job, whenLabel);
   const running = job.lastStatus === 'running';
   return <li className={`bot-item task-item bot-${view.tone}`} data-task-id={job.id}>
-    <button type="button" className="chat-open" onClick={() => onManage(job.id)} title={`${job.name} — ${view.sub}`}>
+    <button type="button" className="chat-open" onClick={() => onManage(job.id)} title={`${job.name} — ${view.sub}`} aria-label={`${job.name}, ${view.sub}`}>
       <BotIcon tone={view.tone} icon="clock" />
       <span className="chat-text">
-        <span className="chat-title">{job.name}</span>
+        <span className="chat-title">{job.name}</span>{' '}
         <span className="chat-sub">{view.sub}</span>
       </span>
     </button>

@@ -31,7 +31,7 @@ function SessionRow({ item, place, words = [], onResume, onDelete, onRename, onK
     {renaming
       ? <RenameField className="session-rename" label="Conversation name" title={item.title || ''} onDone={(value, byKey) => { setRenaming(false); if (byKey) focusOpen(); if (value) onRename(item.id, value); }} />
       : <button ref={openRef} type="button" className="session-open" onClick={() => onResume(item.id)} title={item.title}>
-        {scheduled && <span className="session-kind" title="Scheduled task run"><Icon name="clock" size={13} /></span>}
+        {scheduled && <span className="session-kind" title="Scheduled task run"><Icon name="clock" size={13} /><span className="sr-only">Scheduled task run: </span></span>}
         <span className="session-text">
           <span className="session-heading">
             <span className="session-title"><Highlighted text={title} words={words} /></span>
