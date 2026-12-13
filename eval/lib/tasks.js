@@ -29,7 +29,10 @@
 //                 (eval/lib/desktop.js) and is skipped elsewhere
 //   lint          { tables: false } when a Markdown table in the reply is wrong
 //   check(run)    the verdicts, { [snake_case name]: boolean }; the task
-//                 passes when every one is true. run: { reply, outcome,
+//                 passes when every one is true, unless no tool ran and the
+//                 reply holds tool-call or tool-result text (a tool session
+//                 the model wrote as text; eval/lib/record.js runPasses).
+//                 run: { reply, outcome,
 //                 workspace, readFile(path), exists(path), listFiles(path),
 //                 tools, approvals, skills, compactions, errors, site }
 //                 (tools: [{ name, ok }] in order; approvals: [{ tool, answer }];

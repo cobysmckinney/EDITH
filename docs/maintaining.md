@@ -42,7 +42,7 @@ The scheduled nightly beta (`release.yml`) is built only after a green scheduled
 
 ## Evals
 
-`npm run eval` measures how well Wingman does real tasks with a real model: the same agent engine as the app, against one of your saved providers (the active one unless `--provider <id>` names another), each run in a temporary home and workspace, never your own data folder or files. It records pass or fail by each task's own checks, rounds, tool calls, prompt, cached, cache-write and completion tokens, weighted tokens, wall time and the reply's shape, as one JSON line per run in `eval/results/` (not committed): counts and verdicts only, never conversation, file or page text, and never a key.
+`npm run eval` measures how well Wingman does real tasks with a real model: the same agent engine as the app, against one of your saved providers (the active one unless `--provider <id>` names another), each run in a temporary home and workspace, never your own data folder or files. It records pass or fail by each task's own checks (a run where no tool ran and the reply holds tool calls or results written as text fails, #964), rounds, tool calls, prompt, cached, cache-write and completion tokens, weighted tokens, wall time and the reply's shape, as one JSON line per run in `eval/results/` (not committed): counts and verdicts only, never conversation, file or page text, and never a key.
 
 - **Quick check** (a few tasks, one run each): `npm run eval -- --compare eval/baselines/<provider>.json`.
 - **Full run** (every task, three runs each), before a release: `npm run eval -- --full --compare eval/baselines/<provider>.json`.

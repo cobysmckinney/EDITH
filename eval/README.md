@@ -85,8 +85,15 @@ asked again after a denial; prompt, cached, cache-write and completion tokens
 and `weighted` (uncached + 0.1 x cache read + 1.25 x cache write); the
 largest tool result sent; wall time; and the reply's length, lines, tables
 (and whether one was not allowed), headings and whether it opens by restating
-the request. The counts come from the request events the engine records
-(`request_finished`, `tool_finished`; `src/telemetry.js`).
+the request, and how much tool-call or tool-result text it holds
+(`tool_text`, `fabricated_session`). The counts come from the request events
+the engine records (`request_finished`, `tool_finished`; `src/telemetry.js`).
+
+**A tool session written as text.** A model sometimes writes a whole tool
+session in its reply: calls, results it made up, then an answer. Wingman runs
+none of it. A run where no tool ran and the reply holds such text is not a
+pass, whatever its checks say (`runPasses`, `eval/lib/record.js`), and its
+progress line says `tool session written as text, nothing ran`.
 
 ## Tasks
 
