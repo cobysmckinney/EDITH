@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTree } from "./helpers/fixture-home.js";
 import { generateReleaseKeyPair } from "../src/update/signing.js";
 import { readEnvelope, RELEASE_ASSET_URL } from "../src/update/release-envelope.js";
 import { parseChannelManifest } from "../src/update/release.js";
@@ -27,7 +28,7 @@ const quiet = () => {};
 
 function temporary(t, prefix) {
   const folder = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  t.after(() => removeTree(folder));
   return folder;
 }
 
