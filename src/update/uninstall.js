@@ -12,12 +12,18 @@
 // an administrator already (from a deployment tool, as SYSTEM), the parts
 // under Program Files are removed without asking Windows for one.
 //
+// Run as an administrator or SYSTEM, it never walks a folder of this
+// account's own (its data folder, its desktop runtime), which its other
+// processes can change while the walk goes through it (#974): those are
+// kept, and said so, for the user to delete. A copy installed in the
+// user's own profile is not removed as an administrator at all.
+//
 // It lists what it found, with sizes, and asks once. It refuses while an
 // Wingman process runs (the desktop app, chats finishing in the background,
 // the terminal, the scheduler), since Windows cannot delete files in use and
 // a running Wingman would lose its work.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -33,6 +39,8 @@ import { terminalInput, releaseTerminalInput } from "../console-input.js";
 import { powerShellLiteral, runElevated } from "./elevate.js";
 import { UPDATE_TASK_NAME } from "./system-task.js";
 import { DETECTION_KEY_POWERSHELL, detectionRemovalLine } from "./detection.js";
+import { ADMIN_TEMP_PREFIX, withAdminTemp } from "./admin-temp.js";
+import { removeTreeNoFollowLines } from "./remove-tree-powershell.js";
 
 export const UNINSTALL_USAGE = [
   "Usage: node src/main.js uninstall [--data] [--yes]   (or: wingman uninstall)",
@@ -240,7 +248,7 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
   }
   const runtime = runtimeCacheDirectory({ env, platform });
   if (runtime && existsSync(runtime)) {
-    remove.push({ label: "Desktop runtime (shared by every Wingman on this computer; downloaded again when needed)", path: runtime, bytes: pathSize(runtime),
+    remove.push({ label: "Desktop runtime (shared by every Wingman on this computer; downloaded again when needed)", path: runtime, bytes: pathSize(runtime), own: true,
       ...(platform === "win32" && within(execPath, runtime, platform) ? { afterExit: true } : {}) });
   }
   // Program Files\Wingman\electron: an administrator put it there (the website's install.ps1 asks
@@ -254,7 +262,7 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
   // never deleted for the user, not even with --data.
   const chosen = data !== dataDir({ home, env: {} });
   if (chosen && existsSync(data)) kept.push(`Your data in ${data} (WINGMAN_HOME: chats, memory, skills, bots, settings). Delete it yourself if you no longer need it.`);
-  else if (withData && existsSync(data)) remove.push({ label: "Your Wingman data (chats, memory, skills, bots, settings, keys, window preferences)", path: data, bytes: pathSize(data) });
+  else if (withData && existsSync(data)) remove.push({ label: "Your Wingman data (chats, memory, skills, bots, settings, keys, window preferences)", path: data, bytes: pathSize(data), own: true, data: true });
   else if (existsSync(data)) kept.push(`Your data in ${data} (chats, memory, skills, bots, settings). Delete it too with: uninstall --data`);
   const underProgramFiles = Boolean(machineFolder) && [programFiles, machineFolder].some((folder) => sameText(platform)(resolve(root, "..")) === sameText(platform)(resolve(folder)));
   if (canChange(root)) remove.push({ label: "Install folder", path: root, bytes: pathSize(root), last: true });
@@ -342,13 +350,16 @@ function updateTaskRemovalLines({ task, inbox }) {
 // (pid) has ended. It checks each path again itself, against the folders
 // Windows names, so it removes nothing else whatever it is given. Program
 // Files\Wingman itself goes once nothing is left in it but the copy of
-// these steps (src/update/elevate.js). updateTask, updateInbox: also remove
+// these steps (src/update/elevate.js) and the steps' temporary folders
+// (src/update/admin-temp.js). Nothing is removed through a link or junction
+// (Remove-TreeNoFollow). updateTask, updateInbox: also remove
 // the update task and its inbox (updateTaskRemovalLines). detectionRoot: the
 // install folder of a copy for every user; once it is gone (this process may
 // remove it, a few seconds after it ends), so is the detection value.
 export function adminRemovalScript(paths, pid, { updateTask = false, updateInbox = false, detectionRoot = null } = {}) {
   return [
     "$ErrorActionPreference = 'Continue'",
+    ...removeTreeNoFollowLines(),
     ...updateTaskRemovalLines({ task: updateTask, inbox: false }),
     "$programFiles = [Environment]::GetFolderPath('ProgramFiles')",
     "$wingman = Join-Path $programFiles 'Wingman'",
@@ -363,14 +374,14 @@ export function adminRemovalScript(paths, pid, { updateTask = false, updateInbox
     // Windows cannot delete the runtime this uninstall runs on until it has ended.
     `Wait-Process -Id ${Number(pid)} -Timeout 120 -ErrorAction SilentlyContinue`,
     "Start-Sleep -Seconds 2",
-    `foreach ($path in @(${paths.map(powerShellLiteral).join(", ")})) { if (Test-Removable $path) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue } }`,
+    `foreach ($path in @(${paths.map(powerShellLiteral).join(", ")})) { if (Test-Removable $path) { Remove-TreeNoFollow $path } }`,
     ...updateTaskRemovalLines({ task: false, inbox: updateInbox }),
     ...(detectionRoot ? [
       `$detectionMain = Join-Path ${powerShellLiteral(detectionRoot)} 'src\\main.js'`,
       "for ($wait = 0; $wait -lt 30 -and (Test-Path -LiteralPath $detectionMain); $wait++) { Start-Sleep -Seconds 1 }",
       `if (-not (Test-Path -LiteralPath $detectionMain)) { ${detectionRemovalLine()} }`,
     ] : []),
-    "if ((Test-Path -LiteralPath $wingman) -and -not (Get-ChildItem -LiteralPath $wingman -Force | Where-Object { $_.Name -notlike '.elevated-*' })) { Remove-Item -LiteralPath $wingman -Recurse -Force -ErrorAction SilentlyContinue }",
+    `if ((Test-Path -LiteralPath $wingman) -and -not (Get-ChildItem -LiteralPath $wingman -Force | Where-Object { $_.Name -notlike '.elevated-*' -and $_.Name -notlike '${ADMIN_TEMP_PREFIX}*' })) { Remove-TreeNoFollow $wingman }`,
   ].join("\r\n");
 }
 
@@ -406,16 +417,68 @@ function removeAfterExit(path) {
   child.unref();
 }
 
+// --- Run as an administrator or SYSTEM (#974) ---------------------------------
+
+// Whether this process runs elevated or as SYSTEM: its integrity level, which
+// whoami lists by SID (S-1-16-<level>, the same in every language), is High
+// (12288) or above. When it cannot tell, it says it is, so less is removed.
+export function runsElevated({ run = spawnSync, platform = process.platform } = {}) {
+  if (platform !== "win32") return false;
+  const result = run(windowsSystemTool("whoami.exe"), ["/groups", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true, timeout: 20_000 });
+  const levels = [...String(result?.stdout ?? "").matchAll(/"S-1-16-(\d+)"/g)].map((match) => Number(match[1]));
+  if (result?.error || result?.status !== 0 || !levels.length) return true;
+  return Math.max(...levels) >= 12288;
+}
+
+// A folder of its own, not a link or junction (those are removed as links).
+function realFolder(path) {
+  try {
+    const stats = lstatSync(path);
+    if (stats.isSymbolicLink() || !stats.isDirectory()) return false;
+  } catch { return false; }
+  try { readlinkSync(path); return false; } catch { return true; }
+}
+
+// The plan of an uninstall that runs as an administrator or SYSTEM: the
+// folders of this account's own (its data folder, its desktop runtime,
+// anything in its profile) are kept, and said so. They belong to the user,
+// whose other processes can change them while an administrator's walk goes
+// through them; they are removed in the user's own context. An install
+// folder in the profile: { refusal }.
+export function keepOwnFolders(plan, { home, platform = process.platform }) {
+  const own = plan.remove.filter((item) => (item.own || within(item.path, home, platform)) && realFolder(item.path));
+  if (own.some((item) => item.last)) {
+    return { refusal: `${plan.remove.find((item) => item.last).path} is in your own folders, so it is not removed as an administrator: run the uninstall from a window that is not an administrator's. Nothing was removed.` };
+  }
+  if (!own.length) return plan;
+  const reason = "kept, since this runs as an administrator, which never deletes your own folders. Delete it yourself, from a window that is not an administrator's.";
+  return { ...plan, remove: plan.remove.filter((item) => !own.includes(item)),
+    kept: [...own.map((item) => (item.data ? `Your data in ${item.path} (chats, memory, skills, bots, settings): ${reason}` : `${item.label}: ${item.path}: ${reason}`)), ...plan.kept] };
+}
+
+// Removes path when it is a file, a link or junction (itself), or an empty
+// folder, without ever going into a folder: what an uninstall run as an
+// administrator removes in folders the user can change.
+function removeWithoutWalking(path) {
+  try { unlinkSync(path); return; }
+  catch (error) { if (error.code === "ENOENT") return; if (!["EPERM", "EISDIR", "EACCES"].includes(error.code)) throw error; }
+  try { rmdirSync(path); } catch (error) { if (error.code !== "ENOENT") throw error; }
+}
+
 // Removes the plan's items, the install folder last. What this command runs
 // from (afterExit: the runtime, the wingman and edith commands) is left for after it exits,
-// as is an install folder Windows still has open (deferred). Returns
+// as is an install folder Windows still has open (deferred). walk false (run
+// as an administrator): only the install folder is removed with everything
+// in it; any other item only when it is a file, a link or an empty folder
+// (removeWithoutWalking). Returns
 // { removed: [paths], failed: [{ path, error }], deferred: [paths], afterExit: [paths] }.
-export function removePlanned(plan, { env = process.env, platform = process.platform, remove = removeTreeSync, later = removeAfterExit } = {}) {
+export function removePlanned(plan, { env = process.env, platform = process.platform, remove = removeTreeSync, later = removeAfterExit, walk = true } = {}) {
   const removed = [], failed = [], deferred = [], afterExit = [];
   for (const item of plan.remove) {
     if (item.afterExit && platform === "win32") { afterExit.push(item.path); continue; }
     try {
-      remove(item.path, { maxRetries: 3, retryDelay: 200 });
+      if (walk || item.last) remove(item.path, { maxRetries: 3, retryDelay: 200 });
+      else removeWithoutWalking(item.path);
       removed.push(item.path);
     } catch (error) {
       if (item.last && platform === "win32") { later(item.path, env); deferred.push(item.path); }
@@ -430,10 +493,11 @@ export function removePlanned(plan, { env = process.env, platform = process.plat
 
 // Runs the administrator's removal steps in a PowerShell of their own (the
 // one powerShellHost picks), for an uninstall that already runs as an
-// administrator: it outlives this process, which it waits for.
+// administrator: it outlives this process, which it waits for. It makes a
+// temporary folder only administrators can use (withAdminTemp, #974).
 function runAdminSteps({ script, env = process.env }) {
   const host = elevatedPowerShellHost();
-  const child = spawn(host.path, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+  const child = spawn(host.path, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(withAdminTemp(script), "utf16le").toString("base64")],
     { detached: true, stdio: "ignore", windowsHide: true, env: powerShellChildEnv(host, env) });
   child.unref();
   return { approved: true };
@@ -457,9 +521,16 @@ export async function runUninstall(args = [], options = {}) {
   const env = options.env ?? process.env, platform = options.platform ?? process.platform, home = options.home ?? homedir();
   const root = resolve(options.root ?? installRoot(fileURLToPath(new URL("../../", import.meta.url))));
   const withData = args.includes("--data");
-  const plan = planUninstall({ root, home, env, platform, withData, folders: options.folders, readLnk: options.readLnk, canChange: options.canChange, systemFolders: options.systemFolders,
+  let plan = planUninstall({ root, home, env, platform, withData, folders: options.folders, readLnk: options.readLnk, canChange: options.canChange, systemFolders: options.systemFolders,
     ...(options.execPath ? { execPath: options.execPath } : {}) });
   if (plan.refusal) { write(plan.refusal); return 1; }
+  // As an administrator or SYSTEM, this account's own folders are kept (#974).
+  // options.elevated: whether it runs so (tests).
+  const runsAsAdministrator = platform === "win32" && (options.elevated ?? runsElevated({ platform }));
+  const dataPlanned = plan.remove.some((item) => item.data);
+  if (runsAsAdministrator) plan = keepOwnFolders(plan, { home, platform });
+  if (plan.refusal) { write(plan.refusal); return 1; }
+  const dataRemoved = plan.remove.some((item) => item.data);
   const selfPids = new Set([process.pid, process.ppid]);
   const running = [...recordedEdithProcesses({ root, home, env, selfPids }),
     ...scannedEdithProcesses(options.processes ?? listProcesses(env, platform), { root, runtimeDirectory: runtimeCacheDirectory({ env, platform }), selfPids, platform })];
@@ -481,7 +552,7 @@ export async function runUninstall(args = [], options = {}) {
   if (sameText(platform)(join(resolve(process.cwd()), "")).startsWith(sameText(platform)(join(root, "")))) {
     try { process.chdir(home); } catch { /* stays where it is */ }
   }
-  const outcome = removePlanned(plan, { env, platform, remove: options.remove, later: options.later });
+  const outcome = removePlanned(plan, { env, platform, remove: options.remove, later: options.later, walk: !runsAsAdministrator });
   for (const { path, error } of outcome.failed) write(`Could not remove ${path} (${error}).`);
   for (const path of outcome.deferred) write(`Windows still had ${path} open; it is removed once this window closes. If it is still there afterwards, delete it.`);
   for (const path of outcome.afterExit) write(`${path} is in use by this command; it is removed a few seconds after it ends.`);
@@ -513,7 +584,7 @@ export async function runUninstall(args = [], options = {}) {
     write(`Wingman was partly removed; ${leftForAdmin ? "its install folder needs an administrator (see above)" : "the lines above say what is left"}.`);
     return 1;
   }
-  write(`Wingman was removed.${withData ? "" : " Your data is kept."}`);
+  write(`Wingman was removed.${withData && (dataRemoved || !dataPlanned) ? "" : " Your data is kept."}`);
   return 0;
 }
 

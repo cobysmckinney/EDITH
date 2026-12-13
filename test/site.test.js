@@ -677,7 +677,13 @@ test(`Lock-RunningFolder leaves a file users cannot write where a folder of reco
   lock();
   assert.ok(lstatSync(running).isFile(), "a file, which 6.4 cannot make a folder of");
   assert.deepEqual(JSON.parse(readFileSync(running, "utf8")), { format: 1, folder: null, id: null });
-  assert.deepEqual(readdirSync(versions), ["running"], "nothing left aside");
+  // The folder of records is renamed aside, not walked: users could change
+  // it (#974). The release's update locks it, then removes it
+  // (src/update/running-folder.js).
+  const aside = readdirSync(versions).filter((name) => name !== "running");
+  assert.equal(aside.length, 1, readdirSync(versions).join());
+  assert.match(aside[0], /^\.running-old-[0-9a-f-]{36}$/);
+  assert.deepEqual(readdirSync(join(versions, aside[0])).sort(), ["123.json", "planted", "sub"], "nothing in it is touched");
   assert.deepEqual(readdirSync(victim), ["active.json"], "what the junction pointed to is left as it was");
   assert.doesNotMatch(savedAcl(running, root), /\(A;[^;]*;[^;]*;;;(?:BU|AU|WD|IU)\)/, "no grant of 6.4's left for users");
   // A pointer the update task wrote stays as it is.
@@ -685,6 +691,7 @@ test(`Lock-RunningFolder leaves a file users cannot write where a folder of reco
   const pointer = readFileSync(running, "utf8");
   lock();
   assert.equal(readFileSync(running, "utf8"), pointer);
+  assert.equal(readdirSync(versions).length, 2, "nothing more set aside");
   // A junction where the folder was: removed, never followed.
   rmSync(running);
   symlinkSync(victim, running, "junction");
@@ -719,6 +726,8 @@ test(`the elevated output folder is new, and only administrators may change it (
   mkdirSync(join(wingman, ".elevated-earlier"), { recursive: true });
   const script = [
     "$ErrorActionPreference = 'Stop'",
+    // The elevated steps define Remove-TreeNoFollow before these lines.
+    `function Remove-TreeNoFollow {\r\n${psFunctionBody("Remove-TreeNoFollow")}\r\n}`,
     `function New-ElevatedOutput {\r\n${psFunctionBody("New-ElevatedOutput")}\r\n}`,
     "$made = New-ElevatedOutput",
     `$lines = $made.Lines | ForEach-Object { $_.Replace("[Environment]::GetFolderPath('ProgramFiles')", ${psLiteral(psLiteral(programFiles))}) }`,
