@@ -24,6 +24,7 @@ export const USAGE = [
   "  import <folder>        bring an export into this computer's Wingman (--replace for existing data)",
   `  uninstall [--data]     remove this installed copy; --data also deletes ${DATA_DIR_LABEL}`,
   "  update [--channel X]   bring this installed copy up to date now (stable or beta)",
+  "  update-task on|off     Windows installs updates by itself (a copy under Program Files; as an administrator)",
   "  --version              the version, commit, channel and kind of copy",
   "  --help                 this text",
   "",

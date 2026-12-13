@@ -387,6 +387,7 @@ const METHODS = [
   {"path":"updates.check","channel":"update-check","params":[]},
   {"path":"updates.setChannel","channel":"update-channel","params":[{"name":"channel","check":["oneOf",["stable","beta"]]}],"invalid":"Invalid channel."},
   {"path":"updates.install","channel":"update-install","params":[]},
+  {"path":"updates.turnOnAutomatic","channel":"update-automatic","params":[]},
   {"path":"updates.restart","channel":"update-restart","params":[]},
   {"path":"updates.retry","channel":"update-retry","params":[]},
   {"path":"updates.dismissFallback","channel":"update-dismiss-fallback","params":[]},

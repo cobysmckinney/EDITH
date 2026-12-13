@@ -466,7 +466,7 @@ export const DEMO_REFUSES = Object.freeze([
   ...['undo', 'restore', 'archive', 'unarchive', 'decide', 'source', 'edit'].map(name => `learning.${name}`),
   'scripts', 'script', 'deleteScript', 'exportScript', 'chooseScriptImport', 'importScript', 'restoreScript',
   'changes', 'change', 'openChangeFolder', 'createScheduledTask', 'scheduleAction', 'debug', 'openFolder',
-  ...['setChannel', 'install', 'restart', 'retry', 'dismissFallback'].map(name => `updates.${name}`),
+  ...['setChannel', 'install', 'turnOnAutomatic', 'restart', 'retry', 'dismissFallback'].map(name => `updates.${name}`),
   ...['signIn', 'cancelSignIn', 'signOut', 'refresh'].map(name => `connections.${name}`),
   ...['download', 'cancel', 'remove', 'prepare', 'transcribe'].map(name => `dictation.${name}`),
 ]);

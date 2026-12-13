@@ -725,6 +725,8 @@ function installUpdateHandlers() {
   handle('update-retry', () => updates.retryRelease());
   handle('update-dismiss-fallback', () => updates.dismissFallbackNotice());
   handle('update-install', () => updates.install());
+  // Turns on the Wingman Update task (src/update/system-task.js): Windows asks once.
+  handle('update-automatic', () => updates.turnOnAutomatic());
   // The feature tour: which release's tour was seen; marking records the installed one.
   const tour = createTourStore(join(CONFIG_DIR, 'desktop-tour.json'), updates.view().current.version);
   handle('tour-status', () => tour.view());

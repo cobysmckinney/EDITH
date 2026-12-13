@@ -26,6 +26,13 @@ export default [
       notes: 'Only while `available` and `needsAdmin` are set; rejects otherwise. Runs the install folder\'s `src/main.js update` as an administrator (Windows asks first; `phase: \'installing\'`) and resolves when it ends: then `ready`, or `error` (also when nobody approved).',
     },
   }),
+  // Turns on automatic updates under Program Files: Windows asks once.
+  method('updates.turnOnAutomatic', 'update-automatic', {
+    doc: {
+      table: 'updates',
+      notes: 'Only where installing needs an administrator (`automatic` is not null); rejects otherwise, or with `blocker`. Runs the install folder\'s `src/main.js update-task on` as an administrator (Windows asks once; `phase: \'installing\'` with `progress: { phase: \'turning-on\' }`) and resolves when it ends: `automatic` is then `\'on\'`, and a release already `available` is installed through the task (`phase: \'updating\'`), or `error` (also when nobody approved).',
+    },
+  }),
   method('updates.restart', 'update-restart', {
     doc: {
       table: 'updates',

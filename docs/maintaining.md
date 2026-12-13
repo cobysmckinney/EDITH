@@ -202,14 +202,15 @@ Every process start must run the approved electron.exe. This is the checklist th
 | Desktop launch (`src/desktop/launch.js`, `electron-launcher.js`) | `preparedDesktopRuntime` and `resolveElectronExecutable` look under Program Files before the per-user cache. The launcher runs the desktop in the process it was started in, or starts itself again with `process.execPath`. |
 | Shortcuts, taskbar pin, `.cmd` launchers, `edith` (`src/desktop/app-identity.js`) | Pointed at the runtime the desktop runs on (`process.execPath`). |
 | Sign-in entry (`src/desktop/autostart.js`) | `EDITH_NODE`, the runtime the desktop runs on. On Windows the entry runs `desktop --hidden` in that same electron.exe (the tray host, `src/desktop/tray-host.js`); its restart into an update uses the same `relaunchCommand` as Restart to update. |
-| Update path (`src/desktop/updates.js`, `src/update/updater.js`, `src/update/install-release.js`) | The elevated update runs `EDITH_NODE` only from under Program Files. `npm ci` and release installs run `EDITH_NODE` or `process.execPath`. A release's runtime is prepared under Program Files for a machine install. |
+| Update path (`src/desktop/updates.js`, `src/update/updater.js`, `src/update/install-release.js`) | The elevated update and `update-task on` run `EDITH_NODE` only from under Program Files. `npm ci` and release installs run `EDITH_NODE` or `process.execPath`. A release's runtime is prepared under Program Files for a machine install. |
+| SYSTEM update task (`src/update/system-task.js`, #729) | `cmd.exe` from System32 runs `Program Files\Wingman\electron\<folder>\electron.exe` (the runtime the active release pins, else the one the registering process runs on) with `ELECTRON_RUN_AS_NODE`; a runtime or launcher outside `Program Files\Wingman`, or reached through a link, is refused. |
 | Scheduler, jobs, model app servers (`src/cli.js`, `src/scheduler.js`, `src/model-runtimes/common.js`) | `process.execPath` with `ELECTRON_RUN_AS_NODE`. |
 | Dictation (`src/desktop/main.js` utility process, `src/dictation/transcriber.js`) | `utilityProcess.fork` and `child_process.fork` run the same executable. |
 | PDF printing (`src/artifacts/pdf-runtime.js`) | `resolveElectronExecutable`. |
 | Eval runs that need the browser (`eval/lib/desktop.js`, `eval/desktop-host.js`) | `preparedDesktopRuntime` (Program Files first, never a download); the host starts the run's worker with `process.execPath` and `ELECTRON_RUN_AS_NODE`. |
 | Data import command (`src/data-transfer.js`) | Shows a command that runs `EDITH_NODE`. |
 
-Planned starts (the SYSTEM update task, #729) must run the same `Program Files\Wingman\electron\<folder>\electron.exe`, never one of their own.
+Any new start must run the same `Program Files\Wingman\electron\<folder>\electron.exe`, never one of its own.
 
 ### Signed desktop runtime
 

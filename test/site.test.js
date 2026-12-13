@@ -684,8 +684,15 @@ test("install.ps1 installs under Program Files as an administrator, running only
   // Every user may record the release they run in versions\running, made
   // safe before install.mjs reads it and after it installed (#924).
   assert.ok(installer.includes("'    if (Test-Path -LiteralPath (Split-Path -Parent $running)) { try { Protect-RunningFolder $running } catch { } }',"), installer);
-  assert.ok(installer.includes("'    if ($process.ExitCode -eq 0 -or $process.ExitCode -eq 3) { try { Protect-RunningFolder $running } catch { } }',"), installer);
+  assert.match(installer, /'    if \(\$process\.ExitCode -eq 0 -or \$process\.ExitCode -eq 3\) \{',\r?\n\s+'      try \{ Protect-RunningFolder \$running \} catch \{ \}',/, installer);
   assert.ok(installer.indexOf("Protect-RunningFolder $running } catch") < installer.indexOf("$process = Start-Process"), "before install.mjs runs");
+  // Then the Wingman Update task (#729): the installed copy's own launcher on
+  // the runtime under Program Files, only after install.mjs succeeded.
+  assert.match(installer, /\$taskLauncher = Join-Path \$directory 'src\\main\.js'\r?\n\s+\$taskArguments = \(@\(\$taskLauncher, 'update-task', 'on', '--runtime-dir', \$runtimes\)/);
+  assert.ok(installer.includes("\"      if (($(ConvertTo-Literal $taskLauncher) -ieq (Join-Path `$wingmanFolder 'app\\src\\main.js')) -and ($(ConvertTo-Literal $runtime.Path) -like (Join-Path `$wingmanFolder 'electron\\*\\electron.exe'))) {\","),
+    "only the launcher and runtime under the Program Files Windows names");
+  assert.ok(installer.includes("\"        `$task = Start-Process -FilePath $(ConvertTo-Literal $runtime.Path) -ArgumentList $(ConvertTo-Literal $taskArguments) -NoNewWindow -PassThru"), installer);
+  assert.ok(installer.indexOf("$task = Start-Process") > installer.indexOf("$process.WaitForExit()"), "after install.mjs");
   const protect = /function Protect-RunningFolder \{[\s\S]*?\n  \}\r?\n/.exec(installPs1)?.[0] ?? "";
   assert.ok(protect.includes("& (Join-Path $system 'icacls.exe') $Folder /remove:g '*S-1-5-32-545' /grant '*S-1-5-32-545:(RX,WD)' '*S-1-3-0:(OI)(IO)M' /L /Q"), protect);
   assert.ok(protect.includes("& (Join-Path $system 'fsutil.exe') reparsepoint delete $Folder"), "a junction is undone, never followed");

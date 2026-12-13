@@ -1,7 +1,7 @@
 // Settings, Updates: one status for each state of the update service's view.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fallbackHeadline, updateStatus, progressPercent, progressText, settingsDot, updateBar } from "../src/desktop/renderer/updates-view.js";
+import { automaticUpdates, fallbackHeadline, updateStatus, progressPercent, progressText, settingsDot, updateBar } from "../src/desktop/renderer/updates-view.js";
 
 const current = { version: "6.1.1", commit: "aaaaaaa1", releasedAt: "2026-11-28T00:00:00Z", checkout: false };
 const latest = { version: "6.2.0", commit: "bbbbbbb2", releasedAt: "2026-11-30T00:00:00Z", channel: "stable", notes: "Faster updates." };
@@ -126,4 +126,35 @@ test("while an administrator installs it: Updating… with the step and percent 
   assert.equal(progressPercent({ phase: "installing", step: "Desktop runtime", percent: 40 }), 40);
   assert.equal(progressText({ phase: "installing", step: "Desktop runtime", percent: 40 }), "Installing as an administrator: Desktop runtime… 40%");
   assert.equal(progressText({ phase: "installing", step: "Dependencies", percent: null }), "Installing as an administrator: Dependencies…");
+});
+
+// The Wingman Update task (#729, #739): no prompt, its progress, and the
+// one-time Turn on automatic updates where it is missing.
+test("the update task installing a release: Updating, the downloads for it, then its steps", () => {
+  const updating = (progress) => view({ phase: "updating", latest, available: true, needsAdmin: null, automatic: "on", progress });
+  const status = updateStatus(updating({ phase: "downloading", received: 1, total: 4 }));
+  assert.deepEqual([status.state, status.tone, status.title], ["updating", "working", "Updating to Wingman 6.2.0"]);
+  assert.match(status.detail, /Wingman Update task, with no administrator prompt/);
+  assert.equal(status.notes.version, "6.2.0");
+  assert.deepEqual(updateBar(updating({ phase: "downloading", received: 1, total: 4 })), { state: "installing", key: `installing:${latest.commit}`, percent: 25,
+    title: "Updating to Wingman 6.2.0…", detail: "Downloading changed files… 25% of 4 B" });
+  assert.equal(updateBar(updating({ phase: "updating", step: null, percent: null })).detail, "Starting the Wingman Update task…");
+  assert.equal(updateBar(updating({ phase: "updating", step: "Dependencies", percent: 60 })).detail, "Dependencies · 60%");
+  assert.equal(progressText({ phase: "updating", step: "Dependencies", percent: 60 }), "Installing: Dependencies… 60%");
+  assert.equal(settingsDot(updating(null)), false);
+});
+
+test("automatic updates: on, turned off by an administrator, or offered once where they are missing", () => {
+  assert.equal(automaticUpdates(view()), null, "where Wingman updates itself");
+  assert.equal(automaticUpdates(view({ automatic: "missing", blocker: "A git checkout." })), null);
+  assert.equal(automaticUpdates(view({ automatic: "on" })).state, "on");
+  assert.match(automaticUpdates(view({ automatic: "off" })).detail, /administrator turned off the Wingman Update task/);
+  assert.match(automaticUpdates(view({ automatic: "missing" })).detail, /Turn on automatic updates once/);
+  const waiting = updateStatus(view({ latest, available: true, needsAdmin: "install-folder", automatic: "missing" }));
+  assert.match(waiting.detail, /With automatic updates on, Windows installs updates without asking\.$/);
+  // Turning them on is not installing a release.
+  const turning = view({ phase: "installing", latest, available: true, needsAdmin: "install-folder", automatic: "missing", progress: { phase: "turning-on" } });
+  assert.deepEqual([updateStatus(turning).state, updateStatus(turning).title], ["turning-on", "Turning on automatic updates"]);
+  assert.equal(updateBar(turning).state, "needs-admin", "the bar still says the release waits");
+  assert.equal(progressText({ phase: "turning-on" }), "Turning on automatic updates…");
 });

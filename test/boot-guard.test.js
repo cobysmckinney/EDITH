@@ -225,6 +225,23 @@ test("an update that fails runs the previous release's update once, with the opt
   process.exitCode = undefined;
 });
 
+// update-task (src/update/system-task.js) runs as an administrator, and a
+// release before 27.1 does not have it: its failure is reported, never
+// handed to the release before, and never read from the records.
+test("update-task is never handed to the release before, and its failure is reported", async (t) => {
+  const root = install(t), dataDir = folder(t);
+  assert.equal(launchRole(["n", "m", "update-task", "on"]), "update-task");
+  globalThis.ranReleases = [];
+  await assert.rejects(launchBad(root, dataDir, ["node", "main.js", "update-task", "on"], async () => { throw new Error("update-task did not load"); }),
+    /update-task did not load/);
+  assert.deepEqual(globalThis.ranReleases, [], "no other release ran");
+  assert.equal(readFallback({ dataDir }), null);
+  // Exit code 1 is its own answer too.
+  const failed = await launchBad(root, dataDir, ["node", "main.js", "update-task", "on"], async () => { process.exitCode = 1; });
+  assert.deepEqual([failed.started, failed.ran, process.exitCode], [true, [], 1]);
+  process.exitCode = undefined;
+});
+
 test("the desktop running in place of the active release says so once and offers to try it again", async (t) => {
   const root = install(t), dataDir = folder(t);
   await launchBad(root, dataDir, ["node", "main.js"], async () => { throw new Error("broken"); });

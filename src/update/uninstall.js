@@ -25,6 +25,7 @@ import { posixCommandPath, TERMINAL_COMMAND_NAMES, terminalCommandPath } from ".
 import { readEnv } from "../env-names.js";
 import { terminalInput, releaseTerminalInput } from "../console-input.js";
 import { powerShellLiteral, runElevated } from "./elevate.js";
+import { programDataFolder, UPDATE_TASK_NAME } from "./system-task.js";
 
 export const UNINSTALL_USAGE = [
   "Usage: node src/main.js uninstall [--data] [--yes]   (or: wingman uninstall)",
@@ -246,6 +247,13 @@ export function planUninstall({ root, home = homedir(), env = process.env, platf
   if (canChange(root)) remove.push({ label: "Install folder", path: root, bytes: pathSize(root), last: true });
   else admin.push({ label: "Install folder (installed by an administrator; shared by every user of this computer)", path: root, bytes: pathSize(root), installFolder: true,
     underProgramFiles: Boolean(machineFolder) && [env.ProgramFiles, machineFolder].some((folder) => sameText(platform)(resolve(root, "..")) === sameText(platform)(resolve(folder))) });
+  // The update task and its inbox (src/update/system-task.js, update-inbox.js)
+  // belong to a copy under Program Files\Wingman.
+  if (machineFolder && sameText(platform)(resolve(root, "..")) === sameText(platform)(resolve(machineFolder))) {
+    admin.push({ label: "Wingman Update task (installs updates for every user of this computer)", path: UPDATE_TASK_NAME, updateTask: true });
+    const parent = join(programDataFolder(env), "Wingman");
+    if (existsSync(parent)) admin.push({ label: "Update inbox (files the update task had not used yet)", path: parent, bytes: pathSize(parent), updateInbox: true });
+  }
   if (platform !== "win32") kept.push("Node.js stays installed.");
   // Wingman's own Electron profile is in the data folder (src/desktop/profile.js)
   // and goes with it. Releases before 27.1 used Electron's shared one.
@@ -276,16 +284,50 @@ export function runtimeCacheDirectory({ env = process.env, platform = process.pl
 // Files\Wingman (app, where the website installs it) or directly under
 // Program Files, and the all-users shortcuts. Anything else an administrator
 // put somewhere is left to them.
-export const elevatedRemovable = (item) => Boolean(item.machineRuntime || item.shortcut || item.underProgramFiles);
+export const elevatedRemovable = (item) => Boolean(item.machineRuntime || item.shortcut || item.underProgramFiles || item.updateTask || item.updateInbox);
+
+// The elevated lines that remove the update task and its inbox. The task
+// goes first, so it cannot start while its files go. The inbox (in
+// ProgramData, where users may make folders) is emptied only when it and its
+// folder are folders, not links, that Administrators own: Wingman made them
+// so (src/update/update-inbox.js), and no user can then change them. Only
+// files are removed from it (a link there removes only the link), then the
+// two folders, each only when empty.
+function updateTaskRemovalLines({ task, inbox }) {
+  const lines = [];
+  if (task) {
+    // A run going now is stopped first, so it does not write into what is removed.
+    lines.push(`& (Join-Path ([Environment]::GetFolderPath('System')) 'schtasks.exe') /end /tn ${powerShellLiteral(UPDATE_TASK_NAME)} 2>$null | Out-Null`,
+      `& (Join-Path ([Environment]::GetFolderPath('System')) 'schtasks.exe') /delete /tn ${powerShellLiteral(UPDATE_TASK_NAME)} /f 2>$null | Out-Null`);
+  }
+  if (inbox) {
+    lines.push(
+      "function Test-AdministratorsFolder([string]$Path) {",
+      "  $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue",
+      "  if (-not $item -or -not $item.PSIsContainer -or \"$($item.Attributes)\" -match 'ReparsePoint') { return $false }",
+      "  try { return (Get-Acl -LiteralPath $Path).GetOwner([System.Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' } catch { return $false }",
+      "}",
+      "$inboxParent = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Wingman'",
+      "$inbox = Join-Path $inboxParent 'inbox'",
+      "if ((Test-AdministratorsFolder $inboxParent) -and (Test-AdministratorsFolder $inbox)) {",
+      "  Get-ChildItem -LiteralPath $inbox -Force | Where-Object { -not $_.PSIsContainer } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }",
+      "  if (-not (Get-ChildItem -LiteralPath $inbox -Force)) { Remove-Item -LiteralPath $inbox -Force -ErrorAction SilentlyContinue }",
+      "  if (-not (Get-ChildItem -LiteralPath $inboxParent -Force)) { Remove-Item -LiteralPath $inboxParent -Force -ErrorAction SilentlyContinue }",
+      "}");
+  }
+  return lines;
+}
 
 // The PowerShell that removes them as an administrator once this process
 // (pid) has ended. It checks each path again itself, against the folders
 // Windows names, so it removes nothing else whatever it is given. Program
 // Files\Wingman itself goes once nothing is left in it but the copy of
-// these steps (src/update/elevate.js).
-export function adminRemovalScript(paths, pid) {
+// these steps (src/update/elevate.js). updateTask, updateInbox: also remove
+// the update task and its inbox (updateTaskRemovalLines).
+export function adminRemovalScript(paths, pid, { updateTask = false, updateInbox = false } = {}) {
   return [
     "$ErrorActionPreference = 'Continue'",
+    ...updateTaskRemovalLines({ task: updateTask, inbox: false }),
     "$programFiles = [Environment]::GetFolderPath('ProgramFiles')",
     "$wingman = Join-Path $programFiles 'Wingman'",
     "$shortcutFolders = @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('CommonPrograms'))",
@@ -300,6 +342,7 @@ export function adminRemovalScript(paths, pid) {
     `Wait-Process -Id ${Number(pid)} -Timeout 120 -ErrorAction SilentlyContinue`,
     "Start-Sleep -Seconds 2",
     `foreach ($path in @(${paths.map(powerShellLiteral).join(", ")})) { if (Test-Removable $path) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue } }`,
+    ...updateTaskRemovalLines({ task: false, inbox: updateInbox }),
     "if ((Test-Path -LiteralPath $wingman) -and -not (Get-ChildItem -LiteralPath $wingman -Force | Where-Object { $_.Name -notlike '.elevated-*' })) { Remove-Item -LiteralPath $wingman -Recurse -Force -ErrorAction SilentlyContinue }",
   ].join("\r\n");
 }
@@ -405,14 +448,18 @@ export async function runUninstall(args = [], options = {}) {
     write("Windows asks for an administrator to remove the parts under Program Files.");
     let answer = { approved: false };
     let failed = false;
-    try { answer = await (options.elevate ?? runElevated)({ script: adminRemovalScript(elevated.map((item) => item.path), process.pid), wait: false, platform }); }
+    const paths = elevated.filter((item) => !item.updateTask && !item.updateInbox).map((item) => item.path);
+    const script = adminRemovalScript(paths, process.pid, { updateTask: elevated.some((item) => item.updateTask), updateInbox: elevated.some((item) => item.updateInbox) });
+    try { answer = await (options.elevate ?? runElevated)({ script, wait: false, platform }); }
     catch (error) { failed = true; write(`Could not ask for an administrator (${error.message}).`); }
     if (answer.approved) {
       left = plan.admin.filter((item) => !elevated.includes(item));
       write("They are removed a few seconds after this ends.");
     } else {
-      write(`${failed ? "So" : "Nobody approved it, so"} these are left in place:\n${elevated.map((item) => `  ${item.path}`).join("\n")}\n` +
-        "  Remove them from an administrator PowerShell with: Remove-Item -Recurse -Force -LiteralPath '<path>'");
+      const task = elevated.some((item) => item.updateTask);
+      write(`${failed ? "So" : "Nobody approved it, so"} these are left in place:\n${elevated.filter((item) => !item.updateTask).map((item) => `  ${item.path}`).join("\n")}\n` +
+        "  Remove them from an administrator PowerShell with: Remove-Item -Recurse -Force -LiteralPath '<path>'" +
+        (task ? `\n  and the Wingman Update task with: schtasks /delete /tn ${UPDATE_TASK_NAME} /f` : ""));
     }
   }
   const leftForAdmin = left.some((item) => item.installFolder);

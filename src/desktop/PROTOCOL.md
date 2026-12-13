@@ -538,7 +538,7 @@ Settings, Updates (`src/desktop/updates.js`). Every method resolves the same
 changes.
 
 ```
-UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'installing' | 'error', available, needsAdmin, blocker, progress, error, checkedAt,
+UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'installing' | 'updating' | 'error', available, needsAdmin, automatic, blocker, progress, error, checkedAt,
                channel, channels, current: { version, commit, releasedAt, checkout },
                latest: { version, commit, releasedAt, channel, notes } | null,
                ready: { version, commit, releasedAt } | null,
@@ -552,6 +552,7 @@ UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'installing' | 'erro
 | `check()` | Checks the chosen channel now and resolves at once. A newer release is downloaded in the background (`phase: 'downloading'`, `progress`); follow `update-status`. While a check or download runs it only resolves the view. |
 | `setChannel(channel)` | `'stable'` or `'beta'`; anything else is rejected in the preload. Rejects while a check or download runs, or with `blocker`. A channel whose release is already on disk is `ready` at once. |
 | `install()` | Only while `available` and `needsAdmin` are set; rejects otherwise. Runs the install folder's `src/main.js update` as an administrator (Windows asks first; `phase: 'installing'`) and resolves when it ends: then `ready`, or `error` (also when nobody approved). |
+| `turnOnAutomatic()` | Only where installing needs an administrator (`automatic` is not null); rejects otherwise, or with `blocker`. Runs the install folder's `src/main.js update-task on` as an administrator (Windows asks once; `phase: 'installing'` with `progress: { phase: 'turning-on' }`) and resolves when it ends: `automatic` is then `'on'`, and a release already `available` is installed through the task (`phase: 'updating'`), or `error` (also when nobody approved). |
 | `restart()` | Rejects unless `ready` is set. Otherwise closes this window as a user would (see Closing the window) and starts the new release. |
 | `retry()` | Rejects unless `fallback` is set. Otherwise forgets that the active release did not start, closes this window as `restart()` does and starts that release again. |
 | `dismissFallback()` | Closes the fallback notice (`fallback.notice` becomes false); Settings, Updates still offers `retry()`. |
@@ -560,9 +561,17 @@ UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'installing' | 'erro
 `blocker` is a sentence when this copy cannot update itself (a git checkout,
 for example): show it instead of the controls. `needsAdmin` is
 `'install-folder'` when only administrators can change the install folder
-(Wingman under Program Files) and a newer release is available: nothing
-downloads by itself, so offer `install()`; `setChannel` there also runs as an
-administrator. `ready` is the release the
+(Wingman under Program Files), a newer release is available and the Wingman
+Update task cannot install it: nothing downloads by itself, so offer
+`install()`; `setChannel` there also runs as an administrator. `automatic`
+is that task's state there (`'on'`, `'off'` when an administrator turned it
+off, `'missing'`), and `null` where Wingman updates itself or before the
+first check. While it is `'on'` a newer release needs no administrator: it is
+downloaded into the task's inbox and the task installs it (`phase:
+'updating'`; `progress` is `{ phase: 'downloading', received, total }`, then
+`{ phase: 'updating', step, percent }` as the task reports it). While it is
+`'missing'`, offer `turnOnAutomatic()` beside `install()`; while it is
+`'off'`, say an administrator turned it off. `ready` is the release the
 launcher will start next when it differs from the one running. `error` is a
 sentence for the user; `last` is the result of the previous update attempt.
 `fallback` is set while this release runs because the active one (`from`)
@@ -1091,6 +1100,7 @@ in main.
 | `updates.check()` | `update-check` | none | |
 | `updates.setChannel(channel)` | `update-channel` | `channel`: `'stable'` or `'beta'` | Invalid channel. |
 | `updates.install()` | `update-install` | none | |
+| `updates.turnOnAutomatic()` | `update-automatic` | none | |
 | `updates.restart()` | `update-restart` | none | |
 | `updates.retry()` | `update-retry` | none | |
 | `updates.dismissFallback()` | `update-dismiss-fallback` | none | |
