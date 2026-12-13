@@ -1,0 +1,35 @@
+// Scheduled tasks, task bots, and running them while Wingman is closed
+// (PROTOCOL.md, Bot chats). Ids, actions and fields are re-validated in main.
+import { arg, method, v } from './declare.js';
+
+export default [
+  method('schedule', 'schedule'),
+  method('createScheduledTask', 'schedule-create', { params: [arg('fields')] }),
+  // action payload: the task's fields for 'edit'; main re-validates them.
+  method('scheduleAction', 'schedule-action', {
+    params: [arg('id', v.string()), arg('action', v.string()), arg('payload', null, { default: null })],
+    invalid: 'Invalid scheduled task action.',
+  }),
+  method('bots.view', 'bots'),
+  method('bots.create', 'bot-create', { params: [arg('fields')] }),
+  method('bots.action', 'bot-action', {
+    params: [arg('id', v.string()), arg('action', v.string()), arg('payload', null, { default: null })],
+    invalid: 'Invalid bot action.',
+  }),
+  // The bot's notebook versions, newest first, with diffs.
+  method('bots.notebookHistory', 'bot-notebook-history', {
+    params: [arg('id', v.string({ pattern: 'BOT_ID' }))],
+    invalid: 'Invalid bot.',
+  }),
+  // Shows the chat with a bot; resolves its ChatSummary.
+  method('bots.chat', 'bot-chat', {
+    params: [arg('id', v.string({ pattern: 'BOT_ID' }))],
+    invalid: 'Invalid bot.',
+  }),
+  // "Run scheduled tasks and bots when Wingman is closed": status, and on/off.
+  method('autostart.status', 'autostart'),
+  method('autostart.set', 'autostart-set', {
+    params: [arg('enabled', v.boolean())],
+    invalid: 'Invalid setting.',
+  }),
+];
