@@ -5,7 +5,9 @@
 // prints the requests it sent, measured, as JSON on stdout. The optional
 // platform stands in for this one (process.platform) so either family's
 // numbers can be produced on any machine; the desktop surface stands in for
-// Electron (process.versions.electron) the same way. Both must be set before
+// Electron's main process (process.versions.electron and process.type) the
+// same way, and the terminal is never it, even when this runs on Electron as
+// Node (CI on Windows). Both must be set before
 // Wingman's modules load, so everything below imports them dynamically.
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +16,10 @@ import { join } from "node:path";
 const [surface = "terminal", platform = process.platform] = process.argv.slice(2);
 if (!["terminal", "desktop"].includes(surface)) throw new Error(`Unknown surface ${surface}.`);
 if (platform !== process.platform) Object.defineProperty(process, "platform", { value: platform });
-if (surface === "desktop") Object.defineProperty(process, "versions", { value: { ...process.versions, electron: "44.4.5" } });
+if (surface === "desktop") {
+  Object.defineProperty(process, "versions", { value: { ...process.versions, electron: "44.4.5" } });
+  Object.defineProperty(process, "type", { value: "browser", configurable: true });
+}
 
 // The 40,000-character file the scenario reads.
 const BIG_FILE = "report.txt";

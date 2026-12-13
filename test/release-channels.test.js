@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { removeTree } from './helpers/fixture-home.js';
 import { ensureElectronArchive } from '../scripts/bundle.js';
 import { assertRuntimePublished, isZipFile, modulesFileName, npmCiArgs, parsePlatforms, readTar, releaseFiles, releaseNotes, SOURCE_ARCHIVE_TIME, sourceArchive, zipDirectory } from '../scripts/release-build.js';
 import { dosDateTime, zipFiles } from '../scripts/zip.js';
@@ -23,7 +24,7 @@ function electronManifest(bytes = ARCHIVE_BYTES) {
 // bundle script never goes to the network.
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'edith-release-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTree(root));
   mkdirSync(join(root, 'scripts'));
   mkdirSync(join(root, 'src/desktop'), { recursive: true });
   mkdirSync(join(root, 'release/cache/electron'), { recursive: true });
@@ -93,7 +94,7 @@ test('the vendored release downloads the Electron archive into its cache only wh
 
 test('the channel release reads every file from git archive, long paths and CRLF endings included', t => {
   const root = mkdtempSync(join(tmpdir(), 'edith-release-tar-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTree(root));
   const long = `${'nested-directory-name/'.repeat(6)}file-with-a-long-name.js`;
   mkdirSync(join(root, long, '..'), { recursive: true });
   writeFileSync(join(root, long), 'long\n');

@@ -760,6 +760,14 @@ test("missing search roots and large paged reads report explicit limits", () => 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+// Removes a link or junction, never what it points to. rmSync on a junction
+// fails on the desktop runtime's Node (EISDIR); unlink, else rmdir, removes
+// only the link.
+function removeLink(path) {
+  try { fs.unlinkSync(path); }
+  catch (error) { if (error.code !== "ENOENT") fs.rmdirSync(path); }
+}
+
 test("a link inside Wingman's folder is protected wherever it points, and workspace links still work", (t) => {
   const dotfiles = join(fixture, "dotfiles");
   mkdirSync(dotfiles, { recursive: true });
@@ -770,7 +778,7 @@ test("a link inside Wingman's folder is protected wherever it points, and worksp
   // A junction needs no rights on Windows; elsewhere it is a symlink.
   const linkedFolder = join(skills, "shared");
   fs.symlinkSync(dotfiles, linkedFolder, "junction");
-  t.after(() => rmSync(linkedFolder, { force: true }));
+  t.after(() => removeLink(linkedFolder));
   const throughFolder = join(linkedFolder, "inside.md");
   assert.match(deletePathTool({ path: throughFolder }).error, /user-managed/);
   assert.match(deletePathTool({ path: linkedFolder }).error, /user-managed/);
@@ -781,7 +789,7 @@ test("a link inside Wingman's folder is protected wherever it points, and worksp
 
   const workspaceLink = join(workspace, "dotfiles-link");
   fs.symlinkSync(dotfiles, workspaceLink, "junction");
-  t.after(() => rmSync(workspaceLink, { force: true }));
+  t.after(() => removeLink(workspaceLink));
   assert.equal(editFileTool({ path: join(workspaceLink, "linked.md"), old_str: "skill", new_str: "edited" }).error, undefined, "a workspace link to an ordinary folder");
   assert.equal(readFileSync(join(dotfiles, "linked.md"), "utf8"), "edited");
 

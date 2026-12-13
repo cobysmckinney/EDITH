@@ -79,7 +79,7 @@ test("every action is GitHub's or a verified creator's, pinned by full commit SH
 
 test("the workflows' token is read-only, and each job asks only for what it needs", () => {
   const expected = {
-    "release.yml": { build: ["contents: read", "id-token: write"], draft: ["contents: write"], publish: ["contents: write"],
+    "release.yml": { plan: ["contents: read", "actions: read"], build: ["contents: read", "id-token: write"], draft: ["contents: write"], publish: ["contents: write"],
       "deploy-site": ["actions: write"], discard: ["contents: write"] },
     "release-manage.yml": { manage: ["contents: read"], "deploy-site": ["actions: write"] },
     "pages.yml": { deploy: ["pages: write", "id-token: write"] },
@@ -222,7 +222,12 @@ test("release.yml: nightly beta from next, stable from master by hand, and the s
   const all = jobs(text);
   assert.deepEqual(Object.keys(all), ["plan", "approve", "test-linux", "test-windows", "build", "sign-manifest", "draft", "candidate-linux",
     "candidate-windows", "publish", "deploy-site", "live-check", "discard"]);
-  assert.match(all.plan, /ref: \$\{\{ steps\.mode\.outputs\.channel == 'stable' && 'master' \|\| 'next' \}\}/);
+  assert.match(all.plan, /ref: \$\{\{ steps\.nightly\.outputs\.sha \|\| \(steps\.mode\.outputs\.channel == 'stable' && 'master' \|\| 'next'\) \}\}/);
+  // A scheduled beta follows a green nightly of next (#803), from the commit it tested.
+  assert.match(all.plan, /- id: nightly\n\s+name: .*\n\s+if: github\.event_name == 'schedule'/);
+  assert.match(all.plan, /gh api "repos\/\$REPO\/actions\/workflows\/nightly\.yml\/runs\?branch=next&event=schedule&per_page=1" \| node gate\/scripts\/nightly-gate\.js/);
+  assert.equal((all.plan.match(/if: steps\.nightly\.outputs\.green != 'false'/g) ?? []).length, 3, "the checkouts and the plan wait for the gate");
+  assert.match(all["test-windows"], /ELECTRON_RUN_AS_NODE: '1'\n\s+run: '& \$env:WINGMAN_TEST_ELECTRON scripts\/run-tests\.js'/);
   assert.match(all.plan, /STATE_DIR=state SHA="\$SHA" node scripts\/release-plan\.js/);
   assert.match(all.build, /node scripts\/release-build\.js --stage --channel "\$CHANNEL" --tag "\$TAG" --platform win32-x64 --state release\/state --expect-version "\$VERSION"/);
   assert.match(all.draft, /node scripts\/release-github\.js body --channel "\$CHANNEL" --version "\$VERSION"/);

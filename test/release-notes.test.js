@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { removeTree } from './helpers/fixture-home.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -129,7 +130,7 @@ test('beta notes list the fragments first and leave out Test:, CI:, Merge and Re
 
 test('a beta\'s notes take the fragments added since the channel\'s last release', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'wingman-notes-test-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  t.after(() => removeTree(directory));
   const git = (...args) => execFileSync('git', ['-C', directory, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trimEnd();
   const fragment = (name, text) => {

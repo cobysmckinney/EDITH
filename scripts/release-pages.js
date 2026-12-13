@@ -32,6 +32,7 @@ import { fileURLToPath } from "node:url";
 import { readEnvelope } from "../src/update/release-envelope.js";
 import { extractZip } from "../src/update/updater.js";
 import { CHANNELS } from "../src/update/versions.js";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { bridgeReleases, livePath, readLive, sourceUrl } from "./release-state.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -108,7 +109,7 @@ export async function writeObjects(raw, archive, content, { extract = extractZip
       const target = join(content, "objects", hash);
       if (!existsSync(target)) place(file, content, `objects/${hash}`);
     }
-  } finally { rmSync(work, { recursive: true, force: true }); }
+  } finally { removeTreeSync(work); }
 }
 
 function folderBytes(folder) {

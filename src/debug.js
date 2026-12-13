@@ -13,6 +13,7 @@ import { CONFIG_DIR, DEBUG_DIR, POWERSHELL_HOST } from "./constants.js";
 import { powerShell7, windowsPowerShell } from "./windows-system.js";
 import { shellEnvironment } from "./shell-environment.js";
 import { isEntryPoint } from "./entry-point.js";
+import { insideElectronMain } from "./launcher-executable.js";
 import { SETTINGS } from "./settings-registry.js";
 import { storedKeyNames } from "./key-store.js";
 import { listCrashDumps } from "./crash-dumps.js";
@@ -223,7 +224,8 @@ export function buildDebugPack({ incident = null } = {}) {
     event_log: eventLogHealth(),
     stalls: stallSummary(),
     config_readable: configReadable, settings: safeConfig(configText, process.env, storedKeys(configDir)),
-    interface: process.versions.electron ? "desktop" : "terminal",
+    // Electron run as Node (the edith command on Windows) is the terminal.
+    interface: insideElectronMain() ? "desktop" : "terminal",
     edith_dir: edithDirectorySummary(configDir),
     agent: agentState(),
     sources: sourceHashes(),
