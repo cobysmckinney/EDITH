@@ -7,7 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, win32 } from "node:path";
 import { lockRunningFolder, moveRunningRecords, OLD_RUNNING_PREFIX, runningPointerText, underProgramFiles } from "../src/update/running-folder.js";
@@ -55,10 +55,14 @@ test("a process records the release it runs in the folder the running pointer na
 test("a pointer that names no folder, another folder, or a folder that is not there keeps no records, and makes no folder", (t) => {
   const { base, root, shared } = pointed(t);
   // The folder it names was replaced: its file ID is not the recorded one.
+  // The replacement is made while the first still exists, so it cannot reuse
+  // the first one's file ID (Linux reuses a removed folder's inode at once).
+  const replacement = join(base, "replacement");
+  mkdirSync(replacement);
   rmSync(shared, { recursive: true });
   registerRunningVersion(root, "abcdef123456", 4242);
   assert.equal(existsSync(shared), false, "never made by a process that records");
-  mkdirSync(shared);
+  renameSync(replacement, shared);
   registerRunningVersion(root, "abcdef123456", 4242);
   assert.deepEqual(readdirSync(shared), [], "another folder under that name");
   assert.deepEqual([...runningCommits(root, { isAlive: () => true })], []);

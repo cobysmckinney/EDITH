@@ -291,6 +291,16 @@ function writtenMetadata(id, payload) {
     owner: Object.hasOwn(payload, "owner") ? payload.owner : { unknown: true }, kept: keptOf(payload) }, payload.messages.length);
 }
 
+const DIRECTORY_SYNC_UNSUPPORTED = new Set(["EINVAL", "ENOTSUP", "EOPNOTSUPP", "EPERM", "EISDIR", "EBADF"]);
+
+// Flushes a folder's entries to disk, where the file system can.
+function syncDirectory(path) {
+  let fd;
+  try { fd = openSync(path, "r"); fsyncSync(fd); }
+  catch (error) { if (!DIRECTORY_SYNC_UNSUPPORTED.has(error?.code)) throw error; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+
 // Puts a completely written temporary file in place as the file of session id.
 function placeSession(id, temporary, payload, serial, metadata = writtenMetadata(id, payload)) {
   const file = sessionPath(id);
@@ -298,10 +308,10 @@ function placeSession(id, temporary, payload, serial, metadata = writtenMetadata
   markPlaced(id, serial);
   // Persist the directory entry on POSIX. Windows directory fsync is not
   // supported by Node; power-loss durability there requires platform testing.
-  if (process.platform !== "win32") {
-    const fd = openSync(SESSION_DIR, "r");
-    try { fsyncSync(fd); } finally { closeSync(fd); }
-  }
+  // The file is already in place, so a file system that cannot sync a folder
+  // (some network and FUSE mounts; Windows, where the request-budget
+  // scenario stands in for Linux) does not make the save fail.
+  if (process.platform !== "win32") syncDirectory(SESSION_DIR);
   rememberWritten(id, file, metadata);
   return { id, file, payload };
 }
