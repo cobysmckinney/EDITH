@@ -115,6 +115,48 @@ test("a real bot run records the notebook it wrote as that run's", async () => {
   assert.equal(bots.notebookHistory(bot.id)[0].by, "chat");
 });
 
+// #910: the run rewrites the whole notebook from the one it was given.
+test("a run does not overwrite a correction saved while it was working", async () => {
+  const bot = bots.createBot({ name: "Vendors", mission: "Follow up with vendors." });
+  bots.writeNotebook(bot.id, "- Vendor list is in the shared sheet.");
+  bots.recordChatExchange(bot.id, { user: "Weekly is enough.", reply: "Ok." });
+  let step = 0;
+  const seen = [];
+  const result = await runScripted(bot.id, async (messages) => {
+    step++;
+    if (step === 1) {
+      // The user's correction, saved from the bot's chat while the run works.
+      bots.writeNotebook(bot.id, "- Vendor list is in the shared sheet.\n- NEVER email the vendor.", { by: "chat" });
+      return call("bot_notebook", { id: bot.id, notebook: "- Vendor list is in the shared sheet.\n- Checked through today." });
+    }
+    if (step === 2) {
+      seen.push(JSON.parse(messages.findLast((message) => message.role === "tool").content));
+      return call("bot_notebook", { id: bot.id, notebook: "- Vendor list is in the shared sheet.\n- NEVER email the vendor.\n- Checked through today." });
+    }
+    return final("Done.");
+  });
+  assert.equal(result.outcome, "Finished");
+  assert.equal(seen[0].action, "notebook_not_saved");
+  assert.equal(seen[0].not_executed, true);
+  assert.match(seen[0].current_notebook, /NEVER email the vendor/);
+  assert.equal(bots.readNotebook(bot.id), "- Vendor list is in the shared sheet.\n- NEVER email the vendor.\n- Checked through today.");
+  assert.equal(bots.notebookHistory(bot.id)[0].by, "run");
+  assert.deepEqual(bots.pendingChat(bot.id), [], "the merged save takes in what the chat said");
+});
+
+test("a refused run save that is not made again keeps the chat queued", async () => {
+  const bot = bots.createBot({ name: "Vendors", mission: "Follow up with vendors." });
+  bots.recordChatExchange(bot.id, { user: "Weekly is enough.", reply: "Ok." });
+  let step = 0;
+  await runScripted(bot.id, async () => {
+    if (++step > 1) return final("Done.");
+    bots.writeNotebook(bot.id, "- NEVER email the vendor.", { by: "chat" });
+    return call("bot_notebook", { id: bot.id, notebook: "- Checked through today." });
+  });
+  assert.equal(bots.readNotebook(bot.id), "- NEVER email the vendor.");
+  assert.equal(bots.pendingChat(bot.id).length, 1);
+});
+
 // #676: the notebook from before history was kept becomes version 1. It was
 // dated from the notebook file after that file had been replaced, so it
 // carried the time of the change that replaced it.
@@ -341,6 +383,44 @@ test("notification text: the opening of the report, bounded, with helper coverag
   assert.ok(opening.endsWith("end."), opening);
   assert.ok(scheduler.reportOpening("x".repeat(500)).length <= 200);
   assert.equal(scheduler.reportOpening("- **Flagged** [two](https://example.com) mails"), "Flagged two mails");
+});
+
+// #920: a task's update refuses this; a bot's stored it with no next run.
+test("a bot cannot be given a one-off schedule that is already past", () => {
+  const now = Date.parse("2026-11-27T10:00:00.000Z");
+  const bot = bots.createBot({ name: "Reminder", mission: "Remind me.", schedule: "every 1d" });
+  assert.throws(() => bots.updateBot(bot.id, { schedule: "at 2020-01-01 09:00" }, now), /never runs in the future/);
+  assert.equal(bots.findBot(bot.id).schedule, "every 1d");
+  assert.match(botsFeature.handlers.bot_update({ id: bot.id, schedule: "at 2020-01-01 09:00" }).error, /never runs in the future/);
+  // A one-off that has already run can still be renamed with its schedule sent along.
+  schedule.updateJobs((jobs) => jobs.map((job) => ({ ...job, schedule: "at 2026-11-24T09:00", enabled: false, next_run_at: null })));
+  assert.equal(bots.updateBot(bot.id, { name: "Old reminder", schedule: "at 2026-11-24 09:00" }, now).name, "Old reminder");
+});
+
+// #912: in the home folder, the same instructions would change other files.
+test("a task whose folder is gone fails without running, and says so", async () => {
+  const gone = join(fixture, "moved-project");
+  const file = join(fixture, "a-file");
+  writeFileSync(file, "not a folder");
+  for (const folder of [gone, file]) {
+    const task = schedule.addJob({ name: "Tidy", schedule: "every 1d", prompt: "Archive old exports in this folder.", workspace: folder });
+    const notifications = [];
+    let requests = 0;
+    const result = await runScripted(task.id, async () => { requests++; return final("Archived."); }, notifications);
+    assert.equal(requests, 0, "no model request is made");
+    assert.equal(result.outcome, "Failed");
+    assert.equal(result.sessionId, null);
+    assert.ok(result.error.startsWith(`The task's folder no longer exists: ${folder}.`), result.error);
+    assert.match(notifications[0].message, /^Failed: The task's folder no longer exists/);
+    const [run] = bots.recentRuns(task.id);
+    assert.equal(run.outcome, "Failed");
+    assert.match(run.report, /folder no longer exists/);
+  }
+  // Its process is started in a folder that exists, so it gets as far as saying this.
+  const task = schedule.addJob({ name: "Away", schedule: "every 1d", prompt: "x", workspace: gone });
+  const spawned = await scheduler.spawnJobProcess(schedule.findJob(task.id), { timeoutMs: 60_000, env: { HOME: home, USERPROFILE: home } });
+  assert.equal(spawned.outcome, "Failed");
+  assert.match(spawned.error, /folder no longer exists/);
 });
 
 test("with the desktop as owner, the run shows no notification of its own and the scheduler raises it with the job", async () => {

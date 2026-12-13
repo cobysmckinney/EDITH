@@ -1,10 +1,12 @@
-import { realpathSync, statSync, readdirSync } from "node:fs";
+import { realpathSync, statSync, lstatSync, readdirSync } from "node:fs";
 import { join, isAbsolute, resolve as _resolve, dirname, parse, basename, relative } from "node:path";
 import { homedir } from "node:os";
 import { workspaceDirectory } from "./workspace.js";
 import {
   CONFIG_PATH, CONFIG_DIR, LEGACY_NOTES_PATH, AGENTS_FILENAME, SESSION_DIR, SCRATCH_DIR, PROVIDERS_PATH, BROWSER_PROFILE_DIR,
+  CRASH_DIR,
 } from "./constants.js";
+import { dataDirCandidates } from "./data-dir.js";
 
 // Path resolution and safety checks live here so the file tools and the
 // read/edit tools share one definition of "the user's own configuration".
@@ -127,7 +129,7 @@ function canonicalRoot(value) {
   let canonical = rootCanonicals.get(value);
   if (canonical === undefined) {
     canonical = canonicalPath(value);
-    if (rootCanonicals.size > 64) rootCanonicals.clear();
+    if (rootCanonicals.size > 256) rootCanonicals.clear();
     rootCanonicals.set(value, canonical);
   }
   return canonical;
@@ -149,26 +151,68 @@ export function sameFile(pathA, pathB) {
   return a !== null && a === fileIdentity(statOrNull(pathB));
 }
 
+// Every folder that is, or on a later start could be, Wingman's data folder
+// (src/data-dir.js): the one in use and the others by name. Writing
+// ~/.wingman's marker, config or tools/ while this copy runs on ~/.edith
+// changes what the next start reads, and an older data folder left behind
+// still holds keys, so each gets the same protection.
+const dataFolders = () => dataDirCandidates({ current: CONFIG_DIR });
+
+// The same paths in every data folder.
+const inEveryDataFolder = (paths) => dataFolders().flatMap((folder) => paths.map((path) => join(folder, relative(CONFIG_DIR, path))));
+
 // providers.json holds every saved provider's API key. connections.json is
 // the retired connector's token file; graph/ holds the Microsoft 365 sign-in
 // (src/graph/token-store.js).
-const privateFiles = () => [CONFIG_PATH, PROVIDERS_PATH, LEGACY_NOTES_PATH, join(CONFIG_DIR, "connections.json"),
-  join(CONFIG_DIR, "graph", "token.bin"), join(CONFIG_DIR, "graph", "account.json")];
+const privateFiles = () => inEveryDataFolder([CONFIG_PATH, PROVIDERS_PATH, LEGACY_NOTES_PATH, join(CONFIG_DIR, "connections.json"),
+  join(CONFIG_DIR, "graph", "token.bin"), join(CONFIG_DIR, "graph", "account.json")]);
 
 // Folders private in full: saved sessions, the Microsoft 365 sign-in folder
 // (its temporaries and anything the store adds later), saved API keys
-// (src/key-store.js: keys/, encrypted keys and their index), and the embedded
-// browser's profile (src/desktop/main.js), whose cookies, Local Storage and
-// saved form data are signed-in sessions on the user's sites.
-const privateFolders = () => [SESSION_DIR, join(CONFIG_DIR, "graph"), join(CONFIG_DIR, "keys"), BROWSER_PROFILE_DIR];
+// (src/key-store.js: keys/, encrypted keys and their index), remote hosts'
+// credentials (src/credentials.js: PSCredential exports; the model only ever
+// sees their name), the desktop's crash dumps (process memory), and the
+// embedded browser's profile (src/desktop/main.js), whose cookies, Local
+// Storage and saved form data are signed-in sessions on the user's sites.
+const privateFolders = () => inEveryDataFolder([SESSION_DIR, join(CONFIG_DIR, "graph"), join(CONFIG_DIR, "keys"),
+  join(CONFIG_DIR, "credentials"), CRASH_DIR, BROWSER_PROFILE_DIR]);
 
-// A private file is written through a temporary file beside it, which holds
-// the same content until it is renamed: "providers.json.<id>.tmp" and
-// ".config-<pid>-<id>.tmp". Returns the file such a temporary belongs to.
-function temporaryOwner(path) {
-  const name = basename(path);
-  const owner = /^(.+)\.[0-9a-f-]{8,}\.tmp$/i.exec(name)?.[1] ?? /^\.(.+)-\d+-[0-9a-f-]{8,}\.tmp$/i.exec(name)?.[1];
-  return owner ? join(dirname(path), owner) : null;
+// Copies of a private file beside it hold the same keys:
+// - temporaries it is written through until they are renamed:
+//   "providers.json.<id>.tmp" (src/store-file.js), ".config.<id>.tmp"
+//   (src/file-writes.js) and ".config-<pid>-<id>.tmp";
+// - the store layer's (src/core/store.js) last good copy "config.bak", and a
+//   damaged file set aside as "config.unreadable-<time>";
+// and those copies' own copies ("config.bak.<id>.tmp").
+const COPY_NAME_FORMS = [
+  /^\.(.+)\.[0-9a-f-]{8,}\.tmp$/i, /^(.+)\.[0-9a-f-]{8,}\.tmp$/i, /^\.(.+)-\d+-[0-9a-f-]{8,}\.tmp$/i,
+  /^(.+)\.bak$/i, /^(.+)\.unreadable-.*$/i,
+];
+
+// Every file a name may be a copy of, nearest first: "config.bak.<id>.tmp"
+// gives "config.bak" and "config". More than one form can fit a name, so
+// each is followed.
+function copyOwners(path) {
+  const owners = new Set();
+  let names = [basename(path)];
+  for (let depth = 0; depth < 4 && names.length; depth++) {
+    names = names.flatMap((name) => COPY_NAME_FORMS.map((form) => form.exec(name)?.[1]).filter(Boolean));
+    for (const name of names) owners.add(join(dirname(path), name));
+  }
+  return [...owners];
+}
+
+// A private file's final path, and the entry's own path with its folder
+// resolved: when the file is a link, its copies may be beside either (the
+// config store writes beside the file it points to, src/config.js). The
+// file itself is resolved on every check: a link made after Wingman started
+// still leads to its target.
+function privateFileForms(file) {
+  const name = basename(file);
+  const entry = join(canonicalRoot(dirname(file)), process.platform === "win32" ? name.toLowerCase() : name);
+  let exists;
+  try { exists = Boolean(lstatSync(file, { throwIfNoEntry: false })); } catch { exists = true; }
+  return exists ? [entry, canonicalPath(file)] : [entry];
 }
 
 // Identities of saved session files, or null when they cannot be listed
@@ -192,7 +236,7 @@ function sessionFileIdentities() {
 // listing across many calls, as a file search does. Pass the file's stats
 // when they are already known to avoid another stat.
 export function createPrivateFileChecker() {
-  const privateCanonicals = privateFiles().map(canonicalRoot);
+  const privateCanonicals = privateFiles().flatMap(privateFileForms);
   const folderRoots = privateFolders().map(canonicalRoot);
   const privateStats = privateFiles().map(statOrNull).filter(Boolean);
   const privateIdentities = new Set(privateStats.map(fileIdentity).filter(Boolean));
@@ -202,7 +246,8 @@ export function createPrivateFileChecker() {
   let sessionIdentities;
   return function isPrivate(path, knownStats) {
     const target = canonicalPath(resolveAbsPath(path));
-    if (privateCanonicals.includes(target) || privateCanonicals.includes(temporaryOwner(target)) || folderRoots.some((root) => containsPath(root, target))) return true;
+    if (privateCanonicals.includes(target) || copyOwners(target).some((owner) => privateCanonicals.includes(owner))
+      || folderRoots.some((root) => containsPath(root, target))) return true;
     const stats = knownStats ?? statOrNull(path);
     if (!stats) return false;
     const multiplyLinked = stats.isFile() && stats.nlink > 1;
@@ -269,17 +314,20 @@ export function isSettingsFile(path) {
 // Anything the user manages through /settings, /agents, or saved sessions is off
 // limits to destructive tools. Matching is done on canonical paths so a symlink
 // or a ".." segment cannot slip past the check.
-const protectedRoots = () => [CONFIG_PATH, LEGACY_NOTES_PATH, ...guidanceFiles(), SESSION_DIR, CONFIG_DIR, SCRATCH_DIR];
+// Every data folder, not only the one in use (dataFolders).
+const protectedRoots = () => [CONFIG_PATH, LEGACY_NOTES_PATH, ...guidanceFiles(), SESSION_DIR, ...dataFolders(), SCRATCH_DIR];
 
 function containsPath(parent, child) {
   const rel = relative(parent, child);
   return rel === "" || (rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel));
 }
 
-// Whether a folder is, or holds, Wingman's own directory: a copy of it would
-// take the private files along to a place where they are no longer private.
+// Whether a folder is, or holds, Wingman's own directory or another data
+// folder that exists: a copy of it would take the private files along to a
+// place where they are no longer private.
 export function holdsConfigDirectory(path) {
-  return containsPath(canonicalPath(resolveAbsPath(path)), canonicalRoot(CONFIG_DIR));
+  const target = canonicalPath(resolveAbsPath(path));
+  return dataFolders().some((folder) => (folder === CONFIG_DIR || statOrNull(folder)) && containsPath(target, canonicalRoot(folder)));
 }
 
 // The path as written, before and after its parent folders are resolved but

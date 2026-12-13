@@ -146,11 +146,15 @@ export function installRecovery(ctx) {
   // recovery checkpoint when recovery is enabled, otherwise a manual save.
   // Returns the session id, or null when there was nothing (or no way) to save.
   // unsavedOnly: the agent is about to quit, which leaves its recovery record
-  // as it stands; only a conversation recovery does not hold is saved.
+  // as it stands; only a conversation recovery does not hold is saved (one
+  // held while recovery was off has no record yet, so it is written now).
   function persistConversation({ unsavedOnly = false } = {}) {
     if (!ctx.conversation.length || ctx.operation) return null;
     const tunables = readTunables().tunables;
-    if (tunables.recoveryEnabled) return (unsavedOnly || checkpoint(tunables)) ? ctx.recoveryId : null;
+    if (tunables.recoveryEnabled) {
+      const recorded = unsavedOnly && sessionExists(ctx.recoveryId);
+      return (recorded || checkpoint(tunables)) ? ctx.recoveryId : null;
+    }
     const save = keptSave();
     if (save && unchangedSince(save)) return save.id;
     try {

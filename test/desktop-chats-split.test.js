@@ -200,7 +200,8 @@ test("Save, Resume and Delete keep their rules in the chat manager", async () =>
 // --- Providers ------------------------------------------------------------------------
 
 // A fake provider store (src/providers.js) and chat manager.
-function providerFixture({ working = false, configured = true } = {}) {
+// inUse: what working chats use ({ ids, usesDefault }, see providersInUse).
+function providerFixture({ working = false, configured = true, inUse = { ids: [], usesDefault: false } } = {}) {
   const providers = new Map([
     ["local", { id: "local", name: "Local", kind: "api", apiUrl: "http://127.0.0.1:1/v1", apiKey: "k" }],
     ["keyless", { id: "keyless", name: "Keyless", kind: "api", apiUrl: "http://127.0.0.1:2/v1", apiKey: "" }],
@@ -224,6 +225,7 @@ function providerFixture({ working = false, configured = true } = {}) {
   const chats = {
     configured,
     assertNoneWorking: () => { if (working) throw new Error("Finish or stop the tasks in every chat first."); },
+    providersInUse: ({ except = null } = {}) => ({ ids: new Set(inUse.ids), usesDefault: inUse.usesDefault && except !== inUse.defaultChat }),
     settingsChat: () => settingsChat,
     setModel: (chatId, selection) => calls.push(["setModel", chatId, selection]),
     afterSettingsChange: () => calls.push(["after"]),
@@ -276,6 +278,29 @@ test("use-model: a chat's model saves the default too; without a chat the defaul
   const setup = providerFixture({ configured: false });
   setup.controller.useModel("local", "m2", "chat-bbbbbbbbbbbb");
   assert.ok(!setup.calls.some(([name]) => name === "setModel"));
+});
+
+test("a provider a working chat chose is neither edited nor deleted until that chat is idle (#901)", () => {
+  const busy = providerFixture({ inUse: { ids: ["keyless"], usesDefault: false } });
+  assert.throws(() => busy.controller.remove("keyless"), /A chat is working with Keyless. Finish or stop its task/);
+  assert.throws(() => busy.controller.save({ id: "keyless", apiUrl: "http://127.0.0.1:7/v1" }), /A chat is working with Keyless/);
+  assert.deepEqual(busy.calls, [], "nothing was saved or deleted");
+  // Another provider, and a new one, are still saved while that chat works.
+  busy.controller.save({ name: "New", apiUrl: "http://127.0.0.1:8/v1" });
+  busy.controller.remove("local");
+  assert.deepEqual(busy.calls.filter(([name]) => name !== "after"), [["save", undefined], ["delete", "local"]]);
+});
+
+test("a chat's own model leaves the default alone while another chat works on the default (#901)", () => {
+  const { controller, calls, saved, env } = providerFixture({ inUse: { ids: [], usesDefault: true, defaultChat: "chat-cccccccccccc" } });
+  controller.useModel("local", "m2", "chat-bbbbbbbbbbbb");
+  assert.deepEqual(calls, [["setModel", "chat-bbbbbbbbbbbb", { providerId: "local", model: "m2" }], ["after"]]);
+  assert.deepEqual(saved, []);
+  assert.equal(env.MODEL, "m1", "the working chat's next round keeps its endpoint and model");
+  // The chat that works on the default itself may switch it.
+  const own = providerFixture({ inUse: { ids: [], usesDefault: true, defaultChat: "chat-bbbbbbbbbbbb" } });
+  own.controller.useModel("local", "m2", "chat-bbbbbbbbbbbb");
+  assert.equal(own.env.MODEL, "m2");
 });
 
 test("model lists, load balancing and connection checks", async () => {

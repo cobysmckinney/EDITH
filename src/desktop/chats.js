@@ -565,12 +565,14 @@ export function createChatManager(options) {
     }
   }
 
-  // Resolves once a chat that is still starting has started (or failed), so
-  // a message typed into a brand-new chat is not refused. A chat not opened
-  // since launch starts here.
+  // Resolves once a chat that is still starting has started and restored its
+  // conversation (or failed), so a message typed into a brand-new chat is not
+  // refused. The agent is ready before its conversation is restored, so a
+  // chat still starting is waited for too. A chat not opened since launch
+  // starts here.
   function whenStarted(chatId) {
     const chat = get(chatId);
-    return configured && !chat.agent.ready ? startWhenNeeded(chat) : Promise.resolve();
+    return configured && (!chat.agent.ready || chat.starting) ? startWhenNeeded(chat) : Promise.resolve();
   }
 
   // Runs input in a chat. Validation errors throw at once; the returned
@@ -797,6 +799,8 @@ export function createChatManager(options) {
     finally {
       chat.submitting = false;
       chat.lastActivity = now();
+      // A bot deleted in this run (bot_delete) leaves its open chat an ordinary one.
+      if (bots) try { forgetMissingBots(); } catch { /* the Bots page tries again */ }
       // Run reports that arrived while the chat worked.
       reports.deliverRunReports(chat);
       nameConversation(chat);
@@ -1071,6 +1075,15 @@ export function createChatManager(options) {
     return true;
   }
 
+  // History's entry for a chat's conversation: the one listing its session,
+  // else the one of the same conversation. With recovery off the session a
+  // chat names may never have been written while a /save of it was.
+  function historyEntryOf(sessionId, conversationId) {
+    const history = conversations.history();
+    return history.find((item) => item.ids.includes(sessionId)) ?? (conversationId
+      ? history.find((item) => (item.conversationId ?? savedSessionInfo(item.id)?.conversationId) === conversationId) ?? null : null);
+  }
+
   // Delete in the chat's menu: closes the chat without saving it and deletes
   // every saved record of its conversation, as History's Delete does. The
   // renderer asks first. Not for a bot's chat (it stays with the bot) or
@@ -1082,7 +1095,8 @@ export function createChatManager(options) {
     if (isWorking(chat) || chat.ui.prompting || chat.starting || chat.opening) throw new Error("Finish or stop this chat's task before deleting it.");
     const sessionId = reopenSessionOf(chat);
     if (activeChatId === chat.id) showNewChat(chat);
-    const ids = sessionId ? conversations.history().find((item) => item.ids.includes(sessionId))?.ids ?? [sessionId] : [];
+    const listed = sessionId ? historyEntryOf(sessionId, chat.agent?.conversation.length ? chat.agent.conversationId : null) : null;
+    const ids = sessionId ? [...new Set([...(listed?.ids ?? []), sessionId])] : [];
     const closed = await close(chatId, { discard: true });
     // The chat quit, which let go of its recovery record.
     const failed = [];
@@ -1176,6 +1190,24 @@ export function createChatManager(options) {
     if (anyWorking()) throw new Error("Finish or stop the tasks in every chat first.");
   }
 
+  // The providers that working chats' requests use: the ones they chose
+  // (ids; a chat finishing in another process counts) and whether any uses
+  // the process-wide default (no provider of its own). except: a chat id
+  // left out.
+  function providersInUse({ except = null } = {}) {
+    const ids = new Set();
+    let usesDefault = false;
+    for (const chat of chats.values()) {
+      if (chat.id === except) continue;
+      const working = isWorking(chat) || chat.ui.prompting;
+      if (!working && !chat.background) continue;
+      const providerId = (chat.agent?.selection ?? chat.pendingSelection)?.providerId;
+      if (providerId) ids.add(providerId);
+      else if (working) usesDefault = true;
+    }
+    return { ids, usesDefault };
+  }
+
   // The chat that applies a global settings change: the active chat when it
   // has started, else any started chat, else the active chat (first-run
   // setup), else null before the renderer is ready.
@@ -1230,7 +1262,7 @@ export function createChatManager(options) {
     get(chatId) { return get(chatId); },
     list, busy, start, create, snapshot, whenStarted, activate, rename, keep, submit, handBackNote, settle, autoDone, windowShown, windowLeft, setInView, deleteChat, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory,
     openSession, resumeInto, deleteConversation, chatWithSession, openBot, closeBot, forgetMissingBots,
-    botRunFinished: reports.botRunFinished, deliverBotReports: reports.deliverBotReports, anyWorking, anyTaskRunning, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState,
+    botRunFinished: reports.botRunFinished, deliverBotReports: reports.deliverBotReports, anyWorking, anyTaskRunning, assertNoneWorking, providersInUse, settingsChat, afterSettingsChange, quitAll, debugState,
     drain: handoffs.drain, runningTasks,
     get draining() { return handoffs.draining; },
   };

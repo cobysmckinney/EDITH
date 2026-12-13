@@ -178,6 +178,9 @@ export function installRootFrame(ctx) {
     // A final reply that also marks the work done (mark_done and nothing
     // else, with text): the call is taken off the stored reply and the round
     // ends the turn like any final reply, so the signal costs no extra round.
+    // The last allowed reply may carry it too: a wrap-up that marks the
+    // work done is that reply, not a tool call past the limit (#911).
+    acceptsLastCalls: (tools, turn, reply) => endsTurnWithDone(tools, reply, turn.mode),
     onCalls(turn, tools, round, reply) {
       if (!endsTurnWithDone(tools, reply, turn.mode)) return null;
       turn.history[turn.history.length - 1] = withoutDoneCalls(turn.history.at(-1), turn.mode);

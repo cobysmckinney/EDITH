@@ -373,6 +373,44 @@ test("a conversation keeps the name it was given and its Keep, and only records 
   assert.equal(sessions.serializeSession({ ...state(), title: "\n", customTitle: true }).customTitle, undefined);
 });
 
+test("renaming, keeping and releasing a record keep the fields a newer release wrote and add no listing defaults (#909)", () => {
+  const readRaw = (id) => JSON.parse(fs.readFileSync(sessions.sessionPath(id), "utf8"));
+  const future = (payload) => ({ ...payload, futureTopLevel: { from: "newer" },
+    messages: payload.messages.map((message) => ({ ...message, futureMessageField: 7 })) });
+  rawSession("future-manual", future(sessions.serializeSession({ ...state(), kept: false })));
+  assert.deepEqual(sessions.updateSavedConversation(["future-manual"], { title: "Renamed" }), { updated: 1, held: 0 });
+  assert.deepEqual(sessions.updateSavedConversation(["future-manual"], { kept: true }), { updated: 1, held: 0 });
+  const renamed = readRaw("future-manual");
+  assert.deepEqual(renamed.futureTopLevel, { from: "newer" });
+  assert.equal(renamed.messages[0].futureMessageField, 7);
+  assert.equal(renamed.title, "Renamed");
+  assert.equal(renamed.customTitle, true);
+  assert.equal(renamed.kept, true);
+  for (const field of ["owner", "recovery"]) assert.ok(!Object.hasOwn(renamed, field), `${field} is not written`);
+  const listed = sessions.listSessions().find((entry) => entry.id === "future-manual");
+  assert.equal(listed.title, "Renamed");
+  assert.equal(listed.kept, true);
+
+  // A file without savedAt keeps the date it was listed under.
+  const { savedAt: _dropped, ...undated } = sessions.serializeSession(state());
+  rawSession("future-undated", undated);
+  const listedAt = sessions.loadSession("future-undated").savedAt;
+  assert.deepEqual(sessions.updateSavedConversation(["future-undated"], { title: "Dated" }), { updated: 1, held: 0 });
+  assert.equal(readRaw("future-undated").savedAt, listedAt);
+  assert.ok(!Object.hasOwn(readRaw("future-undated"), "owner"));
+
+  // A chat letting go of its record keeps the newer fields too.
+  sessions.saveRecovery(state(), "future-recovery", "owner");
+  rawSession("future-recovery", future(readRaw("future-recovery")));
+  sessions.releaseRecovery("future-recovery", "owner");
+  const released = readRaw("future-recovery");
+  assert.equal(released.owner, null);
+  assert.equal(released.recovery, true);
+  assert.deepEqual(released.futureTopLevel, { from: "newer" });
+  assert.equal(released.messages[0].futureMessageField, 7);
+  assert.ok(!Object.hasOwn(released, "kept"));
+});
+
 test("an automatic save made redundant by a newer record of its conversation is removed; a save the user made stays", () => {
   const conversationId = sessions.makeSessionId();
   const first = [{ role: "user", content: "plan the trip" }];

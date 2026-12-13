@@ -12,8 +12,8 @@
 // the conversation so the bot's chat can reopen it. What is said there is
 // queued and, once the chat goes quiet, reviewed into the bot's notebook.
 import {
-  listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, readNotebook, writeNotebook,
-  recentRuns, getActiveBotRun, activeBotRunStarted, botChatBrief, recordChatExchange, pendingChat, MAX_NOTEBOOK_CHARS, isBotId,
+  listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, readNotebook, writeNotebook, writeRunNotebook,
+  recentRuns, getActiveBotRun, botChatBrief, recordChatExchange, pendingChat, MAX_NOTEBOOK_CHARS, isBotId,
 } from "../bots.js";
 import { createChatReviewer } from "../bot-chat-review.js";
 import { SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool, updateScheduledTaskTool, jobModeFromChat, newJobApproval } from "../schedule.js";
@@ -105,6 +105,14 @@ function requireBot(id) {
   return bot;
 }
 
+// A run's save refused because the notebook changed while it worked.
+const notebookConflict = (id, current) => ({
+  action: "notebook_not_saved", id, not_executed: true,
+  error: "Not saved: the notebook changed while this run was working (saved from the bot's chat or the Bots page). " +
+    "Merge what you learned into current_notebook, keeping what was changed there, and call bot_notebook again with the result.",
+  current_notebook: current || "(empty)",
+});
+
 const handlers = {
   // The bot works in the mode of the chat that created it (jobModeFromChat):
   // the model has no say in it, and only the Bots page changes it.
@@ -136,8 +144,9 @@ const handlers = {
   bot_notebook: guarded((args) => {
     requireBot(args.id);
     // A bot run writes its own notebook as that run; anything else is a chat turn.
-    const run = getActiveBotRun() === args.id ? activeBotRunStarted() : null;
-    const result = writeNotebook(args.id, args.notebook, run ? { by: "run", run } : { by: "chat" });
+    const result = getActiveBotRun() === args.id ? writeRunNotebook(args.id, args.notebook)
+      : writeNotebook(args.id, args.notebook, { by: "chat" });
+    if (result.conflict !== undefined) return notebookConflict(args.id, result.conflict);
     return { action: result.changed ? "notebook_saved" : "notebook_unchanged", id: args.id, chars: result.chars };
   }),
   bot_delete: guarded((args) => {

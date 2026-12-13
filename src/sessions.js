@@ -299,7 +299,7 @@ function placeSession(id, temporary, payload, serial, metadata = writtenMetadata
   return { id, file, payload };
 }
 
-function writeSession(id, payload) {
+function writeSession(id, payload, metadata) {
   const text = sessionText(payload);
   const serial = beginSave(id);
   ensureSessionDir();
@@ -310,7 +310,7 @@ function writeSession(id, payload) {
     writeFileSync(fd, text, "utf8");
     fsyncSync(fd);
     closeSync(fd); fd = undefined;
-    const saved = placeSession(id, temporary, payload, serial);
+    const saved = placeSession(id, temporary, payload, serial, metadata);
     placed = true;
     return saved;
   } finally {
@@ -505,7 +505,10 @@ export function unreadableSessions() {
   return { count, folder: `${DATA_DIR_LABEL}/sessions/unreadable` };
 }
 
-function readPayload(id) {
+// A session file as stored (raw: every field, those this version does not
+// know too) and as this version reads it (session: validated, with the
+// listing's defaults for recovery, owner and kept filled in).
+function readStoredSession(id) {
   const file = sessionPath(id);
   const stats = lstatSync(file);
   if (!stats.isFile() || stats.size > MAX_SESSION_BYTES) throw new Error("Session must be a regular file within the size limit.");
@@ -514,10 +517,26 @@ function readPayload(id) {
   if (payload === null) throw Object.assign(new Error("Session not found."), { code: "ENOENT" });
   if (payload.version !== 1) throw new Error("Unsupported session version.");
   const validated = serializeSession({ ...payload, workspace: payload.workspace ?? "", conversationId: payload.conversationId || id });
-  return { ...validated, savedAt: typeof payload.savedAt === "string" ? payload.savedAt : stats.mtime.toISOString(),
+  const session = { ...validated, savedAt: typeof payload.savedAt === "string" ? payload.savedAt : stats.mtime.toISOString(),
     recovery: payload.recovery === true, owner: Object.hasOwn(payload, "owner") ? payload.owner : { unknown: true },
     ...(typeof payload.scheduled === "string" && JOB_ID_PATTERN.test(payload.scheduled) ? { scheduled: payload.scheduled } : {}),
     ...(payload.automatic === true && payload.recovery !== true ? { automatic: true } : {}), kept: keptOf(payload) };
+  return { raw: payload, session };
+}
+
+function readPayload(id) {
+  return readStoredSession(id).session;
+}
+
+// Changes a few top-level fields of a stored record in place (a name, Keep,
+// a released owner): the file as it was, every field a newer release wrote
+// and every message as stored, plus the change. The record was validated
+// when it was read; nothing this version only fills in for a listing
+// (owner, recovery, kept) is written (#909). The record keeps its date: a
+// file without savedAt gets the one it was listed under (its old mtime).
+function rewriteStoredSession(id, { raw, session }, change) {
+  const payload = { ...raw, ...(typeof raw.savedAt === "string" ? {} : { savedAt: session.savedAt }), ...change };
+  return writeSession(id, payload, writtenMetadata(id, { ...session, ...change }));
 }
 
 export function loadSession(id) {
@@ -828,10 +847,11 @@ export function updateSavedConversation(ids, changes = {}) {
   const update = keys[0] === "title" ? { title: cleanConversationTitle(changes.title), customTitle: true } : { kept: changes.kept };
   let updated = 0, held = 0;
   for (const id of ids) {
-    const payload = readPayload(id);
+    const stored = readStoredSession(id);
+    const payload = stored.session;
     if (payload.recovery && ownerAlive(payload.owner)) { held++; continue; }
     if (update.customTitle ? payload.customTitle === true && payload.title === update.title : payload.kept === update.kept) continue;
-    writeSession(id, { ...payload, ...update });
+    rewriteStoredSession(id, stored, update);
     updated++;
   }
   return { updated, held };
@@ -921,10 +941,11 @@ export function savedSessionInfo(id) {
 
 export function releaseRecovery(id, ownerToken) {
   if (!id || !existsSync(sessionPath(id))) return;
-  const payload = readPayload(id);
+  const stored = readStoredSession(id);
+  const payload = stored.session;
   if (!payload.recovery || payload.owner?.pid !== process.pid || payload.owner?.token !== ownerToken) return;
   ownedRecoveries.delete(id);
-  writeSession(id, { ...payload, owner: null });
+  rewriteStoredSession(id, stored, { owner: null });
   pruneRecoverySessions();
 }
 
