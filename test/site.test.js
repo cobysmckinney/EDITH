@@ -18,6 +18,7 @@ import { everyPowerShell, spawnPowerShell, spawnPowerShellSync } from "./powersh
 import { createDemoBackend, readOnlyFallback, shiftDates, titleFor, SIDE_ANSWER } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
+import { isReplyRole } from "../src/ui-roles.js";
 
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const keys = generateReleaseKeyPair();
@@ -833,7 +834,7 @@ test("every demo scenario replays into the renderer's store and finishes", async
     const turn = Object.values(chat.turns).at(-1);
     assert.ok(turn.finishedAt, `${scenario.id} turn closed`);
     assert.equal(chat.entries.find((entry) => entry.role === "YOU").text, scenario.request);
-    assert.ok(chat.entries.some((entry) => entry.role === "EDITH" && entry.text.length > 20), `${scenario.id} answered`);
+    assert.ok(chat.entries.some((entry) => isReplyRole(entry.role) && entry.text.length > 20), `${scenario.id} answered`);
     assert.ok(chat.entries.filter((entry) => entry.role === "STEP").every((step) => step.status === "done"), `${scenario.id} steps done`);
     assert.equal(store.list[0].status, "idle");
   }
@@ -848,10 +849,10 @@ test("a demo approval follows the user's choice", async () => {
   assert.equal(await waiting.api.chats.answer(waiting.chat.id, waiting.chat.prompt.id, null), true);
   for (let i = 0; i < 20_000 && waiting.backend.isWorking(); i++) await new Promise((resolve) => setImmediate(resolve));
   const denied = waiting.store().chats[waiting.chat.id];
-  assert.match(denied.entries.findLast((entry) => entry.role === "EDITH").text, /Nothing was deleted/);
+  assert.match(denied.entries.findLast((entry) => isReplyRole(entry.role)).text, /Nothing was deleted/);
   assert.equal(denied.entries.find((entry) => entry.role === "STEP").status, "failed");
   const approved = await play(request, "approve");
-  assert.match(approved.chat.entries.findLast((entry) => entry.role === "EDITH").text, /Deleted/);
+  assert.match(approved.chat.entries.findLast((entry) => isReplyRole(entry.role)).text, /Deleted/);
 });
 
 test("a demo bot opens one chat of its own", async () => {
