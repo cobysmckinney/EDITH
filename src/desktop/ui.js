@@ -1,10 +1,10 @@
 import { recordDiagnostic } from '../diagnostics.js';
 import { formatToolApproval } from '../ui-helpers.js';
 import { effectView, reasonView } from '../approval-wording.js';
-import { describeTool } from '../repl-style.js';
+import { compactLine, describeTool } from '../repl-style.js';
 import { DESKTOP_COMMAND_DETAILS } from '../agent/command-catalog.js';
 import { isToolFailure } from '../tool-results.js';
-import { toolStepSummary, toolStepDetail } from '../tool-presentation.js';
+import { toolStepLabel, toolStepSummary, toolStepDetail } from '../tool-presentation.js';
 import { createProgressThrottle, cleanProgressText } from './step-progress.js';
 import { MAX_SIDE_QUESTION_CHARS } from '../agent/side-question.js';
 import { MAX_QUESTION_CHARS, MAX_ASK_OPTIONS } from '../agent/ask-user.js';
@@ -48,6 +48,39 @@ function credentialAnswer(value) {
   if (keys.length !== 2 || typeof value.username !== 'string' || typeof value.password !== 'string') return undefined;
   if (value.username.length > 256 || value.password.length > 1024) return undefined;
   return { username: value.username, password: value.password };
+}
+
+// Tools that get no step row (#742): the plan has its own panel.
+export const STEPLESS_TOOLS = new Set(['update_plan']);
+const MAX_STEP_TARGET = 2_000;
+
+// A step row's label and the full target its details show (#742). A file or
+// folder shows by its name ("Reading · notes.md"), never a clipped path; the
+// whole path is in the step's details.
+export function stepLabel(tool) {
+  try {
+    const args = tool?.args && typeof tool.args === 'object' ? tool.args : {};
+    const { label, target } = toolStepLabel({ name: String(tool?.name ?? ''), args });
+    const clean = compactLine(target, MAX_STEP_TARGET);
+    if (!clean) return { label };
+    const isPath = [args.path, args.filename].some((value) => typeof value === 'string' && value && value === target);
+    const shown = isPath ? fileName(clean) : compactLine(clean, 65);
+    return { label: `${label} · ${shown}`, ...(shown !== clean ? { target: clean } : {}) };
+  } catch { return { label: String(tool?.name ?? 'Tool') }; }
+}
+
+// The last part of a path, or the path itself when it has none ("C:\\").
+function fileName(path) {
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  const last = parts.at(-1) ?? '';
+  return parts.length > 1 && last && !/^[A-Za-z]:$/.test(last) ? last : path;
+}
+
+// An unknown context window as the renderer is told about it: plain, bounded fields.
+function windowNotice(value) {
+  if (!value || typeof value !== 'object' || typeof value.providerId !== 'string' || typeof value.model !== 'string') return null;
+  return { providerId: value.providerId.slice(0, 200), provider: String(value.provider ?? '').slice(0, 200), model: value.model.slice(0, 200),
+    assumedTokens: Number.isSafeInteger(value.assumedTokens) ? value.assumedTokens : null };
 }
 
 function describeApproval(tool) {
@@ -108,7 +141,7 @@ export function createDesktopUI(send, onClose = () => {}) {
     const step = { id: ++serial, startedAt: Date.now() };
     steps.set(tool, step);
     const parent = nested?.parent ? steps.get(nested.parent) : null;
-    emit('step-start', { id: step.id, label: describeTool(tool), ...(parent ? { parent: parent.id } : {}),
+    emit('step-start', { id: step.id, ...stepLabel(tool), ...(parent ? { parent: parent.id } : {}),
       ...(nested?.agent ? { agent: String(nested.agent).slice(0, 40) } : {}) });
     return step;
   };
@@ -146,6 +179,9 @@ export function createDesktopUI(send, onClose = () => {}) {
     beginRun() { files.startRun(); emit('run-start'); },
     setUsage(usage) { emit('usage', { text: usage.text || '', sessionText: usage.sessionText || '' }); },
     setPlan(plan) { emit('plan', { plan: plan.map(({ text, status }) => ({ text, status })) }); },
+    // The chat's model does not report its context window (#742): the model
+    // picker marks it and Settings, Models lists it. null: the window is known.
+    contextWindow(unknown) { emit('context-window', { unknown: windowNotice(unknown) }); },
     // done: the model marked the work finished (src/agent/mark-done.js); the
     // chat manager may move the chat to Done once the user has seen it.
     endRun(outcome, { done = false } = {}) {
@@ -325,12 +361,17 @@ export function createDesktopUI(send, onClose = () => {}) {
     // nested: { parent, agent } for a subagent's call. It never replaces the
     // chat's own status line.
     toolStarted(tool, nested) {
+      if (STEPLESS_TOOLS.has(tool?.name)) return;
       startStep(tool, nested);
-      if (!nested) ui.setState(describeTool(tool), true);
+      if (!nested) ui.setState(stepLabel(tool).label, true);
     },
     toolFinished(tool, result, nested) {
       const failed = stepFailed(result);
       files.add(result);
+      if (STEPLESS_TOOLS.has(tool?.name)) {
+        for (const warning of result?.warnings || []) ui.activity(warning, 'warning');
+        return;
+      }
       const step = steps.get(tool) ?? startStep(tool, nested);
       steps.delete(tool);
       progress.drop(step.id);

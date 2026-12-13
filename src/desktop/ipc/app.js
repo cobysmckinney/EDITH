@@ -27,10 +27,17 @@ export default [
     params: [arg('id', v.string({ pattern: 'HELP_TOPIC_ID' }))],
     invalid: 'Unknown help topic.',
   }),
-  // Text size: 'in', 'out' or 'reset'. Resolves { level, percent }.
+  // Text size: 'in', 'out' or 'reset'. Resolves { level, percent, size }
+  // (size: 'small', 'default', 'large', 'larger', or null between steps).
   method('zoom', 'zoom', {
     params: [arg('direction', v.oneOf('in', 'out', 'reset'))],
     invalid: 'Invalid text size change.',
+  }),
+  // Settings, General, Appearance: the text size now, and choosing a step.
+  method('textSize', 'text-size:get'),
+  method('setTextSize', 'text-size:set', {
+    params: [arg('size', v.oneOf('small', 'default', 'large', 'larger'))],
+    invalid: 'Choose a text size.',
   }),
   method('usageReport', 'usage-report', {
     params: [arg('period', v.oneOf('24h', '7d', '30d', '90d'))],

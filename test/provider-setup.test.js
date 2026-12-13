@@ -32,6 +32,7 @@ const providers = await import("../src/providers.js");
 const { resolveContextBudget, describeContextBudget } = await import("../src/context-window.js");
 const { interactiveSetup } = await import("../src/agent/setup.js");
 const { createAgent } = await import("../src/agent.js");
+const { isWarningActivity } = await import("../src/terminal-ui-shared.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
 
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
@@ -557,19 +558,26 @@ test("two chats on two models are budgeted for their own windows, without CONTEX
   assert.doesNotMatch(readFileSync(CONFIG_PATH, "utf8"), /CONTEXT_TOKENS/);
 });
 
-test("an unknown window is pointed out once per model, with how to set it", async () => {
+test("an unknown window is never a chat message: the activity says how to set it, and the UI is told which model (#742)", async () => {
   const p = addProvider({ name: "Self-hosted", apiUrl: "https://selfhosted.invalid/v1", model: "unknown-window-model" });
-  const { agent, ui } = await agentWith(async () => final("ok"));
+  const ui = mockUi();
+  ui.contextWindow = (value) => ui.events.push(["contextWindow", value]);
+  const { agent } = await agentWith(async () => final("ok"), { ui });
   agent.useChatModel({ providerId: p.id, model: "unknown-window-model" });
   await agent.submit("one");
   await agent.submit("two");
-  const notes = messages(ui, "SYSTEM").filter((text) => /does not report its context window/.test(text));
-  assert.equal(notes.length, 1);
-  assert.match(notes[0], /^unknown-window-model on Self-hosted does not report its context window, so Wingman assumes 32,000 tokens.*\/context window <tokens>.*Settings → Models/);
-  const other = await agentWith(async () => final("ok"));
-  other.agent.useChatModel({ providerId: p.id, model: "unknown-window-model" });
-  await other.agent.submit("three");
-  assert.equal(messages(other.ui, "SYSTEM").filter((text) => /does not report/.test(text)).length, 0, "once per model for the process");
+  assert.deepEqual(messages(ui, "SYSTEM").filter((text) => /context window/i.test(text)), [], "no SYSTEM notice in the chat");
+  const told = ui.events.filter(([name]) => name === "contextWindow").map(([, value]) => value);
+  assert.equal(told.length, 2, "before each request");
+  assert.deepEqual(told[0], { providerId: p.id, provider: "Self-hosted", model: "unknown-window-model", assumedTokens: 32_000 });
+  const activity = ui.events.filter(([name]) => name === "activity").map(([, text]) => text);
+  assert.ok(activity.some((text) => /^Context window unknown for unknown-window-model; assuming 32,000 tokens.*\/context window <tokens>.*Settings → Models/.test(text)), activity.join("\n"));
+  // The terminals show that line even with the activity log off.
+  assert.equal(isWarningActivity(activity.find((text) => text.startsWith("Context window unknown"))), true);
+  // Once a window is saved, the UI hears that it is known.
+  await agent.submit("/context window 131072");
+  await agent.submit("three");
+  assert.equal(ui.events.filter(([name]) => name === "contextWindow").at(-1)[1], null);
 });
 
 test("/context window saves this chat's model window, and /context names it as the source", async () => {
@@ -602,4 +610,13 @@ test("a server's stated context limit is saved for its model and explained, with
   const next = await agentWith(async (_messages, _onText, _signal, options) => { budgets.push(options.tuning.contextBudget); return final("ok"); });
   await next.agent.submit("again");
   assert.deepEqual([budgets[0].source, budgets[0].tokens], ["model", 16_384]);
+});
+
+test("the desktop's window setter saves and clears one model's window, and refuses a bad value (#742)", async () => {
+  const p = addProvider({ name: "Async box", apiUrl: "https://async-box.invalid/v1", model: "async-model" });
+  await providers.setProviderWindowAsync(p.id, "async-model", 65_536);
+  assert.equal(providers.readProviders().providers.find((entry) => entry.id === p.id).windows["async-model"], 65_536);
+  await assert.rejects(providers.setProviderWindowAsync(p.id, "async-model", 12), /A context window is between/);
+  await providers.setProviderWindowAsync(p.id, "async-model", null);
+  assert.equal(providers.readProviders().providers.find((entry) => entry.id === p.id).windows?.["async-model"], undefined);
 });

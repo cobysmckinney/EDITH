@@ -93,6 +93,16 @@ export function createProvidersController({ chats, store = providerStore, listMo
   }
 
   async function remove(id) { checkProviderId(id); assertNotInUse(id); await store.deleteProviderAsync(id); chats.afterSettingsChange(); return store.providersView(); }
+  // One model's context window, from Settings, Models (#742): a whole number
+  // of tokens, or null to clear it. A working chat keeps its budget until its
+  // next request.
+  async function setWindow(id, model, tokens) {
+    checkProviderId(id); checkModelId(model);
+    if (tokens !== null && !Number.isSafeInteger(tokens)) throw new Error("Enter the window in tokens.");
+    await store.setProviderWindowAsync(id, model.trim(), tokens);
+    chats.afterSettingsChange();
+    return store.providersView();
+  }
   // A provider switched off after a usage limit, back on before the next day.
   async function enable(id) { checkProviderId(id); await store.enableProviderAsync(id); chats.afterSettingsChange(); return store.providersView(); }
 
@@ -166,5 +176,5 @@ export function createProvidersController({ chats, store = providerStore, listMo
     return store.providersView();
   }
 
-  return { view, save, remove, enable, models, check, setBalancing, refreshCatalogs, useModel };
+  return { view, save, remove, enable, setWindow, models, check, setBalancing, refreshCatalogs, useModel };
 }

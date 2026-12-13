@@ -4,7 +4,7 @@ import { BRAND } from './brand.js';
 import { DictationButton } from './Dictation.jsx';
 import { useDismiss } from './ui.jsx';
 import { insertDictation } from './dictation-recorder.js';
-import { MODE_NAMES } from '../../approval-wording.js';
+import { ANSWER_PLACEHOLDER, MODE_NAMES } from '../../approval-wording.js';
 import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, activeSuggestion, busyInputAction, canSend, commandSuggestions, pasteAction, recallStep, sendsAsTyped, sideQuestion } from './composer-input.js';
 
 const api = window.edith;
@@ -114,7 +114,7 @@ function FolderChip({ folder, locked }) {
 // recall; read when an arrow is pressed, not on every streamed frame.
 // onUnsent(text, attachments): a send that failed after this box went away
 // (another chat was shown) hands its message back that way.
-export function Composer({ chatId, busy, waiting, commands, sentHistory = () => [], saved, onDraft, onUnsent, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, recipient = BRAND,
+export function Composer({ chatId, busy, waiting, answering = false, commands, sentHistory = () => [], saved, onDraft, onUnsent, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, recipient = BRAND,
   done = false, folder = null, model = null }) {
   const [text, setText] = useState(saved?.text ?? '');
   const [attachments, setAttachments] = useState(saved?.attachments ?? []);
@@ -267,7 +267,7 @@ export function Composer({ chatId, busy, waiting, commands, sentHistory = () => 
     }
   };
   const aside = sideQuestion(text) !== null;
-  const placeholder = dictating ? 'Listening… your words appear here as you speak' : waiting ? 'Answer the question above first' : busy ? 'Send a follow-up, or /btw to ask a side question'
+  const placeholder = dictating ? 'Listening… your words appear here as you speak' : answering ? ANSWER_PLACEHOLDER : waiting ? `${recipient} is finishing this task in the background…` : busy ? 'Send a follow-up, or /btw to ask a side question'
     : done ? `Message ${recipient} to continue this chat…` : `Message ${recipient}…`;
   const inputLabel = aside ? 'Ask a side question' : busy ? 'Follow up on the running task' : `Message ${recipient}`;
 
@@ -290,8 +290,8 @@ export function Composer({ chatId, busy, waiting, commands, sentHistory = () => 
         onChange={event => { setText(event.target.value); setSelected(0); recalled.current = null; }} onKeyDown={keyDown} onPaste={pasteFiles}
         aria-label={inputLabel} aria-controls={suggestions.length ? 'suggestions' : undefined} aria-autocomplete="list"
         aria-activedescendant={suggestions.length ? `suggestion-${highlighted}` : undefined} placeholder={placeholder} disabled={waiting} readOnly={dictating} />
-      <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy} disabled={dictating || (!text.trim() && !attachments.length)}><Icon name="arrow" /></button>
-      <button id="update-task" className="send-button update-button" type="submit" hidden={!busy} disabled={dictating || !text.trim()}
+      <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy || answering} disabled={dictating || (!text.trim() && !attachments.length)}><Icon name="arrow" /></button>
+      <button id="update-task" className="send-button update-button" type="submit" hidden={!busy || answering} disabled={dictating || !text.trim()}
         aria-label={aside ? 'Ask the side question' : 'Send follow-up'}
         title={aside ? `${recipient} answers beside the conversation while the task keeps running` : `${recipient} reads your follow-up before its next step`}>{aside ? 'Ask' : 'Follow up'}</button>
     </div>

@@ -13,6 +13,10 @@
 //   showUsage     tokens and cost under each reply and in the chat's menu.
 //                 New installs start with it off, an existing install keeps
 //                 the figures it always showed.
+//   theme         "system", "light" or "dark" (#747): the window's colours,
+//                 applied through nativeTheme.themeSource before it opens.
+//                 Text size is not here: it is the zoom level in
+//                 desktop-zoom.json, which Ctrl+= and Ctrl+- also change.
 //
 // The file is written whole on the first start that has none, so an install
 // that is new then stays new; fields it does not know are kept on save.
@@ -25,10 +29,12 @@ export const PREFERENCES_PATH = join(CONFIG_DIR, "desktop-preferences.json");
 // The choices Settings, General offers for automatic Done, in days.
 export const AUTO_DONE_CHOICES = Object.freeze([0, 1, 3, 7, 14, 30]);
 export const DEFAULT_AUTO_DONE_DAYS = 7;
+// Theme in Settings, General, Appearance; "system" follows the computer.
+export const THEMES = Object.freeze(["system", "light", "dark"]);
 // Every preference the file holds. None is a secret, so the file goes into
 // the data export as it is (src/data-transfer.js); test/data-transfer.test.js
 // fails when a name here looks like one.
-export const PREFERENCE_KEYS = Object.freeze(["autoDoneDays", "showUsage", "modelDone"]);
+export const PREFERENCE_KEYS = Object.freeze(["autoDoneDays", "showUsage", "modelDone", "theme"]);
 
 function parsePreferences(text) {
   const value = JSON.parse(text);
@@ -61,7 +67,8 @@ export function preferencesView(saved = {}, { fresh = true } = {}) {
   const days = Number.isInteger(saved.autoDoneDays) && AUTO_DONE_CHOICES.includes(saved.autoDoneDays) ? saved.autoDoneDays : DEFAULT_AUTO_DONE_DAYS;
   const showUsage = typeof saved.showUsage === "boolean" ? saved.showUsage : !fresh;
   const modelDone = saved.modelDone !== false;
-  return { autoDoneDays: days, showUsage, modelDone };
+  const theme = THEMES.includes(saved.theme) ? saved.theme : "system";
+  return { autoDoneDays: days, showUsage, modelDone, theme };
 }
 
 // A change from the renderer, checked whole before anything is saved.
@@ -78,6 +85,9 @@ export function checkPreferenceChanges(changes) {
     } else if (key === "modelDone") {
       if (typeof value !== "boolean") throw new Error("Invalid Done setting.");
       checked.modelDone = value;
+    } else if (key === "theme") {
+      if (!THEMES.includes(value)) throw new Error("Choose System, Light or Dark.");
+      checked.theme = value;
     } else throw new Error("Unknown preference.");
   }
   return checked;

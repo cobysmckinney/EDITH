@@ -18,10 +18,6 @@ import { readProviders, configuredWindow, endpointProvider, providerWindow, setP
 import { providerLabel, refusesInstructionRole } from "../request-failure.js";
 import { recordDiagnostic } from "../diagnostics.js";
 
-// The models whose unknown window the chat already pointed out (see
-// offerWindowSetting), shared by every chat of the process.
-const offeredWindows = new Set();
-
 // Endpoints (address and model) that refused a request for its system or
 // developer message (#791): from then on, in this process, they get the
 // instructions as user text. Shared by every chat of the process.
@@ -140,21 +136,20 @@ export function installContextBudget(ctx) {
       ctx.contextBudgetNote = note;
       ui.activity(note, "detail");
     }
-    if (budget.source === "unknown" && plan?.kind === "api") offerWindowSetting(plan, turn.depth > 0);
+    if (!turn.depth) ui.contextWindow?.(budget.source === "unknown" && plan?.kind === "api" ? unknownWindow(plan) : null);
   }
 
-  // An unknown window is assumed small. Once per model and endpoint (per
-  // process), the chat says so and how to set the real one.
-  function offerWindowSetting(plan, forSubagent) {
+  // An unknown window is assumed small. It is never a message in the chat
+  // (#742): the activity line above says so and how to set it (a warning in
+  // the terminals), and the desktop marks the model picker and lists the
+  // model in Settings, Models, where its window is set.
+  function unknownWindow(plan) {
     const [endpoint] = plan.endpoints;
-    if (plan.endpoints.length !== 1 || !endpoint?.model) return;
-    const key = `${endpoint.apiUrl ?? ""}\n${endpoint.model}`;
-    if (offeredWindows.has(key)) return;
-    offeredWindows.add(key);
-    const where = providerLabel({ name: endpointProvider(plan.state, endpoint)?.name ?? endpoint.name, apiUrl: endpoint.apiUrl });
-    ui.message("SYSTEM", `${endpoint.model} on ${where} does not report its context window, so Wingman assumes ${UNKNOWN_WINDOW_TOKENS.toLocaleString("en-US")} tokens ` +
-      "and compacts earlier conversation sooner. If the model takes more, set its window " +
-      (forSubagent ? "in Settings → Models (edit the provider and choose the model)." : "with /context window <tokens> (for example /context window 131072), or in Settings → Models."));
+    if (plan.endpoints.length !== 1 || !endpoint?.model) return null;
+    const provider = endpointProvider(plan.state, endpoint);
+    if (!provider?.id) return null;
+    return { providerId: provider.id, provider: providerLabel({ name: provider.name ?? endpoint.name, apiUrl: endpoint.apiUrl }),
+      model: endpoint.model, assumedTokens: UNKNOWN_WINDOW_TOKENS };
   }
 
   return { readRequestTunables, contextEndpoints, requestProfile, adoptUserInstructions, applyContextBudget, refreshContextBudget };

@@ -115,8 +115,8 @@ History (`window.edith`, all on History's rows, so never a bot's):
 | `renameSession(id, title)` | `true` | Names the conversation (1 to 80 characters). A conversation open in a chat is renamed through that chat. Rejects when another Wingman process holds it. |
 | `keepSession(id, kept)` | `true` | Keep or let go, for every record of the conversation (through its chat when one has it open). Rejects when another Wingman process holds it. |
 | `historyStorage()` | `{ conversations, kept, bytes, limits: { conversations, bytes } }` | What History holds and its budget (Settings, Storage). A scheduled run's session takes space but is not a conversation. |
-| `preferences()` | `{ autoDoneDays, showUsage }` | The window's own preferences, from `~/.edith/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot's or is shown. `showUsage`: tokens and cost under replies and in the chat's menu; off for a new install, on for one used before. |
-| `setPreferences(changes)` | the same view | Saves `{ autoDoneDays?, showUsage? }` after checking every value; a shorter `autoDoneDays` applies at once. |
+| `preferences()` | `{ autoDoneDays, showUsage, modelDone, theme }` | The window's own preferences, from `~/.edith/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot's or is shown. `showUsage`: tokens and cost under replies and in the chat's menu; off for a new install, on for one used before. `theme`: `system`, `light` or `dark` (Settings, General, Appearance), applied by main through `nativeTheme.themeSource` before the window opens, so every page that follows `prefers-color-scheme` (the splash too) has it. |
+| `setPreferences(changes)` | the same view | Saves `{ autoDoneDays?, showUsage?, modelDone?, theme? }` after checking every value; a shorter `autoDoneDays` and a new `theme` apply at once. |
 <!-- END GENERATED ipc -->
 
 Also on `edith.bots`: `view()` (bots with mission, notebook, recent runs and
@@ -226,9 +226,12 @@ shortcuts topic (`shortcuts`) is the renderer's own, from
 `src/desktop/shortcuts.js`.
 
 `zoom(direction)` changes the window's text size: `in`, `out` or `reset`, in
-steps of half a zoom level between -2 and 3. Resolves `{ level, percent }`. The
-level is kept in `~/.edith/desktop-zoom.json` and applied whenever the page
-loads; the browser panel's area (`browser.setBounds`, in page pixels) is
+steps of half a zoom level between -2 and 3. Resolves `{ level, percent, size }`.
+`textSize()` resolves the same view, and `setTextSize(size)` sets one of the four
+steps Settings, General, Appearance offers: `small` (91 %), `default`, `large`
+(120 %) or `larger` (144 %); `size` is that id, or null for a level between steps.
+The level is kept in `~/.edith/desktop-zoom.json` (the format 6.4 reads), is the
+window's first zoom factor and is applied again whenever the page loads; the browser panel's area (`browser.setBounds`, in page pixels) is
 scaled by it in main, so the page still lines up with the panel.
 
 `checkProvider(fields)` checks a provider form's unsaved fields (`id`, `kind`,
@@ -761,9 +764,10 @@ batched per chat). Events without `chatId` are global.
 | `follow-up` | `{ status, text }` a follow-up sent while the task runs (`updateTask`). `queued`: show `text` as waiting; a newer `queued` replaces it. `applied`: Wingman read it; remove the waiting copy (the same text follows as a `YOU` message). `cancelled`: the task stopped first; remove it and put `text` back in the message box if that is empty. A `finished` with one still waiting does the same, except for outcome `Paused` (the task continues by itself and still reads it). Replayed with the chat; a replayed `cancelled` must not refill the message box. `next: true` marks a note the user handed back with a browser tab while the chat was idle (#848): it waits for the user's next message, not a step of a task, so a `finished` leaves it, and its `applied` comes as that message is sent (the message, notes first, follows as a `YOU` message). |
 | `side` | `{ id, phase, question?, text? }` the answer to a side question (`sideQuestion`). `start` (`question`) opens the answer panel, `delta` (`text`, batched like `append`) adds to it, `done` ends it, `error` (`text`) ends it with a message. `id` is unique within the chat; ignore events whose `id` is not the question shown. Render as safe Markdown in a panel over the message box, never in the conversation. Not replayed (see Replay). |
 | `append` | `{ id, text }` streamed text for a message entry |
-| `step-start` / `step-finish` | `{ id, label, parent?, agent? }` / `{ id, ok, summary, detail, duration_ms }`. A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A message outside the run (`SYSTEM`, `ERROR`, a `learned` notice) can arrive while a step is running, for example a subagent's approval saved as a rule: place it after the running steps have finished, so the reply is not cut in two between a step and the steps nested under it. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
+| `step-start` / `step-finish` | `{ id, label, target?, parent?, agent? }` / `{ id, ok, summary, detail, duration_ms }`. `label` is `<action> · <target>`, where a file or folder shows by its name; `target` (at most 2,000 characters) is then the whole path or address, for the step's details. `update_plan` has no step (the plan has its own panel). A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A message outside the run (`SYSTEM`, `ERROR`, a `learned` notice) can arrive while a step is running, for example a subagent's approval saved as a rule: place it after the running steps have finished, so the reply is not cut in two between a step and the steps nested under it. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
 | `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `script_run`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
 | `plan` | `{ plan: [{ text, status }] }` |
+| `context-window` | `{ unknown: { providerId, provider, model, assumedTokens } }` when the chat's model does not report its context window and none is saved (Wingman assumes `assumedTokens`), or `{ unknown: null }` once it is known. Sent before each of the chat's requests; replayed with the chat. Never a message in the conversation: mark the model picker ("Set context window") and list the model in Settings, Models, where `window.edith.setModelWindow(providerId, model, tokens)` saves it. |
 | `continuation` | `{ continuation: { objective, outcome } }` or `{ continuation: null }`: the unfinished task the chat's next message continues (`objective` at most 200 characters; `outcome` such as `Stopped`, `Needs attention`, `Partial`), or none when the next message starts a new task. While the chat is idle, show `Continuing: <objective>` above the message box with "Start a new task instead", which submits `/task new`. Replayed with the chat. |
 | `usage` | `{ text, sessionText }` |
 | `turn-files` | `{ files: [{ id, name, folder, kind }], more }` just before a run's `finished`, when its tools reported files they wrote. `kind`: `created`, `changed`, `moved`, `copied` or `saved` (a document `web_fetch` or Graph downloaded). At most 20 files; `more` counts the rest. List them under the finished reply as plain text with "Show in folder" (`revealFile(chatId, id)`); the paths stay in the main process. |
@@ -1013,6 +1017,7 @@ in main.
 | `saveProvider(fields)` | `provider-save` | none | |
 | `deleteProvider(id)` | `provider-delete` | none | |
 | `enableProvider(id)` | `provider-enable` | none | |
+| `setModelWindow(id, model, tokens)` | `provider-window` | `id`: text; `model`: text; `tokens`: `null` or a safe integer | Invalid context window. |
 | `providerModels(id)` | `provider-models` | none | |
 | `checkProvider(fields)` | `provider-check` | none | |
 | `setBalancing(enabled)` | `provider-balance` | none | |
@@ -1070,6 +1075,8 @@ in main.
 | `help.topics(query = '')` | `help:topics` | `query`: text of at most 100 characters (default `''`) | Invalid help search. |
 | `help.topic(id)` | `help:topic` | `id`: a Help topic id (`/^[a-z0-9-]{1,64}$/`) | Unknown help topic. |
 | `zoom(direction)` | `zoom` | `direction`: `'in'`, `'out'` or `'reset'` | Invalid text size change. |
+| `textSize()` | `text-size:get` | none | |
+| `setTextSize(size)` | `text-size:set` | `size`: `'small'`, `'default'`, `'large'` or `'larger'` | Choose a text size. |
 | `usageReport(period)` | `usage-report` | `period`: `'24h'`, `'7d'`, `'30d'` or `'90d'` | Invalid period. |
 | `diagnostics()` | `diagnostics` | none | |
 | `reportRendererError(report)` | `renderer-error` | `report`: `{ kind, area, name, frames, components }`: kind `component`, `script` or `rejection`, area `/^[a-z][a-z-]{0,29}$/`, a name of at most 40 characters, at most 25 frames and components of at most 200 characters each | Invalid error report. |

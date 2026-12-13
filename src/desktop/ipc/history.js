@@ -46,12 +46,12 @@ export default [
       notes: 'What History holds and its budget (Settings, Storage). A scheduled run\'s session takes space but is not a conversation.',
     },
   }),
-  // The window's own preferences: { autoDoneDays, showUsage }.
+  // The window's own preferences: { autoDoneDays, showUsage, modelDone, theme }.
   method('preferences', 'preferences:get', {
     doc: {
       table: 'history',
-      returns: '`{ autoDoneDays, showUsage }`',
-      notes: 'The window\'s own preferences, from `{dataDir}/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot\'s or is shown. `showUsage`: tokens and cost under replies and in the chat\'s menu; off for a new install, on for one used before.',
+      returns: '`{ autoDoneDays, showUsage, modelDone, theme }`',
+      notes: 'The window\'s own preferences, from `{dataDir}/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot\'s or is shown. `showUsage`: tokens and cost under replies and in the chat\'s menu; off for a new install, on for one used before. `theme`: `system`, `light` or `dark` (Settings, General, Appearance), applied by main through `nativeTheme.themeSource` before the window opens, so every page that follows `prefers-color-scheme` (the splash too) has it.',
     },
   }),
   method('setPreferences', 'preferences:set', {
@@ -60,7 +60,7 @@ export default [
     doc: {
       table: 'history',
       returns: 'the same view',
-      notes: 'Saves `{ autoDoneDays?, showUsage? }` after checking every value; a shorter `autoDoneDays` applies at once.',
+      notes: 'Saves `{ autoDoneDays?, showUsage?, modelDone?, theme? }` after checking every value; a shorter `autoDoneDays` and a new `theme` apply at once.',
     },
   }),
 ];

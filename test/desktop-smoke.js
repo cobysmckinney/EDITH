@@ -1330,6 +1330,26 @@ try {
     // with where the page is now.
     await js("document.getElementById('browser-toggle').click()");
     await until("document.querySelector('.app-shell').classList.contains('browser-open')");
+    // At 1024 px with the browser beside it, the chat column is narrow by its
+    // own width (#747): the compact header and message box, the title whole,
+    // and a placeholder that fits on its one line.
+    window.setSize(1024, 800);
+    await until("!document.querySelector('.app-shell').classList.contains('browser-solo') && document.querySelector('.main-pane').getBoundingClientRect().width < 760");
+    await until("getComputedStyle(document.getElementById('conversation')).paddingLeft === '14px'");
+    const narrow = await js(`(() => {
+      const title = document.querySelector('.chat-heading h1');
+      const input = document.getElementById('input');
+      const placeholder = getComputedStyle(input, '::placeholder');
+      const style = getComputedStyle(input);
+      const context = document.createElement('canvas').getContext('2d');
+      context.font = style.font;
+      const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return { title: title.scrollWidth <= title.clientWidth, whiteSpace: placeholder.whiteSpace, fits: context.measureText(input.placeholder).width <= room,
+        labels: [...document.querySelectorAll('.chat-header .header-label')].every(label => getComputedStyle(label).display === 'none') };
+    })()`);
+    assert.deepEqual(narrow, { title: true, whiteSpace: 'nowrap', fits: true, labels: true });
+    await shot('chat-beside-browser-1024');
+    window.setSize(1100, 800);
     await js("document.getElementById('input').focus()");
     await send('Hand the browser to me');
     await until("document.querySelector('.browser-handoff .browser-handoff-text')?.textContent === 'Wingman needs you: Sign in to the smoke portal'");
@@ -1973,6 +1993,30 @@ try {
   await until("document.querySelector('.settings-status')?.textContent.includes('Saved')");
   await js(toggleRecovery);
   await until(`window.edith.getSettings().then(value => value.recoveryEnabled === ${recovery})`);
+  // Appearance (#747), first in General: Text size steps the window's zoom
+  // (the file 6.4 reads), Theme goes to nativeTheme and the window's own
+  // preferences file, which 6.4 does not read.
+  assert.equal(await js("document.querySelector('#settings-panel-general .settings-group h3')?.textContent"), 'Appearance');
+  const step = (group, name) => `[...document.querySelectorAll('[aria-label="${group}"] button')].find(button => button.textContent === '${name}').click()`;
+  const pressed = group => `document.querySelector('[aria-label="${group}"] [aria-pressed=true]')?.textContent`;
+  await js(step('Text size', 'Large'));
+  await until(`${pressed('Text size')} === 'Large'`);
+  assert.equal(window.webContents.getZoomLevel(), 1);
+  assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/desktop-zoom.json'), 'utf8')).zoomLevel, 1);
+  await js(step('Text size', 'Default'));
+  await until(`${pressed('Text size')} === 'Default'`);
+  assert.equal(window.webContents.getZoomLevel(), 0);
+  const followed = nativeTheme.themeSource;
+  await js(step('Theme', 'Dark'));
+  await until("window.edith.preferences().then(view => view.theme === 'dark')");
+  assert.equal(nativeTheme.themeSource, 'dark');
+  await until("matchMedia('(prefers-color-scheme: dark)').matches");
+  assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/desktop-preferences.json'), 'utf8')).theme, 'dark');
+  await shot('settings-appearance-dark');
+  await js(step('Theme', 'System'));
+  await until("window.edith.preferences().then(view => view.theme === 'system')");
+  assert.equal(nativeTheme.themeSource, 'system');
+  nativeTheme.themeSource = followed;
   await js("document.getElementById('settings-tab-models').click()");
   await until("!!document.querySelector('#settings-providers')");
   assert.equal(await js("document.querySelectorAll('.provider-row').length"), 1);

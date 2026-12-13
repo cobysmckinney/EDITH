@@ -16,6 +16,9 @@ import { compactLine, describeTool, elapsedLabel } from "./repl-style.js";
 import { toolStepSummary } from "./tool-presentation.js";
 import { isToolFailure } from "./tool-results.js";
 import { effectLines, effectView } from "./approval-wording.js";
+// The status both terminals show while an approval or a question waits: the
+// desktop's words (src/approval-wording.js), set by the agent through setState.
+export { WAITING_FOR_ANSWER } from "./approval-wording.js";
 
 // How long a new approval refuses y, a and Enter, so a key already on its way
 // down cannot approve what has not been read. The desktop app waits as long
@@ -25,7 +28,7 @@ export const APPROVAL_ARM_DELAY_MS = 600;
 export const TOO_SOON_TEXT = "That came too soon after the request appeared to count. Answer again.";
 
 // Activity lines that show even with the activity log off.
-const WARNING_ACTIVITY = /^(?:Configuration warning|Guidance warning|Recovery .*failed|Retry |Bridge protocol error|MAX_TOOL_ROUNDS ignored)/i;
+const WARNING_ACTIVITY = /^(?:Configuration warning|Context window unknown|Guidance warning|Recovery .*failed|Retry |Bridge protocol error|MAX_TOOL_ROUNDS ignored)/i;
 
 export function isWarningActivity(text) {
   return WARNING_ACTIVITY.test(String(text ?? ""));

@@ -13,7 +13,7 @@ import { boundToolResult, toolOperationKey, toolResultFingerprint, awaitWithSign
 import { toolResultMessage } from "../protocol.js";
 import { toolStepSummary } from "../tool-presentation.js";
 import { recordDiagnostic } from "../diagnostics.js";
-import { modeName } from "../approval-wording.js";
+import { modeName, WAITING_FOR_ANSWER } from "../approval-wording.js";
 import { PROPOSE_PLAN_DEFINITION } from "./modes.js";
 import { loadApprovalRules, decideApproval, addApprovalRuleAsync, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere, approvalEffect, modelReason } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
@@ -309,7 +309,7 @@ export function installToolDispatch(ctx) {
       if (risk && isHeadless()) return headlessRiskDenial(risk);
       // A scheduled run's own mode is its task's (src/scheduler.js sets it).
       if (isHeadless()) return headlessApprovalDenial(tool, source, ctx.dependencies?.scheduledJob ? ctx.approvalMode : null);
-      sink.setState(`Approval: ${tool.name}`, true);
+      sink.setState(WAITING_FOR_ANSWER, true);
       if (typeof ctx.ui.confirmTool !== "function") throw new Error("Tool approval UI is unavailable; nothing executed.");
       // The UI receives the risk twice: as tool.risk (folded into the
       // approval text by formatToolApproval) and as options.risk.

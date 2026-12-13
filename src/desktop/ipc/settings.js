@@ -9,6 +9,11 @@ export default [
   method('saveProvider', 'provider-save', { params: [arg('fields')] }),
   method('deleteProvider', 'provider-delete', { params: [arg('id')] }),
   method('enableProvider', 'provider-enable', { params: [arg('id')] }),
+  // One model's context window in tokens (a whole number), or null to clear it.
+  method('setModelWindow', 'provider-window', {
+    params: [arg('id', v.string()), arg('model', v.string()), arg('tokens', v.nullOr(v.integer()))],
+    invalid: 'Invalid context window.',
+  }),
   method('providerModels', 'provider-models', { params: [arg('id')] }),
   method('checkProvider', 'provider-check', { params: [arg('fields')] }),
   method('setBalancing', 'provider-balance', { params: [arg('enabled')] }),

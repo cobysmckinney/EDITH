@@ -29,6 +29,8 @@ An empty conversation greets you with the date and a short brief: the next sched
 
 Help (at the foot of the sidebar, or `/help` and `/docs`) shows the commands, the keyboard shortcuts and this manual by topic; type to narrow the topics and headings.
 
+**Appearance.** Settings, General, Appearance chooses the theme (System follows your computer's light or dark setting; Light or Dark keeps one) and the text size (Small, Default, Large, Larger; Ctrl+= and Ctrl+- step between them). Both are kept across launches and apply from the splash screen on. When the chat is narrow, beside the browser or the sidebar as well as in a small window, its header and message box take their compact form.
+
 ## Writing a message
 
 The composer stays at the bottom. Enter sends, Shift+Enter adds a line. Type `/` for the [commands](commands.md), everyday ones first, each with what it takes; typing narrows them ("/sch", or a word from a description), arrows select, Tab or Enter inserts. Up in an empty message box brings back the message you sent before in that chat; Down goes forward.
@@ -49,11 +51,11 @@ Each chat has its own folder; it is kept across restarts, `/new` and with the sa
 
 ## While Wingman works
 
-Each reply shows the work as it happens: a "Thinking" indicator (click it to read the reasoning), one row per tool call with its status, result and duration (click for details), and a live status line while it waits. When the reply finishes, the work folds into one line such as "Worked for 9s · 2 steps" above the answer; click it to review each step. Failed steps stay marked. For multi-step tasks, the model's plan shows as a checklist above the composer.
+Each reply shows the work as it happens: one row per tool call with its status, result and duration from a second up (click for details), and a live status line that says "Thinking" while the model reasons. A file or folder shows by its name; its whole path is in the details. With "Show reasoning" on, each stretch of reasoning gets a row you can open. The plan has its own checklist, so updating it is not a row. When the reply finishes, the work folds into one line such as "Worked for 9s · 2 steps" above the answer; click it to review each step. Failed steps stay marked. For multi-step tasks, the model's plan shows as a checklist above the composer.
 
 Text typed while a task runs is sent as a follow-up (`/update`, without attachments): it shows as queued until Wingman reads it before its next action, several unread follow-ups are combined, and one the task never read (it was stopped first) goes back to the message box. `/btw <question>` asks a side question: the answer slides up from the message box (Esc or × closes it, which also stops a question still being answered) and is not added to the conversation.
 
-When Wingman needs one fact from you mid-task it asks with a question card, and the chat shows "Needs your answer". Your answer goes back into the same task; skipping it lets Wingman go on with a stated assumption. Approval cards offer "Always allow", which saves a rule in `~/.edith/approvals.json` (see [Approvals and modes](approvals.md)).
+When Wingman needs one fact from you mid-task it asks with a question card, and the chat shows "Needs your answer". While a question or an approval waits, the status line says "Waiting for your answer" and the message box has no Send: answer the card above. Your answer goes back into the same task; skipping it lets Wingman go on with a stated assumption. Approval cards offer "Always allow", which saves a rule in `~/.edith/approvals.json` (see [Approvals and modes](approvals.md)).
 
 Stop cancels a task. Cancelling does not undo an action already sent, or prove it did not happen: check uncertain effects.
 
@@ -137,7 +139,7 @@ Use Cmd instead of Ctrl on a Mac, except for Ctrl+Tab. Each works anywhere in th
 | Ctrl+K | Search chats (History) |
 | Ctrl+, | Settings |
 | Ctrl+/ | The list of shortcuts (Help) |
-| Ctrl+= / Ctrl+- | Larger or smaller text (kept across launches) |
+| Ctrl+= / Ctrl+- | Larger or smaller text (kept across launches; also Settings, General, Appearance) |
 | Ctrl+0 | Text at its usual size |
 
 The terminal's keys are in [Terminal](terminal.md#keys).

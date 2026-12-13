@@ -28,7 +28,7 @@ export function createChat(id) {
     // reply was still running: they join `entries` when it ends (addOutsideRun).
     held: [],
     phase: 'Starting', phaseSince: 0, busy: false,
-    prompt: null, plan: [], sessionUsage: '', commands: [], meta: null, model: '',
+    prompt: null, plan: [], sessionUsage: '', commands: [], meta: null, model: '', unknownWindow: null,
     activity: [], reasoning: false,
     // A follow-up sent while the task runs, until Wingman reads it: { text }.
     followUp: null,
@@ -178,11 +178,31 @@ export function markLearnedUndone(store, chatId, entryId) {
   return { ...store, chats: { ...store.chats, [chatId]: replaceEntry(chat, index, { ...entry, learned: { ...entry.learned, undone: true, undoable: false } }) } };
 }
 
+// { providerId, provider, model, assumedTokens } from a context-window event, or null.
+function unknownWindowOf(value) {
+  if (!value || typeof value.providerId !== 'string' || typeof value.model !== 'string') return null;
+  return { providerId: value.providerId, provider: String(value.provider ?? ''), model: value.model,
+    assumedTokens: Number.isSafeInteger(value.assumedTokens) ? value.assumedTokens : null };
+}
+
+// The models whose context window the open chats found unknown, once each,
+// for Settings, Models (#742).
+export function unknownWindows(chats) {
+  const found = new Map();
+  for (const chat of Object.values(chats ?? {})) {
+    const value = chat?.unknownWindow;
+    if (value) found.set(`${value.providerId}\n${value.model}`, value);
+  }
+  return [...found.values()];
+}
+
 // A subagent's step names its parent step (the delegate_task call) and the
 // subagent; it renders nested under that step.
 function startStep(chat, event, now) {
   const step = { id: `step-${event.id}`, role: 'STEP', label: String(event.label ?? 'Tool'), status: 'running', at: now, turnId: chat.currentTurn,
     ...(Number.isSafeInteger(event.parent) ? { parent: `step-${event.parent}` } : {}),
+    // The whole path or address, when the row shows only its file name (#742).
+    ...(typeof event.target === 'string' && event.target ? { target: event.target.slice(0, 2000) } : {}),
     ...(typeof event.agent === 'string' ? { agent: event.agent.slice(0, 40) } : {}) };
   return withGroups(chat, [...chat.entries, step]);
 }
@@ -300,6 +320,8 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
   switch (event.type) {
     case 'initialize': return { ...chat, commands: Array.isArray(event.commands) ? event.commands : [] };
     case 'meta': return { ...chat, meta: event.meta ?? null, model: event.model || chat.model };
+    // The chat's model does not report its context window (null: it does).
+    case 'context-window': return { ...chat, unknownWindow: unknownWindowOf(event.unknown) };
     case 'state': {
       const phase = String(event.phase ?? '');
       return { ...chat, phase, busy: Boolean(event.busy), phaseSince: phase === chat.phase ? chat.phaseSince : now };
