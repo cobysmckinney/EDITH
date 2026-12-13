@@ -15,7 +15,7 @@ export default [
     doc: {
       table: 'dictation',
       returns: '`DictationView`',
-      notes: 'Starts the one-time model download (files pinned by size and SHA-256 in `src/dictation/parakeet-model.json`, from the release server\'s `models/<id>/`) and resolves at once.',
+      notes: 'Starts the one-time model download (files pinned by size and SHA-256 in `src/dictation/parakeet-model.json`, from the `model-<id>` GitHub release, or the website\'s `models/<id>/` where it lacks a file) and resolves at once.',
     },
   }),
   method('dictation.cancel', 'dictation-cancel', {
