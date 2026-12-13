@@ -2,26 +2,41 @@
 // ("Wingman saved a memory: X"). Only a memory the loop created can be undone:
 // the list below names those (name and saved time, never their text), and a
 // memory that changed since is left alone.
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readMemory, deleteMemory } from "../memory.js";
-import { LEARNING_DIR, atomicWrite } from "./skill-store.js";
+import { defineStore } from "../core/store.js";
+import { LEARNING_DIR } from "./skill-store.js";
 
 const UNDO_PATH = join(LEARNING_DIR, "memory-undo.json");
 const MAX_UNDOABLE = 50;
 
+// The list on the store layer (src/core/store.js), as a record: a damaged
+// list is set aside as memory-undo.json.unreadable-<time> and read as empty
+// (those memories stay; only their Undo is gone). Changed under its lock, as
+// every chat and run of the learning loop adds to it.
+function parseList(text) {
+  const list = JSON.parse(text);
+  if (!Array.isArray(list)) throw new Error("Not a list of learned memories.");
+  return list;
+}
+const undoStore = () => defineStore({ name: "memory-undo", path: UNDO_PATH, kind: "record", parse: parseList,
+  format: (list) => JSON.stringify(list), empty: () => [] });
+
+const validEntries = (list) => list.filter((item) => typeof item?.name === "string" && Number.isSafeInteger(item.stamp));
+
 function undoable() {
-  try {
-    const list = JSON.parse(readFileSync(UNDO_PATH, "utf8"));
-    return Array.isArray(list) ? list.filter((item) => typeof item?.name === "string" && Number.isSafeInteger(item.stamp)) : [];
-  } catch { return []; }
+  try { return validEntries(undoStore().read()); } catch { return []; }
+}
+
+function changeUndoable(change) {
+  undoStore().update((stored) => change(validEntries(stored)));
 }
 
 // Records a memory the loop just created. Returns its stamp (the saved time
 // in milliseconds), which the notice carries back to undoLearnedMemory.
 export function rememberLearnedMemory(saved) {
   const entry = { name: saved.name, stamp: Date.parse(saved.updated) };
-  atomicWrite(UNDO_PATH, JSON.stringify([...undoable().filter((item) => item.name !== entry.name), entry].slice(-MAX_UNDOABLE)));
+  changeUndoable((list) => [...list.filter((item) => item.name !== entry.name), entry].slice(-MAX_UNDOABLE));
   return entry.stamp;
 }
 
@@ -42,6 +57,6 @@ export function undoLearnedMemory(name, stamp) {
     throw new Error("This memory changed after Wingman saved it. Edit or forget it on the Memory page.");
   }
   const { reactivated } = deleteMemory(name);
-  atomicWrite(UNDO_PATH, JSON.stringify(undoable().filter((item) => item.name !== name)));
+  changeUndoable((list) => list.filter((item) => item.name !== name));
   return { action: "memory_deleted", name, reactivated: reactivated ?? null };
 }
