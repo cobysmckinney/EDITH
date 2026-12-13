@@ -520,12 +520,26 @@ export function removePlanned(plan, { env = process.env, platform = process.plat
 // one powerShellHost picks), for an uninstall that already runs as an
 // administrator: it outlives this process, which it waits for. It makes a
 // temporary folder only administrators can use (withAdminTemp, #974).
+// A PowerShell started detached has no console and ends at once without
+// running anything (#826), so a short one starts the steps with
+// Start-Process, in a hidden console of their own, as runElevated does
+// (src/update/elevate.js); they are not this process's children and outlive
+// it. The steps reach it in WINGMAN_ADMIN_STEPS: in its own command line
+// they would be encoded twice and too long for Windows.
+export function adminStepsLauncher(powershell) {
+  return `$null = Start-Process -FilePath ${powerShellLiteral(powershell)} ` +
+    "-ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + $env:WINGMAN_ADMIN_STEPS) -WindowStyle Hidden";
+}
+
 function runAdminSteps({ script, env = process.env }) {
   const host = elevatedPowerShellHost();
-  const child = spawn(host.path, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(withAdminTemp(script), "utf16le").toString("base64")],
-    { detached: true, stdio: "ignore", windowsHide: true, env: powerShellChildEnv(host, env) });
-  child.unref();
-  return { approved: true };
+  const steps = Buffer.from(withAdminTemp(script), "utf16le").toString("base64");
+  return new Promise((done, fail) => {
+    const child = spawn(host.path, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(adminStepsLauncher(host.path), "utf16le").toString("base64")],
+      { stdio: "ignore", windowsHide: true, env: { ...powerShellChildEnv(host, env), WINGMAN_ADMIN_STEPS: steps } });
+    child.once("error", fail);
+    child.once("close", (code) => (code === 0 ? done({ approved: true }) : fail(new Error(`PowerShell did not start them, exit code ${code}`))));
+  });
 }
 
 // The console's input also under the desktop runtime (src/console-input.js).
