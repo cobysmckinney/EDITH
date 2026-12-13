@@ -5,7 +5,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { removeTree } from "./helpers/fixture-home.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compareRelease, CONTENT_URL, downloadTo, modelPin, modelRelease, plannedReleases, runtimePin, runtimeRelease,
@@ -115,7 +116,7 @@ const mutating = (calls) => calls.filter((args) => args[0] === "release" && ["cr
 
 test("a missing release is created as a draft from checked files, then published as a pre-release that is never latest", async (t) => {
   const work = mkdtempSync(join(tmpdir(), "release-assets-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
+  t.after(() => removeTree(work));
   // The fake serves bytes whose size and hash are written into a pin.
   const bytes = Buffer.from("runtime archive");
   const pinned = { ...runtime, size: bytes.length, sha256: sha256(bytes) };
@@ -137,7 +138,7 @@ test("a missing release is created as a draft from checked files, then published
 
 test("a downloaded file that does not match its pin stops the run before anything is uploaded", async (t) => {
   const work = mkdtempSync(join(tmpdir(), "release-assets-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
+  t.after(() => removeTree(work));
   const bytes = Buffer.from("runtime archive");
   const pinned = { ...runtime, size: bytes.length, sha256: sha256(bytes) };
   const tampered = Buffer.from("runtime archivX");
@@ -149,7 +150,7 @@ test("a downloaded file that does not match its pin stops the run before anythin
 
 test("an existing release with a mismatching asset fails and changes nothing", async (t) => {
   const work = mkdtempSync(join(tmpdir(), "release-assets-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
+  t.after(() => removeTree(work));
   const bytes = Buffer.from("runtime archive");
   const pinned = { ...runtime, size: bytes.length, sha256: sha256(bytes) };
   const release = runtimeRelease(pinned);
@@ -162,7 +163,7 @@ test("an existing release with a mismatching asset fails and changes nothing", a
 
 test("a draft left by an interrupted run gets its missing assets, then is published", async (t) => {
   const work = mkdtempSync(join(tmpdir(), "release-assets-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
+  t.after(() => removeTree(work));
   const first = Buffer.from("encoder"), second = Buffer.from("tokens");
   const pinned = { ...model, files: [{ file: "encoder.int8.onnx", ...sizeAndHash(first) }, { file: "tokens.txt", ...sizeAndHash(second) }] };
   const release = modelRelease(pinned);
@@ -179,7 +180,7 @@ test("a draft left by an interrupted run gets its missing assets, then is publis
 
 test("downloads refuse anything over the pinned size", async (t) => {
   const work = mkdtempSync(join(tmpdir(), "release-assets-"));
-  t.after(() => rmSync(work, { recursive: true, force: true }));
+  t.after(() => removeTree(work));
   const fetchImpl = async () => new Response(Buffer.from("0123456789"));
   await assert.rejects(downloadTo("https://agent.ascii.computer/content/x", join(work, "x"), 4, { fetchImpl }), /larger than its pin/);
   await downloadTo("https://agent.ascii.computer/content/x", join(work, "y"), 10, { fetchImpl });
