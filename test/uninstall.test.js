@@ -237,7 +237,10 @@ function programFilesCopy() {
   mkdirSync(join(programFiles, "Wingman", "electron", "win32-x64-v1"), { recursive: true });
   const root = join(programFiles, "Wingman", "app");
   renameSync(fixture.root, root);
-  return { ...fixture, root, programFiles, env: { ...fixture.env, ProgramFiles: programFiles } };
+  // The update task's inbox would be in this ProgramData (none yet).
+  const programData = join(fixture.base, "PD");
+  mkdirSync(programData);
+  return { ...fixture, root, programFiles, programData, env: { ...fixture.env, ProgramFiles: programFiles, ProgramData: programData } };
 }
 
 test("an install under Program Files is removed as an administrator once the uninstall ends", async () => {
@@ -253,6 +256,41 @@ test("an install under Program Files is removed as an administrator once the uni
   assert.match(asked[0].script, new RegExp(`Wait-Process -Id ${process.pid} `));
   assert.ok(asked[0].script.includes(`'${join(fixture.programFiles, "Wingman", "electron")}'`) && asked[0].script.includes(`'${fixture.root}'`));
   assert.equal(existsSync(fixture.root), true, "the administrator removes it, not this process");
+  // The Wingman Update task goes with it (#729); there was no inbox to remove.
+  assert.match(output, /Wingman Update task \(installs updates for every user of this computer\): \\Wingman\\Update/);
+  assert.match(asked[0].script, /schtasks\.exe'\) \/delete \/tn '\\Wingman\\Update' \/f/);
+  assert.doesNotMatch(asked[0].script, /\$inboxParent/);
+  assert.ok(!asked[0].script.includes("'\\Wingman\\Update', "), "the task is not a path to remove");
+});
+
+test("the update task's inbox is removed only when it is a folder Administrators own, and only its files", async () => {
+  const fixture = programFilesCopy();
+  mkdirSync(join(fixture.programData, "Wingman", "inbox"), { recursive: true });
+  writeFileSync(join(fixture.programData, "Wingman", "inbox", "blob-x"), "12345");
+  const asked = [];
+  const { code, output } = await run(fixture, ["--yes"], { platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {},
+    elevate: async (options) => { asked.push(options); return { approved: true }; } });
+  assert.equal(code, 0, output);
+  assert.match(output, /Update inbox \(files the update task had not used yet\): \S+PD\\?\/?Wingman/);
+  const script = asked[0].script.split("\r\n");
+  // The task first, so it does not start while its files go; the inbox after the install folder.
+  const taskLine = script.findIndex((line) => line.includes("/delete /tn"));
+  const pathsLine = script.findIndex((line) => line.startsWith("foreach ($path in"));
+  const inboxLine = script.findIndex((line) => line.startsWith("$inboxParent = "));
+  assert.ok(taskLine >= 0 && taskLine < pathsLine && pathsLine < inboxLine, asked[0].script);
+  assert.equal(script[inboxLine], "$inboxParent = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Wingman'", "found through Windows, not the environment");
+  assert.ok(script.includes("  if (-not $item -or -not $item.PSIsContainer -or \"$($item.Attributes)\" -match 'ReparsePoint') { return $false }"), "never through a link");
+  assert.ok(script.some((line) => line.includes("GetOwner([System.Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544'")), "only one Administrators own");
+  assert.ok(script.includes("  Get-ChildItem -LiteralPath $inbox -Force | Where-Object { -not $_.PSIsContainer } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }"));
+  assert.ok(!script.some((line) => line.includes("$inbox") && line.includes("-Recurse")), "never recursively");
+  assert.ok(!asked[0].script.includes(`'${join(fixture.programData, "Wingman")}'`), "not one of the paths removed by name");
+});
+
+test("when nobody approves, the update task is left with the command that removes it", async () => {
+  const fixture = programFilesCopy();
+  const { output } = await run(fixture, ["--yes"], { platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {},
+    elevate: async () => ({ approved: false }) });
+  assert.match(output, /Remove-Item -Recurse -Force -LiteralPath '<path>'\n {2}and the Wingman Update task with: schtasks \/delete \/tn \\Wingman\\Update \/f/);
 });
 
 test("when nobody approves, the Program Files parts are left and the uninstall says how to remove them", async () => {
