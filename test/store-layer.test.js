@@ -424,6 +424,33 @@ test("the desktop's schedule, bot, memory, provider and setting writes wait for 
   assert.equal(readSavedConfig().ON_CLOSE, "background");
 });
 
+test("the Bots page's notebook edit, Undo and Restore, and the run-report marker wait for another process's lock without holding up the window", async () => {
+  const botsData = await import("../src/desktop/bots-data.js");
+  const bots = await import("../src/bots.js");
+  const workspace = join(fixture, "workspace-notebook");
+  mkdirSync(workspace, { recursive: true });
+  const { bots: [bot] } = await botsData.createBotFromDesktop({ name: "Notes", mission: "Keep notes.", schedule: null }, workspace);
+  bots.writeNotebook(bot.id, "First notes.", { by: "user" });
+  const notebook = join(BOTS_DIR, `${bot.id}.md`);
+  const writes = [
+    ["notebook edit", notebook, () => botsData.botActionFromDesktop(bot.id, "notebook", "Second notes.")],
+    ["Undo last change", notebook, () => botsData.botActionFromDesktop(bot.id, "restore-notebook")],
+    ["Restore a version", notebook, () => botsData.botActionFromDesktop(bot.id, "restore-notebook-version", 2)],
+    ["report marker", join(BOTS_DIR, `${bot.id}.reported`), () => botsData.botChatDirectory.reported(bot.id, "2026-03-01T08:00:00.000Z")],
+  ];
+  for (const [what, file, write] of writes) {
+    const { ticks, waited } = await whileLocked(file, write);
+    assert.ok(waited >= 100, `${what}: it waited for the other process (${waited} ms)`);
+    assert.ok(ticks >= Math.floor(waited / 10 / 4), `${what}: the event loop kept running while it waited (${ticks} ticks in ${waited} ms)`);
+  }
+  assert.equal(bots.readNotebook(bot.id), "Second notes.", "version 2 is back");
+  assert.deepEqual(bots.notebookHistory(bot.id).map((entry) => entry.by), ["restore", "undo", "user", "user"]);
+  assert.equal(readFileSync(join(BOTS_DIR, `${bot.id}.reported`), "utf8"), "2026-03-01T08:00:00.000Z\n");
+  // The marker only moves forward, also from the desktop.
+  await botsData.botChatDirectory.reported(bot.id, "2026-02-01T08:00:00.000Z");
+  assert.equal(readFileSync(join(BOTS_DIR, `${bot.id}.reported`), "utf8"), "2026-03-01T08:00:00.000Z\n");
+});
+
 test("saving subagent settings from the desktop keeps a change another process made meanwhile (#915)", async () => {
   const { saveSubagentsFromDesktop } = await import("../src/desktop/subagents-data.js");
   const file = subagentSettingsPath(SUBAGENTS_DIR);

@@ -3,8 +3,8 @@
 // never trusted.
 import { isRecord as record } from '../is-record.js';
 import {
-  listBots, findBot, createBotAsync, updateBotAsync, queueBotRunAsync, deleteBotAsync, writeNotebook, restorePreviousNotebook, restoreNotebookVersion, notebookHistory,
-  notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReported, runReportPost,
+  listBots, findBot, createBotAsync, updateBotAsync, queueBotRunAsync, deleteBotAsync, writeNotebookAsync, restorePreviousNotebookAsync, restoreNotebookVersionAsync, notebookHistory,
+  notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReportedAsync, runReportPost,
   MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS, isBotId,
 } from '../bots.js';
 import { isWaitingForNetwork } from '../schedule.js';
@@ -32,7 +32,13 @@ export const botChatDirectory = Object.freeze({
   session: botChatSession,
   reports: id => (validBotId(id) && findBot(id) ? unreportedRuns(id) : { runs: [], earlier: 0 }),
   post: runReportPost,
-  reported(id, started) { if (validBotId(id) && findBot(id)) markRunsReported(id, started); },
+  // Resolves once the marker is saved, or could not be: the chat remembers
+  // what it was given either way (chat.reportedRuns), so a failed save only
+  // costs a repeated report after a restart.
+  async reported(id, started) {
+    if (!validBotId(id) || !findBot(id)) return false;
+    try { await markRunsReportedAsync(id, started); return true; } catch { return false; }
+  },
 });
 
 // History without what belongs to a bot: the conversation of its chat and the
@@ -104,13 +110,13 @@ export async function botActionFromDesktop(id, action, payload) {
     await updateBotAsync(id, { name: payload.name, mission: payload.mission, schedule: payload.schedule, approvalMode: editorApprovalMode(payload.approvalMode) });
   } else if (action === 'notebook') {
     if (!shortText(payload, MAX_NOTEBOOK_CHARS + 1_000)) throw new Error('Invalid notebook.');
-    writeNotebook(id, payload, { by: 'user' });
+    await writeNotebookAsync(id, payload, { by: 'user' });
   } else if (action === 'restore-notebook') {
     if (payload !== null && payload !== undefined && !Number.isSafeInteger(payload)) throw new Error('Invalid notebook version.');
-    restorePreviousNotebook(id, { expect: payload ?? null });
+    await restorePreviousNotebookAsync(id, { expect: payload ?? null });
   } else if (action === 'restore-notebook-version') {
     if (!Number.isSafeInteger(payload) || payload < 1) throw new Error('Invalid notebook version.');
-    restoreNotebookVersion(id, payload);
+    await restoreNotebookVersionAsync(id, payload);
   } else throw new Error('Unknown bot action.');
   return botsView();
 }
