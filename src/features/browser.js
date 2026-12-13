@@ -14,6 +14,7 @@ import {
   BROWSER_OPERATIONS, BROWSER_FIELDS, browserOperationEffect, browserOperationGuide, validateBrowserCall, KEY_NAMES,
   MAX_READ_CHARS, MAX_SNAPSHOT_ITEMS, MAX_WAIT_MS, MAX_FILL_FIELDS, MAX_BOOKMARK_TITLE_CHARS, MAX_BOOKMARK_NOTE_CHARS,
 } from "../browser/operations.js";
+import { uploadEffect, UPLOAD_RISK } from "../browser/upload-approval.js";
 
 export const BROWSER_TOOL_NAME = "browser";
 const UNAVAILABLE = "Wingman's browser is only available in the desktop app, with its window open. Use web_fetch for public pages, or tell the user this step needs the desktop app.";
@@ -127,14 +128,17 @@ export async function browserTool(args = {}, context = {}) {
 }
 
 // What an approval prompt shows: the control and page behind the ids, and
-// for a form that is filled in or sent, what that does in plain words.
+// for a form that is filled in or sent, or files that leave the computer,
+// what that does in plain words.
 async function approvalDetail(args = {}, context = {}) {
   const { operation, args: checked } = validateBrowserCall(args);
   const host = browserHost();
   const chat = context?.chatId ?? null;
   const text = await host?.describe?.(operation, checked, { chat });
-  const effect = formEffect(operation, checked, () => String(host?.pageSite?.(checked, { chat }) ?? ""));
-  return { approval_text: String(text || operation), ...(effect ? { effect } : {}) };
+  const site = () => String(host?.pageSite?.(checked, { chat }) ?? "");
+  const upload = operation === "upload";
+  const effect = upload ? uploadEffect(checked, site()) : formEffect(operation, checked, site);
+  return { approval_text: String(text || operation), ...(effect ? { effect } : {}), ...(upload ? { risk: UPLOAD_RISK } : {}) };
 }
 
 // A fill or typed text that is sent (submit_ref, submit), or a fill that is

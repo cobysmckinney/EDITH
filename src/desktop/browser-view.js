@@ -42,6 +42,7 @@ import { certificateChoices, certificateSite, certificateWaitNote, checkCertific
 import { recordDiagnostic } from "../diagnostics.js";
 import { shortcutFor } from "./shortcuts.js";
 import { fillApprovalText, typedText } from "../browser/fill-form.js";
+import { uploadApprovalText } from "../browser/upload-approval.js";
 import { pageMenuTemplate } from "../browser/page-menu.js";
 import { createBookmarkStore, bookmarkMatches, MAX_LISTED_BOOKMARKS } from "../browser/bookmarks.js";
 import { activityOf, targetName } from "../browser/activity.js";
@@ -141,6 +142,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   const closedTabs = [];
   // Each scope's active tab: the one its panel shows (#809 builds on it).
   const activeTabs = new Map();
+  // The pages not destroyed yet, closed ones included: any of them may still
+  // ask for a client certificate.
+  const openPages = new Set();
   let mainWindow = null, holder = null, browserSession = null;
   let panelBounds = null, nextTab = 1, nextDownload = 1, nextCertificateRequest = 1, disposed = false, stateTimer = null, choosingFiles = false;
   // The chat the window shows (decided in the main process); null: none yet.
@@ -296,13 +300,20 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return request ? { id: request.id, site: request.site, choices: request.choices } : null;
   }
 
+  // Once disposed, the listener stays until the last page is gone: a page
+  // still closing would otherwise get Electron's default.
+  function stopAnsweringCertificates() {
+    if (disposed && !openPages.size) app.removeListener("select-client-certificate", onCertificateRequest);
+  }
+
   // A site asks one of the browser's tabs for a client certificate: the
   // request waits for the user's choice in the Browser panel.
   function onCertificateRequest(event, contents, url, list, callback) {
-    const tab = [...tabs.values()].find((item) => item.view.webContents === contents);
-    // Not a page of this browser: Electron's own handling stands.
-    if (!tab || disposed) return;
+    // Never Electron's own handling: it sends the first certificate unasked.
     event.preventDefault();
+    const tab = disposed ? null : [...tabs.values()].find((item) => !item.unloaded && item.view.webContents === contents);
+    // Not a live tab (closed, unloaded, or Wingman is quitting): no certificate.
+    if (!tab) { callback(); return; }
     recordDiagnostic("browser_certificate_request", { count: list.length });
     if (tab.certificateRequests.length >= MAX_CERTIFICATE_REQUESTS) { callback(); return; }
     const offered = list.slice(0, MAX_CERTIFICATE_CHOICES);
@@ -663,8 +674,13 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       publish();
     });
     contents.on("before-input-event", (event, input) => { if (shortcut(tab, input)) event.preventDefault(); });
+    openPages.add(contents);
     // A page unloaded here is not the tab going away.
-    contents.once("destroyed", () => { if (tab.view === viewInstance && !tab.unloaded) forget(tab); });
+    contents.once("destroyed", () => {
+      openPages.delete(contents);
+      if (tab.view === viewInstance && !tab.unloaded) forget(tab);
+      stopAnsweringCertificates();
+    });
   }
 
   // A tab of its own for a chat, a run or (scope "") a caller that is
@@ -1591,7 +1607,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       case "select": return `Choose ${args.options.map(quoted).join(", ")} in ${target}${page}`;
       // Every field and its value, since one approval covers them all.
       case "fill": return `${fillApprovalText(args, live ? await live.driver.describeFill(args.fields, args.submit_ref) : null)}${page}`;
-      case "upload": return `Attach ${args.files.length} file${args.files.length === 1 ? "" : "s"} (${args.files.map((path) => basename(path)).join(", ")}) to ${target}${page}`;
+      case "upload": return `${uploadApprovalText(args.files, target)}${page}`;
       case "dialog": {
         const open = live?.driver.pendingDialog();
         return `${args.accept ? "Accept" : "Dismiss"} the page's ${open ? `${open.type} dialog ${quoted(open.message)}` : "dialog"}${page}`;
@@ -1675,7 +1691,6 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (disposed) return;
       disposed = true;
       clearTimeout(stateTimer);
-      app.removeListener("select-client-certificate", onCertificateRequest);
       for (const tab of [...tabs.values()]) {
         tab.handoff?.answer?.("closed");
         endTakeOver(tab, "closed");
@@ -1683,6 +1698,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
         try { if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false }); } catch { /* already gone */ }
       }
       tabs.clear();
+      stopAnsweringCertificates();
       if (holder && !holder.isDestroyed()) holder.destroy();
       holder = null;
       visits.flush();
