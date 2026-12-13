@@ -2,7 +2,7 @@
 //
 //   renew     re-sign the live manifest with a new expiry and nothing else
 //             changed, so a channel never reaches the date every installed
-//             copy refuses it (`wingman-release nightly` renews any channel
+//             copy refuses it (release-manage.yml renews, daily, any channel
 //             within RENEW_WITHIN_DAYS of it)
 //   pause     re-sign the release before the newest one, keeping its own
 //             releasedAt: nobody new takes the newest release, copies on it
@@ -12,14 +12,13 @@
 //             update (isNewer, src/update/release.js: another commit,
 //             released later)
 //
-// Every manifest the release server signs, and every live one it reads, is
-// kept in a history folder (WINGMAN_RELEASE_MANIFESTS, on the release server
-// /var/lib/wingman-release/manifests/<channel>/). Pause and rollback re-sign
-// from it, and only what the release key signed: each kept file is checked
-// against its kept signature before it is used.
+// Every manifest the release workflows sign is kept in a history folder
+// (history/ on the release-state branch, scripts/release-state.js). Pause and
+// rollback re-sign from it, and only what the release key signed: each kept
+// file is checked against its kept signature before it is used.
 //
-// Node.js built-ins and src/update only: the release server runs this
-// without npm ci.
+// Node.js built-ins and src/update only: the job that holds the release key
+// runs this without npm ci.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { signRelease, verifyRelease } from "../src/update/signing.js";

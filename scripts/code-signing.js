@@ -1,8 +1,11 @@
 // Authenticode signatures for the PowerShell scripts a release ships, made
 // with Azure Artifact Signing (SignTool and Microsoft's signing dlib), so
 // they run where policy allows only signed scripts (AllSigned, App Control).
-// scripts/release-ftp.js signs them before naming files by their content, so
-// the signed manifest's SHA-256 covers the signed bytes.
+// They are signed before scripts/release-build.js --seal names files by their
+// content, so the signed manifest's SHA-256 covers the signed bytes. The
+// release workflow signs with the Artifact Signing action; these tools sign
+// on the desktop (signStaged, scripts/release-build.js), and --seal checks
+// every signature with hasValidSignature.
 //
 // The signing tools live outside the repository, in EDITH_SIGNING_DIR
 // (default %LOCALAPPDATA%\ArtifactSigning), laid out as Microsoft's packages

@@ -39,5 +39,6 @@ Other platforms can use a separately approved executable through
 another Electron version: put the official archive's version, size and
 SHA-256 in the manifest (as `source`, or as the manifest itself), update the
 tested-version check in `src/desktop/launch.js`, then run
-`node scripts/sign-electron.js --upload <content/ upload address>`, which
-builds, uploads and checks the signed archive and rewrites the manifest.
+`node scripts/sign-electron.js --new-approval` (only once the new runtime is
+approved), which builds and checks the signed archive, rewrites the manifest
+and prints the command that publishes the archive in its own GitHub release.

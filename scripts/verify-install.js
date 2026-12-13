@@ -1,7 +1,7 @@
 // Checks a copy of Wingman that site/public/install.mjs just installed. The
-// Publish workflow runs it against the live release server after an upload,
-// so a release that cannot be installed or started fails the run before it
-// is recorded as a GitHub release.
+// release workflow (.github/workflows/release.yml) runs it on the candidate
+// served from the runner, so a release that cannot be installed or started
+// fails the run before it is published, and again on the live release.
 //   node scripts/verify-install.js --dir <folder> --commit <hex>
 //        [--desktop] [--site <url>]
 //   --commit   the commit that was published; the installed release.json

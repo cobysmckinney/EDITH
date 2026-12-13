@@ -230,7 +230,10 @@ test("release.yml: nightly beta from next, stable from master by hand, and the s
   for (const job of ["candidate-linux", "candidate-windows"]) {
     assert.match(all[job], /node scripts\/release-candidate\.js serve --release release\/build\/release --deps release\/build\/deps/);
     assert.match(all[job], /node site\/public\/install\.mjs --dir "\$RUNNER_TEMP\/candidate" --channel "\$CHANNEL" --base/);
+    assert.match(all[job], /node scripts\/verify-install\.js --dir "\$RUNNER_TEMP\/candidate" --commit "\$SHA"/);
   }
+  assert.match(all["candidate-windows"], /verify-install\.js[^\n]*--desktop/);
+  assert.match(all["live-check"], /node scripts\/verify-install\.js --dir "\$RUNNER_TEMP\/live" --commit "\$SHA"/);
   assert.match(all["candidate-windows"], /release-candidate\.js check-signatures/);
   assert.match(all["candidate-windows"], /release-candidate\.js bridge-test --state release\/state --channel "\$CHANNEL" --base "\$BASE" --commit "\$SHA"/);
   assert.match(all.publish, /needs: \[plan, draft, candidate-linux, candidate-windows\]/);

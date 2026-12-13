@@ -622,7 +622,7 @@ permission (camera, screen, notifications, ...) is refused.
 | Method | Resolves to | Notes |
 | --- | --- | --- |
 | `status()` | `DictationView` | Poll it (the page uses 500 ms) while `phase` is `downloading`. |
-| `download()` | `DictationView` | Starts the one-time model download (files pinned by size and SHA-256 in `src/dictation/parakeet-model.json`, from the release server's `models/<id>/`) and resolves at once. |
+| `download()` | `DictationView` | Starts the one-time model download (files pinned by size and SHA-256 in `src/dictation/parakeet-model.json`, from the `model-<id>` GitHub release, or the website's `models/<id>/` where it lacks a file) and resolves at once. |
 | `cancel()` | `DictationView` | Stops a download; files already verified are kept for the next try. |
 | `remove()` | `DictationView` | Deletes the model from `~/.edith/models`. Refused while it downloads or transcribes. |
 | `prepare()` | `boolean` | A recording started: loads the model while the user speaks. False when it is not installed. |

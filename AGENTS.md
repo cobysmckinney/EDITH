@@ -203,9 +203,7 @@ that protect the folder by name match every name it has had or will have.
   install anything without verifying the Ed25519 signature on the manifest
   against src/update/release-key.js and every downloaded file's SHA-256 from
   that signed manifest. The private release key never enters the repository.
-  The release server (`wingman-release`, scripts/release-server/) and
-  publish.yml no longer publish: do not run them to release, and the server's
-  nightly timer must be disabled. Release notes come from those fragments
+  Release notes come from those fragments
   (scripts/release-notes.js): a stable's are its committed
   docs/releases/<X.Y>.md, and a stable without it is refused.
   Stored versions have three parts (`YY.Q.N`, stamped by the release

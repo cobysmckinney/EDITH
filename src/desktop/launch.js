@@ -402,8 +402,8 @@ export function preparedDesktopRuntime({ env = process.env, platform = process.p
 
 // Importing the electron npm entrypoint downloads the binary when it is absent.
 // Resolve its installed files directly instead. On Windows x64 the pinned
-// runtime from electron-runtime.json is used, downloaded once from Wingman's
-// release server and verified; other platforms never download anything.
+// runtime from electron-runtime.json is used, downloaded once from its
+// GitHub release and verified; other platforms never download anything.
 export async function resolveElectronExecutable({
   env = process.env,
   platform = process.platform,

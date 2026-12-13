@@ -20,7 +20,6 @@ import {
   assertFilesPublished, betaRollbackConflict, channelReleases, chooseTarget, keepManifest, liveManifest, manifestBytes,
   readHistory, renewChannels, renewalDue, signManifest, withdrawRelease,
 } from "../scripts/release-manifests.js";
-import { checkRename, goLive } from "../scripts/release-upload.js";
 
 const keys = generateReleaseKeyPair();
 const trusted = [keys.publicKey];
@@ -345,64 +344,4 @@ test("a pause or rollback stops before anything changes when the release's files
   await assert.rejects(assertFilesPublished(raw, { base: "https://example.test/content/", head }), /modules\/x\.zip is not on the server whole \(HTTP 404/);
   answers["https://example.test/content/modules/x.zip"] = [200, "7"];
   await assertFilesPublished(raw, { base: "https://example.test/content/", head });
-});
-
-// Reads curl's arguments as the FTP commands it sends: STOR of the file,
-// then the commands quoted to run after it.
-function fakeCurl(failures = {}) {
-  const log = [];
-  let calls = 0;
-  const run = (command, args, options) => {
-    assert.equal(command, "curl");
-    assert.match(options.input, /^user = "/, "the account comes on stdin");
-    calls += 1;
-    const url = new URL(args.at(-1));
-    const after = args.flatMap((arg, index) => (args[index - 1] === "-Q" ? [arg] : []));
-    assert.ok(after.every((quoted) => quoted.startsWith("-")), "every command runs after the transfer");
-    if (failures[calls]) { log.push(`STOR ${url.pathname} failed`); return { status: 18, stderr: "curl: (18) 426 Failure writing network stream" }; }
-    log.push(`STOR ${url.pathname}`, ...after.map((quoted) => `  ${quoted.slice(1)}`));
-    return { status: 0, stderr: "" };
-  };
-  return { run, log };
-}
-
-test("a manifest goes live by renaming: both files under temporary names first, the .json renamed last", () => {
-  const curl = fakeCurl();
-  goLive("ftp://example.test:2121/content/", "stable", { json: "out/stable.json", sig: "out/stable.json.sig" }, 'user = "u:p"\n', { run: curl.run, suffix: "part-1", log: () => {} });
-  assert.deepEqual(curl.log, [
-    "STOR /content/channels/stable.json.sig.part-1",
-    "STOR /content/channels/stable.json.part-1",
-    "  RNFR stable.json.sig.part-1",
-    "  RNTO stable.json.sig",
-    "  RNFR stable.json.part-1",
-    "  RNTO stable.json",
-  ]);
-
-  // A failed transfer sends both again: a retry never depends on what the failed attempt left.
-  const flaky = fakeCurl({ 2: true });
-  goLive("ftp://example.test:2121/content", "beta", { json: "b.json", sig: "b.json.sig" }, 'user = "u:p"\n', { run: flaky.run, suffix: "part-2", log: () => {} });
-  assert.deepEqual(flaky.log, [
-    "STOR /content/channels/beta.json.sig.part-2",
-    "STOR /content/channels/beta.json.part-2 failed",
-    "STOR /content/channels/beta.json.sig.part-2",
-    "STOR /content/channels/beta.json.part-2",
-    "  RNFR beta.json.sig.part-2", "  RNTO beta.json.sig", "  RNFR beta.json.part-2", "  RNTO beta.json",
-  ]);
-  const down = fakeCurl({ 1: true, 3: true, 5: true });
-  assert.throws(() => goLive("ftp://example.test/content/", "beta", { json: "b", sig: "s" }, 'user = "u:p"\n', { run: down.run, suffix: "x", log: () => {} }),
-    /channels\/beta\.json did not go live: curl: \(18\)/);
-  assert.equal(down.log.some((line) => line.includes("RNTO")), false, "nothing renamed");
-});
-
-test("wingman-release check tries a rename over an existing file, then removes it", () => {
-  const curl = fakeCurl();
-  const lines = [];
-  checkRename("ftp://example.test/content/", "probe", 'user = "u:p"\n', { run: curl.run, suffix: "part-3", log: (line) => lines.push(line) });
-  assert.deepEqual(curl.log, [
-    "STOR /content/channels/.wingman-release-check.part-3-1", "  RNFR .wingman-release-check.part-3-1", "  RNTO .wingman-release-check",
-    "STOR /content/channels/.wingman-release-check.part-3-2", "  RNFR .wingman-release-check.part-3-2", "  RNTO .wingman-release-check", "  DELE .wingman-release-check",
-  ]);
-  assert.match(lines.at(-1), /atomically/);
-  const refused = (command, args) => (args.some((arg) => arg.startsWith("-RNTO")) ? { status: 21, stderr: "curl: (21) QUOT command failed with 553" } : { status: 0 });
-  assert.throws(() => checkRename("ftp://example.test/content/", "probe", "", { run: refused, log: () => {} }), /could not rename a file in channels\/ \(curl: \(21\)/);
 });

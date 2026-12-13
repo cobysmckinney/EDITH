@@ -576,6 +576,8 @@ pages still follow `master`.
 
 ### 5.3 The old host
 
+Deleted by the owner on 2026-12-13 (P6, without the 30-day wait).
+
 - At cut-over: stop the nightly timer, so the host freezes and keeps serving
   signed bytes identical to what Pages serves.
 - Keep it running, unchanged, for 30 days as the DNS rollback target.
@@ -646,6 +648,9 @@ Each is safe alone: nothing changes for installed copies until the cut-over
 7. **P6. Retire.** Delete what 5.1 lists and rewrite the documentation (5.2).
    Merge 30 days after P5 without a DNS rollback, keeping the `release-ftp.js`
    wrapper until then.
+   **Done 2026-12-13.** At the owner's choice the old host was deleted on
+   that day, without the 30-day wait, so the wrapper went with the rest of
+   5.1 at once.
 8. **P7. Follow-ups.** #740's automatic stable PRs, #741 (after decision G),
    #738's platform builds, and removing the format-2 fallback from the client
    (27.2).
@@ -714,7 +719,8 @@ At P5:
 - **Pages or DNS fails at cut-over:** point `agent.ascii.computer` back to the
   old host's A record (TTL 300). The frozen host serves validly signed, at
   worst older, manifests. 6.4 sees nothing newer and keeps working. Keep the
-  host for 30 days for this.
+  host for 30 days for this. (No longer possible: the old host was deleted
+  on 2026-12-13, P6.)
 - **A release fails before go-live:** the draft is never published. Delete
   it. Nothing reached clients.
 - **A bad release is live:** `release-manage.yml pause|rollback <channel>`
@@ -722,10 +728,13 @@ At P5:
   target, whose files stay on Pages for 30 days.
 - **Actions or Pages are down while a release must be withdrawn:**
   1. sign the pause or rollback manifest on the owner's desktop with
-     `release-manifests.js` (the key is there);
+     `release-manifests.js` (the key is there; `scripts/release-state.js
+     pause|rollback` runs it on a checkout of `release-state`);
   2. commit it to `release-state`;
-  3. if Pages cannot deploy, move DNS back to the frozen host and upload the
-     manifest with the `release-ftp.js` wrapper (until P6 + 30 days).
+  3. Pages deploys it at its next run. Since P6 (2026-12-13) there is no
+     fallback beyond that: the frozen host and its FTP upload no longer
+     exist, so while Pages cannot deploy, the change waits on
+     `release-state`.
 
 ---
 

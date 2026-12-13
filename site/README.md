@@ -59,10 +59,10 @@ an artifact. Pages sets no security headers and serves the installers by their
 extension's type ([the GitHub Releases plan](../docs/github-releases-plan.md),
 4.4), and publishes at most 1 GB, so a site over 900 MB is refused.
 
-`agent.ascii.computer` has to be a CNAME to GitHub Pages, set as the custom
-domain in the repository's Pages settings (plan 4.2 and 6.2). Until it is, the
-name is served by [the old release server](#the-old-release-server)'s web
-host, and nothing the workflows publish or deploy reaches it.
+`agent.ascii.computer` is a CNAME to GitHub Pages, set as the custom domain
+in the repository's Pages settings (plan 4.2 and 6.2). Pages is its only host:
+the old release server, which served it and published releases until the
+cut-over, was deleted on 2026-12-13.
 
 ## Publishing a release
 
@@ -153,59 +153,10 @@ Installed copies and the website installer refuse a manifest 180 days after it
 was signed. The same workflow renews, daily, every live manifest within 45
 days of that, which keeps stable (one new release a quarter) from reaching it.
 
-## The old release server
-
-A small Debian container on the home network (`release.home.arpa`), running
-`wingman-release` (`scripts/release-server/`). It published releases until the
-cut-over, to the FTP tree of a web host that also served the site. Both are
-kept only as the way back until phase P6 of the plan retires them.
-
-**Disable its nightly timer** (00:00 Pacific; it runs
-`wingman-release nightly`):
-
-```
-sudo systemctl disable --now wingman-release-nightly.timer
-```
-
-Left on, the server and the GitHub nightly each sign and publish their own
-beta. The repository cannot show whether the timer is disabled: check with
-`sudo wingman-release status`. `setup.sh` enables it, so disable it again
-after running that. Do not run `stable`, `beta` or `nightly`, and do not run
-`.github/workflows/publish.yml`, the former fallback that uploads to the same
-host.
-
-| Command | What it does |
-| --- | --- |
-| `sudo wingman-release status` | Shows what each channel serves, when each manifest expires, the last runs and the next nightly |
-| `sudo wingman-release check` | Tests the key, the upload account, GitHub and the web host; publishes nothing |
-| `sudo wingman-release renew [stable\|beta]` | Re-signs the old host's live manifest with a new expiry |
-| `sudo wingman-release pause <channel> [commit] [--force]` | Takes the newest release back, on the old host only |
-| `sudo wingman-release rollback <channel> [commit] [--force]` | Moves copies reading the old host back, as above |
-| `sudo wingman-release site [commit]` | Deploys the website to the old web host |
-| `sudo wingman-release stable [--fix]`, `beta [commit]`, `nightly` | Publish to the old host. Not used since the cut-over |
-
-The `renew`, `pause`, `rollback` and `site` commands matter only while, or
-again when, `agent.ascii.computer` points at the old host. The kept manifests
-are in `/var/lib/wingman-release/manifests/`, each run is logged in
-`/var/lib/wingman-release/logs/`, and only one runs at a time. A release
-published from there records its version and title as the workflows do
-(stamped by `scripts/release-version.js`).
-
-**Settings and secrets** are in `/etc/wingman-release/`, readable by root and
-the `wingman` service account only:
-
-| File | What |
-| --- | --- |
-| `config` | `SITE_HOST`, `PLATFORMS` (default `win32-x64`) |
-| `release-key.pem` | the release key |
-| `ftp-password` | the `edith-release` upload password |
-| `github-token` | fine-grained token: this repository only, Contents read/write |
-| `site-key` | SSH key for the web host's deploy command (`site-deploy-command`) |
-
-Uploads go over explicit FTPS only to port 2121. The web host runs Caddy,
-serving `/content/` from the upload folder and everything else from a copy of
-`site/public` that only `edith-site-update` writes. Retiring both, and what to
-remove, is in the plan, 5.3.
+Should Actions or Pages be down when a release must be withdrawn, the pause or
+rollback is signed on the owner's desktop and committed to `release-state` by
+hand ([Releases on GitHub](../docs/maintaining.md#releases-on-github)); Pages
+serves it at its next deployment.
 
 ## The installers
 

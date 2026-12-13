@@ -26,7 +26,7 @@
 // There are no date gates: Wingman 27 ships as 27.1.0 when it is done
 // (owner decision, #825), not on a quarterly train.
 //
-// scripts/release-ftp.js stamps each release it builds with this; a release
+// scripts/release-build.js stamps each release it builds with this; a release
 // workflow can call the command line directly:
 //
 //   node scripts/release-version.js stamp --channel stable|beta [--fix]
@@ -128,9 +128,8 @@ function checkGuards(kind, version, { legacy, liveStable, liveBeta }) {
 // "fix"). liveStable, liveBeta: the versions the channels serve now (or
 // null); known: every beta version published or kept, to number a second
 // build of a day. override: publish exactly that version, unchecked but for
-// the form every installed copy accepts. expect: the version a tag names
-// (the Publish workflow), or the release workflow planned; for stable, the
-// train or the fix that gives it.
+// the form every installed copy accepts. expect: the version the release
+// workflow planned; for stable, the train or the fix that gives it.
 export function stampVersion({ kind, packageVersion, liveStable = null, liveBeta = null, known = [], now = Date.now(), override = null, expect = null }) {
   if (!KINDS.includes(kind)) throw new Error(`Unknown release kind ${kind}: beta, stable or fix.`);
   if (override !== null) {
