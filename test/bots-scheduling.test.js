@@ -794,9 +794,12 @@ test("the background scheduler keeps its claim fresh for as long as it holds it"
 });
 
 const MAIN = fileURLToPath(new URL("../src/main.js", import.meta.url));
+// The child keeps this file's data folder: left to itself, a start in an
+// empty home makes ~/.wingman (#765), which CONFIG_DIR here does not follow.
+const childEnv = { ...process.env, HOME: home, USERPROFILE: home, WINGMAN_HOME: CONFIG_DIR };
 
 test("a sign-in start with the switch off exits at once and runs nothing", () => {
-  const result = spawnSync(process.execPath, [MAIN, "scheduler", "--sign-in"], { env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: "utf8", timeout: 60_000 });
+  const result = spawnSync(process.execPath, [MAIN, "scheduler", "--sign-in"], { env: childEnv, encoding: "utf8", timeout: 60_000 });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Run when Wingman is closed is off; exiting\./);
   assert.equal(existsSync(join(CONFIG_DIR, "scheduler.lock")), false);
@@ -805,7 +808,7 @@ test("a sign-in start with the switch off exits at once and runs nothing", () =>
 test("a second background scheduler exits instead of waiting", () => {
   mkdirSync(CONFIG_DIR, { recursive: true });
   writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid }));
-  const result = spawnSync(process.execPath, [MAIN, "scheduler"], { env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: "utf8", timeout: 60_000 });
+  const result = spawnSync(process.execPath, [MAIN, "scheduler"], { env: childEnv, encoding: "utf8", timeout: 60_000 });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Another Wingman background scheduler \(pid \d+\) is already running; exiting\./);
 });
