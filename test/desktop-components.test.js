@@ -158,7 +158,10 @@ test("the sidebar has Needs you, Chats and Bots, then labelled places, and a cha
   assert.match(html, /<button id="new-chat" type="button" class="new-chat"/);
   const attention = html.slice(html.indexOf('<ul id="attention-list"'), html.indexOf("</ul>", html.indexOf('<ul id="attention-list"')));
   assert.match(attention, new RegExp(`<li class="chat-item status-awaiting_approval selected" data-chat-id="${waiting.chatId}">`), "the waiting chat is under Needs you");
-  assert.match(attention, /<span class="chat-title">Clear out last year&#x27;s build folders under builds\.<\/span><span class="chat-sub">Needs approval/);
+  assert.match(attention, /<span class="chat-title">Clear out last year&#x27;s build folders under builds\.<\/span> <span class="chat-sub">Needs approval/);
+  // The row's name says its status (#759); the badge's count is said in words.
+  assert.match(attention, /aria-label="Clear out last year&#x27;s build folders under builds\., needs approval(, [^"]+)?"/);
+  assert.match(html, /<span class="chat-badge" title="Chats waiting on you" aria-hidden="true">1<\/span><span class="sr-only">, 1 waiting on you<\/span>/);
   assert.match(html, /<span>Needs you<\/span><span class="chat-badge"/);
   // One Chats band: working, unread and idle chats together, pinned first, then newest. A Done chat is in History, not here.
   const chat = (id, over) => ({ id, title: `Chat ${id.slice(-1)}`, status: "idle", createdAt: 1, lastActivity: 1, ready: true, ...over });
@@ -168,14 +171,14 @@ test("the sidebar has Needs you, Chats and Bots, then labelled places, and a cha
     chat("chat-00000000000d", { title: '<img src=x onerror="alert(1)">' }), chat("chat-00000000000e", { status: "done", createdAt: 4 }),
     chat("chat-00000000000f", { kept: true, createdAt: 0 }),
   ] });
-  const groups = [...grouped.matchAll(/<section class="side-group (\w+)-group" aria-label="([^"]+)">/g)].map((match) => match[2]);
+  const groups = [...grouped.matchAll(/<section class="side-group (\w+)-group" role="group" aria-label="([^"]+)">/g)].map((match) => match[2]);
   assert.deepEqual(groups, ["Chats", "Bots"], "no Needs you while nothing waits, and no Settled group");
   const chatsBand = grouped.slice(grouped.indexOf('<ul id="chats-list"'), grouped.indexOf("</ul>", grouped.indexOf('<ul id="chats-list"')));
   assert.deepEqual([...chatsBand.matchAll(/data-chat-id="chat-00000000000(\w)"/g)].map((match) => match[1]), ["f", "e", "b", "a", "d"]);
-  assert.match(grouped, /data-chat-id="chat-00000000000a"><button type="button" class="chat-open" title="Chat a — Working"><span class="chat-icon chat-icon-working" aria-hidden="true"><span class="spinner"><\/span><\/span>/);
-  assert.match(grouped, /data-chat-id="chat-00000000000e"><button type="button" class="chat-open" title="Chat e — Finished"><span class="chat-icon chat-icon-done" aria-hidden="true">✓<\/span>/, "a result not read yet has its check");
+  assert.match(grouped, /data-chat-id="chat-00000000000a"><button type="button" class="chat-open" aria-label="Chat a, working(, [^"]+)?" title="Chat a — Working"><span class="chat-icon chat-icon-working" aria-hidden="true"><span class="spinner"><\/span><\/span>/);
+  assert.match(grouped, /data-chat-id="chat-00000000000e"><button type="button" class="chat-open" aria-label="Chat e, finished(, [^"]+)?" title="Chat e — Finished"><span class="chat-icon chat-icon-done" aria-hidden="true">✓<\/span>/, "a result not read yet has its check");
   assert.doesNotMatch(grouped, /chat-00000000000c|settled-list|>Clear</, "the Done chat is not listed, and nothing clears");
-  assert.match(grouped, /data-chat-id="chat-00000000000f"><button type="button" class="chat-open" title="Chat f">[^]*?<span class="chat-pin" aria-hidden="true">/, "a pinned chat shows its pin");
+  assert.match(grouped, /data-chat-id="chat-00000000000f"><button type="button" class="chat-open" aria-label="Chat f, pinned(, [^"]+)?" title="Chat f">[^]*?<span class="chat-pin" aria-hidden="true">/, "a pinned chat shows its pin");
   assert.doesNotMatch(grouped, /class="chat-close"|class="chat-settle"/, "Done and Delete are in the chat, not on its row");
   assert.doesNotMatch(grouped, /<img/);
   assert.match(grouped, /<span class="chat-title">&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;<\/span>/);
@@ -189,7 +192,8 @@ test("the sidebar has Needs you, Chats and Bots, then labelled places, and a cha
   assert.deepEqual([...botsBand.matchAll(/data-(bot|task)-id="(\w+)"/g)].map((match) => `${match[1]}:${match[2]}`), ["bot:b1", "task:t1", "task:t2"]);
   assert.match(withTasks, /<span>Bots<\/span><span class="group-count">3<\/span>/);
   assert.match(botsBand, /<li class="bot-item task-item bot-idle" data-task-id="t1">/);
-  assert.match(botsBand, /<span class="chat-title">Clean &lt;b&gt;Downloads&lt;\/b&gt;<\/span><span class="chat-sub">Next in 1 hour<\/span>/);
+  assert.match(botsBand, /<span class="chat-title">Clean &lt;b&gt;Downloads&lt;\/b&gt;<\/span> <span class="chat-sub">Next in 1 hour<\/span>/);
+  assert.match(botsBand, /aria-label="Clean &lt;b&gt;Downloads&lt;\/b&gt;, Next in 1 hour"/);
   assert.match(botsBand, /data-task-id="t2">[^]*?<span class="chat-sub">2 new results<\/span>/, "a paused task's new results show");
   assert.match(botsBand, /aria-label="Run Timesheet reminder now"/);
   // Places are labelled rows; Help and Settings at the foot; no More menu and no icon row.
