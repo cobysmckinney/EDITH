@@ -15,6 +15,7 @@ import { everyPowerShell, spawnPowerShell, spawnPowerShellSync } from "./powersh
 import { DETECTION_KEY, DETECTION_KEY_POWERSHELL, DETECTION_VALUE, SET_DETECTION_VERSION, detectionRemovalLine, detectionScript, detectionUpdateLines, writeDetectionVersion } from "../src/update/detection.js";
 import { elevatedSteps } from "../src/update/elevate.js";
 import { adminRemovalScript, runUninstall } from "../src/update/uninstall.js";
+import { UPDATE_TASK_USAGE } from "../src/update/update-cli.js";
 
 const installPs1 = readFileSync(new URL("../site/public/install.ps1", import.meta.url), "utf8");
 const setupPs1 = readFileSync(new URL("../scripts/install-wingman.ps1", import.meta.url), "utf8");
@@ -77,6 +78,16 @@ test("the page's detection rule is the value install.ps1, updates and uninstalls
   assert.ok(SET_DETECTION_VERSION.includes(`$key = '${DETECTION_KEY_POWERSHELL}'`));
   assert.ok(SET_DETECTION_VERSION.some((line) => line.includes(`-Name '${DETECTION_VALUE}'`)));
   assert.equal(detectionRemovalLine(), `Remove-Item -LiteralPath '${DETECTION_KEY_POWERSHELL}' -Recurse -Force -ErrorAction SilentlyContinue`);
+});
+
+// The page points IT to the update task (#952) rather than to re-running the installer.
+test("the page's update-task command turns the task on with this copy's launcher on the pinned runtime", () => {
+  const command = pageCommands.find((entry) => entry.includes(" update-task on"));
+  const folder = `win32-x64-v${runtimePin.version}-${runtimePin.sha256.slice(0, 12)}`;
+  assert.equal(command, `%SystemRoot%\\System32\\cmd.exe /d /s /c "set ELECTRON_RUN_AS_NODE=1&& "%ProgramW6432%\\Wingman\\electron\\${folder}\\electron.exe" "%ProgramW6432%\\Wingman\\app\\src\\main.js" update-task on --runtime-dir "%ProgramW6432%\\Wingman\\electron""`);
+  assert.ok(UPDATE_TASK_USAGE.includes("update-task on --runtime-dir <folder>"), "the arguments update-task takes");
+  assert.ok(page.includes("`\\Wingman\\Update`") && page.includes("installing.md#automatic-updates-under-program-files"));
+  assert.doesNotMatch(page, /does not yet register an update task/);
 });
 
 test("the page's silent uninstall runs this copy's uninstall on the pinned runtime under Program Files", async () => {

@@ -73,7 +73,7 @@ Options are environment variables, so a command that sets one starts the script 
 
 The exit code is **0** when Wingman is installed, updated or already up to date, and **1** when it is not, or when the desktop runtime would not start once installed; the reason is in the output. Nothing is left half installed: a copy is moved into place in one step.
 
-As SYSTEM it installs Wingman and its runtime under `C:\Program Files\Wingman`, creates the shortcuts for every user and records the version for detection. Each user's data folder is made the first time they open Wingman. The `wingman` terminal command, a maintenance tool, is not created for each user.
+As SYSTEM it installs Wingman and its runtime under `C:\Program Files\Wingman`, creates the shortcuts for every user, records the version for detection and turns on the [update task](#updates). Each user's data folder is made the first time they open Wingman. The `wingman` terminal command, a maintenance tool, is not created for each user.
 
 ## Detection rule
 
@@ -84,11 +84,19 @@ A copy installed for every user records the version it runs in the registry:
 
 In Intune, use a registry detection rule on that key and value with "Value exists" (or a string comparison when a deployment must bring a given version). In Configuration Manager, a Registry setting in HKEY_LOCAL_MACHINE, key `SOFTWARE\Wingman`, value `Version`, without "associated with a 32-bit application on 64-bit systems".
 
-The install script writes it after it installs or updates a copy under Program Files, or finds one already up to date; an update installed from Settings, Updates writes it too, and uninstalling removes it. A copy in a user's own folder has none. A copy installed before Wingman 27.1, or last updated by one, has no value until the install script, or an update from 27.1 or later, runs on it.
+The install script writes it after it installs or updates a copy under Program Files, or finds one already up to date; the Wingman Update task (below) writes it after each run that installs a release or finds the copy up to date, an update installed from Settings, Updates writes it too, and uninstalling removes it. A copy in a user's own folder has none. A copy installed before Wingman 27.1, or last updated by one, has no value until the install script, the update task or an update from 27.1 or later runs on it.
 
 ## Updates
 
-Run as SYSTEM again, the same install command brings an installed copy up to date in place: the newer release is installed beside the running one and starts the next time Wingman does, so nobody's open window is interrupted. A recurring deployment (or a new app version in Intune that supersedes the old one) keeps computers current. Settings, Updates in Wingman also installs updates for every user, but asks for an administrator, which most users cannot approve. Wingman does not yet register an update task of its own.
+A copy for every user keeps itself up to date with the **Wingman Update** scheduled task (`\Wingman\Update`): it runs as SYSTEM every day at 03:00 (within four hours; a missed run runs when the computer is next on) and 15 minutes after anyone signs in, and installs each new release with no prompt for anyone. The newer release is installed beside the running one and starts the next time Wingman does, so nobody's open window is interrupted; Settings, Updates offers Restart to update. The task checks the release information's signature and every file's SHA-256 exactly as the install script does, keeps the channel the copy follows, and records the version for detection after each run. It needs SYSTEM to reach the [hosts above](#hosts-to-allow); where a proxy lets only signed-in users through, a user's Wingman downloads the release into the task's inbox (`%ProgramData%\Wingman\inbox`) and the task checks it there. [Installing and updating](installing.md#automatic-updates-under-program-files) describes the task and the inbox in full.
+
+The install script turns the task on whenever it runs as an administrator or as SYSTEM, so a deployment tool's install needs nothing more. To turn it on for a copy that has none yet (installed before Wingman 27.1, or updated from 6.4), run the install command again as SYSTEM, or run as an administrator or SYSTEM:
+
+```
+%SystemRoot%\System32\cmd.exe /d /s /c "set ELECTRON_RUN_AS_NODE=1&& "%ProgramW6432%\Wingman\electron\win32-x64-v44.4.5-8ea7670d94e5\electron.exe" "%ProgramW6432%\Wingman\app\src\main.js" update-task on --runtime-dir "%ProgramW6432%\Wingman\electron""
+```
+
+`update-task off` (same command) removes the task; computers then need the install command, run again as SYSTEM, to update, or an administrator's approval in Settings, Updates. A task an administrator disabled (`schtasks /change /tn \Wingman\Update /disable`) stays disabled: nothing turns it on again unless an administrator asks. `update-task status` prints the task, its last run and its inbox.
 
 ## Silent uninstall
 
@@ -98,7 +106,7 @@ As SYSTEM (or as an administrator), the copy for every user removes itself:
 %SystemRoot%\System32\cmd.exe /d /s /c "set ELECTRON_RUN_AS_NODE=1&& "%ProgramW6432%\Wingman\electron\win32-x64-v44.4.5-8ea7670d94e5\electron.exe" "%ProgramW6432%\Wingman\app\src\main.js" uninstall --yes"
 ```
 
-It runs Wingman's own `uninstall` on the desktop runtime under Program Files (the folder name holds the runtime's version and the start of its SHA-256). It removes the install folder, the desktop runtime under Program Files, every user's shortcuts and the detection value, a few seconds after it ends. Each user's data in `%USERPROFILE%\.edith` is kept. While any Wingman runs on the computer it removes nothing and exits with 1, so run it again later. A copy a user installed in their own folder is theirs: it stays.
+It runs Wingman's own `uninstall` on the desktop runtime under Program Files (the folder name holds the runtime's version and the start of its SHA-256). It removes the install folder, the desktop runtime under Program Files, every user's shortcuts, the Wingman Update task and its inbox, and the detection value, a few seconds after it ends. Each user's data in `%USERPROFILE%\.edith` is kept. While any Wingman runs on the computer it removes nothing and exits with 1, so run it again later. A copy a user installed in their own folder is theirs: it stays.
 
 ## Without the website
 
