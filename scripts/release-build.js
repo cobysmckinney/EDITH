@@ -75,6 +75,7 @@ import { verifyRelease } from "../src/update/signing.js";
 import { CHANNEL_FORMAT, MAX_NOTES_CHARS, parseChannelManifest } from "../src/update/release.js";
 import { assetReference, readEnvelope } from "../src/update/release-envelope.js";
 import { lockFingerprint, updateBaseUrl } from "../src/update/updater.js";
+import { removeUnusedModules } from "../src/update/unused-modules.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
 import { hasValidSignature, needsSignature, signingIdentity, signingIdentityWarning, signingSetup, signScripts } from "./code-signing.js";
@@ -86,6 +87,9 @@ import { stampForChannel } from "./release-version.js";
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const BUILD_DIRECTORY = join(root, "release", "build");
 const modulesCache = join(root, "release", "cache", "modules");
+// How an archive is made from a lockfile, in its cached name: a change to
+// what goes in (removeUnusedModules, #811) is not served from an older cache.
+const MODULES_RECIPE = "r2";
 const signedScriptsCache = join(root, "release", "cache", "signed");
 const historyDirectory = process.env.WINGMAN_RELEASE_MANIFESTS || join(root, "release", "manifests");
 
@@ -287,13 +291,15 @@ function buildModules(files, fingerprint, platform) {
   try {
     writeFileSync(join(work, "package-lock.json"), lock.content);
     writeFileSync(join(work, "package.json"), manifest.content);
-    const name = `${fingerprint}-${platform}.zip`;
+    const name = `${fingerprint}-${platform}-${MODULES_RECIPE}.zip`;
     const cached = join(modulesCache, name);
     // A cached archive that is not a zip (built as "<name>.zip.part", which
     // Windows' tar.exe wrote as a tar) is built again.
     if (!isZipFile(cached)) {
       console.log(`Building dependencies for ${platform} (npm ci)...`);
       runNpm(work, platform);
+      const removed = removeUnusedModules(join(work, "node_modules"));
+      if (removed.length) console.log(`Left out of the archive: ${removed.join(", ")}.`);
       mkdirSync(modulesCache, { recursive: true });
       const building = join(modulesCache, `building-${name}`);
       rmSync(building, { force: true });
