@@ -1,0 +1,27 @@
+# What Wingman can and cannot see
+
+Wingman works on this computer with your account. It sees what a task needs, when the task needs it, and every step shows in the chat.
+
+## What it can see
+
+- **Files**: what you attach to a chat, the folder you choose for it, and other files a task reads with your account's permissions. In **Asks first**, every change to a file asks first.
+- **Its own browser**: the pages it opens in the Browser panel. It does not see your other browsers, their tabs or their sign-ins.
+- **The clipboard**: in the desktop app, when a task reads or writes it.
+- **Microsoft 365**: your mail, calendar, contacts, To Do and OneDrive, only after you sign in.
+- **What it remembers**: the memories on the Memory page, and your saved conversations in History.
+
+## What it cannot see
+
+- **Your screen and other apps.** Wingman does not take screenshots of your screen, and does not click or type in other programs.
+- **Passwords and stored sign-ins.** It never reads its browser's cookies or stored site data, or what is typed in a password field. Microsoft 365 sign-ins and saved keys never reach the model or the window.
+- **Another chat's browser tabs.** Each chat has its own.
+
+## What leaves this computer
+
+- **To the AI model services you connected** in Settings, Models: your messages, and what Wingman reads to answer them (file contents, page text, search results, the results of its steps). Nothing goes to a model service you did not connect.
+- **To the web**: searches go to the search service in Settings, Web search, and pages are fetched from their sites.
+- **To Microsoft**, when you use Microsoft 365.
+
+What stays here: your conversations, memories, skills, bots, browser sign-ins and keys, all in Wingman's data folder. Dictation turns speech into text on this computer, and the audio never leaves it. Logs and debug packs stay on this computer and leave out conversation and page content, keys and passwords. Wingman sends no usage data; apart from your tasks, it goes online only to check for updates and download them.
+
+The full list of what Wingman keeps is in [Where Wingman keeps things](../files.md).

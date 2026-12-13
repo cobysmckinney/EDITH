@@ -1,5 +1,7 @@
 # Configuration
 
+<!-- help: administrators -->
+
 Most settings are in the desktop app's Settings. They are saved in `~/.edith/config` (on every platform, including Windows), one `KEY=value` per line; lines starting with `#` are comments. You can edit the file directly: Wingman re-reads the tuning, confirmation and recovery keys before every request, so a change applies to the next one without a restart.
 
 Every key is defined once in `src/settings-registry.js` (its type, default and range). `/config` lists the settings that are set and where each comes from (the file or the environment), `/config all` lists every one, `/config <KEY>` explains one and `/config <KEY> <value>` checks and saves it (`/config <KEY> default` removes it). Secrets are never shown there and are set in Settings; the model connection is set with `/model` and Settings, Models. A key Wingman does not know (a typo such as `MAX_TOOL_ROUND`) and a value it cannot use are reported once in the chat, naming the likely intended key; the default is used instead.

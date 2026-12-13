@@ -1,5 +1,7 @@
 # Maintaining Wingman
 
+<!-- help: administrators -->
+
 For people who change Wingman itself. [AGENTS.md](../AGENTS.md) is the rulebook: architecture, security rules and product direction. Product direction in one line: Wingman is a general-purpose personal and workflow agent (browser work, research, inbox and admin tasks, reusable skills, continuity across sessions); coding is a capability, not the default task.
 
 ## Working from a checkout
