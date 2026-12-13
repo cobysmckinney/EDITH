@@ -298,7 +298,7 @@ test("when nobody approves, the Program Files parts are left and the uninstall s
   const { code, output } = await run(fixture, ["--yes"], { platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {},
     elevate: async () => ({ approved: false }) });
   assert.equal(code, 1, output);
-  assert.match(output, /Nobody approved it, so these are left in place:\n\s+\S*Wingman\S+electron\n\s+\S*Wingman\S+app\n\s+Remove them from an administrator PowerShell/);
+  assert.match(output, /Nobody approved it, so these are left in place:\n\s+\S*Wingman\S+electron\n\s+\S*Wingman\S+app\n\s+HKLM:\\SOFTWARE\\Wingman\n\s+Remove them from an administrator PowerShell/);
   assert.match(output, /Wingman was partly removed; its install folder needs an administrator/);
 });
 

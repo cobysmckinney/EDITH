@@ -84,8 +84,10 @@ function outputFolderLines(outputId) {
 // What the elevated PowerShell runs: the program with its arguments and
 // these environment variables, its output in two files, its exit code in a
 // third, all in the output folder (outputFolderLines). It waits for the
-// program only, not for what that leaves running.
-export function elevatedSteps({ program, args = [], env = {}, outputId }) {
+// program only, not for what that leaves running. after: PowerShell lines
+// run once the program has ended and its exit code is written ($process
+// is the program; src/update/detection.js).
+export function elevatedSteps({ program, args = [], env = {}, outputId, after = [] }) {
   const lines = ["$ErrorActionPreference = 'Stop'", ...outputFolderLines(outputId)];
   for (const [name, value] of Object.entries(env)) {
     if (!ENV_NAME.test(name)) throw new Error(`Not an environment variable name: ${name}`);
@@ -97,7 +99,8 @@ export function elevatedSteps({ program, args = [], env = {}, outputId }) {
       `-NoNewWindow -PassThru -RedirectStandardOutput ${file("output")} -RedirectStandardError ${file("errors")}`,
     "$null = $process.Handle",
     "$process.WaitForExit()",
-    `Set-Content -LiteralPath ${file("result")} -Encoding ASCII -Value $process.ExitCode`);
+    `Set-Content -LiteralPath ${file("result")} -Encoding ASCII -Value $process.ExitCode`,
+    ...after);
   return lines.join("\r\n");
 }
 
@@ -158,8 +161,9 @@ const readText = (path) => {
 // program (its output does not come back). wait false: resolves once
 // Windows has started it (for steps that wait for this process to end); the
 // steps then stay in the temporary folder, which it may not have copied
-// yet. outputFolder (tests): where the output folder is read. Windows only.
-export async function runElevated({ program, args = [], env = {}, script = null, wait = true, onOutput = null, platform = process.platform, run = spawn,
+// yet. after: lines run once the program has ended (elevatedSteps).
+// outputFolder (tests): where the output folder is read. Windows only.
+export async function runElevated({ program, args = [], env = {}, after = [], script = null, wait = true, onOutput = null, platform = process.platform, run = spawn,
   systemEnv = process.env, exists = existsSync, outputFolder = elevatedOutputFolder, pollMs = OUTPUT_POLL_MS } = {}) {
   if (platform !== "win32") throw new Error("Running as an administrator is only for Windows.");
   // Before anything is written: without a PowerShell there is nothing to ask.
@@ -172,7 +176,7 @@ export async function runElevated({ program, args = [], env = {}, script = null,
     const files = Object.fromEntries(Object.entries(OUTPUT_FILES).map(([name, file]) => [name, join(folder, file)]));
     // UTF-8 with a byte-order mark: Windows PowerShell reads a file without
     // one in the ANSI code page, which would garble other characters in paths.
-    const steps = Buffer.from(`\uFEFF${script ?? elevatedSteps({ program, args, env, outputId })}\r\n`, "utf8");
+    const steps = Buffer.from(`\uFEFF${script ?? elevatedSteps({ program, args, env, outputId, after })}\r\n`, "utf8");
     const stepsPath = join(work, "steps.ps1");
     writeFileSync(stepsPath, steps);
     const sha256 = createHash("sha256").update(steps).digest("hex");

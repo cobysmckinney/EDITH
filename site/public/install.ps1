@@ -14,6 +14,13 @@
 #                                               own folder (%LOCALAPPDATA%\Programs\Wingman
 #                                               and %LOCALAPPDATA%\edith-electron), not under
 #                                               Program Files: no administrator is needed
+#   $env:WINGMAN_PER_USER = '0'                   for every user, under Program Files, even
+#                                               where this account is not an administrator
+#                                               (Windows asks for one's name and password)
+# Without WINGMAN_PER_USER it picks: for every user when this account is an
+# administrator or runs as one (SYSTEM too, for deployment tools), otherwise
+# for you alone. Deploying it in an organization (silent install, detection,
+# uninstall): docs/deploying.md in Wingman's repository.
 #
 # What it does (Node.js is not needed, and never installed):
 #   1. downloads Wingman's desktop runtime (Electron, about 160 MB, with
@@ -33,7 +40,9 @@
 #      wingman command (the terminal interface; edith, its name before, too).
 # So all of Wingman is in Program Files\Wingman and no program is kept in
 # your user folder. Windows asks for an administrator once, and only steps 1
-# and 2 run as one.
+# and 2 run as one. They also record the installed version for deployment
+# tools in HKLM\SOFTWARE\Wingman (value Version). Run as an administrator
+# (or SYSTEM), the shortcuts are every user's.
 # Run again where Wingman is installed, it brings that copy up to date the way
 # Settings, Updates does: the newer release is downloaded beside the installed
 # one and starts the next time Wingman does.
@@ -75,10 +84,41 @@ function Install-Wingman {
   $chosenDirectory = Get-Setting 'INSTALL_DIR'
   $updateUrl = Get-Setting 'UPDATE_URL'
   $channel = if ($chosenChannel) { $chosenChannel } else { 'stable' }
+  # This account's groups and integrity level, by SID: whoami from System32
+  # works in every language and in Constrained Language Mode. Empty when it
+  # cannot tell.
+  function Get-TokenGroups {
+    $whoami = Join-Path ([Environment]::GetFolderPath('System')) 'whoami.exe'
+    try { return "$(& $whoami /groups /fo csv /nh 2>$null)" } catch { return '' }
+  }
+
+  # Where Wingman goes: 'machine' (for every user, under Program Files) or
+  # 'user' (for this user alone). WINGMAN_PER_USER decides when it is set
+  # (1: user, 0: machine). Otherwise for every user when this PowerShell
+  # runs as an administrator (High or System integrity: an elevated window,
+  # SYSTEM from a deployment tool) or Windows can ask for one (the account
+  # is in Administrators, which UAC keeps for deny only until it elevates),
+  # or when its groups cannot be read; else for this user, who could not
+  # approve the prompt. Like Install-RuntimeArchive, it uses nothing else
+  # from this file.
+  function Select-InstallMode {
+    param([string]$PerUser, [string]$Groups)
+    if ($PerUser -match '^(1|true|yes)$') { return 'user' }
+    if ($PerUser -match '^(0|false|no)$') { return 'machine' }
+    if (-not $Groups) { return 'machine' }
+    if ($Groups -match '"S-1-16-(12288|16384)"' -or $Groups -match '"S-1-5-32-544"') { return 'machine' }
+    return 'user'
+  }
+
   # Wingman and its desktop runtime go in Program Files\Wingman (app and
-  # electron) unless this is set.
+  # electron), or for this user alone (Select-InstallMode).
   $machineFolder = Join-Path $env:ProgramFiles 'Wingman'
-  $perUser = "$(Get-Setting 'PER_USER')" -match '^(1|true|yes)$'
+  $tokenGroups = Get-TokenGroups
+  $perUser = (Select-InstallMode -PerUser "$(Get-Setting 'PER_USER')" -Groups $tokenGroups) -eq 'user'
+  # Chosen here, not by WINGMAN_PER_USER: said under the heading.
+  $perUserChosen = $perUser -and -not (Get-Setting 'PER_USER')
+  # Running as an administrator now (elevated, or SYSTEM): the shortcuts are every user's.
+  $administrator = $tokenGroups -match '"S-1-16-(12288|16384)"'
   # A copy already in this user's own folder (Programs\EDITH: Wingman was
   # called EDITH before 5.5) is brought up to date where it is, not
   # installed a second time.
@@ -155,7 +195,16 @@ function Install-Wingman {
 
   if ($channel -notin @('stable', 'beta')) { Stop-Install "$(Get-SettingName 'CHANNEL') must be stable or beta, not '$channel'." }
   if (-not [Environment]::Is64BitOperatingSystem) { Stop-Install 'Wingman needs 64-bit Windows.' }
+  # A 32-bit PowerShell (a deployment agent's, say) sees Program Files (x86)
+  # and the 32-bit registry.
+  if (-not [Environment]::Is64BitProcess) {
+    Stop-Install 'This is 32-bit PowerShell: run the installer in 64-bit PowerShell.' @(
+      "From a 32-bit program, start $(Join-Path ([Environment]::GetFolderPath('Windows')) 'Sysnative\WindowsPowerShell\v1.0\powershell.exe').")
+  }
   if ($existing) { Write-Heading 'Updating Wingman' $directory } else { Write-Heading "Installing the $channel release" $directory }
+  if ($perUserChosen -and -not $existing) {
+    Write-Host '    For you alone: this account is not an administrator of this computer, so Wingman goes in your own folder.' -ForegroundColor DarkGray
+  }
   # Windows PowerShell 5.1 may default to older TLS versions.
   try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
@@ -317,6 +366,32 @@ function Install-Wingman {
     Get-ChildItem -LiteralPath $Folder -Force -Filter '.keep-*' | Where-Object { -not $_.PSIsContainer -and $_.Name -ne $keeper } |
       ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
     & (Join-Path $system 'icacls.exe') $Folder /remove:g '*S-1-5-32-545' /grant '*S-1-5-32-545:(RX,WD)' '*S-1-3-0:(OI)(IO)M' /L /Q | Out-Null
+  }
+
+  # The detection value deployment tools check (Intune, Configuration
+  # Manager; docs\deploying.md): HKLM\SOFTWARE\Wingman, value Version, the
+  # release the copy in $Root runs (versions\active.json, as Get-ActiveCopy
+  # reads it). Only for a copy under Program Files, installed for every
+  # user. src\update\detection.js has the same text for updates and
+  # uninstalls (a test checks). Like Install-RuntimeArchive, it uses nothing
+  # else from this file. Returns the version written, or nothing.
+  function Set-DetectionVersion {
+    param([string]$Root)
+    $programFiles = [Environment]::GetFolderPath('ProgramFiles').TrimEnd('\') + '\'
+    if (-not "$Root".ToLower().StartsWith($programFiles.ToLower())) { return }
+    $release = $Root
+    try {
+      $active = Get-Content -LiteralPath (Join-Path $Root 'versions\active.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+      $commit = if ("$($active.channel)" -eq 'beta' -and $active.beta) { $active.beta } else { $active.stable }
+      if ("$commit" -match '^[0-9a-f]{7,40}$' -and (Test-Path -LiteralPath (Join-Path $Root "versions\$commit\.complete"))) { $release = Join-Path $Root "versions\$commit" }
+    } catch { }
+    $version = ''
+    try { $version = "$((Get-Content -LiteralPath (Join-Path $release 'release.json') -Raw -ErrorAction Stop | ConvertFrom-Json).version)" } catch { return }
+    if ($version -notmatch '^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]{1,40})?$') { return }
+    $key = 'HKLM:\SOFTWARE\Wingman'
+    if (-not (Test-Path -LiteralPath $key)) { $null = New-Item -Path $key -Force }
+    $null = New-ItemProperty -LiteralPath $key -Name 'Version' -Value $version -PropertyType String -Force
+    return $version
   }
 
   # Where an elevated PowerShell writes what it reports (output, exit code,
@@ -528,6 +603,37 @@ function Install-Wingman {
     return @{ Path = $exe; Detail = "Electron $($runtimePin.Version), signed by $(Get-RuntimeSigner $exe)" }
   }
 
+  # What IT runs to install Wingman for every user (docs\deploying.md has the
+  # same command; a test checks).
+  $itCommand = 'irm https://agent.ascii.computer/install.ps1 | iex'
+
+  # Why Windows refused to start a program, when a policy did: 'folder'
+  # (AppLocker or Software Restriction Policies, which often allow programs
+  # only from Program Files and Windows: ERROR_ACCESS_DISABLED_BY_POLICY,
+  # 1260), 'control' (App Control for Business or Smart App Control, 4551 and
+  # 4556), else ''. By the error code, else the message Windows gives in
+  # English (src\desktop\launch.js reads them the same way).
+  function Get-PolicyBlock {
+    param([int]$Code, [string]$Message)
+    if ($Code -eq 1260 -or (-not $Code -and $Message -match 'group policy')) { return 'folder' }
+    if ($Code -eq 4551 -or $Code -eq 4556 -or (-not $Code -and $Message -match 'application control|smart app control')) { return 'control' }
+    return ''
+  }
+
+  # The runtime in this user's own folder did not start because of a policy:
+  # it is removed (it cannot run there), and the install stops with what to
+  # ask IT for.
+  function Stop-PolicyBlocked([string]$Block, [string]$Program) {
+    $folder = Split-Path -Parent $Program
+    if ("$folder".ToLower().StartsWith("$userRuntimes\".ToLower())) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($Block -eq 'folder') {
+      Stop-Install 'Your organization only allows programs from Program Files.' @('Ask IT to run, in PowerShell as an administrator:', "  $itCommand",
+        'It installs Wingman under Program Files for every user of this computer.')
+    }
+    Stop-Install "Your organization's application control does not allow the desktop runtime in your own folder." @(
+      'Ask IT to allow it by its publisher (Properties, Digital Signatures), or to run, in PowerShell as an administrator:', "  $itCommand")
+  }
+
   # Runs a script with the runtime as Node.js in this console, and returns its
   # exit code. Throws when Windows will not start it.
   function Invoke-AsNode([string]$Program, [string[]]$Arguments) {
@@ -548,6 +654,7 @@ function Install-Wingman {
   # Windows asks once. $pending holds that runtime's checked archive.
   $installNeedsAdmin = -not (Test-CanChange $directory)
   $pending = @{ Archive = $null; Download = $null }
+  $script:detected = $null
   $runtime = Get-DesktopRuntime
   if (-not $pending.Archive) { Write-StepLine $marks.Ok 'Green' 'Desktop runtime' $runtime.Detail }
 
@@ -620,7 +727,8 @@ function Install-Wingman {
     New-Item -ItemType Directory -Force -Path $work | Out-Null
     try {
       $output = New-ElevatedOutput
-      $files = @{ Output = (Join-Path $output.Path 'output.txt'); Errors = (Join-Path $output.Path 'errors.txt'); Code = (Join-Path $output.Path 'exit-code.txt'); Runtime = (Join-Path $output.Path 'runtime.txt'); Task = (Join-Path $output.Path 'task.txt') }
+      $files = @{ Output = (Join-Path $output.Path 'output.txt'); Errors = (Join-Path $output.Path 'errors.txt'); Code = (Join-Path $output.Path 'exit-code.txt'); Runtime = (Join-Path $output.Path 'runtime.txt'); Task = (Join-Path $output.Path 'task.txt')
+        Detection = (Join-Path $output.Path 'detection.txt') }
       $hash = (Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash
       # Arguments as Windows reads them; a trailing backslash would escape the closing quote.
       $quoted = ($Arguments | ForEach-Object { "`"$($_ -replace '(\\+)$', '$1$1')`"" }) -join ' '
@@ -634,6 +742,7 @@ function Install-Wingman {
         "function Remove-PowerShell7ModulePaths {${function:Remove-PowerShell7ModulePaths}}",
         "function Install-RuntimeArchive {${function:Install-RuntimeArchive}}",
         "function Protect-RunningFolder {${function:Protect-RunningFolder}}",
+        "function Set-DetectionVersion {${function:Set-DetectionVersion}}",
         'if ($PSVersionTable.PSVersion.Major -lt 6 -and $env:PSModulePath) { $env:PSModulePath = Remove-PowerShell7ModulePaths $env:PSModulePath }') + $output.Lines + @(
         '$reason = $null')
       if ($pending.Archive) {
@@ -668,6 +777,8 @@ function Install-Wingman {
         '        $task.WaitForExit()',
         '      }',
         '    }',
+        # For deployment tools, once installed or found up to date.
+        "    if (`$process.ExitCode -eq 0 -or `$process.ExitCode -eq 3) { try { Set-Content -LiteralPath (Join-Path `$elevatedOutput 'detection.txt') -Encoding ASCII -Value (Set-DetectionVersion $(ConvertTo-Literal $directory)) } catch { } }",
         "    Set-Content -LiteralPath (Join-Path `$elevatedOutput 'exit-code.txt') -Encoding ASCII -Value `$process.ExitCode",
         '  } finally { Remove-Item -LiteralPath $installerCopy -Force -ErrorAction SilentlyContinue }',
         '}')
@@ -689,6 +800,7 @@ function Install-Wingman {
         if ($taskSaid.StartsWith('Automatic updates are on')) { Write-StepLine $marks.Ok 'Green' 'Automatic updates' 'Windows installs new releases with the Wingman Update task' }
         else { Write-Host '    Automatic updates are not on: turn them on in Settings, Updates.' -ForegroundColor DarkGray }
       }
+      $script:detected = "$(Get-Content -LiteralPath $files.Detection -TotalCount 1 -ErrorAction SilentlyContinue)".Trim() -replace '[^\x20-\x7E]', '?'
       if ($code -match '^-?\d+$') { return [int]$code }
       $said = @(Get-Content -LiteralPath $files.Errors -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { "$_".Trim() } | Select-Object -Last 5)
       foreach ($line in $said) { Write-Host "    $line" }
@@ -711,6 +823,13 @@ function Install-Wingman {
     else {
       try { $code = Invoke-AsNode $runtime.Path (@($installer) + $arguments) }
       catch {
+        $failure = $_.Exception; while ($failure.InnerException) { $failure = $failure.InnerException }
+        $nativeCode = 0
+        try { $nativeCode = [int]$failure.NativeErrorCode } catch { }
+        $block = Get-PolicyBlock -Code $nativeCode -Message "$($failure.Message)"
+        # The first start of a runtime in this user's own folder: a policy
+        # that blocks it there leaves only an install for every user.
+        if ($block -and $perUser) { Stop-PolicyBlocked $block $runtime.Path }
         Stop-Install 'Windows would not start the desktop runtime.' @("$($_.Exception.Message)", "Runtime: $($runtime.Path)",
           'If your organization limits which programs run, ask IT to allow it by its publisher (Properties, Digital Signatures) or its hash.')
       }
@@ -721,6 +840,13 @@ function Install-Wingman {
   # The download or its verification failed, and install.mjs has said why.
   # 3: there was nothing to do (the installed copy is up to date).
   if ($code -ne 0 -and $code -ne 3) { Stop-Install '' }
+  # The version deployment tools detect (Set-DetectionVersion): written by
+  # the elevated steps when Windows asked for an administrator, else here
+  # when this PowerShell is one. Never for this user's own copy.
+  if (-not $perUser) {
+    if (-not $installNeedsAdmin) { try { $script:detected = Set-DetectionVersion $directory } catch { } }
+    if ($script:detected) { Write-StepLine $marks.Ok 'Green' 'Detection value' "HKLM\SOFTWARE\Wingman, Version $($script:detected)" }
+  }
   $outcome = if ($existing -and $code -eq 0) { 'Wingman is updated' } else { 'Wingman is installed' }
 
   # The release that now runs: versions\<commit> as versions\active.json
@@ -766,7 +892,11 @@ function Install-Wingman {
   $setupCode = 1
   if (Test-Path -LiteralPath $setup) {
     $setupArguments = @('-Runtime', $runtime.Path)
-    if ("$(Get-Content -LiteralPath $setup -Raw)" -notmatch '\[string\]\$Runtime') {
+    $setupText = "$(Get-Content -LiteralPath $setup -Raw)"
+    # Run as an administrator (an elevated window, or SYSTEM from a
+    # deployment tool), a copy for every user gets every user's shortcuts.
+    if ($administrator -and -not $perUser -and $setupText -match '\[switch\]\$AllUsers') { $setupArguments += '-AllUsers' }
+    if ($setupText -notmatch '\[string\]\$Runtime') {
       $node = Find-Node
       $setupArguments = if ($node) { @('-Node', $node) } else { $null }
     }
@@ -842,6 +972,8 @@ function Install-Wingman {
   } elseif ($setupCode -eq 2) {
     Write-Closing 'Yellow' "$outcome, but Windows would not start its desktop runtime (the reason is above)." @(
       'The shortcuts are in place and will work once that is resolved.')
+    # A deployment tool running this file sees exit code 1.
+    throw $stopped
   } else {
     Write-Closing 'Yellow' "$outcome, but its setup did not finish (the reason is above)." @(
       "Run it again with: pwsh -ExecutionPolicy Bypass -File '$setup'",
