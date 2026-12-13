@@ -94,7 +94,8 @@ export function installSettings(ctx) {
   function refreshGuidance() {
     const guidance = readAgentsContext();
     ctx.guidanceText = guidance.text;
-    for (const warning of guidance.warnings) ui.activity(`Guidance warning: ${warning}`, "warning");
+    // Said once per change, not on every turn: a long file stays long.
+    reportOncePerChange("guidanceWarnings", guidance.warnings.map((warning) => `Guidance warning: ${warning}`));
     ctx.guidanceEnabled = guidanceSharingEnabled();
     ctx.publishMeta();
   }

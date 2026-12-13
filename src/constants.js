@@ -135,7 +135,9 @@ export const MAX_GLOB_RESULTS = 500;
 export const MAX_PARALLEL_TOOLS = 8;
 export const DEFAULT_SEARCH_TIMEOUT_MS = 30_000;
 export const MAX_AGENTS_FILES = 8;
-export const MAX_AGENTS_TOTAL_CHARS = 96_000;
+// The most AGENTS.md text one request carries, all files together (#799);
+// beyond it, files are shortened (src/guidance-budget.js).
+export const MAX_AGENTS_TOTAL_CHARS = 20_000;
 // A saved session's id (also its file name without .json). Memories name
 // the conversation they were learned in with it.
 export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
