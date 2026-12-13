@@ -465,6 +465,18 @@ test("the Bots page's notebook edit, Undo and Restore, and the run-report marker
   assert.equal(readFileSync(join(BOTS_DIR, `${bot.id}.reported`), "utf8"), "2026-03-01T08:00:00.000Z\n");
 });
 
+test("Undo on a saved-memory notice waits for another process's lock without holding up the window", async () => {
+  const data = await import("../src/desktop/data.js");
+  const { saveMemory, readMemory: readSaved } = await import("../src/memory.js");
+  const stamp = rememberLearnedMemory(saveMemory({ name: "learned-tea", description: "Prefers tea", type: "preference", content: "Green tea." }));
+  const { result, ticks, waited } = await whileLocked(join(LEARNING_DIR, "memory-undo.json"), () => data.undoLearnedMemoryFromDesktop("learned-tea", stamp));
+  assert.equal(result.action, "memory_deleted");
+  assert.ok(waited >= 100, `it waited for the other process (${waited} ms)`);
+  assert.ok(ticks >= Math.floor(waited / 10 / 4), `the event loop kept running while it waited (${ticks} ticks in ${waited} ms)`);
+  assert.equal(readSaved("learned-tea"), null);
+  assert.doesNotMatch(readFileSync(join(LEARNING_DIR, "memory-undo.json"), "utf8"), /learned-tea/);
+});
+
 test("saving subagent settings from the desktop keeps a change another process made meanwhile (#915)", async () => {
   const { saveSubagentsFromDesktop } = await import("../src/desktop/subagents-data.js");
   const file = subagentSettingsPath(SUBAGENTS_DIR);

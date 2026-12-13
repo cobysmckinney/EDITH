@@ -413,9 +413,9 @@ test("the Memory page's data shows provenance, scope, replacements and the conve
   assert.equal(memoriesView([]).find((memory) => memory.name === "finance-rules").learnedFrom.sessionId, null);
 
   // Undo from the notice, validated: a bad version and a memory Wingman did not create are refused.
-  assert.throws(() => undoLearnedMemoryFromDesktop("finance-rules-2", "1"), /Invalid memory/);
-  assert.throws(() => undoLearnedMemoryFromDesktop("lives-in-lyon", Date.parse(view["lives-in-lyon"].updated)), /changed after Wingman saved it/);
-  assert.equal(undoLearnedMemoryFromDesktop("finance-rules", learned.version).name, "finance-rules");
+  await assert.rejects(() => undoLearnedMemoryFromDesktop("finance-rules-2", "1"), /Invalid memory/);
+  await assert.rejects(() => undoLearnedMemoryFromDesktop("lives-in-lyon", Date.parse(view["lives-in-lyon"].updated)), /changed after Wingman saved it/);
+  assert.equal((await undoLearnedMemoryFromDesktop("finance-rules", learned.version)).name, "finance-rules");
 
   // Suggest mode: a proposed memory is listed for the Memory page, not among the skill suggestions.
   const queued = applyProposal({ action: "save_memory", memory: { name: "prefers-tea", description: "Prefers tea", type: "preference", content: "Green tea, no sugar." } }, { mode: "suggest", sessionId: conversationId });
