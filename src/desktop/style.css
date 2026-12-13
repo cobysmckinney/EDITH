@@ -388,7 +388,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .work-live { padding: 12px 16px; border-radius: 10px; background: var(--panel); }
 .work-folded { display: flex; flex-direction: column; }
 .work-summary { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 2px 10px 2px 6px; border-radius: 13px; color: var(--muted); font-size: var(--t-ui); font-variant-numeric: tabular-nums; }
-.work-summary:hover { background: var(--hover); color: var(--ink); }
+button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .work-attention .work-summary { color: var(--danger); }
 .work-folded .work-list { margin-top: 6px; padding: 6px 12px; border-left: 2px solid var(--line); }
 .work-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }

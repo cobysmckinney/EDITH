@@ -66,7 +66,7 @@ test("durations and labels read naturally", () => {
   assert.equal(thinkingDuration([think(1_000)], 0, 5_500), 4_500);
   assert.equal(formatElapsed(200), "1s");
   assert.equal(formatElapsed(65_000), "1m 5s");
-  assert.equal(formatStepDuration(12.4), "12 ms");
+  assert.equal(formatStepDuration(12.4), "", "no time under a second (#742)");
   assert.equal(formatStepDuration(1_250), "1.3s");
 });
 

@@ -183,6 +183,8 @@ export function markLearnedUndone(store, chatId, entryId) {
 function startStep(chat, event, now) {
   const step = { id: `step-${event.id}`, role: 'STEP', label: String(event.label ?? 'Tool'), status: 'running', at: now, turnId: chat.currentTurn,
     ...(Number.isSafeInteger(event.parent) ? { parent: `step-${event.parent}` } : {}),
+    // The whole path or address, when the row shows only its file name (#742).
+    ...(typeof event.target === 'string' && event.target ? { target: event.target.slice(0, 2000) } : {}),
     ...(typeof event.agent === 'string' ? { agent: event.agent.slice(0, 40) } : {}) };
   return withGroups(chat, [...chat.entries, step]);
 }

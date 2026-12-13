@@ -14,6 +14,7 @@ function eventSize(event) {
   if (event.type === "append") return event.text.length;
   if (event.type === "message") return event.entry.text.length + 64;
   if (event.type === "step-finish") return String(event.detail ?? "").length + String(event.summary ?? "").length + 64;
+  if (event.type === "step-start") return String(event.target ?? "").length + 128;
   return 128;
 }
 
