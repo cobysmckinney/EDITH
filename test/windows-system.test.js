@@ -106,10 +106,10 @@ test("on Windows the folder read from the kernel holds the system's own files", 
 });
 
 // Code that starts a Windows program never builds its path from an
-// environment variable (install-edith.cmd has no other way and runs only from
+// environment variable (install-wingman.cmd has no other way and runs only from
 // the user's own prompt; command-safety reads the names, it starts nothing).
 test("no code builds a System32 path from %SystemRoot%, %windir% or %ComSpec%", () => {
-  const allowed = new Set(["scripts/install-edith.cmd", "src/command-safety.js"]);
+  const allowed = new Set(["scripts/install-wingman.cmd", "src/command-safety.js"]);
   const files = [];
   const walk = (folder) => {
     for (const entry of readdirSync(join(ROOT, folder), { withFileTypes: true })) {
