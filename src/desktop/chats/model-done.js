@@ -1,9 +1,10 @@
 // Done by Wingman (#748): the model marked a chat's work finished
 // (mark_done, src/agent/mark-done.js) and the chat moves to Done, but not at
 // once. It moves only after the user has seen the reply (the chat was on
-// screen after the reply finished) and then left the chat (another chat or
-// page was shown, or the window closed). A notice then offers Undo, as for a
-// manual Done.
+// screen after the reply finished: shown, with the window in front and
+// focused, windowInFront) and then left the chat (another chat or page was
+// shown, or the window closed). A notice then offers Undo, which brings the
+// chat back without showing it: the user stays where they are.
 //
 // The signal is dropped, and the chat stays in Chats, when the chat is
 // pinned, a bot's, waiting on the user (an approval, a question, its browser
@@ -16,12 +17,20 @@
 //
 // hooks (from the chat manager):
 //   enabled()             the setting is on
-//   onScreen()            the window is in front of the user
+//   onScreen()            the window is in front of the user (windowInFront)
 //   activeChatId()        the chat shown in the window, or null
 //   browserWaiting()      ids of the chats whose browser waits on the user
 //   blocked(chat)         why the chat may not move now ("" when it may):
 //                         working, waiting, unread, pinned, a bot's, Done
 //   settle(chat)          moves the chat to Done (by Wingman)
+// Whether the window is in front of the user: visible, not minimized, and
+// focused. A window another program's covers, or that sits behind it, is not
+// (owner decision, #825 round 5). window: an Electron BrowserWindow or null.
+export function windowInFront(window) {
+  try { return Boolean(window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && window.isFocused()); }
+  catch { return false; }
+}
+
 export function createModelDone(hooks) {
   const { enabled, onScreen, activeChatId, browserWaiting, blocked, settle } = hooks;
   const isEnabled = () => { try { return enabled() === true; } catch { return false; } };

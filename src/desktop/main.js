@@ -41,6 +41,7 @@ import { pruneRetiredCuaFolders } from '../image-store.js';
 import { readProviders } from '../providers.js';
 import { routingView } from '../load-balancer.js';
 import { createChatManager, createChatListStore } from './chats.js';
+import { windowInFront } from './chats/model-done.js';
 import { SESSION_ID_PATTERN } from './ids.js';
 import { activityFields } from './activity-event.js';
 import { createUpdateController, updateDownloads } from './updates.js';
@@ -354,7 +355,7 @@ function raiseNotification({ title, body, chatId }) {
 // Flashes the taskbar entry and notifies when a chat finishes or needs the
 // user while Wingman is not in front (Settings, General can turn it off).
 const attention = createAttentionNotifier({
-  attending: () => Boolean(window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && window.isFocused()),
+  attending: () => windowInFront(window),
   flash: () => { if (window && !window.isDestroyed()) window.flashFrame(true); },
   notify: notice => { raiseNotification(notice); recordDiagnostic('desktop_notification', { outcome: 'shown' }); },
   enabled: () => readTunables().tunables.notifyChats !== false,
@@ -392,10 +393,11 @@ function createChats() {
     // A chat made Done (settled) or closed: its browser tabs close (#810).
     onChatEnd: chatId => browser?.endChat(chatId),
     // Done by Wingman (./chats/model-done.js): the setting, whether the
-    // window is on screen, and the chats whose browser waits on the user:
+    // window is on screen (visible, not minimized, and focused), and the
+    // chats whose browser waits on the user:
     // a hand-off, a dialog or certificate, or a tab the user has taken over.
     modelDone: () => preferences.read().modelDone,
-    onScreen: () => Boolean(window && !window.isDestroyed() && window.isVisible() && !window.isMinimized()),
+    onScreen: () => windowInFront(window),
     browserWaiting: () => browser ? [...browser.waitingChats().map(entry => entry.chat), ...browser.pausedChats()] : [],
     onRun: event => attention.run(event),
     // A report placed in a bot's chat no longer waits: the bots view changed.
