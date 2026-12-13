@@ -114,7 +114,7 @@ function ScriptDetail({ name, onCompose, onDeleted, onChanged, onError }) {
   return <>
     <p className="page-note">{detail.description}</p>
     <p className="page-note">{runStatsText(detail, whenLabel)} · version {detail.version} of {detail.current_version} · {detail.origin === 'user' ? 'written by you' : detail.origin === 'learned' ? 'learned' : 'saved by Wingman'}</p>
-    {detail.modified_outside_edith && <p className="load-error">script.ps1 was changed outside Wingman after it was saved.</p>}
+    {detail.modified_outside_wingman && <p className="load-error">script.ps1 was changed outside Wingman after it was saved.</p>}
     {detail.requires?.admin?.required && <p className="page-note">Needs administrator rights: {detail.requires.admin.reasons.join('; ')}</p>}
     {detail.risks?.length > 0 && <ul className="script-risks">{detail.risks.map(risk => <li key={`${risk.category}-${risk.label}`}>⚠ {risk.label}{risk.reason ? ` — ${risk.reason}` : ''}</li>)}</ul>}
     <h3 className="section-title">Parameters</h3>
