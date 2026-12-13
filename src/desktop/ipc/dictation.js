@@ -1,4 +1,4 @@
-// window.edith.dictation: the speech model's one-time download (poll
+// window.wingman.dictation: the speech model's one-time download (poll
 // status() while its phase is 'downloading') and transcribing a recording
 // of 16 kHz mono samples on this computer. Main re-checks the samples.
 import { arg, method, v } from './declare.js';

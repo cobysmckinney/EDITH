@@ -10,7 +10,7 @@ import { SETTINGS } from "../src/settings-registry.js";
 import { SETTINGS_TABS, settingsTab, settingsPointer, tabAfterKey } from "../src/desktop/renderer/settings-tabs.js";
 
 const { SettingsPanel } = await import("../src/desktop/renderer/SettingsPanel.jsx");
-const settings = await window.edith.getSettings();
+const settings = await window.wingman.getSettings();
 const noop = () => {};
 
 const render = (tab, values = settings, props = {}) => markup(SettingsPanel, { initial: values, tab, onTab: noop, onSave: noop,

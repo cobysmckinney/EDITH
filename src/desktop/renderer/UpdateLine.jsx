@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { readSnooze, snoozeFor, updateLine } from './updates-view.js';
 import { readStoredText, writeStoredText } from './stored-flag.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 export const UPDATE_SNOOZE_KEY = 'wingman.updateSnooze';
 // How often the line looks at the clock again: it grows more insistent by the day.

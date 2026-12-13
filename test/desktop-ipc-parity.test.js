@@ -4,7 +4,7 @@
 // handle() checks every call with them. These checks keep the rest in step:
 // the handlers in the main process (src/desktop/main.js, and history.js which
 // main hands `handle`), the renderer, and the website demo's stand-in
-// window.edith (site/demo/backend.js) (#262).
+// window.wingman (site/demo/backend.js) (#262).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -37,17 +37,17 @@ function mainChannels() {
 }
 
 // The preload run as Electron would run it, with a stand-in electron module:
-// the object it exposes as window.edith.
+// the object it exposes as window.wingman.
 function exposedBridge() {
   let exposed = null;
   const electron = {
-    contextBridge: { exposeInMainWorld: (key, value) => { assert.equal(key, "edith"); exposed = value; } },
+    contextBridge: { exposeInMainWorld: (key, value) => { assert.equal(key, "wingman"); exposed = value; } },
     ipcRenderer: { invoke: async () => undefined, on: () => {} },
     webUtils: { getPathForFile: () => "" },
   };
   const require = (name) => { assert.equal(name, "electron", "the sandboxed preload requires electron only"); return electron; };
   vm.runInNewContext(preloadSource, { require, Promise, Error, Object, Array, Number, Float32Array, Set, DOMException: Error });
-  assert.ok(exposed, "the preload exposes window.edith");
+  assert.ok(exposed, "the preload exposes window.wingman");
   return exposed;
 }
 
@@ -67,13 +67,13 @@ function paths(object, prefix = "") {
   return { methods, groups };
 }
 
-// What the renderer calls on window.edith (each page names it `api`).
+// What the renderer calls on window.wingman (each page names it `api`).
 function rendererCalls() {
   const folder = new URL("../src/desktop/renderer/", import.meta.url);
   const calls = new Set();
   for (const file of readdirSync(folder).filter((name) => /\.(jsx?|mjs)$/.test(name))) {
     const text = readFileSync(new URL(file, folder), "utf8");
-    for (const match of text.matchAll(/\b(?:api|window\.edith)\.([A-Za-z]+(?:\.[A-Za-z]+)*)/g)) calls.add(match[1]);
+    for (const match of text.matchAll(/\b(?:api|window\.wingman)\.([A-Za-z]+(?:\.[A-Za-z]+)*)/g)) calls.add(match[1]);
   }
   return calls;
 }
@@ -144,7 +144,7 @@ test("checks fill defaults, send copies and leave out an optional argument not g
   assert.deepEqual(check("learning-suggestion", "s1", "approve", "edited"), ["s1", "approve", "edited"]);
 });
 
-test("every window.edith method is described in PROTOCOL.md", () => {
+test("every window.wingman method is described in PROTOCOL.md", () => {
   const { methods } = paths(exposedBridge());
   const undocumented = [...methods].filter((path) => !protocol.includes(`${path.split(".").at(-1)}(`));
   assert.deepEqual(undocumented, []);
@@ -176,7 +176,7 @@ test("the older single-chat bridge is gone", () => {
   const { methods } = paths(bridge);
   for (const retired of ["submit", "stop", "answer", "onEvent", "usage", "saveSession", "resumeSession", "deleteSession", "taskState",
     "attachDialog", "openDebugFolder", "chats.shown", "chats.show", "chats.markSeen"]) {
-    assert.ok(!methods.has(retired), `${retired} is not on window.edith`);
+    assert.ok(!methods.has(retired), `${retired} is not on window.wingman`);
   }
   assert.ok(!IPC_METHODS.some((entry) => /\bshown\b|\bswitching\b/.test(`${entry.path} ${entry.channel}`)));
   assert.doesNotMatch(protocol, /Older single-chat API|chats\.shown\(\)/);
@@ -193,7 +193,7 @@ test("ready() makes one IPC call and fetches no snapshot", async () => {
   vm.runInNewContext(preloadSource, { require: () => electron, Promise, Error, Object, Array, Number, Float32Array, Set });
   exposed.chats.onEvent(() => {});
   assert.deepEqual(await exposed.ready(), { activeChatId: "chat-0123456789ab" });
-  assert.deepEqual(calls, ["edith:ready"]);
+  assert.deepEqual(calls, ["wingman:ready"]);
 });
 
 test("the bridge has exactly the declared methods, frozen", () => {
@@ -220,7 +220,7 @@ const NOT_CALLED_BY_NAME = new Map([
 test("the renderer calls every bridge method, apart from a listed few (#561)", () => {
   const calls = rendererCalls();
   const unused = [...paths(exposedBridge()).methods].filter((path) => !calls.has(path) && !NOT_CALLED_BY_NAME.has(path)).sort();
-  assert.deepEqual(unused, [], "on window.edith but never called: remove them (its table entry, main's handler, the demo) or list them here");
+  assert.deepEqual(unused, [], "on window.wingman but never called: remove them (its table entry, main's handler, the demo) or list them here");
   for (const path of NOT_CALLED_BY_NAME.keys()) assert.ok(!calls.has(path), `${path} is called now: take it off the list`);
 });
 
@@ -295,13 +295,13 @@ test("the preload imports nothing but electron and carries no documentation", ()
   assert.doesNotMatch(preload, /"doc":/, "PROTOCOL.md's notes stay out of the window");
   assert.match(preload, /^contextBridge\.exposeInMainWorld\(BRIDGE_NAME, createBridge\(\{ ipcRenderer, webUtils \}, METHODS\)\);$/m);
   // The bridge's names are written in one place, for the rename (#766).
-  assert.equal(contract.BRIDGE_NAME, "edith");
-  assert.equal(contract.CHANNEL_PREFIX, "edith:");
-  assert.equal(contract.EVENT_CHANNEL, "edith:event");
+  assert.equal(contract.BRIDGE_NAME, "wingman");
+  assert.equal(contract.CHANNEL_PREFIX, "wingman:");
+  assert.equal(contract.EVENT_CHANNEL, "wingman:event");
   for (const file of ["src/desktop/main.js", "src/desktop/ipc/bridge.js"]) {
-    assert.doesNotMatch(source(file), /'edith:(?!quit')|`edith:/, `${file} names the bridge through contract.js`);
+    assert.doesNotMatch(source(file), /'wingman:(?!quit')|`wingman:/, `${file} names the bridge through contract.js`);
   }
-  const count = (text) => text.match(/edith[:'"]/g)?.length ?? 0;
+  const count = (text) => text.match(/wingman[:'"]/g)?.length ?? 0;
   assert.equal(count(preloadSource), count(source("src/desktop/ipc/contract.js")), "the preload names the bridge only in contract.js's copy");
 });
 

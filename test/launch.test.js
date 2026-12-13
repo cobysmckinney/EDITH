@@ -277,7 +277,7 @@ test("Ctrl+C asks Electron to quit gracefully and only force-kills after a grace
   const child = fakeChild();
   const windows = createGracefulStop(child, { ...quiet, platform: "win32", graceMs: 30 });
   windows.stop("SIGINT");
-  assert.deepEqual(child.sent, [{ type: "edith:quit" }]);
+  assert.deepEqual(child.sent, [{ type: "wingman:quit" }]);
   assert.deepEqual(child.kills, [], "no immediate TerminateProcess on Windows");
   await delay(60);
   assert.deepEqual(child.kills, ["SIGKILL"], "a hung app is killed after the grace period");

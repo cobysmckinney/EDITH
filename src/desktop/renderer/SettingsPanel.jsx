@@ -15,7 +15,7 @@ import { backgroundSwitchText } from './schedule-view.js';
 import { byteLabel } from './text-format.js';
 import { MODE_NAMES } from '../../approval-wording.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 // Five plain tabs, then Advanced (./settings-tabs.js, board M6); only the
 // chosen one is shown. Every change saves as it is made: toggles and choices
@@ -77,8 +77,8 @@ function TextSetting({ value, saved, onCommit, secret = false, ...input }) {
 function BackgroundToggle() {
   const [status, setStatus] = useState(null);
   const [error, setError] = useState('');
-  useEffect(() => { window.edith.autostart.status().then(setStatus, problem => setError(problem.message)); }, []);
-  const change = enabled => { setError(''); window.edith.autostart.set(enabled).then(setStatus, problem => setError(problem.message)); };
+  useEffect(() => { window.wingman.autostart.status().then(setStatus, problem => setError(problem.message)); }, []);
+  const change = enabled => { setError(''); window.wingman.autostart.set(enabled).then(setStatus, problem => setError(problem.message)); };
   if (!status && !error) return null;
   const { label, description } = backgroundSwitchText(status);
   return <>

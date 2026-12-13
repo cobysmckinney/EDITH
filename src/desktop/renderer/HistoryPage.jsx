@@ -4,7 +4,7 @@ import { PageHeader, Empty, SettingsLink, ConfirmButton, SearchField, useFocusAf
 import { groupHistory, rowDate, rowDetails, rowPlace, searchRows, contentSearchNote, unreadableSessionsText } from './history-view.js';
 import { searchWords, highlightParts, plainExcerpt } from './history-search.js';
 
-const api = window.edith;
+const api = window.wingman;
 const SCHEDULED_PREFIX = '[Scheduled] ';
 // Words inside conversations are searched once typing pauses; while older
 // conversations are still being indexed the search is repeated a few times.

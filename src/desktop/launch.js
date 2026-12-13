@@ -569,7 +569,7 @@ export function createGracefulStop(child, { platform = process.platform, graceMs
     if (requested) { log('Wingman: forcing the desktop app to quit.'); forceKill(); return; }
     requested = true;
     log('Wingman: closing the desktop app. Press Ctrl+C again to force quit.');
-    try { if (child.connected) child.send({ type: 'edith:quit' }); } catch {}
+    try { if (child.connected) child.send({ type: 'wingman:quit' }); } catch {}
     // The console already delivers Ctrl+C to the child; only forward SIGTERM,
     // and never on Windows, where kill() always terminates immediately.
     if (signal === 'SIGTERM' && platform !== 'win32') child.kill('SIGTERM');

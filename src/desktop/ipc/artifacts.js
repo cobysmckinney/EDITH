@@ -1,4 +1,4 @@
-// window.edith.artifacts: the documents a chat created, for the Artifacts
+// window.wingman.artifacts: the documents a chat created, for the Artifacts
 // panel. One is named by its chat and id; a file's path is never sent from
 // the window.
 import { arg, artifact, chat, method, v } from './declare.js';

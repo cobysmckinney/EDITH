@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef } from 'react';
 import { createMarkdownView, safeLinkUrl } from '../markdown.js';
 import { copyText } from './clipboard.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 // Adds a copy button to each code block that does not have one yet. The
 // button sits in the <pre>, outside the <code> the streaming view appends to.

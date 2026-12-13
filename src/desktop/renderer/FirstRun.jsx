@@ -9,7 +9,7 @@ import {
   NO_KEY_REQUEST, FIRST_RUN_MODES, DEFAULT_FIRST_RUN_MODE,
 } from './first-run-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 // First run in three screens (#755, board M5): what Wingman is, connecting a
 // model, and how much it asks. It takes the whole window until setup is

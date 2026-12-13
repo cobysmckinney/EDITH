@@ -70,7 +70,6 @@ const WHERE = [
   [KEPT.terminalCommandMark, "scripts/install-wingman.ps1"],
   [KEPT.environmentPrefix, "src/env-names.js"],
   [KEPT.dataFolder, "src/data-dir.js"],
-  [`window.${KEPT.rendererBridge}`, "src/desktop/preload.cjs"],
   [KEPT.runtimeCacheFolder, "src/desktop/launch.js"],
   [`${KEPT.installerForwarder}.ps1`, "scripts/install-wingman.ps1"],
   [PRE_5_5_MARKERS[0], "src/agent/host-posts.js"],

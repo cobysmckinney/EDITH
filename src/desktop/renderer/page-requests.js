@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useStableCallback } from './ui.jsx';
 import { USAGE_SETTINGS_TAB, SCHEDULE_PLACE } from './nav-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 const warningList = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
 

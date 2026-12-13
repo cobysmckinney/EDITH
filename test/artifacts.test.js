@@ -11,7 +11,7 @@ import { basename, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { EventEmitter } from "node:events";
 
-const fixture = mkdtempSync(join(tmpdir(), "edith-artifacts-"));
+const fixture = mkdtempSync(join(tmpdir(), "wingman-artifacts-"));
 const originalEnv = { ...process.env };
 process.env.HOME = fixture; process.env.USERPROFILE = fixture;
 after(() => {

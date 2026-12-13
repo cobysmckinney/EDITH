@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { MODE_LABEL, providerOff, offUntilLabel, useDismiss, SearchField, savedWindow } from './ui.jsx';
 
-const api = window.edith;
+const api = window.wingman;
 
 // Models to offer for one provider: recent ones first, then any loaded list,
 // narrowed by the search text.

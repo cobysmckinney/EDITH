@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { SettingsGroup, SettingRow, ConfirmButton, Toggle, CopyButton, useLatest, usePoll } from './ui.jsx';
 import { CLOUD_LABELS, SIGN_IN_DEFAULTS, abilitiesNote, accountLabel, cloudLabel, connectionState, isBusy, refreshNote, signInOptionsChanged, signInRequest, storageNote, waitingText } from './connections-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 const POLL_MS = 700;
 
 // The choices for a new sign-in: which cloud, and the rarely needed extras.

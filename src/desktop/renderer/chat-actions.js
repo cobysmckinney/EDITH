@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { idleChatId, reusableChat } from './workspace-view.js';
 import { chatTitle, undoShowsChat } from './chat-store.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 export const ChatActionsContext = createContext(null);
 // The actions for the shown chat's controls (one object, one identity).

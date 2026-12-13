@@ -5,7 +5,7 @@ import { PageHeader, SearchField } from './ui.jsx';
 import { IS_MAC } from './app-shortcuts.js';
 import { SHORTCUTS_TOPIC_ID, shortcutsTopic, withShortcutsTopic, helpHome, topicGroups } from './help-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 const SEARCH_DELAY_MS = 150;
 
 // A list of topics to open, each with its first headings as a hint.

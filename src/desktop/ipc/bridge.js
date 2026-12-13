@@ -1,4 +1,4 @@
-// The preload's half of the bridge: builds window.edith from the method
+// The preload's half of the bridge: builds window.wingman from the method
 // tables. scripts/build-ipc.js copies this file into the sandboxed preload
 // after ./contract.js (only the import and `export` are dropped), so it uses
 // nothing but those names and what it is given.

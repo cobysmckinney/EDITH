@@ -1,9 +1,9 @@
 // The desktop renderer's components in a test: the website demo's stand-in
 // main process (site/demo/backend.js, replaying runs recorded from the real
-// app) as window.edith, .jsx compiled by the transform the renderer build
+// app) as window.wingman, .jsx compiled by the transform the renderer build
 // uses (Vite's, from rolldown), and rendering to markup with
 // react-dom/server. Import this before any renderer module: they read
-// window.edith when they load. The hooks apply in this test's process only.
+// window.wingman when they load. The hooks apply in this test's process only.
 import { registerHooks } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +29,7 @@ const stored = new Map();
 const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, String(value)), removeItem: key => stored.delete(key) };
 Object.defineProperty(globalThis, 'localStorage', { value: localStorage, configurable: true });
 globalThis.window ??= globalThis;
-window.edith = createDemoBackend(recording, immediate).api;
+window.wingman = createDemoBackend(recording, immediate).api;
 const React = (await import('react')).default;
 const { renderToStaticMarkup } = await import('react-dom/server');
 

@@ -33,7 +33,7 @@ import { uncleanExitDetail, uncleanExitHeadline } from './unclean-exit-view.js';
 // is where is useWorkspaceLayout's (workspace-layout.js), what a page opens on
 // is usePageRequests' (page-requests.js), and what is done with chats is
 // useChatHandlers' (chat-actions.js); this puts them together.
-const api = window.edith;
+const api = window.wingman;
 const NO_ARTIFACTS = Object.freeze([]);
 
 // Wingman's browser: its page tabs and bookmarks, kept current by events

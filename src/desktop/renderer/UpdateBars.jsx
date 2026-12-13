@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { fallbackHeadline } from './updates-view.js';
 
-const api = window.edith;
+const api = window.wingman;
 
 // The active release did not start, so the boot guard started this one
 // (src/update/boot-guard.js). Shown once; Try again starts that release.

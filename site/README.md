@@ -272,7 +272,7 @@ by default.
 ## The live demo
 
 `site/demo/` builds into `site/public/demo/`. It is the desktop renderer
-(`src/desktop/renderer`, imported unchanged) with `window.edith` provided by
+(`src/desktop/renderer`, imported unchanged) with `window.wingman` provided by
 `site/demo/backend.js` instead of the Electron preload. The backend replays
 `site/demo/recorded.json`: protocol events and page data recorded from the
 real desktop app by `site/demo/record.js`, which runs each scenario in

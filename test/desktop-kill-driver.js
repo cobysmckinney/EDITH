@@ -75,7 +75,7 @@ async function drive() {
     assert.match(await js("document.querySelector('.pack-contents').textContent"), /Last run: {2}started /);
     await js("document.querySelector('#unclean-exit .icon-button').click()");
     await until("!document.getElementById('unclean-exit')");
-    assert.equal(await js('window.edith.uncleanExit.notice()'), null);
+    assert.equal(await js('window.wingman.uncleanExit.notice()'), null);
     // A renderer that crashes in native code leaves a dump here, and nothing is sent.
     const preload = join(fixture, 'crash-preload.cjs');
     writeFileSync(preload, 'process.crash();\n');
@@ -92,7 +92,7 @@ async function drive() {
   // clean: the run before quit cleanly.
   await sleep(2000);
   assert.equal(await js("!!document.getElementById('unclean-exit')"), false);
-  assert.equal(await js('window.edith.uncleanExit.notice()'), null);
+  assert.equal(await js('window.wingman.uncleanExit.notice()'), null);
   assert.equal(packs().length, 1, 'no new pack');
   say('passed');
   app.quit();

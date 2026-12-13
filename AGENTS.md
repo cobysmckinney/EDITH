@@ -80,7 +80,7 @@ that protect the folder by name match every name it has had or will have.
   src/artifacts/store.js). The desktop shows an artifact in the Artifacts
   panel (src/desktop/artifact-view.js): a native view in the offline session
   of src/desktop/artifact-session.js. Keep that session locked down: in
-  memory, pages only from the `edith-artifact:` scheme, every other request
+  memory, pages only from the `wingman-artifact:` scheme, every other request
   cancelled, sandboxed, no preload or IPC bridge, no navigation, popups,
   downloads or permissions. An HTML artifact is model output: it is shown
   only there, never in the renderer. Presentations and workbooks are shown as
@@ -146,7 +146,7 @@ that protect the folder by name match every name it has had or will have.
   them all on `next` and gates the scheduled beta (docs/maintaining.md).
 - The website (https://agent.ascii.computer) is `site/`; `site/public` is what
   gets deployed (see site/README.md). Its live demo bundles the renderer
-  unchanged with a stand-in `window.edith` (site/demo/backend.js) that replays
+  unchanged with a stand-in `window.wingman` (site/demo/backend.js) that replays
   runs recorded from the real app. After renderer changes run
   `npm run build:site`; after protocol or tool-output changes run
   `npm run site:record` then `npm run build:site`, and commit both outputs.

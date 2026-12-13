@@ -1,4 +1,4 @@
-// The website demo's stand-in for the desktop main process: a window.edith
+// The website demo's stand-in for the desktop main process: a window.wingman
 // that the real renderer (src/desktop/renderer) talks to, speaking the same
 // protocol (src/desktop/PROTOCOL.md). Chat turns replay events recorded from
 // the real app by site/demo/record.js; pages show the data recorded with
@@ -451,7 +451,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
 
 // Bridge methods the demo refuses with READ_ONLY: changes it cannot make,
 // and what needs the desktop app (its browser, artifacts, folders, dictation,
-// the Windows script library). Every method of window.edith is either
+// the Windows script library). Every method of window.wingman is either
 // answered above or listed here: test/desktop-ipc-parity.test.js fails on
 // one that is neither (#772).
 export const DEMO_REFUSES = Object.freeze([

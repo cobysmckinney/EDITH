@@ -2,7 +2,7 @@ import React from 'react';
 import { Icon } from './Icons.jsx';
 import { SettingsGroup, useLoader } from './ui.jsx';
 
-const api = window.edith;
+const api = window.wingman;
 
 // Settings, Custom tools: every file in ~/.edith/tools with the tool it
 // defines, or why it did not load. The renderer only reads this view; tool
