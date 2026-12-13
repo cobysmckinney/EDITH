@@ -9,6 +9,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync,
   renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { removeTreeSync } from "../core/remove-tree.js";
 import { basename, dirname, join, resolve } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
 import { removeUnusedModules } from "./unused-modules.js";
@@ -130,7 +131,7 @@ export function extractZip(archive, destination, { run = spawnSync, env = proces
     if (!result.error && result.status === 0) return "tar";
     tarFailure = `tar.exe: ${failure(result)}`;
     if (wasEmpty) {
-      rmSync(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      removeTreeSync(destination, { maxRetries: 5, retryDelay: 200 });
       mkdirSync(destination, { recursive: true });
     }
   }
@@ -327,11 +328,9 @@ function isLink(path) {
 }
 
 // Removes a staged or old release. Its node_modules is a link to a shared
-// set, which is unlinked first so the shared files are never followed.
+// set: removeTreeSync removes the link itself, never the shared files.
 export function removeTree(directory) {
-  const modules = join(directory, "node_modules");
-  if (isLink(modules)) unlinkSync(modules);
-  rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeTreeSync(directory, { maxRetries: 5, retryDelay: 200 });
 }
 
 function linkDirectory(target, path) {

@@ -3,7 +3,7 @@
 // works on networks that inspect HTTPS with a company certificate. Callers
 // still verify everything they download (signing.js, the manifest's SHA-256).
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { windowsSystemTool } from "../windows-system.js";
@@ -124,9 +124,17 @@ function curlTransfer(url, path, { curl, maxBytes, signal, onProgress, run, plat
 // A small file (the manifest or its signature) as a Buffer.
 export async function curlDownloadBuffer(url, options = {}) {
   const directory = mkdtempSync(join(tmpdir(), "wingman-curl-"));
+  const path = join(directory, "download");
   try {
-    const path = join(directory, "download");
     await curlDownload(url, path, options);
     return readFileSync(path);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally {
+    // The one file, then the folder only if that left it empty: the update
+    // task runs this as SYSTEM, and standard users may add entries to a
+    // folder in its temporary folder (C:\Windows\Temp). What someone else
+    // put there is left, never walked into (#967). unlink removes a link
+    // itself, never what it points to.
+    try { unlinkSync(path); } catch { /* not downloaded */ }
+    try { rmdirSync(directory); } catch { /* not empty: left */ }
+  }
 }

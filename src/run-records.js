@@ -8,6 +8,7 @@
 // (parseLegacyRunRecord), so no migration is needed. This module is the one
 // writer and the one reader of run records, and removes them with their job.
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { removeTreeSync } from "./core/remove-tree.js";
 import { join } from "node:path";
 import { SCHEDULE_RUNS_DIR } from "./constants.js";
 import { JOB_APPROVAL_MODES, refusedStepsLine } from "./approval-wording.js";
@@ -228,7 +229,7 @@ function pruneOldRuns(id) {
 // lists the runs of a job that is gone. An id that cannot be a job's names
 // no folder, so nothing is deleted for it.
 export function removeRunRecords(id) {
-  if (validJobId(id)) rmSync(runsDirectory(id), { recursive: true, force: true });
+  if (validJobId(id)) removeTreeSync(runsDirectory(id));
 }
 
 // Writes the record of a run and returns the path of its Markdown. record:

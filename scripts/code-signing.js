@@ -22,6 +22,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, extname, join } from "node:path";
 
@@ -181,7 +182,7 @@ export function signScripts(files, setup, { cacheDirectory, run = spawnSync, env
         copyFileSync(item.path, join(cacheDirectory, item.name));
       }
     }
-  } finally { rmSync(work, { recursive: true, force: true }); }
+  } finally { removeTreeSync(work); }
   return {
     files: files.map((file) => (needsSignature(file.path) ? { ...file, content: signedByHash.get(sha256(file.content)) } : file)),
     signed: targets.length, reused,

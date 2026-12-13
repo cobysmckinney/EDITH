@@ -40,6 +40,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { removeTreeSync } from "../core/remove-tree.js";
 import { join, win32 } from "node:path";
 import { windowsSystemTool } from "../windows-system.js";
 import { versionsDir } from "./versions.js";
@@ -158,7 +159,7 @@ function addRunningFolder(root, record, { parent, running }, context) {
     icacls(building, ["/setowner", ADMINISTRATORS, "/T"], context);
     moveIntoPlace(building, running);
   } catch (error) {
-    try { rmSync(building, { recursive: true, force: true }); } catch { /* left in the parent */ }
+    try { removeTreeSync(building); } catch { /* left in the parent */ }
     throw error;
   }
   const id = folderId(running);
@@ -198,7 +199,7 @@ export function ensureUpdateInbox({ root, folders = null, run = spawnSync, platf
     mkdirSync(programDataFolder(folders), { recursive: true });
     moveIntoPlace(building, parent);
   } catch (error) {
-    try { rmSync(building, { recursive: true, force: true }); } catch { /* left in Program Files\Wingman */ }
+    try { removeTreeSync(building); } catch { /* left in Program Files\Wingman */ }
     return { status: "unavailable", inbox: null, running: null, reason: `Wingman could not make its update inbox in ${parent}: ${error.message}` };
   }
   const record = { format: 1, parent: folderId(parent), inbox: folderId(inbox), running: folderId(running) };

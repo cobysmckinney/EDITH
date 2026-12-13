@@ -25,7 +25,8 @@
 // built-ins only.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { createReadStream, createWriteStream, mkdirSync, readFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform } from "node:stream";
@@ -200,7 +201,7 @@ export async function syncReleases({ which, work, target = null, repo = REPOSITO
   for (const plan of plans) {
     for (const asset of plan.unverified) {
       const folder = join(work, "existing", plan.release.tag);
-      rmSync(folder, { recursive: true, force: true });
+      removeTreeSync(folder);
       mkdirSync(folder, { recursive: true });
       gh(["release", "download", plan.release.tag, "--repo", repo, "--pattern", asset.name, "--dir", folder]);
       const actual = await hashFile(join(folder, asset.name));
@@ -274,6 +275,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   syncReleases({ which: option(argv, "--which") ?? "both", work: resolve(work), target: option(argv, "--target"),
     repo: option(argv, "--repo") || REPOSITORY, dryRun: argv.includes("--dry-run") })
-    .then(() => rmSync(resolve(work), { recursive: true, force: true }))
+    .then(() => removeTreeSync(resolve(work)))
     .catch((error) => { console.error(error.message); process.exitCode = 1; });
 }

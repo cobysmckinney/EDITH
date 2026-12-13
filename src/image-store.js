@@ -6,7 +6,8 @@
 // ends. What a process that was killed left behind is removed by the next
 // one. One retention rule for every store: the newest MAX_IMAGES, and no
 // more than MAX_IMAGE_BYTES_KEPT together.
-import { lstatSync, mkdtempSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "./core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { processAlive } from "./process-owner.js";
@@ -40,7 +41,7 @@ export function pruneStaleImageFolders(kind, directory = tmpdir(), { keep = null
     if (!owner || path === keep) continue;
     try {
       const stats = lstatSync(path);
-      if (stats.isDirectory() && ownedByThisUser(stats) && leftOver(owner, stats.mtimeMs, { pid, alive })) rmSync(path, { recursive: true, force: true });
+      if (stats.isDirectory() && ownedByThisUser(stats) && leftOver(owner, stats.mtimeMs, { pid, alive })) removeTreeSync(path);
     } catch { /* another process may be removing it */ }
   }
 }
@@ -59,7 +60,7 @@ export function pruneRetiredCuaFolders(directory = tmpdir(), { now = Date.now(),
     const path = join(directory, name);
     try {
       const stats = statSync(path);
-      if (stats.isDirectory() && now - stats.mtimeMs > OLDER_CUA_FOLDER_AGE_MS) rmSync(path, { recursive: true, force: true });
+      if (stats.isDirectory() && now - stats.mtimeMs > OLDER_CUA_FOLDER_AGE_MS) removeTreeSync(path);
     } catch { /* another process may be removing it */ }
   }
 }
@@ -107,7 +108,7 @@ export function createImageStore({ kind, file = "image", directory = tmpdir(), k
     // Removes every image of this store.
     dispose() {
       if (!folder) return;
-      try { rmSync(folder, { recursive: true, force: true }); } catch { /* left for the next start */ }
+      try { removeTreeSync(folder); } catch { /* left for the next start */ }
       folder = null; kept = []; keptBytes = 0;
     },
   };

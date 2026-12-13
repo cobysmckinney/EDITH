@@ -3,7 +3,8 @@
 // entrypoint (src/desktop/pdf-print-main.js) that prints one page offline and
 // exits. No window is shown.
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +56,6 @@ export async function printPdfWithRuntime(html, options, { signal, timeoutMs = P
     }
     return readFileSync(output);
   } finally {
-    try { rmSync(folder, { recursive: true, force: true, maxRetries: 3 }); } catch { /* a temporary folder */ }
+    try { removeTreeSync(folder, { maxRetries: 3 }); } catch { /* a temporary folder */ }
   }
 }

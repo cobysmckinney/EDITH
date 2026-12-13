@@ -1,8 +1,9 @@
 import {
   readFileSync, readdirSync, existsSync, statSync, lstatSync,
-  rmSync, rmdirSync, mkdirSync, renameSync, cpSync, constants as fsConstants,
+  rmdirSync, mkdirSync, renameSync, cpSync, constants as fsConstants,
 } from "node:fs";
-import { copyFile, cp, mkdir, readdir, rm } from "node:fs/promises";
+import { copyFile, cp, mkdir, readdir } from "node:fs/promises";
+import { removeTree, removeTreeSync } from "./core/remove-tree.js";
 import { join, basename, relative } from "node:path";
 import {
   MAX_SEARCH_RESULTS, MAX_GLOB_RESULTS, DEFAULT_SEARCH_TIMEOUT_MS,
@@ -497,8 +498,9 @@ export function deletePathTool(args = {}) {
   }
 
   try {
+    // A link (also a junction) is removed itself, never what it points to.
     if (stats.isDirectory() && !recursive) rmdirSync(target);
-    else rmSync(target, { recursive, force: true });
+    else removeTreeSync(target);
     return {
       path: target,
       action: stats.isDirectory() ? "directory_deleted" : "file_deleted",
@@ -555,10 +557,10 @@ function copyThenRemove(source, destination) {
   try {
     cpSync(source, destination, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true, ...COPY_LINK_OPTIONS });
   } catch (err) {
-    try { rmSync(destination, { recursive: true, force: true }); } catch {}
+    try { removeTreeSync(destination); } catch {}
     throw new Error(`Cross-volume move failed while copying; the source was not changed: ${err.message}`);
   }
-  rmSync(source, { recursive: true, force: true });
+  removeTreeSync(source);
 }
 
 // --- Copying -------------------------------------------------------------------
@@ -584,7 +586,7 @@ async function copyTree(source, destination, { isPrivate, signal }) {
   try {
     for (const name of await readdir(source)) await cp(join(source, name), join(destination, name), options);
   } catch (err) {
-    await rm(destination, { recursive: true, force: true });
+    await removeTree(destination);
     throw new Error(`${err.message} Nothing was copied.`);
   }
 }

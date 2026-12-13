@@ -12,7 +12,8 @@
 // preferences) is copied once, so a fallback to 6.4 still finds its own.
 // The embedded browser's profile (BROWSER_PROFILE_DIR) is separate and stays
 // where it is.
-import { cpSync, existsSync, lstatSync, mkdirSync, openSync, closeSync, readdirSync, readlinkSync, renameSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, openSync, closeSync, readdirSync, readlinkSync, renameSync } from 'node:fs';
+import { removeTreeSync } from '../core/remove-tree.js';
 import { join, resolve } from 'node:path';
 import { DATA_DIR } from '../data-dir.js';
 
@@ -57,14 +58,14 @@ export function copyLocalStorageOnce(oldProfile, newProfile, { afterCopy = () =>
   if (before === null) return 'busy';
   const staging = join(newProfile, `${LOCAL_STORAGE}.copying-${process.pid}`);
   try {
-    rmSync(staging, { recursive: true, force: true });
+    removeTreeSync(staging);
     cpSync(source, staging, { recursive: true, filter: (path) => !/[\\/]LOCK$/.test(path) });
     afterCopy();
     if (snapshot(source) !== before) throw Object.assign(new Error('changed while copied'), { busy: true });
     renameSync(staging, target);
     return 'copied';
   } catch (error) {
-    rmSync(staging, { recursive: true, force: true });
+    removeTreeSync(staging);
     if (error.busy || ['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) return 'busy';
     throw error;
   }

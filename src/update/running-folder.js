@@ -37,12 +37,16 @@
 // records a release it falls back to in the new folder itself.
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { insideFolder, machineFolder, programFilesFolder } from "./system-task.js";
 import { ensureUpdateInbox } from "./update-inbox.js";
 import { isPlainDirectory, RUNNING_POINTER_FORMAT, runningDir, validCommit, versionsDir } from "./versions.js";
 import { windowsSystemTool } from "../windows-system.js";
+// Never rmSync: the desktop runtime's Node (24) removes what a junction
+// inside the tree points to, and users could put one in a folder of records
+// before #924. removeTreeSync removes each link itself.
+import { removeTreeSync } from "../core/remove-tree.js";
 
 // A folder of records renamed aside, until it is removed.
 export const OLD_RUNNING_PREFIX = ".running-old-";
@@ -70,33 +74,12 @@ function isLink(path, stats) {
   try { readlinkSync(path); return true; } catch { return false; }
 }
 
-// Removes path and everything in it, one entry at a time, never going
-// through a link or junction: each is removed itself. Not rmSync: the
-// desktop runtime's Node (24) removes what a junction inside the tree points
-// to, and users could put one in a folder of records before #924.
-function removeTreeNoFollow(path) {
-  let stats;
-  try { stats = lstatSync(path); } catch { return; }
-  if (isLink(path, stats)) return removeLink(path);
-  if (stats.isDirectory()) {
-    for (const name of readdirSync(path)) removeTreeNoFollow(join(path, name));
-    rmdirSync(path);
-    return;
-  }
-  try { unlinkSync(path); }
-  catch (error) {
-    if (error.code !== "EPERM") throw error;
-    chmodSync(path, 0o666);
-    unlinkSync(path);
-  }
-}
-
 // Earlier runs' folders renamed aside and not yet removed.
 function removeOldFolders(root) {
   let names = [];
   try { names = readdirSync(versionsDir(root)); } catch { return; }
   for (const name of names.filter((entry) => entry.startsWith(OLD_RUNNING_PREFIX))) {
-    try { removeTreeNoFollow(join(versionsDir(root), name)); } catch { /* in use: next time */ }
+    try { removeTreeSync(join(versionsDir(root), name)); } catch { /* in use: next time */ }
   }
 }
 
@@ -149,7 +132,7 @@ export function lockRunningFolder(root, shared, { isAlive = alive } = {}) {
         const aside = join(versionsDir(root), `${OLD_RUNNING_PREFIX}${randomUUID()}`);
         renameSync(path, aside);
         try { copied += copyLiveRecords(aside, shared, root, isAlive); } catch { /* the records are only kept on disk */ }
-        try { removeTreeNoFollow(aside); } catch { /* removed by the next run */ }
+        try { removeTreeSync(aside); } catch { /* removed by the next run */ }
       }
     }
     const temporary = join(versionsDir(root), `.running-${process.pid}-${randomUUID()}.tmp`);

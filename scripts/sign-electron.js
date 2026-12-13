@@ -25,7 +25,8 @@
 // installed copies check new releases' manifests with that rule); the folder
 // tells builds apart, and installs unpack each one into its own folder.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../src/core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -161,7 +162,7 @@ async function main() {
     console.log(`Wrote ${relative(root, defaultManifestPath)}. Before committing it, publish the archive as the pre-release ${tag}:`);
     console.log(`  gh release create ${tag} "${output}" --prerelease --latest=false --title "Desktop runtime: Electron ${manifest.version} ${manifest.platform}-${manifest.arch}, signed"`);
     console.log(`then check it downloads from ${manifest.url}.`);
-  } finally { rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  } finally { removeTreeSync(work, { maxRetries: 5, retryDelay: 200 }); }
 }
 
 function writeManifest(path, manifest) {

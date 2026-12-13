@@ -7,7 +7,8 @@
 //   $EdithDir            a private temp directory for extra files
 //   Write-EdithResult x  stores x (ConvertTo-Json -Depth 8) as the result
 // An exception escaping the body becomes { __error, __error_id, __denied }.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "./core/remove-tree.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runPowerShellScript } from "./powershell-run.js";
@@ -182,6 +183,6 @@ export async function runPowerShellJson(body, { params = {}, timeoutMs = 60_000,
     for (const name of files) extra[name] = readOptional(join(directory, name));
     return { value, files: extra };
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    removeTreeSync(directory);
   }
 }

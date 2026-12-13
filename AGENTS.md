@@ -21,6 +21,10 @@ that protect the folder by name match every name it has had or will have.
 - Use descriptive names.
 - Avoid dependencies unless there is a strong reason.
 - Preserve existing functionality when refactoring.
+- Remove a folder tree only with removeTreeSync or removeTree
+  (src/core/remove-tree.js), never a recursive rmSync or rm: the desktop
+  runtime's Node follows a junction inside the tree and deletes what it
+  points to (#967; test/remove-tree.test.js checks).
 
 ## Workflow
 - Inspect relevant files before modifying them.

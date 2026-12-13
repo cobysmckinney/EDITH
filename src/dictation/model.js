@@ -6,6 +6,7 @@
 // A file is kept only after it matched; .complete marks a verified set, so
 // status checks never hash the ~650 MB of model files.
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { removeTreeSync } from "../core/remove-tree.js";
 import { join } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
 import { downloadRelease, hashFile, updateBaseUrl } from "../update/updater.js";
@@ -120,5 +121,5 @@ async function downloadModelFile(entry, path, places, { downloads, signal, onPro
 }
 
 export function removeModel(manifest, directory = modelDirectory(manifest)) {
-  if (existsSync(directory)) rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  if (existsSync(directory)) removeTreeSync(directory, { maxRetries: 5, retryDelay: 200 });
 }

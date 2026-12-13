@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { removeTreeSync } from '../core/remove-tree.js';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -158,7 +159,7 @@ export function unpackElectronArchive(archive, destination, { run = spawnSync, e
     const result = run(tar, ['-xf', archive, '-C', destination], options);
     if (!result.error && result.status === 0) return 'tar';
     tarFailure = `tar.exe: ${failureText(result)}`;
-    rmSync(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    removeTreeSync(destination, { maxRetries: 5, retryDelay: 200 });
     mkdirSync(destination, { recursive: true });
   }
   const command = "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:WINGMAN_ZIP -DestinationPath $env:WINGMAN_DEST -Force";
@@ -277,7 +278,7 @@ export function removeStaleStaging(cacheDirectory, now = Date.now()) {
     if (!entry.isDirectory() || !entry.name.startsWith('.extract-')) continue;
     const path = join(cacheDirectory, entry.name);
     try {
-      if (now - statSync(path).mtimeMs > STALE_STAGING_MS) rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      if (now - statSync(path).mtimeMs > STALE_STAGING_MS) removeTreeSync(path, { maxRetries: 5, retryDelay: 200 });
     } catch { /* in use or already gone */ }
   }
 }
@@ -344,7 +345,7 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
         'A running Wingman may be using that folder. Close every Wingman window and start Wingman again.', { cause: error });
     }
     return executable;
-  } finally { rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  } finally { removeTreeSync(staging, { maxRetries: 5, retryDelay: 200 }); }
 }
 
 // Prepares the runtime a staged release names (its electron-runtime.json),
@@ -380,7 +381,7 @@ export function pruneElectronRuntimes(manifestPaths, { env = process.env, platfo
     // Checked before deleting anything, so a running runtime is never left
     // half-removed.
     if (executableInUse(join(cacheDirectory, name, 'electron.exe'))) continue;
-    try { rmSync(join(cacheDirectory, name), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); removed.push(name); }
+    try { removeTreeSync(join(cacheDirectory, name), { maxRetries: 3, retryDelay: 200 }); removed.push(name); }
     catch { /* next time */ }
   }
   return removed;

@@ -11,7 +11,8 @@
 //
 // Imports Node.js built-ins and Wingman's own files only: the release has no
 // node_modules yet when this runs (test/installer-update.test.js checks).
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, writeSync } from "node:fs";
+import { removeTreeSync } from "../core/remove-tree.js";
 import { join, resolve } from "node:path";
 import { currentRelease } from "./release.js";
 import { activateVersion, addModules, channelRoot, isUpdate, latestForChannel, lockFingerprint, pruneVersions, selectChannel, stageVersion,
@@ -105,7 +106,7 @@ async function installNew(target, channel, common) {
   const held = releaseNodeHold(latest, common.nodeVersion, { installing: true });
   if (held) throw new Error(held);
   const staging = `${target}.partial-${process.pid}`;
-  rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeTreeSync(staging, { maxRetries: 5, retryDelay: 200 });
   mkdirSync(staging, { recursive: true });
   try {
     await writeReleaseFiles(latest, staging, common);
@@ -118,12 +119,12 @@ async function installNew(target, channel, common) {
     writeReleaseStamp(staging, latest);
     // The updater and the launcher follow the chosen channel.
     writeActive(staging, { channel, stable: null, beta: null });
-    if (existsSync(target)) rmSync(target, { recursive: true, force: true });
+    if (existsSync(target)) removeTreeSync(target);
     // Windows can briefly refuse to rename a folder it is still scanning.
     renameWithRetry(staging, target);
     return { status: "installed", directory: target, version: latest.version, commit: latest.commit, dependencies: modules };
   } catch (error) {
-    rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    removeTreeSync(staging, { maxRetries: 5, retryDelay: 200 });
     throw error;
   }
 }
