@@ -5,10 +5,17 @@
 // kept: icons, dates, tags, keywords and anything else in the file are left
 // out. The store then keeps web addresses only, without credentials.
 // Independent of Electron and the DOM: the file is text, scanned, never run.
+// The scan is linear in the file's size whatever the file holds (#919): it
+// runs in the desktop's main process.
+import { MAX_BOOKMARK_FOLDER_CHARS } from "./bookmarks.js";
 
 // The largest file read, and the most links taken from it.
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 export const MAX_IMPORT_LINKS = 5_000;
+// The most of an element's text read for its title or folder name, and the
+// most lists in one another that are followed.
+const MAX_TEXT_SOURCE_CHARS = 4_096;
+const MAX_FOLDER_DEPTH = 64;
 
 // Folders a browser puts every bookmark in (its bar, its menu, "Other
 // bookmarks"): not a folder of the user's, so their bookmarks get none.
@@ -28,7 +35,11 @@ export function decodeEntities(text) {
 }
 
 // An element's text: its tags dropped, references decoded, spaces folded.
-const textOf = (html) => decodeEntities(String(html).replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+const textOf = (html) => decodeEntities(String(html).replace(/<[^<>]*>/g, " ")).replace(/\s+/g, " ").trim();
+
+// Where an element's text ends: at its closing tag, or, when that is missing,
+// where the next link, heading or list starts, or its list ends.
+const TEXT_END = { a: /<(?:\/a|a|h3|dl|\/dl)\b/gi, h3: /<(?:\/h3|a|h3|dl|\/dl)\b/gi };
 
 // The value of an attribute in a tag's attribute text, or "".
 function attribute(attributes, name) {
@@ -44,30 +55,37 @@ export function parseBookmarksHtml(html) {
   const text = String(html ?? "");
   const entries = [];
   // The folders open around the scan: a name, or null for a browser's root
-  // folder or a list without a heading.
+  // folder or a list without a heading. deeper counts the lists past
+  // MAX_FOLDER_DEPTH, which add no folder.
   const open = [];
+  let deeper = 0;
   let heading = null;
-  const tags = /<(\/?)(dl|h3|a)\b([^>]*)>/gi;
+  const tags = /<(\/?)(dl|h3|a)\b/gi;
   let match;
   while ((match = tags.exec(text)) && entries.length < MAX_IMPORT_LINKS) {
-    const [, closing, tagName, attributes] = match;
+    const [, closing, tagName] = match;
+    // A tag with no ">" after it: none that follows has one either.
+    const tagEnd = text.indexOf(">", tags.lastIndex);
+    if (tagEnd < 0) break;
+    const attributes = text.slice(tags.lastIndex, tagEnd);
+    tags.lastIndex = tagEnd + 1;
     const tag = tagName.toLowerCase();
     if (tag === "dl") {
-      if (closing) open.pop();
-      else { open.push(heading); heading = null; }
+      if (closing) { if (deeper) deeper--; else open.pop(); }
+      else { if (open.length < MAX_FOLDER_DEPTH) open.push(heading); else deeper++; heading = null; }
       continue;
     }
     if (closing) continue;
-    // The element's text runs to its closing tag.
-    const closer = tag === "a" ? /<\/a\b/gi : /<\/h3\b/gi;
-    closer.lastIndex = tags.lastIndex;
-    const end = closer.exec(text)?.index ?? -1;
-    const inner = text.slice(tags.lastIndex, end < 0 ? text.length : end);
-    if (end >= 0) tags.lastIndex = end;
+    const boundary = TEXT_END[tag];
+    boundary.lastIndex = tags.lastIndex;
+    const end = boundary.exec(text)?.index ?? text.length;
+    const inner = text.slice(tags.lastIndex, Math.min(end, tags.lastIndex + MAX_TEXT_SOURCE_CHARS));
+    tags.lastIndex = end;
     if (tag === "h3") {
       const name = textOf(inner);
       const insideUserFolder = open.some(Boolean);
-      heading = ROOT_ATTRIBUTES.test(attributes) || (!insideUserFolder && ROOT_NAMES.has(name.toLowerCase())) ? null : name || null;
+      const root = ROOT_ATTRIBUTES.test(attributes) || (!insideUserFolder && ROOT_NAMES.has(name.toLowerCase()));
+      heading = root ? null : name.slice(0, MAX_BOOKMARK_FOLDER_CHARS) || null;
       continue;
     }
     const url = attribute(attributes, "href");

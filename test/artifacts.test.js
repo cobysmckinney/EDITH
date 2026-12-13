@@ -27,7 +27,7 @@ const { validateDeckSpec, writeDeck } = await import("../src/artifacts/pptx-writ
 const { imageInfo } = await import("../src/artifacts/package.js");
 const { parseWorkbook } = await import("../src/artifacts/xlsx-preview.js");
 const { parsePresentation, presentationOutline, chartOf } = await import("../src/artifacts/pptx-preview.js");
-const { renderWorkbookHtml, renderPresentationHtml, renderMessageHtml, chartSvg, escapeHtml } = await import("../src/artifacts/preview-html.js");
+const { renderWorkbookHtml, renderPresentationHtml, renderMessageHtml, chartSvg, escapeHtml, MAX_PREVIEW_CELLS, MAX_PREVIEW_GRID_CHARS } = await import("../src/artifacts/preview-html.js");
 const { checkCreateRequest, checkShowRequest, describeCreateRequest, externalReferences, fileNameFor, resolveTarget, ArtifactRefusal } = await import("../src/artifacts/create.js");
 const store = await import("../src/artifacts/store.js");
 const { artifactKindOf, CREATABLE_TYPES, ARTIFACT_TYPES, opensInOwnApp } = await import("../src/artifacts/kinds.js");
@@ -305,6 +305,34 @@ test("overlapping merged ranges cost no more than the grid they are drawn on (#3
   assert.match(normal, /<th class="n">1<\/th><td colspan="2" rowspan="2">Top<\/td><td colspan="2">Side<\/td><td><\/td>/);
   assert.match(normal, /<th class="n">2<\/th><td><\/td><td><\/td><td><\/td>/);
   assert.match(normal, /<th class="n">4<\/th><td>Low<\/td><td><\/td>/, "a range whose last row is above its first is skipped");
+});
+
+test("a workbook's preview page stays within one budget, however sparse its sheets or long its cells (#919)", () => {
+  const cell = (column, text) => ({ column, text, kind: "text", bold: false, italic: false, color: null, fill: null, wrap: false, align: "left" });
+  const sheet = (name, rows) => ({ name, columns: [], rows, merges: [], frozenRows: 0, lastRow: rows.at(-1).index,
+    lastColumn: Math.max(...rows.map((row) => row.cells.at(-1).column)), truncated: false, defaultWidth: null });
+  const render = (sheets) => renderWorkbookHtml({ sheets, warnings: [] });
+  const count = (html, pattern) => (html.match(pattern) ?? []).length;
+  const withinBudget = (html) => {
+    assert.ok(html.length < MAX_PREVIEW_GRID_CHARS + 500_000, `${html.length} characters`);
+    assert.ok(count(html, /<td/g) <= MAX_PREVIEW_CELLS, `${count(html, /<td/g)} cells`);
+  };
+
+  // 50 sheets, each with one cell at CV2000.
+  withinBudget(render(Array.from({ length: 50 }, (_unused, at) => sheet(`S${at}`, [{ index: 2_000, cells: [cell(100, "x")] }]))));
+
+  // Full sheets of long text, beside a small one that is still shown whole.
+  const long = "&".repeat(2_000);
+  const full = Array.from({ length: 2_000 }, (_unused, at) => ({ index: at + 1, cells: Array.from({ length: 100 }, (_none, column) => cell(column + 1, long)) }));
+  const big = render([sheet("Big", full), sheet("Also big", full), sheet("Small", [{ index: 1, cells: [cell(1, "Total")] }])]);
+  withinBudget(big);
+  assert.match(big, /shows the first [\d,]+ rows and 100 columns of this sheet/);
+  assert.match(big, /<th class="n">1<\/th><td>Total<\/td>/);
+
+  // A grid that is cut ends at the last row and column with something in them.
+  const used = Array.from({ length: 10 }, (_unused, at) => ({ index: at + 1, cells: [cell(3, "x")] }));
+  const cut = render(Array.from({ length: 5 }, (_unused, at) => sheet(`C${at}`, [...used, { index: 2_000, cells: [cell(100, "far")] }])));
+  assert.match(cut, /shows the first 10 rows and 3 columns of this sheet/);
 });
 
 test("a workbook's column widths are read only within the preview, whatever range the file states (#383)", async () => {

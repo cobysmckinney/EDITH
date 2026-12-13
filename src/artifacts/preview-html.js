@@ -100,17 +100,46 @@ function cellHtml(cell, span) {
     `${cell.kind === "formula" ? " title=\"Calculated when the workbook opens in Excel\"" : ""}>${escapeHtml(cell.text)}</td>`;
 }
 
-function sheetHtml(sheet) {
-  if (sheet.note) return `<p class="sheet-note">${escapeHtml(sheet.note)}</p>`;
-  if (!sheet.lastRow) return "<p class=\"sheet-note\">This sheet is empty.</p>";
-  const columns = Math.max(sheet.lastColumn, 1);
+// One budget for the whole preview, so that no workbook becomes a page too
+// large to build or show (#919): the cells drawn, and the characters of the
+// rows that hold them. A sheet of 2,000 rows by 100 short values fits.
+export const MAX_PREVIEW_CELLS = 400_000;
+export const MAX_PREVIEW_GRID_CHARS = 8_000_000;
+
+const gridArea = (sheet) => (sheet.note ? 0 : sheet.lastRow * Math.max(sheet.lastColumn, 1));
+
+// The rows from the top, and the columns they use, that fit in `cells`: the
+// whole grid, or else one that ends at the last row and column with something
+// in them.
+function shownExtent(sheet, cells) {
+  if (gridArea(sheet) <= cells) return { rows: sheet.lastRow, columns: Math.max(sheet.lastColumn, 1) };
+  let rows = 0, columns = 1;
+  for (const row of sheet.rows) {
+    const bottom = Math.max(rows, row.index);
+    const right = row.cells.reduce((widest, cell) => Math.max(widest, cell.column), columns);
+    if (bottom * right <= cells) { rows = bottom; columns = right; }
+  }
+  return { rows, columns };
+}
+
+const NOT_DRAWN = "<p class=\"sheet-note\">This sheet is too large for the preview. Open the file to see it.</p>";
+
+// A sheet's panel within its share of the budget: { html, cells, chars } of
+// what it used.
+function sheetHtml(sheet, share) {
+  const message = (html) => ({ html, cells: 0, chars: 0 });
+  if (sheet.note) return message(`<p class="sheet-note">${escapeHtml(sheet.note)}</p>`);
+  if (!sheet.lastRow) return message("<p class=\"sheet-note\">This sheet is empty.</p>");
+  const { rows, columns } = shownExtent(sheet, share.cells);
+  if (!rows) return message(NOT_DRAWN);
   const widthOf = (at) => Math.round(Math.max(3, Math.min(sheet.columns[at] ?? sheet.defaultWidth ?? 9, 80)) * 7 + 12);
   const cols = `<col style="width:44px">${Array.from({ length: columns }, (_unused, at) => `<col style="width:${widthOf(at)}px">`).join("")}`;
   const head = `<tr><th class="n"></th>${Array.from({ length: columns }, (_unused, at) => `<th>${columnLetters(at + 1)}</th>`).join("")}</tr>`;
-  const { spans, covered } = mergeMaps(sheet);
+  const { spans, covered } = mergeMaps({ merges: sheet.merges, lastRow: rows, lastColumn: columns });
   const byIndex = new Map(sheet.rows.map((row) => [row.index, row]));
   const lines = [];
-  for (let index = 1; index <= sheet.lastRow; index++) {
+  let chars = 0;
+  for (let index = 1; index <= rows; index++) {
     const cells = new Map((byIndex.get(index)?.cells ?? []).map((cell) => [cell.column, cell]));
     let line = "";
     for (let column = 1; column <= columns; column++) {
@@ -121,9 +150,34 @@ function sheetHtml(sheet) {
     }
     // Frozen rows stay in view below the column letters (each row is 23px high).
     const frozen = index <= sheet.frozenRows ? ` class="z" style="--top:${23 + (index - 1) * 23}px"` : "";
-    lines.push(`<tr${frozen}><th class="n">${index}</th>${line}</tr>`);
+    const drawn = `<tr${frozen}><th class="n">${index}</th>${line}</tr>`;
+    if (chars + drawn.length > share.chars) break;
+    chars += drawn.length;
+    lines.push(drawn);
   }
-  return `<table><colgroup>${cols}</colgroup><thead>${head}</thead><tbody>${lines.join("")}</tbody></table>`;
+  if (!lines.length) return message(NOT_DRAWN);
+  const many = (count, word) => `${count.toLocaleString("en-US")} ${word}${count === 1 ? "" : "s"}`;
+  const cut = lines.length < sheet.lastRow || columns < sheet.lastColumn
+    ? `<p class="notice">This preview shows the first ${many(lines.length, "row")} and ${many(columns, "column")} of this sheet. Open the file to see the rest.</p>` : "";
+  return { html: `${cut}<table><colgroup>${cols}</colgroup><thead>${head}</thead><tbody>${lines.join("")}</tbody></table>`,
+    cells: lines.length * columns, chars };
+}
+
+// Every sheet's panel, within the preview's one budget: the smallest first,
+// each given an equal share of what is left, so that small sheets are shown
+// whole and large ones share the rest.
+function sheetPanels(sheets) {
+  const panels = new Array(sheets.length);
+  let cells = MAX_PREVIEW_CELLS, chars = MAX_PREVIEW_GRID_CHARS;
+  const smallestFirst = sheets.map((sheet, index) => ({ sheet, index })).sort((a, b) => gridArea(a.sheet) - gridArea(b.sheet));
+  smallestFirst.forEach(({ sheet, index }, done) => {
+    const waiting = sheets.length - done;
+    const drawn = sheetHtml(sheet, { cells: Math.floor(cells / waiting), chars: Math.floor(chars / waiting) });
+    cells -= drawn.cells;
+    chars -= drawn.chars;
+    panels[index] = drawn.html;
+  });
+  return panels;
 }
 
 export function renderWorkbookHtml(workbook, { title = "Workbook" } = {}) {
@@ -132,7 +186,7 @@ export function renderWorkbookHtml(workbook, { title = "Workbook" } = {}) {
     `#pick${index}:checked ~ .sheets .sheet:nth-child(${index + 1}){display:block}` +
     `#pick${index}:checked ~ .tabs label:nth-child(${index + 1}){color:var(--ink);border-top-color:var(--accent);background:var(--panel)}`).join("");
   const picks = workbook.sheets.map((_sheet, index) => `<input class="sheet-pick" type="radio" name="sheet" id="pick${index}"${index === 0 ? " checked" : ""}>`).join("");
-  const panels = workbook.sheets.map((sheet) => `<div class="sheet">${sheetHtml(sheet)}</div>`).join("");
+  const panels = sheetPanels(workbook.sheets).map((panel) => `<div class="sheet">${panel}</div>`).join("");
   const tabs = workbook.sheets.map((sheet, index) => `<label for="pick${index}" title="${escapeHtml(sheet.name)}">${escapeHtml(sheet.name)}</label>`).join("");
   return page(title, `${WORKBOOK_STYLE}tr.z td,tr.z th.n{top:var(--top)}${rules}`,
     `${notices(workbook.warnings)}${picks}<div class="sheets">${panels}</div><nav class="tabs" aria-label="Sheets">${tabs}</nav>`);
