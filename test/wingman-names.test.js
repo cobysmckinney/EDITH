@@ -254,18 +254,27 @@ test("debug packs are read, listed and pruned under either name, and a 6.4 pack 
   const pack = debug.buildDebugPack();
   const debugDir = join(home, ".edith", "debug");
   mkdirSync(debugDir, { recursive: true });
-  // A 6.4 pack, as saved today.
-  const old = debug.saveDebugPack(pack);
-  assert.match(old, /edith-debug-/);
-  assert.equal(debug.parseDebugPackFile(readFileSync(old, "utf8")).schema, "edith-debug-v2");
-  // A pack as a later release writes it.
-  const later = { ...pack, schema: "wingman-debug-v3", data_dir: pack.edith_dir };
-  delete later.edith_dir;
-  const text = debug.formatDebugPack(later)
-    .replace(debug.PACK_BEGIN, "-----BEGIN WINGMAN DEBUG PACK-----").replace(debug.PACK_END, "-----END WINGMAN DEBUG PACK-----");
+  // A pack as this release writes it (#764): Wingman names, schema v3, data_dir.
+  const saved = debug.saveDebugPack(pack);
+  assert.match(saved, /[\\/]wingman-debug-[^\\/]+-manual\.txt$/);
+  const savedText = readFileSync(saved, "utf8");
+  assert.ok(savedText.includes("-----BEGIN WINGMAN DEBUG PACK-----"));
+  const decoded = debug.parseDebugPackFile(savedText);
+  assert.equal(decoded.schema, "wingman-debug-v3");
+  assert.ok(decoded.data_dir && !("edith_dir" in decoded), "the data folder's counts are data_dir");
+  // A 6.4 pack, as 6.4 saved it: EDITH markers, schema v2, edith_dir.
+  const old = { ...pack, schema: "edith-debug-v2", edith_dir: pack.data_dir };
+  delete old.data_dir;
+  const oldText = debug.formatDebugPack(old)
+    .replace(debug.PACK_BEGIN, "-----BEGIN EDITH DEBUG PACK-----").replace(debug.PACK_END, "-----END EDITH DEBUG PACK-----");
+  assert.equal(debug.parseDebugPackFile(oldText).schema, "edith-debug-v2");
+  assert.match(debug.describeDebugPack(debug.parseDebugPackFile(oldText)), /Stored: {4}\d+ sessions/);
+  const oldName = "edith-debug-2098-01-01T00-00-00-000Z-abc123-manual.txt";
+  writeFileSync(join(debugDir, oldName), oldText);
+  assert.ok(debug.listDebugPacks().some((entry) => entry.name === oldName));
+  const text = savedText;
   const name = "wingman-debug-2099-01-01T00-00-00-000Z-abc123-manual.txt";
   writeFileSync(join(debugDir, name), text);
-  assert.equal(debug.parseDebugPackFile(text).schema, "wingman-debug-v3");
   assert.ok(debug.listDebugPacks().some((entry) => entry.name === name && entry.trigger === "manual"));
   const summary = debug.savedDebugPackText(name, "contents");
   assert.match(summary, /Wingman debug pack \(wingman-debug-v3\)/);
