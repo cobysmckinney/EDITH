@@ -287,9 +287,10 @@ function Get-InstallRoot([string]$Repo) {
 }
 
 # whoami works in every PowerShell language mode; S-1-16-12288 is the
-# High Mandatory Level an elevated (administrator) process runs at.
+# High Mandatory Level an elevated (administrator) process runs at, and
+# S-1-16-16384 the System level SYSTEM runs at (a deployment tool, #737).
 function Test-Elevated {
-  return [bool]((whoami /groups) -match 'S-1-16-12288')
+  return [bool]((whoami /groups) -match 'S-1-16-(12288|16384)')
 }
 
 # For every user: each user's shortcut runs the desktop runtime and this folder's
