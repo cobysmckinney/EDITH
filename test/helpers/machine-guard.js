@@ -56,9 +56,11 @@ function refuseChange(name, value) {
   }
 }
 
-// The paths an fs function changes: its first argument, and for a copy,
-// rename or link the destination too.
-const TWO_PATHS = new Set(["rename", "renameSync", "copyFile", "copyFileSync", "cp", "cpSync", "link", "linkSync", "symlink", "symlinkSync"]);
+// The paths an fs function changes: its first argument; for a rename both;
+// for a copy or link only the destination (a copy only reads its source, as
+// a test on Electron's Node does with its own runtime, process.execPath).
+const BOTH_PATHS = new Set(["rename", "renameSync"]);
+const DESTINATION_ONLY = /^(copyFile|cp|link|symlink)(Sync)?$/;
 const CHANGES = ["writeFile", "appendFile", "mkdir", "mkdtemp", "rm", "rmdir", "unlink", "rename", "copyFile", "cp", "symlink", "link",
   "chmod", "lchmod", "chown", "lchown", "utimes", "lutimes", "truncate", "createWriteStream"];
 const WRITE_FLAGS = /[wa+]/;
@@ -67,10 +69,10 @@ function guardFunction(target, name) {
   const original = target[name];
   if (typeof original !== "function" || original[GUARD]) return;
   const guarded = function (...args) {
-    if (name.startsWith("symlink") || name.startsWith("link")) refuseChange(name, args[1]);
+    if (DESTINATION_ONLY.test(name)) refuseChange(name, args[1]);
     else {
       refuseChange(name, args[0]);
-      if (TWO_PATHS.has(name)) refuseChange(name, args[1]);
+      if (BOTH_PATHS.has(name)) refuseChange(name, args[1]);
     }
     return original.apply(this, args);
   };

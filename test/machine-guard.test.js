@@ -63,6 +63,10 @@ test("the guard refuses changes under this computer's Program Files\\Wingman and
   assert.throws(() => fs.mkdirSync(join(absent, "versions"), { recursive: true }), refused);
   assert.throws(() => fs.renameSync(join(tmpdir(), "guard-check-absent"), absent), refused, "a destination counts");
   assert.throws(() => fs.symlinkSync(tmpdir(), absent, "junction"), refused);
+  assert.throws(() => fs.copyFileSync(join(tmpdir(), "guard-check-absent"), absent), refused, "a copy into the folder");
+  // A copy only reads its source: copying the runtime out (as a test on
+  // Electron's Node does with process.execPath) is not a change to it.
+  assert.throws(() => fs.copyFileSync(absent, join(tmpdir(), `guard-check-copy-${process.pid}-${Date.now()}`)), (error) => error.code === "ENOENT");
   assert.throws(() => fs.openSync(absent, "w"), refused);
   await assert.rejects(async () => fsPromises.rm(absent, { recursive: true, force: true }), refused);
   await assert.rejects(async () => fsPromises.writeFile(absent, "x"), refused);
