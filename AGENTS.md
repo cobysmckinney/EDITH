@@ -38,6 +38,11 @@ that protect the folder by name match every name it has had or will have.
 - Use the official `openai` SDK for model requests and discovery. Keep credentials
   in the Node/Electron main process. Preserve cancellation and validation of
   complete tool replies; do not add a second HTTP/SSE client or retry budget.
+  The Codex and Claude Code providers run the user's own install, found where
+  its installers put it (src/model-runtimes/claude-code.js, #811): Wingman
+  never bundles or downloads Claude Code, and the Claude Agent SDK is an
+  optional dependency whose bundled Claude Code binaries are removed after
+  npm ci (src/update/unused-modules.js).
 - Wingman does not control desktop apps: no graphical driver, no clicks or
   keystrokes in other programs' windows, and no screenshots of the screen. Web
   work goes to its own browser. The clipboard tools use Electron's clipboard
@@ -133,8 +138,12 @@ that protect the folder by name match every name it has had or will have.
   together, and writes what each was built from (src/desktop/dist-inputs.json,
   site/demo-inputs.json, scripts/build-inputs.js): `npm test`
   (test/build-inputs.test.js) fails when either committed build is stale,
-  without running Vite. CI also runs the desktop smoke test
-  (`npm run test:desktop`) on Windows.
+  without running Vite. CI (.github/workflows/ci.yml) runs the Windows tests
+  on the pinned runtime's Node (ELECTRON_RUN_AS_NODE=1), the PowerShell 5.1
+  lane only when a change touches what starts PowerShell (or the pull request
+  has the `windows-full` label), and the desktop smoke test
+  (`npm run test:desktop`). The nightly (.github/workflows/nightly.yml) runs
+  them all on `next` and gates the scheduled beta (docs/maintaining.md).
 - The website (https://agent.ascii.computer) is `site/`; `site/public` is what
   gets deployed (see site/README.md). Its live demo bundles the renderer
   unchanged with a stand-in `window.edith` (site/demo/backend.js) that replays
@@ -192,6 +201,10 @@ that protect the folder by name match every name it has had or will have.
   manifest. Settings, Updates may still run `update` elevated when the task
   is missing (src/update/system-task.js, src/update/update-inbox.js,
   src/update/elevate.js); never elevate code from a folder the user can change.
+  Elevated and SYSTEM code finds System32 programs through windowsSystemTool
+  (the folder Windows started from, never %SystemRoot%, #940). The installer,
+  the elevated update and the task record the version for deployment tools
+  in HKLM\SOFTWARE\Wingman (src/update/detection.js, docs/deploying.md).
   On macOS and Linux scripts/install-wingman.sh creates shortcuts that run
   `node src/main.js desktop`. Their remove option runs `src/main.js
   uninstall` (src/update/uninstall.js) in an installed copy, which keeps
@@ -201,7 +214,8 @@ that protect the folder by name match every name it has had or will have.
   stable released, only when the maintainer says so. See docs/maintaining.md.
 - Releases are GitHub Releases, built, signed and published by GitHub
   Actions (docs/maintaining.md, "Releases"): `.github/workflows/release.yml`
-  (a nightly beta from `next`; stable from `master` by hand, after the owner
+  (a nightly beta from `next`, built only after that night's nightly test
+  run passed; stable from `master` by hand, after the owner
   approves), `release-manage.yml` (renew, pause, rollback, the bridge target)
   and `pages.yml` (deploys the website, which runs from `next` and takes
   site/public from `master`). What the website serves is recorded on the
