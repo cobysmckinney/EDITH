@@ -24,7 +24,6 @@
   "src/desktop/pdf-print-main.js": 1,
   "src/desktop/renderer/DataTransferSettings.jsx": 2,
   "src/desktop/renderer/dictation-recorder.js": 1,
-  "src/desktop/renderer/error-report.js": 1,
   "src/desktop/renderer/Message.jsx": 1,
   "src/desktop/renderer/pcm-capture-worklet.js": 1,
   "src/desktop/renderer/tour-steps.js": 1,
