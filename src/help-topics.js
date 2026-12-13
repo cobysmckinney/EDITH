@@ -11,7 +11,9 @@
 // for a docs file marked <!-- help: administrators --> (configuration,
 // the terminal, maintaining); "reference" for the rest. The guides come
 // first, then the commands and the reference, then the administrators'
-// pages. The same files are what GitHub shows: there is one copy of each.
+// pages. A docs file marked <!-- help: none --> (an internal planning
+// document) is not in Help at all: not listed, searched or opened. The same
+// files are what GitHub shows: there is one copy of each.
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DOCS_DIR } from "./constants.js";
@@ -24,6 +26,7 @@ const DOC_FILE = /^([a-z0-9-]{1,64})\.md$/;
 const GENERATED_TOPICS = new Set(["commands"]);
 const GUIDE_DIR = "guide";
 const ADMIN_MARK = /<!--\s*help:\s*administrators\s*-->/;
+const NOT_IN_HELP = /<!--\s*help:\s*none\s*-->/;
 export const HELP_SECTIONS = Object.freeze(["guide", "reference", "admin"]);
 
 const slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "topic";
@@ -138,7 +141,12 @@ function manualTopics(dir) {
     ...names.map((name) => `${name}:${stampOf(join(dir, name))}`), ...guideNames.map((name) => `${GUIDE_DIR}/${name}:${stampOf(join(dir, GUIDE_DIR, name))}`)].join("|");
   if (cache?.dir === dir && cache.stamp === stamp) return cache.topics;
   const ids = names.map((name) => DOC_FILE.exec(name)[1]).filter((id) => !GENERATED_TOPICS.has(id));
-  const read = (path, id, options) => { try { return [parseDoc(id, readFileSync(path, "utf8"), options)]; } catch { return []; } };
+  const read = (path, id, options) => {
+    try {
+      const text = readFileSync(path, "utf8");
+      return NOT_IN_HELP.test(text) ? [] : [parseDoc(id, text, options)];
+    } catch { return []; }
+  };
   const manual = orderedIds(dir, ids).flatMap((id) => read(join(dir, `${id}.md`), id));
   // A guide never takes the id of a docs file or the commands.
   const taken = new Set([...ids, ...GENERATED_TOPICS]);

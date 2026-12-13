@@ -417,6 +417,11 @@ test("the commands topic leaves out terminal-only commands in the desktop, and t
   const firstAdmin = real.findIndex((topic) => topic.section === "admin");
   assert.ok(real.slice(firstAdmin).every((topic) => topic.section === "admin"), "the administrators' pages come last");
   for (const id of ["configuration", "terminal", "maintaining", "deploying", "files"]) assert.equal(real.find((topic) => topic.id === id)?.section, "admin", id);
+  // An internal planning document is not in Help at all (#758, owner decision on #960).
+  assert.equal(real.some((topic) => topic.id === "github-releases-plan"), false, "the GitHub releases plan is not listed");
+  assert.equal(helpTopics("GitHub Pages").some((topic) => topic.id === "github-releases-plan"), false, "nor found by a search");
+  assert.throws(() => helpTopic("github-releases-plan"), /Unknown help topic/, "nor opened");
+  assert.equal(findTopic("github-releases-plan")?.id === "github-releases-plan", false);
   for (const card of HELP_CARDS) assert.equal(real.find((topic) => topic.id === card.id)?.section, "guide", `the ${card.title} card has its guide`);
   assert(real.length >= 12, "docs/ has its topics");
   assert(real.find((topic) => topic.id === "desktop").headings.includes("Keyboard shortcuts"));
@@ -437,6 +442,8 @@ test("the user guide comes first in its index's order, and a page marked for adm
   writeFileSync(join(dir, "guide", "bots.md"), "# A guide that takes a docs file's id\n");
   writeFileSync(join(dir, "guide", "extra.md"), "# Extra\n\nNot in the index.\n");
   writeFileSync(join(dir, "maintaining.md"), "# Maintaining\n\n<!-- help: administrators -->\n\nFor people who change Wingman.\n");
+  writeFileSync(join(dir, "plan.md"), "# A plan\n\n<!-- help: none -->\n\nInternal planning, not for Help.\n");
+  writeFileSync(join(dir, "guide", "draft.md"), "# Draft guide\n\n<!-- help: none -->\n\nNot yet.\n");
   const all = helpTopics("", { dir });
   assert.deepEqual(all.map((topic) => [topic.id, topic.section]), [
     ["second", "guide"], ["first", "guide"], ["extra", "guide"],
@@ -452,6 +459,8 @@ test("the user guide comes first in its index's order, and a page marked for adm
   assert.deepEqual(helpTopics("type", { dir }).map((topic) => topic.id), ["first"]);
   assert.throws(() => helpTopic("guide/first", { dir }), /Unknown help topic/);
   assert.throws(() => helpTopic("README", { dir }), /Unknown help topic/);
+  assert.throws(() => helpTopic("plan", { dir }), /Unknown help topic/, "a page marked help: none is not in Help");
+  assert.deepEqual(helpTopics("planning", { dir }), []);
 });
 
 test("Help's home: the six cards whose guides exist, the other guides, the reference, and the administrators' pages apart", () => {
