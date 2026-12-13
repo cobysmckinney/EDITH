@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { tmpdir } from 'node:os';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCodexClient, createCodexSession, codexModels, codexReply } from '../src/model-runtimes/codex.js';
 import { claudeExecutable, claudeReply, claudeEffort } from '../src/model-runtimes/claude.js';
 import { REASONING_EFFORTS } from '../src/constants.js';
 import { SETTINGS } from '../src/settings-registry.js';
-import { warmExecutable } from '../src/model-runtimes/executable.js';
+import { warmExecutable, codexCommand, searchablePathEntries } from '../src/model-runtimes/executable.js';
 import { runtimeInput, runtimeEnvironment, runtimeKind } from '../src/model-runtimes/common.js';
 import { createRuntimeSessions } from '../src/model-runtimes/index.js';
 import { executeLlmCall } from '../src/api.js';
@@ -188,6 +189,33 @@ for (const [name, events] of [['truncated', [delta('Partial')]], ['mismatched', 
     await assert.rejects(claudeReply(input, options(), mock)); assert(mock.closed);
   });
 }
+
+test('the Codex lookup searches only fully qualified PATH folders, never the current one (#906)', () => {
+  assert.deepEqual(searchablePathEntries('C:\\Windows\\system32;;.;tools;\\rooted;C:relative;\\\\server\\share\\npm;D:/npm;'),
+    ['C:\\Windows\\system32', '\\\\server\\share\\npm', 'D:/npm']);
+  assert.deepEqual(searchablePathEntries(''), []);
+});
+
+test('a codex file in the current folder is not run when PATH has an empty entry (#906)', { skip: process.platform !== 'win32' }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'wingman-codex-lookup-'));
+  const originalCwd = process.cwd();
+  try {
+    const planted = join(root, 'cwd'); const npm = join(root, 'npm');
+    for (const folder of [planted, npm]) {
+      mkdirSync(join(folder, 'node_modules', '@openai', 'codex', 'bin'), { recursive: true });
+      writeFileSync(join(folder, 'codex.cmd'), '');
+      writeFileSync(join(folder, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'), '');
+    }
+    process.chdir(planted);
+    const command = codexCommand('codex', 'win32', { PATH: `C:\\nonexistent;;.;${npm}` });
+    assert.equal(command.file, process.execPath);
+    assert.deepEqual(command.args, [join(npm, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'), 'app-server']);
+    assert.throws(() => codexCommand('codex', 'win32', { PATH: ';.' }), /Cannot find Codex/);
+  } finally {
+    process.chdir(originalCwd);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('Claude Code executable is the platform binary beside the SDK, or EDITH_CLAUDE_PATH', () => {
   assert.equal(claudeExecutable('linux', 'x64', {}), null);

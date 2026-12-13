@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { delimiter, dirname, join, extname, isAbsolute } from 'node:path';
+import { dirname, join, extname, isAbsolute, win32 } from 'node:path';
 import { Worker } from 'node:worker_threads';
 
 const WARM_UP_TIMEOUT_MS = 60_000;
@@ -34,11 +34,20 @@ function launchInWorker(path, timeoutMs) {
   });
 }
 
+// A PATH entry that names a folder by itself: a drive path (C:\...) or a UNC
+// share. An empty entry (a doubled or trailing ";"), "." or any other relative
+// one would be looked up in the current folder, so a codex file in whatever
+// folder Wingman started in would run as the user (#906).
+const FULLY_QUALIFIED_WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/;
+export function searchablePathEntries(pathValue = '') {
+  return pathValue.split(win32.delimiter).filter(entry => FULLY_QUALIFIED_WINDOWS_PATH.test(entry));
+}
+
 // Windows npm .cmd shims cannot be spawned safely without a command shell.
 // Resolve the official JS entry point and invoke Node directly instead.
 export function codexCommand(value = 'codex', platform = process.platform, env = process.env) {
   if (platform !== 'win32') return { file: value, args: ['app-server'] };
-  const candidates = isAbsolute(value) ? [value] : (env.PATH || '').split(delimiter)
+  const candidates = isAbsolute(value) ? [value] : searchablePathEntries(env.PATH || '')
     .flatMap(directory => [join(directory, value), join(directory, value + '.exe'), join(directory, value + '.cmd')]);
   const path = candidates.find(candidate => existsSync(candidate));
   if (!path) throw new Error('Cannot find Codex. Install it or set WINGMAN_CODEX_PATH to its executable.');

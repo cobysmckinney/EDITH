@@ -144,6 +144,31 @@ test("a reply without the signal reports nothing; a bare call or one beside othe
   assert.deepEqual(endRuns(mixed.ui), [["Finished", { done: true }]]);
 });
 
+test("the wrap-up on the last allowed reply may carry the signal: it is kept, not thrown away (#911)", async () => {
+  writeFileSync(CONFIG_PATH, `${baseConfig}MAX_TOOL_ROUNDS=1\n`);
+  const plan = () => calls(null, toolCall("update_plan", { items: [{ text: "Check", status: "done" }] }));
+  const native = await agentWith([plan(), doneReply("Checked; nothing remains.")]);
+  await native.agent.submit("Check it");
+  assert.equal(native.requests.length, 2);
+  assert.equal(native.agent.conversation.at(-1).content, "Checked; nothing remains.");
+  assert.equal(native.agent.conversation.at(-1).tool_calls, undefined);
+  assert.deepEqual(endRuns(native.ui), [["Finished", { done: true }]]);
+
+  // Another call on the last reply is still past the limit.
+  const over = await agentWith([plan(), plan()]);
+  await over.agent.submit("Check it");
+  assert.deepEqual(endRuns(over.ui), [["Needs attention", {}]]);
+
+  // Bridge mode has no tool_choice "none" to hold the model back.
+  process.env.TOOL_MODE = "bridge";
+  writeFileSync(CONFIG_PATH, `${baseConfig.replace("TOOL_MODE=native", "TOOL_MODE=bridge")}MAX_TOOL_ROUNDS=1\n`);
+  const bridge = await agentWith([final('edith: update_plan({"items": [{"text": "Check", "status": "done"}]})'), final("Checked.\n\nedith: mark_done({})")]);
+  await bridge.agent.submit("Check it");
+  assert.equal(bridge.requests.length, 2);
+  assert.equal(bridge.agent.conversation.at(-1).content, "Checked.");
+  assert.deepEqual(endRuns(bridge.ui), [["Finished", { done: true }]]);
+});
+
 test("waiting on the user after the signal drops it", async () => {
   const { agent, ui } = await agentWith([calls(null, toolCall(MARK_DONE_NAME)), calls(null, toolCall("ask_user", { question: "Anything else?" })), final("Ok.")]);
   await agent.submit("Do it");
