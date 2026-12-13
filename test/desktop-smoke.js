@@ -2144,9 +2144,10 @@ try {
   await until(`!!${taskButton('Edit')}`);
   await js(`${taskButton('Edit')}.click()`);
   await until(`document.querySelector('${botsPage} .editor input')?.value === 'Morning inbox summary' && document.getElementById('bot-learns')?.checked === false`);
-  // A task saved before jobs had a mode shows what the Settings default
-  // makes it now; saving gives it the mode chosen, which it keeps as a bot.
-  assert.match(await js(modeHint), /Until you save, it follows the default in Settings\./);
+  // A task saved before jobs had a mode works on its own, whatever Settings
+  // says (#825 round 5); saving gives it the mode chosen, which it keeps as a bot.
+  assert.equal(await js("document.getElementById('bot-approval-mode').value"), 'auto');
+  assert.doesNotMatch(await js(modeHint), /Settings/);
   await js("(() => { const select = document.getElementById('bot-approval-mode'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'ask'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
   await until("document.getElementById('bot-approval-mode').value === 'ask'");
   await js("document.getElementById('bot-learns').click()");

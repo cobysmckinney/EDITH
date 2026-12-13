@@ -84,7 +84,7 @@ function ItemEditor({ entry, limits, onSave, onCancel }) {
           placeholder="Go through my unread email. Archive newsletters and receipts, flag anything from clients, and list what needs a reply today with who it's from." />
       </Field></div>}
       {!health && <Field label="Approval mode"
-        hint={`${UNATTENDED_MODE_NOTES[form.approvalMode]}${item && !item.approvalModeOwn ? ' Until you save, it follows the default in Settings.' : ''}`}>
+        hint={UNATTENDED_MODE_NOTES[form.approvalMode]}>
         <select id="bot-approval-mode" value={form.approvalMode} onChange={event => change('approvalMode', event.target.value)}>
           {JOB_APPROVAL_MODES.map(id => <option key={id} value={id}>{MODE_NAMES[id].label}</option>)}
         </select>

@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
-import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, removeJobAsync, isBotJob, isRunNow, jobApprovalMode } from "./schedule.js";
+import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, removeJobAsync, isBotJob, isRunNow, jobRunMode } from "./schedule.js";
 import { writeRunRecord, runRecordSince, removeRunRecords } from "./run-records.js";
 import { isSuccess, isCompleted } from "./outcomes.js";
 import { readTunables } from "./config.js";
@@ -1039,9 +1039,10 @@ export async function runJobHere(jobId, { createAgent, notify, limitMs = schedul
   try {
     await agent.start();
     startedAgent = true;
-    // The job's own approval mode replaces CONFIRM_TOOLS for this run; a job
-    // without one follows it. What always asks is refused either way.
-    const mode = jobApprovalMode(job);
+    // The job's approval mode replaces CONFIRM_TOOLS for this run: its own,
+    // or Works on its own for a job saved before it had one (jobRunMode).
+    // What always asks is refused either way.
+    const mode = jobRunMode(job);
     if (mode) { const problem = agent.setApprovalMode(mode); if (problem) throw new Error(problem); }
     stoppedAtLimit = await submitWithinLimit(agent, desktopControlNote(job) + await runPrompt(job), limitMs - RESULT_MARGIN_MS - (Date.now() - startedAt), stopWaitMs);
     if (stoppedAtLimit) errors.push(stoppedAtLimitNote(limitMs));

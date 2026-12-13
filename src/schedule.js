@@ -288,8 +288,9 @@ export function checkJobPrompt(value, { field = "prompt", max = MAX_PROMPT_CHARS
 // A job Wingman carries out with a model (a scheduled task or a bot) may
 // carry approval_mode, the mode its unattended runs work in: "auto" (Works on
 // its own) or "ask" (Asks first: what would ask is refused, nobody being
-// there). A job without it follows CONFIRM_TOOLS, as every job did before
-// the field existed. 6.4 keeps fields of a job it does not know (each of its
+// there). A job without it, one saved before the field existed, works on its
+// own (jobRunMode), as such jobs ran under the default settings; nothing is
+// written to it. 6.4 keeps fields of a job it does not know (each of its
 // writers copies the job), so a job it edits keeps its mode. Direct jobs run
 // no model and never carry one.
 export function checkJobApprovalMode(value) {
@@ -297,8 +298,13 @@ export function checkJobApprovalMode(value) {
   return value;
 }
 
-// The job's own mode, or null when it follows CONFIRM_TOOLS.
+// The job's own mode, or null when it has none (saved before 27.1).
 export const jobApprovalMode = (job) => (!isDirectKind(job?.kind) && JOB_APPROVAL_MODES.includes(job?.approval_mode) ? job.approval_mode : null);
+
+// The mode the job's unattended runs work in: its own, else Works on its own
+// (owner decision, #825 round 5: older jobs keep it, whatever CONFIRM_TOOLS
+// says). null for a direct job, which runs no model.
+export const jobRunMode = (job) => (isDirectKind(job?.kind) ? null : jobApprovalMode(job) ?? "auto");
 
 // The mode a job created from a chat gets: the chat's own. Plans first, or
 // a mode that cannot be told, is Asks first: a job never works more freely
