@@ -124,12 +124,12 @@ function Suggestion({ item, onDecide, onError }) {
   </ExpandableRow>;
 }
 
-// The learning mode is set in one place, Settings, General (#753): here it is
+// The learning mode is set in one place, Settings, Learning details (#753, #756): here it is
 // named, with a link there.
 function LearningMode({ mode }) {
   return <p className="page-note learning-mode">
     Learning from your work: <strong>{LEARNING_MODE_LABELS[mode] ?? mode}</strong>. After multi-step tasks Wingman reviews what it did and keeps what is reusable.
-    Change it in <SettingsLink tab="general" />.
+    Change it in <SettingsLink tab="learning" />.
   </p>;
 }
 

@@ -165,7 +165,7 @@ export function useChatHandlers({ storeRef, dispatch, report, layout, pages, rel
     else if (typeof event.jobId === 'string' && event.jobId) showBots(event.jobId);
     else navigate('schedule');
   }), []);
-  // Settings, Guidance: the instruction file opens for editing in the shown chat.
+  // Settings, General: the instruction file opens for editing in the shown chat.
   const editGuidance = useCallback(() => {
     const chatId = storeRef.current.selectedChatId;
     if (!chatId) return;

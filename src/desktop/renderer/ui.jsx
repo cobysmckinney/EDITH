@@ -151,8 +151,9 @@ export function PageHeader({ title, description, children }) {
   </header>;
 }
 
-export function Toggle({ label, description, checked, onChange, id, disabled = false }) {
-  return <label className="setting-toggle" htmlFor={id}>
+// setting: the config key it shows (src/settings-registry.js), as data-setting.
+export function Toggle({ label, description, checked, onChange, id, disabled = false, setting }) {
+  return <label className="setting-toggle" htmlFor={id} data-setting={setting}>
     <span className="toggle-copy"><strong>{label}</strong>{description && <small>{description}</small>}</span>
     <input id={id} type="checkbox" checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />
     <span className="toggle-track" aria-hidden="true" />
@@ -171,9 +172,10 @@ export function SettingsGroup({ id, title, description, action, children }) {
   </section>;
 }
 
-// One setting: what it is on the left, its control on the right.
-export function SettingRow({ label, description, children }) {
-  return <div className="setting-row">
+// One setting: what it is on the left, its control on the right. setting:
+// the config key it shows, when it shows one (data-setting).
+export function SettingRow({ label, description, children, setting, id }) {
+  return <div className="setting-row" id={id} data-setting={setting}>
     <span className="toggle-copy"><strong>{label}</strong>{description && <small>{description}</small>}</span>
     <div className="setting-control">{children}</div>
   </div>;
@@ -223,7 +225,7 @@ export function CopyButton({ text, label = 'Copy', title, className = 'text-butt
   return <button type="button" className={className} onClick={copy} title={title}>{shown ?? label}</button>;
 }
 
-// A link to a Settings tab, by its id: "Settings, Models". It opens there
+// A link to a Settings tab, by its id: "Settings, AI model". It opens there
 // through the app's navigate (NavigationContext, provided by App.jsx).
 export const NavigationContext = createContext(null);
 

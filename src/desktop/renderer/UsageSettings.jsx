@@ -113,11 +113,11 @@ export const UsageSettings = memo(function UsageSettings({ refresh }) {
         <StatTiles report={report} />
         <UsageChart report={report} />
         <ModelTable report={report} />
-        {!report.priced && <p className="page-note">Add token prices in <SettingsLink tab="models" />, to see cost estimates.</p>}
+        {!report.priced && <p className="page-note">Add token prices in <SettingsLink tab="model-details" />, to see cost estimates.</p>}
         {report.unit === 'hour' && <p className="page-note">Hourly totals are kept for the last four days.</p>}
       </>
       : <Empty title="No usage recorded in this period">
-        Token counts appear once a provider reports them. If replies finish but nothing shows here, turn on “Ask for token counts” in <SettingsLink tab="models" />.
+        Token counts appear once a provider reports them. If replies finish but nothing shows here, turn on “Ask for token counts” in <SettingsLink tab="model-details" />.
       </Empty>)}
   </div>;
 });
