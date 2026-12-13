@@ -27,7 +27,7 @@ export const APPROVAL_ARM_DELAY_MS = 600;
 export const TOO_SOON_TEXT = "That came too soon after the request appeared to count. Answer again.";
 
 // Activity lines that show even with the activity log off.
-const WARNING_ACTIVITY = /^(?:Configuration warning|Guidance warning|Recovery .*failed|Retry |Bridge protocol error|MAX_TOOL_ROUNDS ignored)/i;
+const WARNING_ACTIVITY = /^(?:Configuration warning|Context window unknown|Guidance warning|Recovery .*failed|Retry |Bridge protocol error|MAX_TOOL_ROUNDS ignored)/i;
 
 export function isWarningActivity(text) {
   return WARNING_ACTIVITY.test(String(text ?? ""));

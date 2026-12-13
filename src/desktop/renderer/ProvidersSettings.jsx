@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Field, ConfirmButton, Toggle, SettingsGroup, MODE_LABEL, providerOff, offUntilLabel } from './ui.jsx';
+import { Field, ConfirmButton, Toggle, SettingsGroup, SettingRow, MODE_LABEL, providerOff, offUntilLabel, savedWindow } from './ui.jsx';
 import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, formKey, findPreset, presetForUrl, hasResource, presetAddress, resourceOf, needsToolCheck } from '../../provider-presets.js';
 import { profileView } from '../../model-profiles.js';
 
@@ -273,5 +273,43 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
         </div>)}
     {editing === 'new' && <ProviderEditor onSaved={saved} onCancel={view.providers.length ? () => setEditing(null) : null} useAfterSave={!view.providers.length} />}
     <BalancingSettings view={view} onChanged={onChanged} onError={onError} />
+  </SettingsGroup>;
+}
+
+// One model whose server does not report its context window: the window in
+// tokens, saved for that model in its provider.
+function WindowRow({ item, onChanged, onError }) {
+  const [tokens, setTokens] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState('');
+  const save = async event => {
+    event.preventDefault();
+    const value = Number(tokens.replace(/[\s,._]/g, ''));
+    if (!Number.isSafeInteger(value) || value <= 0) { setProblem('Enter the window in tokens, for example 131072.'); return; }
+    setSaving(true); setProblem('');
+    try { onChanged(await api.setModelWindow(item.providerId, item.model, value)); }
+    catch (error) { setProblem(error.message); onError?.(error); }
+    finally { setSaving(false); }
+  };
+  const assumed = (item.assumedTokens ?? 32_000).toLocaleString('en-US');
+  return <SettingRow label={item.model} description={`${item.provider ? `On ${item.provider}. ` : ''}The server does not report it; Wingman assumes ${assumed} tokens.`}>
+    <form className="window-form" onSubmit={save}>
+      <input className="short-input" inputMode="numeric" value={tokens} onChange={event => setTokens(event.target.value)} placeholder={assumed}
+        aria-label={`Context window of ${item.model} in tokens`} aria-invalid={problem ? true : undefined} />
+      <button type="submit" className="outline-button small-button" disabled={saving || !tokens.trim()}>{saving ? 'Saving…' : 'Set context window'}</button>
+    </form>
+    {problem && <p className="form-error" role="alert">{problem}</p>}
+  </SettingRow>;
+}
+
+// Context window (#742, board M6): the models the open chats found without a
+// reported window. Never a message in the chat; the model picker marks them
+// and links here.
+export function ContextWindowSettings({ unknown = [], view, onChanged, onError }) {
+  const open = unknown.filter(item => !savedWindow(view, item));
+  if (!open.length) return null;
+  return <SettingsGroup id="settings-context-window" title="Context window"
+    description="How many tokens a model takes. A larger window lets Wingman keep more of a long conversation before it shortens it.">
+    {open.map(item => <WindowRow key={`${item.providerId}\n${item.model}`} item={item} onChanged={onChanged} onError={onError} />)}
   </SettingsGroup>;
 }

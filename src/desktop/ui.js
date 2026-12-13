@@ -76,6 +76,13 @@ function fileName(path) {
   return parts.length > 1 && last && !/^[A-Za-z]:$/.test(last) ? last : path;
 }
 
+// An unknown context window as the renderer is told about it: plain, bounded fields.
+function windowNotice(value) {
+  if (!value || typeof value !== 'object' || typeof value.providerId !== 'string' || typeof value.model !== 'string') return null;
+  return { providerId: value.providerId.slice(0, 200), provider: String(value.provider ?? '').slice(0, 200), model: value.model.slice(0, 200),
+    assumedTokens: Number.isSafeInteger(value.assumedTokens) ? value.assumedTokens : null };
+}
+
 function describeApproval(tool) {
   try { return tool?.name ? describeTool({ name: String(tool.name), args: tool.args ?? {} }) : ''; }
   catch { return String(tool?.name ?? ''); }
@@ -172,6 +179,9 @@ export function createDesktopUI(send, onClose = () => {}) {
     beginRun() { files.startRun(); emit('run-start'); },
     setUsage(usage) { emit('usage', { text: usage.text || '', sessionText: usage.sessionText || '' }); },
     setPlan(plan) { emit('plan', { plan: plan.map(({ text, status }) => ({ text, status })) }); },
+    // The chat's model does not report its context window (#742): the model
+    // picker marks it and Settings, Models lists it. null: the window is known.
+    contextWindow(unknown) { emit('context-window', { unknown: windowNotice(unknown) }); },
     // done: the model marked the work finished (src/agent/mark-done.js); the
     // chat manager may move the chat to Done once the user has seen it.
     endRun(outcome, { done = false } = {}) {

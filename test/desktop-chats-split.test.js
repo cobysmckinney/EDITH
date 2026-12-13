@@ -219,6 +219,7 @@ function providerFixture({ working = false, configured = true, inUse = { ids: []
     readProviders: () => ({ providers: [...providers.values()] }),
     setProviderCatalogAsync: async (id, models) => calls.push(["catalog", id, models]),
     setBalancingAsync: async (enabled) => calls.push(["balance", enabled]),
+    setProviderWindowAsync: async (id, model, tokens) => calls.push(["window", id, model, tokens]),
   };
   const used = [];
   const settingsChat = { id: "chat-aaaaaaaaaaaa", agent: { useProvider: (provider) => used.push(provider) } };
@@ -301,6 +302,16 @@ test("a chat's own model leaves the default alone while another chat works on th
   const own = providerFixture({ inUse: { ids: [], usesDefault: true, defaultChat: "chat-bbbbbbbbbbbb" } });
   await own.controller.useModel("local", "m2", "chat-bbbbbbbbbbbb");
   assert.equal(own.env.MODEL, "m2");
+});
+
+test("Settings, Models sets one model's context window, checked first (#742)", async () => {
+  const { controller, calls } = providerFixture();
+  assert.deepEqual(await controller.setWindow("local", "m1", 131_072), { active: "local", providers: ["local", "keyless"] });
+  assert.deepEqual(await controller.setWindow("local", "m1", null), { active: "local", providers: ["local", "keyless"] });
+  assert.deepEqual(calls, [["window", "local", "m1", 131_072], ["after"], ["window", "local", "m1", null], ["after"]]);
+  await assert.rejects(controller.setWindow("local", "m1", "131072"), /Enter the window in tokens\./);
+  await assert.rejects(controller.setWindow("local", "m1", 1.5), /Enter the window in tokens\./);
+  assert.equal(calls.length, 4, "nothing saved for a refused value");
 });
 
 test("model lists, load balancing and connection checks", async () => {

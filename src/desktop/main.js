@@ -659,6 +659,7 @@ function installSettingsHandlers() {
   handle('provider-save', fields => providers.save(fields));
   handle('provider-delete', id => providers.remove(id));
   handle('provider-enable', id => providers.enable(id));
+  handle('provider-window', (id, model, tokens) => providers.setWindow(id, model, tokens));
   handle('provider-models', id => providers.models(id));
   handle('provider-check', fields => providers.check(fields));
   handle('provider-balance', enabled => providers.setBalancing(enabled));

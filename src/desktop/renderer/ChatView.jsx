@@ -198,11 +198,11 @@ function useRouting(chatId, selection, providers) {
 
 // The model picker in the message box (board M4): hidden only while the one
 // provider's full model list has one model (model-picker-view.js).
-function ComposerModel({ summary, providers, busy, onUse, onManage, onError }) {
+function ComposerModel({ summary, providers, busy, unknownWindow, onUse, onManage, onSetWindow, onError }) {
   const routing = useRouting(summary?.id, summary?.selection, providers);
   if (!showsModelPicker(providers)) return null;
-  return <ModelPicker view={providers} selection={summary?.selection} routing={routing} busy={busy}
-    onUse={(providerId, model) => onUse(providerId, model, summary?.id)} onError={onError} onManage={onManage} />;
+  return <ModelPicker view={providers} selection={summary?.selection} routing={routing} busy={busy} unknownWindow={unknownWindow}
+    onUse={(providerId, model) => onUse(providerId, model, summary?.id)} onError={onError} onManage={onManage} onSetWindow={onSetWindow} />;
 }
 
 // One menu that closes on Escape or a press outside it, giving focus back
@@ -476,8 +476,8 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
           recipient={bot?.name} done={settled}
           folder={{ directory: chat.meta?.directory, ready: Boolean(chat.meta), onPick: () => actions.pickDirectory(chat.id),
             onClear: () => actions.clearDirectory(chat.id), onOpen: () => actions.openDirectory(chat.id) }}
-          model={<ComposerModel summary={summary} providers={providers} busy={busy} onUse={actions.useModel} onError={report}
-            onManage={() => actions.navigate('settings', 'models')} />} />
+          model={<ComposerModel summary={summary} providers={providers} busy={busy} unknownWindow={chat.unknownWindow} onUse={actions.useModel} onError={report}
+            onManage={() => actions.navigate('settings', 'models')} onSetWindow={() => actions.navigate('settings', 'models')} />} />
       </div>
     </footer>
   </section>;

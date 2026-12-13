@@ -428,6 +428,9 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   saveProvider: fields => invoke('provider-save', fields),
   deleteProvider: id => invoke('provider-delete', id),
   enableProvider: id => invoke('provider-enable', id),
+  // One model's context window in tokens (a whole number), or null to clear it.
+  setModelWindow: (id, model, tokens) => (typeof id === 'string' && typeof model === 'string' && (tokens === null || Number.isSafeInteger(tokens))
+    ? invoke('provider-window', id, model, tokens) : Promise.reject(new Error('Invalid context window.'))),
   providerModels: id => invoke('provider-models', id),
   checkProvider: fields => invoke('provider-check', fields),
   setBalancing: enabled => invoke('provider-balance', enabled),

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, memo } from 'react';
 import { Icon } from './Icons.jsx';
 import { PageHeader, Toggle, ConfirmButton, useLoader, SettingsGroup, SettingRow } from './ui.jsx';
-import { ProvidersSettings } from './ProvidersSettings.jsx';
+import { ContextWindowSettings, ProvidersSettings } from './ProvidersSettings.jsx';
 import { UpdatesSettings } from './UpdatesSettings.jsx';
 import { UsageSettings } from './UsageSettings.jsx';
 import { SubagentsSettings } from './SubagentsSettings.jsx';
@@ -336,7 +336,7 @@ function SaveStatus({ saving, error, saved }) {
 }
 
 export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, updateStatus, onUpdateStatus, saving, error, onError, refresh,
-  preferences = null, onPreferences = null }) {
+  preferences = null, onPreferences = null, unknownWindows = [] }) {
   const [values, setValues] = useState(null);
   const [saved, setSaved] = useState(false);
   const initialRef = useRef(initial);
@@ -366,6 +366,7 @@ export const SettingsPanel = memo(function SettingsPanel({ initial, tab, onTab, 
       <div id={`settings-panel-${id}`} className="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${id}`}>
         <h2 className="settings-panel-title">{label}</h2>
         {id === 'models' && <ProvidersSettings view={providers} onChanged={onProvidersChanged} onUse={onUseModel} onError={onError} />}
+        {id === 'models' && <ContextWindowSettings unknown={unknownWindows} view={providers} onChanged={onProvidersChanged} onError={onError} />}
         {id === 'subagents' && <SubagentsSettings providers={providers} onError={onError} />}
         {id === 'connections' && <ConnectionsSettings onError={onError} />}
         {id === 'permissions' && <Permissions onError={onError} />}

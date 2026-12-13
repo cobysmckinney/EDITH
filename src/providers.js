@@ -550,13 +550,26 @@ export function configuredWindow(state, endpoints) {
 
 // Saves the window of one of a provider's models; null clears it.
 export function setProviderWindow(id, model, tokens, path = PROVIDERS_PATH) {
+  return updateProvider(id, windowChange(model, tokens), path);
+}
+
+// setProviderWindow for the desktop's main process (Settings, Models).
+export async function setProviderWindowAsync(id, model, tokens, path = PROVIDERS_PATH) {
+  const edit = providerEdit(id, windowChange(model, tokens));
+  await changeProvidersAsync(path, edit.apply);
+  return edit.updated;
+}
+
+// The change that saves (or with null, clears) one model's window; checked
+// before anything is read.
+function windowChange(model, tokens) {
   const value = tokens === null ? null : validWindowTokens(tokens);
   if (tokens !== null && !value) throw new Error(`A context window is between ${MIN_WINDOW_TOKENS.toLocaleString("en-US")} and ${MAX_WINDOW_TOKENS.toLocaleString("en-US")} tokens.`);
   const modelId = normalizeConfigValue("MODEL", String(model ?? "").trim());
-  return updateProvider(id, (provider) => {
+  return (provider) => {
     if ((provider.kind ?? "api") !== "api") throw new Error("A local sign-in runtime keeps its own context window.");
     return { ...provider, windows: withWindow(provider.windows, modelId, value) };
-  }, path);
+  };
 }
 
 // Switches a provider off until `until` (a Date) after a usage limit.

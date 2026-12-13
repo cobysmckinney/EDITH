@@ -14,6 +14,12 @@ import { diffLines } from './learning-view.js';
 export const MODE_LABEL = { bridge: 'Text bridge', native: 'Native tools' };
 
 // A provider switched off after a usage limit, until the next day.
+// Whether the providers view has a context window saved for this model (a
+// chat still reports it unknown until its next request).
+export function savedWindow(view, { providerId, model }) {
+  return Number.isInteger(view?.providers?.find(provider => provider.id === providerId)?.windows?.[model]);
+}
+
 export function providerOff(provider, now = Date.now()) {
   return Boolean(provider?.disabledUntil) && Date.parse(provider.disabledUntil) > now;
 }
