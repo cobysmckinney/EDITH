@@ -354,7 +354,7 @@ export function installCommandHandlers(ctx) {
       "Wingman sends no competing system/developer prompt. Runtime environment, skills, " +
       "and AGENTS.md are supplied as user-level context.\n\n" +
       "Bridge mode: the model emits machine-readable " +
-      "edith: tool_name({JSON}) requests, and Wingman executes them locally.\n\n" +
+      "wingman: tool_name({JSON}) requests, and Wingman executes them locally.\n\n" +
       "Native mode: Wingman sends OpenAI-style tools/tool_choice and expects tool_calls.\n\n" +
       "/tools bridge | /tools native | /tools test | /skills"
     );

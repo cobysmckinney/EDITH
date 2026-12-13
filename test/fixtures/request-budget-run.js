@@ -72,7 +72,7 @@ function mockUi() {
 
 const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
 function call(mode, id, name, args) {
-  if (mode === "bridge") return final(`edith: ${name}(${JSON.stringify(args)})`);
+  if (mode === "bridge") return final(`wingman: ${name}(${JSON.stringify(args)})`);
   return finishReply({ role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
 }
 

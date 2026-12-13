@@ -290,7 +290,7 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
       content:
         `${CLIENT_NOTE_PREFIX}\n` +
         "You do not need access to the user's computer. Wingman is running on it now and " +
-        "performs host operations for you: reply with edith: NAME({JSON}) lines and Wingman " +
+        "performs host operations for you: reply with wingman: NAME({JSON}) lines and Wingman " +
         "returns each result as a WINGMAN HOST RESULT. Continue the user's request that way. " +
         "If the request needs nothing from the user's computer, answer it directly.",
     });

@@ -283,7 +283,7 @@ export function installTurnLoop(ctx) {
       content:
         `${PROTOCOL_ERROR_PREFIX}\n` +
         `${err.message}\n\n` +
-        "Nothing executed. Resend corrected host requests: one edith: NAME({JSON}) " +
+        "Nothing executed. Resend corrected host requests: one wingman: NAME({JSON}) " +
         "line per operation, using only listed operations, with no other text.",
     });
     turn.sink.activity(`Bridge protocol error, retrying (${turn.protocolRetries}/${MAX_PROTOCOL_RETRIES}): ${err.message}`, "warning");

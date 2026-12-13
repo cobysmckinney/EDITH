@@ -334,7 +334,7 @@ function truncatedResult(message, call, readOnly) {
   const { advice, kept } = shortenedResultAdvice(message, call, readOnly);
   const note = `Wingman truncated this earlier result (${original} characters) to fit MAX_CONTEXT_CHARS. ${advice}`;
   if (message.role === "tool") {
-    return { ...message, content: JSON.stringify({ edith_truncated: true, note, ...kept, excerpt: message.content.slice(0, SHRINK_EXCERPT_CHARS) }) };
+    return { ...message, content: JSON.stringify({ wingman_truncated: true, note, ...kept, excerpt: message.content.slice(0, SHRINK_EXCERPT_CHARS) }) };
   }
   return { ...message, content: `${message.content.slice(0, SHRINK_EXCERPT_CHARS)}\n[${note}${keptText(kept)}]` };
 }
