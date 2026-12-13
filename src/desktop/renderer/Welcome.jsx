@@ -39,9 +39,24 @@ function BriefRow({ icon, title, detail, onClick, upcoming }) {
   </button>;
 }
 
+// The tour, offered the first time (#755, board M5): it starts only when
+// asked. offer: { onShow, onDismiss }.
+function TourOffer({ offer }) {
+  if (!offer) return null;
+  return <section id="tour-offer" className="tour-offer" aria-labelledby="tour-offer-title">
+    <h2 id="tour-offer-title">New here? Take the one-minute tour</h2>
+    <p>Four steps: where to type, how to watch {BRAND} work, how to answer it, and where your chats are.</p>
+    <div className="tour-offer-actions">
+      <button id="tour-offer-show" type="button" className="primary-button small-button" onClick={offer.onShow}>Show me</button>
+      <button id="tour-offer-dismiss" type="button" className="text-button small-button" onClick={offer.onDismiss}>Not now</button>
+    </div>
+    <button type="button" className="icon-button" onClick={offer.onDismiss} aria-label="Dismiss the tour offer">×</button>
+  </section>;
+}
+
 // The empty conversation: today's date, what Wingman has lined up, and a way
-// into each capability.
-export function Welcome({ overview, onStart, onNavigate, onAttach, onOpenRun }) {
+// into each capability. tourOffer: the tour's offer, the first time.
+export function Welcome({ overview, tourOffer = null, onStart, onNavigate, onAttach, onOpenRun }) {
   const now = new Date();
   // Next up: a task or a bot.
   const next = overview?.next;
@@ -49,6 +64,7 @@ export function Welcome({ overview, onStart, onNavigate, onAttach, onOpenRun }) 
     <p className="welcome-date">{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p>
     <h1>{greeting(now.getHours())}</h1>
     <p className="welcome-lead">Ask for research, admin work, or help with websites, files and documents. {BRAND} shows its steps as it works.</p>
+    <TourOffer offer={tourOffer} />
     {overview && <div className="brief">
       <BriefRow icon={next?.bot ? 'bot' : 'clock'} upcoming={Boolean(next)} onClick={() => onNavigate(next ? 'schedule' : 'bots')}
         title={next ? next.name : 'Nothing scheduled'} detail={next ? whenLabel(next.at) : 'Set up a recurring task'} />

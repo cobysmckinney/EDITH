@@ -306,6 +306,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
    position by item (scroll-anchor.js). The running reply is always laid out. */
 #messages > .turn:not(.turn-active), #messages > .message { content-visibility: auto; contain-intrinsic-size: auto 240px; }
 .setup-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; padding: 12px 14px; border-radius: var(--radius); background: var(--attention-tint); color: var(--attention); }
+.setup-banner-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .message { min-width: 0; }
 .message-author { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; font-size: var(--t-ui); font-weight: 600; color: var(--muted); }
@@ -1441,3 +1442,68 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .help-title { margin: 0 0 12px; font-size: var(--t-page); }
 .help-article h4 { margin: 18px 0 6px; scroll-margin-top: 12px; }
 @container (max-width: 620px) { .help-layout { grid-template-columns: 1fr; } .help-topics { position: static; max-height: 220px; } }
+
+/* First run in three screens (#755, board M5): it takes the whole window until setup is done. */
+.first-run { position: fixed; inset: 0; z-index: 30; overflow: auto; display: grid; place-items: center; padding: 32px 16px; background: var(--ground); color: var(--ink); }
+.first-run-card { width: min(560px, 100%); }
+.first-run-card h1 { margin: 16px 0 10px; font: 600 34px/1.1 var(--display); letter-spacing: -.03em; }
+.first-run-card h1:focus { outline: 0; }
+.first-run-lead { color: var(--muted); font-size: var(--t-body); }
+.first-run-hint { margin-top: 10px; color: var(--muted); font-size: var(--t-ui); }
+.first-run-hint .wide { margin: 0; }
+.first-run-list { margin: 22px 0 0; padding: 0; list-style: none; display: grid; gap: 12px; }
+.first-run-list li { display: flex; gap: 12px; align-items: flex-start; }
+.first-run-list svg { flex: none; margin-top: 3px; color: var(--muted); }
+.first-run-list small { display: block; color: var(--muted); font-size: var(--t-ui); }
+.first-run-services { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.first-run-service { height: 34px; padding: 0 13px; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--ink); font-size: var(--t-ui); }
+.first-run-service:hover { background: var(--hover); }
+.first-run-service[aria-pressed=true] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); font-weight: 600; }
+.first-run-fields { display: grid; gap: 12px; margin-top: 14px; }
+.first-run-fields input, .first-run-model input { width: 100%; }
+.first-run-check { margin-top: 14px; }
+.first-run-model { margin-top: 14px; }
+.first-run-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 24px; }
+.first-run-foot { margin-top: 8px; margin-left: -10px; }
+.first-run-steps { display: flex; gap: 6px; margin-top: 26px; }
+.first-run-steps span { width: 22px; height: 4px; border-radius: 2px; background: var(--line-strong); }
+.first-run-steps span.on { background: var(--ink); }
+.first-run-copy { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--well); color: var(--ink); font: var(--t-ui)/1.5 var(--sans); white-space: pre-wrap; }
+.first-run-modes { display: grid; gap: 8px; margin: 20px 0 0; padding: 0; border: 0; }
+.first-run-mode { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer; }
+.first-run-mode.selected { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.first-run-mode input { margin-top: 4px; accent-color: var(--ink); }
+.first-run-mode strong { display: block; }
+.first-run-mode small { display: block; margin-top: 2px; color: var(--muted); font-size: var(--t-ui); }
+.first-run-mode:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* The tour, offered on the welcome screen (board M5), never started by itself. */
+.tour-offer { position: relative; margin: 22px 0 8px; padding: 16px 44px 14px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.tour-offer h2 { font-size: var(--t-body); font-weight: 650; }
+.tour-offer p { margin-top: 4px; color: var(--muted); font-size: var(--t-ui); }
+.tour-offer-actions { display: flex; gap: 8px; margin-top: 10px; }
+.tour-offer .icon-button { position: absolute; top: 8px; right: 8px; }
+
+/* Help home (#758, board M10): guides first, then the reference, then pages for administrators. */
+.help-home { max-width: 860px; }
+.help-section + .help-section { margin-top: 28px; }
+.help-section h2 { margin: 0 0 10px; font-size: var(--t-body); font-weight: 650; }
+.help-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.help-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); text-align: left; }
+.help-card:hover, .help-card:focus-visible { border-color: var(--line-strong); }
+.help-card svg { margin-bottom: 4px; color: var(--muted); }
+.help-card strong { font-size: var(--t-body); }
+.help-card small { color: var(--muted); font-size: var(--t-ui); }
+.help-links { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.help-links button { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 9px 12px; border-radius: var(--radius); color: var(--ink); font-size: var(--t-ui); text-align: left; }
+.help-links button:hover { background: var(--hover); }
+.help-links small { color: var(--faint); font-size: var(--t-small); }
+.help-back { margin: 0 0 8px -10px; }
+.help-admin summary { display: flex; align-items: center; gap: 8px; width: fit-content; cursor: pointer; list-style: revert; }
+.help-admin summary h2 { display: inline; margin: 0; }
+.help-admin[open] summary { margin-bottom: 10px; }
+.help-group + .help-group { margin-top: 14px; }
+.help-group-title { margin: 0 0 4px; padding: 0 10px; color: var(--faint); font-size: var(--t-small); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+@media (forced-colors: active) {
+  .first-run-service, .first-run-mode, .tour-offer, .help-card { border: 1px solid CanvasText; }
+}

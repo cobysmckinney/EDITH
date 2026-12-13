@@ -300,7 +300,7 @@ function ChatHeader({ title, summary, bot, busy, usage, activityOpen, browserOpe
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
 // Its controls act through the window's chat actions (chat-actions.js).
-export const ChatView = memo(function ChatView({ chat, summary, bot = null, providers, overview, setupRequired, activityOpen, browserOpen, artifactOpen, savedDraft, savedScroll,
+export const ChatView = memo(function ChatView({ chat, summary, bot = null, providers, overview, setupRequired, onGuidedSetup, tourOffer = null, activityOpen, browserOpen, artifactOpen, savedDraft, savedScroll,
   composeRequest, attachRequest, revealRequest = null }) {
   const actions = useChatActions();
   const conversation = useRef(null);
@@ -442,11 +442,14 @@ export const ChatView = memo(function ChatView({ chat, summary, bot = null, prov
         </div>}
         {setupRequired && <div className="setup-banner" role="alert">
           <span>Setup is not finished. Add a model provider to start.</span>
-          <button type="button" className="primary-button small-button" onClick={() => actions.navigate('settings', 'models')}>Open Settings</button>
+          <span className="setup-banner-actions">
+            {onGuidedSetup && <button id="setup-guided" type="button" className="outline-button small-button" onClick={onGuidedSetup}>Set up step by step</button>}
+            <button type="button" className="primary-button small-button" onClick={() => actions.navigate('settings', 'models')}>Open Settings</button>
+          </span>
         </div>}
         {empty && !busy && !waiting && (bot
           ? <BotWelcome bot={bot} onStart={text => setDraft({ text, nonce: Date.now() })} />
-          : <Welcome overview={overview} onStart={text => setDraft({ text, nonce: Date.now() })}
+          : <Welcome overview={overview} tourOffer={setupRequired ? null : tourOffer} onStart={text => setDraft({ text, nonce: Date.now() })}
             onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} onOpenRun={actions.openRun} />)}
         {/* A reply that cannot be shown leaves the composer and the prompt working (#771). */}
         <ErrorBoundary area="conversation">

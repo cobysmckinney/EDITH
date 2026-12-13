@@ -41,6 +41,7 @@
   "src/desktop/renderer/dictation-recorder.js": 1,
   "src/desktop/renderer/Dictation.jsx": 1,
   "src/desktop/renderer/error-report.js": 1,
+  "src/desktop/renderer/FirstRun.jsx": 1,
   "src/desktop/renderer/HelpPage.jsx": 1,
   "src/desktop/renderer/HistoryPage.jsx": 1,
   "src/desktop/renderer/Markdown.jsx": 1,

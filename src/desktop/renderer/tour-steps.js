@@ -1,7 +1,9 @@
 // The feature tour: what each step points at and says, and which steps to
-// show. One list serves both tours. On first launch every step shows (except
-// news-only ones); after an update, the steps whose `since` is newer than the
-// release whose tour was last seen show as "What's new".
+// show. One list serves both tours. The tour is four steps (#755): the message
+// box, watching Wingman work, answering it, and the sidebar. First launch
+// offers it on the welcome screen and never starts it by itself. After an
+// update, the steps whose `since` is newer than the release whose tour was
+// last seen show as "What's new".
 //
 // To announce a feature in a release: add a step with `since` set to the
 // first release of its line, in three parts: '27.2.0' for Wingman 27.2
@@ -13,7 +15,8 @@
 // Every place has a labelled row in the sidebar (nav-view.js), so no target
 // is hidden in a menu; a step about something in a chat's "⋯" menu or the
 // attach menu points at the button that opens it.
-// `newsOnly` steps appear only in "What's new", not in the full tour.
+// `newsOnly` steps appear only in "What's new", not in the tour. A step
+// with `since: BASELINE` is in the tour and never in "What's new".
 
 import { versionLine } from '../../update/version-scheme.js';
 
@@ -27,37 +30,29 @@ export const TOUR_STEPS = [
   { id: 'composer', since: BASELINE, area: 'chat', target: '#composer', title: 'Tell Wingman what you need',
     body: 'Describe a task in plain words: research a question, sort out admin, or work on a website. Attach files or choose a folder with the clip below it, or drop files on it, and type / for commands.' },
   { id: 'conversation', since: BASELINE, area: 'chat', target: '#conversation', title: 'Watch it work',
-    body: 'Each reply shows its steps live, with a status line, then folds them into a one-line summary. Questions and approvals appear right here in the chat.' },
-  { id: 'modes', since: '5.0.0', area: 'chat', target: '#mode-chip', title: 'Choose how much it asks',
+    body: 'Each reply shows its steps live, with a status line, then folds them into a one-line summary. When Wingman works on a website, the Browser button above shows the page as it goes, and you can take over at any time.' },
+  { id: 'answer', since: BASELINE, area: 'chat', target: '#mode-chip', title: 'Answer when it asks',
+    body: 'When Wingman needs your approval or an answer, a card appears in the chat and the message box waits for you. The chip below the message box says how much this chat asks: Asks first, Works on its own or Plans first. Risky commands and Administrator actions always ask.' },
+  { id: 'sidebar', since: BASELINE, area: 'sidebar', target: '#sidebar', title: 'Your chats and places',
+    body: 'Start a new chat while another one works. A chat that needs you moves up to Needs you. Your bots are listed under the chats, and History, Skills and Memory have their own rows. Help, at the foot, has guides for common tasks.' },
+  { id: 'modes', since: '5.0.0', newsOnly: true, area: 'chat', target: '#mode-chip', title: 'Choose how much it asks',
     body: 'The chip below the message box says how this chat works. Asks first waits for your approval before every change. Works on its own makes changes without asking. Plans first looks around read-only and proposes a plan; approving it carries the plan out. Risky commands and Administrator actions always ask.' },
-  { id: 'model', since: BASELINE, area: 'chat', target: '.model-picker, .model-trigger', title: 'Pick a model',
-    body: 'Each chat can use its own model: choose it beside Send when you have more than one. Add providers and keys in Settings. When a provider reaches its usage limit, Wingman switches it off until it resets and moves to another one.' },
-  { id: 'browser', since: '5.3.0', area: 'chat', target: '#browser-toggle', title: 'Wingman\'s own browser',
+  { id: 'browser', since: '5.3.0', newsOnly: true, area: 'chat', target: '#browser-toggle', title: 'Wingman\'s own browser',
     body: 'Wingman has a browser built in, so it works on websites directly instead of steering yours. Open it here to watch a page as Wingman works, or to click and type yourself. Sign in to a site once and Wingman can work there; it asks you to take over for sign-ins, codes and CAPTCHAs.' },
-  { id: 'artifacts', since: '5.5.0', area: 'chat', target: '#artifact-toggle', title: 'Documents you can see and keep',
+  { id: 'artifacts', since: '5.5.0', newsOnly: true, area: 'chat', target: '#artifact-toggle', title: 'Documents you can see and keep',
     body: 'Ask for a report, a one-pager, a slide deck or a spreadsheet and Wingman makes it as a real file: an HTML page, a PDF, a PowerPoint presentation or an Excel workbook. It opens beside the conversation in the Files panel. From there you can save a copy, open it in its own app, or ask Wingman to change it.' },
-  { id: 'activity', since: BASELINE, area: 'chat', target: '#chat-menu-toggle', title: 'More for this chat',
-    body: 'The ⋯ menu copies the conversation, pins, renames or deletes the chat, and opens Activity and diagnostics: what Wingman did, how full the context is, and a debug pack to save if something goes wrong.' },
   { id: 'panel', since: '27.1.0', newsOnly: true, area: 'chat', target: '#browser-toggle', title: 'One panel for the browser and files',
     body: 'The tab strip is gone: the sidebar is the only list of chats. The browser and Files share one panel beside the chat, with a switch between them, and the panel always shows the chat in view: switch chats and it switches too, and it never jumps to another chat. Ctrl+Tab and Ctrl+1 to 9 move through the chats in the sidebar, and Ctrl+W closes the panel.' },
-  { id: 'chats', since: '5.0.0', area: 'sidebar', target: '#new-chat', title: 'Several chats at once',
+  { id: 'chats', since: '5.0.0', newsOnly: true, area: 'sidebar', target: '#new-chat', title: 'Several chats at once',
     body: 'Start a new chat while another one works. A chat that needs your approval or answer moves up to Needs you. The others are under Chats, newest first: a spinner shows one at work, and a check marks a result you have not read yet. Mark a chat Done when its work is finished: it moves to History and a new chat opens, and sending it a message brings it back. Pin one in its ⋯ menu to keep it at the top.' },
   { id: 'places', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#places', title: 'Places with names',
     body: 'Skills, Memory and History have their own rows in the sidebar, with Help and Settings at its foot; there is no More menu. A place opens in the middle of the window, in the chat\'s stead, and replaces the one shown before: Back to chat, Escape or Ctrl+W take you back. Usage is now in Settings, and the Artifacts panel is now called Files.' },
   { id: 'done-pin', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#new-chat', title: 'Done, Pin and Delete',
     body: 'Settle is now Done: a chat you mark Done moves to History and a new chat opens, and a message brings it back. Keep is now Pin, in the chat\'s ⋯ menu. A chat left idle for 7 days becomes Done by itself; change that in Settings. Delete a conversation from its ⋯ menu or in History.' },
-  { id: 'bots', since: '5.1.0', area: 'sidebar', target: '.bots-group', title: 'Bots',
+  { id: 'bots', since: '5.1.0', newsOnly: true, area: 'sidebar', target: '.bots-group', title: 'Bots',
     body: 'A bot is a task Wingman keeps doing, on a schedule or whenever you run it. Each run reads the bot\'s notebook and updates it with what it learned, so it gets better at the job. Your bots are listed under your chats with what each is doing or when it runs next. Click one to chat with it: ask what it found, tell it what to change, or have it do the task while you watch. Scheduled tasks are listed with them, with a clock. All bots opens them all.' },
   { id: 'bots-and-tasks', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '.bots-group', title: 'Bots and scheduled tasks in one list',
     body: 'Scheduled tasks are now listed with your bots, on the Bots page and under Bots in the sidebar: a scheduled task is a bot that does not learn from its runs. To make one a bot, edit it and turn on Learns from each run. Upcoming replaces the Schedule page and shows what runs next; /schedule opens it.' },
-  { id: 'history', since: BASELINE, area: 'sidebar', target: '#nav-history', title: 'History',
-    body: 'Saved conversations. Pick one up where you left off. The search box at the top of the sidebar, or Ctrl+K, searches them.' },
-  { id: 'schedule', since: BASELINE, area: 'sidebar', target: '#nav-upcoming', title: 'Upcoming',
-    body: 'Recurring tasks, such as a weekday morning briefing, run on their own and are listed with your bots. Upcoming, under them in the sidebar, shows what runs next, day by day.' },
-  { id: 'skills', since: BASELINE, area: 'sidebar', target: '#nav-skills', title: 'Skills',
-    body: 'Reusable workflows. Wingman can learn new ones from multi-step tasks; review and undo them here.' },
-  { id: 'memory', since: BASELINE, area: 'sidebar', target: '#nav-memory', title: 'Memory',
-    body: 'What Wingman remembers about you and your work, carried into every session. Ask it to remember something, or edit the list here.' },
   { id: 'subagents', since: '5.0.0', newsOnly: true, title: 'Subagents',
     body: 'For bigger tasks Wingman can hand parts to subagents (a researcher, a verifier, a worker) that run at the same time and report back. Their steps appear nested in the reply.' },
   { id: 'usage-pause', since: '5.0.0', newsOnly: true, title: 'Pauses on usage limits',
@@ -86,10 +81,10 @@ export const TOUR_STEPS = [
     body: 'Wingman\'s desktop runtime and its PowerShell scripts are now signed, so Windows protections such as Smart App Control are less likely to block them. This release also fixes many smaller problems and asks before more kinds of Microsoft 365 changes that reach other people.' },
   { id: 'updates', since: '5.2.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Smoother updates',
     body: 'Updates now download in the background, and only the files that changed. Restart to update opens the new version right away, while chats that are still working finish in the old one. Choose Stable or Beta in Settings, Updates. Files that older updates left behind are removed.' },
-  { id: 'settings', since: BASELINE, area: 'sidebar', target: '#settings', title: 'Settings',
-    body: 'Providers and models, what Wingman may do without asking, usage, and updates. You can take this tour again from Settings, Updates.' },
   { id: 'tour', since: '5.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'A tour of Wingman',
-    body: 'New users get a short tour on first launch, and updates show what changed, like this. Take the full tour any time from Settings, Updates.' },
+    body: 'New users are offered a short tour on first launch, and updates show what changed, like this. Take the tour any time from Settings, Updates.' },
+  { id: 'help-guides', since: '27.1.0', newsOnly: true, area: 'sidebar', target: '#nav-help', title: 'Guides in Help',
+    body: 'Help now opens on short guides for common tasks: research, using a website, a morning inbox check, teaching Wingman a procedure, undoing something, and what Wingman can and cannot see. The full manual is still there, under Reference.' },
 ];
 
 // Compares release versions numerically ("5.10.0" is after "5.9.2"). A
@@ -108,19 +103,14 @@ export function compareVersions(a, b) {
 // (versionLine); "6.4" for 6.4.0.
 const majorMinor = version => versionLine(version) ?? String(version).split(/[-+]/)[0].split('.').slice(0, 2).join('.');
 
-function welcomeStep() {
-  return { id: 'welcome', title: 'Welcome to Wingman',
-    body: 'A personal agent for research, admin and work on websites, files and documents. Here is a quick look around; it takes about a minute.' };
-}
-
 function newsIntro(version, steps) {
   return { id: 'news', title: `What's new in Wingman ${majorMinor(version)}`, list: steps.map(step => step.title),
     body: 'A quick look at what changed in this update.' };
 }
 
-// The whole tour, for first launch or "Take the tour".
+// The tour, for the welcome screen's offer or "Take the tour".
 export function fullTour() {
-  return { kind: 'tour', steps: [welcomeStep(), ...TOUR_STEPS.filter(step => !step.newsOnly)] };
+  return { kind: 'tour', steps: TOUR_STEPS.filter(step => !step.newsOnly) };
 }
 
 // Steps added after `seenVersion`, up to the installed `version`.
@@ -133,11 +123,12 @@ function newsTour(version, steps) {
   return steps.length ? { kind: 'news', version, steps: [newsIntro(version, steps), ...steps] } : null;
 }
 
-// What to show at startup: the full tour when no tour was seen, what is new
-// when the installed release added steps, otherwise nothing.
+// What to show at startup: the offer of the tour when no tour was seen
+// ({ kind: 'offer' }: the welcome screen asks, nothing starts by itself),
+// what is new when the installed release added steps, otherwise nothing.
 export function startupTour({ version, seenVersion } = {}) {
   if (!version) return null;
-  if (!seenVersion) return fullTour();
+  if (!seenVersion) return { kind: 'offer' };
   return newsTour(version, newsSince(seenVersion, version));
 }
 
