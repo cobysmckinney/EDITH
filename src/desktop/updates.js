@@ -27,6 +27,7 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve } from "../update/transport.js";
 import { curlDownload, curlDownloadBuffer, findCurl } from "../update/curl.js";
 import { lastLine, runElevated } from "../update/elevate.js";
+import { detectionUpdateLines } from "../update/detection.js";
 import { latestProgress } from "../update/progress-lines.js";
 import { canChangeFolder } from "../update/uninstall.js";
 import { isElectronExecutable } from "../launcher-executable.js";
@@ -238,7 +239,9 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
         if (step && !disposed) setProgress({ phase: "installing", step: step.step, percent: step.percent });
       };
       const result = await elevate({ program, env: { ...(isElectronExecutable(program) ? { ELECTRON_RUN_AS_NODE: "1" } : {}), ...updateUrl },
-        args: [join(root, "src", "main.js"), "update", "--channel", channel, ...(running ? ["--keep", running] : []), "--runtime-dir", machineRuntime], onOutput });
+        args: [join(root, "src", "main.js"), "update", "--channel", channel, ...(running ? ["--keep", running] : []), "--runtime-dir", machineRuntime], onOutput,
+        // For deployment tools: the version this copy now runs (#737).
+        after: detectionUpdateLines(root) });
       if (!result.approved) throw new Error("No administrator approved it, so nothing was installed.");
       if (result.exitCode !== 0 && result.exitCode !== 3) {
         const said = lastLine(result.errors, result.output);
