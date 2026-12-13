@@ -48,7 +48,10 @@ export const KEPT = Object.freeze({
   // Settings and parent-to-child variables read as WINGMAN_X, then EDITH_X
   // (src/env-names.js).
   environmentPrefix: "EDITH_",
-  // The data folder until #765 moves it; then a junction left at the old name
+  // The data folder's old name. The folder is ~/.wingman; 27.1 moves it there
+  // at a host's start and leaves a junction (a symlink on macOS and Linux) at
+  // ~/.edith, through which 6.4 and paths saved under the old name still find
+  // it (#765, src/data-folder-move.js). A copy that cannot move yet keeps it
   // (src/data-dir.js).
   dataFolder: ".edith",
   // The per-user desktop runtime folder: shortcuts, pins and the edith

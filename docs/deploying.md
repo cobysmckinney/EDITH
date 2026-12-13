@@ -4,7 +4,7 @@
 
 How an organization's IT installs Wingman on Windows computers: on one computer at the desk, or silently from a deployment tool such as Microsoft Intune (a Win32 app) or Configuration Manager; how the tool detects it; how it is updated and removed. On macOS and Linux, see [Installing and updating](installing.md).
 
-Wingman has no administrator policy layer: there are no registry or Group Policy settings that lock its options. Each user's settings, chats, keys and data are their own, in `%USERPROFILE%\.edith`. Nothing here installs Node.js: the desktop runtime Wingman runs on contains it. PowerShell is only ever started by its full path, from `Program Files\PowerShell\7` or `System32`.
+Wingman has no administrator policy layer: there are no registry or Group Policy settings that lock its options. Each user's settings, chats, keys and data are their own, in `%USERPROFILE%\.wingman`. Nothing here installs Node.js: the desktop runtime Wingman runs on contains it. PowerShell is only ever started by its full path, from `Program Files\PowerShell\7` or `System32`.
 
 ## Hosts to allow
 
@@ -108,7 +108,7 @@ As SYSTEM (or as an administrator), the copy for every user removes itself:
 %SystemRoot%\System32\cmd.exe /d /s /c "set ELECTRON_RUN_AS_NODE=1&& "%ProgramW6432%\Wingman\electron\win32-x64-v44.4.5-8ea7670d94e5\electron.exe" "%ProgramW6432%\Wingman\app\src\main.js" uninstall --yes"
 ```
 
-It runs Wingman's own `uninstall` on the desktop runtime under Program Files (the folder name holds the runtime's version and the start of its SHA-256). It removes the install folder, the desktop runtime under Program Files, every user's shortcuts, the Wingman Update task and its inbox, and the detection value, a few seconds after it ends. Each user's data in `%USERPROFILE%\.edith` is kept. While any Wingman runs on the computer it removes nothing and exits with 1, so run it again later. A copy a user installed in their own folder is theirs: it stays.
+It runs Wingman's own `uninstall` on the desktop runtime under Program Files (the folder name holds the runtime's version and the start of its SHA-256). It removes the install folder, the desktop runtime under Program Files, every user's shortcuts, the Wingman Update task and its inbox, and the detection value, a few seconds after it ends. Each user's data in `%USERPROFILE%\.wingman` is kept. While any Wingman runs on the computer it removes nothing and exits with 1, so run it again later. A copy a user installed in their own folder is theirs: it stays.
 
 ## Without the website
 

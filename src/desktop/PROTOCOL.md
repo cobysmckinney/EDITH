@@ -21,7 +21,7 @@ on `wingman:<channel>` and the main process rejects requests from any other fram
 
 1. Subscribe: `wingman.chats.onEvent(cb)` (all events of all chats).
 2. `wingman.ready()` -> `{ activeChatId }`. Restores the open-chat list saved in
-   `~/.edith/desktop-chats.json` (or creates one chat) and starts the active chat
+   `~/.wingman/desktop-chats.json` (or creates one chat) and starts the active chat
    only (first-run setup prompts appear in that chat). Every other chat shows its
    saved title with `ready: false` and starts when it is first activated, sent to
    (`submit` and the other chat methods wait for it), opened as a bot's chat or
@@ -115,7 +115,7 @@ History (`window.wingman`, all on History's rows, so never a bot's):
 | `renameSession(id, title)` | `true` | Names the conversation (1 to 80 characters). A conversation open in a chat is renamed through that chat. Rejects when another Wingman process holds it. |
 | `keepSession(id, kept)` | `true` | Keep or let go, for every record of the conversation (through its chat when one has it open). Rejects when another Wingman process holds it. |
 | `historyStorage()` | `{ conversations, kept, bytes, limits: { conversations, bytes } }` | What History holds and its budget (Settings, Tools and folders). A scheduled run's session takes space but is not a conversation. |
-| `preferences()` | `{ autoDoneDays, showUsage, modelDone, theme }` | The window's own preferences, from `~/.edith/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot's or is shown. `showUsage`: tokens and cost under replies and in the chat's menu; off for a new install, on for one used before. `theme`: `system`, `light` or `dark` (Settings, General, Appearance), applied by main through `nativeTheme.themeSource` before the window opens, so every page that follows `prefers-color-scheme` (the splash too) has it. |
+| `preferences()` | `{ autoDoneDays, showUsage, modelDone, theme }` | The window's own preferences, from `~/.wingman/desktop-preferences.json` (not the config, which 6.4 reads). `autoDoneDays`: a chat idle this many days becomes Done by itself, checked hourly (0: never; one of 0, 1, 3, 7, 14, 30; default 7). Never a chat that is working, waiting on the user, has an unread result, is pinned, is a bot's or is shown. `showUsage`: tokens and cost under replies and in the chat's menu; off for a new install, on for one used before. `theme`: `system`, `light` or `dark` (Settings, General, Appearance), applied by main through `nativeTheme.themeSource` before the window opens, so every page that follows `prefers-color-scheme` (the splash too) has it. |
 | `setPreferences(changes)` | the same view | Saves `{ autoDoneDays?, showUsage?, modelDone?, theme? }` after checking every value; a shorter `autoDoneDays` and a new `theme` apply at once. |
 <!-- END GENERATED ipc -->
 
@@ -192,7 +192,7 @@ Electron's "Error invoking remote method ..." prefix. `debugPack` takes a pack's
 summary `node src/main.js debug --read` prints) or `file` (the pack file's
 text, for Copy); both are plain text, never HTML. `customTools()` returns
 `{ tools: [{ name, file, effect, error }], folder }` for the files in
-~/.edith/tools (`name` and `effect` empty when `error` says why the file did not
+~/.wingman/tools (`name` and `effect` empty when `error` says why the file did not
 load); `openFolder('tools')` opens that folder. The renderer never writes it.
 `dataExport(includeKeys)` shows a folder dialog in main and exports into a new
 `Wingman export <date>` folder there: `{ folder, keysIncluded, removedKeys,
@@ -200,7 +200,7 @@ categories: [{ label, files }], notMoved }`, or `null` when cancelled.
 `dataImportPreview()` shows a folder dialog and returns `{ folder, createdAt,
 edith, keysIncluded, categories: [{ label, conflict }], command, terminal,
 notMoved, dataFolder }` (`edith`: the release that wrote the export;
-`dataFolder`: Wingman's data folder as people read it, such as `~/.edith`,
+`dataFolder`: Wingman's data folder as people read it, such as `~/.wingman`,
 also in `diagnostics()`): import itself refuses while Wingman runs, so the page shows
 `command` to run in `terminal` ("PowerShell" on Windows, where the command
 runs the desktop runtime as Node; "a terminal" elsewhere) after closing Wingman. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
@@ -230,7 +230,7 @@ steps of half a zoom level between -2 and 3. Resolves `{ level, percent, size }`
 `textSize()` resolves the same view, and `setTextSize(size)` sets one of the four
 steps Settings, General, Appearance offers: `small` (91 %), `default`, `large`
 (120 %) or `larger` (144 %); `size` is that id, or null for a level between steps.
-The level is kept in `~/.edith/desktop-zoom.json` (the format 6.4 reads), is the
+The level is kept in `~/.wingman/desktop-zoom.json` (the format 6.4 reads), is the
 window's first zoom factor and is applied again whenever the page loads; the browser panel's area (`browser.setBounds`, in page pixels) is
 scaled by it in main, so the page still lines up with the panel.
 
@@ -303,12 +303,12 @@ and cannot call any of this.
 | `takeOver(tabId)` | boolean | Take over (#848): Wingman pauses in the tab; its next operations there (and `close_tab`, `show`) wait until `handBack`, the hand-off limit (10 minutes, then they report that nothing was done), the tab closing or Stop. Its other tabs go on. `false` when the tab is already the user's or a hand-off waits there. |
 | `handBack(tabId, note = '')` | boolean | Ends a take-over. `note`: optional, one plain line of at most 500 characters, for Wingman: the operation that waited gets it in its result's `taken_over` (`{ by, handed_back, paused_ms, note? }`). When none waited, it is the user's message in the tab's own chat and no other (`chats.handBackNote` in main): a running task reads it before its next step (a `follow-up` event, as `updateTask`); an idle chat shows it queued (`follow-up` with `next: true`) and sends it in front of the user's next message, without starting a turn by itself. It never reaches diagnostics. `false` when the tab is not taken over. |
 | `clearData()` | `true` | Clears the browser's cookies, site data and cache, and Wingman's list of visited pages and the chats' timelines, then reloads the tabs. |
-| `history(query = '', limit = 50)` | `Visit[]` | Wingman's own list of the pages visited in its browser (#848, `src/browser/visits.js`, `~/.edith/browser-visits.json`), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats' tabs (not a run's), never from the profile's stored site data; kept 90 days. For the Library and the address bar's suggestions only: the browser tool cannot read it and diagnostics never get it. |
+| `history(query = '', limit = 50)` | `Visit[]` | Wingman's own list of the pages visited in its browser (#848, `src/browser/visits.js`, `~/.wingman/browser-visits.json`), newest first, one entry a page, with every word of `query` (at most 200 characters) in the title or address; `limit` 1 to 200. Built from navigation events in the chats' tabs (not a run's), never from the profile's stored site data; kept 90 days. For the Library and the address bar's suggestions only: the browser tool cannot read it and diagnostics never get it. |
 | `clearHistory()` | `true` | Forgets the visited pages and the chats' timelines, nothing else. |
 | `timeline()` | `TimelineEntry[]` | The chat in view's browsing, newest first (at most 60, in memory only; it goes with the chat and with `clearData`/`clearHistory`). |
 | `showDownload(downloadId)` | `true` | Shows a finished download in its folder. The renderer never sees or sends a path. |
 | `cancelDownload(downloadId)` | boolean | Stops a download of this chat's that is still in progress. `false` when it had already ended. |
-| `bookmarks()` | `Bookmark[]` | The pages saved for later (`src/browser/bookmarks.js`, `~/.edith/bookmarks.json`), newest first, at most 500. Same payload as the `browser-bookmarks` event. |
+| `bookmarks()` | `Bookmark[]` | The pages saved for later (`src/browser/bookmarks.js`, `~/.wingman/bookmarks.json`), newest first, at most 500. Same payload as the `browser-bookmarks` event. |
 | `addBookmark(tabId)` | `Bookmark` | Saves the page the tab shows (its address without any user name or password, and its title). Rejects for a blank tab. Saving a saved page again keeps its bookmark. |
 | `updateBookmark(bookmarkId, fields)` | `Bookmark` | The star's editor: `fields` is `{ title?, note?, folder? }`, plain text of at most 200, 300 and 60 characters; one left out stays as it was, an empty title becomes the site's host, an empty folder is none. |
 | `importBookmarks()` | `{ added, existing, unusable, over_limit }` or `null` | Opens main's file window for an exported bookmarks file (HTML, the format every browser exports; at most 10 MB) and adds its links: address without user name or password, web addresses only, title and folder; nothing else in the file is kept. Addresses already saved are skipped (`existing`), as are other schemes (`unusable`) and those past 500 bookmarks (`over_limit`). `null` when the user chose no file. The path never reaches the renderer. |
@@ -474,7 +474,7 @@ when the shown page stopped working.
 
 ### Subagents (`window.wingman.subagents`)
 
-Settings, Subagents. Overrides live in `~/.edith/subagents/settings.json`
+Settings, Subagents. Overrides live in `~/.wingman/subagents/settings.json`
 (`src/subagents/settings.js`); the engine re-reads them every model round.
 
 <!-- BEGIN GENERATED ipc subagents: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
@@ -482,7 +482,7 @@ Settings, Subagents. Overrides live in `~/.edith/subagents/settings.json`
 | --- | --- | --- |
 | `view()` | `{ enabled, profiles, warnings, limits }` | Every built-in and personal subagent with its effective model and budget, its defaults, and whether it is on. |
 | `save(settings)` | `view()` result | `{ enabled, profiles: { name: { enabled, model, maxRounds, maxToolCalls } } }`. Values equal to a subagent's defaults are dropped. |
-| `create(fields)` | `view()` result | `{ name, description, access: 'read-only'\|'act', tools: 'read-only'\|'all'\|'list', toolList, instructions }`; writes `~/.edith/subagents/<name>.md`, never over an existing file. |
+| `create(fields)` | `view()` result | `{ name, description, access: 'read-only'\|'act', tools: 'read-only'\|'all'\|'list', toolList, instructions }`; writes `~/.wingman/subagents/<name>.md`, never over an existing file. |
 | `remove(name)` | `view()` result | Personal subagents only; built-in ones can only be switched off. |
 <!-- END GENERATED ipc -->
 
@@ -490,7 +490,7 @@ Settings, Subagents. Overrides live in `~/.edith/subagents/settings.json`
 
 ### Script library (`window.wingman`)
 
-Saved PowerShell scripts in `~/.edith/scripts` (see `src/scripts.js`). Names
+Saved PowerShell scripts in `~/.wingman/scripts` (see `src/scripts.js`). Names
 match `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`; the preload rejects anything else
 before it reaches the main process, which validates again. The renderer never
 runs a script: "Ask Wingman to run" only prefills the composer with a
@@ -501,7 +501,7 @@ runs a script: "Ask Wingman to run" only prefills the composer with a
 | --- | --- | --- |
 | `scripts()` | `{ scripts, total, folder }` | Summaries: name, description, tags, version, parameters, admin, risks, runs, failures, last_run, has_tests. |
 | `script(name, version?)` | script detail | Text (show as plain text only), parameters, requires, risks, versions, run stats, and `diff` against the previous version. `version` is a positive integer. |
-| `deleteScript(name)` | `scripts()` result | Moves the script to `~/.edith/scripts/.archive`. |
+| `deleteScript(name)` | `scripts()` result | Moves the script to `~/.wingman/scripts/.archive`. |
 | `exportScript(name)` | `{ path, ... }` or `null` | The main process shows a save dialog and writes the current version there; `null` when cancelled. The renderer never supplies a path. |
 | `chooseScriptImport()` | import preview or `null` | The main process shows an open dialog for a `.ps1` file and checks it like `script_save` (syntax, risks, admin). Resolves `{ token, path, file, bytes, lines, encoding, text, name, exists, description, errors, risks, admin }`; `token` is `null` when the file has syntax errors. A file Wingman may not import (its own files, not UTF-8/UTF-16 text, too large) rejects. |
 | `importScript(token, { name, description, overwrite })` | `script_save` result | Saves the chosen file under that name; `token` is a 32-hex string from the preview, valid once. A taken name without `overwrite` resolves `{ exists: true }` and keeps the token. A file changed since the preview is not saved. |
@@ -512,7 +512,7 @@ runs a script: "Ask Wingman to run" only prefills the composer with a
 
 ### Recorded changes (`window.wingman`)
 
-The Changes page: Wingman's recorded system changes in `~/.edith/changes`
+The Changes page: Wingman's recorded system changes in `~/.wingman/changes`
 (see `src/change-records.js`), read by `src/desktop/changes-data.js`, which the main
 process imports only where the Windows admin pack is available; elsewhere the
 page is absent and every method rejects. Ids match `^CHG-\d{8}-\d{3,}$`; the
@@ -585,7 +585,7 @@ release. `notice` is true in the first window that learns of it: show
 <!-- BEGIN GENERATED ipc tour: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Resolves to | Notes |
 | --- | --- | --- |
-| `status()` | `{ version, seenVersion, notes }` | The installed release, the release whose tour or What's new was last finished or dismissed (`null` if none), from `~/.edith/desktop-tour.json`, and the installed release's notes (`""` if none). |
+| `status()` | `{ version, seenVersion, notes }` | The installed release, the release whose tour or What's new was last finished or dismissed (`null` if none), from `~/.wingman/desktop-tour.json`, and the installed release's notes (`""` if none). |
 | `markSeen()` | `{ version, seenVersion }` | Records the installed release as seen. Takes no arguments: the main process picks the version. |
 <!-- END GENERATED ipc -->
 
@@ -659,7 +659,7 @@ permission (camera, screen, notifications, ...) is refused.
 | `status()` | `DictationView` | Poll it (the page uses 500 ms) while `phase` is `downloading`. |
 | `download()` | `DictationView` | Starts the one-time model download (files pinned by size and SHA-256 in `src/dictation/parakeet-model.json`, from the `model-<id>` GitHub release, or the website's `models/<id>/` where it lacks a file) and resolves at once. |
 | `cancel()` | `DictationView` | Stops a download; files already verified are kept for the next try. |
-| `remove()` | `DictationView` | Deletes the model from `~/.edith/models`. Refused while it downloads or transcribes. |
+| `remove()` | `DictationView` | Deletes the model from `~/.wingman/models`. Refused while it downloads or transcribes. |
 | `prepare()` | `boolean` | A recording started: loads the model while the user speaks. False when it is not installed. |
 | `transcribe(samples, { draft })` | `string` | `samples`: a `Float32Array` of 16 kHz mono audio, 0.2 s to 5 min, values within ±1.5; checked by the preload and again in main. The text, trimmed (empty when nothing was heard). `draft: true` marks a live preview of an utterance still being spoken: it is not recorded in diagnostics. |
 <!-- END GENERATED ipc -->
@@ -809,7 +809,7 @@ apply buffered events with `seq > snapshot.seq` (the renderer's chat store does 
 
 ## Limits and process-wide resources
 
-- Working chats: `MAX_WORKING_CHATS` in `~/.edith/config` (default 4, 1-16;
+- Working chats: `MAX_WORKING_CHATS` in `~/.wingman/config` (default 4, 1-16;
   Settings, General). Submitting past it is refused with a message that says
   so and names Settings, General.
 - The clipboard tools use Electron's clipboard in this process
@@ -853,7 +853,7 @@ the others stop them. Otherwise closing the window does not stop work.
   (`src/desktop/main.js`, `chats.drain`). The other chats quit at once. A
   task that is waiting for an approval or an answer is stopped instead of
   left waiting. The process exits when the last task ends. It
-  publishes which chats it is finishing in `~/.edith/background` (chat and
+  publishes which chats it is finishing in `~/.wingman/background` (chat and
   recovery ids only) and releases the single-instance lock, so Wingman can be
   opened again meanwhile. Its browser stays with it: tabs only the user used
   are closed, tabs Wingman opened or worked in stay for the tasks still
@@ -903,11 +903,11 @@ queued something. Methods (global; arguments validated in the preload and again 
 <!-- BEGIN GENERATED ipc learning: npm run build:ipc writes it from src/desktop/ipc/; edit the table there, not this part -->
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `view()` | `{ mode, dailyLimit, suggestions, memorySuggestions, archived, skillWarnings }` | `mode`: `auto`, `suggest` or `off` (`LEARNING` in `~/.edith/config`). `suggestions` are for the Skills page; suggested memories are in `memorySuggestions` (`{ id, kind: 'memory', createdAt, reason, name, title, preview }`), reviewed on the Memory page with `decide`. `skillWarnings`: `[{ file, reason }]`, one per file in `~/.edith/skills` that did not load (too long, a malformed metadata block, unreadable): the file's name and the reason, never its text. The same lines go to Activity once per change; the Skills page does not show them yet. |
+| `view()` | `{ mode, dailyLimit, suggestions, memorySuggestions, archived, skillWarnings }` | `mode`: `auto`, `suggest` or `off` (`LEARNING` in `~/.wingman/config`). `suggestions` are for the Skills page; suggested memories are in `memorySuggestions` (`{ id, kind: 'memory', createdAt, reason, name, title, preview }`), reviewed on the Memory page with `decide`. `skillWarnings`: `[{ file, reason }]`, one per file in `~/.wingman/skills` that did not load (too long, a malformed metadata block, unreadable): the file's name and the reason, never its text. The same lines go to Activity once per change; the Skills page does not show them yet. |
 | `history(name)` | `[{ version, current, updated, text, diff }]` | Newest first; `diff` is plain text against the version it replaced. |
 | `undo(name, version?)` | `{ action, name, version }` | Restores the version that change replaced (after an earlier undo that is not always the number below), or removes a newly learned skill (its text stays in `.history`). Rejects when the skill changed since `version`. |
 | `restore(name, version)` | `{ action, name, version }` | An earlier version's text becomes a new version. Version numbers are never reused and no history file is written over. |
-| `archive(name)` / `unarchive(name)` | `{ action, name }` | Moves to or from `~/.edith/skills/.archive`; never deletes. `unarchive` takes a `name` from the view's `archived` list: the skill's name, or `<name>.<number>` for a further archived skill of the same name (it comes back as `<name>`). |
+| `archive(name)` / `unarchive(name)` | `{ action, name }` | Moves to or from `~/.wingman/skills/.archive`; never deletes. `unarchive` takes a `name` from the view's `archived` list: the skill's name, or `<name>.<number>` for a further archived skill of the same name (it comes back as `<name>`). |
 | `decide(suggestionId, decision, text?)` | view | `decision`: `approve` or `reject` (suggest-mode review queue). With `approve`, `text` is a suggested skill as the user edited it ("Edit, then approve"): it is checked like a learned skill before the suggestion leaves the queue, so a refusal leaves it pending, and it is saved instead of the suggested text. Only suggestions with `editable: true` take it. |
 | `source(name)` | `{ name, version, text }` | A personal skill's Markdown for the editor, without the learning front matter. Rejects for built-in skills. |
 | `edit(name, text, version)` | `{ action, name, version, previousVersion }` | Saves the edited Markdown as the skill's next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Wingman's settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files. |

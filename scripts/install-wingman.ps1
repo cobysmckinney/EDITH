@@ -60,7 +60,7 @@ runs src\main.js uninstall instead: it lists and asks, then also removes the
 desktop runtime it unpacked and the install folder. Your data is kept.
 
 .PARAMETER Data
-With -Remove in an installed copy: also deletes your data (~\.edith).
+With -Remove in an installed copy: also deletes your data (~\.wingman, and the ~\.edith link to it).
 
 .PARAMETER NoDeps
 No longer does anything: an installed copy brings its dependencies, and a git
