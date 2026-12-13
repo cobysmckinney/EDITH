@@ -12,13 +12,28 @@ import { describeContextBudget } from "../context-window.js";
 import { buildRequestMessages, mergeConsecutiveUserMessages } from "../protocol.js";
 import { readOnlyCheck } from "../tool-definitions.js";
 import { memorySnapshot, memoryChangesText } from "../memory.js";
-import { featureContextCategories, featureTurnNotes } from "../features/index.js";
+import { featureContextCategories, featureTurnNotes, featureObservationKey } from "../features/index.js";
+import { stubStaleObservations } from "../stale-observations.js";
+import { imageMessagePath } from "../agent-tools.js";
 import { LEARN_NOTE_TITLE, learnStandards } from "../learning/from-source.js";
 import { cappedTuning } from "./output-cap.js";
 
 // Sent in place of a screenshot that does not fit the request.
 export const OMITTED_IMAGE_NOTE = "The image from the previous step could not be attached: the request is at its size limit. " +
   "You have not seen it; rely on text results.";
+
+// A request carries one image from tools (#795): the latest. Each earlier
+// one is a line that says where it is, to reopen with view_image.
+export function latestImageOnly(pending) {
+  if (pending.length <= 1) return pending;
+  const earlier = pending.slice(0, -1).map((message) => {
+    const caption = Array.isArray(message.content) ? message.content.find((part) => part?.type === "text")?.text ?? "" : "";
+    const path = imageMessagePath(message);
+    return { role: "user", content: `${caption ? `${caption} ` : ""}That image is not attached: a request carries only the latest one.` +
+      (path ? ` To see it again, call view_image with ${JSON.stringify(path)}.` : "") };
+  });
+  return [...earlier, pending.at(-1)];
+}
 
 export function installRequestBuilder(ctx) {
   const { ui, callApi, activeSkills, telemetry, usage, publishUsage } = ctx;
@@ -83,10 +98,14 @@ export function installRequestBuilder(ctx) {
         ? ctx.latestTaskUpdate.text : null;
       const protectedItems = correction && !items.some(item => item.role === 'user' && item.content === correction)
         ? [...items, { role: 'user', content: correction }] : items;
-      // Earlier tasks' tool results go shortened, and so do this task's
-      // results outside its working set.
+      // Superseded observations (an older snapshot of a browser tab) go as
+      // stubs where the profile's cache allows (#795). Earlier tasks' tool
+      // results go shortened, and so do this task's results outside its
+      // working set.
       const taskStart = protectedItems.indexOf(turn.startMessage);
-      const lean = leanResults(protectedItems, taskStart, tunables, readOnlyCheck(turn.toolset.definitions));
+      const observed = stubStaleObservations(protectedItems, taskStart,
+        { key: featureObservationKey, mode: profile.observationStubs, oldResultChars: tunables.oldResultChars });
+      const lean = leanResults(observed, taskStart, tunables, readOnlyCheck(turn.toolset.definitions));
       // taskStart: where the task's workflows are sent once (#792).
       return buildRequestMessages({ history: lean, profile, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled, skills: ctx.userSkills,
         toolDefinitions: turn.toolset.definitions, categories, turnState, taskStart });
@@ -138,13 +157,14 @@ export function installRequestBuilder(ctx) {
     }
     let images = measured.images;
     if (turn.pendingImages.length) {
-      const extra = measureRequest(turn.pendingImages).chars;
+      const pending = latestImageOnly(turn.pendingImages);
+      const extra = measureRequest(pending).chars;
       if (measured.chars + extra <= tunables.maxContextChars) {
         // In bridge mode a screenshot joins the final user message instead of
         // following it, keeping roles alternating.
-        const withImages = [...messages, ...turn.pendingImages];
+        const withImages = [...messages, ...pending];
         messages = mode === "bridge" ? mergeConsecutiveUserMessages(withImages) : withImages;
-        images += turn.pendingImages.length;
+        images += 1;
       } else {
         // The model was told the image is attached, so the request says it is not.
         const note = { role: "user", content: OMITTED_IMAGE_NOTE };

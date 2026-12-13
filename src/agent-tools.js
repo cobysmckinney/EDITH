@@ -127,15 +127,24 @@ function readImageFile(pathText) {
   return { image: { path, size: bytes.length, ...info }, bytes };
 }
 
-function imageMessage({ image, bytes }, caption) {
-  return { role: "user", content: [
+// Where each image message's file is, so a request that leaves one out can
+// say how to reopen it (src/agent/request-builder.js).
+const imagePaths = new WeakMap();
+export const imageMessagePath = (message) => imagePaths.get(message) ?? "";
+
+// detail: "high" for an image the model asked for; a tool's screenshot goes
+// at its model profile's imageDetail.
+function imageMessage({ image, bytes }, caption, detail = "high") {
+  const message = { role: "user", content: [
     { type: "text", text: caption },
-    { type: "image_url", image_url: { url: `data:${image.mime};base64,${bytes.toString("base64")}`, detail: "high" } },
+    { type: "image_url", image_url: { url: `data:${image.mime};base64,${bytes.toString("base64")}`, detail } },
   ] };
+  imagePaths.set(message, image.path);
+  return message;
 }
 
-export function imageMessageForFile(path, caption) {
-  return imageMessage(readImageFile(path), caption);
+export function imageMessageForFile(path, caption, detail = "high") {
+  return imageMessage(readImageFile(path), caption, detail);
 }
 
 // Handlers bound to one agent's state accessors.
