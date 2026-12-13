@@ -421,7 +421,7 @@ function Find-PreparedRuntime([string[]]$Directories, $Manifest) {
 # nothing, or why it could not.
 function Save-RuntimeArchive([string]$Url, [string]$Path, [long]$Size) {
   $failures = @()
-  $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+  $curl = Join-Path ([Environment]::GetFolderPath('System')) 'curl.exe'
   if (Test-Path -LiteralPath $curl) {
     $protocols = if ($Url -like 'https:*') { '=https' } else { '=https,http' }
     $arguments = @('--silent', '--show-error', '--fail', '--location', '--max-redirs', '5', '--proto', $protocols, '--proto-redir', $protocols,
@@ -455,7 +455,7 @@ function Save-RuntimeArchive([string]$Url, [string]$Path, [long]$Size) {
 # Unpacks with Windows' own tar.exe (much faster), else Expand-Archive.
 function Expand-RuntimeArchive([string]$Archive, [string]$Destination) {
   New-Item -ItemType Directory -Force -Path $Destination | Out-Null
-  $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+  $tar = Join-Path ([Environment]::GetFolderPath('System')) 'tar.exe'
   if (Test-Path -LiteralPath $tar) {
     & $tar -xf $Archive -C $Destination
     if ($LASTEXITCODE -eq 0) { return }

@@ -9,6 +9,7 @@ import { extname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { workspaceAgentsPath } from "./paths.js";
+import { windowsSystemTool } from "./windows-system.js";
 import { APPROVALS_PATH } from "./constants.js";
 import { terminalText } from "./ui-helpers.js";
 import { compactLine, describeTool, elapsedLabel } from "./repl-style.js";
@@ -179,7 +180,7 @@ export function editorSpawn(command, args, platform = process.platform, env = pr
   const unsafe = words.find((word) => /["%\r\n\0]/.test(word));
   if (unsafe !== undefined) throw new Error(`Cannot pass ${JSON.stringify(unsafe)} to a .cmd or .bat editor safely. Set EDITOR to an .exe instead.`);
   const line = words.map((word) => `"${word}"`).join(" ");
-  return { file: env.ComSpec || env.COMSPEC || "cmd.exe", args: ["/d", "/v:off", "/s", "/c", `"${line}"`], options: { windowsVerbatimArguments: true } };
+  return { file: windowsSystemTool("cmd.exe"), args: ["/d", "/v:off", "/s", "/c", `"${line}"`], options: { windowsVerbatimArguments: true } };
 }
 
 // Runs the editor `editorCommand` names on `path` and waits for it to close.

@@ -76,6 +76,7 @@ import { lockFingerprint, updateBaseUrl } from "../src/update/updater.js";
 import { removeUnusedModules } from "../src/update/unused-modules.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
+import { windowsSystemTool } from "../src/windows-system.js";
 import { hasValidSignature, needsSignature, signingIdentity, signingIdentityWarning, signingSetup, signScripts } from "./code-signing.js";
 import { openRelease, openSigned, readHistory } from "./release-manifests.js";
 import { channelNotes, stableNotes } from "./release-notes.js";
@@ -264,7 +265,7 @@ export function isZipFile(path) {
 // Wingman runs none of them. archive must end in .zip: Windows' tar.exe -a
 // picks the format from the name, and writes a tar under any other.
 export function zipDirectory(parent, name, archive, exclude = []) {
-  const tar = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+  const tar = windowsSystemTool("tar.exe");
   const result = process.platform === "win32"
     ? spawnSync(tar, ["-a", "-c", "-f", archive, "-C", parent, name], { encoding: "utf8" })
     : spawnSync("zip", ["-qr", archive, name, ...exclude.flatMap((path) => ["-x", `${name}/${path}`, "-x", `${name}/${path}/*`])], { cwd: parent, encoding: "utf8" });
@@ -519,13 +520,28 @@ export function assertSigned(paths, verify) {
   }
 }
 
+// The oldest Node.js major the release starts on: MINIMUM_NODE_MAJOR as its
+// own src/node-floor.js writes it (#833), or null for a tree without one.
+const NODE_FLOOR_FILE = "src/node-floor.js";
+const NODE_FLOOR_LINE = /^export const MINIMUM_NODE_MAJOR = (\d+);$/m;
+export function releaseNodeFloor(files) {
+  const file = files.find((entry) => entry.path === NODE_FLOOR_FILE);
+  if (!file) return null;
+  const match = NODE_FLOOR_LINE.exec(String(file.content));
+  if (!match) throw new Error(`${NODE_FLOOR_FILE} does not say MINIMUM_NODE_MAJOR as the release build reads it.`);
+  return Number(match[1]);
+}
+
 // The format-2 manifest of a staged release without its dates (signing sets
 // them), and the assets that hold its source and dependencies archives.
 export function unsignedRelease(stage, files, source) {
+  const minimumNode = releaseNodeFloor(files);
   const manifest = {
     // name "EDITH": what every installed copy checks for (Wingman was called EDITH before 5.5).
     format: CHANNEL_FORMAT, name: "EDITH", channel: stage.channel, version: stage.version, commit: stage.commit,
     notes: stage.notes,
+    // Read by 27.1 and later, which do not stage a release their Node.js cannot start; older copies ignore it.
+    ...(minimumNode === null ? {} : { minimumNode }),
     files: files.map((file) => [file.path, sha256(file.content), file.content.length]),
     source: { file: source.file, size: source.size, sha256: source.sha256 },
     modules: { fingerprint: stage.fingerprint, builds: Object.fromEntries(Object.entries(stage.builds).map(([platform, build]) =>

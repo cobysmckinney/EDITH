@@ -18,6 +18,7 @@ import { sharedGraphConnection } from "../graph/connection.js";
 import { classifyGraphRequest, GRAPH_METHODS, GRAPH_VERSIONS } from "../graph/policy.js";
 import { sendGraphRequest, MAX_ATTACHMENT_BYTES, MAX_UPLOAD_BYTES } from "../graph/request.js";
 import { graphApprovalDetail } from "../graph/approval.js";
+import { todoListReason } from "../graph/todo-lists.js";
 import { isAdminConsentError } from "../graph/oauth.js";
 
 const megabytes = (bytes) => `${Math.round(bytes / 1_000_000)} MB`;
@@ -75,9 +76,11 @@ export function graphTarget(args = {}) {
 }
 
 // The feature, built around the process's Microsoft 365 connection
-// (../graph/connection.js). Tests pass their own.
-export function createGraphFeature({ connection = sharedGraphConnection() } = {}) {
+// (../graph/connection.js). Tests pass their own, and may pass the lookup
+// that reads an item before a request is approved.
+export function createGraphFeature({ connection = sharedGraphConnection(), lookup: lookupItem = null } = {}) {
   const { session } = connection;
+  const lookup = lookupItem ?? ((args, signal) => sendGraphRequest(args, { session, signal }));
 
   function statusView() {
     const { signedIn, account, problem, persistent, storage } = session.status();
@@ -127,10 +130,16 @@ export function createGraphFeature({ connection = sharedGraphConnection() } = {}
   }
 
   // Unattended runs cannot ask, so an always-ask request is refused with the reason.
-  function assessRequest(args = {}, { headless = false } = {}) {
+  // A routine write to a To Do list asks when the list is shared (todoListReason).
+  async function assessRequest(args = {}, { headless = false, signal } = {}) {
     let verdict;
     try { verdict = classifyGraphRequest(args); } catch (error) { return { blocked: { error: error.message, not_executed: true } }; }
-    if (verdict.effect !== "outward") return null;
+    if (verdict.effect === "read") return null;
+    if (verdict.effect === "write") {
+      const shared = await todoListReason(args, { lookup, signal });
+      if (!shared) return null;
+      verdict = { effect: "outward", reasons: [shared] };
+    }
     if (!headless) return { policy: { reasons: verdict.reasons } };
     return { blocked: {
       error: `Not executed: this Microsoft 365 request ${verdict.reasons.join("; ")}. That always needs the user's approval, and this unattended run has no one ` +
@@ -146,15 +155,13 @@ export function createGraphFeature({ connection = sharedGraphConnection() } = {}
   async function graphRequest(args = {}, { signal, headless } = {}) {
     const unattended = headless?.() === true;
     // Defense in depth: the dispatcher already assessed this call.
-    const assessment = assessRequest(args, { headless: unattended });
+    const assessment = await assessRequest(args, { headless: unattended, signal });
     if (assessment?.blocked) return assessment.blocked;
     const result = await sendGraphRequest(args, { session, signal, onRequest: recordRequest });
     // A scheduled run that finds the sign-in expired tells the user (once).
     if (result.sign_in_expired && unattended) connection.noteExpired();
     return result;
   }
-
-  const lookup = (args, signal) => sendGraphRequest(args, { session, signal });
 
   const definitions = [
     definition("graph_status", "Whether Wingman is signed in to Microsoft 365 (Microsoft Graph): the account, cloud, granted permissions and how the sign-in is stored. Never shows tokens."),

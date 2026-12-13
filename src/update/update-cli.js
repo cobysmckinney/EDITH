@@ -94,14 +94,14 @@ function renewKeeper(folder) {
 // link found there is removed first. Releases before #924 let every user
 // change the whole folder; that grant is removed. icacls changes the folder
 // itself (/L), never what a link there would point to.
-export function letUsersRecordRunning(root, { platform = process.platform, run = spawnSync, env = process.env } = {}) {
+export function letUsersRecordRunning(root, { platform = process.platform, run = spawnSync } = {}) {
   if (platform !== "win32") return false;
   const folder = runningDir(root);
   try {
     plainRunningFolder(folder);
     renewKeeper(folder);
   } catch { return false; }
-  const result = run(windowsSystemTool("icacls.exe", env), [folder, "/remove:g", USERS_SID, "/grant", `${USERS_SID}:(RX,WD)`, `${CREATOR_OWNER_SID}:(OI)(IO)M`, "/L", "/Q"],
+  const result = run(windowsSystemTool("icacls.exe"), [folder, "/remove:g", USERS_SID, "/grant", `${USERS_SID}:(RX,WD)`, `${CREATOR_OWNER_SID}:(OI)(IO)M`, "/L", "/Q"],
     { windowsHide: true, stdio: "ignore" });
   return result.status === 0;
 }

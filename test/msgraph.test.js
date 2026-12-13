@@ -14,6 +14,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { windowsSystemTool } from "../src/windows-system.js";
 
 const windows = process.platform === "win32";
 const root = mkdtempSync(join(tmpdir(), "edith-msgraph-"));
@@ -252,7 +253,7 @@ test("a $batch is judged on exactly the names Graph is sent: other spellings and
     assert.throws(() => classify(body), reason, label);
     // Refused for a person and for an unattended run alike; never "read", never sent, never described.
     for (const headless of [false, true]) {
-      const assessment = feature.assess.graph_request(batchArgs(body), { headless });
+      const assessment = await feature.assess.graph_request(batchArgs(body), { headless });
       assert.match(assessment.blocked.error, reason, label);
       assert.equal(assessment.blocked.not_executed, true, label);
     }
@@ -470,7 +471,7 @@ test("unrecognised writes under a routine area are not routine: copies, string b
   assert.equal(effect("POST", "/me/messages('AAMk.x=')/createForward", {}), "write", "a dot inside a key is not a cast");
 });
 
-test("below a routine area only known shapes are routine: an unrecognised action or address always asks (#636)", () => {
+test("below a routine area only known shapes are routine: an unrecognised action or address always asks (#636)", async () => {
   const unrecognised = /does not recognise as a routine change/;
   const asks = (method, path, body = {}, reason = unrecognised) => {
     const verdict = policy.classifyGraphRequest({ method, path, body });
@@ -525,8 +526,8 @@ test("below a routine area only known shapes are routine: an unrecognised action
   // An unattended run is refused the unrecognised action and told why.
   const feature = createGraphFeature({ connection: createGraphConnection({ session: { status: () => ({}) }, notify: async () => ({ ok: true }) }) });
   const args = { method: "POST", path: "/me/messages/A/someNewAction", body: {} };
-  assert.deepEqual(feature.assess.graph_request(args), { policy: { reasons: ["uses an action or address that Wingman does not recognise as a routine change to your own data"] } });
-  assert.match(feature.assess.graph_request(args, { headless: true }).blocked.error, /does not recognise as a routine change[\s\S]*no one to approve it/);
+  assert.deepEqual(await feature.assess.graph_request(args), { policy: { reasons: ["uses an action or address that Wingman does not recognise as a routine change to your own data"] } });
+  assert.match((await feature.assess.graph_request(args, { headless: true })).blocked.error, /does not recognise as a routine change[\s\S]*no one to approve it/);
 });
 
 test("invalid methods and paths are refused before anything is sent", () => {
@@ -1096,14 +1097,14 @@ test("device code sign-in shows the code to the user and polls until they finish
 test("the browser opener passes the address as an argument and refuses anything but https", async () => {
   const runs = [];
   const run = (file, args, options, done) => { runs.push([file, args]); done(null); };
-  assert.equal(await openInBrowser("https://login.microsoftonline.com/x?a=1&b=2", { platform: "win32", env: { SystemRoot: "D:\\Windows" }, run }), true);
+  assert.equal(await openInBrowser("https://login.microsoftonline.com/x?a=1&b=2", { platform: "win32", env: { SystemRoot: "D:\\Windows" }, run }), true, "%SystemRoot% is not where rundll32.exe is looked for");
   assert.equal(await openInBrowser("https://login.microsoftonline.com/x", { platform: "linux", run }), true);
   assert.equal(await openInBrowser("https://login.microsoftonline.com/x", { platform: "darwin", run: (file, args, options, done) => done(new Error("no")) }), false);
   assert.equal(await openInBrowser("file:///C:/Windows/System32/calc.exe", { platform: "win32", run }), false);
   assert.equal(await openInBrowser("not a url", { platform: "win32", run }), false);
   assert.equal(await openInBrowser("https://example.com", { platform: "aix", run }), false);
   // System32's rundll32.exe by its full path, never one found by name.
-  assert.deepEqual(runs, [["D:\\Windows\\System32\\rundll32.exe", ["url.dll,FileProtocolHandler","https://login.microsoftonline.com/x?a=1&b=2"]], ["xdg-open", ["https://login.microsoftonline.com/x"]]]);
+  assert.deepEqual(runs, [[windowsSystemTool("rundll32.exe"), ["url.dll,FileProtocolHandler","https://login.microsoftonline.com/x?a=1&b=2"]], ["xdg-open", ["https://login.microsoftonline.com/x"]]]);
 });
 
 // ---------------------------------------------------------------------------

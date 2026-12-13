@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { curlArgs, curlDownload, curlDownloadBuffer, curlError, findCurl } from "../src/update/curl.js";
 import { downloadRelease } from "../src/update/updater.js";
 import { updateDownloads } from "../src/desktop/updates.js";
+import { windowsSystemTool } from "../src/windows-system.js";
 
 const curl = findCurl();
 const usable = Boolean(curl) && spawnSync(curl, ["--version"]).status === 0;
@@ -26,8 +27,8 @@ async function server(files) {
 }
 
 test("curl.exe comes from System32 only, and HTTPS may only redirect to HTTPS", () => {
-  assert.equal(findCurl({ platform: "win32", env: { SystemRoot: "C:\\Windows" }, exists: () => true }), "C:\\Windows\\System32\\curl.exe");
-  assert.equal(findCurl({ platform: "win32", env: { SystemRoot: "C:\\Windows" }, exists: () => false }), null);
+  assert.equal(findCurl({ platform: "win32", exists: () => true }), windowsSystemTool("curl.exe"));
+  assert.equal(findCurl({ platform: "win32", exists: () => false }), null);
   const secure = curlArgs("https://ftp.example/pub/edith/latest.json", "out", { maxBytes: 100, platform: "win32" });
   assert.deepEqual(secure.slice(secure.indexOf("--proto-redir"), secure.indexOf("--proto-redir") + 2), ["--proto-redir", "=https"]);
   assert.deepEqual(secure.slice(secure.indexOf("--proto"), secure.indexOf("--proto") + 2), ["--proto", "=https,http"], "never FTP");
