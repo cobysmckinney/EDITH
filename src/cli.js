@@ -219,6 +219,9 @@ const MODES = {
   // node src/main.js update [--channel stable|beta] [--runtime-dir <folder>] [--keep <commit>]
   // (installed copies; the desktop runs it as an administrator under Program Files)
   update: loading(["./update/update-cli.js"], (argv) => import("./update/update-cli.js").then(({ runUpdateCli }) => runUpdateCli(argv.slice(3))).catch(failed)),
+  // node src/main.js update-task on --runtime-dir <folder> | off | status
+  // (Windows, a copy under Program Files; on and off as an administrator)
+  "update-task": loading(["./update/update-cli.js"], (argv) => import("./update/update-cli.js").then(({ runUpdateTaskCli }) => runUpdateTaskCli(argv.slice(3))).catch(failed)),
   version: printVersion, "--version": printVersion, "-v": printVersion,
   help: printHelp, "--help": printHelp, "-h": printHelp,
 };
