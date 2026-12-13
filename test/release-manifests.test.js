@@ -310,7 +310,7 @@ test("beta copies follow a stable rollback without looping, and a beta rollback 
   loopServer.publish("stable", release("stable", stable));
   const badSigned = loopServer.publish("beta", release("beta", badBeta));
   await assert.rejects(withdrawRelease("rollback", "beta", { ...loopServer.hooks, now: NOW }),
-    /Beta copies ran stable 6\.4\.0 \(ffffffffffff[^\n]*Pause beta instead, or publish stable's commit to beta \(wingman-release beta ffffffffffff\)/);
+    /Beta copies ran stable 6\.4\.0 \(ffffffffffff[^\n]*Pause beta instead\./);
   assert.equal(JSON.parse(loopContent.files["channels/beta.json"]).commit, badBeta.commit, "nothing changed");
   // What the refusal prevents, with the client's own code:
   const copy = installedCopy(t, [oldBeta, stable, badBeta], { channel: "beta", stable: stable.commit, beta: badBeta.commit });

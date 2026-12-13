@@ -12,8 +12,8 @@ name: CI
 # - One job per platform, so each pull request runs checkout, setup-node and
 #   npm ci once on Linux and once on Windows.
 # - Pushes to next and master are not re-tested: each merge was tested on its
-#   pull request. Releases are published by the release server, which runs
-#   the suite first (publish.yml is its manual fallback).
+#   pull request. The release workflow (release.yml) runs the suite before it
+#   publishes.
 # - Draft pull requests and changes that only touch Markdown are skipped.
 # - The Windows job waits for the Linux job, so a failing change does not
 #   also spend Windows minutes.

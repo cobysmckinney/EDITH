@@ -198,7 +198,7 @@ export function betaRollbackConflict(target, stable) {
   if (!(Date.parse(stable.releasedAt) >= Date.parse(target.releasedAt))) return null;
   return `Beta copies ran stable ${stable.version} (${stable.commit}, released ${stable.releasedAt}) after ${target.version} (${target.commit}, released ${target.releasedAt}). ` +
     `Rolling beta back to ${target.commit} would make copies that still have it on disk switch to it and back to stable at every check. ` +
-    `Pause beta instead, or publish stable's commit to beta (wingman-release beta ${stable.commit}).`;
+    "Pause beta instead.";
 }
 
 const headRequest = (url) => fetch(url, { method: "HEAD", redirect: "follow", signal: AbortSignal.timeout(30_000) });

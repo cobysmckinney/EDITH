@@ -1,9 +1,11 @@
 name: Publish
 
-# The fallback for the release server (scripts/release-server/wingman-release),
-# which normally publishes releases, runs the nightly beta and creates the
-# tags. This workflow runs only by hand, so it never publishes a release the
-# server already published (tags the server creates do not start it).
+# Do not run this since the cut-over: release.yml publishes releases, and this
+# uploads to the old release server's host (docs/maintaining.md, "The old
+# release server and release:ftp"). It is removed when that server is retired.
+#
+# It was the fallback for the release server
+# (scripts/release-server/wingman-release), and runs only by hand.
 # Publishes signed releases to https://agent.ascii.computer/content/
 # (scripts/release-ftp.js) and records each one as a GitHub release.
 #   gh workflow run publish.yml                 beta: cut nightly-YYYYMMDD from
