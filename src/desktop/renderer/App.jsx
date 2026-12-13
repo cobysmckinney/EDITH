@@ -72,8 +72,9 @@ function useBrowserPanel(onShow) {
 // user (first-run setup finishes first): the first time, the welcome screen
 // offers the tour (offerTour) and nothing starts by itself (#755); after an
 // update, the What's new card on the welcome screen (#736), which stays
-// until dismissed. A release with nothing to say is recorded as seen.
-function useStartupNotice(ready, startTour, offerTour, showCard) {
+// until dismissed. No tour starts by itself: the offer's Show me and the
+// card's start one. A release with nothing to say is recorded as seen.
+function useStartupNotice(ready, offerTour, showCard) {
   const checked = useRef(false);
   useEffect(() => {
     if (!ready || checked.current) return;
@@ -81,7 +82,6 @@ function useStartupNotice(ready, startTour, offerTour, showCard) {
     api.tour.status().then(view => {
       const notice = startupNotice(view);
       if (notice?.kind === 'offer') offerTour();
-      else if (notice?.kind === 'tour') startTour(notice.tour);
       else if (notice?.kind === 'card') showCard(notice.card);
       else if (notice?.kind === 'seen') api.tour.markSeen().catch(() => {});
     }).catch(() => { /* nothing this launch */ });
@@ -239,7 +239,7 @@ export function App() {
   const offerTour = useCallback(() => setTourOffered(true), []);
   // What's new after an update (#736): dismissing it, or finishing its tour, records the release as seen.
   const [whatsNewCard, setWhatsNewCard] = useState(null);
-  useStartupNotice(splashGone && page === 'chat' && Boolean(summary?.ready) && !chat?.prompt && !store.setupRequired, startTour, offerTour, setWhatsNewCard);
+  useStartupNotice(splashGone && page === 'chat' && Boolean(summary?.ready) && !chat?.prompt && !store.setupRequired, offerTour, setWhatsNewCard);
   const whatsNew = useMemo(() => (whatsNewCard ? {
     card: whatsNewCard,
     onDismiss: () => { setWhatsNewCard(null); api.tour.markSeen().catch(() => { /* shown again next launch */ }); },

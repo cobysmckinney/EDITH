@@ -160,8 +160,9 @@ test("What's new: up to four plain lines from the notes the release carries", ()
   assert.equal(whatsNewTitle("27.2.0"), "What's new in Wingman 27.2");
 });
 
-test("What's new shows once per release: the tour first, then a card after an update, then nothing", () => {
-  assert.equal(startupNotice({ version: "27.2.0", seenVersion: null, notes: NOTES }).kind, "tour", "the very first launch");
+test("What's new shows once per release: the tour's offer first, then a card after an update, then nothing", () => {
+  // The tour is only ever offered (#755): the very first launch offers it.
+  assert.deepEqual(startupNotice({ version: "27.2.0", seenVersion: null, notes: NOTES }), { kind: "offer" }, "the very first launch");
   const card = startupNotice({ version: "27.2.0", seenVersion: "27.1.0", notes: NOTES });
   assert.equal(card.kind, "card");
   assert.equal(card.card.title, "What's new in Wingman 27.2");
@@ -177,6 +178,20 @@ test("What's new shows once per release: the tour first, then a card after an up
   assert.equal(fromOld.kind, "card");
   assert.ok(fromOld.card.tour?.steps?.length || fromOld.card.tour?.length, "Show me");
   assert.equal(startupNotice({}), null);
+});
+
+test("no launch starts a tour by itself: the card and the offer replace it (#736, #755)", () => {
+  const launches = [[null, "27.2.0"], ["27.1.0", "27.2.0"], ["6.4.0", "27.1.0"], ["27.2.0", "27.2.0"], ["27.2.0", "27.3.0"]];
+  for (const [seenVersion, version] of launches) {
+    for (const notes of [NOTES, ""]) {
+      const notice = startupNotice({ version, seenVersion, notes });
+      assert.ok(notice === null || ["offer", "card", "seen"].includes(notice.kind), `${seenVersion} → ${version}: ${notice?.kind}`);
+    }
+  }
+  const app = readFileSync(new URL("../src/desktop/renderer/App.jsx", import.meta.url), "utf8");
+  const startup = /function useStartupNotice[\s\S]*?\n}\n/.exec(app)?.[0] ?? "";
+  assert.ok(startup, "App's startup notice");
+  assert.doesNotMatch(startup, /startTour/, "the startup notice never starts a tour");
 });
 
 test("the What's new card: the lines as text, All release notes, and ×", () => {

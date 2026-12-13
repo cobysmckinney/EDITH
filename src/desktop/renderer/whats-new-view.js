@@ -1,10 +1,11 @@
-// What a launch shows about the release (#736, board M7): the full tour on
-// the very first launch, and after an update a "What's new" card on the
-// welcome screen (not an automatic tour). The card's lines come from the
+// What a launch shows about the release (#736, board M7): on the very
+// first launch the welcome screen offers the tour (#755), and after an
+// update a "What's new" card on the welcome screen. No tour ever starts by
+// itself: the card's Show me and the offer start one. The card's lines come from the
 // release notes the installed release carries in its own tree
 // (tour.status().notes, releaseNotesOf in src/update/release.js); nothing
 // is fetched. Plain functions so they can be tested without a window.
-import { compareVersions, fullTour, newsTourSince } from './tour-steps.js';
+import { compareVersions, newsTourSince } from './tour-steps.js';
 import { lineOrVersion } from '../../update/version-scheme.js';
 
 export const WHATS_NEW_LINES = 4;
@@ -49,14 +50,14 @@ export function whatsNewLines(notes, count = WHATS_NEW_LINES) {
 export const whatsNewTitle = version => `What's new in Wingman ${lineOrVersion(version)}`;
 
 // What to show at launch, from tour.status() ({ version, seenVersion, notes }):
-//   { kind: 'tour', tour }   the full tour (nothing was ever seen)
+//   { kind: 'offer' }        offer the tour (nothing was ever seen)
 //   { kind: 'card', card }   after an update: { version, title, lines, tour }
 //                            (tour: the steps this release added, or null)
 //   { kind: 'seen' }         after an update with nothing to say: record it
 //   null                     nothing new
 export function startupNotice({ version, seenVersion, notes } = {}) {
   if (!version) return null;
-  if (!seenVersion) return { kind: 'tour', tour: fullTour() };
+  if (!seenVersion) return { kind: 'offer' };
   if (compareVersions(version, seenVersion) <= 0) return null;
   const lines = whatsNewLines(notes);
   const tour = newsTourSince(seenVersion, version);
