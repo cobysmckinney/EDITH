@@ -480,8 +480,9 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
     }])].slice(-MAX_VERSION_RECORDS),
   };
   // Runs recorded while the script was checked are kept, and so are fields
-  // this version does not know.
-  metaStore(name).update((current) => ({ ...current, ...meta,
+  // this version does not know. Waiting for the lock never holds up the
+  // desktop's window, which saves imported and restored scripts (#915).
+  await metaStore(name).updateAsync((current) => ({ ...current, ...meta,
     ...(current ? { runs: current.runs ?? meta.runs, failures: current.failures ?? meta.failures, last_run: current.last_run ?? meta.last_run } : {}) }));
   return {
     action: "script_saved", name, version, unchanged, ...(restored ? { restored: true } : {}), path: files.script,

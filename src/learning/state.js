@@ -1,13 +1,12 @@
 // Learning settings (from ~/.edith/config) and the small learning state in
 // ~/.edith/learning: the daily reflection count and the review queue used in
 // "suggest" mode.
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { readSavedConfig } from "../config.js";
 import { LEARNING_MODES, readSetting } from "../settings-registry.js";
-import { LEARNING_DIR, atomicWrite } from "./skill-store.js";
-import { readJsonOr, withStoreLock } from "../store-file.js";
+import { LEARNING_DIR } from "./skill-store.js";
+import { defineStore } from "../core/store.js";
 
 export { LEARNING_MODES };
 const STATE_PATH = join(LEARNING_DIR, "state.json");
@@ -30,23 +29,47 @@ export function readLearningConfig(config = readSavedConfig()) {
   };
 }
 
-const readJson = readJsonOr;
-
-function readState() {
-  const state = readJson(STATE_PATH, {});
-  return state && typeof state === "object" && !Array.isArray(state) ? state : {};
+// Both files on the store layer (src/core/store.js), written as 6.4 reads
+// them (compact JSON, same names). Desktop chats, terminal sessions and
+// scheduled runs all change them, so every change is a read-change-write
+// under the file's lock. A damaged file is set aside as
+// <file>.unreadable-<time> and reported, never written over:
+//   state.json        a record (today's count, the last curation): read as
+//                     empty, so at worst a reflection or a curation runs again;
+//   suggestions.json  the review queue, config-class: its last good copy
+//                     (suggestions.json.bak) is put back.
+function parseObject(text) {
+  const data = JSON.parse(text);
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Not the learning state.");
+  return data;
 }
+function parseQueue(text) {
+  const queue = JSON.parse(text);
+  if (!Array.isArray(queue)) throw new Error("Not a suggestion queue.");
+  return queue;
+}
+const compact = (value) => JSON.stringify(value);
+const stateStore = () => defineStore({ name: "learning-state", path: STATE_PATH, kind: "record", parse: parseObject, format: compact, empty: () => ({}) });
+const queueStore = () => defineStore({ name: "learning-suggestions", path: QUEUE_PATH, parse: parseQueue, format: compact, empty: () => [] });
 
 const today = () => new Date().toISOString().slice(0, 10);
 
 // Counts one reflection against today's limit. Returns false (and counts
 // nothing) when the limit is reached.
 export function takeReflectionSlot(limit) {
-  const state = readState();
-  const count = state.day === today() ? Number(state.reflections) || 0 : 0;
-  if (count >= limit) return false;
-  atomicWrite(STATE_PATH, JSON.stringify({ ...state, day: today(), reflections: count + 1 }));
-  return true;
+  let taken = false;
+  stateStore().update((state) => {
+    const count = state.day === today() ? Number(state.reflections) || 0 : 0;
+    if (count >= limit) return undefined;
+    taken = true;
+    return { ...state, day: today(), reflections: count + 1 };
+  });
+  return taken;
+}
+
+// A state file that cannot be read now counts as no curation yet.
+function readState() {
+  try { return stateStore().read(); } catch { return {}; }
 }
 
 export function lastCurated() {
@@ -55,34 +78,31 @@ export function lastCurated() {
 }
 
 export function markCurated() {
-  atomicWrite(STATE_PATH, JSON.stringify({ ...readState(), lastCurate: new Date().toISOString() }));
+  stateStore().update((state) => ({ ...state, lastCurate: new Date().toISOString() }));
 }
 
-// The review queue. A missing file is an empty queue; one that cannot be
-// read or parsed throws, so changing the queue never replaces the pending
-// suggestions with an empty list.
+// The review queue. A missing file is an empty queue. One that cannot be
+// read at all (held by another program) throws, so changing the queue never
+// replaces the pending suggestions with an empty list.
 export function listSuggestions() {
-  let text;
-  try { text = readFileSync(QUEUE_PATH, "utf8"); }
-  catch (error) {
-    if (error.code === "ENOENT") return [];
-    throw new Error(`Could not read the learning suggestions (${error.code ?? "read failed"}); they were left unchanged.`, { cause: error });
-  }
   let queue;
-  try { queue = JSON.parse(text); }
-  catch (error) { throw new Error(`The learning suggestions file ${QUEUE_PATH} is not valid JSON; it was left unchanged.`, { cause: error }); }
-  if (!Array.isArray(queue)) throw new Error(`The learning suggestions file ${QUEUE_PATH} has an unexpected format; it was left unchanged.`);
+  try { queue = queueStore().read(); }
+  catch (error) { throw new Error(`Could not read the learning suggestions (${error.code ?? "read failed"}); they were left unchanged.`, { cause: error }); }
   return queue.filter((item) => item && typeof item.id === "string");
 }
 
-// Desktop chats, terminal sessions and scheduled runs all queue suggestions,
-// so every change to the queue is a read-change-write under its lock.
 function changeSuggestions(change) {
-  return withStoreLock(QUEUE_PATH, () => {
-    const queue = change(listSuggestions());
-    atomicWrite(QUEUE_PATH, JSON.stringify(queue));
-    return queue;
-  });
+  let queue;
+  try {
+    queueStore().update((stored) => {
+      queue = change(stored.filter((item) => item && typeof item.id === "string"));
+      return queue;
+    });
+  } catch (error) {
+    if (error.code !== "ESTORE") throw error;
+    throw new Error("The learning suggestions file could not be read or set aside; it was left unchanged.", { cause: error });
+  }
+  return queue;
 }
 
 export function queueSuggestion(suggestion) {

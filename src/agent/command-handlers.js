@@ -4,7 +4,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sameFile, workspaceAgentsPath } from "../paths.js";
-import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable } from "../sessions.js";
+import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable, unreadableSessions } from "../sessions.js";
+import { unreadableSessionsText } from "../unreadable-sessions.js";
 import { notifyConversationRestored } from "../features/index.js";
 import {
   CONFIG_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
@@ -60,8 +61,11 @@ export function installCommandHandlers(ctx) {
         }
         if (argument) throw new Error("Usage: /sessions [delete <id> [<id> ...]]");
         const entries = listSessions();
-        return display("Sessions", entries.length ? entries.map((entry) =>
-          `${entry.id}${entry.kept ? " [pinned]" : ""}${entry.recovery ? " [recovery]" : ""}\n  ${entry.title} | ${entry.model} | ${entry.toolMode}\n  ${entry.workspace} | ${entry.messageCount} messages`).join("\n\n") + "\n\n/resume <id> | /sessions delete <id>" : "No saved sessions. Use /save after a turn.");
+        const listing = entries.length ? entries.map((entry) =>
+          `${entry.id}${entry.kept ? " [pinned]" : ""}${entry.recovery ? " [recovery]" : ""}\n  ${entry.title} | ${entry.model} | ${entry.toolMode}\n  ${entry.workspace} | ${entry.messageCount} messages`).join("\n\n") + "\n\n/resume <id> | /sessions delete <id>" : "No saved sessions. Use /save after a turn.";
+        // Conversations the store layer set aside (#778): the line History shows.
+        const unreadable = unreadableSessionsText(unreadableSessions());
+        return display("Sessions", unreadable ? `${unreadable}.\n\n${listing}` : listing);
       }
       const parts = argument.split(/\s+/);
       if (!parts[0] || parts.length > 2 || (parts.length === 2 && parts[1] !== "--here")) throw new Error("Usage: /resume <id> [--here]");

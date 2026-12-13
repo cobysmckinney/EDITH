@@ -24,8 +24,10 @@ export function skillPath(name) { return join(SKILLS_DIR, `${checkName(name)}.md
 const historyDir = (name) => join(HISTORY_DIR, checkName(name));
 const historyPath = (name, version) => join(historyDir(name), `${version}.md`);
 
-// A file written whole (a version kept in history, and the learning loop's
-// own small records, which other modules write through this).
+// A file written whole: a version kept in history, and the session indexes
+// (src/learning/session-index-store.js, src/session-listing-store.js), caches
+// rebuilt from the sessions whenever they are missing or stale. Files that
+// are read, changed and written back are stores (src/core/store.js).
 export function atomicWrite(path, text) {
   writeWholeFile(path, text);
 }
@@ -280,11 +282,18 @@ export function recordSkillUse(name, success) {
   const timestamp = now();
   const current = SKILL_FILE_NAME.test(String(name)) ? readSkillFile(name) : null;
   if (current?.meta) {
-    const meta = { ...current.meta, uses: current.meta.uses + 1, last_used: timestamp };
-    if (success === true) meta.successes++;
-    if (success === false) meta.failures++;
-    writeSkill(current.path, formatLearnedSkill(meta, current.body));
-    return meta;
+    // Counted under the file's lock: a chat and a scheduled run using the
+    // skill at once both count, and neither writes over an edit made meanwhile.
+    let meta = null;
+    skillFile(current.path).update((raw) => {
+      const skill = raw === null ? null : parseLearnedSkill(raw);
+      if (!skill?.meta) return undefined;
+      meta = { ...skill.meta, uses: skill.meta.uses + 1, last_used: timestamp };
+      if (success === true) meta.successes++;
+      if (success === false) meta.failures++;
+      return formatLearnedSkill(meta, skill.body);
+    });
+    if (meta) return meta;
   }
   let entry;
   statsStore().update((stored) => {

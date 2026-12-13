@@ -384,7 +384,10 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     sessions: value(() => []),
     // History is empty in the demo: nothing to search, nothing stored.
     searchSessions: value(() => ({ results: [], pending: 0 })),
-    historyStorage: value(() => ({ conversations: 0, kept: 0, bytes: 0, limits: { conversations: 1000, bytes: 1_000_000_000 } })),
+    // The same shape as the app's (src/sessions.js historyStorage): no
+    // conversation of the demo is damaged, so History has no unreadable row.
+    historyStorage: value(() => ({ unreadable: { count: 0, folder: 'sessions/unreadable' }, conversations: 0, kept: 0, bytes: 0,
+      limits: { conversations: 1000, bytes: 1_000_000_000 } })),
     // The demo shows usage figures, as an install that had them keeps them.
     preferences: value(() => ({ ...preferences })),
     setPreferences: guarded(changes => Object.assign(preferences, changes) && { ...preferences }),

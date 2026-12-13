@@ -8,6 +8,7 @@
 //   store.update(change)       lock, read, change(value), replace
 //   store.updateAsync(change)  the same for the desktop's main process
 //   store.replace(value)       write the whole value, under the lock
+//   store.replaceAsync(value)  the same for the desktop's main process
 //   store.remove()             delete the file and its copies
 //
 // A damaged file (empty, cut short, garbage, or not this store's shape: parse
@@ -257,6 +258,11 @@ export function defineStore({ name, path, kind = "config", parse = parseJson, fo
     replace: (value, { waitMs } = {}) => {
       const file = pathOf();
       withStoreLock(file, () => write(file, value), { waitMs });
+      return value;
+    },
+    replaceAsync: async (value, { waitMs } = {}) => {
+      const file = pathOf();
+      await withStoreLockAsync(file, () => write(file, value), { waitMs });
       return value;
     },
     // The damaged copies of a config or record file that were set aside and

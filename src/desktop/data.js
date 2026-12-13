@@ -21,7 +21,7 @@ import { listDebugPacks } from '../debug.js';
 import { eventLogSummary } from '../event-log.js';
 import { readTunables } from '../config.js';
 import { statsFor } from './learning-data.js';
-import { undoLearnedMemory } from '../learning/memory-undo.js';
+import { undoLearnedMemoryAsync } from '../learning/memory-undo.js';
 import { listSessions } from '../sessions.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
@@ -62,9 +62,9 @@ export function memoriesView(sessions = listSessions()) {
 }
 
 // Undo on a "Wingman saved a memory" notice: version is the notice's.
-export function undoLearnedMemoryFromDesktop(name, version) {
+export async function undoLearnedMemoryFromDesktop(name, version) {
   if (!shortText(name, 64) || !Number.isSafeInteger(version)) throw new Error('Invalid memory.');
-  const result = undoLearnedMemory(name, version);
+  const result = await undoLearnedMemoryAsync(name, version);
   recordDiagnostic('learning_undo', { action: result.action });
   return result;
 }

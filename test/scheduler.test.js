@@ -162,6 +162,21 @@ test('a timed-out job whose kill fails is still reported, so the scheduler goes 
   } finally { try { process.kill(pid, 'SIGKILL'); } catch {} }
 });
 
+test('with schedule.json damaged, a due task still runs from the last good copy and the notice is there (#778)', async () => {
+  for (const name of fs.readdirSync(CONFIG_DIR)) if (name.startsWith('schedule.json')) fs.rmSync(join(CONFIG_DIR, name), { force: true });
+  schedule.updateJobs(() => [job('due-after-damage')]);
+  fs.writeFileSync(SCHEDULE_PATH, '{"jobs": [ {"id": "due-after');
+  const ran = [];
+  const loop = scheduler.startScheduler({ intervalMs: 60_000, runJob: async (entry) => { ran.push(entry.id); return { outcome: 'Finished' }; } });
+  try { await loop.tick(); } finally { loop.stop(); }
+  assert.deepEqual(ran, ['due-after-damage']);
+  const notice = schedule.scheduleFileNotice();
+  assert.match(notice.kept, /^schedule\.json\.unreadable-/);
+  assert.equal(fs.readFileSync(join(CONFIG_DIR, notice.kept), 'utf8'), '{"jobs": [ {"id": "due-after', 'the damaged file is kept as it was');
+  assert.equal(schedule.findJob('due-after-damage').last_status, 'Finished');
+  for (const name of fs.readdirSync(CONFIG_DIR)) if (name.startsWith('schedule.json.')) fs.rmSync(join(CONFIG_DIR, name), { force: true });
+});
+
 test('a stored schedule that no longer parses pauses its job with the reason', async () => {
   schedule.updateJobs(() => [job('broken', { schedule: 'banana' }), job('fine')]);
   const ran = [];

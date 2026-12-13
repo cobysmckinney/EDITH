@@ -414,7 +414,7 @@ function createChats() {
     browserWaiting: () => browser ? [...browser.waitingChats().map(entry => entry.chat), ...browser.pausedChats()] : [],
     onRun: event => attention.run(event),
     // A report placed in a bot's chat no longer waits: the bots view changed.
-    bots: { ...bots.botChatDirectory, reported(id, started) { bots.botChatDirectory.reported(id, started); sendEvent({ type: 'schedule-changed' }); } },
+    bots: { ...bots.botChatDirectory, reported(id, started) { return bots.botChatDirectory.reported(id, started).then(() => sendEvent({ type: 'schedule-changed' })); } },
     // New chats start on the default: the provider and model last chosen.
     defaultSelection: () => {
       try { const { active } = readProviders(); return active && process.env.MODEL ? { providerId: active, model: process.env.MODEL } : null; }

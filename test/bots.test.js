@@ -395,7 +395,7 @@ test("a bound agent tells the model it is the bot and records the bot in its ses
 
 // --- Run reports in the bot's chat ------------------------------------------------
 
-test("a bot's chat is owed the report of every run it has not been given", () => {
+test("a bot's chat is owed the report of every run it has not been given", async () => {
   const bot = bots.createBot({ name: "Orders", mission: "List new orders." });
   assert.equal(bots.unreportedRunCount(bot.id), 0);
   assert.deepEqual(bots.unreportedRuns(bot.id), { runs: [], earlier: 0 });
@@ -414,7 +414,8 @@ test("a bot's chat is owed the report of every run it has not been given", () =>
   bots.markRunsReported(bot.id, "2026-03-01T08:00:00.000Z");
   assert.deepEqual(bots.unreportedRuns(bot.id).runs.map((run) => run.report), ["Two orders.", "No orders."]);
   assert.equal(botsData.botChatDirectory.reports(bot.id).runs.length, 2);
-  botsData.botChatDirectory.reported(bot.id, "2026-03-03T08:00:00.000Z");
+  assert.equal(await botsData.botChatDirectory.reported(bot.id, "2026-03-03T08:00:00.000Z"), true);
+  assert.equal(await botsData.botChatDirectory.reported("ffffffff", "2026-03-03T08:00:00.000Z"), false, "an unknown bot has no marker");
   assert.deepEqual(bots.unreportedRuns(bot.id).runs.map((run) => run.report), ["No orders."]);
   // A long absence: the newest few are given, the rest are counted.
   for (let day = 10; day < 10 + bots.MAX_REPORTS_AT_ONCE + 2; day++) writeRun(bot.id, `2026-03-${day}T08:00:00.000Z`, "Finished", `Day ${day}.`);

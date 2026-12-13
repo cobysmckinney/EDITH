@@ -42,8 +42,9 @@ function suggestionView(item) {
   return { ...base, mode: item.mode, name: item.skill?.name ?? '', title: item.skill?.description ?? '', preview: item.skill ? renderSkillBody(item.skill) : '', ...proposalFields(item) };
 }
 
-// The queue as the Learning pages show it. One that cannot be read shows as
-// empty; the file is left as it is (listSuggestions throws for every change).
+// The queue as the Learning pages show it. A damaged queue was set aside by
+// the store layer; one that cannot be read at all (held by another program)
+// shows as empty and is left as it is.
 function viewedSuggestions() {
   try { return listSuggestions(); } catch { return []; }
 }
