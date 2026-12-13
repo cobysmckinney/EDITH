@@ -46,7 +46,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
+import { basename, dirname, join, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readTar, sourceArchive } from "./release-build.js";
 import { datedManifest, signReleaseFolder } from "./release-sign.js";
@@ -92,7 +92,7 @@ export const insideFolder = (path, folder) => lower(path) === lower(folder) || l
 export function refusal({ mode, work, env = process.env, platform = process.platform, exists = existsSync, machine = null } = {}) {
   if (!MODES.includes(mode)) return `--mode must be ${MODES.join(" or ")}.`;
   if (platform !== "win32") return "The upgrade test is for Windows.";
-  if (env.GITHUB_ACTIONS !== "true" || !env.RUNNER_TEMP || !isAbsolute(env.RUNNER_TEMP)) {
+  if (env.GITHUB_ACTIONS !== "true" || !env.RUNNER_TEMP || !win32.isAbsolute(env.RUNNER_TEMP)) {
     return "The upgrade test runs only on GitHub Actions (GITHUB_ACTIONS=true and RUNNER_TEMP): it installs and removes Wingman and changes this computer's shortcuts.";
   }
   if (!work || !insideFolder(work, env.RUNNER_TEMP) || lower(work) === lower(env.RUNNER_TEMP)) return "--work must be a folder inside RUNNER_TEMP.";
@@ -285,7 +285,12 @@ export function testFolders(work) {
   const at = (...parts) => win32.join(work, ...parts);
   const home = at("home");
   return { work: win32.resolve(work), home, appData: at("appdata", "Roaming"), localAppData: at("appdata", "Local"), temp: at("temp"),
-    legacy: win32.join(home, LEGACY_DATA_FOLDER_NAME), moved: win32.join(home, DATA_FOLDER_NAME), releases: at("releases"), exports: at("exports") };
+    legacy: win32.join(home, LEGACY_DATA_FOLDER_NAME), moved: win32.join(home, DATA_FOLDER_NAME), releases: at("releases"), exports: at("exports"),
+    // Windows finds the Desktop and Start Menu through the home and AppData
+    // (%USERPROFILE%\Desktop, %APPDATA%\...\Programs), and names no folder that
+    // does not exist: they are made, as every profile has them, so the
+    // shortcuts go there too.
+    shortcuts: [win32.join(home, "Desktop"), at("appdata", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs")] };
 }
 
 // The environment every Wingman process of the test gets: its own home and
@@ -300,7 +305,7 @@ export function testEnvironment(env, folders, base) {
 
 async function runTest({ mode, sealed, deps, runtime, work, log = console.log }) {
   const folders = testFolders(work);
-  for (const folder of [folders.home, folders.appData, folders.localAppData, folders.temp, folders.releases, folders.exports]) mkdirSync(folder, { recursive: true });
+  for (const folder of [folders.home, folders.appData, folders.localAppData, folders.temp, folders.releases, folders.exports, ...folders.shortcuts]) mkdirSync(folder, { recursive: true });
   const machine = mode === "per-machine";
   const programFiles = programFilesFolder();
   const machineWingman = join(programFiles, "Wingman");
@@ -365,7 +370,7 @@ async function runTest({ mode, sealed, deps, runtime, work, log = console.log })
     const script = "foreach ($folder in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'), " +
       "[Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('CommonPrograms'))) { " +
       "foreach ($name in @('Wingman.lnk', 'EDITH.lnk', 'Wingman.cmd', 'EDITH.cmd')) { $path = Join-Path $folder $name; if (Test-Path -LiteralPath $path) { $path } } }";
-    const result = spawnSync(powerShell.path, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, env: powerShellChildEnv(powerShell, process.env) });
+    const result = spawnSync(powerShell.path, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, env: powerShellChildEnv(powerShell, env) });
     return String(result.stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   };
   const terminalCommands = () => ["edith.cmd", "wingman.cmd"].map((name) => join(folders.localAppData, "Microsoft", "WindowsApps", name)).filter((path) => existsSync(path));
