@@ -9,7 +9,7 @@ import {
 } from "./constants.js";
 import {
   resolveAbsPath, describeProtection, describeDestructivePath, isPrivateConfigFile,
-  createPrivateFileChecker, holdsConfigDirectory, sameFile, wildcardToRegExp,
+  createPrivateFileChecker, holdsConfigDirectory, sameFile, wildcardToRegExp, isOtherConversationResultPath,
 } from "./paths.js";
 import { isProbablyBinaryFile, decodeText } from "./binary.js";
 
@@ -378,6 +378,9 @@ export function listFilesTool(args = {}) {
   if (!LIST_ORDERS.includes(order)) return { path: fullPath, error: `sort must be one of: ${LIST_ORDERS.join(", ")}.` };
   const start = wholeNumber(args.start, 1);
   const maxItems = Math.min(wholeNumber(args.max_items, DEFAULT_LIST_ITEMS), MAX_LIST_ITEMS);
+  // Another chat's saved tool results, and the folder of every chat's, are
+  // not listed either (src/paths.js).
+  if (isOtherConversationResultPath(fullPath)) return { path: fullPath, error: describeProtection(fullPath) };
 
   try {
     const entries = readdirSync(fullPath, { withFileTypes: true });

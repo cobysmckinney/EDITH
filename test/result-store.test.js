@@ -57,14 +57,82 @@ test("a long page is saved whole in the conversation's folder and sent as a prev
   assert.ok(entry, sent.outline);
   assert.equal(lines[Number(entry[1]) - 1], "## Section 21");
   assert.match(sent.outline, /\[Source\]\(https:\/\/example\.test\/source\)/);
-  // The model pages it with read_file, from the line the outline gives.
+  // The model pages it with read_file, from the line the outline gives, in
+  // its own chat (src/paths.js: only the running conversation's folder).
   const { readFileTool } = await import("../src/tools.js");
-  const page = readFileTool({ path: sent.full_output_path, start_line: Number(entry[1]), max_lines: 5 });
+  const { runInWorkspace } = await import("../src/workspace.js");
+  const page = runInWorkspace({ directory: null, conversationId }, () => readFileTool({ path: sent.full_output_path, start_line: Number(entry[1]), max_lines: 5 }));
   assert.equal(page.error, undefined);
   assert.match(page.content, /## Section 21/);
   // It is the user's chat content: never sent out of the computer.
   const { isWingmanPrivateFile } = await import("../src/shareable-files.js");
   assert.equal(isWingmanPrivateFile(sent.full_output_path), true);
+});
+
+// The owner's condition for keeping results in the data folder (#963): the
+// model's file tools read only the running chat's tool-results/<id>/. Not
+// another chat's folder, not the tool-results folder itself; ".." and links
+// are resolved before the check.
+test("file tools read only the running chat's saved results: another chat's, the folder of all, and links out are refused", async () => {
+  const { readFileTool, TOOL_REGISTRY } = await import("../src/tools.js");
+  const { listFilesTool, fileInfoTool, searchFilesTool } = await import("../src/file-tools.js");
+  const { runInWorkspace } = await import("../src/workspace.js");
+  const { symlinkSync, unlinkSync, rmdirSync, lstatSync } = await import("node:fs");
+  const own = sessions.makeSessionId(), other = sessions.makeSessionId();
+  const ownFile = referenceLargeResult({ url: "https://example.test/own", content: longPage("OWN-FACT") }, { conversationId: own, tool: "web_fetch" }).full_output_path;
+  const otherFile = referenceLargeResult({ url: "https://example.test/other", content: longPage("OTHER-FACT") }, { conversationId: other, tool: "web_fetch" }).full_output_path;
+  const inChat = (id, run) => runInWorkspace({ directory: null, conversationId: id }, run);
+  const refused = (result, what) => assert.match(String(result.error ?? ""), /another chat|private configuration/, `${what}: ${JSON.stringify(result).slice(0, 200)}`);
+
+  // The chat's own results are readable, listable and searchable.
+  assert.match(inChat(own, () => readFileTool({ path: ownFile })).content ?? "", /OWN-FACT/);
+  assert.equal(inChat(own, () => listFilesTool({ path: dirname(ownFile) })).files?.length, 1);
+  const ownSearch = inChat(own, () => searchFilesTool({ pattern: "OWN-FACT", path: dirname(ownFile) }));
+  assert.ok(JSON.stringify(ownSearch).includes("OWN-FACT"), "searched in its own folder");
+
+  // Another chat's folder: not read, listed, searched or described.
+  refused(inChat(own, () => readFileTool({ path: otherFile })), "another chat's file");
+  refused(inChat(own, () => listFilesTool({ path: dirname(otherFile) })), "another chat's folder");
+  refused(inChat(own, () => searchFilesTool({ pattern: "OTHER-FACT", path: dirname(otherFile) })), "a search of another chat's folder");
+  assert.equal(inChat(own, () => fileInfoTool({ path: otherFile })).characters, undefined, "file_info reads no content of it");
+  // The worker-run search the model calls carries the chat along.
+  const bounded = await inChat(own, () => TOOL_REGISTRY.search_files({ pattern: "OTHER-FACT", path: dirname(otherFile) }));
+  assert.ok(!JSON.stringify(bounded).includes("OTHER-FACT:") && !(bounded.matches?.length), JSON.stringify(bounded).slice(0, 200));
+  // The folder of every chat's results, and a path through ".." into another's.
+  refused(inChat(own, () => listFilesTool({ path: TOOL_RESULTS_DIR })), "the tool-results folder");
+  refused(inChat(own, () => readFileTool({ path: join(dirname(ownFile), "..", other, otherFile.split(/[\\/]/).at(-1)) })), "a path through ..");
+  // From the data folder's root (".." twice from the chat's folder) a search
+  // finds the chat's own result and never another chat's.
+  const fromRoot = inChat(own, () => searchFilesTool({ pattern: "(OWN|OTHER)-FACT", path: join(dirname(ownFile), "..", "..") }));
+  assert.ok(JSON.stringify(fromRoot).includes("OWN-FACT"), "its own result is found from the data folder");
+  assert.ok(!JSON.stringify(fromRoot).includes("OTHER-FACT"), "another chat's never is");
+  refused(inChat(own, () => readFileTool({ path: join(dirname(ownFile), "..", "..", "config") })), "the data folder's settings through ..");
+  // Outside any chat (a scheduled task's helper, the terminal before a chat), none is readable.
+  refused(readFileTool({ path: ownFile }), "no chat");
+
+  // Links are resolved first: a link (a junction on Windows) in the chat's
+  // own folder to another chat's folder or to saved sessions leads to what
+  // it points at, and the chat's folder made a link to another's is not its own.
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  const links = [];
+  const link = (target, path) => { symlinkSync(target, path, kind); links.push(path); return path; };
+  mkdirSync(join(CONFIG_DIR, "sessions"), { recursive: true });
+  writeFileSync(join(CONFIG_DIR, "sessions", "saved.json"), "{\"secret\":\"SESSION-TEXT\"}");
+  try {
+    const toOther = link(dirname(otherFile), join(dirname(ownFile), "other-chat"));
+    refused(inChat(own, () => readFileTool({ path: join(toOther, otherFile.split(/[\\/]/).at(-1)) })), "a link to another chat's folder");
+    refused(inChat(own, () => listFilesTool({ path: toOther })), "listing through the link");
+    const toSessions = link(join(CONFIG_DIR, "sessions"), join(dirname(ownFile), "sessions-link"));
+    refused(inChat(own, () => readFileTool({ path: join(toSessions, "saved.json") })), "a link to saved sessions");
+    const third = sessions.makeSessionId();
+    const posing = link(dirname(otherFile), join(TOOL_RESULTS_DIR, third));
+    refused(inChat(third, () => readFileTool({ path: join(posing, otherFile.split(/[\\/]/).at(-1)) })), "a chat folder that is a link to another's");
+  } finally {
+    // Node 24's recursive removal follows junctions (#967): links go first, one by one.
+    for (const path of links.reverse()) {
+      try { if (lstatSync(path).isSymbolicLink()) { try { unlinkSync(path); } catch { rmdirSync(path); } } } catch { /* gone */ }
+    }
+  }
 });
 
 test("a page of a file the model can read again is shortened with its paging, not copied", () => {
