@@ -21,6 +21,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { elevatedPowerShellHost, knownMachineFolders, powerShell7, powerShellChildEnv } from "../windows-system.js";
+import { refuseElevationUnderTests } from "../test-elevation-guard.js";
 import { isProgressLine } from "./progress-lines.js";
 
 // ERROR_CANCELLED: nobody approved the prompt.
@@ -169,6 +170,8 @@ const readText = (path) => {
 export async function runElevated({ program, args = [], env = {}, after = [], script = null, wait = true, onOutput = null, platform = process.platform, run = spawn,
   folders = null, exists = existsSync, outputFolder = elevatedOutputFolder, pollMs = OUTPUT_POLL_MS } = {}) {
   if (platform !== "win32") throw new Error("Running as an administrator is only for Windows.");
+  // The real spawn asks Windows for an administrator: never from a test.
+  if (run === spawn) refuseElevationUnderTests("Running as an administrator");
   const known = knownMachineFolders(folders);
   // Before anything is written: without a PowerShell there is nothing to ask.
   const host = elevationHost(exists, known);

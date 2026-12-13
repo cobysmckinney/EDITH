@@ -34,6 +34,7 @@ export const LANE_NAMES = ["main", "process", "powershell"];
 export const TEST_TIMEOUT_MS = 120_000;
 const SLOWEST_SHOWN = 10;
 const REPORTER = pathToFileURL(fileURLToPath(new URL("./test-report.js", import.meta.url))).href;
+export const MACHINE_GUARD = pathToFileURL(fileURLToPath(new URL("../test/helpers/machine-guard.js", import.meta.url))).href;
 
 // The powershell lane: POWERSHELL_LANE, two files at a time.
 export function powershellLane(files = POWERSHELL_LANE) {
@@ -83,7 +84,9 @@ export function parseArguments(args) {
 // given choose their own, then the lane's options, the others and its files.
 export function laneArguments(lane, extra, reportFile) {
   const own = (option) => extra.some((arg) => arg === option || arg.startsWith(`${option}=`));
-  return ["--test",
+  // Every test process is kept away from this computer's own Wingman and
+  // from asking for an administrator (test/helpers/machine-guard.js).
+  return ["--test", `--import=${MACHINE_GUARD}`,
     ...(own("--test-timeout") ? [] : [`--test-timeout=${TEST_TIMEOUT_MS}`]),
     ...(own("--test-reporter") || !reportFile ? [] : ["--test-reporter=spec", "--test-reporter-destination=stdout",
       `--test-reporter=${REPORTER}`, `--test-reporter-destination=${reportFile}`]),

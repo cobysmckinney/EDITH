@@ -1,0 +1,101 @@
+// No test may change this computer's own Wingman or ask Windows for an
+// administrator (wave 9; two test runs once prompted for one on the
+// owner's computer). The lane runner loads test/helpers/machine-guard.js
+// into every test process, and the code that would start a UAC prompt
+// refuses under Node's test runner (src/test-elevation-guard.js).
+//
+// Nothing here touches the real folders: every check is made on a path the
+// guard refuses before anything happens, or on stand-ins.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { refuseElevationUnderTests } from "../src/test-elevation-guard.js";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const windowsOnly = { skip: process.platform !== "win32" && "Program Files is Windows'" };
+// Loaded by the lane runner; a file run on its own loads it here, so the
+// checks below never depend on it having been loaded.
+const guard = await import("./helpers/machine-guard.js");
+
+test("the code refuses to ask for an administrator under Node's test runner", () => {
+  assert.ok(process.env.NODE_TEST_CONTEXT, "node --test runs this file");
+  assert.throws(() => refuseElevationUnderTests("Running as an administrator"), /a test may not ask Windows for an administrator/);
+  assert.doesNotThrow(() => refuseElevationUnderTests("Running as an administrator", {}), "outside a test it asks as before");
+});
+
+test("runElevated with the real spawn refuses before it writes or starts anything", windowsOnly, async () => {
+  const { runElevated } = await import("../src/update/elevate.js");
+  const before = new Set(readdirSync(tmpdir()).filter((name) => name.startsWith("wingman-elevated-")));
+  await assert.rejects(runElevated({ program: "cmd.exe", args: ["/c", "exit 0"], folders: { programFiles: join(tmpdir(), "no-program-files"), programData: join(tmpdir(), "no-program-data") } }),
+    /a test may not ask Windows for an administrator/);
+  const after = readdirSync(tmpdir()).filter((name) => name.startsWith("wingman-elevated-") && !before.has(name));
+  assert.deepEqual(after, [], "no steps were written");
+});
+
+test("the administrator session refuses to start without a test's own launcher", windowsOnly, async () => {
+  const elevation = await import("../src/elevation.js");
+  elevation.resetElevationForTests();
+  const source = readFileSync(join(ROOT, "src", "elevation.js"), "utf8");
+  const start = /async function startProcessElevated\([^)]*\) \{\r?\n([^\n]*\n){0,3}/.exec(source)?.[0] ?? "";
+  assert.match(start, /refuseElevationUnderTests\(/, "startProcessElevated refuses first");
+});
+
+test("the guard refuses changes under this computer's Program Files\\Wingman and ProgramData\\Wingman", windowsOnly, async () => {
+  assert.ok(globalThis[guard.GUARD], "the guard is installed");
+  const programFiles = guard.GUARDED_FOLDERS.find((folder) => folder.endsWith("program files\\wingman"));
+  assert.ok(programFiles, guard.GUARDED_FOLDERS.join(", "));
+  assert.ok(guard.GUARDED_FOLDERS.some((folder) => folder.endsWith("programdata\\wingman")));
+  const fs = await import("node:fs");
+  const fsPromises = await import("node:fs/promises");
+  // Every call below is checked to be the guard's before it is made, and
+  // names a path that does not exist: even without the guard nothing
+  // existing could change.
+  for (const fn of [fs.rmSync, fs.writeFileSync, fs.mkdirSync, fs.renameSync, fs.symlinkSync, fs.openSync, fsPromises.rm, fsPromises.writeFile]) {
+    assert.equal(fn[guard.GUARD], true, `${fn.name} is guarded`);
+  }
+  const absent = join(programFiles, "electron", `guard-check-${process.pid}-${Date.now()}`);
+  const refused = { code: "EWINGMANGUARD" };
+  assert.throws(() => fs.rmSync(absent, { recursive: true, force: true }), refused);
+  assert.throws(() => fs.writeFileSync(join(absent, "x.txt"), "x"), refused);
+  assert.throws(() => fs.mkdirSync(join(absent, "versions"), { recursive: true }), refused);
+  assert.throws(() => fs.renameSync(join(tmpdir(), "guard-check-absent"), absent), refused, "a destination counts");
+  assert.throws(() => fs.symlinkSync(tmpdir(), absent, "junction"), refused);
+  assert.throws(() => fs.openSync(absent, "w"), refused);
+  await assert.rejects(async () => fsPromises.rm(absent, { recursive: true, force: true }), refused);
+  await assert.rejects(async () => fsPromises.writeFile(absent, "x"), refused);
+  assert.throws(() => fs.rmSync(absent.toUpperCase(), { recursive: true, force: true }), refused, "whatever the case");
+  assert.throws(() => fs.rmSync(join(absent, "..", "..", "absent-app"), { recursive: true, force: true }), refused, "after .. is resolved");
+  const runtime = join(programFiles, "electron", "win32-x64-v44.4.5-8ea7670d94e5");
+  // Reading stays allowed (the pin test resolves the real runtime's path).
+  assert.doesNotThrow(() => { try { statSync(runtime); } catch (error) { if (error.code === "EWINGMANGUARD") throw error; } });
+  // A stand-in folder is not guarded.
+  const standIn = mkdtempSync(join(tmpdir(), "wingman guard "));
+  try {
+    fs.mkdirSync(join(standIn, "Program Files", "Wingman", "electron"), { recursive: true });
+    fs.writeFileSync(join(standIn, "Program Files", "Wingman", "electron", "x"), "x");
+  } finally { rmSync(standIn, { recursive: true, force: true }); }
+});
+
+test("the guard refuses a command that asks Windows for an administrator", async () => {
+  const childProcess = await import("node:child_process");
+  const refused = { code: "EWINGMANGUARD" };
+  const script = "Start-Process -FilePath cmd.exe -Verb RunAs -WindowStyle Hidden";
+  assert.throws(() => childProcess.spawnSync("powershell-that-is-never-started.exe", ["-NoProfile", "-Command", script]), refused);
+  assert.throws(() => childProcess.spawn("powershell-that-is-never-started.exe", ["-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")]), refused);
+  assert.throws(() => childProcess.execSync(`powershell-that-is-never-started.exe -Command "${script}"`), refused);
+});
+
+// The lane runner loads it into every test process; CI runs the lanes.
+test("every lane loads the guard", async () => {
+  const { laneArguments, MACHINE_GUARD } = await import("../scripts/run-tests.js");
+  assert.ok(laneArguments({ name: "main", files: [], options: [] }, [], null).includes(`--import=${MACHINE_GUARD}`));
+  assert.equal(fileURLToPath(MACHINE_GUARD), join(ROOT, "test", "helpers", "machine-guard.js"));
+  const ci = readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
+  for (const line of ci.split(/\r?\n/).filter((entry) => /node(\.exe)?["']? +--test|electron[^\n]*--test/i.test(entry) && !/run-tests/.test(entry))) {
+    assert.match(line, /machine-guard/, `CI runs tests outside the lane runner without the guard: ${line.trim()}`);
+  }
+  assert.ok(relative(ROOT, fileURLToPath(MACHINE_GUARD)).startsWith("test"));
+});
