@@ -509,14 +509,37 @@ async function prepareModules(manifest, staging, { root, baseUrl, retrieve, down
   return source;
 }
 
+const releaseStamp = (manifest) => ({ version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt, channel: manifest.channel });
+const stampText = (stamp) => `${JSON.stringify(stamp, null, 2)}\n`;
+
 // release.json of a copy of the release (currentRelease in release.js reads it).
 export function writeReleaseStamp(directory, manifest) {
-  const stamp = { version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt, channel: manifest.channel };
-  writeFileSync(join(directory, "release.json"), `${JSON.stringify(stamp, null, 2)}\n`);
+  writeFileSync(join(directory, "release.json"), stampText(releaseStamp(manifest)));
+}
+
+// release.json of a release already on disk, from the manifest that uses it
+// now: a beta promoted to stable, or a release published again, keeps its
+// commit but not its version, channel or date (#925). Replaced in one step,
+// and only when it says something else: a running copy may read it.
+function restampRelease(directory, manifest) {
+  const path = join(directory, "release.json");
+  const stamp = releaseStamp(manifest);
+  let saved = null;
+  try { saved = JSON.parse(readFileSync(path, "utf8")); } catch { /* missing or unreadable: written below */ }
+  if (saved && Object.entries(stamp).every(([key, value]) => saved[key] === value)) return;
+  const temporary = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, stampText(stamp));
+    renameWithRetry(temporary, path);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
 }
 
 // Stages a release into versions/<commit>. Returns { directory, reused,
-// modules } (modules: where its node_modules came from, when staged now).
+// modules } (modules: where its node_modules came from, when staged now). A
+// release already there is reused, its release.json rewritten from manifest.
 // options: root (install folder), trees (folders to copy unchanged files
 // from), sourceArchive (the release's source archive already on disk),
 // baseUrl, retrieve, downloadFile, onProgress, signal, env, extract,
@@ -528,7 +551,10 @@ export async function stageVersion(manifest, { root, trees = [], sourceArchive =
   const commit = validCommit(manifest.commit);
   if (!commit) throw new Error("The release manifest has an invalid commit.");
   const directory = versionPath(root, commit);
-  if (isCompleteVersion(directory)) return { directory, reused: true };
+  if (isCompleteVersion(directory)) {
+    restampRelease(directory, manifest);
+    return { directory, reused: true };
+  }
   const staging = join(versionsDir(root), `.staging-${commit}`);
   removeTree(staging);
   mkdirSync(staging, { recursive: true });

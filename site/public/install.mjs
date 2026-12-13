@@ -13,8 +13,10 @@
 //      under --base (src/update/release-envelope.js has the format);
 //   2. downloads the release's source archive (from its GitHub Release asset
 //      for format 3, else source/<sha256>.zip), refuses it unless its size
-//      and SHA-256 match that signed manifest, and unpacks it into a
-//      temporary folder;
+//      and SHA-256 match that signed manifest, unpacks it into a temporary
+//      folder (as an administrator, install.ps1 makes that one only
+//      administrators can change) and refuses it unless every file there is
+//      one the manifest lists, with its size and SHA-256;
 //   3. runs that release's own src/update/install-release.js, which installs
 //      it with the app's updater code (src/update/updater.js, versions.js):
 //      the files from the same archive, each checked against the manifest's
@@ -34,6 +36,7 @@
 import { spawn } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import tls from "node:tls";
@@ -262,7 +265,18 @@ export function checkManifest(bytes, channel, now = Date.now(), { format = 2, as
   const source = listed && { file: listed.file, size: listed.size, sha256: listed.sha256,
     ...(format === ENVELOPE_FORMAT ? { url: assetAddress(manifest.assets, listed.file, assetBase) } : {}) };
   const installer = manifest.files.some((entry) => Array.isArray(entry) && entry[0] === INSTALLER_ENTRY);
-  return { channel, version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt, source, installer };
+  return { channel, version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt, source, installer, files: listedFiles(manifest.files) };
+}
+
+// The manifest's files ([path, sha256, size]) by path, for checking the
+// unpacked archive. The release's own updater checks the list itself.
+function listedFiles(entries) {
+  const files = new Map();
+  for (const entry of entries) {
+    const [path, hash, size] = Array.isArray(entry) ? entry : [];
+    if (typeof path === "string" && SHA256.test(hash ?? "") && Number.isSafeInteger(size) && size >= 0) files.set(path, { sha256: hash, size });
+  }
+  return files;
 }
 
 // curl, for networks that refuse fetch (some proxies, TLS setups and web
@@ -447,8 +461,38 @@ function runningRelease(target, active, channel) {
   return readJson(join(complete ? folder : target, "release.json"));
 }
 
+// Throws unless every file unpacked into directory is one the signed
+// manifest lists, with its size and SHA-256, and nothing there is a link:
+// the release's installer is imported from there. A file the manifest lists
+// that is missing is left to the release's own updater, which checks the
+// whole tree again before it installs anything.
+async function checkUnpacked(directory, files, report) {
+  const wrong = (why) => new Error(`The downloaded release ${why}, so nothing was installed. Try again.`);
+  const found = [];
+  const walk = (folder, prefix) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(join(folder, entry.name), path);
+      else if (entry.isFile()) found.push(path);
+      else throw wrong(`holds ${path}, which is not a plain file`);
+    }
+  };
+  walk(directory, "");
+  for (const [index, path] of found.entries()) {
+    const listed = files.get(path);
+    if (!listed) throw wrong(`holds ${path}, which its signed manifest does not list`);
+    const bytes = await readFile(join(directory, ...path.split("/")));
+    if (bytes.length !== listed.size || sha256(bytes) !== listed.sha256) throw wrong(`file ${path} did not match its signed checksum`);
+    report.update(`${index + 1} of ${found.length} files`, (index + 1) / found.length);
+  }
+}
+
 // Downloads, checks and unpacks the release's source archive into a
-// temporary folder, then runs the release's own installer from it.
+// temporary folder, checks what was unpacked, then runs the release's own
+// installer from it. Run as an administrator by install.ps1, the temporary
+// folder is one in Program Files\Wingman that only administrators can
+// change (#923): the user's own would let any program running as the user
+// change the archive or the installer before it runs.
 async function runReleaseInstaller(release, { target, installed, channel, root, cached, settings }) {
   const { report } = settings;
   const work = mkdtempSync(join(tmpdir(), "wingman-install-"));
@@ -462,6 +506,8 @@ async function runReleaseInstaller(release, { target, installed, channel, root, 
     if (!(await extractZip(archive, code))) throw new Error("The release archive could not be unpacked, so nothing was installed.");
     const entry = join(code, ...INSTALLER_ENTRY.split("/"));
     if (!existsSync(entry)) throw new Error(`The release archive has no ${INSTALLER_ENTRY}, so nothing was installed.`);
+    report.start("Unpacking", "checking every file");
+    await checkUnpacked(code, release.files, report);
     const { installRelease } = await import(pathToFileURL(entry).href);
     if (typeof installRelease !== "function") throw new Error(`Wingman ${displayVersion(release.version)} cannot be installed by this installer. Download the installer again.`);
     const { publicKeys, report: _, fetchImpl, curl, ...passed } = settings;
