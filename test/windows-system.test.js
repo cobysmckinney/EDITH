@@ -8,7 +8,8 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } 
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { powerShellHost, powerShellPath, powerShell7, readWindowsFolder, windowsFolder, windowsPowerShell, windowsSystemTool } from "../src/windows-system.js";
+import { elevatedPowerShellHost, knownMachineFolders, machineFolders, powerShellHost, powerShellPath, powerShell7, readMachineFolders, readWindowsFolder, standardMachineFolders,
+  windowsFolder, windowsPowerShell, windowsSystemTool } from "../src/windows-system.js";
 import { windowsSystemTool as installerSystemTool } from "../site/public/install.mjs";
 
 const env = { SystemRoot: "C:\\Windows", ProgramFiles: "C:\\Program Files", LOCALAPPDATA: "C:\\Users\\someone\\AppData\\Local",
@@ -123,5 +124,86 @@ test("no code builds a System32 path from %SystemRoot%, %windir% or %ComSpec%", 
   const pattern = /(?:env\.|\$env:|%)(?:SystemRoot|windir|ComSpec)\b/i;
   const found = files.filter((file) => !allowed.has(relative(ROOT, join(ROOT, file)).replace(/\\/g, "/")))
     .filter((file) => readFileSync(join(ROOT, file), "utf8").split("\n").some((line) => pattern.test(line) && !/^\s*(\/\/|#|rem )/i.test(line)));
+  assert.deepEqual(found, []);
+});
+
+// --- Program Files and ProgramData come from Windows, never from the environment (#945)
+
+// reg.exe as Windows prints a value: the name, its type and the value.
+const regAnswer = (values) => (program, args) => {
+  const name = args[args.indexOf("/v") + 1];
+  if (!(name in values)) return { status: 1, stdout: "", stderr: "ERROR: The system was unable to find the specified registry key or value." };
+  const [type, value] = values[name];
+  return { status: 0, stdout: `\r\n${args[1]}\r\n    ${name}    ${type}    ${value}\r\n\r\n`, stderr: "" };
+};
+
+test("Program Files and ProgramData are read from the registry by System32's reg.exe, in its 64-bit view", () => {
+  const asked = [];
+  const answer = regAnswer({ ProgramFilesDir: ["REG_SZ", "D:\\Program Files"], ProgramData: ["REG_EXPAND_SZ", "%SystemDrive%\\ProgramData"] });
+  const run = (program, args, options) => { asked.push({ program, args }); return answer(program, args, options); };
+  assert.deepEqual(readMachineFolders({ run, platform: "win32", windows: "D:\\WinNT" }), { programFiles: "D:\\Program Files", programData: "D:\\ProgramData" });
+  for (const call of asked) {
+    assert.equal(call.program, "D:\\WinNT\\System32\\reg.exe");
+    assert.equal(call.args.at(-1), "/reg:64");
+  }
+  assert.deepEqual(asked.map((call) => call.args[1]), ["HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList"]);
+});
+
+test("a value that is not a plain folder is not used; elsewhere nothing is asked", () => {
+  const read = (values) => readMachineFolders({ run: regAnswer(values), platform: "win32", windows: "C:\\Windows" });
+  // Another variable than %SystemDrive%, a share, a relative path, ..: unreadable.
+  for (const odd of ["%USERPROFILE%\\Programs", "\\\\server\\share", "Programs", "C:\\Program Files\\..\\Users", "C:\\a\"b", ""]) {
+    assert.deepEqual(read({ ProgramFilesDir: ["REG_SZ", odd], ProgramData: ["REG_SZ", odd] }), { programFiles: null, programData: null }, odd);
+  }
+  assert.deepEqual(read({}), { programFiles: null, programData: null });
+  assert.deepEqual(readMachineFolders({ run: () => { throw new Error("reg.exe missing"); }, platform: "win32" }), { programFiles: null, programData: null });
+  assert.deepEqual(readMachineFolders({ run: () => { throw new Error("must not be asked"); }, platform: "linux" }), { programFiles: null, programData: null });
+  // Where the registry cannot say: the standard folders on Windows' own drive.
+  assert.deepEqual(standardMachineFolders("E:\\Windows"), { programFiles: "E:\\Program Files", programData: "E:\\ProgramData" });
+});
+
+test("an environment is never taken for the folders, whatever the case of its names", () => {
+  assert.equal(knownMachineFolders(process.env), machineFolders());
+  assert.equal(knownMachineFolders({ ProgramFiles: "D:\\Planted", ProgramData: "D:\\Planted" }), machineFolders());
+  assert.equal(knownMachineFolders({ programFiles: "D:\\PF" }), machineFolders(), "both or neither");
+  const folders = { programFiles: "D:\\PF", programData: "D:\\PD" };
+  assert.equal(knownMachineFolders(folders), folders);
+  assert.ok(Object.isFrozen(machineFolders()));
+  // The elevated PowerShell 7 is under that Program Files, not %ProgramW6432%.
+  const planted = "D:\\Planted\\PowerShell\\7\\pwsh.exe";
+  assert.equal(elevatedPowerShellHost((path) => path === planted || path === DESKTOP).path, DESKTOP);
+  assert.equal(elevatedPowerShellHost(() => true, folders).path, "D:\\PF\\PowerShell\\7\\pwsh.exe");
+});
+
+test("on Windows the folders read from the registry are the system's own, whatever the environment says", { skip: process.platform !== "win32" }, (t) => {
+  const read = readMachineFolders();
+  assert.ok(read.programFiles && read.programData, "Windows says where they are");
+  assert.deepEqual(machineFolders(), read);
+  assert.ok(statSync(read.programFiles).isDirectory() && statSync(read.programData).isDirectory());
+  const planted = mkdtempSync(join(tmpdir(), "wingman-programfiles-"));
+  t.after(() => rmSync(planted, { recursive: true, force: true }));
+  const script = `
+    const system = await import(${JSON.stringify(pathToFileURL(join(ROOT, "src", "windows-system.js")).href)});
+    console.log(JSON.stringify(system.machineFolders()));`;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000,
+    env: { ...process.env, ProgramFiles: planted, ProgramW6432: planted, ProgramData: planted, ALLUSERSPROFILE: planted, SystemDrive: "Z:" } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout.trim()), read);
+});
+
+// Code that may run as an administrator or SYSTEM (the update path, what the
+// elevated update runs, uninstalling, the installers' elevated steps) finds
+// Program Files and ProgramData through Windows (#945). install.ps1's
+// Find-Node runs as the user, for a release's setup from before #565.
+test("no update, uninstall or installer code finds Program Files or ProgramData through the environment", () => {
+  const files = readdirSync(join(ROOT, "src", "update")).filter((name) => name.endsWith(".js")).map((name) => `src/update/${name}`);
+  files.push("src/desktop/launch.js", "site/public/install.mjs", "site/public/install.ps1", "scripts/install-wingman.ps1");
+  const pattern = /(?:env\.|env\[["']|\$env:|readEnv\([^)]*["'])(?:ProgramFiles|ProgramW6432|ProgramData|ALLUSERSPROFILE)\b/i;
+  const found = [];
+  for (const file of files) {
+    let text = readFileSync(join(ROOT, file), "utf8");
+    if (file === "site/public/install.ps1") text = text.replace(/function Find-Node \{[\s\S]*?\n {2}\}\r?\n/, "");
+    for (const line of text.split("\n")) if (pattern.test(line) && !/^\s*(\/\/|#)/.test(line)) found.push(`${file}: ${line.trim()}`);
+  }
   assert.deepEqual(found, []);
 });
