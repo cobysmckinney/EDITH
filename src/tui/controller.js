@@ -119,6 +119,13 @@ export function createTuiController({ now = Date.now } = {}) {
     entry.tone = tone;
   }
 
+  // Prints a reasoning entry and leaves it streaming what is appended to it.
+  function streamReasoning(entry) {
+    commit({ kind: "role", role: "THINKING" });
+    startStream(entry, createPlainStreamer(color.dim), "dim");
+    if (entry.text) entry.streamer.renderer.write(entry.text);
+  }
+
   // Ends the current stream's live line: what was previewed is committed.
   function sealStream() {
     if (!stream) return;
@@ -636,9 +643,7 @@ export function createTuiController({ now = Date.now } = {}) {
       if (name === "THINKING") {
         sealStream();
         if (collapsed) { thinking = entry; changed(); return entry; }
-        commit({ kind: "role", role: "THINKING" });
-        startStream(entry, createPlainStreamer(color.dim), "dim");
-        if (entry.text) entry.streamer.renderer.write(entry.text);
+        streamReasoning(entry);
         changed();
         return entry;
       }
@@ -692,9 +697,13 @@ export function createTuiController({ now = Date.now } = {}) {
       collapsed = !collapsed;
       out(color.dim(`  Reasoning ${collapsed ? "hidden" : "shown"}.`));
       if (!collapsed) {
+        // Reasoning still streaming is shown as a stream, so the rest follows.
+        const live = thinking;
+        thinking = null;
         for (const entry of entries) {
-          if (roleName(entry.role) === "THINKING" && entry.text) out(color.dim(`  ∴ ${plain(entry.text)}`));
+          if (entry !== live && roleName(entry.role) === "THINKING" && entry.text) out(color.dim(`  ∴ ${plain(entry.text)}`));
         }
+        if (live) { streamReasoning(live); changed(); }
       }
     },
 

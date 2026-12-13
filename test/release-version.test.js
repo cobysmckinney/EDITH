@@ -89,6 +89,19 @@ test("--expect-version (a tag) must be what the stamp gives, as a line's release
     /The tag names 27\.1\.2, but stable would be 27\.2\.0 or 27\.1\.1/);
 });
 
+// #926: release.yml plans the version, tag and title, then stamps after the tests.
+test("--expect-version holds a beta to the planned day, so a run over midnight is refused rather than mislabelled", () => {
+  const planned = { kind: "beta", packageVersion: "27.2.0-beta", liveStable: "27.1.0", liveBeta: "27.2.0-beta.20270414", expect: "27.2.0-beta.20270415" };
+  assert.equal(stamp({ ...planned, now: Date.parse("2027-04-16T06:55:00Z") }), "27.2.0-beta.20270415", "still the planned day in California");
+  assert.throws(() => stampVersion({ ...planned, now: Date.parse("2027-04-16T07:05:00Z") }),
+    /27\.2\.0-beta\.20270415 was planned, but the beta would now be 27\.2\.0-beta\.20270416/);
+  // Another beta published in between would give this one the next number.
+  assert.throws(() => stampVersion({ ...planned, known: ["27.2.0-beta.20270415"], now: noon("2027-04-15") }), /would now be 27\.2\.0-beta\.20270415\.2/);
+  assert.equal(stamp({ kind: "beta", packageVersion: "6.4.0", liveStable: "6.4.0", expect: "6.4.0" }), "6.4.0", "before 27");
+  assert.throws(() => main(["stamp", "--channel", "beta", "--package-version", "27.2.0-beta", "--expect-version", "27.2.0-beta.20270415"],
+    { now: noon("2027-04-16") }), /was planned/);
+});
+
 test("release-build stamps from package.json and the live manifests, and --fix is stable only", () => {
   const previous = { stable: { version: "27.1.0" }, beta: { version: "27.2.0-beta.20270414" } };
   const context = { packageVersion: "27.2.0-beta", known: [], now: noon("2027-04-15") };

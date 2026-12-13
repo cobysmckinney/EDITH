@@ -190,20 +190,22 @@ that protect the folder by name match every name it has had or will have.
 - Branches: pull requests go to `next` (the default branch, cut nightly to
   beta). `master` holds only stable releases: `next` is merged into it, and
   stable released, only when the maintainer says so. See docs/maintaining.md.
-- Releases are distributed from https://agent.ascii.computer/content/ (one
-  tree for both channels; see site/README.md). Never install anything from it without verifying the
-  Ed25519 signature on the manifest (channels/<channel>.json) against
-  src/update/release-key.js and every downloaded
-  file's SHA-256 from that signed manifest. The private release key never
-  enters the repository.
-  Releases are published by the release server's `wingman-release`
-  (scripts/release-server/): one command tests, signs, uploads, checks the
-  live release, deploys the site and records the GitHub release, plus a
-  nightly beta timer (from `next`). Stable's PowerShell scripts must be
-  signed (`--sign`), which the release server cannot do: stable is uploaded
-  from the Windows computer with the signing tools, and `wingman-release
-  stable` then deploys the site and records it. The Publish workflow is a
-  manual fallback only. Release notes come from those fragments
+- Releases are GitHub Releases, built, signed and published by GitHub
+  Actions (docs/maintaining.md, "Releases"): `.github/workflows/release.yml`
+  (a nightly beta from `next`; stable from `master` by hand, after the owner
+  approves), `release-manage.yml` (renew, pause, rollback, the bridge target)
+  and `pages.yml` (deploys the website, which runs from `next` and takes
+  site/public from `master`). What the website serves is recorded on the
+  `release-state` branch, which only the workflows push to. Copies from 27.1
+  read https://agent.ascii.computer/releases/<channel>.json and download from
+  GitHub Releases; /content/ there is a format-2 bridge for copies up to 6.4,
+  which must stay readable by them and moves only with `bridge-target`. Never
+  install anything without verifying the Ed25519 signature on the manifest
+  against src/update/release-key.js and every downloaded file's SHA-256 from
+  that signed manifest. The private release key never enters the repository.
+  The release server (`wingman-release`, scripts/release-server/) and
+  publish.yml no longer publish: do not run them to release, and the server's
+  nightly timer must be disabled. Release notes come from those fragments
   (scripts/release-notes.js): a stable's are its committed
   docs/releases/<X.Y>.md, and a stable without it is refused.
   Stored versions have three parts (`YY.Q.N`, stamped by the release

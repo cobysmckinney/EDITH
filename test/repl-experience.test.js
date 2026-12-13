@@ -47,6 +47,17 @@ test("quiet mode retains diagnostic detail without routine tool or reasoning hea
   } finally { t.ui.close(); }
 });
 
+test("reasoning shown while it streams goes on being written", () => {
+  const t = terminal();
+  try {
+    const entry = t.ui.message("THINKING", "");
+    t.ui.append(entry, "first thought ");
+    t.ui.toggleCollapsed();
+    t.ui.append(entry, "second thought");
+    assert.match(t.text(), /first thought[\s\S]*second thought/);
+  } finally { t.ui.close(); }
+});
+
 test("tool errors and driver warnings are visible with quiet activity", () => {
   const t = terminal();
   try {

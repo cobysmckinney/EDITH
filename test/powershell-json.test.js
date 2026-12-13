@@ -2,19 +2,21 @@
 // ConvertFrom-EdithJson): text that looks like a date stays text on every
 // edition. PowerShell 7's ConvertFrom-Json turns "2024-05-01T10:00:00Z" into
 // a [datetime]; Windows PowerShell 5.1 keeps it. The text checks run
-// everywhere; the behaviour checks run where a pwsh is on PATH.
+// everywhere; the behaviour checks run where the PowerShell Wingman starts is
+// PowerShell 7 (powerShellHost, by its full path).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { powerShellHost } from "../src/windows-system.js";
+import { spawnPowerShellSync } from "./powershells.js";
 
 const { PS_JSON_READER, PS_PLAIN_TEXT, powerShellJsonScript, remotePowerShellBody, runPowerShellJson } = await import("../src/powershell-json.js");
 const remote = await import("../src/remote.js");
 
-const pwsh = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], { encoding: "utf8", timeout: 60_000 });
-const havePwsh = pwsh.status === 0 ? false : "no pwsh on PATH";
+const host = powerShellHost();
+const havePwsh = host.edition === "core" && host.installed ? false : "PowerShell 7 is not installed";
 
 // The text of a script with the reader's own definition taken out.
 const withoutReader = (script) => script.replace(PS_JSON_READER, "");
@@ -85,7 +87,7 @@ ${report}
 $x.empty.GetType().Name
 `);
     writeFileSync(join(directory, "data.json"), json);
-    const result = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-File", file], { encoding: "utf8", timeout: 60_000 });
+    const result = spawnPowerShellSync(host, ["-NoProfile", "-NonInteractive", "-File", file], { encoding: "utf8", timeout: 60_000 });
     const lines = result.stdout.trim().split(/\r?\n/);
     const expected = "String|2024-05-01T10:00:00Z|String|5|5000000000|1.5|True|True|String|0|2024-05-01T10:00:00+02:00";
     assert.equal(lines[0], expected, result.stderr);
@@ -96,7 +98,7 @@ $x.empty.GetType().Name
 
 test("a JSON script's $params keeps date-like text and its output is plain text in PowerShell 7", { skip: havePwsh, timeout: 120_000 }, async () => {
   const run = async (loader) => {
-    const result = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", loader], { encoding: "utf8", timeout: 60_000 });
+    const result = spawnPowerShellSync(host, ["-NoProfile", "-NonInteractive", "-Command", loader], { encoding: "utf8", timeout: 60_000 });
     return { stdout: result.stdout, stderr: result.stderr };
   };
   const result = await runPowerShellJson("Write-EdithResult @{ kind = $params.when.GetType().Name; when = $params.when; rendering = [string]$PSStyle.OutputRendering }",

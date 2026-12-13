@@ -12,13 +12,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateReleaseKeyPair } from "../src/update/signing.js";
 import { parseChannelManifest } from "../src/update/release.js";
-import { readEnvelope } from "../src/update/release-envelope.js";
+import { DEFAULT_CONTENT_URL, DEFAULT_RELEASES_URL, readEnvelope, updateSources } from "../src/update/release-envelope.js";
 import { channelManifest } from "../src/update/updater.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import * as installer from "../site/public/install.mjs";
 import { assertSigned, depsAssetName, depsTag, sealRelease, signingCatalog, sourceAssetName } from "../scripts/release-build.js";
 import { checksums, datedManifest, readReleaseKey, signReleaseFolder, signUnsigned } from "../scripts/release-sign.js";
-import { bridgeTest, candidateRoutes, checkActive, serveCandidate } from "../scripts/release-candidate.js";
+import { bridgeTest, candidateRoutes, checkActive, LIVE_BRIDGE_BASE, serveCandidate } from "../scripts/release-candidate.js";
 import { compareAssets, discardRelease, draftRelease, plannedAssets, publishRelease, readChecksums, releaseBody } from "../scripts/release-github.js";
 
 const keys = generateReleaseKeyPair();
@@ -286,10 +286,36 @@ test("the bridge test installs a bridge target with its own installer, then upda
   const base = "http://127.0.0.1:5000/";
   assert.equal(bridgeTest({ state, channel: "beta", base, commit: COMMIT, work: join(folder, "work"), run, log: quiet }), COMMIT);
   assert.deepEqual(calls[0], ["git", ["show", "b96b4cdf92a0:site/public/install.mjs"], null], "the beta target's own installer");
-  assert.deepEqual(calls[1][1].slice(1), ["--dir", copy, "--channel", "beta"], "from its own default address");
+  assert.deepEqual(calls[1][1].slice(1), ["--dir", copy, "--channel", "beta", "--base", LIVE_BRIDGE_BASE], "from the live /content/ tree");
   assert.deepEqual([calls[2][1].slice(1), calls[2][2]], [["update", "--channel", "beta"], base], "its own update, pointed at the candidate");
   assert.equal(readFileSync(join(folder, "work", "bridge-install.mjs"), "utf8"), "// 6.4's install.mjs");
   const stale = (command, args, options) => (command === "git" || args[1] === "--dir" ? run(command, args, options) : { status: 0 });
   rmSync(join(copy, "versions", "active.json"));
   assert.throws(() => bridgeTest({ state, channel: "stable", base, commit: COMMIT, work: join(folder, "work"), run: stale, log: quiet }), /no readable versions\/active\.json/);
+  // The default address by name is still read as format 2 only; a mirror is passed as given.
+  for (const [bridgeBase, expected] of [[DEFAULT_CONTENT_URL, LIVE_BRIDGE_BASE], ["http://127.0.0.1:9/content/", "http://127.0.0.1:9/content/"]]) {
+    calls.length = 0;
+    bridgeTest({ state, channel: "beta", base, commit: COMMIT, work: join(folder, "work"), bridgeBase, run, log: quiet });
+    assert.equal(calls[1][1].at(-1), expected);
+  }
+});
+
+// #926: once /content/'s bridge target is 27.1 or later, its installer reads
+// format 3 at the default address, where the next release is.
+test("the bridge's address reaches /content/'s format-2 manifests, never the website's format-3 releases", async (t) => {
+  assert.equal(new URL(LIVE_BRIDGE_BASE).href, DEFAULT_CONTENT_URL, "the same server and folder");
+  for (const sources of [updateSources(LIVE_BRIDGE_BASE), installer.updateSources(LIVE_BRIDGE_BASE)]) {
+    assert.equal(new URL(sources.releases).href, `${DEFAULT_CONTENT_URL}releases/`);
+  }
+  const { release } = signedRelease(t, { channel: "stable", tag: "v27.2.0" });
+  const served = new Map(["stable.json", "stable.json.sig"].map((name) => [`${DEFAULT_CONTENT_URL}channels/${name}`, readFileSync(join(release, name))]));
+  const read = [];
+  const fetchImpl = async (url) => {
+    const address = new URL(url).href; // what the server is asked for
+    read.push(address);
+    return served.has(address) ? new Response(served.get(address)) : new Response("missing", { status: 404 });
+  };
+  const found = await installer.latestRelease(LIVE_BRIDGE_BASE, "stable", { publicKeys, fetchImpl, curl: () => null, now: () => Date.parse("2026-12-13") });
+  assert.equal(found.commit, COMMIT);
+  assert.deepEqual(read.filter((address) => address.startsWith(DEFAULT_RELEASES_URL)), [], "no format-3 release is read");
 });

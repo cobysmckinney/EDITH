@@ -60,8 +60,8 @@ export function expiryWarnings(manifests, now = Date.now()) {
     const days = Math.floor((expires - now) / DAY_MS);
     if (days < EXPIRY_WARNING_DAYS) {
       warnings.push(days < 0
-        ? `channels/${channel}.json expired on ${new Date(expires).toISOString().slice(0, 10)}: every ${channel} copy fails its update check. Renew it (wingman-release renew ${channel}) or publish a ${channel} release.`
-        : `channels/${channel}.json expires in ${days} days (${new Date(expires).toISOString().slice(0, 10)}): the release server's nightly renews it, or run wingman-release renew ${channel}.`);
+        ? `channels/${channel}.json expired on ${new Date(expires).toISOString().slice(0, 10)}: every ${channel} copy fails its update check. Renew it (release-manage.yml, action=renew) or publish a ${channel} release.`
+        : `channels/${channel}.json expires in ${days} days (${new Date(expires).toISOString().slice(0, 10)}): release-manage.yml renews it daily, or run it with action=renew.`);
     }
   }
   return warnings;

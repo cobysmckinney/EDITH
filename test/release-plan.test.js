@@ -56,7 +56,7 @@ test("a manifest within 30 days of expiring, or past it, is reported (#546)", ()
     stable: { expires: "2026-12-15T00:00:00Z" },
     beta: { expires: "2027-05-01T00:00:00Z" },
   };
-  assert.deepEqual(expiryWarnings(manifests, now), ["channels/stable.json expires in 14 days (2026-12-15): the release server's nightly renews it, or run wingman-release renew stable."]);
+  assert.deepEqual(expiryWarnings(manifests, now), ["channels/stable.json expires in 14 days (2026-12-15): release-manage.yml renews it daily, or run it with action=renew."]);
   assert.match(expiryWarnings({ stable: { expires: "2026-11-01T00:00:00Z" }, beta: null }, now)[0], /expired on 2026-11-01/);
   assert.deepEqual(expiryWarnings({ stable: null, beta: {} }, now), []);
 });

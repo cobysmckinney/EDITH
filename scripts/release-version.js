@@ -36,7 +36,8 @@
 //     the channels serve now (leave one out when it serves nothing); --known:
 //     other beta versions already published; --package-version defaults to
 //     package.json's. --expect-version: refuse unless the stamp is <v> (a
-//     tag names it; for stable, the line's release or the next fix).
+//     tag names it; for stable, the line's release or the next fix; for
+//     beta, the version the run was planned with).
 //   node scripts/release-version.js title <version> <stable|beta> <YYYY-MM-DD> <commit>
 //     the GitHub release's title
 //   node scripts/release-version.js next-line <version>
@@ -128,7 +129,8 @@ function checkGuards(kind, version, { legacy, liveStable, liveBeta }) {
 // null); known: every beta version published or kept, to number a second
 // build of a day. override: publish exactly that version, unchecked but for
 // the form every installed copy accepts. expect: the version a tag names
-// (the Publish workflow); for stable, the train or the fix that gives it.
+// (the Publish workflow), or the release workflow planned; for stable, the
+// train or the fix that gives it.
 export function stampVersion({ kind, packageVersion, liveStable = null, liveBeta = null, known = [], now = Date.now(), override = null, expect = null }) {
   if (!KINDS.includes(kind)) throw new Error(`Unknown release kind ${kind}: beta, stable or fix.`);
   if (override !== null) {
@@ -144,6 +146,11 @@ export function stampVersion({ kind, packageVersion, liveStable = null, liveBeta
   const stamp = kind === "beta" ? stampBeta(packageVersion, { day: pacificDay(now), known: [liveBeta, ...known] })
     : kind === "stable" ? stampStable(packageVersion) : stampFix(liveStable);
   if (!(stamp.legacy && kind === "beta")) checkGuards(kind, stamp.version, { legacy: stamp.legacy, liveStable, liveBeta });
+  // A nightly planned before midnight must not be stamped with the next day
+  // after its tests: its tag and title already name the planned version.
+  if (expect !== null && stamp.version !== expect) {
+    refuse(`${expect} was planned, but the beta would now be ${stamp.version} (the Pacific date changed, or another beta was published). Run the release again.`);
+  }
   return { ...stamp, override: false };
 }
 
