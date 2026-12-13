@@ -40,6 +40,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpath
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DATA_DIR_VARIABLE, DATA_FOLDER_MARKER, DATA_FOLDER_NAME, LEGACY_DATA_FOLDER_NAME } from "./data-dir.js";
+import { readEnv } from "./env-names.js";
 import { processAlive } from "./process-owner.js";
 import { homeTag, installRoot, liveRunningRecords } from "./update/versions.js";
 
@@ -339,6 +340,9 @@ export async function settleDataFolderAtStart({ role, packageRoot = null, home =
   try {
     current = dataFolderState({ home, env, platform });
     if (!MOVE_ROLES.has(role)) return { state: current.state, outcome: "none" };
+    // A scheduled run started by a running host (src/scheduler.js,
+    // spawnJobProcess): its parent has the folder open, so it never moves.
+    if (readEnv(env, "SCHEDULED_CHILD") === "1") return { state: current.state, outcome: "none" };
     switch (current.state) {
       case "fresh": return { state: current.state, ...createFresh(current, { platform, pid }) };
       case "unlinked": return { state: current.state, ...completeLink(current, { platform }) };

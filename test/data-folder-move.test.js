@@ -198,6 +198,19 @@ test("only hosts move the folder: update, uninstall and one-off modes never do",
   }
 });
 
+test("a scheduled run started by a running host never moves its parent's folder", async (t) => {
+  for (const name of ["WINGMAN_SCHEDULED_CHILD", "EDITH_SCHEDULED_CHILD"]) {
+    const place = home(t);
+    legacyData(place);
+    assert.deepEqual(await settle(place, { role: "run-job", env: { [name]: "1" } }), { state: "legacy", outcome: "none" }, name);
+    assert.equal(existsSync(join(place, ".wingman")), false, name);
+  }
+  // Started any other way (a sign-in task, by hand), it is a host like the rest.
+  const place = home(t);
+  legacyData(place);
+  assert.equal((await settle(place, { role: "run-job" })).outcome, "moved");
+});
+
 // --- Another Wingman process alive ---------------------------------------------------
 
 test("any record of another live Wingman process keeps the folder where it is", async (t) => {
