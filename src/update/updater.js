@@ -21,7 +21,7 @@ import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
 import { currentRelease, isExpired, isNewer, parseChannelManifest, sameCommit, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
 import { readEnvelope, updateSources, MAX_ENVELOPE_BYTES } from "./release-envelope.js";
 import { outranksAcrossChannels, preferredRelease } from "./version-scheme.js";
-import { CHANNELS, channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
+import { CHANNELS, channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, runningRecordsKnown, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 import { readEnv } from "../env-names.js";
 import { launcherNodeVersion, releaseNodeHold } from "../node-floor.js";
 
@@ -665,16 +665,19 @@ export function selectChannel(root, channel) {
 
 // Removes releases no channel uses or used last, and no live process runs,
 // and node_modules sets no remaining release links to. keep: more commits to
-// keep. Returns the folders of the releases that remain. Call it while
-// holding lockStaging.
+// keep. A copy without running records to rely on (runningRecordsKnown)
+// cannot tell which releases are in use, so no release is removed in that
+// run: disk space is cheaper than removing one a user runs. Returns the
+// folders of the releases that remain. Call it while holding lockStaging.
 export function pruneVersions(root, { keep = [], isAlive } = {}) {
   const active = readActive(root);
+  const known = runningRecordsKnown(root);
   const kept = new Set([active.stable, active.beta, active.previous.stable, active.previous.beta,
     ...runningCommits(root, isAlive ? { isAlive } : {}), ...keep].filter(Boolean));
   let names = [];
   try { names = readdirSync(versionsDir(root)); } catch { return []; }
   for (const name of names) {
-    if ((validCommit(name) && !kept.has(name)) || name.startsWith(".staging-")) {
+    if ((known && validCommit(name) && !kept.has(name)) || name.startsWith(".staging-")) {
       try { removeTree(versionPath(root, name)); } catch { /* in use: next time */ }
     }
   }

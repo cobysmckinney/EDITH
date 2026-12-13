@@ -6,3 +6,4 @@ The next update an administrator approves, the update task or the install
 command makes the change. Steps that run as an administrator now find Program
 Files and ProgramData through Windows itself, never through environment
 variables.
+Where a copy cannot keep these records, an update removes no earlier release.

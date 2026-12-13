@@ -249,6 +249,15 @@ export function recordedCommits(folder, { root = null, isAlive = alive } = {}) {
   return commits;
 }
 
+// Whether the copy at root has running records to rely on: false when its
+// running pointer names no folder (a copy under Program Files outside
+// Program Files\Wingman, or the shared folder could not be made) or a folder
+// that is no longer the one recorded. Then nobody knows which releases are
+// in use, and pruneVersions removes none (owner decision on #965).
+export function runningRecordsKnown(root) {
+  return recordsFolder(root).folder !== null;
+}
+
 // Commits that live processes run from the copy at root: the records in
 // versions/running, or in the folder its running pointer names.
 export function runningCommits(root, { isAlive = alive } = {}) {
