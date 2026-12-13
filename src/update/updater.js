@@ -22,6 +22,7 @@ import { readEnvelope, updateSources, MAX_ENVELOPE_BYTES } from "./release-envel
 import { outranksAcrossChannels, preferredRelease } from "./version-scheme.js";
 import { CHANNELS, channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 import { readEnv } from "../env-names.js";
+import { launcherNodeVersion, releaseNodeHold } from "../node-floor.js";
 
 // The format-2 release tree on the Wingman website (channels/, source/,
 // objects/, modules/, models/). Releases are read first from the format-3
@@ -299,11 +300,18 @@ export function channelRoot(root, channel, active = readActive(root)) {
   return directory && isCompleteVersion(directory) ? directory : resolve(root);
 }
 
-// { latest, installed, available } for a channel of the install at root.
+// { latest, installed, available, held } for a channel of the install at
+// root. held: why a newer release is not staged, else null (available is
+// then false): it needs a newer Node.js than the one that starts Wingman
+// here (#833). options.nodeVersion: that Node.js (default
+// launcherNodeVersion; null when not known, which holds nothing).
 export async function checkChannel(root, channel, options = {}) {
   const latest = await latestForChannel(channel, options);
   const installed = currentRelease(channelRoot(root, channel));
-  return { latest, installed, available: isUpdate(latest, installed) };
+  const newer = isUpdate(latest, installed);
+  const nodeVersion = "nodeVersion" in options ? options.nodeVersion : launcherNodeVersion({ env: options.env ?? process.env });
+  const held = newer ? releaseNodeHold(latest, nodeVersion) : null;
+  return { latest, installed, available: newer && !held, held };
 }
 
 // --- Staging ----------------------------------------------------------------

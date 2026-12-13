@@ -31,6 +31,7 @@ import { latestProgress } from "../update/progress-lines.js";
 import { canChangeFolder } from "../update/uninstall.js";
 import { isElectronExecutable } from "../launcher-executable.js";
 import { envPair, envSource, readEnv } from "../env-names.js";
+import { launcherNodeVersion, nextNodeNotice } from "../node-floor.js";
 
 const FIRST_CHECK_MS = 20_000;
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
@@ -78,7 +79,11 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
   const fallbackAtStart = fallbackInEffect(packageRoot, records);
   let fallbackNotice = Boolean(fallbackAtStart && !fallbackAtStart.noticeShown);
   if (fallbackNotice) markFallbackNoticed(records);
-  let state = { phase: "idle", latest: null, available: false, needsAdmin: null, progress: null, error: "", checkedAt: null };
+  // The Node.js that starts Wingman (macOS and Linux): a release that needs a
+  // newer one waits (held), and one notice says what the next release needs.
+  const nodeVersion = launcherNodeVersion({ platform, env });
+  const nodeNotice = nextNodeNotice(nodeVersion, { platform });
+  let state = { phase: "idle", latest: null, available: false, held: null, needsAdmin: null, progress: null, error: "", checkedAt: null };
   let controller = null, timers = [], disposed = false;
   // The last view sent, and the progress waiting for its turn.
   let sent = null, progressSentAt = 0, progressTimer = null;
@@ -140,6 +145,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     const ready = readyRelease();
     return {
       phase: state.phase, available: state.available, needsAdmin: state.available ? state.needsAdmin : null, blocker, progress: state.progress, error: state.error, checkedAt: state.checkedAt,
+      held: state.held, nodeNotice,
       channel: readActive(root).channel, channels: CHANNELS,
       current: { version: current.version, commit: current.commit, releasedAt: current.releasedAt, checkout: current.checkout, channel: current.channel ?? null },
       latest: latest && { version: latest.version, commit: latest.commit, releasedAt: latest.releasedAt, channel: latest.channel, notes: latest.notes ?? "" },
@@ -197,12 +203,12 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     const channel = readActive(root).channel;
     set({ phase: "checking", error: "", progress: null });
     try {
-      const result = await check(root, channel, { baseUrl: updateBaseUrl(env), download: downloads.download });
+      const result = await check(root, channel, { baseUrl: updateBaseUrl(env), download: downloads.download, nodeVersion });
       // The window closed during the check: dispose() had no download to
       // stop yet, so none may start now. A new window checks for itself.
       if (disposed) return view();
       const needsAdmin = result.available ? adminNeeded() : null;
-      set({ phase: "idle", latest: result.latest, available: result.available, needsAdmin, checkedAt: new Date().toISOString() });
+      set({ phase: "idle", latest: result.latest, available: result.available, held: result.held ?? null, needsAdmin, checkedAt: new Date().toISOString() });
       recordDiagnostic("update_check", { ok: true, mode: channel });
       // Not awaited: the download shows its progress and its failures in the
       // view. The catch is for a failure while showing them. One that needs
@@ -268,11 +274,11 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     if (blocker) throw new Error(blocker);
     if (BUSY.has(state.phase)) throw new Error("Wait for the current update check or download to finish.");
     if (platform === "win32" && !canChange(root)) {
-      set({ latest: null, available: false, needsAdmin: null, error: "" });
+      set({ latest: null, available: false, held: null, needsAdmin: null, error: "" });
       return installAsAdministrator(channel);
     }
     selectChannel(root, channel);
-    set({ latest: null, available: false, error: "" });
+    set({ latest: null, available: false, held: null, error: "" });
     return checkNow();
   }
 

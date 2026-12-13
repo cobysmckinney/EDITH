@@ -21,6 +21,7 @@ import { downloadBuffer, retrieve } from "./transport.js";
 import { curlDownload, curlDownloadBuffer, findCurl } from "./curl.js";
 import { renameWithRetry } from "../store-file.js";
 import { envPair } from "../env-names.js";
+import { launcherNodeVersion, releaseNodeHold } from "../node-floor.js";
 
 export const INSTALLER_CONTRACT = 1;
 
@@ -101,6 +102,8 @@ async function installNew(target, channel, common) {
   const { report, platformKey } = common;
   if (existsSync(target) && readdirSync(target).length) throw new Error(`${target} already exists and is not a Wingman install. Choose another folder.`);
   const latest = await latestForChannel(channel, common);
+  const held = releaseNodeHold(latest, common.nodeVersion, { installing: true });
+  if (held) throw new Error(held);
   const staging = `${target}.partial-${process.pid}`;
   rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   mkdirSync(staging, { recursive: true });
@@ -142,6 +145,9 @@ async function updateInstalled(root, channel, common) {
       selectChannel(root, followed);
       return { status: "up-to-date", directory: root, channel: followed, version: current.version ?? latest.version, commit: current.commit };
     }
+    // Nothing is downloaded for a release this Node.js could not start (#833).
+    const held = releaseNodeHold(latest, common.nodeVersion);
+    if (held) throw new Error(held);
     const staged = await stageVersion(latest, { ...common, root, trees: [root], record: () => {}, prepareRuntime });
     if (!staged.reused) reportStaged(report, latest, staged.modules, platformKey);
     selectChannel(root, followed);
@@ -176,19 +182,19 @@ async function desktopRuntime(runtimeDirectory = null) {
 //   node         the Node.js that runs npm ci (default: this one)
 //   runtimeDirectory  where a new desktop runtime goes (default: this user's own folder)
 //   keep         commits of releases to keep although no channel names them
-// Tests also pass platformKey, install (npm ci), downloads, prepareRuntime,
+// Tests also pass nodeVersion (the Node.js Wingman would start on), platformKey, install (npm ci), downloads, prepareRuntime,
 // pruneRuntimes, resultPath and now.
 // Returns { status: "installed" | "updated" | "up-to-date", directory,
 // channel?, version, commit, from?, dependencies? }.
 export async function installRelease({ directory, installed, channel = null, base, publicKeys, cached, sourceArchive = null, report = quiet,
   node = process.execPath, platformKey = `${process.platform}-${process.arch}`, install = installModules, downloads = installerDownloads({ cached }),
-  prepareRuntime, pruneRuntimes, resultPath, now, runtimeDirectory = null, keep = [] } = {}) {
+  prepareRuntime, pruneRuntimes, resultPath, now, runtimeDirectory = null, keep = [], nodeVersion = launcherNodeVersion() } = {}) {
   if (channel !== null && !CHANNELS.includes(channel)) throw new Error("--channel must be stable or beta.");
   const target = resolve(directory);
   const runtime = installed && prepareRuntime === undefined ? await desktopRuntime(runtimeDirectory) : { prepareRuntime, pruneRuntimes };
   const common = { baseUrl: base, publicKeys, download: downloads.download, downloadFile: downloads.downloadFile, retrieve: downloads.retrieve,
     sourceArchive, report, platformKey, install, node, env: { ...process.env, ...envPair("NODE", node) }, onProgress: progressReporter(report),
-    prepareRuntime: runtime.prepareRuntime ?? null, pruneRuntimes: runtime.pruneRuntimes ?? null, resultPath, keep, ...(now ? { now: now() } : {}) };
+    prepareRuntime: runtime.prepareRuntime ?? null, pruneRuntimes: runtime.pruneRuntimes ?? null, resultPath, keep, nodeVersion, ...(now ? { now: now() } : {}) };
   try {
     return installed ? await updateInstalled(target, channel, common) : await installNew(target, channel ?? "stable", common);
   } finally { report.stop(); }

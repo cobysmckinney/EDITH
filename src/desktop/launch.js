@@ -12,7 +12,7 @@ import { isEntryPoint } from '../entry-point.js';
 import { downloadRelease } from '../update/updater.js';
 import { POWERSHELL_UTF8_OUTPUT, powerShellChildEnv, powerShellHost, windowsSystemTool } from '../windows-system.js';
 import { asNodeEnvironment } from '../launcher-executable.js';
-import { envSource, readEnv, setEnv } from '../env-names.js';
+import { deleteEnv, envSource, readEnv, setEnv } from '../env-names.js';
 import { updateDownloads } from './updates.js';
 import { HIDDEN_FLAG } from './tray-host.js';
 
@@ -594,9 +594,15 @@ export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.j
 // runtime itself, so the desktop moves shortcuts that still start node.exe
 // over to it (src/desktop/app-identity.js); elsewhere this Node.js. It is
 // set as EDITH_NODE too, for a release before 27.1 (src/env-names.js).
-export function desktopEnvironment(executable, { launchedAt = Date.now(), env: base = process.env, platform = process.platform, execPath = process.execPath } = {}) {
+// Elsewhere WINGMAN_LAUNCHER_NODE_VERSION says which Node.js that is, since the
+// desktop's own is Electron's: updates that need a newer one wait (#833,
+// src/node-floor.js).
+export function desktopEnvironment(executable, { launchedAt = Date.now(), env: base = process.env, platform = process.platform, execPath = process.execPath,
+  nodeVersion = process.versions.node } = {}) {
   const env = { ...base, [LAUNCHED_AT_ENV]: String(launchedAt) };
   delete env.ELECTRON_RUN_AS_NODE;
+  deleteEnv(env, 'LAUNCHER_NODE_VERSION');
+  if (platform !== 'win32') env.WINGMAN_LAUNCHER_NODE_VERSION = nodeVersion;
   return setEnv(env, 'NODE', platform === 'win32' ? executable : execPath);
 }
 

@@ -114,22 +114,26 @@ export function manifestJson(bytes) {
   try { return JSON.parse(bytes.toString("utf8")); } catch { throw new Error("The release manifest is not valid JSON."); }
 }
 
+// The oldest Node.js major the release starts on (src/node-floor.js), when
+// its manifest names one: a release before 27.1 names none, and starts on 22.
+const validMinimumNode = (value) => value === undefined || (Number.isSafeInteger(value) && value >= 1 && value <= 999);
+
 // A parsed manifest object of the given format, checked field by field, as
 // { format, name, channel, version, commit, releasedAt, expires, notes,
-// files, source, modules, size }. Format 3 (src/update/release-envelope.js)
-// has every field of format 2.
+// files, source, modules, size, minimumNode }. Format 3
+// (src/update/release-envelope.js) has every field of format 2.
 export function checkedManifest(manifest, channel, format = CHANNEL_FORMAT) {
   const valid = manifest && manifest.format === format && manifest.name === "EDITH" && manifest.channel === channel &&
     VERSION.test(manifest.version ?? "") && COMMIT.test(manifest.commit ?? "") && !Number.isNaN(Date.parse(manifest.releasedAt)) &&
     !Number.isNaN(Date.parse(manifest.expires)) && Date.parse(manifest.expires) > Date.parse(manifest.releasedAt) &&
     (manifest.notes === undefined || (typeof manifest.notes === "string" && manifest.notes.length <= MAX_NOTES_CHARS)) &&
-    validModules(manifest.modules) && (manifest.source === undefined || validSource(manifest.source));
+    validModules(manifest.modules) && (manifest.source === undefined || validSource(manifest.source)) && validMinimumNode(manifest.minimumNode);
   if (!valid) throw new Error("The release manifest is missing fields or has invalid values.");
   const files = parseFiles(manifest.files);
   const source = manifest.source ? { file: manifest.source.file, size: manifest.source.size, sha256: manifest.source.sha256 } : null;
   return { format, name: "EDITH", channel, version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt,
     expires: manifest.expires, notes: manifest.notes ?? "", files, source, modules: checkedModules(manifest.modules),
-    size: files.reduce((sum, file) => sum + file.size, 0) };
+    size: files.reduce((sum, file) => sum + file.size, 0), minimumNode: manifest.minimumNode ?? null };
 }
 
 // A format-2 channel manifest (channels/<channel>.json) after its signature

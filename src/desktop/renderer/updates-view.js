@@ -48,7 +48,7 @@ export function releaseDetails(release, channel = null) {
 function notesFor(view, state) {
   const { latest, ready } = view;
   if (!latest?.notes) return null;
-  const relevant = state === 'ready' ? latest.commit === ready.commit : ['downloading', 'installing', 'available', 'needs-admin', 'blocked'].includes(state);
+  const relevant = state === 'ready' ? latest.commit === ready.commit : ['downloading', 'installing', 'available', 'needs-admin', 'blocked', 'held'].includes(state);
   return relevant ? { version: displayVersion(latest.version), text: latest.notes } : null;
 }
 
@@ -77,10 +77,14 @@ function describe(view) {
     detail: 'Wingman is installed under Program Files, so installing it needs an administrator. Windows asks first.' };
   if (available && latest) return { state: 'available', tone: 'attention', icon: 'download', title: `${version(latest)} is available`,
     detail: 'It downloads in the background.' };
+  // A newer release that needs a newer Node.js than Wingman starts on (#833).
+  if (view.held && latest) return { state: 'held', tone: 'attention', icon: 'shield', title: `${version(latest)} is available`, detail: view.held };
+  // macOS and Linux on a Node.js the next release will not start on.
+  const notice = view.nodeNotice ? ` ${view.nodeNotice}` : '';
   if (latest) return { state: 'current', tone: 'success', icon: 'check', title: 'Wingman is up to date',
-    detail: `${version(current)} is the newest ${view.channel === 'beta' ? 'beta' : 'stable'} release.` };
+    detail: `${version(current)} is the newest ${view.channel === 'beta' ? 'beta' : 'stable'} release.${notice}` };
   return { state: 'unchecked', tone: 'neutral', icon: 'clock', title: version(current),
-    detail: blocker || 'Wingman checks for updates shortly after it starts.' };
+    detail: blocker || `Wingman checks for updates shortly after it starts.${notice}` };
 }
 
 export function updateStatus(view) {
