@@ -34,13 +34,17 @@ function launchInWorker(path, timeoutMs) {
   });
 }
 
-// A PATH entry that names a folder by itself: a drive path (C:\...) or a UNC
-// share. An empty entry (a doubled or trailing ";"), "." or any other relative
-// one would be looked up in the current folder, so a codex file in whatever
+// A PATH entry that names a folder by itself: on Windows a drive path
+// (C:\...) or a UNC share, elsewhere one that starts at /. An empty entry (a
+// doubled or trailing separator), "." or any other relative one would be
+// looked up in the current folder, so a codex or claude file in whatever
 // folder Wingman started in would run as the user (#906).
 const FULLY_QUALIFIED_WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/;
-export function searchablePathEntries(pathValue = '') {
-  return pathValue.split(win32.delimiter).filter(entry => FULLY_QUALIFIED_WINDOWS_PATH.test(entry));
+export function isFullyQualifiedPath(path, platform = 'win32') {
+  return typeof path === 'string' && (platform === 'win32' ? FULLY_QUALIFIED_WINDOWS_PATH.test(path) : path.startsWith('/'));
+}
+export function searchablePathEntries(pathValue = '', platform = 'win32') {
+  return pathValue.split(platform === 'win32' ? win32.delimiter : ':').filter(entry => isFullyQualifiedPath(entry, platform));
 }
 
 // Windows npm .cmd shims cannot be spawned safely without a command shell.

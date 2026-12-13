@@ -13,6 +13,7 @@ import { keyStore } from "./key-store.js";
 import { DEFAULT_TOOL_MODE, sameAddress } from "./provider-presets.js";
 
 import { runtimeKind } from "./model-runtimes/common.js";
+import { claudeCodeStatus, CLAUDE_CODE_SETUP_URL } from "./model-runtimes/claude-code.js";
 import { isProfileId, profileChoices, profileView } from "./model-profiles.js";
 import { modelKey, validWindowTokens, MIN_WINDOW_TOKENS, MAX_WINDOW_TOKENS } from "./context-window.js";
 
@@ -298,7 +299,14 @@ export function providersView(state = readProviders(), currentModel = process.en
     balance: { enabled: state.balance?.enabled === true, providers: routes.map(({ id, name, model }) => ({ id, name, model })) },
     providers: state.providers.map(({ apiKey, catalog, ...provider }) => ({ ...provider, keyConfigured: Boolean(apiKey), catalogSize: catalog?.length ?? 0,
       modelCount: offeredModelCount(provider, catalog), modelProfile: profileView(provider) })),
+    claudeCode: claudeCodeView(),
   };
+}
+
+// Whether the user's own Claude Code is installed (#811), for Settings,
+// Models: Wingman does not bundle it.
+function claudeCodeView(status = claudeCodeStatus()) {
+  return { installed: status.installed, path: status.path, problem: status.problem, setupUrl: CLAUDE_CODE_SETUP_URL };
 }
 
 // How many models a provider offers in all (the ones used and its listed
