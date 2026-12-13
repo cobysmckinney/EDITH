@@ -13,7 +13,7 @@
 // versions/running is a file an administrator wrote instead (the running
 // pointer, src/update/running-folder.js), naming where the records go:
 //
-//   %ProgramData%\Wingman\running\<pid>.json  { pid, commit, install }
+//   %ProgramData%\Wingman\running\<pid>.json  { pid, commit, install, home }
 //
 // a folder users may add files to but where those rules run nothing. 6.4
 // cannot make a folder where that file is, so it records nothing there and
@@ -29,6 +29,8 @@
 // first installed with, so this file uses Node built-ins only and its format
 // must stay readable by older launchers.
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { homedir } from "node:os";
 import { win32 } from "node:path";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -190,6 +192,15 @@ function createFile(path, text) {
   writeFileSync(path, text, { flag: "wx" });
 }
 
+// Which user's home folder a record's process has, so that a shared folder
+// of records tells this user's processes from another user's (the data
+// folder's move, src/data-folder-move.js): a hash, never the path. Records
+// written before 27.1 have none.
+export function homeTag(home = homedir(), platform = process.platform) {
+  const folder = resolve(home);
+  return createHash("sha256").update(platform === "win32" ? folder.toLowerCase() : folder).digest("hex").slice(0, 16);
+}
+
 // Marks a release as in use by this process until it exits. A folder of
 // records is made when missing; the shared one never is (an administrator
 // makes it).
@@ -201,7 +212,7 @@ export function registerRunningVersion(root, commit, pid = process.pid) {
     if (!shared) mkdirSync(folder, { recursive: true });
     if (!isPlainDirectory(folder)) return;
     const path = join(folder, `${pid}.json`);
-    createFile(path, JSON.stringify(shared ? { pid, commit, install: resolve(root) } : { pid, commit }));
+    createFile(path, JSON.stringify(shared ? { pid, commit, install: resolve(root), home: homeTag() } : { pid, commit, home: homeTag() }));
     process.once("exit", () => { try { unlinkSync(path); } catch { /* already gone */ } });
   } catch { /* GC then keeps only the active releases; this one stays active */ }
 }
@@ -247,6 +258,26 @@ export function recordedCommits(folder, { root = null, isAlive = alive } = {}) {
     }
   }
   return commits;
+}
+
+// The records of live processes of the copy at root, whatever they run:
+// [{ pid, home }] (home null in a record written before 27.1). Nothing is
+// removed. null when the copy's records cannot be read where they should be
+// (a running pointer naming no folder, or one that changed).
+export function liveRunningRecords(root, { isAlive = alive } = {}) {
+  const { folder, shared } = recordsFolder(root);
+  if (!folder) return null;
+  if (!isPlainDirectory(folder)) return [];
+  let names = [];
+  try { names = readdirSync(folder); } catch (error) { return error.code === "ENOENT" ? [] : null; }
+  const live = [];
+  for (const name of names) {
+    const record = readRunningRecord(join(folder, name), name);
+    if (!record || !isAlive(record.pid)) continue;
+    if (shared && typeof record.install === "string" && !samePath(record.install, root)) continue;
+    live.push({ pid: record.pid, home: typeof record.home === "string" ? record.home : null });
+  }
+  return live;
 }
 
 // Whether the copy at root has running records to rely on: false when its

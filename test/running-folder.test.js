@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve, win32 } from "node:path";
 import { lockRunningFolder, moveRunningRecords, OLD_RUNNING_PREFIX, runningPointerText, underProgramFiles } from "../src/update/running-folder.js";
 import { inboxRecordPath, verifiedRunningFolder } from "../src/update/update-inbox.js";
-import { folderId, readRunningPointer, recordedCommits, registerRunningVersion, runningCommits, runningDir } from "../src/update/versions.js";
+import { folderId, homeTag, readRunningPointer, recordedCommits, registerRunningVersion, runningCommits, runningDir } from "../src/update/versions.js";
 import { windowsSystemTool } from "../src/windows-system.js";
 
 const windowsOnly = { skip: process.platform !== "win32" && "Windows paths, junctions and icacls" };
@@ -40,7 +40,7 @@ test("a process records the release it runs in the folder the running pointer na
   const { root, shared } = pointed(t);
   assert.deepEqual(readRunningPointer(root), { folder: shared, id: folderId(shared) });
   registerRunningVersion(root, "abcdef123456", 4242);
-  assert.deepEqual(JSON.parse(readFileSync(join(shared, "4242.json"), "utf8")), { pid: 4242, commit: "abcdef123456", install: resolve(root) });
+  assert.deepEqual(JSON.parse(readFileSync(join(shared, "4242.json"), "utf8")), { pid: 4242, commit: "abcdef123456", install: resolve(root), home: homeTag() });
   assert.equal(lstatSync(runningDir(root)).isFile(), true, "the pointer stays a file");
   // Another install's records in the same folder are not this one's.
   writeFileSync(join(shared, "5151.json"), JSON.stringify({ pid: 5151, commit: "0123456789ab", install: join(dirname(root), "other") }));
