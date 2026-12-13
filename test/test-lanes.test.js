@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseArguments, testLanes } from "../scripts/run-tests.js";
-import { PROCESS_LANE, PROCESS_LANE_CONCURRENCY } from "./helpers/lanes.js";
+import { laneArguments, mergeReports, parseArguments, powershellLane, slowestFiles, testLanes, TEST_TIMEOUT_MS } from "../scripts/run-tests.js";
+import { POWERSHELL_LANE, PROCESS_LANE, PROCESS_LANE_CONCURRENCY } from "./helpers/lanes.js";
 import { temporaryFolder } from "./helpers/fixture-home.js";
 
 const TEST_FOLDER = new URL("./", import.meta.url);
@@ -32,10 +32,14 @@ test("the lanes split the test files, the process lane two at a time", () => {
 });
 
 test("npm test takes a lane and passes other options to node --test", () => {
-  assert.deepEqual(parseArguments([]), { lane: null, extra: [] });
-  assert.deepEqual(parseArguments(["--lane", "process"]), { lane: "process", extra: [] });
-  assert.deepEqual(parseArguments(["--lane=main", "--test-name-pattern=PDF"]), { lane: "main", extra: ["--test-name-pattern=PDF"] });
+  assert.deepEqual(parseArguments([]), { lane: null, report: null, extra: [] });
+  assert.deepEqual(parseArguments(["--lane", "process"]), { lane: "process", report: null, extra: [] });
+  assert.deepEqual(parseArguments(["--lane=main", "--test-name-pattern=PDF"]), { lane: "main", report: null, extra: ["--test-name-pattern=PDF"] });
+  assert.deepEqual(parseArguments(["--report", "out.json", "--lane", "main"]), { lane: "main", report: "out.json", extra: [] });
+  assert.equal(parseArguments(["--report=r.json"]).report, "r.json");
+  assert.throws(() => parseArguments(["--report"]), /--report needs a file/);
   assert.throws(() => parseArguments(["--lane", "fast"]), /Unknown lane: fast/);
+  assert.equal(parseArguments(["--lane", "powershell"]).lane, "powershell");
   assert.throws(() => parseArguments(["--lane"]), /Unknown lane: \(none\)/);
   const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
   assert.equal(scripts.test, "node scripts/run-tests.js");
@@ -79,4 +83,56 @@ after(() => writeFileSync(${JSON.stringify(record)}, JSON.stringify({ events, ro
   assert.equal(result.gone, true, "the fixture folder is removed");
   assert.equal(existsSync(result.root), false);
   assert.equal(result.restored, true, "HOME, the working folder and added variables are put back");
+});
+
+// #803: a hung test fails after two minutes instead of holding the job, and
+// each lane also reports its files' times and failed tests as JSON.
+test("each lane has a time limit and a report, unless the options choose their own", () => {
+  const lane = { name: "main", files: ["test/a.test.js"], options: [] };
+  const args = laneArguments(lane, [], "lane.json");
+  assert.equal(TEST_TIMEOUT_MS, 120_000);
+  assert.deepEqual(args.slice(0, 2), ["--test", "--test-timeout=120000"]);
+  assert.ok(args.includes("--test-reporter=spec") && args.includes("--test-reporter-destination=lane.json"));
+  assert.match(args.find((arg) => arg.startsWith("--test-reporter=file:")), /scripts\/test-report\.js$/);
+  assert.equal(args.at(-1), "test/a.test.js");
+  const own = laneArguments(lane, ["--test-timeout=5000", "--test-reporter=tap"], "lane.json");
+  assert.deepEqual(own, ["--test", "--test-timeout=5000", "--test-reporter=tap", "test/a.test.js"]);
+});
+
+test("the lanes' reports merge into one; a lane without one is incomplete", () => {
+  const merged = mergeReports([
+    { name: "main", passed: false, report: { files: { "test/a.test.js": 900, "test/b.test.js": 50 }, failed: [{ file: "test/a.test.js", name: "x" }] } },
+    { name: "process", passed: false, report: null },
+  ]);
+  assert.deepEqual(merged, { passed: false, lanes: { main: { passed: false, complete: true }, process: { passed: false, complete: false } },
+    files: { "test/a.test.js": 900, "test/b.test.js": 50 }, failed: [{ lane: "main", file: "test/a.test.js", name: "x" }] });
+  assert.deepEqual(slowestFiles({ a: 1, b: 3, c: 2 }, 2), [["b", 3], ["c", 2]]);
+});
+
+test("the reporter writes each file's time and the failed top-level tests, names only", (t) => {
+  const scratch = temporaryFolder("edith-report-", t);
+  const file = join(scratch, "probe.test.mjs");
+  writeFileSync(file, `
+import test from "node:test";
+test("passes", () => {});
+test("fails", () => { throw new Error("secret detail"); });
+test("parent", async (t) => { await t.test("child fails", () => { throw new Error("nested"); }); });
+`);
+  const out = join(scratch, "report.json");
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const reporter = new URL("../scripts/test-report.js", import.meta.url).href;
+  const run = spawnSync(process.execPath, ["--test", `--test-reporter=${reporter}`, `--test-reporter-destination=${out}`, file], { cwd: scratch, encoding: "utf8", env });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  const report = JSON.parse(readFileSync(out, "utf8"));
+  assert.deepEqual(Object.keys(report.files), ["probe.test.mjs"]);
+  assert.deepEqual(report.failed, [{ file: "probe.test.mjs", name: "fails" }, { file: "probe.test.mjs", name: "parent" }]);
+  assert.doesNotMatch(JSON.stringify(report), /secret detail|nested/);
+});
+
+test("the powershell lane names test files that start processes, once each", () => {
+  const files = new Set(readdirSync(TEST_FOLDER));
+  for (const name of POWERSHELL_LANE) assert.ok(files.has(name) && PROCESS_LANE.includes(name), name);
+  assert.equal(new Set(POWERSHELL_LANE).size, POWERSHELL_LANE.length);
+  assert.deepEqual(powershellLane(["a.test.js"]), { name: "powershell", files: ["test/a.test.js"], options: [`--test-concurrency=${PROCESS_LANE_CONCURRENCY}`] });
 });
