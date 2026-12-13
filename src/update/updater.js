@@ -78,7 +78,9 @@ async function streamToFile(url, partial, manifest, { retrieve, onProgress, sign
 // format-3 manifest gave the file's release asset) to path, checking its size
 // and SHA-256 against the signed manifest before it is kept.
 // downloadFile(url, path, options), when given (curl.exe on Windows), writes
-// the file itself; it is hashed after. mismatch: the error for a bad file.
+// the file itself; it is hashed after. Its options carry the expected size
+// (maxBytes) and sha256, so the update task can take the file from its inbox
+// (src/update/update-inbox.js). mismatch: the error for a bad file.
 export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(), retrieve = transportRetrieve, downloadFile = null,
   onProgress = () => {}, signal, mismatch = "The downloaded release did not match its signed checksum, so it was discarded. Try again." } = {}) {
   const partial = `${path}.part`;
@@ -86,7 +88,7 @@ export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(
   let result;
   try {
     if (downloadFile) {
-      await downloadFile(url, partial, { maxBytes: manifest.size, signal,
+      await downloadFile(url, partial, { maxBytes: manifest.size, sha256: manifest.sha256, signal,
         onProgress: ({ received }) => onProgress({ phase: "downloading", received, total: manifest.size }) });
       result = await hashFile(partial);
     } else {
