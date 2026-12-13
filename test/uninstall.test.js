@@ -35,14 +35,20 @@ function installed({ checkout = false } = {}) {
   mkdirSync(binDir);
   writeFileSync(join(binDir, "edith"), `#!/usr/bin/env bash\nexec node ${join(root, "src", "main.js").replaceAll(" ", "\\ ")} "$@"\n`);
   const env = { LOCALAPPDATA: localAppData, EDITH_BIN_DIR: binDir };
-  return { base, root, home, shortcut, foreign, env, runtime: join(localAppData, "edith-electron"), command: join(binDir, "edith"),
+  // Program Files and ProgramData as Windows names them: folders of this
+  // test's (none there yet), so nothing on this computer is ever planned.
+  const systemFolders = { programFiles: join(base, "no-PF"), programData: join(base, "no-PD") };
+  return { base, root, home, shortcut, foreign, env, systemFolders, runtime: join(localAppData, "edith-electron"), command: join(binDir, "edith"),
     folders: [{ folder: desktop, admin: false }, { folder: other, admin: false }] };
 }
 
 const run = (fixture, args, extra = {}) => {
   const lines = [];
-  return runUninstall(args, { root: fixture.root, home: fixture.home, env: fixture.env, folders: fixture.folders, readLnk: () => new Map(),
-    processes: [], write: (text) => lines.push(text), ...extra }).then((code) => ({ code, output: lines.join("\n") }));
+  return runUninstall(args, { root: fixture.root, home: fixture.home, env: fixture.env, systemFolders: fixture.systemFolders, folders: fixture.folders, readLnk: () => new Map(),
+    processes: [], write: (text) => lines.push(text),
+    // A test never asks Windows for an administrator.
+    elevate: async () => { throw new Error("a test asked for an administrator"); }, runAdmin: async () => { throw new Error("a test ran administrator steps"); },
+    ...extra }).then((code) => ({ code, output: lines.join("\n") }));
 };
 
 test("uninstall removes the shortcut, runtime, command and install folder and keeps ~/.edith", async () => {
@@ -240,7 +246,8 @@ function programFilesCopy() {
   // The update task's inbox would be in this ProgramData (none yet).
   const programData = join(fixture.base, "PD");
   mkdirSync(programData);
-  return { ...fixture, root, programFiles, programData, env: { ...fixture.env, ProgramFiles: programFiles, ProgramData: programData } };
+  // Program Files and ProgramData as Windows names them: stand-ins, never the environment (#945).
+  return { ...fixture, root, programFiles, programData, systemFolders: { programFiles, programData } };
 }
 
 test("an install under Program Files is removed as an administrator once the uninstall ends", async () => {
@@ -267,11 +274,13 @@ test("the update task's inbox is removed only when it is a folder Administrators
   const fixture = programFilesCopy();
   mkdirSync(join(fixture.programData, "Wingman", "inbox"), { recursive: true });
   writeFileSync(join(fixture.programData, "Wingman", "inbox", "blob-x"), "12345");
+  mkdirSync(join(fixture.programData, "Wingman", "running"));
+  writeFileSync(join(fixture.programData, "Wingman", "running", "123.json"), "{}");
   const asked = [];
   const { code, output } = await run(fixture, ["--yes"], { platform: "win32", canChange: (path) => !path.startsWith(fixture.programFiles), later: () => {},
     elevate: async (options) => { asked.push(options); return { approved: true }; } });
   assert.equal(code, 0, output);
-  assert.match(output, /Update inbox \(files the update task had not used yet\): \S+PD\\?\/?Wingman/);
+  assert.match(output, /Update inbox \(files the update task had not used yet\) and running-copy records: \S+PD\\?\/?Wingman/);
   const script = asked[0].script.split("\r\n");
   // The task first, so it does not start while its files go; the inbox after the install folder.
   const taskLine = script.findIndex((line) => line.includes("/delete /tn"));
@@ -281,8 +290,12 @@ test("the update task's inbox is removed only when it is a folder Administrators
   assert.equal(script[inboxLine], "$inboxParent = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Wingman'", "found through Windows, not the environment");
   assert.ok(script.includes("  if (-not $item -or -not $item.PSIsContainer -or \"$($item.Attributes)\" -match 'ReparsePoint') { return $false }"), "never through a link");
   assert.ok(script.some((line) => line.includes("GetOwner([System.Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544'")), "only one Administrators own");
-  assert.ok(script.includes("  Get-ChildItem -LiteralPath $inbox -Force | Where-Object { -not $_.PSIsContainer } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }"));
-  assert.ok(!script.some((line) => line.includes("$inbox") && line.includes("-Recurse")), "never recursively");
+  // The inbox and the running-copy records (#953), each checked the same way.
+  assert.ok(script.includes("  foreach ($dropFolder in @((Join-Path $inboxParent 'inbox'), (Join-Path $inboxParent 'running'))) {"), asked[0].script);
+  assert.ok(script.includes("    if (-not (Test-AdministratorsFolder $dropFolder)) { continue }"));
+  assert.ok(script.includes("    Get-ChildItem -LiteralPath $dropFolder -Force | Where-Object { -not $_.PSIsContainer } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }"));
+  assert.ok(script.indexOf("if (Test-AdministratorsFolder $inboxParent) {") < script.indexOf("  foreach ($dropFolder in @((Join-Path $inboxParent 'inbox'), (Join-Path $inboxParent 'running'))) {"), "the folder above first");
+  assert.ok(!script.some((line) => /\$(?:inbox|dropFolder)/.test(line) && line.includes("-Recurse")), "never recursively");
   assert.ok(!asked[0].script.includes(`'${join(fixture.programData, "Wingman")}'`), "not one of the paths removed by name");
 });
 
@@ -335,7 +348,8 @@ test("the shared Electron profile of older releases is named and kept; Wingman's
     mkdirSync(join(home, ".edith", "desktop"), { recursive: true });
     const appData = join(base, "Roaming");
     mkdirSync(join(appData, "Electron"), { recursive: true });
-    const plan = planUninstall({ root, home, env: { APPDATA: appData }, platform: "win32", withData: true, folders: [], readLnk: () => null, canChange: () => true, execPath: join(base, "node.exe") });
+    const plan = planUninstall({ root, home, env: { APPDATA: appData }, platform: "win32", withData: true, folders: [], readLnk: () => null, canChange: () => true, execPath: join(base, "node.exe"),
+      systemFolders: { programFiles: join(base, "no-PF"), programData: join(base, "no-PD") } });
     assert.ok(plan.kept.some((line) => line.startsWith(join(appData, "Electron")) && /before 27\.1/.test(line)), plan.kept.join("\n"));
     assert.ok(plan.remove.some((item) => item.path === join(home, ".edith") && /window preferences/.test(item.label)));
   } finally { rmSync(base, { recursive: true, force: true }); }

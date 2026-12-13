@@ -438,6 +438,11 @@ export async function launchRelease(argv, { packageRoot, start, dataDir = dataDi
     const decision = keptFallback(install, commit, dataDir);
     const target = decision && decidedTarget(decision, install, commit);
     if (target) return handOver(target, argv, { ...context, from: commit });
+    // This release stays installed while this process runs. The launcher
+    // records it too, but one an older release installed records it only
+    // where that release kept records, which a copy under Program Files no
+    // longer lets users write (#953).
+    registerRunningVersion(install, commit, pid);
   }
   if (role === "desktop") {
     const record = readLaunchRecord("desktop", { dataDir });

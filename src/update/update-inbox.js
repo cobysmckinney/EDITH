@@ -7,18 +7,20 @@
 //     blob-<sha256>-<id>             a file the signed manifest lists by that SHA-256
 //     envelope-<channel>-<id>.json   a channel's signed release envelope (format 3)
 //     .keep-<id>                     keeps the folder from ever being empty
+//   %ProgramData%\Wingman\running\  the running-copy records of a copy under
+//                                    Program Files (src/update/running-folder.js, #953)
 //
 // Who may do what:
 // - An administrator or SYSTEM makes it (ensureUpdateInbox): first in
 //   Program Files\Wingman, where users may only read, with its permissions
 //   set there, then moved into ProgramData whole. No user ever had a moment
-//   in which to open, change or redirect it. The install folder records both
+//   in which to open, change or redirect it. The install folder records the
 //   folders' file IDs (versions/update-inbox.json); the task and later
 //   registrations use only that very folder. Anything else at that path
 //   (another program's, or a user's who made it first) is moved aside, never
 //   opened, changed or removed.
 // - Wingman\: SYSTEM and Administrators in full control, Users read only.
-//   inbox\: Users may list it and add files, and change or remove only the
+//   inbox\ and running\: Users may list them and add files, and change or remove only the
 //   files they added (CREATOR OWNER). They cannot add folders, so nothing in
 //   it is a junction, and the administrator's keeper file keeps the folder
 //   itself from becoming one (Windows lets whoever may add files to an empty
@@ -81,15 +83,26 @@ function readRecord(root) {
 
 // The inbox when it is the one this install made (its folders have the
 // recorded file IDs), else null. Nothing else at that path is ever used.
-export function verifiedInbox(root, env = process.env) {
+// folders: stand-ins for Program Files and ProgramData (tests).
+export function verifiedInbox(root, folders = null) {
   const record = readRecord(root);
-  const { parent, inbox } = inboxFolders(env);
+  const { parent, inbox } = inboxFolders(folders);
   if (!record || folderId(parent) !== record.parent || folderId(inbox) !== record.inbox) return null;
   return inbox;
 }
 
+// The running-copy records' folder (src/update/running-folder.js) when it
+// is the one this install made, in the recorded inbox's parent: { folder,
+// id }, else null.
+export function verifiedRunningFolder(root, folders = null) {
+  const record = readRecord(root);
+  const { parent, running } = inboxFolders(folders);
+  if (!record || typeof record.running !== "string" || folderId(parent) !== record.parent || folderId(running) !== record.running) return null;
+  return { folder: running, id: record.running };
+}
+
 // icacls.exe from System32 on path itself (/L: never through a link).
-function icacls(path, args, { run, env }) {
+function icacls(path, args, { run }) {
   const result = run(windowsSystemTool("icacls.exe"), [path, ...args, "/L", "/Q"], { windowsHide: true, timeout: 60_000 });
   if (result.error || result.status !== 0) throw new Error(`Could not set who may change ${path}.`);
 }
@@ -113,34 +126,18 @@ function moveIntoPlace(source, target) {
   }
 }
 
-// Makes the inbox, unless the recorded one is there. Run as an
-// administrator or SYSTEM (the update task's registration, and the task
-// itself when the inbox went missing). root: the install folder.
-// Returns { status: "ready" | "created" | "unavailable", inbox, reason }.
-export function ensureUpdateInbox({ root, env = process.env, run = spawnSync, platform = process.platform } = {}) {
-  const { parent, inbox } = inboxFolders(env);
-  if (platform !== "win32") return { status: "unavailable", inbox: null, reason: "The update inbox is only for Windows." };
-  if (verifiedInbox(root, env)) return { status: "ready", inbox, reason: null };
-  // Built where only administrators can change anything, then moved whole.
-  const building = win32.join(machineFolder(env), `.inbox-new-${randomUUID()}`);
-  try {
-    mkdirSync(building);
-    const inner = win32.join(building, "inbox");
-    mkdirSync(inner);
-    protect(inner, [`${SYSTEM}:(OI)(CI)F`, `${ADMINISTRATORS}:(OI)(CI)F`, `${USERS}:(RX,WD)`, `${CREATOR_OWNER}:(OI)(IO)M`], { run, env });
-    protect(building, [`${SYSTEM}:(OI)(CI)F`, `${ADMINISTRATORS}:(OI)(CI)F`, `${USERS}:(OI)(CI)RX`], { run, env });
-    writeFileSync(win32.join(inner, `${KEEPER_PREFIX}${randomUUID()}`), KEEPER_TEXT, { flag: "wx" });
-    // Owned by Administrators, whoever made it: the uninstaller removes
-    // only an inbox that they own.
-    icacls(building, ["/setowner", ADMINISTRATORS, "/T"], { run, env });
-    mkdirSync(programDataFolder(env), { recursive: true });
-    moveIntoPlace(building, parent);
-  } catch (error) {
-    try { rmSync(building, { recursive: true, force: true }); } catch { /* left in Program Files\Wingman */ }
-    return { status: "unavailable", inbox: null, reason: `Wingman could not make its update inbox in ${parent}: ${error.message}` };
-  }
-  const record = { format: 1, parent: folderId(parent), inbox: folderId(inbox) };
-  if (!record.parent || !record.inbox) return { status: "unavailable", inbox: null, reason: `${parent} changed while Wingman made it.` };
+// A folder users may add files to and change only the files they added:
+// inbox\ and running\. Users cannot add folders, so nothing in it is a
+// junction, and the administrator's keeper file keeps the folder itself
+// from becoming one.
+function makeDropFolder(path, context) {
+  mkdirSync(path);
+  protect(path, [`${SYSTEM}:(OI)(CI)F`, `${ADMINISTRATORS}:(OI)(CI)F`, `${USERS}:(RX,WD)`, `${CREATOR_OWNER}:(OI)(IO)M`], context);
+  writeFileSync(win32.join(path, `${KEEPER_PREFIX}${randomUUID()}`), KEEPER_TEXT, { flag: "wx" });
+}
+
+// Writes the install's record of the folders it made, whole.
+function writeRecord(root, record) {
   const temporary = `${inboxRecordPath(root)}.${process.pid}.tmp`;
   try {
     mkdirSync(versionsDir(root), { recursive: true });
@@ -148,9 +145,67 @@ export function ensureUpdateInbox({ root, env = process.env, run = spawnSync, pl
     renameSync(temporary, inboxRecordPath(root));
   } catch (error) {
     rmSync(temporary, { force: true });
-    return { status: "unavailable", inbox: null, reason: `Wingman could not record its update inbox: ${error.message}` };
+    throw error;
   }
-  return { status: "created", inbox, reason: null };
+}
+
+// Adds running\ to the recorded parent, which only administrators can
+// change: built beside it under a name of its own, then renamed into place.
+function addRunningFolder(root, record, { parent, running }, context) {
+  const building = win32.join(parent, `.running-new-${randomUUID()}`);
+  try {
+    makeDropFolder(building, context);
+    icacls(building, ["/setowner", ADMINISTRATORS, "/T"], context);
+    moveIntoPlace(building, running);
+  } catch (error) {
+    try { rmSync(building, { recursive: true, force: true }); } catch { /* left in the parent */ }
+    throw error;
+  }
+  const id = folderId(running);
+  if (!id) throw new Error(`${running} changed while Wingman made it.`);
+  writeRecord(root, { ...record, running: id });
+  return { folder: running, id };
+}
+
+// Makes the inbox and the running-copy records' folder, unless the recorded
+// ones are there. Run as an administrator or SYSTEM (the update task's
+// registration, the elevated update, and the task itself when the inbox
+// went missing). root: the install folder. Returns { status: "ready" |
+// "created" | "unavailable", inbox, running: { folder, id } | null, reason }.
+export function ensureUpdateInbox({ root, folders = null, run = spawnSync, platform = process.platform } = {}) {
+  const paths = inboxFolders(folders);
+  const { parent, inbox, running } = paths;
+  const context = { run };
+  if (platform !== "win32") return { status: "unavailable", inbox: null, running: null, reason: "The update inbox is only for Windows." };
+  if (verifiedInbox(root, folders)) {
+    let made = verifiedRunningFolder(root, folders);
+    if (!made) {
+      try { made = addRunningFolder(root, readRecord(root), paths, context); }
+      catch (error) { return { status: "ready", inbox, running: null, reason: `Wingman could not make ${running}: ${error.message}` }; }
+    }
+    return { status: "ready", inbox, running: made, reason: null };
+  }
+  // Built where only administrators can change anything, then moved whole.
+  const building = win32.join(machineFolder(folders), `.inbox-new-${randomUUID()}`);
+  try {
+    mkdirSync(building);
+    makeDropFolder(win32.join(building, "inbox"), context);
+    makeDropFolder(win32.join(building, "running"), context);
+    protect(building, [`${SYSTEM}:(OI)(CI)F`, `${ADMINISTRATORS}:(OI)(CI)F`, `${USERS}:(OI)(CI)RX`], context);
+    // Owned by Administrators, whoever made it: the uninstaller removes
+    // only an inbox that they own.
+    icacls(building, ["/setowner", ADMINISTRATORS, "/T"], context);
+    mkdirSync(programDataFolder(folders), { recursive: true });
+    moveIntoPlace(building, parent);
+  } catch (error) {
+    try { rmSync(building, { recursive: true, force: true }); } catch { /* left in Program Files\Wingman */ }
+    return { status: "unavailable", inbox: null, running: null, reason: `Wingman could not make its update inbox in ${parent}: ${error.message}` };
+  }
+  const record = { format: 1, parent: folderId(parent), inbox: folderId(inbox), running: folderId(running) };
+  if (!record.parent || !record.inbox || !record.running) return { status: "unavailable", inbox: null, running: null, reason: `${parent} changed while Wingman made it.` };
+  try { writeRecord(root, record); }
+  catch (error) { return { status: "unavailable", inbox: null, running: null, reason: `Wingman could not record its update inbox: ${error.message}` }; }
+  return { status: "created", inbox, running: { folder: running, id: record.running }, reason: null };
 }
 
 // --- The task's side (SYSTEM) -----------------------------------------------
@@ -311,8 +366,8 @@ export function cleanInbox(inbox, { before = null, cap = INBOX_CAP_BYTES } = {})
 
 // The inbox when it is a folder (not a link), else null. The desktop only
 // writes its own files there; the task decides what it trusts.
-export function inboxForDesktop(env = process.env) {
-  const { inbox } = inboxFolders(env);
+export function inboxForDesktop(folders = null) {
+  const { inbox } = inboxFolders(folders);
   return folderId(inbox) ? inbox : null;
 }
 

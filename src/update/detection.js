@@ -12,7 +12,7 @@
 // looked up for them (#940). 6.4 neither reads nor writes it.
 import { spawnSync } from "node:child_process";
 import { powerShellLiteral } from "./elevate.js";
-import { powerShellChildEnv, powerShellHost } from "../windows-system.js";
+import { elevatedPowerShellHost, powerShellChildEnv } from "../windows-system.js";
 
 // The key and value, as deployment tools are told to check them.
 export const DETECTION_KEY = "HKLM\\SOFTWARE\\Wingman";
@@ -76,7 +76,9 @@ export function detectionScript(root, { key = null, programFiles = null } = {}) 
 export function writeDetectionVersion(root, { run = spawnSync, env = process.env, platform = process.platform, script = detectionScript(root) } = {}) {
   if (platform !== "win32") return null;
   try {
-    const host = powerShellHost(env);
+    // As SYSTEM or an administrator: PowerShell 7 under the Program Files
+    // Windows names, never %ProgramFiles% (#945).
+    const host = elevatedPowerShellHost();
     if (!host.installed) return null;
     const result = run(host.path, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
       { env: powerShellChildEnv(host, env), encoding: "utf8", windowsHide: true, timeout: 120_000 });

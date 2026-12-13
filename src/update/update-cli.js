@@ -17,29 +17,21 @@
 // Turns the update task on (with its inbox, src/update/update-inbox.js) or
 // off, as an administrator, or says how it stands.
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { PACKAGE_ROOT } from "../constants.js";
 import { installerDownloads, installRelease } from "./install-release.js";
 import { updateBaseUrl } from "./updater.js";
-import { activeVersionRoot, installRoot, isPlainDirectory, runningDir, validCommit } from "./versions.js";
+import { activeVersionRoot, installRoot, validCommit } from "./versions.js";
 import { displayVersion } from "./version-scheme.js";
-import { windowsSystemTool } from "../windows-system.js";
 import { latestProgress, progressLine } from "./progress-lines.js";
 import { readEnv } from "../env-names.js";
 import { insideFolder, machineFolder, machineTaskPaths, queryUpdateTask, readTaskStatus, registerUpdateTask, removeUpdateTask, writeTaskStatus } from "./system-task.js";
 import { cleanInbox, ensureUpdateInbox, inboxDownloads, verifiedInbox } from "./update-inbox.js";
 import { writeDetectionVersion } from "./detection.js";
+import { moveRunningRecords } from "./running-folder.js";
 
 export const UP_TO_DATE = 3;
-// BUILTIN\Users and CREATOR OWNER, by SID so it works in any language.
-const USERS_SID = "*S-1-5-32-545", CREATOR_OWNER_SID = "*S-1-3-0";
-// The file that keeps versions/running from ever being empty: .keep-<uuid>.
-// site/public/install.ps1 (Protect-RunningFolder) makes the same.
-export const KEEPER_PREFIX = ".keep-";
-const KEEPER_TEXT = "Wingman keeps this file here so that this folder is never empty: Windows lets whoever may add files to an empty folder turn it into a link to another folder.\r\n";
-
 // The options this release knows. Releases up to 6.4 throw on any other:
 // code that may start an older release's update passes only the ones every
 // release knows (EVERY_RELEASE_UPDATE_OPTIONS, src/update/boot-guard.js).
@@ -71,50 +63,16 @@ export function parseUpdateArguments(args, { warn = () => {} } = {}) {
   return options;
 }
 
-// versions/running as a folder of its own: a link or junction there is
-// removed (never what it points to) and a missing folder made. Throws when
-// it is anything else.
-function plainRunningFolder(folder) {
-  let stats = null;
-  try { stats = lstatSync(folder); } catch (error) { if (error.code !== "ENOENT") throw error; }
-  if (stats?.isSymbolicLink()) { unlinkSync(folder); stats = null; }
-  if (!stats) mkdirSync(folder, { recursive: true });
-  if (!isPlainDirectory(folder)) throw new Error(`${folder} is not a folder.`);
-}
-
-// A new keeper file under a name nobody can guess, then every other one
-// removed: an earlier update's, or one a user made while every user could
-// change the folder (and so could remove it again).
-function renewKeeper(folder) {
-  const name = `${KEEPER_PREFIX}${randomUUID()}`;
-  writeFileSync(join(folder, name), KEEPER_TEXT, { flag: "wx" });
-  for (const other of readdirSync(folder)) {
-    if (!other.startsWith(KEEPER_PREFIX) || other === name) continue;
-    try { unlinkSync(join(folder, other)); } catch { /* a folder, or in use: next time */ }
-  }
-}
-
-// Every Wingman records the release it runs in versions/running, so an
-// update never removes it. Under Program Files only administrators could
-// write there, so the update (run as an administrator) lets every user add
-// files to that one folder and change the ones they added, and nothing more
-// (a record there only keeps a release on disk). Whoever may add files to
-// an empty folder may turn it into a junction to any other, which this
-// update would then read and remove records in (#924): so the folder always
-// holds a file of the administrator's, which users cannot remove, and a
-// link found there is removed first. Releases before #924 let every user
-// change the whole folder; that grant is removed. icacls changes the folder
-// itself (/L), never what a link there would point to.
-export function letUsersRecordRunning(root, { platform = process.platform, run = spawnSync } = {}) {
-  if (platform !== "win32") return false;
-  const folder = runningDir(root);
-  try {
-    plainRunningFolder(folder);
-    renewKeeper(folder);
-  } catch { return false; }
-  const result = run(windowsSystemTool("icacls.exe"), [folder, "/remove:g", USERS_SID, "/grant", `${USERS_SID}:(RX,WD)`, `${CREATOR_OWNER_SID}:(OI)(IO)M`, "/L", "/Q"],
-    { windowsHide: true, stdio: "ignore" });
-  return result.status === 0;
+// Every Wingman records the release it runs, so an update never removes it.
+// Under Program Files those records now go to ProgramData\Wingman\running
+// and versions\running becomes a file users cannot change
+// (src/update/running-folder.js, #953). Run as an administrator, first
+// thing, before the update prunes releases (which reads the records); a
+// copy an older release installed gets its permissions fixed here.
+function protectRunningRecords(root, { platform, run, folders, write = null }) {
+  const result = moveRunningRecords({ root, platform, folders, ...(run ? { run } : {}) });
+  if (write && result.status === "failed") write(`  ${result.reason}`);
+  return result;
 }
 
 // What the update says: one line per finished step. Run as an administrator
@@ -157,17 +115,18 @@ async function taskRuntime(root, runtimeDirectory, execPath) {
   return execPath;
 }
 
-// Whether root is a copy installed under Program Files\Wingman, for every user.
-const machineInstall = (root, runtimeDirectory, env) => Boolean(runtimeDirectory) && insideFolder(root, machineFolder(env)) && insideFolder(runtimeDirectory, machineFolder(env));
+// Whether root is a copy installed under Program Files\Wingman (as Windows
+// names it, #945), for every user. folders: stand-ins (tests).
+const machineInstall = (root, runtimeDirectory, folders) => Boolean(runtimeDirectory) && insideFolder(root, machineFolder(folders)) && insideFolder(runtimeDirectory, machineFolder(folders));
 
 // Registers the update task for the copy at root (and makes its inbox), as
 // an administrator or SYSTEM. force: also when an administrator turned it
 // off (an administrator asked for it now). Returns { task, inbox }
 // (registerUpdateTask's and ensureUpdateInbox's answers).
-export async function enableUpdateTask({ root, runtimeDirectory, env = process.env, platform = process.platform, run, execPath = process.execPath, force = false } = {}) {
+export async function enableUpdateTask({ root, runtimeDirectory, env = process.env, platform = process.platform, run, execPath = process.execPath, force = false, folders = null } = {}) {
   const runtime = await taskRuntime(root, runtimeDirectory, execPath);
-  const paths = machineTaskPaths({ root, runtime, runtimeDirectory, env });
-  const inbox = ensureUpdateInbox({ root, env, platform, ...(run ? { run } : {}) });
+  const paths = machineTaskPaths({ root, runtime, runtimeDirectory, folders });
+  const inbox = ensureUpdateInbox({ root, folders, platform, ...(run ? { run } : {}) });
   const task = registerUpdateTask(paths, { definitionFolder: root, env, platform, force, ...(run ? { run } : {}) });
   return { task, inbox };
 }
@@ -199,15 +158,15 @@ function statusProgress(root, status, write, { intervalMs = 500, now = Date.now 
 // The update as the task runs it (WINGMAN_UPDATE_TASK=1, as SYSTEM): only
 // from Program Files\Wingman; files from the inbox when it is the recorded
 // one; its progress and result in the status file every user can read.
-async function runAsTask(options, { root, write, install, platform, run, env, execPath, now, detect }) {
-  const paths = machineTaskPaths({ root, runtime: execPath, runtimeDirectory: options.runtimeDirectory, env });
+async function runAsTask(options, { root, write, install, platform, run, env, execPath, now, detect, folders }) {
+  const paths = machineTaskPaths({ root, runtime: execPath, runtimeDirectory: options.runtimeDirectory, folders });
   const startedAt = now();
   const status = { state: "running", pid: process.pid, startedAt: new Date(startedAt).toISOString() };
   writeTaskStatus(root, status);
   let inbox = null;
   try {
-    letUsersRecordRunning(root, { platform, env, ...(run ? { run } : {}) });
-    inbox = verifiedInbox(root, env) ?? ensureUpdateInbox({ root, env, platform, ...(run ? { run } : {}) }).inbox;
+    protectRunningRecords(root, { platform, run, folders, write });
+    inbox = verifiedInbox(root, folders) ?? ensureUpdateInbox({ root, folders, platform, ...(run ? { run } : {}) }).inbox;
     const downloads = inbox ? inboxDownloads(installerDownloads(), inbox) : installerDownloads();
     const report = lineReporter(statusProgress(root, status, write, { now }), { progress: true });
     // The task passes no --channel: the copy keeps its own.
@@ -225,7 +184,7 @@ async function runAsTask(options, { root, write, install, platform, run, env, ex
     // Last, once the status says how it went: a new release may name another
     // runtime, and the task then starts that one (registering it again while
     // it runs may end this run).
-    write(await turnOnAfterUpdate({ root, runtimeDirectory: paths.runtimeDirectory, env, platform, run, execPath }));
+    write(await turnOnAfterUpdate({ root, runtimeDirectory: paths.runtimeDirectory, env, platform, run, execPath, folders }));
     return upToDate ? UP_TO_DATE : 0;
   } catch (error) {
     if (inbox) cleanInbox(inbox);
@@ -236,16 +195,16 @@ async function runAsTask(options, { root, write, install, platform, run, env, ex
 
 // progress: also write progress lines (when the output is not a terminal).
 export async function runUpdate(args, { root = installRoot(PACKAGE_ROOT), write = (line) => console.log(line), install = installRelease, platform = process.platform, run,
-  warn = (line) => console.error(line), progress = false, env = process.env, execPath = process.execPath, now = Date.now, detect = writeDetectionVersion } = {}) {
+  warn = (line) => console.error(line), progress = false, env = process.env, execPath = process.execPath, now = Date.now, detect = writeDetectionVersion, folders = null } = {}) {
   const options = parseUpdateArguments(args, { warn });
-  if (readEnv(env, "UPDATE_TASK") === "1") return runAsTask(options, { root, write, install, platform, run, env, execPath, now, detect });
+  if (readEnv(env, "UPDATE_TASK") === "1") return runAsTask(options, { root, write, install, platform, run, env, execPath, now, detect, folders });
   const report = lineReporter(write, { progress });
-  const machine = platform === "win32" && machineInstall(root, options.runtimeDirectory, env);
-  const task = { root, runtimeDirectory: options.runtimeDirectory, env, platform, run, execPath };
+  const machine = platform === "win32" && machineInstall(root, options.runtimeDirectory, folders);
+  const task = { root, runtimeDirectory: options.runtimeDirectory, env, platform, run, execPath, folders };
   // First, so the task is on even when this update does not get through.
   const turnedOn = machine ? await turnOnAfterUpdate(task) : null;
-  // Before the update prunes releases, which reads the records there.
-  letUsersRecordRunning(root, { platform, ...(run ? { run } : {}) });
+  // Before the update prunes releases, which reads the records.
+  protectRunningRecords(root, { platform, run, folders, write });
   const result = await install({ directory: root, installed: true, channel: options.channel, base: updateBaseUrl(env), report,
     runtimeDirectory: options.runtimeDirectory, keep: options.keep });
   // Again: the release now active may name another runtime.
@@ -276,11 +235,11 @@ export const UPDATE_TASK_USAGE = [
 
 // runs update-task's action. Exit codes: 0 done, 1 failed, 2 usage.
 export async function runUpdateTask(args, { root = installRoot(PACKAGE_ROOT), write = (line) => console.log(line), env = process.env, platform = process.platform, run,
-  execPath = process.execPath } = {}) {
+  execPath = process.execPath, folders = null } = {}) {
   const [action, ...rest] = args;
   const common = { env, platform, ...(run ? { run } : {}) };
   if (action === "status") {
-    write(JSON.stringify({ task: queryUpdateTask(common), lastRun: readTaskStatus(root), inbox: verifiedInbox(root, env) }, null, 2));
+    write(JSON.stringify({ task: queryUpdateTask(common), lastRun: readTaskStatus(root), inbox: verifiedInbox(root, folders) }, null, 2));
     return 0;
   }
   if (action === "off" && !rest.length) {
@@ -291,11 +250,14 @@ export async function runUpdateTask(args, { root = installRoot(PACKAGE_ROOT), wr
   if (action !== "on") { write(UPDATE_TASK_USAGE); return 2; }
   const { runtimeDirectory } = parseUpdateArguments(rest);
   if (!runtimeDirectory) { write(`--runtime-dir is needed.\n\n${UPDATE_TASK_USAGE}`); return 2; }
-  if (platform !== "win32" || !machineInstall(root, runtimeDirectory, env)) {
-    write(`The update task is only for a copy installed under ${machineFolder(env)} on Windows.`);
+  if (platform !== "win32" || !machineInstall(root, runtimeDirectory, folders)) {
+    write(`The update task is only for a copy installed under ${machineFolder(folders)} on Windows.`);
     return 1;
   }
-  const { task, inbox } = await enableUpdateTask({ root, runtimeDirectory, env, platform, run, execPath, force: true });
+  // A copy an older release installed: its running-copy records move out
+  // of Program Files (#953), also when the task cannot be registered.
+  protectRunningRecords(root, { platform, run, folders, write });
+  const { task, inbox } = await enableUpdateTask({ root, runtimeDirectory, env, platform, run, execPath, force: true, folders });
   write(`Automatic updates are on${task === "unchanged" ? " (they already were)" : ""}: Windows installs new releases without asking an administrator.`);
   if (inbox.reason) write(`  ${inbox.reason} The task downloads updates itself instead.`);
   return 0;
