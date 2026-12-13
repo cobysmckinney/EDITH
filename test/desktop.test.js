@@ -322,7 +322,7 @@ test('desktop streams the agent response without exposing bridge tool requests',
   // Tokens are batched into one IPC message per entry and flush.
   assert.deepEqual(events.map(e => e.type), ['message', 'append']);
   assert.equal(events[1].text, 'Hello there');
-  assert.equal(events[0].entry.role, 'EDITH');
+  assert.equal(events[0].entry.role, 'WINGMAN');
 });
 
 test('bridge replies stream a leading note and hide the requests, fenced or not', () => {

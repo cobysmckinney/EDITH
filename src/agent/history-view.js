@@ -45,7 +45,7 @@ export function historyEntries(conversation, { bridge = false } = {}) {
       if (content.trim()) entries.push({ role: "HISTORY", text: content });
     } else if (message.role === "assistant") {
       const text = replyProse(content, bridge);
-      if (text) entries.push({ role: "EDITH", text });
+      if (text) entries.push({ role: "WINGMAN", text });
     } else if (content.trim()) {
       entries.push({ role: "TOOL HISTORY", text: content });
     }

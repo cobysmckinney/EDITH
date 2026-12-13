@@ -881,7 +881,7 @@ test("a demo side question fills the side panel and leaves the conversation alon
 
 test("the demo answers requests it has no recording for, and refuses what it cannot do", async () => {
   const { chat, api } = await play("What's the weather in Lisbon?");
-  assert.match(chat.entries.findLast((entry) => entry.role === "EDITH").text, /replays a few recorded tasks/);
+  assert.match(chat.entries.findLast((entry) => entry.role === "WINGMAN").text, /replays a few recorded tasks/);
   await assert.rejects(api.saveMemory({ name: "x" }), /demo/);
   await assert.rejects(api.learning.undo("x"), /demo/);
   assert.equal(matchScenario("please remember my seat preference")?.id, "remember");
