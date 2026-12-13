@@ -224,25 +224,25 @@ test("the store accepts only ask and auto, and never a mode on a direct job", ()
   assert.ok(Array.isArray(stored.jobs) && stored.jobs.some((job) => job.approval_mode === "auto"));
 });
 
-test("the Bots page shows what a job without a mode follows now, and saving writes the mode", () => {
+test("the Bots page shows what a job without a mode follows now, and saving writes the mode", async () => {
   const task = newTask();
   confirmTools(true);
   assert.deepEqual(jobModeView(schedule.findJob(task.id)), { approvalMode: "ask", approvalModeOwn: false });
   confirmTools(false);
   assert.deepEqual(jobModeView(schedule.findJob(task.id)), { approvalMode: "auto", approvalModeOwn: false });
   assert.deepEqual(jobModeView({ kind: "health" }), {}, "a direct job has none");
-  jobActionFromDesktop(task.id, "edit", { name: "Saved", schedule: "every 1h", prompt: "Do the task.", approvalMode: "ask" });
+  await jobActionFromDesktop(task.id, "edit", { name: "Saved", schedule: "every 1h", prompt: "Do the task.", approvalMode: "ask" });
   assert.deepEqual(jobModeView(schedule.findJob(task.id)), { approvalMode: "ask", approvalModeOwn: true });
   assert.equal(editorApprovalMode(undefined), undefined);
   assert.throws(() => editorApprovalMode("plan"), /Invalid approval mode/);
-  assert.throws(() => jobActionFromDesktop(task.id, "edit", { name: "x", schedule: "every 1h", prompt: "y", approvalMode: "plan" }), /Invalid approval mode/);
-  createJobFromDesktop({ name: "New task", schedule: "every 1h", prompt: "Do it.", approvalMode: "auto" }, workspace);
+  await assert.rejects(() => jobActionFromDesktop(task.id, "edit", { name: "x", schedule: "every 1h", prompt: "y", approvalMode: "plan" }), /Invalid approval mode/);
+  await createJobFromDesktop({ name: "New task", schedule: "every 1h", prompt: "Do it.", approvalMode: "auto" }, workspace);
   assert.equal(schedule.readJobs().find((job) => job.name === "New task").approval_mode, "auto");
-  const view = createBotFromDesktop({ name: "New bot", mission: "Do it.", schedule: null, approvalMode: "ask" }, workspace);
+  const view = await createBotFromDesktop({ name: "New bot", mission: "Do it.", schedule: null, approvalMode: "ask" }, workspace);
   const created = view.bots.find((bot) => bot.id === view.created);
   assert.equal(created.approvalMode, "ask");
   assert.equal(created.approvalModeOwn, true);
-  const edited = botActionFromDesktop(view.created, "edit", { name: "New bot", mission: "Do it.", schedule: null, approvalMode: "auto" });
+  const edited = await botActionFromDesktop(view.created, "edit", { name: "New bot", mission: "Do it.", schedule: null, approvalMode: "auto" });
   assert.equal(edited.bots.find((bot) => bot.id === view.created).approvalMode, "auto");
   assert.ok(existsSync(SCHEDULE_PATH));
   assert.equal(modeName("auto"), "Works on its own");

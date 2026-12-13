@@ -94,3 +94,34 @@ test("the tray host restarts into an update only by Restart to update's own path
 test("Quit from the tray stops the run in progress and waits for the scheduler lock and gives up the background scheduler's place before the window closes", () => {
   assert.match(mainSource, /stopEverything = true;[\s\S]{0,120}scheduler\.stop\(\{ endRun: true \}\);\n\s+await scheduler\.idle\(\{ timeoutMs: 10_000 \}\);\n\s+await resident\.release\(\);\n\s+if \(window && !window\.isDestroyed\(\)\) window\.close\(\);/);
 });
+
+// #914: the close paths. Restart to update starts the new release only once
+// this one has let go of what they would share, and never also starts the
+// background scheduler; a close while hidden in the tray takes the tray icon
+// and the background scheduler's place with it.
+const closeWindowSource = mainSource.slice(mainSource.indexOf("const closeWindow = choice => {"), mainSource.indexOf("app.on('window-all-closed'"));
+const continueSource = mainSource.slice(mainSource.indexOf("const continueInBackground = "), mainSource.indexOf("let choosing = false;"));
+
+test("Restart to update starts the new window after this one's chats, scheduler lock, tray place and browser are let go (#914)", () => {
+  const finish = closeWindowSource.slice(closeWindowSource.indexOf("const finish = async () => {"));
+  const order = ["await scheduler.idle({ timeoutMs: 10_000 })", "await trayClosed;", "browser.dispose();", "artifacts.dispose();", "startNewWindow();", "window.destroy();"]
+    .map((step) => finish.indexOf(step));
+  assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])), `in order: ${order}`);
+  assert.match(closeWindowSource, /chats\.quitAll\(\{ timeoutMs: 15_000 \}\)\.then\(finish, finish\)/);
+  assert.equal(closeWindowSource.split("startNewWindow();").length - 1, 1, "the new window starts only from finish, after quitAll");
+});
+
+test("Restart to update does not also start the background scheduler (#914)", () => {
+  for (const source of [closeWindowSource, continueSource]) {
+    assert.match(source, /if \(!relaunching\) handOverScheduler\(\);/);
+    assert.doesNotMatch(source.replace(/if \(!relaunching\) handOverScheduler\(\);/g, ""), /handOverScheduler\(\)/);
+  }
+  assert.match(closeWindowSource, /const relaunching = relaunchPending\(\);[\s\S]*continueInBackground\(\{ relaunching \}\)/);
+});
+
+test("a close while hidden in the tray takes the tray icon and the background scheduler's place with it (#914)", () => {
+  assert.match(mainSource, /function closeTray\(\) \{\n\s+inTray = false;\n\s+trayIcon\?\.destroy\(\);\n\s+hostCheck\?\.reset\(\);\n\s+return resident\.release\(\);\n\}/);
+  // Before either way of closing: finishing chats in the background, or quitting.
+  const tray = closeWindowSource.indexOf("const trayClosed = closeTray();");
+  assert.ok(tray > closeWindowSource.indexOf("closing = true;") && tray < closeWindowSource.indexOf("continueInBackground("));
+});

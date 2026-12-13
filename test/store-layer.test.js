@@ -365,6 +365,78 @@ test("updateAsync waits for another process's lock without blocking the event lo
   assert.ok(ticks >= Math.floor(waited / 10 / 4), `the event loop kept running while it waited (${ticks} ticks in ${waited} ms)`);
 });
 
+// Holds a file's lock in another process for argv[3] ms; with argv[4], writes
+// that text to the file before letting go (a change made meanwhile).
+const HOLDER_WRITING = `
+const { withStoreLock, replaceStoreFile } = await import(process.argv[1]);
+withStoreLock(process.argv[2], () => {
+  console.log("locked");
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.argv[3]));
+  if (process.argv[4]) replaceStoreFile(process.argv[2], process.argv[4]);
+});
+`;
+
+// Runs `write` while another process holds `file`'s lock; resolves what it
+// returned and the event loop's ticks while it waited.
+async function whileLocked(file, write, { holdMs = 400, text = "" } = {}) {
+  mkdirSync(dirname(file), { recursive: true });
+  let locked;
+  const isLocked = new Promise((resolve) => { locked = resolve; });
+  const holder = runChild({ script: HOLDER_WRITING, argv: [source("store-file.js"), file, String(holdMs), ...(text ? [text] : [])] },
+    { onLine: (line) => line === "locked" && locked() });
+  await isLocked;
+  let ticks = 0;
+  const timer = setInterval(() => { ticks++; }, 10);
+  const started = Date.now();
+  try {
+    const result = await write();
+    return { result, ticks, waited: Date.now() - started };
+  } finally {
+    clearInterval(timer);
+    await holder;
+  }
+}
+
+test("the desktop's schedule, bot, memory, provider and setting writes wait for another process's lock without holding up the window (#915)", async () => {
+  const data = await import("../src/desktop/data.js");
+  const botsData = await import("../src/desktop/bots-data.js");
+  const providers = await import("../src/providers.js");
+  const { saveConfigAsync } = await import("../src/config.js");
+  const workspace = join(fixture, "workspace-915");
+  mkdirSync(workspace, { recursive: true });
+  const task = { name: "Tea reminder", schedule: "every 1h", prompt: "Remind me to drink tea." };
+  const writes = [
+    ["new task", SCHEDULE_PATH, () => data.createJobFromDesktop(task, workspace)],
+    ["paused task", SCHEDULE_PATH, () => data.jobActionFromDesktop(data.scheduleView().jobs[0].id, "pause")],
+    ["new bot", SCHEDULE_PATH, () => botsData.createBotFromDesktop({ name: "Desk", mission: "Tidy downloads.", schedule: null }, workspace)],
+    ["paused bot", SCHEDULE_PATH, () => botsData.botActionFromDesktop(botsData.botsView().bots[0].id, "pause")],
+    ["memory", join(MEMORY_DIR, "likes-tea.md"), () => data.saveMemoryFromDesktop({ name: "likes-tea", description: "Prefers tea", type: "preference", content: "Green tea." })],
+    ["provider", PROVIDERS_PATH, () => providers.saveProviderAsync({ name: "Desk", apiUrl: "https://desk.example/v1", apiKey: "fixture-key" })],
+    ["setting", CONFIG_PATH, () => saveConfigAsync({ ON_CLOSE: "background" })],
+  ];
+  for (const [what, file, write] of writes) {
+    const { ticks, waited } = await whileLocked(file, write);
+    assert.ok(waited >= 100, `${what}: it waited for the other process (${waited} ms)`);
+    assert.ok(ticks >= Math.floor(waited / 10 / 4), `${what}: the event loop kept running while it waited (${ticks} ticks in ${waited} ms)`);
+  }
+  assert.equal(data.scheduleView().jobs[0].enabled, false);
+  assert.equal(botsData.botsView().bots[0].enabled, false);
+  assert.equal(readSavedConfig().ON_CLOSE, "background");
+});
+
+test("saving subagent settings from the desktop keeps a change another process made meanwhile (#915)", async () => {
+  const { saveSubagentsFromDesktop } = await import("../src/desktop/subagents-data.js");
+  const file = subagentSettingsPath(SUBAGENTS_DIR);
+  mkdirSync(SUBAGENTS_DIR, { recursive: true });
+  writeFileSync(file, JSON.stringify({ enabled: true, profiles: {} }));
+  // Another process saves an override for a subagent this one does not know
+  // (a personal one it has not loaded) while the desktop's save waits.
+  const meanwhile = JSON.stringify({ enabled: true, profiles: { "from-elsewhere": { enabled: false } } });
+  const { ticks, waited } = await whileLocked(file, () => saveSubagentsFromDesktop({ enabled: false, profiles: {} }), { text: meanwhile });
+  assert.ok(ticks >= Math.floor(waited / 10 / 4), `the event loop kept running while it waited (${ticks} ticks in ${waited} ms)`);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { enabled: false, profiles: { "from-elsewhere": { enabled: false } } });
+});
+
 // --- Lint: stores write through the layer -------------------------------------------------
 
 // Modules that still call the writer directly, with the issue that moves

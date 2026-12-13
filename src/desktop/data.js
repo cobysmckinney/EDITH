@@ -5,12 +5,12 @@ import { isRecord as record } from '../is-record.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { writeWholeFile } from '../core/store.js';
 import { join } from 'node:path';
-import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
-import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, updateJob, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode } from '../schedule.js';
+import { listMemories, saveMemoryAsync, deleteMemoryAsync, MEMORY_TYPES } from '../memory.js';
+import { readJobs, addJobAsync, setJobEnabledAsync, queueJobRunAsync, findJob, isBotJob, updateJobAsync, isWaitingForNetwork, scheduleFileNotice, jobApprovalMode } from '../schedule.js';
 import { JOB_APPROVAL_MODES } from '../approval-wording.js';
 import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';
-import { recentRuns, botFromScheduledTask } from '../bots.js';
-import { schedulerStatus, removeScheduledJob } from '../scheduler.js';
+import { recentRuns, botFromScheduledTaskAsync } from '../bots.js';
+import { schedulerStatus, removeScheduledJobAsync } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView, customToolDefinitions } from '../extensions.js';
 import { skillDisplay } from '../skill-display.js';
 import { readApprovalRules, addApprovalRuleAsync, removeApprovalRuleAsync, moveApprovalRuleAsync, parseRules, ruleNote } from '../approvals.js';
@@ -72,7 +72,9 @@ export function undoLearnedMemoryFromDesktop(name, version) {
 // fields.create: the page's Add form, whose name is made from what was typed.
 // A name that is taken is refused here, since the page's list can be stale;
 // without it the save is an edit of that memory.
-export function saveMemoryFromDesktop(fields, sessions) {
+// The writes below wait for another process's lock on their file without
+// holding up the window (the store layer's updateAsync, #915).
+export async function saveMemoryFromDesktop(fields, sessions) {
   if (!record(fields) || !['name', 'description', 'type', 'content'].every(key => shortText(fields[key], 10_000)) ||
       !['undefined', 'boolean'].includes(typeof fields.create)) {
     throw new Error('Invalid memory.');
@@ -84,13 +86,13 @@ export function saveMemoryFromDesktop(fields, sessions) {
   }
   // What the user types or corrects on the Memory page is their own statement:
   // it may edit a memory they stated, and a later inference cannot overwrite it.
-  saveMemory({ name, description: fields.description, type: fields.type, content: fields.content, provenance: 'user-explicit' });
+  await saveMemoryAsync({ name, description: fields.description, type: fields.type, content: fields.content, provenance: 'user-explicit' });
   return memoriesView(sessions);
 }
 
-export function deleteMemoryFromDesktop(name, sessions) {
+export async function deleteMemoryFromDesktop(name, sessions) {
   if (!shortText(name, 64)) throw new Error('Invalid memory name.');
-  deleteMemory(name);
+  await deleteMemoryAsync(name);
   return memoriesView(sessions);
 }
 
@@ -206,11 +208,11 @@ export function scheduleView() {
   return { scheduler: schedulerView(), ...jobs };
 }
 
-export function createJobFromDesktop(fields, workspace) {
+export async function createJobFromDesktop(fields, workspace) {
   if (!record(fields) || !shortText(fields.name, 200) || !shortText(fields.schedule, 200) || !shortText(fields.prompt, 8_000)) {
     throw new Error('Invalid scheduled task.');
   }
-  addJob({ name: fields.name, schedule: fields.schedule, prompt: fields.prompt, workspace, approvalMode: editorApprovalMode(fields.approvalMode) });
+  await addJobAsync({ name: fields.name, schedule: fields.schedule, prompt: fields.prompt, workspace, approvalMode: editorApprovalMode(fields.approvalMode) });
   return scheduleView();
 }
 
@@ -219,7 +221,7 @@ export function createJobFromDesktop(fields, workspace) {
 // creation; a direct job, which runs without a model, takes name and
 // schedule only) | make-bot (the
 // task becomes a bot with the same id; the view's `bot` is its id).
-export function jobActionFromDesktop(id, action, payload = null) {
+export async function jobActionFromDesktop(id, action, payload = null) {
   if (!shortText(id, 40) || !findJob(id) || isBotJob(findJob(id))) throw new Error('That scheduled task no longer exists.');
   if (action === 'edit') {
     const direct = Boolean(findJob(id).kind);
@@ -227,18 +229,18 @@ export function jobActionFromDesktop(id, action, payload = null) {
         (!direct && !shortText(payload.prompt, 8_000))) {
       throw new Error('Invalid scheduled task.');
     }
-    updateJob(id, direct ? { name: payload.name, schedule: payload.schedule }
+    await updateJobAsync(id, direct ? { name: payload.name, schedule: payload.schedule }
       : { name: payload.name, schedule: payload.schedule, prompt: payload.prompt, approvalMode: editorApprovalMode(payload.approvalMode) });
     return scheduleView();
   }
-  if (action === 'make-bot') { botFromScheduledTask(id); return { ...scheduleView(), bot: id }; }
+  if (action === 'make-bot') { await botFromScheduledTaskAsync(id); return { ...scheduleView(), bot: id }; }
   if (action === 'seen') { markResultsSeen(id); return scheduleView(); }
-  if (action === 'pause') setJobEnabled(id, false);
-  else if (action === 'resume') setJobEnabled(id, true);
+  if (action === 'pause') await setJobEnabledAsync(id, false);
+  else if (action === 'resume') await setJobEnabledAsync(id, true);
   // A run in progress is stopped with the task.
-  else if (action === 'remove') removeScheduledJob(id);
+  else if (action === 'remove') await removeScheduledJobAsync(id);
   // A paused task runs once and stays paused.
-  else if (action === 'run') queueJobRun(id);
+  else if (action === 'run') await queueJobRunAsync(id);
   else throw new Error('Unknown scheduled task action.');
   return scheduleView();
 }

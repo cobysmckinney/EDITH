@@ -211,11 +211,15 @@ test("the desktop's small stores share one atomic JSON writer", (t) => {
   writeJsonAtomic(path, { a: 1 });
   assert.deepEqual(readJsonFile(path), { a: 1 });
   assert.equal(readJsonFile(join(folder(t), "missing.json")), null);
-  for (const file of ["../src/desktop/tour.js", "../src/desktop/chats/chat-list-store.js", "../src/desktop/window-state.js"]) {
+  for (const file of ["../src/desktop/tour.js", "../src/desktop/window-state.js"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
     assert.match(source, /writeJsonAtomic/, file);
     assert.doesNotMatch(source, /renameSync/, file);
   }
+  // The open-chat list is read, changed and written back: a store (#909).
+  const chatList = readFileSync(new URL("../src/desktop/chats/chat-list-store.js", import.meta.url), "utf8");
+  assert.match(chatList, /defineStore\(/);
+  assert.doesNotMatch(chatList, /writeJsonAtomic|renameSync/);
 });
 
 // --- Wingman's own icon and taskbar identity (#218) ------------------------------

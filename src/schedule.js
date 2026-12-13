@@ -210,19 +210,54 @@ export function readJobs(path = SCHEDULE_PATH) {
 // never written over. `change` must be synchronous and not update jobs itself.
 // A change that keeps every job as it was writes nothing.
 export function updateJobs(change, path = SCHEDULE_PATH) {
-  let jobs;
-  try {
-    scheduleStore(path).update((stored) => {
-      jobs = change(stored.jobs);
-      return sameJobs(stored.jobs, jobs) ? undefined : { ...stored, jobs };
-    });
-  } catch (error) {
-    // A damaged file that could not be set aside is never written over.
-    if (error.code === "ESTORE") throw new Error("The scheduled tasks file could not be read or set aside; it was left unchanged.", { cause: error });
-    throw error;
-  }
-  return jobs;
+  const result = {};
+  try { scheduleStore(path).update(jobsChange(change, result)); }
+  catch (error) { throw scheduleWriteError(error); }
+  return result.jobs;
 }
+
+// updateJobs for the desktop's main process: waiting for the lock a run or
+// the scheduler holds never holds up the window (#915).
+export async function updateJobsAsync(change, path = SCHEDULE_PATH) {
+  const result = {};
+  try { await scheduleStore(path).updateAsync(jobsChange(change, result)); }
+  catch (error) { throw scheduleWriteError(error); }
+  return result.jobs;
+}
+
+// The store change for updateJobs; result.jobs gets the new list.
+function jobsChange(change, result) {
+  return (stored) => {
+    result.jobs = change(stored.jobs);
+    return sameJobs(stored.jobs, result.jobs) ? undefined : { ...stored, jobs: result.jobs };
+  };
+}
+
+// A damaged file that could not be set aside is never written over.
+function scheduleWriteError(error) {
+  return error.code === "ESTORE" ? new Error("The scheduled tasks file could not be read or set aside; it was left unchanged.", { cause: error }) : error;
+}
+
+// The writers below come in two forms: the plain one for the scheduler, the
+// terminal and tools, and *Async for the desktop's main process (#915). Each
+// builds a plan, { change, result }: change is updateJobs's, and result()
+// gives what the writer returns once the change ran, or throws when the job
+// was not there.
+function writeJobs(plan, path) {
+  updateJobs(plan.change, path);
+  return plan.result();
+}
+
+async function writeJobsAsync(plan, path) {
+  await updateJobsAsync(plan.change, path);
+  return plan.result();
+}
+
+// result() for a change that sets `found.job`: the job, or "No scheduled task".
+const foundJob = (found, id) => () => {
+  if (!found.job) throw new Error(`No scheduled task with id ${id}.`);
+  return found.job;
+};
 
 // What the Schedule and Bots pages say about a damaged schedule.json: the
 // newest damaged copy that was set aside, { kept, at }, or null when there
@@ -322,24 +357,40 @@ export function isOnDemand(schedule) {
 
 export const isBotJob = (job) => job?.kind === "bot";
 
-export function addJob(fields, path = SCHEDULE_PATH) {
+function addJobPlan(fields) {
   const job = createJob(fields);
-  updateJobs((jobs) => {
-    if (jobs.length >= MAX_JOBS) throw new Error(`At most ${MAX_JOBS} scheduled tasks.`);
-    return [...jobs, job];
-  }, path);
-  return job;
+  return {
+    change: (jobs) => {
+      if (jobs.length >= MAX_JOBS) throw new Error(`At most ${MAX_JOBS} scheduled tasks.`);
+      return [...jobs, job];
+    },
+    result: () => job,
+  };
+}
+
+export function addJob(fields, path = SCHEDULE_PATH) {
+  return writeJobs(addJobPlan(fields), path);
+}
+
+export async function addJobAsync(fields, path = SCHEDULE_PATH) {
+  return writeJobsAsync(addJobPlan(fields), path);
 }
 
 export function findJob(id, path = SCHEDULE_PATH) {
   return readJobs(path).find((job) => job.id === id) ?? null;
 }
 
+function removeJobPlan(id) {
+  const found = { job: null };
+  return { change: (jobs) => jobs.filter((job) => (job.id === id ? (found.job = job, false) : true)), result: foundJob(found, id) };
+}
+
 export function removeJob(id, path = SCHEDULE_PATH) {
-  let removed = null;
-  updateJobs((jobs) => jobs.filter((job) => (job.id === id ? (removed = job, false) : true)), path);
-  if (!removed) throw new Error(`No scheduled task with id ${id}.`);
-  return removed;
+  return writeJobs(removeJobPlan(id), path);
+}
+
+export async function removeJobAsync(id, path = SCHEDULE_PATH) {
+  return writeJobsAsync(removeJobPlan(id), path);
 }
 
 // Whether the job is off because its one-off run is behind it: the scheduler
@@ -359,8 +410,16 @@ function oneOffRan(job) {
 // spelled another way is not a change, and stays as it was written
 // (sameSchedule). Bots are changed through updateBot (src/bots.js).
 export function updateJob(id, changes = {}, path = SCHEDULE_PATH, now = Date.now()) {
-  let updated = null;
-  updateJobs((jobs) => jobs.map((job) => {
+  return writeJobs(updateJobPlan(id, changes, now), path);
+}
+
+export async function updateJobAsync(id, changes = {}, path = SCHEDULE_PATH, now = Date.now()) {
+  return writeJobsAsync(updateJobPlan(id, changes, now), path);
+}
+
+function updateJobPlan(id, changes, now) {
+  const found = { job: null };
+  const change = (jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
     if (isBotJob(job)) throw new Error(`${id} is a bot; change it with bot_update.`);
     const next = { ...job };
@@ -382,11 +441,10 @@ export function updateJob(id, changes = {}, path = SCHEDULE_PATH, now = Date.now
         if (!queued) next.next_run_at = next.enabled ? new Date(slot).toISOString() : null;
       }
     }
-    updated = next;
+    found.job = next;
     return next;
-  }), path);
-  if (!updated) throw new Error(`No scheduled task with id ${id}.`);
-  return updated;
+  });
+  return { change, result: foundJob(found, id) };
 }
 
 // Turns a scheduled task into a bot (src/bots.js): the same job record with
@@ -394,20 +452,27 @@ export function updateJob(id, changes = {}, path = SCHEDULE_PATH, now = Date.now
 // Direct jobs run without a model and cannot become bots. maxBots: the bot
 // limit (bots.js owns it).
 export function convertJobToBot(id, { maxBots = Infinity } = {}, path = SCHEDULE_PATH) {
-  let converted = null;
-  updateJobs((jobs) => {
+  return writeJobs(convertJobPlan(id, maxBots), path);
+}
+
+export async function convertJobToBotAsync(id, { maxBots = Infinity } = {}, path = SCHEDULE_PATH) {
+  return writeJobsAsync(convertJobPlan(id, maxBots), path);
+}
+
+function convertJobPlan(id, maxBots) {
+  const found = { job: null };
+  const change = (jobs) => {
     if (jobs.filter(isBotJob).length >= maxBots) throw new Error(`At most ${maxBots} bots.`);
     return jobs.map((job) => {
       if (job.id !== id) return job;
       if (isBotJob(job)) throw new Error(`${job.name} is already a bot.`);
       if (job.kind !== undefined) throw new Error("Only a task Wingman carries out with a model can become a bot; this one runs checks directly.");
       if (job.last_status === "running") throw new Error(`${job.name} is running; make it a bot once the run has finished.`);
-      converted = { ...job, kind: "bot" };
-      return converted;
+      found.job = { ...job, kind: "bot" };
+      return found.job;
     });
-  }, path);
-  if (!converted) throw new Error(`No scheduled task with id ${id}.`);
-  return converted;
+  };
+  return { change, result: foundJob(found, id) };
 }
 
 // The slot a job waits for when it is turned on at `now`, or null when its
@@ -422,16 +487,23 @@ export function resumeSlot(job, now = Date.now()) {
 }
 
 export function setJobEnabled(id, enabled, path = SCHEDULE_PATH, now = Date.now()) {
-  let found = null;
-  updateJobs((jobs) => jobs.map((job) => {
+  return writeJobs(enabledPlan(id, enabled, now), path);
+}
+
+export async function setJobEnabledAsync(id, enabled, path = SCHEDULE_PATH, now = Date.now()) {
+  return writeJobsAsync(enabledPlan(id, enabled, now), path);
+}
+
+function enabledPlan(id, enabled, now) {
+  const found = { job: null };
+  const change = (jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
     const next = enabled ? resumeSlot(job, now) : null;
     const { pause_after_run: _queuedRun, ...rest } = job;
-    found = { ...rest, enabled, next_run_at: next ? new Date(next).toISOString() : null };
-    return found;
-  }), path);
-  if (!found) throw new Error(`No scheduled task with id ${id}.`);
-  return found;
+    found.job = { ...rest, enabled, next_run_at: next ? new Date(next).toISOString() : null };
+    return found.job;
+  });
+  return { change, result: foundJob(found, id) };
 }
 
 // Run now: queues one run, which the scheduler starts on its next check. The
@@ -442,15 +514,22 @@ export function setJobEnabled(id, enabled, path = SCHEDULE_PATH, now = Date.now(
 // (#777) and fails at once with the usual error instead. It counts only for
 // that slot, so a copy an earlier release kept on the job means nothing.
 export function queueJobRun(id, path = SCHEDULE_PATH, now = Date.now()) {
-  let queued = null;
-  updateJobs((jobs) => jobs.map((job) => {
+  return writeJobs(queueRunPlan(id, now), path);
+}
+
+export async function queueJobRunAsync(id, path = SCHEDULE_PATH, now = Date.now()) {
+  return writeJobsAsync(queueRunPlan(id, now), path);
+}
+
+function queueRunPlan(id, now) {
+  const found = { job: null };
+  const change = (jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
     const slot = new Date(now).toISOString();
-    queued = { ...job, enabled: true, next_run_at: slot, run_now_at: slot, ...(job.enabled ? {} : { pause_after_run: true }) };
-    return queued;
-  }), path);
-  if (!queued) throw new Error(`No scheduled task with id ${id}.`);
-  return queued;
+    found.job = { ...job, enabled: true, next_run_at: slot, run_now_at: slot, ...(job.enabled ? {} : { pause_after_run: true }) };
+    return found.job;
+  });
+  return { change, result: foundJob(found, id) };
 }
 
 // Whether the job's due slot is one the user queued with Run now.

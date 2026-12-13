@@ -21,7 +21,7 @@ import { listSessions, groupSessionsByConversation } from '../sessions.js';
 import { installHistoryHandlers } from './history.js';
 import { createPreferences } from './preferences.js';
 import { createLaunchTimings } from './launch-timings.js';
-import { saveConfig, saveConfigAsync, readSavedConfig, readTunables, guidanceSharingEnabled } from '../config.js';
+import { saveConfigAsync, readSavedConfig, readTunables, guidanceSharingEnabled } from '../config.js';
 import { BROWSER_PROFILE_DIR, CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
 import { recordDiagnostic, RUN_ID } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
@@ -238,6 +238,17 @@ function leaveTray() {
   resident.release();
   hostCheck?.reset();
   recordDiagnostic('desktop_tray', { outcome: 'opened' });
+}
+
+// The window goes for good (a quit, or chats finishing without it), also
+// while it is hidden in the tray: the tray icon goes with it, since there is
+// no window left to open and its Quit could no longer act, and the
+// background scheduler's place is given up. Resolves once it is free (#914).
+function closeTray() {
+  inTray = false;
+  trayIcon?.destroy();
+  hostCheck?.reset();
+  return resident.release();
 }
 
 installCrashReporting();
@@ -662,13 +673,16 @@ function restartIntoUpdate() {
   if (window && !window.isDestroyed()) window.close();
 }
 
+// Whether closing this window starts the new release (startNewWindow).
+const relaunchPending = () => relaunchRequested && Boolean(readEnv(process.env, 'NODE'));
+
 // After this window's chats were saved and released: the new window may
 // start (it takes the single-instance lock and reads the saved chat list).
 // From the tray (relaunchHidden), the new one starts hidden in the tray too,
 // and takes over the background scheduler's place this one gives up.
 function startNewWindow() {
+  if (!relaunchPending()) return;
   const node = readEnv(process.env, 'NODE');
-  if (!relaunchRequested || !node) return;
   relaunchRequested = false;
   app.releaseSingleInstanceLock();
   resident.release();
@@ -957,9 +971,9 @@ function installDataHandlers() {
   handle('memory-delete', name => data.deleteMemoryFromDesktop(name, openableSessions()));
   handle('memory-undo', (name, version) => data.undoLearnedMemoryFromDesktop(name, version));
   handle('schedule', () => withBackground(data.scheduleView()));
-  handle('schedule-create', fields => withBackground(data.createJobFromDesktop(fields, process.cwd())));
+  handle('schedule-create', async fields => withBackground(await data.createJobFromDesktop(fields, process.cwd())));
   handle('schedule-action', async (id, action, payload = null) => {
-    const view = data.jobActionFromDesktop(id, action, payload);
+    const view = await data.jobActionFromDesktop(id, action, payload);
     // The task is a bot now: its runs leave History with it.
     if (action === 'make-bot') sendSessions();
     return withBackground(view);
@@ -972,12 +986,12 @@ function installDataHandlers() {
     chats.deliverBotReports();
     return withBackground(bots.botsView());
   });
-  handle('bot-create', fields => withBackground(bots.createBotFromDesktop(fields, process.cwd())));
+  handle('bot-create', async fields => withBackground(await bots.createBotFromDesktop(fields, process.cwd())));
   handle('bot-notebook-history', id => bots.notebookHistoryView(id));
   handle('bot-action', async (id, action, payload) => {
     // Deleting a bot closes its chat first; its conversations move to History.
     if (action === 'remove' && bots.validBotId(id)) await chats.closeBot(id);
-    const view = bots.botActionFromDesktop(id, action, payload);
+    const view = await bots.botActionFromDesktop(id, action, payload);
     if (action === 'remove') sendSessions();
     return withBackground(view);
   });
@@ -1180,7 +1194,8 @@ async function closeChoice() {
   if (window.isMinimized()) window.restore();
   const tray = TRAY && !quitRequests.asked() ? { trayPlace: trayPlace() } : {};
   const { choice, remember } = closePromptAnswer(await dialog.showMessageBox(window, closePromptOptions(chats.runningTasks(), tray)));
-  if (remember) { try { saveConfig({ ON_CLOSE: remember }); } catch { /* asks again next time */ } }
+  // Saved without holding up the window on another process's lock (#915).
+  if (remember) saveConfigAsync({ ON_CLOSE: remember }).catch(() => { /* asks again next time */ });
   recordDiagnostic('desktop_close_choice', { outcome: choice ?? 'cancel', mode: remember ? 'remembered' : 'once' });
   return choice;
 }
@@ -1223,9 +1238,9 @@ const schedulingPaused = () => readTunables().tunables.schedulerEnabled === fals
 function installTrayHost(scheduler) {
   trayIcon = createTrayIcon({ electron: { Tray, Menu, nativeImage }, iconPath: appIcon, open: bringWindowForward,
     notify: ({ title, body }) => raiseNotification({ title, body, chatId: null }),
-    menu: () => trayMenuTemplate({ paused: schedulingPaused(), open: bringWindowForward, togglePause, quit: () => { quitFromTray().catch(() => {}); } }) });
-  function togglePause() {
-    try { saveConfig({ SCHEDULER_ENABLED: schedulingPaused() ? '1' : '0' }); }
+    menu: () => trayMenuTemplate({ paused: schedulingPaused(), open: bringWindowForward, togglePause: () => { togglePause().catch(() => {}); }, quit: () => { quitFromTray().catch(() => {}); } }) });
+  async function togglePause() {
+    try { await saveConfigAsync({ SCHEDULER_ENABLED: schedulingPaused() ? '1' : '0' }); }
     catch (error) { recordDiagnostic('desktop_tray_failed', { phase: 'desktop', error }); }
     trayIcon.refresh();
     sendEvent({ type: 'schedule-changed' });
@@ -1412,10 +1427,12 @@ app.whenReady().then(async () => {
   // an update; Wingman exits once they finish. On Windows and macOS the
   // window is hidden in the tray instead while Wingman has work (closeOutcome).
   // Opening Wingman again shows them as finishing in the background.
-  const continueInBackground = () => {
+  // relaunching: Restart to update starts the new release, whose window runs
+  // the scheduler; the background scheduler is not started besides it (#914).
+  const continueInBackground = ({ relaunching = false } = {}) => {
     inBackground = true;
     scheduler.stop();
-    handOverScheduler();
+    if (!relaunching) handOverScheduler();
     // Another window may now start and take over the scheduler and updates.
     app.releaseSingleInstanceLock();
     const count = chats.drain({ onDone: () => app.quit() });
@@ -1451,14 +1468,30 @@ app.whenReady().then(async () => {
     if (outcome === 'tray') { enterTray({ explain: true }); return; }
     closing = true;
     if (choice === 'stop') stopEverything = true;
+    const relaunching = relaunchPending();
+    // Closed while hidden in the tray (a quit from outside the window): the
+    // icon and the background scheduler's place go now (#914).
+    const trayClosed = closeTray();
     updates.dispose();
-    if (outcome === 'background') { continueInBackground(); return; }
-    // The browser's hidden window goes first, so closing this one ends Wingman.
-    const finish = () => { browser.dispose(); artifacts.dispose(); if (!window.isDestroyed()) window.destroy(); };
+    if (outcome === 'background') { continueInBackground({ relaunching }); return; }
+    // Restart to update starts the new release only once this one has let go
+    // of what the two would share: its chats, the scheduler lock, the
+    // background scheduler's place and the browser profile (#914). The
+    // browser's hidden window goes first, so closing this one ends Wingman.
+    const finish = async () => {
+      try {
+        if (relaunching) await scheduler.idle({ timeoutMs: 10_000 });
+        await trayClosed;
+        browser.dispose();
+        artifacts.dispose();
+      } finally {
+        startNewWindow();
+        if (!window.isDestroyed()) window.destroy();
+      }
+    };
     scheduler.stop();
-    handOverScheduler();
-    chats.quitAll({ timeoutMs: 15_000 }).then(finish, finish);
-    startNewWindow();
+    if (!relaunching) handOverScheduler();
+    chats.quitAll({ timeoutMs: 15_000 }).then(finish, finish).catch(() => {});
   };
   app.on('window-all-closed', () => { if (!inBackground) app.quit(); });
   window.once('ready-to-show', () => {

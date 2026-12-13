@@ -21,9 +21,9 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { BOTS_DIR } from "./constants.js";
-import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, resumeSlot, sameSchedule, convertJobToBot, checkJobName, checkJobPrompt, checkJobApprovalMode } from "./schedule.js";
+import { readJobs, updateJobs, updateJobsAsync, addJob, addJobAsync, findJob, queueJobRun, queueJobRunAsync, parseSchedule, isOnDemand, isBotJob, nextRunAfter, resumeSlot, sameSchedule, convertJobToBot, convertJobToBotAsync, checkJobName, checkJobPrompt, checkJobApprovalMode } from "./schedule.js";
 import { listRunStems, readRun as readRunRecord, runStartedOf, runStem } from "./run-records.js";
-import { removeScheduledJob } from "./scheduler.js";
+import { removeScheduledJob, removeScheduledJobAsync } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
 import { lineDiff } from "./learning/skill-file.js";
 import { recordDiagnostic } from "./diagnostics.js";
@@ -118,9 +118,19 @@ function requireBot(id) {
 
 // approvalMode: "auto" or "ask" for its unattended runs (src/schedule.js),
 // or undefined to follow CONFIRM_TOOLS.
-export function createBot({ name, mission, schedule, workspace = workspaceDirectory(), approvalMode }) {
+export function createBot(fields) {
+  return addJob(newBotJob(fields));
+}
+
+// The *Async writers here are for the desktop's main process: waiting for
+// the schedule file's lock never holds up the window (#915).
+export async function createBotAsync(fields) {
+  return addJobAsync(newBotJob(fields));
+}
+
+function newBotJob({ name, mission, schedule, workspace = workspaceDirectory(), approvalMode }) {
   if (listBots().length >= MAX_BOTS) throw new Error(`At most ${MAX_BOTS} bots.`);
-  return addJob({ kind: "bot", name, schedule, prompt: mission, workspace, approvalMode });
+  return { kind: "bot", name, schedule, prompt: mission, workspace, approvalMode };
 }
 
 // A scheduled task becomes a bot ("Make this a bot"): the same job, so its
@@ -132,13 +142,32 @@ export function botFromScheduledTask(id) {
   return convertJobToBot(id, { maxBots: MAX_BOTS });
 }
 
+export async function botFromScheduledTaskAsync(id) {
+  checkId(id);
+  return convertJobToBotAsync(id, { maxBots: MAX_BOTS });
+}
+
 // changes: { name?, mission?, schedule?, enabled?, approvalMode? }. A
 // schedule of null/"" makes the bot on-demand. approvalMode comes from the
 // Bots page only: bot_update never changes it.
 export function updateBot(id, changes = {}, now = Date.now()) {
   requireBot(id);
+  const edit = botEdit(id, changes, now);
+  updateJobs(edit.change);
+  return edit.updated();
+}
+
+export async function updateBotAsync(id, changes = {}, now = Date.now()) {
+  requireBot(id);
+  const edit = botEdit(id, changes, now);
+  await updateJobsAsync(edit.change);
+  return edit.updated();
+}
+
+// updateBot's change of the job list; updated() is the bot as saved.
+function botEdit(id, changes, now) {
   let updated = null;
-  updateJobs((jobs) => jobs.map((job) => {
+  const change = (jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
     const next = { ...job };
     if (changes.name !== undefined) next.name = checkJobName(changes.name, "name must not be empty.");
@@ -171,16 +200,25 @@ export function updateBot(id, changes = {}, now = Date.now()) {
     }
     updated = next;
     return next;
-  }));
-  return updated;
+  });
+  return { change, updated: () => updated };
 }
 
 // Queues a run: the scheduler starts it on its next check (within a minute).
 export function queueBotRun(id, now = Date.now()) {
-  const bot = requireBot(id);
-  if (bot.last_status === "running") throw new Error(`${bot.name} is already running.`);
+  checkBotMayRun(id);
   // A paused bot runs this once and stays paused (queueJobRun).
   return queueJobRun(id, undefined, now);
+}
+
+export async function queueBotRunAsync(id, now = Date.now()) {
+  checkBotMayRun(id);
+  return queueJobRunAsync(id, undefined, now);
+}
+
+function checkBotMayRun(id) {
+  const bot = requireBot(id);
+  if (bot.last_status === "running") throw new Error(`${bot.name} is already running.`);
 }
 
 // Deletes the bot and everything it kept. A run it has in progress is stopped
@@ -188,7 +226,15 @@ export function queueBotRun(id, now = Date.now()) {
 // runs are removed with the job (removeScheduledJob).
 export function deleteBot(id) {
   requireBot(id);
-  const removed = removeScheduledJob(id);
+  return removeBotFiles(id, removeScheduledJob(id));
+}
+
+export async function deleteBotAsync(id) {
+  requireBot(id);
+  return removeBotFiles(id, await removeScheduledJobAsync(id));
+}
+
+function removeBotFiles(id, removed) {
   // With the copies the store layer kept of them.
   notebookStore(notebookPath(id)).remove();
   previousNotebookStore(id).remove();

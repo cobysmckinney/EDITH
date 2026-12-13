@@ -590,7 +590,7 @@ test("a custom tool that declares itself read-only keeps a personal subagent rea
   const shown = (view, name) => { const profile = view.profiles.find((entry) => entry.name === name); return [profile.readOnly, profile.defaultMaxRounds]; };
   assert.deepEqual(shown(subagentsView(SUBAGENTS_DIR, definitions), "crm"), [true, 10]);
   assert.deepEqual(shown(subagentsView(SUBAGENTS_DIR, definitions), "crmwriter"), [false, 30]);
-  assert.deepEqual(shown(saveSubagentsFromDesktop({ enabled: true, profiles: {} }, SUBAGENTS_DIR, definitions), "crm"), [true, 10]);
+  assert.deepEqual(shown(await saveSubagentsFromDesktop({ enabled: true, profiles: {} }, SUBAGENTS_DIR, definitions), "crm"), [true, 10]);
 });
 
 test("a personal subagent file that starts with a byte order mark loads (#648)", () => {
@@ -650,17 +650,17 @@ test("delegation switched off in settings removes delegate_task from the next re
   agent.quit();
 });
 
-test("the desktop saves only overrides that differ from defaults, and creates and deletes personal subagents", () => {
+test("the desktop saves only overrides that differ from defaults, and creates and deletes personal subagents", async () => {
   let view = subagentsView();
   assert.deepEqual(view.profiles.map((profile) => profile.name), ["researcher", "verifier", "worker"]);
-  view = saveSubagentsFromDesktop({ enabled: true, profiles: {
+  view = await saveSubagentsFromDesktop({ enabled: true, profiles: {
     researcher: { enabled: true, model: null, maxRounds: 10, maxToolCalls: 30 },
     worker: { enabled: false, model: "fast", maxRounds: 30, maxToolCalls: 100 } } });
   assert.deepEqual(readSubagentSettings().settings.profiles, { worker: { enabled: false, model: "fast" } });
   assert.deepEqual(view.profiles.find((profile) => profile.name === "worker"), { name: "worker", description: BUILT_IN_SUBAGENTS[2].description,
     builtIn: true, readOnly: false, tools: "All tools", enabled: false, model: "fast", defaultModel: "", maxRounds: 30, maxToolCalls: 100,
     defaultMaxRounds: 30, defaultMaxToolCalls: 100 });
-  assert.throws(() => saveSubagentsFromDesktop({ enabled: "yes" }), /true or false/);
+  await assert.rejects(() => saveSubagentsFromDesktop({ enabled: "yes" }), /true or false/);
 
   view = createSubagentFromDesktop({ name: "Drafter", description: "Drafts replies", access: "read-only", tools: "list", toolList: "web_search, read_file", instructions: "Draft." });
   const drafter = view.profiles.find((profile) => profile.name === "drafter");
@@ -677,9 +677,9 @@ test("the desktop saves only overrides that differ from defaults, and creates an
   rmSync(join(SUBAGENTS_DIR, "triage.md"));
   assert.throws(() => createSubagentFromDesktop({ name: "x", description: "x\ntools: all", access: "admin", tools: "all", instructions: "x" }), /Invalid subagent/);
 
-  saveSubagentsFromDesktop({ enabled: true, profiles: { drafter: { enabled: false } } });
-  assert.throws(() => deleteSubagentFromDesktop("worker"), /cannot be deleted/);
-  view = deleteSubagentFromDesktop("drafter");
+  await saveSubagentsFromDesktop({ enabled: true, profiles: { drafter: { enabled: false } } });
+  await assert.rejects(() => deleteSubagentFromDesktop("worker"), /cannot be deleted/);
+  view = await deleteSubagentFromDesktop("drafter");
   assert.equal(view.profiles.some((profile) => profile.name === "drafter"), false);
   assert.equal(existsSync(join(SUBAGENTS_DIR, "drafter.md")), false);
   assert.equal(readSubagentSettings().settings.profiles.drafter, undefined);

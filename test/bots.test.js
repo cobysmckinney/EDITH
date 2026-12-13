@@ -52,7 +52,7 @@ function writeRun(id, started, outcome, report) {
     `# Bot\n\n- Started: ${started}\n- Finished: ${started}\n- Outcome: ${outcome}\n- Session: s-${outcome}\n\n## Report\n\n${report}\n`);
 }
 
-test("an on-demand bot has no schedule and stays out of the scheduled-task views", () => {
+test("an on-demand bot has no schedule and stays out of the scheduled-task views", async () => {
   const bot = bots.createBot({ name: "Inbox  triage", mission: "Sort my inbox." });
   assert.equal(bot.kind, "bot");
   assert.equal(bot.name, "Inbox triage");
@@ -63,7 +63,7 @@ test("an on-demand bot has no schedule and stays out of the scheduled-task views
   assert.deepEqual(schedule.listScheduledTasksTool().jobs.map((job) => job.name), ["Plain job"]);
   assert.deepEqual(data.scheduleView().jobs.map((job) => job.name), ["Plain job"]);
   assert.match(schedule.cancelScheduledTaskTool({ id: bot.id }).error, /is a bot/);
-  assert.throws(() => data.jobActionFromDesktop(bot.id, "remove"), /no longer exists/);
+  await assert.rejects(() => data.jobActionFromDesktop(bot.id, "remove"), /no longer exists/);
   assert.match(schedule.describeJob(bot), /\(bot\)\n  on demand/);
 });
 
@@ -267,9 +267,9 @@ test("a bot run reads its notebook and saves what it learned", async () => {
   assert.deepEqual(notifications, [{ title: "Wingman · Price watch", message: "Widgets cost $4." }]);
 });
 
-test("desktop bot data validates input and reports bots with their notebook and runs", () => {
-  assert.throws(() => botsData.createBotFromDesktop({ name: "x" }, workspace), /Invalid bot/);
-  const view = botsData.createBotFromDesktop({ name: "Desk", mission: "Tidy downloads.", schedule: null }, workspace);
+test("desktop bot data validates input and reports bots with their notebook and runs", async () => {
+  await assert.rejects(() => botsData.createBotFromDesktop({ name: "x" }, workspace), /Invalid bot/);
+  const view = await botsData.createBotFromDesktop({ name: "Desk", mission: "Tidy downloads.", schedule: null }, workspace);
   const [bot] = view.bots;
   assert.equal(view.created, bot.id);
   assert.equal(bot.schedule, null);
@@ -277,15 +277,15 @@ test("desktop bot data validates input and reports bots with their notebook and 
   // Teaching happens in the bot's own chat, which already knows the bot.
   assert.match(bot.teachPrompt, /^Carry out your mission now with me watching\./);
   assert.equal(view.limits.notebook, bots.MAX_NOTEBOOK_CHARS);
-  botsData.botActionFromDesktop(bot.id, "notebook", "- Downloads is C:\\Users\\me\\Downloads");
-  const edited = botsData.botActionFromDesktop(bot.id, "edit", { name: "Desk tidy", mission: "Tidy.", schedule: "every 1d" }).bots[0];
+  await botsData.botActionFromDesktop(bot.id, "notebook", "- Downloads is C:\\Users\\me\\Downloads");
+  const edited = (await botsData.botActionFromDesktop(bot.id, "edit", { name: "Desk tidy", mission: "Tidy.", schedule: "every 1d" })).bots[0];
   assert.equal(edited.name, "Desk tidy");
   assert.equal(edited.schedule, "every 1d");
   assert.match(edited.notebook, /Downloads/);
-  assert.equal(botsData.botActionFromDesktop(bot.id, "pause").bots[0].enabled, false);
-  assert.throws(() => botsData.botActionFromDesktop(bot.id, "explode"), /Unknown bot action/);
-  assert.throws(() => botsData.botActionFromDesktop("../x", "run"), /no longer exists/);
-  assert.equal(botsData.botActionFromDesktop(bot.id, "remove").bots.length, 0);
+  assert.equal((await botsData.botActionFromDesktop(bot.id, "pause")).bots[0].enabled, false);
+  await assert.rejects(() => botsData.botActionFromDesktop(bot.id, "explode"), /Unknown bot action/);
+  await assert.rejects(() => botsData.botActionFromDesktop("../x", "run"), /no longer exists/);
+  assert.equal((await botsData.botActionFromDesktop(bot.id, "remove")).bots.length, 0);
 });
 
 test("bots view helpers", () => {

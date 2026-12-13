@@ -93,6 +93,21 @@ export function saveSubagentSettings(value, directory = SUBAGENTS_DIR) {
   return settings;
 }
 
+// Reads, changes and saves the settings in one step under the file's lock,
+// so a change made meanwhile by another process is not lost, without
+// holding up the desktop's main process (#915). change gets the saved
+// settings (the defaults when there are none, or none this version accepts)
+// and returns the settings to save, or undefined to save nothing. Returns
+// what was saved, or undefined.
+export async function updateSubagentSettingsAsync(change, directory = SUBAGENTS_DIR) {
+  return settingsStore(directory).updateAsync((saved) => {
+    let current = DEFAULT_SUBAGENT_SETTINGS;
+    if (saved !== null) { try { current = normalizeSubagentSettings(saved); } catch { /* read as the defaults, as readSubagentSettings does */ } }
+    const next = change(current);
+    return next === undefined ? undefined : normalizeSubagentSettings(next);
+  });
+}
+
 // The profiles Wingman may delegate to: every profile with its overrides
 // applied, minus the ones switched off. None when delegation is off.
 export function applySubagentSettings(profiles, settings = DEFAULT_SUBAGENT_SETTINGS) {
