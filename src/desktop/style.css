@@ -569,8 +569,9 @@ button.work-summary:hover { background: var(--hover); color: var(--ink); }
 .plan-body { max-height: 420px; overflow: auto; margin: 4px 0 10px; padding: 12px 14px; border-radius: var(--radius); background: var(--well); }
 #input { flex: 1; min-width: 0; min-height: 40px; max-height: 200px; padding: 9px 2px; border: 0; background: transparent; resize: none; outline: 0; line-height: 1.5; }
 #input:focus-visible { outline: 0; }
-/* A long placeholder ends in an ellipsis on one line instead of wrapping out of the box. */
-#input::placeholder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A placeholder stays on one line instead of wrapping out of the box (Chromium
+   does not draw an ellipsis in a textarea's placeholder). */
+#input::placeholder { overflow: hidden; white-space: nowrap; }
 /* Dictation: the microphone beside Send. While recording it turns
    red (danger), with a waveform of the microphone's loudness beside it
    (each bar's --height, 0..1, newest on the right). */

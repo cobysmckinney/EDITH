@@ -1332,17 +1332,22 @@ try {
     await until("document.querySelector('.app-shell').classList.contains('browser-open')");
     // At 1024 px with the browser beside it, the chat column is narrow by its
     // own width (#747): the compact header and message box, the title whole,
-    // and a placeholder that cannot wrap out of the box.
+    // and a placeholder that fits on its one line.
     window.setSize(1024, 800);
     await until("!document.querySelector('.app-shell').classList.contains('browser-solo') && document.querySelector('.main-pane').getBoundingClientRect().width < 760");
     await until("getComputedStyle(document.getElementById('conversation')).paddingLeft === '14px'");
     const narrow = await js(`(() => {
       const title = document.querySelector('.chat-heading h1');
-      const placeholder = getComputedStyle(document.getElementById('input'), '::placeholder');
-      return { title: title.scrollWidth <= title.clientWidth, whiteSpace: placeholder.whiteSpace, overflow: placeholder.textOverflow,
+      const input = document.getElementById('input');
+      const placeholder = getComputedStyle(input, '::placeholder');
+      const style = getComputedStyle(input);
+      const context = document.createElement('canvas').getContext('2d');
+      context.font = style.font;
+      const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return { title: title.scrollWidth <= title.clientWidth, whiteSpace: placeholder.whiteSpace, fits: context.measureText(input.placeholder).width <= room,
         labels: [...document.querySelectorAll('.chat-header .header-label')].every(label => getComputedStyle(label).display === 'none') };
     })()`);
-    assert.deepEqual(narrow, { title: true, whiteSpace: 'nowrap', overflow: 'ellipsis', labels: true });
+    assert.deepEqual(narrow, { title: true, whiteSpace: 'nowrap', fits: true, labels: true });
     await shot('chat-beside-browser-1024');
     window.setSize(1100, 800);
     await js("document.getElementById('input').focus()");
